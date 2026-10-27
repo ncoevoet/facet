@@ -1,7 +1,7 @@
 """Shared plumbing for the read-only model-evaluation harnesses.
 
 Used by ``optimization/model_eval.py`` (``--evaluate-models``) and
-``scripts/qrealign_ab.py``: stratified sampling, resume bookkeeping for slow GPU
+``scripts/qrealign_ab.py`` and ``scripts/model_candidates_ab.py``: stratified sampling, resume bookkeeping for slow GPU
 runs, and the pairwise-agreement statistics.
 Nothing here writes to the library DB.
 """
@@ -16,6 +16,7 @@ import time
 import numpy as np
 
 from db.connection import read_only_uri
+from optimization.iqa_eval import spearman_srcc
 
 N_DECILES = 10
 
@@ -176,6 +177,17 @@ def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05):
     means = values[idx].mean(axis=1)
     lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(lo), float(hi)
+
+
+def correlate(xs, ys):
+    """(SRCC, PLCC) between equal-length sequences, or (None, None) if undefined."""
+    srcc = spearman_srcc(xs, ys)
+    plcc = None
+    if len(xs) == len(ys) and len(xs) >= 3 and len(set(xs)) > 1 and len(set(ys)) > 1:
+        from scipy.stats import pearsonr
+        r, _ = pearsonr(xs, ys)
+        plcc = None if r != r else float(r)  # NaN guard
+    return srcc, plcc
 
 
 @contextlib.contextmanager
