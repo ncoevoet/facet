@@ -13,7 +13,7 @@ from api.db_helpers import (
     after_commit, get_visibility_clause, is_locked_error, record_label_origin, retry_on_locked,
 )
 from api.models.organization_history import OrganizationHistory, OrganizationRevert
-from db.organization_history import FIELDS, record, snapshot
+from db.organization_history import FIELDS, record, revert_origin, snapshot
 from db import stacks
 from db.maintenance import evict_derived_stats_cache
 from api.routers.stacks import stack_owner
@@ -89,7 +89,7 @@ def list_history(response: Response, user: CurrentUser = Depends(require_edition
                     continue
                 changes = context.visible_changes
             if row['kind'] == 'logical_review' or _visible(conn, user, changes):
-                entries.append({**{key: row[key] for key in ('id', 'kind', 'created_at', 'part', 'parts', 'reverted')}, 'superseded': superseded, 'changes': changes})
+                entries.append({**{key: row[key] for key in ('id', 'kind', 'created_at', 'part', 'parts', 'reverted', 'origin')}, 'superseded': superseded, 'changes': changes})
         return {'entries': entries}
 
 
@@ -158,7 +158,7 @@ def _revert(entry_id: int, user: CurrentUser, kind_filter: Optional[str] = None)
             else:
                 conn.execute(f"UPDATE photos SET {','.join(f'{field}=?' for field in fields)} WHERE path=?",
                              [*change['before'], change['path']])
-        record(conn, entry['owner'], kind, scope, current)
+        record(conn, entry['owner'], kind, scope, current, origin=revert_origin(entry['origin']))
         conn.execute('UPDATE organization_history SET reverted=1 WHERE id=?', (entry_id,))
         if kind == 'review':
             record_label_origin(conn, user.is_agent_request, user.user_id, list(current))

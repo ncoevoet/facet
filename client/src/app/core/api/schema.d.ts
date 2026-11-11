@@ -9154,6 +9154,11 @@ export interface components {
              * @enum {string}
              */
             kind: "gps" | "date" | "review" | "stack" | "logical_review";
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "action" | "undo" | "redo";
             /** Part */
             part: number;
             /** Parts */

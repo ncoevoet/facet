@@ -14,6 +14,10 @@ FIELDS = {
     'review': ('star_rating', 'is_favorite', 'is_rejected', 'is_kept'),
 }
 MAX_ENTRIES = 50
+# What recorded an entry: an ordinary action, or a revert. A revert records the
+# state it replaced as a new entry, so reverting an action records an 'undo' and
+# reverting an 'undo' records a 'redo' (which a later undo treats like an action).
+ORIGINS = ('action', 'undo', 'redo')
 MAX_PHOTOS = 1000
 MAX_BYTES = 1024 * 1024
 
@@ -53,7 +57,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
         id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, kind TEXT NOT NULL,
         scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 1048576),
-        part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0)""")
+        part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0,
+        origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo')))""")
+    if 'origin' not in {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}:
+        # Entries recorded before reverts were labelled read as actions.
+        conn.execute("ALTER TABLE organization_history ADD COLUMN origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo'))")
     conn.execute('CREATE INDEX IF NOT EXISTS organization_history_owner ON organization_history(owner,id DESC)')
     # Direct external SQLite writers may not enable FK enforcement. Remove all
     # scopes on deletion anyway, so recreating the same path cannot reuse a revision.
@@ -128,8 +136,13 @@ def encode(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
 
 
+def revert_origin(origin: str) -> str:
+    """The origin of the entry a revert of an entry with ``origin`` records."""
+    return 'redo' if origin == 'undo' else 'undo'
+
+
 def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-           before: dict[str, dict[str, Any]]) -> list[int]:
+           before: dict[str, dict[str, Any]], *, origin: str = 'action') -> list[int]:
     after = snapshot(conn, kind, scope, list(before))
     present = {path: old for path, old in before.items() if path in after}
     if all(old['values'] == after[path]['values'] for path, old in present.items()):
@@ -147,7 +160,7 @@ def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
         parts.append(changes)
     else:
         parts = split_parts(changes, max_photos=MAX_PHOTOS, max_bytes=MAX_BYTES)
-    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES)
+    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin)
 
 
 def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: int) -> list[list[dict[str, Any]]]:
@@ -170,12 +183,12 @@ def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: in
 
 
 def store_parts(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-                parts: list[list[dict[str, Any]]], *, max_entries: int) -> list[int]:
+                parts: list[list[dict[str, Any]]], *, max_entries: int, origin: str = 'action') -> list[int]:
     """Store prevalidated receipt parts within the caller's transaction."""
     entries: list[int] = []
     for index, part in enumerate(parts, 1):
-        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts) VALUES (?,?,?,?,?,?)',
-                     (owner, kind, scope, encode(part), index, len(parts)))
+        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin) VALUES (?,?,?,?,?,?,?)',
+                     (owner, kind, scope, encode(part), index, len(parts), origin))
         entry_id = cursor.lastrowid
         if entry_id is None:
             raise ValueError('Organization history entry ID is unavailable')

@@ -11,7 +11,7 @@ const pipe = new HistoryDiffPipe();
 const text = (value: string): HistoryValue => ({ key: '', text: value });
 const key = (value: string): HistoryValue => ({ key: value, text: '' });
 function entry(kind: Entry['kind'], changes: [Snapshot, Snapshot][]): Entry {
-  return { id: 1, kind, created_at: '2026-11-10T10:00:00', part: 1, parts: 1, reverted: false, superseded: false,
+  return { id: 1, kind, created_at: '2026-11-10T10:00:00', part: 1, parts: 1, reverted: false, superseded: false, origin: 'action',
     changes: changes.map(([before, after], index) => ({ path: `/p/${index}.jpg`, before, after, revision: 1 })) };
 }
 

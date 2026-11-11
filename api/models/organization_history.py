@@ -16,6 +16,8 @@ class OrganizationEntry(BaseModel):
     part: int
     parts: int
     reverted: bool
+    # 'undo' when a revert of an action (or a redo) recorded it, 'redo' when a revert of an undo did.
+    origin: Literal['action', 'undo', 'redo']
     superseded: bool
     changes: list[OrganizationChange]
 
