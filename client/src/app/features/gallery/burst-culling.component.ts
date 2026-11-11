@@ -54,6 +54,7 @@ import { stackDialogConfig } from './stack-dialog.config';
 import { SequenceKindLabelPipe, SUPPRESSED_OVERRIDE } from '../../shared/pipes/sequence-kind.pipe';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AssistantChangesService } from '../../core/agent/assistant-changes.service';
+import { HistoryUndoService } from '../../core/services/history-undo.service';
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { PageContextService, registerPageContext } from '../../core/agent/page-context.service';
 import { AssistantCullPlanService, type CullPlanPin } from '../../core/agent/assistant-cull-plan.service';
@@ -1705,6 +1706,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly cull = inject(CullingStore);
   private readonly journal = inject(UserActivityJournal);
   private readonly assistantChanges = inject(AssistantChangesService);
+  private readonly historyUndo = inject(HistoryUndoService);
   private readonly planService = inject(AssistantCullPlanService);
 
   /** Min posterior below which a moment label is shown dimmed + "(uncertain)". */
@@ -2351,6 +2353,10 @@ export class BurstCullingComponent implements OnDestroy {
     });
     this.assistantChanges.batch$.pipe(takeUntilDestroyed()).subscribe(batch => {
       void this.cull.applyExternalChanges(batch.paths, { lightboxOpen: this.lightboxGroupId() !== null, count: batch.count });
+    });
+    // Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z from the history rewrites photos this feed holds its own copy of.
+    this.historyUndo.reverted$.pipe(takeUntilDestroyed()).subscribe(paths => {
+      void this.cull.applyExternalChanges(paths, { lightboxOpen: this.lightboxGroupId() !== null });
     });
     // Mirror the lightbox photo for `ui_get_context`; no lightbox, or leaving the page, means none.
     effect(() => {

@@ -2,7 +2,11 @@ import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { I18nService } from './i18n.service';
 import { I18N } from '../i18n/keys';
-import { isImeOrRepeat, isUndoChord, isUndoContextBlocked } from '../../shared/utils/keyboard';
+import { isImeOrRepeat, isRedoChord, isUndoChord, isUndoContextBlocked } from '../../shared/utils/keyboard';
+
+/** Handles Ctrl/Cmd+Z when no Undo snackbar is showing, and Ctrl/Cmd+Shift+Z.
+ *  Returns whether it took the key (so the browser default is prevented). */
+export type HistoryStep = (direction: 'undo' | 'redo') => boolean;
 
 export interface UndoableCommand {
   /** i18n key for the snackbar message. */
@@ -39,6 +43,9 @@ export class UndoService {
   private pendingCommit: (() => Promise<void>) | null = null;
   /** The Undo snackbar on screen, or null once it is dismissed or replaced. */
   private showing: MatSnackBarRef<TextOnlySnackBar> | null = null;
+  /** Deferred commits and Undo reversals whose requests have not settled yet. */
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private historyStep: HistoryStep | null = null;
 
   constructor() {
     // Deferred commits must not be lost when the tab closes mid-countdown
@@ -50,13 +57,23 @@ export class UndoService {
     inject(DestroyRef).onDestroy(() => document.removeEventListener('keydown', onKey, true));
   }
 
-  /** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing. A text field
-   *  keeps its own undo, and an open dialog or bottom sheet keeps the key; the
-   *  darkroom, a modal marked `data-undo-surface`, does not. */
+  /** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing, and otherwise
+   *  hands the key to the history step; Ctrl/Cmd+Shift+Z always goes to it. A text
+   *  field keeps its own undo, and an open dialog or bottom sheet keeps the keys;
+   *  the darkroom, a modal marked `data-undo-surface`, does not. */
   private onUndoKey(event: KeyboardEvent): void {
-    if (!isUndoChord(event) || isImeOrRepeat(event) || isUndoContextBlocked(event)) return;
-    if (this.undoShowing()) event.preventDefault();
+    const undo = isUndoChord(event);
+    if (!(undo || isRedoChord(event)) || isImeOrRepeat(event) || isUndoContextBlocked(event)) return;
+    if (undo && this.undoShowing()) { event.preventDefault(); return; }
+    if (this.historyStep?.(undo ? 'undo' : 'redo')) event.preventDefault();
   }
+
+  /** Installs the handler for the keys the snackbar does not take (HistoryUndoService). */
+  setHistoryStep(step: HistoryStep | null): void { this.historyStep = step; }
+
+  /** Whether an Undo snackbar is on screen: an action was just taken, and
+   *  its Undo (not the history's) is the one Ctrl/Cmd+Z presses. */
+  isShowing(): boolean { return this.showing !== null; }
 
   /** Presses Undo on the snackbar on screen. False when none is showing. */
   undoShowing(): boolean {
@@ -86,7 +103,7 @@ export class UndoService {
       // The bar stays on screen through its exit animation: a second Ctrl+Z must not undo again.
       if (this.showing === ref) this.showing = null;
       if (this.pendingCommit === cmd.commit) this.pendingCommit = null;
-      cmd.undo()
+      this.track(cmd.undo())
         .then(() => this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 }))
         .catch(() => this.snackBar.open(this.i18n.t(I18N.undo.restore_failed), '', { duration: 3000 }));
     });
@@ -95,7 +112,7 @@ export class UndoService {
       if (this.showing === ref) this.showing = null;
       if (!undone && cmd.commit && this.pendingCommit === cmd.commit) {
         this.pendingCommit = null;
-        void cmd.commit().catch(() => {
+        void this.track(cmd.commit()).catch(() => {
           this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });
         });
       }
@@ -108,8 +125,22 @@ export class UndoService {
     this.pendingCommit = null;
     if (commit) {
       try {
-        await commit();
+        await this.track(commit());
       } catch { /* best effort - pagehide/preemption path */ }
     }
+  }
+
+  /** Commits any pending deferred command, then waits until every commit and
+   *  Undo reversal already sent has settled, so the server's history holds them. */
+  async settle(): Promise<void> {
+    await this.flushPending();
+    while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
+  }
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.inFlight.add(work);
+    const forget = () => { this.inFlight.delete(work); };
+    work.then(forget, forget);
+    return work;
   }
 }

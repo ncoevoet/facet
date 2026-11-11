@@ -3566,7 +3566,11 @@
   "undo": {
     "action": "Deshacer",
     "restored": "Acción deshecha",
-    "restore_failed": "No se pudo deshacer"
+    "restore_failed": "No se pudo deshacer",
+    "history_undone": "Deshecho: {kind} · Fotos: {count}",
+    "history_redone": "Rehecho: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "No hay nada que deshacer en el historial",
+    "history_nothing_to_redo": "No hay nada que rehacer en el historial"
   },
   "cull": {
     "file_preview": {
@@ -3647,7 +3651,8 @@
     "key_reserved": "Esa tecla está reservada",
     "stack": "Apilar fotos seleccionadas (solo edición)",
     "quick_stack": "Apilar rápidamente la selección (las pilas existentes abren el editor)",
-    "undo": "Deshacer (mientras se muestra la barra Deshacer)",
+    "undo": "Deshacer (la acción de la barra Deshacer o, si no, el último cambio del historial)",
+    "redo": "Rehacer el último cambio deshecho desde el historial",
     "unassigned": "Sin asignar",
     "stack_hint": "Apilar fotos ({key})",
     "keymap_title": "Personalizar atajos"

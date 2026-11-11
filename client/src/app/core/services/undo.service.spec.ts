@@ -135,7 +135,7 @@ describe('UndoService', () => {
     });
 
     it.each([
-      ['Ctrl+Shift+Z (redo, a later PR)', { ctrlKey: true, shiftKey: true }],
+      ['Ctrl+Shift+Z (redo, never the snackbar Undo)', { ctrlKey: true, shiftKey: true }],
       ['Ctrl+Alt+Z (AltGr layouts)', { ctrlKey: true, altKey: true }],
       ['Ctrl+Cmd+Z', { ctrlKey: true, metaKey: true }],
       ['a bare Z (darkroom zoom)', {}],
@@ -201,6 +201,62 @@ describe('UndoService', () => {
       shield.remove();
       await Promise.resolve();
       expect(undo).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('history fallback', () => {
+    const press = (init: KeyboardEventInit): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: init.shiftKey ? 'Z' : 'z', bubbles: true, cancelable: true, ...init });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+
+    it('hands Ctrl+Z to the history step only when no snackbar is showing, and Ctrl+Shift+Z always', async () => {
+      const step = vi.fn(() => true);
+      service.setHistoryStep(step);
+      const reverse = vi.fn(() => Promise.resolve());
+      service.register({ labelKey: 'x', undo: reverse });
+      press({ ctrlKey: true });
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+      press({ ctrlKey: true, shiftKey: true });
+      expect(step).toHaveBeenLastCalledWith('redo');
+      const fallback = press({ ctrlKey: true });
+      expect(step).toHaveBeenLastCalledWith('undo');
+      expect(fallback.defaultPrevented).toBe(true);
+    });
+
+    it('leaves the key alone when the history step declines it', () => {
+      service.setHistoryStep(() => false);
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(press({ metaKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    });
+
+    it('settle() commits a pending deferred command and waits for it', async () => {
+      let finish!: () => void;
+      const commit = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+      service.register({ labelKey: 'x', commit, undo: () => Promise.resolve() });
+      let settled = false;
+      void service.settle().then(() => { settled = true; });
+      await Promise.resolve();
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(settled).toBe(false);
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(true);
+    });
+
+    it('settle() waits for an Undo reversal still on the wire, and survives its failure', async () => {
+      let fail!: (error: Error) => void;
+      service.register({ labelKey: 'x', undo: () => new Promise<void>((_, reject) => { fail = reject; }) });
+      refs[0].onAction.next();
+      let settled = false;
+      void service.settle().then(() => { settled = true; });
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(false);
+      fail(new Error('network'));
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(true);
     });
   });
 

@@ -1257,7 +1257,8 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 | `/` | Porta il focus sulla ricerca della raccolta; la mostra prima sugli schermi stretti |
 | `S` | Apre l'editor delle pile per la selezione esplicita (modalità di modifica; rimappabile, può restare non assegnato) |
 | `Ctrl+Maiusc+S` / `Cmd+Maiusc+S` | Impila subito la selezione esplicita non impilata nell’ordine di selezione, con la prima foto come copertina (modalità di modifica; i membri di pile esistenti aprono l’editor) |
-| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica finché la sua snackbar [Annulla](#annulla) è visibile (ogni pagina; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica: preme la snackbar [Annulla](#annulla) finché è visibile, altrimenti ripristina la voce più recente della [Cronologia delle modifiche](#cronologia-delle-modifiche) (ogni pagina; la cronologia solo in modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Ripete l'ultima modifica annullata dalla [Cronologia delle modifiche](#cronologia-delle-modifiche) (ogni pagina, modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
 | `B` | Mostra / nasconde la barra laterale dei filtri |
 | `V` | Alterna i layout a griglia, mosaico ed elenco |
 | `?` | Mostra il riferimento delle scorciatoie da tastiera (ogni pagina; anche nel menu utente → Aiuto) |
@@ -1274,7 +1275,7 @@ Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra a
 
 ## Annulla
 
-Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale.
+Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale. Se nessuna snackbar è visibile, il tasto annulla invece dalla [Cronologia delle modifiche](#cronologia-delle-modifiche).
 
 - Le modifiche di gruppo ai flag si applicano subito e si annullano invertendole (fino a 500 foto).
 - Annullare una valutazione ripristina solo le stelle, conservando gli altri flag. Richiede un’istantanea osservata completa di al massimo 500 foto e controlla le modifiche successive note localmente; non è il ripristino della cronologia che verifica i conflitti sul server.
@@ -1600,6 +1601,7 @@ Esamina e ripristina le modifiche recenti in tutta la libreria. In modalità di 
 - **Il ripristino è tutto o niente.** Viene rifiutato se il valore di una qualsiasi foto è cambiato da allora, anche se è stato rimesso com'era. La modifica privata di revisione di un altro account non blocca la tua. Anche nuove scansioni, importazioni e Annulla possono invalidare voci più vecchie.
 - Una voce è nascosta quando una delle sue foto viene eliminata o non è più visibile a te.
 - Un ripristino aggiunge una propria voce e segna l'originale come ripristinato.
+- **Annulla e ripeti da tastiera.** In modalità di modifica, senza una snackbar Annulla visibile, `Ctrl+Z` / `Cmd+Z` ripristina la voce più recente non ancora ripristinata, e `Ctrl+Shift+Z` / `Cmd+Shift+Z` ripristina la voce aggiunta da quell'annullamento, ripetendo così la modifica. Una modifica differita ancora in attesa di salvataggio viene salvata prima. Una nuova modifica chiude la catena del ripeti, e `Ctrl+Shift+Z` non fa nulla mentre è visibile una snackbar Annulla. Una voce suddivisa in parti viene annullata una parte per pressione. Un conflitto mostra «Alcune foto sono cambiate dopo questa azione» e non scrive nulla; poiché annullare una modifica cambia le sue foto, una modifica più vecchia delle stesse foto segnala poi anch'essa un conflitto. La galleria si aggiorna dopo ogni ripristino. Un Annulla breve che riscrive i valori precedenti (contrassegni di gruppo, valutazioni) è a sua volta una nuova voce, quindi un altro `Ctrl+Z` annulla quella riscrittura. In sola lettura i tasti non fanno nulla.
 
 ### Elaborazione e ricevute
 

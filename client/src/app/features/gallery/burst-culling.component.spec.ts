@@ -21,12 +21,14 @@ import { AssistantCullPlanService } from '../../core/agent/assistant-cull-plan.s
 import { BurstCullingComponent } from './burst-culling.component';
 import { CullDialogComponent } from './cull-dialog.component';
 import { AssistantChangesService, AssistantChangeBatch } from '../../core/agent/assistant-changes.service';
+import { HistoryUndoService } from '../../core/services/history-undo.service';
 import { SyncedZoomComponent, LoadedSources, SHARP_PRELOAD_DEBOUNCE_MS } from './synced-zoom.component';
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective, SWIPE_SETTLE_MS } from '../../shared/directives/swipe-decision.directive';
 
 let changes$ = new Subject<AssistantChangeBatch>();
+let reverted$ = new Subject<string[]>();
 
 describe('BurstCullingComponent', () => {
   let component: BurstCullingComponent;
@@ -69,6 +71,7 @@ describe('BurstCullingComponent', () => {
 
   beforeEach(() => {
     changes$ = new Subject<AssistantChangeBatch>();
+    reverted$ = new Subject<string[]>();
     localStorage.clear();
     mockApi = {
       get: vi.fn(() => of(mockCullingGroupsResponse)),
@@ -96,6 +99,7 @@ describe('BurstCullingComponent', () => {
         { provide: GalleryStore, useValue: { config: () => null } },
         { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
+        { provide: HistoryUndoService, useValue: { reverted$: reverted$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
       ],
     });
@@ -290,6 +294,12 @@ describe('BurstCullingComponent', () => {
       const apply = vi.spyOn(store, 'applyExternalChanges').mockResolvedValue();
       changes$.next({ paths: ['/photo1.jpg'], count: 1 });
       expect(apply).toHaveBeenCalledWith(['/photo1.jpg'], expect.objectContaining({ lightboxOpen: false }));
+    });
+
+    it('folds the photos a Ctrl/Cmd+Z or Ctrl/Cmd+Shift+Z history revert rewrote into the feed', () => {
+      const apply = vi.spyOn(store, 'applyExternalChanges').mockResolvedValue();
+      reverted$.next(['/photo1.jpg', '/photo2.jpg']);
+      expect(apply).toHaveBeenCalledWith(['/photo1.jpg', '/photo2.jpg'], { lightboxOpen: false });
     });
 
     it('keeps an inline Reload banner for a null batch across later batches, and Reload clears it', async () => {

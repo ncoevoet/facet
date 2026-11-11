@@ -1258,7 +1258,8 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 | `/` | Die Sammlungssuche fokussieren; auf schmalen Bildschirmen zuerst einblenden |
 | `S` | Den Stapel-Editor für die ausdrückliche Auswahl öffnen (Bearbeitungsmodus; umbelegbar, kann unbelegt bleiben) |
 | `Strg+Umschalt+S` / `Cmd+Umschalt+S` | Die ausdrückliche, ungestapelte Auswahl sofort in Auswahlreihenfolge stapeln, das erste Foto als Titelbild (Bearbeitungsmodus; vorhandene Stapelmitglieder öffnen den Editor) |
-| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig, solange ihre [Rückgängig](#rückgängig)-Snackbar angezeigt wird (jede Seite; nicht in Textfeldern oder Dialogen) |
+| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig: löst die [Rückgängig](#rückgängig)-Snackbar aus, solange sie angezeigt wird, sonst wird der neueste Eintrag des [Änderungsverlaufs](#änderungsverlauf) wiederhergestellt (jede Seite; der Verlauf nur im Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
+| `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` | Stellt die zuletzt aus dem [Änderungsverlauf](#änderungsverlauf) rückgängig gemachte Änderung wieder her (jede Seite, Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
 | `B` | Die Filter-Seitenleiste ein-/ausblenden |
 | `V` | Zwischen Raster, Mosaik und Liste wechseln |
 | `?` | Die Tastenkürzel-Referenz anzeigen (auf jeder Seite; auch unter Benutzermenü → Hilfe) |
@@ -1275,7 +1276,7 @@ Mit **Bild kopieren** kopieren Sie eine PNG-Darstellung zum Einfügen in eine an
 
 ## Rückgängig
 
-Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung.
+Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung. Ist keine Snackbar zu sehen, macht die Taste stattdessen über den [Änderungsverlauf](#änderungsverlauf) rückgängig.
 
 - Sammeländerungen von Markierungen gelten sofort und werden durch Umkehren rückgängig gemacht (bis zu 500 Fotos).
 - Rückgängig für Bewertungen stellt nur Sterne wieder her und erhält andere Markierungen. Es erfordert eine vollständige beobachtete Momentaufnahme von höchstens 500 Fotos und prüft lokal bekannte spätere Änderungen; es ist nicht die Verlaufsaktion mit serverseitiger Konfliktprüfung.
@@ -1601,6 +1602,7 @@ Prüfen Sie die letzten Änderungen in der gesamten Bibliothek und stellen Sie f
 - **Das Wiederherstellen gilt ganz oder gar nicht.** Es wird abgelehnt, wenn sich der Wert irgendeines Fotos seither geändert hat, auch wenn er zurückgeändert wurde. Die private Sichtungsänderung eines anderen Kontos blockiert Ihre nicht. Erneute Scans, Importe und Rückgängig können ältere Einträge ebenfalls ungültig machen.
 - Ein Eintrag wird ausgeblendet, wenn eines seiner Fotos gelöscht wurde oder für Sie nicht mehr sichtbar ist.
 - Ein Wiederherstellen fügt einen eigenen Eintrag hinzu und markiert das Original als wiederhergestellt.
+- **Rückgängig und Wiederherstellen per Tastatur.** Im Bearbeitungsmodus und ohne angezeigte Rückgängig-Snackbar stellt `Strg+Z` / `Cmd+Z` den neuesten noch nicht wiederhergestellten Eintrag wieder her, und `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` stellt den Eintrag wieder her, den dieses Rückgängigmachen hinzugefügt hat – das wiederholt die Änderung. Eine verzögerte Änderung, die noch auf das Speichern wartet, wird zuerst gespeichert. Eine neue Änderung beendet die Wiederherstellungskette, und `Strg+Umschalt+Z` bewirkt nichts, solange eine Rückgängig-Snackbar angezeigt wird. Ein in Teile aufgeteilter Eintrag wird pro Tastendruck um einen Teil rückgängig gemacht. Ein Konflikt meldet „Fotos wurden seit dieser Aktion geändert“ und schreibt nichts; da das Rückgängigmachen einer Änderung ihre Fotos verändert, meldet eine ältere Änderung derselben Fotos danach ebenfalls einen Konflikt. Die Galerie wird nach jedem Wiederherstellen aktualisiert. Ein kurzes Rückgängig, das die früheren Werte zurückschreibt (Sammel-Markierungen, Bewertungen), ist selbst ein neuer Eintrag, sodass ein weiteres `Strg+Z` dieses Zurückschreiben aufhebt. Im Nur-Lese-Modus bewirken die Tasten nichts.
 
 ### Verarbeitung und Belege
 

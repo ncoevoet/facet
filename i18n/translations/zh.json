@@ -3566,7 +3566,11 @@
   "undo": {
     "action": "撤销",
     "restored": "操作已撤销",
-    "restore_failed": "无法撤销"
+    "restore_failed": "无法撤销",
+    "history_undone": "已撤销：{kind} · 照片：{count}",
+    "history_redone": "已重做：{kind} · 照片：{count}",
+    "history_nothing_to_undo": "历史记录中没有可撤销的更改",
+    "history_nothing_to_redo": "历史记录中没有可重做的更改"
   },
   "cull": {
     "file_preview": {
@@ -3647,7 +3651,8 @@
     "key_reserved": "该按键为保留按键",
     "stack": "堆叠所选照片（仅限编辑权限）",
     "quick_stack": "快速堆叠所选照片（已有堆叠成员将打开编辑器）",
-    "undo": "撤销（撤销提示条显示期间）",
+    "undo": "撤销（显示撤销栏时执行其操作，否则撤销历史记录中的最新更改）",
+    "redo": "重做最近一次从历史记录撤销的更改",
     "unassigned": "未分配",
     "stack_hint": "堆叠照片（{key}）",
     "keymap_title": "自定义快捷键"

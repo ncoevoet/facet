@@ -3591,7 +3591,11 @@
   "undo": {
     "action": "Undo",
     "restored": "Action undone",
-    "restore_failed": "Could not undo"
+    "restore_failed": "Could not undo",
+    "history_undone": "Undone: {kind} · Photos: {count}",
+    "history_redone": "Redone: {kind} · Photos: {count}",
+    "history_nothing_to_undo": "Nothing to undo in the history",
+    "history_nothing_to_redo": "Nothing to redo in the history"
   },
   "cull": {
     "file_preview": {
@@ -3672,7 +3676,8 @@
     "key_reserved": "That key is reserved",
     "stack": "Stack selected photos (editing only)",
     "quick_stack": "Quick stack selection (existing stack members open the editor)",
-    "undo": "Undo (while the Undo bar is showing)",
+    "undo": "Undo (the Undo bar's action, otherwise the latest change in the history)",
+    "redo": "Redo the latest change undone from the history",
     "unassigned": "Unassigned",
     "stack_hint": "Stack photos ({key})",
     "keymap_title": "Customize shortcuts"

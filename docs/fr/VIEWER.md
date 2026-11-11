@@ -1257,7 +1257,8 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 | `/` | Place le focus dans la recherche de la collection ; l’affiche d’abord sur un écran étroit |
 | `S` | Ouvre l'éditeur de piles pour la sélection explicite (mode édition ; réassignable, peut rester non assignée) |
 | `Ctrl+Maj+S` / `Cmd+Maj+S` | Empile aussitôt la sélection explicite non empilée dans l’ordre de sélection, la première photo servant de couverture (mode édition ; les membres de piles existantes ouvrent l’éditeur) |
-| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification tant que sa barre de notification [Annuler](#annuler) est affichée (toutes les pages ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification : actionne la barre de notification [Annuler](#annuler) tant qu’elle est affichée, sinon restaure l’entrée la plus récente de l’[Historique des modifications](#historique-des-modifications) (toutes les pages ; l’historique en mode édition uniquement ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rétablit la dernière modification annulée depuis l’[Historique des modifications](#historique-des-modifications) (toutes les pages, mode édition ; pas dans les champs de texte ni les dialogues) |
 | `B` | Affiche / masque la barre latérale de filtres |
 | `V` | Parcourt les dispositions grille, mosaïque et liste |
 | `?` | Affiche la référence des raccourcis clavier (sur chaque page ; aussi dans menu utilisateur → Aide) |
@@ -1274,7 +1275,7 @@ Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre 
 
 ## Annuler
 
-Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel.
+Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel. Sans barre affichée, la touche annule depuis l’[Historique des modifications](#historique-des-modifications).
 
 - Les changements groupés d’indicateurs s’appliquent aussitôt et s’annulent en les inversant (jusqu’à 500 photos).
 - L’annulation d’une note rétablit uniquement les étoiles, en préservant les autres indicateurs. Elle exige un instantané observé complet d’au plus 500 photos et vérifie les changements ultérieurs connus localement ; il ne s’agit pas de l’opération d’historique qui vérifie les conflits côté serveur.
@@ -1600,6 +1601,7 @@ Passez en revue et restaurez vos modifications récentes dans toute la biblioth�
 - **La restauration est tout ou rien.** Elle est refusée si la valeur d'une photo a changé depuis, même si elle est revenue en arrière. La modification de revue privée d'un autre compte ne bloque pas la vôtre. Les rescans, imports et Annuler peuvent aussi invalider des entrées plus anciennes.
 - Une entrée est masquée quand l'une de ses photos est supprimée ou n'est plus visible pour vous.
 - Une restauration ajoute sa propre entrée et marque l'originale comme restaurée.
+- **Annuler et rétablir au clavier.** En mode édition, sans barre Annuler affichée, `Ctrl+Z` / `Cmd+Z` restaure l’entrée la plus récente pas encore restaurée, et `Ctrl+Shift+Z` / `Cmd+Shift+Z` restaure l’entrée ajoutée par cette annulation, ce qui rétablit la modification. Une modification différée encore en attente est d’abord enregistrée. Une nouvelle modification met fin à la chaîne de rétablissement, et `Ctrl+Shift+Z` ne fait rien tant qu’une barre Annuler est affichée. Une entrée scindée en parties est annulée une partie par appui. Un conflit affiche « Des photos ont changé depuis cette action » et n’écrit rien ; comme annuler une modification change ses photos, une modification plus ancienne des mêmes photos signale alors aussi un conflit. La galerie se rafraîchit après chaque restauration. Un Annuler court qui réécrit les valeurs précédentes (indicateurs groupés, notes) est lui-même une nouvelle entrée : un nouveau `Ctrl+Z` annule donc cette réécriture. En lecture seule, les touches ne font rien.
 
 ### Traitement et reçus
 

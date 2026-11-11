@@ -1255,7 +1255,8 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | `/` | Foca a busca da coleção; primeiro a exibe em telas estreitas |
 | `S` | Abre o editor de pilhas para a seleção explícita (modo de edição; remapeável, pode ficar sem atribuição) |
 | `Ctrl+Shift+S` / `Cmd+Shift+S` | Empilha de imediato a seleção explícita sem pilha pela ordem de seleção, com a primeira foto como capa (modo de edição; membros de pilhas existentes abrem o editor) |
-| `Ctrl+Z` / `Cmd+Z` | Desfaz a última alteração enquanto sua barra de aviso [Desfazer](#desfazer) estiver visível (todas as páginas; não em campos de texto nem diálogos) |
+| `Ctrl+Z` / `Cmd+Z` | Desfaz a última alteração: aciona a barra de aviso [Desfazer](#desfazer) enquanto estiver visível; caso contrário, restaura a entrada mais recente do [Histórico de organização](#histórico-de-organização) (todas as páginas; o histórico só no modo de edição; não em campos de texto nem diálogos) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Refaz a última alteração desfeita a partir do [Histórico de organização](#histórico-de-organização) (todas as páginas, modo de edição; não em campos de texto nem diálogos) |
 | `B` | Mostra / oculta a barra lateral de filtros |
 | `V` | Alterna entre grade, mosaico e lista |
 | `?` | Mostra a referência de atalhos de teclado (em todas as páginas; também no menu do usuário → Ajuda) |
@@ -1272,7 +1273,7 @@ Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo
 
 ## Desfazer
 
-As alterações em lote de favorito/rejeição/avaliação e as confirmações adiadas de triagem mostram uma barra de aviso com **Desfazer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` aciona-a enquanto está visível; num campo de texto, a tecla mantém a função habitual.
+As alterações em lote de favorito/rejeição/avaliação e as confirmações adiadas de triagem mostram uma barra de aviso com **Desfazer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` aciona-a enquanto está visível; num campo de texto, a tecla mantém a função habitual. Sem barra visível, a tecla desfaz a partir do [Histórico de organização](#histórico-de-organização).
 
 - As alterações de marcadores em lote aplicam-se de imediato e são desfeitas revertendo-as (até 500 fotos).
 - Desfazer uma avaliação restaura apenas as estrelas, preservando os outros marcadores. Exige uma captura observada completa de, no máximo, 500 fotos e verifica as alterações posteriores conhecidas localmente; não é a operação do histórico que verifica conflitos no servidor.
@@ -1598,6 +1599,7 @@ Reveja as edições recentes em toda a biblioteca e restaure os valores anterior
 - **Restaurar é tudo ou nada.** É recusado se o valor de qualquer foto mudou desde então, mesmo que tenha voltado ao que era. A edição de revisão privada de outra conta não bloqueia a sua. Novas varreduras, importações e Desfazer também podem invalidar entradas mais antigas.
 - Uma entrada fica oculta quando uma das suas fotos é excluída ou deixa de ser visível para você.
 - Um restauro adiciona a sua própria entrada e marca a original como restaurada.
+- **Desfazer e refazer pelo teclado.** No modo de edição, sem uma barra Desfazer visível, `Ctrl+Z` / `Cmd+Z` restaura a entrada mais recente ainda não restaurada, e `Ctrl+Shift+Z` / `Cmd+Shift+Z` restaura a entrada que esse desfazer adicionou, o que refaz a alteração. Uma alteração adiada que ainda aguarda ser guardada é guardada primeiro. Uma nova alteração termina a cadeia de refazer, e `Ctrl+Shift+Z` não faz nada enquanto uma barra Desfazer estiver visível. Uma entrada dividida em partes é desfeita uma parte por cada toque na tecla. Um conflito mostra «As fotos mudaram desde esta ação» e não escreve nada; como desfazer uma alteração muda as suas fotos, uma alteração mais antiga das mesmas fotos passa também a indicar um conflito. A galeria é atualizada após cada restauro. Um Desfazer curto que volta a escrever os valores anteriores (marcas em lote, avaliações) é ele próprio uma nova entrada, pelo que outro `Ctrl+Z` reverte essa escrita. No modo só de leitura, as teclas não fazem nada.
 
 ### Processamento e comprovativos
 

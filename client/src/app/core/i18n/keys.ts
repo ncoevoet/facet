@@ -3606,6 +3606,10 @@ export const I18N = {
     action: "undo.action",
     restored: "undo.restored",
     restore_failed: "undo.restore_failed",
+    history_undone: "undo.history_undone",
+    history_redone: "undo.history_redone",
+    history_nothing_to_undo: "undo.history_nothing_to_undo",
+    history_nothing_to_redo: "undo.history_nothing_to_redo",
   },
   cull: {
     file_preview: {
@@ -3687,6 +3691,7 @@ export const I18N = {
     stack: "shortcuts.stack",
     quick_stack: "shortcuts.quick_stack",
     undo: "shortcuts.undo",
+    redo: "shortcuts.redo",
     unassigned: "shortcuts.unassigned",
     stack_hint: "shortcuts.stack_hint",
     keymap_title: "shortcuts.keymap_title",

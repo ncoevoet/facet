@@ -1258,7 +1258,8 @@ Los atajos de una sola tecla están inactivos mientras el foco está en un campo
 | `/` | Enfoca la búsqueda de la colección; la muestra primero en pantallas estrechas |
 | `S` | Abre el editor de pilas para la selección explícita (modo de edición; reasignable, puede quedar sin asignar) |
 | `Ctrl+Mayús+S` / `Cmd+Mayús+S` | Apila al instante la selección explícita sin pila en orden de selección, con la primera foto como portada (modo de edición; los miembros de pilas existentes abren el editor) |
-| `Ctrl+Z` / `Cmd+Z` | Deshace el último cambio mientras su barra de aviso [Deshacer](#deshacer) está visible (todas las páginas; no en campos de texto ni diálogos) |
+| `Ctrl+Z` / `Cmd+Z` | Deshace el último cambio: pulsa la barra de aviso [Deshacer](#deshacer) mientras está visible y, si no, restaura la entrada más reciente del [Historial de organización](#historial-de-organización) (todas las páginas; el historial solo en modo de edición; no en campos de texto ni diálogos) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rehace el último cambio deshecho desde el [Historial de organización](#historial-de-organización) (todas las páginas, modo de edición; no en campos de texto ni diálogos) |
 | `B` | Muestra / oculta la barra lateral de filtros |
 | `V` | Alterna entre cuadrícula, mosaico y lista |
 | `?` | Muestra la referencia de atajos de teclado (todas las páginas; también en menú de usuario → Ayuda) |
@@ -1275,7 +1276,7 @@ Usa **Copiar imagen** para copiar una representación PNG y pegarla en otra apli
 
 ## Deshacer
 
-Los cambios por lotes de favorito/rechazo/valoración y las confirmaciones aplazadas de descarte muestran una barra de aviso con **Deshacer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` la pulsa mientras está visible; en un campo de texto, la tecla conserva su función habitual.
+Los cambios por lotes de favorito/rechazo/valoración y las confirmaciones aplazadas de descarte muestran una barra de aviso con **Deshacer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` la pulsa mientras está visible; en un campo de texto, la tecla conserva su función habitual. Si no hay ninguna barra visible, la tecla deshace desde el [Historial de organización](#historial-de-organización).
 
 - Los cambios de indicadores por lotes se aplican al instante y se deshacen invirtiéndolos (hasta 500 fotos).
 - Deshacer una valoración restaura solo las estrellas y conserva los demás indicadores. Requiere una captura observada completa de un máximo de 500 fotos y comprueba los cambios posteriores conocidos localmente; no es la operación del historial que comprueba conflictos en el servidor.
@@ -1601,6 +1602,7 @@ Revisa las ediciones recientes en toda la biblioteca y restaura los valores ante
 - **Restaurar es todo o nada.** Se rechaza si el valor de alguna foto ha cambiado desde entonces, aunque se haya vuelto a cambiar. La edición de revisión privada de otra cuenta no bloquea la tuya. Los reescaneos, las importaciones y Deshacer también pueden invalidar entradas más antiguas.
 - Una entrada se oculta cuando una de sus fotos se elimina o deja de ser visible para ti.
 - Una restauración añade su propia entrada y marca la original como restaurada.
+- **Deshacer y rehacer con el teclado.** En modo de edición y sin una barra Deshacer visible, `Ctrl+Z` / `Cmd+Z` restaura la entrada más reciente que aún no se ha restaurado, y `Ctrl+Shift+Z` / `Cmd+Shift+Z` restaura la entrada que añadió ese deshacer, lo que rehace el cambio. Un cambio aplazado que aún espera guardarse se guarda primero. Un cambio nuevo termina la cadena de rehacer, y `Ctrl+Shift+Z` no hace nada mientras se muestra una barra Deshacer. Una entrada dividida en partes se deshace una parte por pulsación. Un conflicto muestra «Hay fotos modificadas desde esta acción» y no escribe nada; como deshacer un cambio modifica sus fotos, un cambio más antiguo de las mismas fotos indica después también un conflicto. La galería se actualiza tras cada restauración. Un Deshacer breve que vuelve a escribir los valores anteriores (marcas por lotes, valoraciones) es en sí una entrada nueva, así que otro `Ctrl+Z` revierte esa escritura. En modo de solo lectura, las teclas no hacen nada.
 
 ### Procesamiento y comprobantes
 

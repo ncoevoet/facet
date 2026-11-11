@@ -1,4 +1,4 @@
-import { SHORTCUT_REGISTRY, shareScope, UNDO_SHORTCUT_ROW } from './shortcut-registry';
+import { REDO_SHORTCUT_ROW, SHORTCUT_REGISTRY, shareScope, UNDO_SHORTCUT_ROW } from './shortcut-registry';
 import { assignableKey, DEFAULT_KEYMAP } from './keyboard-mapping.service';
 import { galleryShortcutSection, photoShortcutSection } from '../../features/gallery/gallery-shortcuts';
 import { CULLING_SHORTCUT_SECTIONS, STACK_SHORTCUT_SECTIONS } from '../../features/gallery/culling-shortcuts';
@@ -50,5 +50,21 @@ describe('SHORTCUT_REGISTRY', () => {
     expect(photoShortcutSection(DEFAULT_KEYMAP).rows).toContain(UNDO_SHORTCUT_ROW);
     expect(CULLING_SHORTCUT_SECTIONS[0].rows).toContain(UNDO_SHORTCUT_ROW);
     expect(STACK_SHORTCUT_SECTIONS[0].rows).toContain(UNDO_SHORTCUT_ROW);
+  });
+
+  it('lists Ctrl/Cmd+Shift+Z right after Ctrl/Cmd+Z wherever the Undo row is', () => {
+    const sections = [galleryShortcutSection(DEFAULT_KEYMAP), photoShortcutSection(DEFAULT_KEYMAP), ...CULLING_SHORTCUT_SECTIONS, ...STACK_SHORTCUT_SECTIONS];
+    for (const { rows } of sections) {
+      const undo = rows.indexOf(UNDO_SHORTCUT_ROW);
+      if (undo >= 0) expect(rows[undo + 1]).toBe(REDO_SHORTCUT_ROW);
+      else expect(rows).not.toContain(REDO_SHORTCUT_ROW);
+    }
+  });
+
+  it('gives the fixed undo/redo chords a modifier, so no remappable key can collide with them', () => {
+    for (const row of [UNDO_SHORTCUT_ROW, REDO_SHORTCUT_ROW]) {
+      expect(row.keys[0]).toBe('⌘/Ctrl');
+      expect(assignableKey(row.keys.join('+'))).toBeNull();
+    }
   });
 });

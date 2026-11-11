@@ -3566,7 +3566,11 @@
   "undo": {
     "action": "Desfazer",
     "restored": "Ação desfeita",
-    "restore_failed": "Não foi possível desfazer"
+    "restore_failed": "Não foi possível desfazer",
+    "history_undone": "Desfeito: {kind} · Fotos: {count}",
+    "history_redone": "Refeito: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "Nada para desfazer no histórico",
+    "history_nothing_to_redo": "Nada para refazer no histórico"
   },
   "cull": {
     "file_preview": {
@@ -3647,7 +3651,8 @@
     "key_reserved": "Essa tecla é reservada",
     "stack": "Empilhar fotos selecionadas (apenas edição)",
     "quick_stack": "Empilhar rapidamente a seleção (pilhas existentes abrem o editor)",
-    "undo": "Desfazer (enquanto a barra Desfazer estiver visível)",
+    "undo": "Desfazer (a ação da barra Desfazer ou, se não houver, a última alteração do histórico)",
+    "redo": "Refazer a última alteração desfeita a partir do histórico",
     "unassigned": "Não atribuído",
     "stack_hint": "Empilhar fotos ({key})",
     "keymap_title": "Personalizar atalhos"
