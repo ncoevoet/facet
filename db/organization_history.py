@@ -58,10 +58,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
         scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 1048576),
         part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0,
-        origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo')))""")
-    if 'origin' not in {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}:
+        origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo')),
+        reverts INTEGER)""")
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}
+    if 'origin' not in columns:
         # Entries recorded before reverts were labelled read as actions.
         conn.execute("ALTER TABLE organization_history ADD COLUMN origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo'))")
+    if 'reverts' not in columns:
+        # The id of the entry a revert restored; NULL for an action and for older reverts.
+        conn.execute('ALTER TABLE organization_history ADD COLUMN reverts INTEGER')
     conn.execute('CREATE INDEX IF NOT EXISTS organization_history_owner ON organization_history(owner,id DESC)')
     # Direct external SQLite writers may not enable FK enforcement. Remove all
     # scopes on deletion anyway, so recreating the same path cannot reuse a revision.
@@ -142,14 +147,18 @@ def revert_origin(origin: str) -> str:
 
 
 def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-           before: dict[str, dict[str, Any]], *, origin: str = 'action') -> list[int]:
+           before: dict[str, dict[str, Any]], *, origin: str = 'action',
+           reverts: int | None = None) -> list[int]:
     after = snapshot(conn, kind, scope, list(before))
     present = {path: old for path, old in before.items() if path in after}
     if all(old['values'] == after[path]['values'] for path, old in present.items()):
         return []
     # Whole-stack Undo must include unchanged retained members too. A stack
     # action cannot be split: each part would restore incomplete membership.
-    changes = [dict(path=path, before=old['values'], after=after[path]['values'], revision=after[path]['revision'])
+    # from_revision is the photo's revision before the edit: with revision (after it)
+    # it lets a revert chain prove nothing else wrote in between (revert_chain_holds).
+    changes = [dict(path=path, before=old['values'], after=after[path]['values'], revision=after[path]['revision'],
+                    from_revision=old['revision'])
                for path, old in present.items() if kind == 'stack' or old['values'] != after[path]['values']]
     # Parts preserve existing unbounded filtered-review edits. A single photo
     # that cannot be represented is rejected; the enclosing edit rolls back.
@@ -160,7 +169,7 @@ def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
         parts.append(changes)
     else:
         parts = split_parts(changes, max_photos=MAX_PHOTOS, max_bytes=MAX_BYTES)
-    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin)
+    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts)
 
 
 def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: int) -> list[list[dict[str, Any]]]:
@@ -183,15 +192,50 @@ def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: in
 
 
 def store_parts(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-                parts: list[list[dict[str, Any]]], *, max_entries: int, origin: str = 'action') -> list[int]:
+                parts: list[list[dict[str, Any]]], *, max_entries: int, origin: str = 'action',
+                reverts: int | None = None) -> list[int]:
     """Store prevalidated receipt parts within the caller's transaction."""
     entries: list[int] = []
     for index, part in enumerate(parts, 1):
-        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin) VALUES (?,?,?,?,?,?,?)',
-                     (owner, kind, scope, encode(part), index, len(parts), origin))
+        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin,reverts) VALUES (?,?,?,?,?,?,?,?)',
+                     (owner, kind, scope, encode(part), index, len(parts), origin, reverts))
         entry_id = cursor.lastrowid
         if entry_id is None:
             raise ValueError('Organization history entry ID is unavailable')
         entries.append(entry_id)
     conn.execute('DELETE FROM organization_history WHERE owner=? AND id NOT IN (SELECT id FROM organization_history WHERE owner=? ORDER BY id DESC LIMIT ?)', (owner, owner, max_entries))
     return entries
+
+
+def revert_chain_holds(conn: sqlite3.Connection, entry: sqlite3.Row, change: dict[str, Any],
+                       current: dict[str, Any]) -> bool:
+    """Whether ``current`` (a photo's values and revision) is exactly the state ``change`` left,
+    once the later entries that were reverted are set aside.
+
+    Undoing B after A writes A's after-state back, but under a new revision, so a
+    plain revision check refuses to undo A next. Walk back from the current state
+    instead: while it is the after-state of a later revert record L, step to the state
+    the entry L restored (S) started from: S's before values and its from_revision.
+    Every step matches values and revisions exactly, so any write that history did not
+    record, an external one included, breaks the chain and the revert is refused.
+    Only revert records are crossed: a later ordinary change ends the walk.
+    """
+    target = (change['after'], change['revision'])
+    token = (current['values'], current['revision'])
+    later = conn.execute(
+        'SELECT id,payload,reverts FROM organization_history WHERE owner=? AND kind=? AND scope=? AND id>? ORDER BY id DESC',
+        (entry['owner'], entry['kind'], entry['scope'], entry['id'])).fetchall()
+    changes = {row[0]: {c['path']: c for c in json.loads(row[1])} for row in later}
+    reverts = {row[0]: row[2] for row in later}
+    path = change['path']
+    for _ in range(len(later) + 1):
+        if token == target:
+            return True
+        restored = next((reverts[entry_id] for entry_id, by_path in changes.items()
+                         if reverts[entry_id] is not None and path in by_path
+                         and (by_path[path]['after'], by_path[path]['revision']) == token), None)
+        start = changes.get(restored, {}).get(path) if restored is not None else None
+        if start is None or 'from_revision' not in start:
+            return False
+        token = (start['before'], start['from_revision'])
+    return False

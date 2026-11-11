@@ -99,7 +99,7 @@ def test_upgrade_adds_origin_and_reads_old_entries_as_actions(tmp_path):
     conn.execute("INSERT INTO organization_history(owner,kind,scope,payload,part,parts) VALUES ('','gps','','[]',1,1)")
     init_schema(conn)
     init_schema(conn)  # idempotent on the upgraded table
-    assert conn.execute('SELECT origin FROM organization_history').fetchall() == [('action',)]
+    assert conn.execute('SELECT origin,reverts FROM organization_history').fetchall() == [('action', None)]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin) VALUES ('','gps','','[]',1,1,'other')")
     conn.close()
@@ -131,7 +131,127 @@ def test_logical_restore_records_undo_then_redo(tmp_path):
     assert undo[1] == 'undo'
     history.restore(conn, 'alice', 'alice', undo[0], labels, visibility_sql='1=1')
     assert review.read(conn, key, 'alice', labels)['values']['star_rating'] == 4
-    assert conn.execute('SELECT origin,reverted FROM organization_history ORDER BY id').fetchall() == [
-        ('action', 1), ('undo', 1), ('redo', 0)]
+    assert conn.execute('SELECT origin,reverted,reverts FROM organization_history ORDER BY id').fetchall() == [
+        ('action', 1, None), ('undo', 1, entry), ('redo', 0, undo[0])]
     conn.commit()
     conn.close()
+
+
+# --- Revert chains: consecutive undos and redos on the same photo ---------------
+
+def _rate(client, path, rating):
+    assert client.post('/api/photos/batch_rating', json=dict(photo_paths=[path], rating=rating)).status_code == 200
+
+
+def _stars(path):
+    with get_db() as conn:
+        return conn.execute('SELECT star_rating FROM photos WHERE path=?', (path,)).fetchone()[0]
+
+
+def _undo(client):
+    """What Ctrl+Z does: revert the newest entry not yet reverted that is not an undo."""
+    target = next(e for e in _entries(client) if not e['reverted'] and e['origin'] != 'undo')
+    return client.post(f"/api/organization_history/{target['id']}/revert")
+
+
+def _redo(client):
+    """What Ctrl+Shift+Z does: revert the newest undo not yet reverted."""
+    target = next(e for e in _entries(client) if e['origin'] == 'undo' and not e['reverted'])
+    return client.post(f"/api/organization_history/{target['id']}/revert")
+
+
+@pytest.mark.parametrize('ratings', [(3, 4), (3, 4, 5)])
+def test_consecutive_undos_on_one_photo_walk_back_to_the_original(edition_client, seed_photos_prefix, ratings):
+    path = '/history-chain/a.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='a.jpg', star_rating=0)])
+    for rating in ratings:
+        _rate(edition_client, path, rating)
+    for expected in reversed((0, *ratings[:-1])):
+        response = _undo(edition_client)
+        assert response.status_code == 200, response.text
+        assert _stars(path) == expected
+
+
+def test_undo_undo_redo_redo_returns_to_the_latest_rating(edition_client, seed_photos_prefix):
+    path = '/history-chain/b.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='b.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    _rate(edition_client, path, 4)
+    for step, expected in ((_undo, 3), (_undo, 0), (_redo, 3), (_redo, 4)):
+        response = step(edition_client)
+        assert response.status_code == 200, response.text
+        assert _stars(path) == expected
+    # And back down again through the redone entries.
+    assert _undo(edition_client).status_code == 200 and _stars(path) == 3
+    assert _undo(edition_client).status_code == 200 and _stars(path) == 0
+
+
+def test_an_external_write_after_the_undo_still_refuses(edition_client, seed_photos_prefix):
+    path = '/history-chain/c.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='c.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    _rate(edition_client, path, 4)
+    assert _undo(edition_client).status_code == 200
+    with get_db() as conn, conn:
+        # Changed and changed back: the value matches, the revision does not.
+        conn.execute('UPDATE photos SET star_rating=5 WHERE path=?', (path,))
+        conn.execute('UPDATE photos SET star_rating=3 WHERE path=?', (path,))
+    refused = _undo(edition_client)
+    assert refused.status_code == 409
+    assert refused.json()['detail'] == 'Photos changed since this action; nothing was restored'
+    assert _stars(path) == 3
+
+
+def test_an_external_write_between_the_two_actions_still_refuses(edition_client, seed_photos_prefix):
+    path = '/history-chain/d.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='d.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET star_rating=1 WHERE path=?', (path,))
+        conn.execute('UPDATE photos SET star_rating=3 WHERE path=?', (path,))
+    _rate(edition_client, path, 4)
+    assert _undo(edition_client).status_code == 200
+    assert _stars(path) == 3
+    assert _undo(edition_client).status_code == 409
+    assert _stars(path) == 3
+
+
+def test_a_later_ordinary_change_back_is_not_crossed(edition_client, seed_photos_prefix):
+    path = '/history-chain/e.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='e.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    first = _entries(edition_client)[0]
+    _rate(edition_client, path, 4)
+    _rate(edition_client, path, 3)
+    # The value is back to what the first action left, but by a new action, not an undo.
+    assert edition_client.post(f"/api/organization_history/{first['id']}/revert").status_code == 409
+    assert _stars(path) == 3
+
+
+def test_entries_recorded_without_from_revision_keep_the_exact_check(edition_client, seed_photos_prefix):
+    import json
+    path = '/history-chain/f.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='f.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    _rate(edition_client, path, 4)
+    with get_db() as conn, conn:
+        # As an entry recorded before from_revision existed.
+        for entry_id, payload in conn.execute('SELECT id,payload FROM organization_history').fetchall():
+            changes = [{k: v for k, v in c.items() if k != 'from_revision'} for c in json.loads(payload)]
+            conn.execute('UPDATE organization_history SET payload=? WHERE id=?', (json.dumps(changes), entry_id))
+    assert _undo(edition_client).status_code == 200
+    assert _undo(edition_client).status_code == 409
+
+
+def test_list_stops_calling_an_entry_superseded_once_later_ones_were_undone(edition_client, seed_photos_prefix):
+    path = '/history-chain/g.jpg'
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename='g.jpg', star_rating=0)])
+    _rate(edition_client, path, 3)
+    _rate(edition_client, path, 4)
+    assert [e['superseded'] for e in _entries(edition_client)] == [False, True]
+    assert _undo(edition_client).status_code == 200
+    # Newest first: the undo entry, the reverted 4 (its own undo supersedes it), the 3 (restorable again).
+    assert [(e['origin'], e['reverted'], e['superseded']) for e in _entries(edition_client)] == [
+        ('undo', False, False), ('action', True, True), ('action', False, False)]
+    _rate(edition_client, path, 5)
+    assert _entries(edition_client)[-1]['superseded'] is True

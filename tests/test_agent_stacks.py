@@ -49,7 +49,10 @@ def test_create_read_update_unstack_undo_preserve_decisions(edition):
     assert deleted['ok'] and deleted['data']['stack'] is None
     assert env.call(token, 'get_photo_stack', dict(path=P[0]))['data'] is None
     assert env.call(token, 'undo_photo_stack', deleted['data']['undo'])['ok']
-    assert not env.call(token, 'undo_photo_stack', original['undo'])['ok']
+    # Every change since the create was undone again, so the create itself can now be
+    # undone: the revert chain crosses the undone update and the undone unstack.
+    assert env.call(token, 'undo_photo_stack', original['undo'])['ok']
+    assert env.call(token, 'get_photo_stack', dict(path=P[0]))['data'] is None
     with get_db() as conn:
         rows = conn.execute('SELECT star_rating,is_kept,is_rejected FROM photos WHERE path IN (?,?,?,?)', P).fetchall()
     assert [tuple(row) for row in rows] == [(3, 1, 0)] * 4

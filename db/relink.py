@@ -70,7 +70,7 @@ _AUXILIARY_COLUMNS = {
     'photo_stack_members': {'stack_id', 'owner', 'photo_path', 'position'},
     'stack_suggestion_dismissals': {'owner', 'key', 'kind', 'size', 'photo_path'},
     'organization_clock': {'id', 'revision'},
-    'organization_history': {'id', 'owner', 'kind', 'scope', 'created_at', 'payload', 'part', 'parts', 'reverted', 'origin'},
+    'organization_history': {'id', 'owner', 'kind', 'scope', 'created_at', 'payload', 'part', 'parts', 'reverted', 'origin', 'reverts'},
 }
 
 

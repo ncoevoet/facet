@@ -13,7 +13,7 @@ from api.db_helpers import (
     after_commit, get_visibility_clause, is_locked_error, record_label_origin, retry_on_locked,
 )
 from api.models.organization_history import OrganizationHistory, OrganizationRevert
-from db.organization_history import FIELDS, record, revert_origin, snapshot
+from db.organization_history import FIELDS, record, revert_chain_holds, revert_origin, snapshot
 from db import stacks
 from db.maintenance import evict_derived_stats_cache
 from api.routers.stacks import stack_owner
@@ -75,14 +75,21 @@ def list_history(response: Response, user: CurrentUser = Depends(require_edition
         conn.execute('BEGIN')
         entries = []
         # Rows arrive newest first, so `newer` holds what later entries of the same
-        # kind and scope (the pair `_revert` snapshots by) already touched.
-        newer: dict[tuple[str, str], set[str]] = {}
+        # kind and scope (the pair `_revert` snapshots by) already touched, with the
+        # entry each one restored (if a revert) and whether it was itself reverted.
+        newer: dict[tuple[str, str], list[tuple[set[str], Optional[int], bool]]] = {}
         for row in conn.execute("SELECT * FROM organization_history WHERE (owner=? AND kind!='stack') OR (owner=? AND kind='stack') ORDER BY id DESC LIMIT 50", (user.user_id or '', stack_owner(user.user_id))):
             changes = json.loads(row['payload'])
             touched = {change.get('path') or f"asset:{change.get('asset_id')}" for change in changes}
-            seen = newer.setdefault((row['kind'], row['scope']), set())
-            superseded = not touched.isdisjoint(seen)
-            seen |= touched
+            seen = newer.setdefault((row['kind'], row['scope']), [])
+            # A later entry that was reverted, or a revert of an entry later than this
+            # one, cancels out: undoing B after A leaves A restorable (revert_chain_holds).
+            # Grouped-photo reviews keep the exact check, so any later entry supersedes them.
+            chained = row['kind'] != 'logical_review'
+            superseded = any(not paths.isdisjoint(touched)
+                             and not (chained and (reverted or (reverts is not None and reverts > row['id'])))
+                             for paths, reverts, reverted in seen)
+            seen.append((touched, row['reverts'], bool(row['reverted'])))
             if row['kind'] == 'logical_review':
                 context = _logical_context(conn, user, row, changes)
                 if context is None:
@@ -140,7 +147,7 @@ def _revert(entry_id: int, user: CurrentUser, kind_filter: Optional[str] = None)
             raise HTTPException(404, 'History entry not available', headers=headers)
         kind, scope = entry['kind'], entry['scope']
         current = snapshot(conn, kind, scope, [change['path'] for change in changes])
-        if entry['reverted'] or any(current[c['path']]['values'] != c['after'] or current[c['path']]['revision'] != c['revision'] for c in changes):
+        if entry['reverted'] or not all(revert_chain_holds(conn, entry, c, current[c['path']]) for c in changes):
             raise HTTPException(409, 'Photos changed since this action; nothing was restored', headers=headers)
         if kind == 'stack':
             try:
@@ -158,7 +165,7 @@ def _revert(entry_id: int, user: CurrentUser, kind_filter: Optional[str] = None)
             else:
                 conn.execute(f"UPDATE photos SET {','.join(f'{field}=?' for field in fields)} WHERE path=?",
                              [*change['before'], change['path']])
-        record(conn, entry['owner'], kind, scope, current, origin=revert_origin(entry['origin']))
+        record(conn, entry['owner'], kind, scope, current, origin=revert_origin(entry['origin']), reverts=entry_id)
         conn.execute('UPDATE organization_history SET reverted=1 WHERE id=?', (entry_id,))
         if kind == 'review':
             record_label_origin(conn, user.is_agent_request, user.user_id, list(current))

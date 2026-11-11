@@ -27,7 +27,7 @@ def capture(conn, asset_id, owner, file_labels):
                 values=[state['values'][field] for field in FIELDS], overrides=overrides)
 
 
-def record(conn, actor, owner, before, after, *, physical_before=None, origin='action'):
+def record(conn, actor, owner, before, after, *, physical_before=None, origin='action', reverts=None):
     if not conn.in_transaction or not isinstance(actor, str) or not isinstance(owner, str):
         raise AssetConflict('A scoped history transaction is required')
     changes = []
@@ -55,7 +55,7 @@ def record(conn, actor, owner, before, after, *, physical_before=None, origin='a
     except ValueError as exc:
         raise AssetConflict('Logical history entry is too large') from exc
     with review._transaction(conn):
-        return store_parts(conn, actor, 'logical_review', owner, parts, max_entries=MAX_ENTRIES, origin=origin)
+        return store_parts(conn, actor, 'logical_review', owner, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts)
 
 
 def restore(conn, actor, owner, entry_id, file_labels, *, visibility_sql, visibility_params=()):
@@ -112,6 +112,6 @@ def restore(conn, actor, owner, entry_id, file_labels, *, visibility_sql, visibi
                 conn.execute(f'UPDATE photos SET {",".join(f"{field}=?" for field in fields)} WHERE path=?',
                              [*change['before'], change['path']])
         restored = {key: capture(conn, key, owner, file_labels) for key in current}
-        record(conn, actor, owner, current, restored, physical_before=physical_current, origin=revert_origin(entry[2]))
+        record(conn, actor, owner, current, restored, physical_before=physical_current, origin=revert_origin(entry[2]), reverts=entry_id)
         conn.execute('UPDATE organization_history SET reverted=1 WHERE id=?', (entry_id,))
     return len(changes)
