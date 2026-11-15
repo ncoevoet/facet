@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.auth import CurrentUser, require_authenticated, require_edition
 from api.config import is_multi_user_enabled
 from api.database import get_async_db, get_db
-from api.db_helpers import get_visibility_clause, retry_on_locked
+from api.db_helpers import photo_is_visible, retry_on_locked
 from api.models.photo_objects import (PhotoObject, PhotoObjectCreate, PhotoObjectDelete,
                                       PhotoObjectsResponse)
 from api.routers.faces import _require_writable_photo
@@ -31,12 +31,8 @@ def _row(row) -> PhotoObject:
 @router.get('/api/photo/objects', response_model=PhotoObjectsResponse)
 async def list_photo_objects(path: str, user: CurrentUser = Depends(require_authenticated)):
     """The objects marked on one photo; empty for a photo the caller cannot see."""
-    vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
     async with get_async_db() as conn:
-        cur = await conn.execute(f'SELECT 1 FROM photos WHERE path = ? AND {vis_sql}', [path, *vis_params])
-        visible = await cur.fetchone()
-        await cur.close()
-        if not visible:
+        if not await photo_is_visible(conn, path, user.user_id if user else None):
             return {'objects': []}
         cur = await conn.execute(
             'SELECT id, label, x1, y1, x2, y2 FROM photo_objects WHERE photo_path = ? ORDER BY id', (path,))

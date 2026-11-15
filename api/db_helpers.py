@@ -1698,6 +1698,15 @@ def scope_cache_key(prefix, *parts):
     return f"{prefix}_{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
+async def photo_is_visible(conn, path, user_id) -> bool:
+    """Whether ``path`` is a photo of this library that the caller may see."""
+    vis_sql, vis_params = get_visibility_clause(user_id)
+    cur = await conn.execute(f'SELECT 1 FROM photos WHERE path = ? AND {vis_sql}', [path, *vis_params])
+    row = await cur.fetchone()
+    await cur.close()
+    return row is not None
+
+
 def get_visibility_clause(user_id, table_alias='photos'):
     """Returns (sql_fragment, params) for photo visibility in multi-user mode.
 
