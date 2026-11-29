@@ -1682,8 +1682,8 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `hide_brackets` | `true` | 默认只显示包围曝光组的基准曝光 |
 | `hide_panoramas` | `true` | 默认每组全景只显示一张代表帧 |
 | `hide_details` | `true` | 默认在卡片上隐藏照片详情 |
-| `tooltip_mode` | `"panel"` | 提示触发方式：`"hover"`、`"click"`、`"off"` 或 `"panel"`（停靠侧栏）；取代 `hide_tooltip` |
-| `panel_activation` | `"both"` | 在 `"panel"` 模式下切换停靠侧栏所示照片的操作：`"hover"`、`"click"` 或 `"both"` |
+| `tooltip_mode` | `"panel"` | 提示触发方式：`"hover"`、`"click"`、`"off"` 或 `"panel"`（停靠侧栏）；取代 `hide_tooltip`；`"click"` 仅在选择模式下生效（其外点击会打开照片），因此在手机上不可用，因为选择时提示已关闭 |
+| `panel_activation` | `"both"` | 在 `"panel"` 模式下切换停靠侧栏所示照片的操作：`"hover"`、`"click"` 或 `"both"`；点击部分仅在选择模式下生效 |
 | `hide_rejected` | `true` | 默认隐藏已淘汰照片 |
 | `gallery_mode` | `"mosaic"` | 默认的照片库布局（`"grid"` 或 `"mosaic"`） |
 | **allowed_origins** | | |

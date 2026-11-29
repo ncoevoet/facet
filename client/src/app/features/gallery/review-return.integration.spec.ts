@@ -88,6 +88,9 @@ describe('selection, comparison, explicit review and history restore through rea
     scroll.scrollTop = 180;
     const scrollTo = vi.fn((options: ScrollToOptions) => { if (options.top !== undefined) scroll.scrollTop = options.top; });
     Object.defineProperty(scroll, 'scrollTo', { value: scrollTo, configurable: true });
+    // Outside Select mode a click opens the photo, so enter the mode the way the toolbar Select does.
+    (gallery as unknown as { selectionAffordance: { set(v: boolean): void } }).selectionAffordance.set(true);
+    await render();
     for (const card of originalCards.slice(0, 6)) card.click();
     await render();
     expect([...store.selectedPaths()]).toEqual(selected);
@@ -115,6 +118,9 @@ describe('selection, comparison, explicit review and history restore through rea
     kept = true; write.flush({ count: 6 });
     await vi.waitFor(() => { sideData(); harness.detectChanges(); expect(store.selectedPaths().size).toBe(0); });
     expect(store.photos().slice(0, 6).every(photo => photo.is_kept)).toBe(true);
+    // Keep ended the mode with the selection; press Select again before the next click.
+    (gallery as unknown as { selectionAffordance: { set(v: boolean): void } }).selectionAffordance.set(true);
+    await render();
     cards()[6].click(); await render();
     expect([...store.selectedPaths()]).toEqual([rows[6].path]);
     // Use the actual history dialog and store; the global navigation opener is

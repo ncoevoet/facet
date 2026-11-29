@@ -1685,8 +1685,8 @@ Affichage et comportement de la galerie web.
 | `hide_brackets` | `true` | Afficher uniquement l'exposition de base de chaque bracketing par défaut |
 | `hide_panoramas` | `true` | N'afficher qu'une image représentative par panorama par défaut |
 | `hide_details` | `true` | Masquer les détails des photos sur les cartes par défaut |
-| `tooltip_mode` | `"panel"` | Déclencheur de l'infobulle : `"hover"`, `"click"`, `"off"` ou `"panel"` (rail ancré) ; remplace `hide_tooltip` |
-| `panel_activation` | `"both"` | Geste qui change la photo du rail ancré en mode `"panel"` : `"hover"`, `"click"` ou `"both"` |
+| `tooltip_mode` | `"panel"` | Déclencheur de l'infobulle : `"hover"`, `"click"`, `"off"` ou `"panel"` (rail ancré) ; remplace `hide_tooltip` ; `"click"` ne s'applique qu'en mode de sélection (hors de ce mode, un clic ouvre la photo) et est donc indisponible sur téléphone, où les infobulles sont désactivées pendant la sélection |
+| `panel_activation` | `"both"` | Geste qui change la photo du rail ancré en mode `"panel"` : `"hover"`, `"click"` ou `"both"` ; la partie clic ne s'applique qu'en mode de sélection |
 | `hide_rejected` | `true` | Masquer les photos rejetées par défaut |
 | `gallery_mode` | `"mosaic"` | Disposition de galerie par défaut (`"grid"` ou `"mosaic"`) |
 | **allowed_origins** | | |

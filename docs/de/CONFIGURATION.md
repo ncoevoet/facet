@@ -1693,8 +1693,8 @@ Anzeige und Verhalten der Web-Galerie.
 | `hide_brackets` | `true` | Standardmäßig nur die Basisbelichtung einer Belichtungsreihe anzeigen |
 | `hide_panoramas` | `true` | Standardmäßig nur ein repräsentatives Bild je Panorama zeigen |
 | `hide_details` | `true` | Fotodetails auf Karten standardmäßig ausblenden |
-| `tooltip_mode` | `"panel"` | Tooltip-Auslöser: `"hover"`, `"click"`, `"off"` oder `"panel"` (angedockte Leiste); ersetzt `hide_tooltip` |
-| `panel_activation` | `"both"` | Geste, die im Modus `"panel"` das Foto der angedockten Leiste wechselt: `"hover"`, `"click"` oder `"both"` |
+| `tooltip_mode` | `"panel"` | Tooltip-Auslöser: `"hover"`, `"click"`, `"off"` oder `"panel"` (angedockte Leiste); ersetzt `hide_tooltip`; `"click"` wirkt nur im Auswahlmodus (ein Klick außerhalb öffnet das Foto) und ist daher auf Telefonen nicht verfügbar, wo Tooltips beim Auswählen aus sind |
+| `panel_activation` | `"both"` | Geste, die im Modus `"panel"` das Foto der angedockten Leiste wechselt: `"hover"`, `"click"` oder `"both"`; der Klick-Anteil wirkt nur im Auswahlmodus |
 | `hide_rejected` | `true` | Abgelehnte Fotos standardmäßig ausblenden |
 | `gallery_mode` | `"mosaic"` | Standard-Galerie-Layout (`"grid"` oder `"mosaic"`) |
 | **allowed_origins** | | |

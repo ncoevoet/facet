@@ -1585,6 +1585,9 @@ describe('GalleryComponent', () => {
     }
 
     function clickCard(card: HTMLElement): void {
+      // Outside Select mode a click opens the photo; these specs exercise the select-mode click.
+      fixture!.componentInstance['selectionAffordance'].set(true);
+      fixture!.detectChanges();
       (card.querySelector('[role="button"]') as HTMLElement).click();
       fixture!.detectChanges();
     }
@@ -1629,6 +1632,188 @@ describe('GalleryComponent', () => {
         expect(markedCard(cards)).toBe(-1);
       });
     }
+    describe('a click opens the photo outside Select mode', () => {
+      const raw = (card: HTMLElement, init: MouseEventInit = {}) => {
+        card.querySelector<HTMLElement>('[role="button"]')!
+          .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ...init }));
+        fixture!.detectChanges();
+      };
+      const affordance = () => fixture!.componentInstance['selectionAffordance'];
+      let navigate: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        mockStore.toggleSelection.mockClear();
+        navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      });
+
+      it('navigates to /photo and never selects', () => {
+        const cards = render('grid', false);
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate.mock.calls[0][1]).toEqual(expect.objectContaining({ queryParams: { path: '/p2.jpg' } }));
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('Shift+click outside the mode opens and does not select a range', () => {
+        const cards = render('grid', false);
+        raw(cards[3], { shiftKey: true });
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('does not move the cursor or the panel photo', () => {
+        const cards = render('grid', false);
+        const before = fixture!.componentInstance['activeIndex']();
+        raw(cards[2]);
+        expect(fixture!.componentInstance['activeIndex']()).toBe(before);
+        expect(fixture!.componentInstance['tooltipPhoto']()).toBeNull();
+      });
+
+      it('toggles inside the mode and retargets the cursor', () => {
+        const cards = render('grid', false);
+        affordance().set(true);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+        expect(fixture!.componentInstance['activeIndex']()).toBe(2);
+      });
+
+      it('a selection made directly counts as the mode', () => {
+        const cards = render('grid', false);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+        mockStore.selectionCount.set(0);
+      });
+
+      it('the mode ends when a directly made selection drops to zero, so the next click opens', () => {
+        const cards = render('grid', false);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        mockStore.selectionCount.set(0);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('the mode started from the toolbar survives an empty selection', () => {
+        const cards = render('grid', false);
+        affordance().set(true);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        mockStore.selectionCount.set(0);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+      });
+
+      it('a click after a batch action ended the toolbar mode opens the photo and does not select', async () => {
+        (mockAuth['isEdition'] as Mock).mockReturnValue(true);
+        const cards = render('grid', false);
+        mockStore.photos.set(photos);
+        mockStore.clearSelection.mockImplementation(() => {
+          mockStore.selectedPaths.set(new Set());
+          mockStore.selectionCount.set(0);
+        });
+        mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot: new Map(), targeted: 1, count: 1 });
+        affordance().set(true);
+        mockStore.selectedPaths.set(new Set(['/p1.jpg'])); mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+
+        await fixture!.componentInstance.selectionActions.batchReview('kept');
+        fixture!.detectChanges();
+
+        expect(mockStore.batchReview).toHaveBeenCalled();
+        expect(affordance()()).toBe(false);
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      describe.each([
+        ['mosaic', 'mosaic', false],
+        ['windowed rows', 'mosaic', true],
+      ] as const)('in %s', (_name, mode, virtual) => {
+        it('opens outside the mode and never selects', () => {
+          const cards = render(mode, virtual);
+          raw(cards[cards.length - 2]);
+          expect(navigate).toHaveBeenCalledTimes(1);
+          expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+        });
+
+        it('toggles inside the mode and does not navigate', () => {
+          const cards = render(mode, virtual);
+          affordance().set(true);
+          fixture!.detectChanges();
+          raw(cards[cards.length - 2]);
+          expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+          expect(navigate).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('with the docked rail open on a photo (panel mode)', () => {
+        const panelPhotos = [0, 1, 2].map(n => makePhoto({ path: `/r${n}.jpg`, filename: `r${n}.jpg` }));
+        const hover = { currentTarget: null } as unknown as MouseEvent;
+        function renderRail() {
+          vi.stubGlobal('matchMedia', (media: string) => ({
+            matches: true, media, addEventListener() {}, removeEventListener() {},
+          }));
+          mockStore.photos.set(panelPhotos);
+          Object.assign(mockApi, { get: vi.fn(() => of({})) });
+          mockStore.config.set({ features: { show_rating_controls: true } });
+          mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode: 'panel', panel_activation: 'both' });
+          fixture = TestBed.createComponent(GalleryComponent);
+          const inst = fixture.componentInstance as unknown as {
+            railWide: { setup(): void }; panelPhoto(): { path: string } | null; activeIndex(): number;
+          };
+          inst.railWide.setup();
+          fixture.detectChanges();
+          fixture.componentInstance.showTooltip(hover, panelPhotos[0]);
+          fixture.detectChanges();
+          expect(fixture.componentInstance.detailsRailVisible()).toBe(true);
+          expect(inst.panelPhoto()?.path).toBe('/r0.jpg');
+          const cards = [...fixture.nativeElement.querySelectorAll('app-photo-card')] as HTMLElement[];
+          for (const card of cards) card.scrollIntoView = vi.fn();
+          return { inst, cards };
+        }
+
+        it('keeps the rail photo and the cursor when a click opens outside the mode', () => {
+          const { inst, cards } = renderRail();
+          const index = inst.activeIndex();
+          raw(cards[2]);
+          expect(navigate).toHaveBeenCalledTimes(1);
+          expect(inst.panelPhoto()?.path).toBe('/r0.jpg');
+          expect(inst.activeIndex()).toBe(index);
+          expect(fixture!.nativeElement.querySelector('[data-details-rail]')?.textContent).toContain('r0.jpg');
+        });
+
+        it('retargets the rail inside the mode', () => {
+          const { inst, cards } = renderRail();
+          mockStore.toggleSelection.mockImplementation((photo: Photo) => {
+            mockStore.selectedPaths.set(new Set([photo.path]));
+            mockStore.selectionCount.set(1);
+          });
+          affordance().set(true);
+          fixture!.detectChanges();
+          raw(cards[2]);
+          expect(navigate).not.toHaveBeenCalled();
+          expect(inst.activeIndex()).toBe(2);
+          expect(inst.panelPhoto()?.path).toBe('/r2.jpg');
+        });
+      });
+
+      it('does not navigate while another navigation is in flight', () => {
+        const cards = render('grid', false);
+        vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue({} as never);
+        raw(cards[2]);
+        expect(navigate).not.toHaveBeenCalled();
+      });
+    });
+
     it('retains the metadata list cursor during actual focus movement between attached rows', () => {
       const cards = render('list', false);
       document.body.appendChild(fixture!.nativeElement);

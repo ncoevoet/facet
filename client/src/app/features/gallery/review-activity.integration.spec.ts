@@ -137,7 +137,8 @@ describe('manual activity from rendered gallery menus and stacks', () => {
     expect(store.selectedPaths().size).toBe(0);
     expect(routed.routeNativeElement!.textContent).not.toContain('gallery.selection.view_scope_offer');
     const cards = [...(routed.routeNativeElement as HTMLElement).querySelectorAll('app-photo-card [role=button]')];
-    expect(cards.map(card => card.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
+    // A card that opens on click is not a toggle button, so it announces no pressed state.
+    expect(cards.map(card => card.getAttribute('aria-pressed'))).toEqual([null, null]);
     routed.fixture.destroy();
   });
 

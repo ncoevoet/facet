@@ -1562,3 +1562,81 @@ describe('PhotoCardComponent action button dispatch', () => {
     expect(sets).toEqual(['burst', 'sequence']);
   });
 });
+
+describe('PhotoCardComponent click-opens mode', () => {
+  const mockI18n = { t: vi.fn((key: string) => key), currentLang: vi.fn(() => 'en'), locale: vi.fn(() => 'en'), translations: vi.fn(() => ({})) };
+
+  function setup(clickOpens?: boolean) {
+    TestBed.configureTestingModule({
+      imports: [PhotoCardComponent],
+      providers: [{ provide: I18nService, useValue: mockI18n }],
+    });
+    const fixture = TestBed.createComponent(PhotoCardComponent);
+    fixture.componentRef.setInput('photo', makePhoto());
+    fixture.componentRef.setInput('tooltipMode', 'click');
+    if (clickOpens !== undefined) fixture.componentRef.setInput('clickOpens', clickOpens);
+    fixture.detectChanges();
+    const opened: string[] = [];
+    const selected: string[] = [];
+    const shown: string[] = [];
+    fixture.componentInstance.doubleClicked.subscribe(p => opened.push(p.path));
+    fixture.componentInstance.selectionChange.subscribe(e => selected.push(e.photo.path));
+    fixture.componentInstance.tooltipShow.subscribe(e => shown.push(e.photo.path));
+    const button = fixture.nativeElement.querySelector('[role="button"]') as HTMLElement;
+    const fire = (type: string, detail: number, init: MouseEventInit = {}) =>
+      button.dispatchEvent(new MouseEvent(type, { bubbles: true, detail, ...init }));
+    return { fixture, button, fire, opened, selected, shown };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('a click emits doubleClicked once and never selects or shows the tooltip', () => {
+    const { fire, opened, selected, shown } = setup(true);
+    fire('click', 1);
+    expect(opened).toEqual(['/test.jpg']);
+    expect(selected).toEqual([]);
+    expect(shown).toEqual([]);
+  });
+
+  for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey'] as const) {
+    it(`${modifier}+click just opens`, () => {
+      const { fire, opened, selected, shown } = setup(true);
+      fire('click', 1, { [modifier]: true });
+      expect(opened).toHaveLength(1);
+      expect(selected).toEqual([]);
+      expect(shown).toEqual([]);
+    });
+  }
+
+  it('a full double-click opens exactly once', () => {
+    const { fire, opened } = setup(true);
+    fire('click', 1); fire('click', 2); fire('dblclick', 2);
+    expect(opened).toHaveLength(1);
+  });
+
+  it('a keyboard-synthesised click (detail 0) still opens', () => {
+    const { fire, opened } = setup(true);
+    fire('click', 0);
+    expect(opened).toHaveLength(1);
+  });
+
+  it('aria-pressed is absent when a click opens, and present otherwise', () => {
+    expect(setup(true).button.getAttribute('aria-pressed')).toBeNull();
+    TestBed.resetTestingModule();
+    expect(setup(false).button.getAttribute('aria-pressed')).toBe('false');
+    TestBed.resetTestingModule();
+    const { fixture, button } = setup();
+    fixture.componentRef.setInput('isSelected', true);
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('with the default input a click still selects and a dblclick opens (shared-view contract)', () => {
+    const { fire, opened, selected } = setup();
+    fire('click', 1);
+    expect(selected).toEqual(['/test.jpg']);
+    expect(opened).toEqual([]);
+    fire('dblclick', 2);
+    expect(opened).toEqual(['/test.jpg']);
+  });
+});

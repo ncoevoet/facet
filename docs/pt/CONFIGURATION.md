@@ -1681,8 +1681,8 @@ Exibição e comportamento da galeria web.
 | `hide_brackets` | `true` | Mostra apenas a exposição base de cada bracketing por padrão |
 | `hide_panoramas` | `true` | Mostrar por padrão apenas um quadro representativo por panorâmica |
 | `hide_details` | `true` | Oculta os detalhes da foto nos cartões por padrão |
-| `tooltip_mode` | `"panel"` | Gatilho do tooltip: `"hover"`, `"click"`, `"off"` ou `"panel"` (barra fixada); substitui `hide_tooltip` |
-| `panel_activation` | `"both"` | Gesto que muda a foto da barra fixada no modo `"panel"`: `"hover"`, `"click"` ou `"both"` |
+| `tooltip_mode` | `"panel"` | Gatilho do tooltip: `"hover"`, `"click"`, `"off"` ou `"panel"` (barra fixada); substitui `hide_tooltip`; `"click"` só vale no modo de seleção (fora dele um clique abre a foto), por isso não está disponível em telefones, onde o tooltip fica desativado durante a seleção |
+| `panel_activation` | `"both"` | Gesto que muda a foto da barra fixada no modo `"panel"`: `"hover"`, `"click"` ou `"both"`; a parte de clique só vale no modo de seleção |
 | `hide_rejected` | `true` | Oculta fotos rejeitadas por padrão |
 | `gallery_mode` | `"mosaic"` | Layout padrão da galeria (`"grid"` ou `"mosaic"`) |
 | **allowed_origins** | | |
