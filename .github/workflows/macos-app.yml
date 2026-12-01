@@ -1,11 +1,13 @@
 name: macOS app
 
 # Builds the Apple silicon disk image (macos/build-app.sh), sets it up from scratch as a new
-# user's Mac would, and attaches it to a published GitHub Release. Pull requests that touch the
-# app build it too, as an artifact to try. Run it by hand on a tag to attach a missing image.
+# user's Mac would, and attaches it to the draft GitHub Release of a pushed v* tag. Releases here
+# are immutable once published, so the image has to be on the draft before it is published.
+# Pull requests that touch the app build it too, as an artifact to try. Run it by hand on a tag to
+# attach a missing image, while that tag's release is still a draft.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   pull_request:
     paths:
       - "macos/**"
@@ -74,7 +76,7 @@ jobs:
   release:
     name: Attach the disk image to the release
     # Its own job, so the build (npm packages, downloaded tools) never holds a token that can write.
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref_type == 'tag')
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -99,8 +101,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        # The checksum lets a download be compared with what this run uploaded.
+          TAG: ${{ github.ref_name }}
+        # The checksum lets a download be compared with what this run uploaded. A published release
+        # is immutable, so the files go onto a draft (created here when the tag has none yet), which
+        # the maintainer publishes once both are attached.
         run: |
           (cd dmg && sha256sum *.dmg > SHA256SUMS)
+          draft=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$draft" in
+            none) gh release create "$TAG" --repo "$REPO" --draft --verify-tag --title "$TAG" --notes "" ;;
+            true) ;;
+            *) echo "::error::$TAG is already published, and a published release is immutable: its disk image can only ship with a new tag."
+               exit 1 ;;
+          esac
           gh release upload "$TAG" dmg/*.dmg dmg/SHA256SUMS --clobber --repo "$REPO"

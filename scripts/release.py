@@ -357,7 +357,9 @@ def do_release(version: str, codename: str, changelog: str, pyproject_text: str,
     git("tag", "-a", f"v{version}", "-m", f'Facet {version} "{codename}"')
 
     print(f'Released {version} "{codename}": committed and tagged v{version}.')
-    print(f'Next: publish the GitHub Release, titled exactly: v{version} "{codename}"')
+    print(f'Next: push the tag. The macOS app workflow then creates a draft release for it and attaches')
+    print('the disk image and SHA256SUMS; publish that draft (releases are immutable once published),')
+    print(f'titled exactly: v{version} "{codename}"')
     print('Write the body rather than pasting the CHANGELOG: what the codename means,')
     print('each change as prose, then upgrade notes and what this release did NOT verify.')
 
