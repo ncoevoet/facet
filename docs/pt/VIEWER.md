@@ -872,6 +872,7 @@ Clique no cartão de uma cápsula para iniciar uma apresentação:
 - **Embaralhar e retomar** — as fotos são embaralhadas; a sua posição é salva por cápsula
 - **Agrupamento adaptativo** — fotos em retrato são mostradas lado a lado para caber na tela
 - **Salvar como álbum** — salve qualquer cápsula como álbum
+- **Controles** — Espaço pausa e retoma, ← → voltam e avançam, F alterna a tela cheia e Esc fecha. Mova o ponteiro para mostrar a barra inferior: o controle deslizante define de 1 a 15 segundos por foto (um slide de retratos lado a lado dura isso por foto). O navegador lembra a duração para todas as apresentações, incluindo as da galeria e dos álbuns compartilhados.
 
 ### Atualização
 

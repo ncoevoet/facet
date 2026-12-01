@@ -29,6 +29,24 @@ interface Slide {
   photos: Photo[];
 }
 
+/** Where the last chosen per-photo duration is kept, per browser, for every slideshow. */
+export const SLIDESHOW_DURATION_KEY = 'facet_slideshow_duration';
+/** The duration slider's range and the duration used until one is chosen, in seconds. */
+const MIN_DURATION_S = 1;
+const MAX_DURATION_S = 15;
+const DEFAULT_DURATION_S = 4;
+/** Keys a focused range input handles itself: they move the duration slider's thumb. */
+const SLIDER_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+
+function storedDuration(): number {
+  try {
+    const value = Number(localStorage.getItem(SLIDESHOW_DURATION_KEY));
+    return Number.isInteger(value) && value >= MIN_DURATION_S && value <= MAX_DURATION_S ? value : DEFAULT_DURATION_S;
+  } catch {
+    return DEFAULT_DURATION_S;
+  }
+}
+
 @Component({
   selector: 'app-slideshow',
   imports: [
@@ -74,7 +92,7 @@ interface Slide {
         [class.pointer-events-none]="!controlsVisible()"
         role="presentation"
         (click)="$event.stopPropagation()"
-        (keydown)="$event.stopPropagation()"
+        (keydown)="onControlKeyDown($event)"
         (mousemove)="$event.stopPropagation()"
       >
         @if (photoCounter(); as c) {
@@ -174,7 +192,7 @@ interface Slide {
         [class.pointer-events-none]="!controlsVisible()"
         role="presentation"
         (click)="$event.stopPropagation()"
-        (keydown)="$event.stopPropagation()"
+        (keydown)="onControlKeyDown($event)"
         (mousemove)="$event.stopPropagation()"
       >
         <!-- Progress bar -->
@@ -190,8 +208,8 @@ interface Slide {
           >
             <mat-icon class="!text-white">{{ isPlaying() ? 'pause' : 'play_arrow' }}</mat-icon>
           </button>
-          <mat-slider min="1" max="15" step="1" class="flex-1" [matTooltip]="I18N.slideshow.duration_label | translate">
-            <input matSliderThumb [value]="duration()" (valueChange)="onDurationChange($event)" [attr.aria-label]="I18N.slideshow.duration_label | translate" />
+          <mat-slider [min]="minDuration" [max]="maxDuration" step="1" class="flex-1" [matTooltip]="I18N.slideshow.duration_label | translate">
+            <input matSliderThumb [value]="duration()" (valueChange)="onDurationChange($event)" (dragEnd)="focusSlideshow()" [attr.aria-label]="I18N.slideshow.duration_label | translate" />
           </mat-slider>
           <span class="text-white text-xs opacity-70 shrink-0 w-8 text-right">{{ duration() }}s</span>
           @if (currentSlide(); as slide) {
@@ -365,7 +383,9 @@ export class SlideshowComponent implements OnDestroy {
 
   // Playback state
   readonly isPlaying = signal(true);
-  readonly duration = signal(4);
+  readonly duration = signal(storedDuration());
+  protected readonly minDuration = MIN_DURATION_S;
+  protected readonly maxDuration = MAX_DURATION_S;
 
   /** Effective duration = base duration * number of photos in current slide. */
   readonly slideDuration = computed(() => {
@@ -589,6 +609,7 @@ export class SlideshowComponent implements OnDestroy {
 
   onDurationChange(value: number): void {
     this.duration.set(value);
+    try { localStorage.setItem(SLIDESHOW_DURATION_KEY, String(value)); } catch { /* Storage blocked: the duration still applies, it is just not remembered. */ }
     this.progress.set(0);
     if (this.isPlaying()) {
       this.clearTimerInterval();
@@ -869,6 +890,26 @@ export class SlideshowComponent implements OnDestroy {
     if (img.src !== new URL(thumbUrl, document.baseURI).href) {
       img.src = thumbUrl;
     }
+  }
+
+  /** After a pointer drag or click on the duration slider, so ← → change photo again instead of
+   *  moving the slider once the bar hides. A slider reached with Tab keeps focus and its arrow keys. */
+  protected focusSlideshow(): void {
+    this.container().nativeElement.focus();
+  }
+
+  /** A key pressed on a bar control. The bar stops it from reaching the window handler and shows
+   *  itself, so the control being operated is visible. The focused slider keeps its own keys (arrows,
+   *  Home, End and the Page keys move it) and Ctrl/Cmd/Alt combinations stay with the browser; every
+   *  other key is passed on, so Space, F, Esc and the arrows keep working once a control has focus.
+   *  Space on a button therefore plays/pauses, and the handler's preventDefault cancels the button's
+   *  own press; Enter still presses it. */
+  protected onControlKeyDown(e: KeyboardEvent): void {
+    e.stopPropagation();
+    this.showControls();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof HTMLInputElement && SLIDER_KEYS.has(e.key)) return;
+    this.onKeyDown(e);
   }
 
   private onKeyDown(e: KeyboardEvent): void {

@@ -874,6 +874,7 @@ Clicca una scheda di capsula per avviare una presentazione:
 - **Mescola e riprendi** — le foto sono mescolate; la tua posizione è mantenuta per capsula
 - **Raggruppamento adattivo** — le foto verticali sono mostrate affiancate per adattarsi allo schermo
 - **Salva come album** — conserva qualsiasi capsula come album
+- **Comandi** — Spazio mette in pausa e riprende, ← → vanno indietro e avanti, F attiva o disattiva lo schermo intero ed Esc chiude. Muovi il puntatore per mostrare la barra inferiore: il suo cursore imposta da 1 a 15 secondi per foto (una diapositiva di ritratti affiancati dura altrettanto per ogni foto). Il browser ricorda la durata per ogni presentazione, comprese quelle della galleria e degli album condivisi.
 
 ### Aggiornamento
 

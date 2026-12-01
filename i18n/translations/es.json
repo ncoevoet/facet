@@ -2481,7 +2481,7 @@
   },
   "slideshow": {
     "start": "Presentacion",
-    "close": "Cerrar presentacion",
+    "close": "Cerrar presentación",
     "play": "Reproducir",
     "pause": "Pausar",
     "next": "Foto siguiente",
@@ -3706,6 +3706,8 @@
     "section_detail": "Vista de foto",
     "section_comparison": "Comparación",
     "section_global": "Global",
+    "section_slideshow": "Presentación",
+    "play_pause": "Reproducir / pausar",
     "rate": "Puntuar (1–5 estrellas)",
     "reject": "Rechazar",
     "favorite": "Alternar favorito",

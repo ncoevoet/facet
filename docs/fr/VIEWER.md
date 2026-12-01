@@ -874,6 +874,7 @@ Cliquez sur une carte de capsule pour lancer un diaporama :
 - **Aléatoire et reprise** — les photos sont mélangées ; votre position est conservée par capsule
 - **Regroupement adaptatif** — les photos en portrait sont affichées côte à côte pour remplir l'écran
 - **Enregistrer comme album** — gardez n'importe quelle capsule comme album
+- **Commandes** — Espace met en pause et relance, ← → reculent et avancent, F active ou quitte le plein écran et Échap ferme. Bougez le pointeur pour afficher la barre du bas : son curseur règle de 1 à 15 secondes par photo (une diapositive de portraits côte à côte dure autant par photo). Le navigateur mémorise la durée pour tous les diaporamas, y compris ceux de la galerie et des albums partagés.
 
 ### Fraîcheur
 

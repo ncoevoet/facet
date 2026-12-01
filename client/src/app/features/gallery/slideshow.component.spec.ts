@@ -1,5 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { SlideshowComponent } from './slideshow.component';
+import { By } from '@angular/platform-browser';
+import { MatSlider, MatSliderThumb } from '@angular/material/slider';
+import { SLIDESHOW_DURATION_KEY, SlideshowComponent } from './slideshow.component';
 import { PageContextService } from '../../core/agent/page-context.service';
 import { I18nService } from '../../core/services/i18n.service';
 import type { Photo } from '../../shared/models/photo.model';
@@ -63,6 +65,7 @@ describe('SlideshowComponent', () => {
     // viewportWidth/Height signal field initializers pick it up.
     Object.defineProperty(window, 'innerWidth', { value: 1600, configurable: true, writable: true });
     Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true, writable: true });
+    localStorage.removeItem(SLIDESHOW_DURATION_KEY);
 
     TestBed.configureTestingModule({
       imports: [SlideshowComponent],
@@ -588,6 +591,116 @@ describe('SlideshowComponent', () => {
       handler(new KeyboardEvent('keydown', { key: 'F' }));
       expect(toggleSpy).toHaveBeenCalledTimes(2);
       toggleSpy.mockRestore();
+    });
+  });
+
+  describe('keys pressed on a bar control', () => {
+    /** A real keydown on `target`, bubbling through the bars to the window listener. */
+    const press = (target: Element, key: string): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const slider = (): HTMLInputElement => fixture.nativeElement.querySelector('mat-slider input');
+    const button = (icon: string): HTMLButtonElement =>
+      [...fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>]
+        .find(b => b.textContent?.trim() === icon)!;
+
+    it('still plays/pauses, closes and goes fullscreen from the focused duration slider', () => {
+      mount();
+      const closed = vi.fn(); component.closed.subscribe(closed);
+      const toggleSpy = vi.spyOn(component, 'toggleFullscreen').mockImplementation(() => {});
+      expect(press(slider(), ' ').defaultPrevented).toBe(true);
+      expect(component.isPlaying()).toBe(false);
+      press(slider(), 'f');
+      expect(toggleSpy).toHaveBeenCalledOnce();
+      press(slider(), 'Escape');
+      expect(closed).toHaveBeenCalledOnce();
+    });
+
+    it('leaves the arrow keys to the focused slider instead of changing photo', async () => {
+      mount([landscape('/a.jpg'), landscape('/b.jpg')]);
+      expect(press(slider(), 'ArrowRight').defaultPrevented).toBe(false);
+      await flushMicrotasks();
+      expect(component.currentSlideIndex()).toBe(0);
+    });
+
+    it('plays/pauses on Space from any focused button, cancelling the button\'s own press', () => {
+      mount();
+      const toggleSpy = vi.spyOn(component, 'toggleFullscreen').mockImplementation(() => {});
+      expect(press(button('fullscreen'), ' ').defaultPrevented).toBe(true);
+      expect(component.isPlaying()).toBe(false);
+      expect(toggleSpy).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(press(button('play_arrow'), ' ').defaultPrevented).toBe(true);
+      expect(component.isPlaying()).toBe(true);
+    });
+
+    it('leaves Enter to a focused button', () => {
+      mount();
+      expect(press(button('fullscreen'), 'Enter').defaultPrevented).toBe(false);
+      expect(component.isPlaying()).toBe(true);
+    });
+
+    it('leaves Ctrl/Cmd/Alt combinations to the browser', () => {
+      mount();
+      const toggleSpy = vi.spyOn(component, 'toggleFullscreen').mockImplementation(() => {});
+      for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+        const event = new KeyboardEvent('keydown', { key: 'f', [modifier]: true, bubbles: true, cancelable: true });
+        button('fullscreen').dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(toggleSpy).not.toHaveBeenCalled();
+    });
+
+    it('hands focus back to the slideshow once a pointer drag on the slider ends', () => {
+      mount();
+      const container = fixture.nativeElement.querySelector('[role="dialog"]');
+      slider().focus();
+      expect(document.activeElement).toBe(slider());
+      fixture.debugElement.query(By.directive(MatSliderThumb)).injector.get(MatSliderThumb)
+        .dragEnd.emit({ source: {} as MatSliderThumb, parent: {} as MatSlider, value: 6 });
+      expect(document.activeElement).toBe(container);
+    });
+
+    it('shows the hidden bars when a key is pressed on one of their controls', () => {
+      mount();
+      component.controlsVisible.set(false);
+      press(slider(), 'ArrowRight');
+      expect(component.controlsVisible()).toBe(true);
+    });
+
+    it('passes Escape and the arrow keys on from a focused button', async () => {
+      mount([landscape('/a.jpg'), landscape('/b.jpg')]);
+      press(button('fullscreen'), 'ArrowRight');
+      await flushMicrotasks();
+      expect(component.currentSlideIndex()).toBe(1);
+      const closed = vi.fn(); component.closed.subscribe(closed);
+      press(button('close'), 'Escape');
+      expect(closed).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('remembered duration', () => {
+    afterEach(() => localStorage.removeItem(SLIDESHOW_DURATION_KEY));
+
+    function durationOfANewSlideshow(): number {
+      const next = TestBed.createComponent(SlideshowComponent);
+      const duration = next.componentInstance.duration();
+      next.destroy();
+      return duration;
+    }
+
+    it('opens the next slideshow at the duration last chosen', () => {
+      mount();
+      component.onDurationChange(9);
+      expect(localStorage.getItem(SLIDESHOW_DURATION_KEY)).toBe('9');
+      expect(durationOfANewSlideshow()).toBe(9);
+    });
+
+    it.each(['0', '16', '7.5', 'abc', ''])('falls back to 4s for the stored value %j', stored => {
+      localStorage.setItem(SLIDESHOW_DURATION_KEY, stored);
+      expect(durationOfANewSlideshow()).toBe(4);
     });
   });
 
