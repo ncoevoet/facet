@@ -286,7 +286,7 @@ describe('tag pivots through actual gallery, photo, menus, Router and HTTP', () 
     card.focus();
     expect(document.activeElement).toBe(card);
     const navigation = arrived();
-    card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    card.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await navigation; harness.detectChanges();
     await vi.waitFor(() => {
       harness.detectChanges();
@@ -378,7 +378,7 @@ describe('tag pivots through actual gallery, photo, menus, Router and HTTP', () 
       historyWrite.mockRestore();
       const reopen = arrived();
       harness.routeNativeElement!.querySelectorAll<HTMLElement>('app-photo-card [role="button"]')[1]
-        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       await reopen;
       await vi.waitFor(() => {
         harness.detectChanges();

@@ -144,13 +144,13 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
       [class.md:hover:ring-2]="!isSelected()"
       [class.md:hover:ring-[var(--mat-sys-outline-variant)]]="!isSelected()"
       [attr.aria-label]="photo().keeper_hint?.has_better ? photo().filename + ', ' + ('culling.reason.better_shot' | translate) : photo().filename"
-      [attr.aria-pressed]="isSelected()"
+      [attr.aria-pressed]="clickOpens() ? null : isSelected()"
       [attr.aria-describedby]="listMode() ? listMetadataId : null"
       [attr.aria-current]="isActive() ? 'true' : null"
       (click)="onSelect($event)"
       (keydown.enter)="onKeyOpen($event)"
       (keydown.space)="onKeySelect($event)"
-      (dblclick)="doubleClicked.emit(photo()); $event.stopPropagation()"
+      (dblclick)="onDblClick($event)"
       (mouseenter)="onMouseEnter($event)"
       (mouseleave)="onMouseLeave()"
     >
@@ -750,6 +750,8 @@ export class PhotoCardComponent {
 
   // Display state
   readonly isSelected = input(false);
+  /** Outside Select mode a click opens the photo instead of selecting it. */
+  readonly clickOpens = input(false);
   readonly showSelectionIndicators = input(false);
   /** Only one card of a grid sits in the tab order (arrow keys move between cards); the rest stay out of it. */
   readonly tabStop = input(true);
@@ -863,10 +865,20 @@ export class PhotoCardComponent {
   readonly selectionChange = output<{ photo: Photo; event: MouseEvent }>();
 
   onSelect(event: MouseEvent): void {
+    if (this.clickOpens()) {
+      // First click of a sequence only (keyboard-synthesised clicks have detail 0), so a double-click opens once.
+      if (event.detail <= 1) this.doubleClicked.emit(this.photo());
+      return;
+    }
     this.selectionChange.emit({ photo: this.photo(), event });
     if (this.clickDriven()) {
       this.tooltipShow.emit({ photo: this.photo(), event });
     }
+  }
+
+  onDblClick(event: MouseEvent): void {
+    event.stopPropagation();
+    if (!this.clickOpens()) this.doubleClicked.emit(this.photo());
   }
 
   /** Space is the keyboard's click, so it feeds the details panel the same way. */

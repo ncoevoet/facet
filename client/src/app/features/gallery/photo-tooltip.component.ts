@@ -470,7 +470,7 @@ export class PhotoTooltipComponent {
    * path + EV offset -- not a full `Photo` -- so swapping in place would need
    * its own fetch anyway. One interaction for the one visual affordance, on
    * whichever surface it appears on. No `state: { photo }` pre-fetch payload
-   * (unlike the gallery grid's own double-click-to-open): the destination
+   * (unlike the gallery grid's own click-to-open outside Select mode): the destination
    * page's existing query-param fallback fetches it, same as a bookmarked link.
    */
   protected openSetMember(path: string): void {
