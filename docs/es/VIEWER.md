@@ -875,6 +875,7 @@ Haz clic en la tarjeta de una cápsula para iniciar una presentación:
 - **Mezclar y reanudar**: las fotos se mezclan; tu posición se conserva por cápsula
 - **Agrupación adaptativa**: los retratos se muestran en paralelo para ajustarse a la pantalla
 - **Guardar como álbum**: conserva cualquier cápsula como álbum
+- **Controles**: Espacio pausa y reanuda, ← → retroceden y avanzan, F alterna la pantalla completa y Esc cierra. Mueve el puntero para mostrar la barra inferior: su control deslizante fija de 1 a 15 segundos por foto (una diapositiva de retratos en paralelo dura eso por cada foto). El navegador recuerda la duración para todas las presentaciones, incluidas las de la galería y los álbumes compartidos.
 
 ### Frescura
 

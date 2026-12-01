@@ -30,6 +30,16 @@ describe('ShortcutsDialogComponent', () => {
     return result;
   }
 
+  it('lists the slideshow keys', () => {
+    expect(rowsBySection()['shortcuts.section_slideshow']).toEqual([
+      'shortcuts.play_pause=Space',
+      'slideshow.prev=←',
+      'slideshow.next=→',
+      'slideshow.fullscreen=F',
+      'slideshow.close=Esc',
+    ]);
+  });
+
   it('lists the gallery view keys /, B and V', () => {
     expect(rowsBySection()['shortcuts.section_gallery']).toEqual(expect.arrayContaining([
       'shortcuts.focus_search=/',

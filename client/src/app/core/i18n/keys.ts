@@ -3745,6 +3745,8 @@ export const I18N = {
     section_detail: "shortcuts.section_detail",
     section_comparison: "shortcuts.section_comparison",
     section_global: "shortcuts.section_global",
+    section_slideshow: "shortcuts.section_slideshow",
+    play_pause: "shortcuts.play_pause",
     rate: "shortcuts.rate",
     reject: "shortcuts.reject",
     favorite: "shortcuts.favorite",
