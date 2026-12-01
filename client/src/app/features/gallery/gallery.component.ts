@@ -431,6 +431,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
               <div class="flex gap-[8px] mb-[8px]" [class.items-start]="naturalGridFit()" [style.height.px]="row.height">
                 @for (photo of row.photos; track photo.path; let i = $index) {
                   <app-photo-card
+                [clickOpens]="!selectingPhotos()"
                 [collapsedSetKinds]="collapsedSetKinds()"
                 [burstFramesVisible]="burstFramesVisible()"
                     [tabStop]="photo.path === tabStopPath()"
@@ -503,6 +504,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
             >
               @for (photo of store.photos(); track photo.path; let i = $index) {
                 <app-photo-card
+                  [clickOpens]="!selectingPhotos()"
                   [collapsedSetKinds]="collapsedSetKinds()"
                   [burstFramesVisible]="burstFramesVisible()"
                   [tabStop]="photo.path === tabStopPath()"
@@ -569,6 +571,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                 <div class="flex gap-[8px]">
                   @for (photo of row.photos; track photo.path; let i = $index) {
                     <app-photo-card
+                  [clickOpens]="!selectingPhotos()"
                   [collapsedSetKinds]="collapsedSetKinds()"
                   [burstFramesVisible]="burstFramesVisible()"
                       [tabStop]="photo.path === tabStopPath()"
@@ -2836,7 +2839,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   protected async openStack(photo: Photo): Promise<void> {
-    if (!photo.stack_id || this.parked || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
+    if (!photo.stack_id) return;
     this.downloadPhoto(photo);
   }
 
@@ -2850,6 +2853,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   protected downloadPhoto(photo: Photo): void {
+    if (this.parked || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
     this.router.navigate(['/photo'], {
       queryParams: { path: photo.path },
       state: { photo, photoSession: this.photoSession },

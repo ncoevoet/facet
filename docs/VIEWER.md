@@ -344,7 +344,7 @@ Photo-detail sets show and count every file, including both files of a grouped R
 
 ### Multi-Select & Bulk Actions
 
-Select photos using the selection controls or Space; Shift+Click selects a range on desktop. On a phone, tap Select before tapping photos, and Cancel to leave selection mode. The contextual bar names its targets and offers Clear and Compare; editing access adds Keep/Reject and other write actions. On desktop, **Actions** opens a menu at most two levels deep: Select all and Invert; then **Review** (favorite, reset decision, 1–5 stars, Clear rating), **Add to Album**, **Mark as a set**, **Edit metadata** (capture date, location, tags) and **Download**, a submenu of download types when darktable profiles exist; then Stack photos, Copy filenames, Export to editor, Cull to folder and refresh; last, Remove from Facet and Delete. Without editing access it holds only selection, download and Copy filenames. A command the selection cannot drive, such as Delete on a whole-view selection, stays listed but disabled, and its tooltip says why. On phones, Actions opens the action sheet. Read-only commands retain their ordinary access controls.
+Select photos using the selection controls or Space; Shift+Click selects a range on desktop, in Select mode. On a phone, tap Select before tapping photos, and Cancel to leave selection mode. The contextual bar names its targets and offers Clear and Compare; editing access adds Keep/Reject and other write actions. On desktop, **Actions** opens a menu at most two levels deep: Select all and Invert; then **Review** (favorite, reset decision, 1–5 stars, Clear rating), **Add to Album**, **Mark as a set**, **Edit metadata** (capture date, location, tags) and **Download**, a submenu of download types when darktable profiles exist; then Stack photos, Copy filenames, Export to editor, Cull to folder and refresh; last, Remove from Facet and Delete. Without editing access it holds only selection, download and Copy filenames. A command the selection cannot drive, such as Delete on a whole-view selection, stays listed but disabled, and its tooltip says why. On phones, Actions opens the action sheet. Read-only commands retain their ordinary access controls.
 
 The comparison thumbnail strip identifies the reference and lets you choose a candidate directly. The active pane is highlighted independently. Remove from comparison changes this view only, never Keep/Reject or the gallery selection; Restore returns removed photos. One remaining photo stays inspectable. Grid cards with details fit the entire photo into a uniform 4:3 frame; Mosaic keeps justified aspect-ratio rows.
 
@@ -366,7 +366,7 @@ The selection bar counts selected photos outside the loaded tiles; batch actions
 - **Download** — download the selected photos
 - Clear the selection with Escape or the Clear button. Changing the filters, search or album also clears it, with a notice, so no hidden selection stays the target of an action. Changing only the sort keeps it.
 
-Double-click a photo to open it.
+Click a photo to open it. To select, press **Select** in the toolbar (or press Space on a focused photo): in Select mode a click toggles a photo and Shift+Click selects a range. Select mode ends when you cancel it, when a batch action (Keep, Reject, rating, album, cull…) finishes and clears the selection, or when the filters, search or album change. A mode started by selecting directly also ends when the last photo is deselected.
 
 **Context menu.** Right-click a photo, or focus it and press Shift+F10 / the Menu key.
 
@@ -474,12 +474,12 @@ Response fields and status codes: [API.md](API.md).
 - **Hide Details** — hide metadata on cards (grid mode only)
 - **Thumbnail shape** — square crop (the default) or the photo's original ratio for the detail-less tiles; greyed while Mosaic is active, which already keeps the ratio, or while details are shown.
 - **Tooltip** — how photo details appear: **Side panel** (default), **Hover**, **Click** or **Off**.
-  - The side panel shows full details in the right-hand drawer, laid out like photo detail. Under **Panel activation**, choose **Hover**, **Click**, or **Hover or click** (default). Choose a click-enabled option for touch screens. The panel opens on the first photo you hover, click or move the keyboard cursor to, so until then the grid keeps the full width. It keeps the last photo when the cursor leaves the grid.
-  - Clicking a photo holds the panel on it until you press **Deselect** (which also deselects the photo and closes the panel). **Escape** does the same and clears the selection. When its photo leaves the results (a re-sort or a filter), the panel stays open, empty until the next photo enters it.
+  - The side panel shows full details in the right-hand drawer, laid out like photo detail. Under **Panel activation**, choose **Hover**, **Click**, or **Hover or click** (default). Choose a click-enabled option for touch screens; the click applies only in Select mode, outside it a tap opens the photo. The panel opens on the first photo you hover, click or move the keyboard cursor to, so until then the grid keeps the full width. It keeps the last photo when the cursor leaves the grid.
+  - In Select mode, clicking a photo holds the panel on it until you press **Deselect** (which also deselects the photo and closes the panel). **Escape** does the same and clears the selection. When its photo leaves the results (a re-sort or a filter), the panel stays open, empty until the next photo enters it. Outside Select mode a click opens the photo and does not move the panel.
   - A **Why this score?** icon button at the end of the panel's AI score line opens the score explainer (the critique dialog) for the photo the panel holds.
   - The panel shares the drawer with the filters; opening the filters hides it. It needs a viewport at least 1280px wide. Where the panel cannot dock, a saved **Side panel** setting shows its details in the floating bubble instead, and **Escape** closes it.
-  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and one EXIF line.
-  - Below 768px, **Hover** is disabled unless already selected; resizing preserves the saved trigger. **Hover** is disabled on touch devices as well, here and under **Panel activation**, since a tap cannot hover.
+  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and one EXIF line. The **Click** bubble appears only in Select mode; on phones, where tooltips are off while selecting, it is unavailable, so use Hover or Panel there.
+  - Below 768px, **Hover** is disabled unless already selected; resizing preserves the saved trigger. **Hover** is disabled on touch devices as well, here and under **Panel activation**, since a tap cannot hover. Under **Panel activation**, the click part of **Click** and **Hover or click** applies only in Select mode.
 - **Customize card buttons** — reorder and show/hide the buttons on a card's hover row. Nine actions are available: find similar, why-this-score, write metadata, assign a face, open the duplicate group, burst group, bracket/panorama set or photo stack, and open the photo page. Group buttons appear only on photos in such a group. Duplicate-group and photo-stack buttons are on by default; the others are opt-in. Saved per browser.
 - **Hide Blinks** — hide photos with detected blinks
 - **Blinks Only / Duplicates Only** — show only blinked photos, or every member of each duplicate group. The hide toggles are suspended for that view.
@@ -1261,8 +1261,8 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | `Space` | Select / deselect the focused photo |
 | `Ctrl+A` / `Cmd+A` | Select all — the whole filtered view from an empty selection, otherwise the loaded photos |
 | `Escape` | Clear selection (in side-panel mode, also releases the held photo) / close filter drawer |
-| `Shift+Click` | Range-select photos between last selected and clicked |
-| `Double-click` | Open photo |
+| `Click` | Open photo (toggle selection in Select mode) |
+| `Shift+Click` | Range-select photos between last selected and clicked, in Select mode |
 | `Shift+F10` / `Menu` | Open the context menu of the focused photo card (right-click does the same) |
 | `1`–`5` | Rate the focused photo 1–5 stars (edition mode) |
 | `K` | Keep the focused photo (edition mode) |

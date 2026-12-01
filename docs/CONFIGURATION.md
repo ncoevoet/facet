@@ -1685,8 +1685,8 @@ Web gallery display and behavior.
 | `hide_brackets` | `true` | Show only a bracket's base exposure by default |
 | `hide_panoramas` | `true` | Show only one representative frame per panorama by default |
 | `hide_details` | `true` | Hide photo details on cards by default |
-| `tooltip_mode` | `"panel"` | Tooltip trigger: `"hover"`, `"click"`, `"off"`, or `"panel"` (docked rail); replaces `hide_tooltip` |
-| `panel_activation` | `"both"` | Gesture that changes the docked rail's photo in `"panel"` mode: `"hover"`, `"click"` or `"both"` |
+| `tooltip_mode` | `"panel"` | Tooltip trigger: `"hover"`, `"click"`, `"off"`, or `"panel"` (docked rail); replaces `hide_tooltip`; `"click"` applies only in Select mode (a click outside it opens the photo), so it is unavailable on phones, where tooltips are off while selecting |
+| `panel_activation` | `"both"` | Gesture that changes the docked rail's photo in `"panel"` mode: `"hover"`, `"click"` or `"both"`; the click part applies only in Select mode |
 | `hide_rejected` | `true` | Hide rejected photos by default |
 | `gallery_mode` | `"mosaic"` | Default gallery layout (`"grid"` or `"mosaic"`) |
 | **allowed_origins** | | |
