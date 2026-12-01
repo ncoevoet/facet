@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.32.1] "Surimpression" — 2026-12-01
+
 ### Fixed
 
 - **The macOS app's disk image is attached to its release again.** The workflow uploaded the image after the release was published, which an immutable release refuses, so 1.32.0 shipped without it. It now runs on the pushed tag and attaches the image and `SHA256SUMS` to the tag's draft release, which is published afterwards.
