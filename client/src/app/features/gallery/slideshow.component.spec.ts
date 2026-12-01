@@ -618,9 +618,9 @@ describe('SlideshowComponent', () => {
       expect(closed).toHaveBeenCalledOnce();
     });
 
-    it('leaves the arrow keys to the focused slider instead of changing photo', async () => {
+    it.each(['ArrowLeft', 'ArrowRight'])('leaves %s to the focused slider instead of changing photo', async key => {
       mount([landscape('/a.jpg'), landscape('/b.jpg')]);
-      expect(press(slider(), 'ArrowRight').defaultPrevented).toBe(false);
+      expect(press(slider(), key).defaultPrevented).toBe(false);
       await flushMicrotasks();
       expect(component.currentSlideIndex()).toBe(0);
     });
@@ -696,6 +696,11 @@ describe('SlideshowComponent', () => {
       component.onDurationChange(9);
       expect(localStorage.getItem(SLIDESHOW_DURATION_KEY)).toBe('9');
       expect(durationOfANewSlideshow()).toBe(9);
+    });
+
+    it.each(['1', '15'])('restores the stored boundary value %j', stored => {
+      localStorage.setItem(SLIDESHOW_DURATION_KEY, stored);
+      expect(durationOfANewSlideshow()).toBe(Number(stored));
     });
 
     it.each(['0', '16', '7.5', 'abc', ''])('falls back to 4s for the stored value %j', stored => {
