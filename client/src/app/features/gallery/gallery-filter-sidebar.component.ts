@@ -158,7 +158,8 @@ export interface SegmentRow {
   value: string;
   /** The label of the option `value` selects, shown on the row and in its accessible name. */
   valueLabelKey: string;
-  disabled: boolean;
+  /** Why the row cannot be changed right now, as a help key; null while it can. */
+  lockedKey: string | null;
   options: SegmentOption[];
 }
 
@@ -974,9 +975,9 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             }
             <button type="button" matRipple class="flex w-full min-h-10 items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-[var(--mat-sys-surface-container-high)] focus-visible:outline-2 focus-visible:outline-[var(--mat-sys-primary)] aria-disabled:opacity-50"
               [attr.data-row]="row.id" aria-haspopup="menu"
-              [matMenuTriggerFor]="row.disabled ? null : menu" [attr.aria-disabled]="row.disabled || null"
+              [matMenuTriggerFor]="row.lockedKey ? null : menu" [attr.aria-disabled]="row.lockedKey ? true : null"
               [attr.aria-label]="I18N.gallery.sidebar.review.value_aria | translate:{ label: (row.labelKey | translate), value: (row.valueLabelKey | translate) }"
-              [appHelpTip]="(row.disabled ? I18N.gallery.sidebar.review.rejected_locked : row.helpKey) | translate">
+              [appHelpTip]="(row.lockedKey ?? row.helpKey) | translate">
               <mat-icon class="!text-xl !w-5 !h-5 !leading-5 shrink-0 opacity-80">{{ row.icon }}</mat-icon>
               <span class="flex-1 min-w-0 text-sm break-words">{{ row.labelKey | translate }}</span>
               <span class="shrink-0 text-xs text-[var(--mat-sys-on-surface-variant)]" data-value>{{ row.valueLabelKey | translate }}</span>
@@ -1387,7 +1388,7 @@ export class GalleryFilterSidebarComponent {
     const rows: Omit<SegmentRow, 'valueLabelKey'>[] = [
       {
         id: 'decision', icon: 'rule', labelKey: rv.decision, helpKey: help.review_status,
-        value: f.review_status || 'all', disabled: false,
+        value: f.review_status || 'all', lockedKey: null,
         options: [
           { value: 'all', labelKey: vals.all, descKey: desc.decision_all },
           { value: 'undecided', labelKey: vals.undecided, descKey: desc.decision_undecided },
@@ -1397,7 +1398,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'bursts', icon: 'burst_mode', labelKey: rv.bursts, helpKey: help.hide_bursts,
-        value: f.hide_bursts ? 'best' : 'all', disabled: false,
+        value: f.hide_bursts ? 'best' : 'all', lockedKey: null,
         options: [
           { value: 'best', labelKey: vals.best_frame, descKey: desc.bursts_best },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.bursts_all },
@@ -1405,7 +1406,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'duplicates', icon: 'content_copy', labelKey: rv.duplicates, helpKey: help.hide_duplicates,
-        value: triState(f.duplicates_only, f.hide_duplicates, 'all'), disabled: false,
+        value: triState(f.duplicates_only, f.hide_duplicates, 'all'), lockedKey: null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.duplicates_hide },
           { value: 'all', labelKey: vals.shown, descKey: desc.duplicates_show },
@@ -1414,7 +1415,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'blinks', icon: 'visibility_off', labelKey: rv.blinks, helpKey: help.hide_blinks,
-        value: triState(f.blinks_only, f.hide_blinks, 'all'), disabled: false,
+        value: triState(f.blinks_only, f.hide_blinks, 'all'), lockedKey: null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.blinks_hide },
           { value: 'all', labelKey: vals.shown, descKey: desc.blinks_show },
@@ -1423,7 +1424,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'brackets', icon: 'exposure', labelKey: rv.brackets, helpKey: help.hide_brackets,
-        value: f.hide_brackets ? 'base' : 'all', disabled: false,
+        value: f.hide_brackets ? 'base' : 'all', lockedKey: null,
         options: [
           { value: 'base', labelKey: vals.base_exposure, descKey: desc.brackets_base },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.brackets_all },
@@ -1431,7 +1432,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'panoramas', icon: 'panorama', labelKey: rv.panoramas, helpKey: help.hide_panoramas,
-        value: f.hide_panoramas ? 'lead' : 'all', disabled: false,
+        value: f.hide_panoramas ? 'lead' : 'all', lockedKey: null,
         options: [
           { value: 'lead', labelKey: vals.middle_frame, descKey: desc.panoramas_middle },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.panoramas_all },
@@ -1439,7 +1440,9 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'rejected', icon: 'block', labelKey: rv.rejected, helpKey: help.hide_rejected,
-        value: triState(f.show_rejected, f.hide_rejected, 'show'), disabled: !!f.review_status,
+        // The gone view shows rejects whatever this row says, so it reads Shown there.
+        value: f.file_state === 'gone' ? 'show' : triState(f.show_rejected, f.hide_rejected, 'show'),
+        lockedKey: f.review_status ? rv.rejected_locked : f.file_state === 'gone' ? rv.rejected_locked_gone : null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.rejected_hide },
           { value: 'show', labelKey: vals.shown, descKey: desc.rejected_show },
@@ -1448,7 +1451,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'files', icon: 'delete_sweep', labelKey: rv.files, helpKey: help.file_state,
-        value: f.file_state || 'on_disk', disabled: false,
+        value: f.file_state || 'on_disk', lockedKey: null,
         options: [
           { value: 'on_disk', labelKey: vals.on_disk, descKey: desc.files_on_disk },
           { value: 'gone', labelKey: vals.gone, descKey: desc.files_gone },

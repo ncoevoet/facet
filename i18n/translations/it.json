@@ -1453,6 +1453,7 @@
         },
         "quick": "Filtri rapidi",
         "rejected_locked": "Non disponibile mentre è selezionata una decisione qui sopra",
+        "rejected_locked_gone": "«Non più sul disco» mostra anche le foto scartate, perché quasi tutte lo sono",
         "rating_any": "Tutte",
         "rating_min": "{count}★ e oltre",
         "rating_range": "{min}–{max}★",

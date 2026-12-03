@@ -1431,6 +1431,16 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
     });
 
+    it('locks the rejected row as Shown while Files is Gone from disk, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'gone' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
     it('names the current value in every row trigger, so a screen reader hears "label: value"', () => {
       vi.mocked(TestBed.inject(I18nService).t).mockImplementation((k: string, vars?: Record<string, string | number>) =>
         k.endsWith('review.value_aria') ? `${vars!['label']}: ${vars!['value']}` : k);

@@ -1453,6 +1453,7 @@
         },
         "quick": "Filtros rápidos",
         "rejected_locked": "No disponible mientras haya una decisión seleccionada arriba",
+        "rejected_locked_gone": "«Fuera del disco» también muestra las fotos rechazadas, porque la mayoría lo están",
         "rating_any": "Todas",
         "rating_min": "{count}★ o más",
         "rating_range": "{min}–{max}★",

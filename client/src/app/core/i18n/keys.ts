@@ -1497,6 +1497,7 @@ export const I18N = {
         },
         quick: "gallery.sidebar.review.quick",
         rejected_locked: "gallery.sidebar.review.rejected_locked",
+        rejected_locked_gone: "gallery.sidebar.review.rejected_locked_gone",
         rating_any: "gallery.sidebar.review.rating_any",
         rating_min: "gallery.sidebar.review.rating_min",
         rating_range: "gallery.sidebar.review.rating_range",

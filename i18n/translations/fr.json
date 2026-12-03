@@ -1453,6 +1453,7 @@
         },
         "quick": "Filtres rapides",
         "rejected_locked": "Indisponible tant qu'une décision est sélectionnée ci-dessus",
+        "rejected_locked_gone": "« Plus sur le disque » affiche aussi les photos rejetées, car la plupart le sont",
         "rating_any": "Toutes",
         "rating_min": "{count}★ et plus",
         "rating_range": "{min}–{max}★",

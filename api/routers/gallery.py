@@ -655,7 +655,9 @@ def _apply_preference_filters(where_clauses, sql_params, params, user_id, prefer
         return
     if params.get('show_rejected') in ('1', 'true'):
         where_clauses.append(f"{pref_cols['is_rejected']} = 1")
-    elif params.get('hide_rejected') in ('1', 'true'):
+    # Nearly every gone photo is a reject (that is how it got trashed), so the
+    # default rejected-hiding would leave the gone view empty.
+    elif params.get('hide_rejected') in ('1', 'true') and params.get('file_state') != 'gone':
         where_clauses.append(f"({pref_cols['is_rejected']} = 0 OR {pref_cols['is_rejected']} IS NULL)")
 
 

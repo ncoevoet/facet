@@ -1453,6 +1453,7 @@
         },
         "quick": "Schnellfilter",
         "rejected_locked": "Nicht verfügbar, solange oben eine Entscheidung gewählt ist",
+        "rejected_locked_gone": "„Nicht mehr auf dem Datenträger“ zeigt auch abgelehnte Fotos, da die meisten davon abgelehnt sind",
         "rating_any": "Alle",
         "rating_min": "{count}★ und mehr",
         "rating_range": "{min}–{max}★",

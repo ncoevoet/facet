@@ -1453,6 +1453,7 @@
         },
         "quick": "快速筛选",
         "rejected_locked": "上方已选择决定时不可用",
+        "rejected_locked_gone": "“已不在磁盘上”也会显示已拒绝的照片，因为其中大多是被拒绝的",
         "rating_any": "全部",
         "rating_min": "{count}★ 及以上",
         "rating_range": "{min}–{max}★",

@@ -1483,6 +1483,7 @@
         },
         "quick": "Quick filters",
         "rejected_locked": "Not available while a decision is selected above",
+        "rejected_locked_gone": "Gone from disk shows rejected photos too, since most gone photos are rejects",
         "rating_any": "Any",
         "rating_min": "{count}★ and up",
         "rating_range": "{min}–{max}★",

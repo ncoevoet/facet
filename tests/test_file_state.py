@@ -221,6 +221,10 @@ class TestGalleryFileStateFilter:
         _, trashed = seeded
         assert self._get(edition_client, file_state='gone') == {trashed: 'trashed'}
 
+    def test_gone_view_shows_rejects_even_while_rejects_are_hidden(self, edition_client, seeded):
+        _, trashed = seeded
+        assert self._get(edition_client, file_state='gone', hide_rejected='1') == {trashed: 'trashed'}
+
     def test_all_shows_both(self, edition_client, seeded):
         on_disk, trashed = seeded
         assert self._get(edition_client, file_state='all') == {on_disk: None, trashed: 'trashed'}
