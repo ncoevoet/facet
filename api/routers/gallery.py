@@ -671,7 +671,7 @@ EXIF_RANGE_COLUMNS = [
 ]
 
 
-def _apply_file_state_filter(where_clauses, params, conn):
+def _apply_file_state_filter(where_clauses, params, conn, correlated=False):
     """Only photos still on disk unless ``file_state`` asks for the gone ones too.
 
     A photo whose file Facet trashed or moved, or that was confirmed missing,
@@ -684,9 +684,9 @@ def _apply_file_state_filter(where_clauses, params, conn):
             where_clauses.append('0=1')
         return
     if file_state == 'gone':
-        where_clauses.append(gone_sql())
+        where_clauses.append(gone_sql(correlated=correlated))
     elif file_state != 'all':
-        where_clauses.append(on_disk_sql())
+        where_clauses.append(on_disk_sql(correlated=correlated))
 
 
 def _apply_score_range_filters(where_clauses, sql_params, params, user_id=None, preference_columns=None):
@@ -778,8 +778,8 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
     ``single_photo=True`` is for a caller that pins the query to one path: the
-    text search then probes its side tables per row instead of resolving every
-    match in the library first (see ``_apply_search_filter``).
+    text search and the file-state filter then probe their side tables per row
+    instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart
     # album JSON is user-controlled even when its keys begin with an underscore.
@@ -794,7 +794,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
                         correlated_search=single_photo)
     preference_columns = {field: f'photos.{field}' for field in ('star_rating', 'is_favorite', 'is_kept', 'is_rejected')} if logical else None
     _apply_preference_filters(where_clauses, sql_params, params, user_id, preference_columns)
-    _apply_file_state_filter(where_clauses, params, conn)
+    _apply_file_state_filter(where_clauses, params, conn, correlated=single_photo)
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)

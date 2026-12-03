@@ -26,13 +26,20 @@ _CHUNK = 500
 _GONE_ROWIDS = "SELECT g.rowid FROM photo_file_state fs JOIN photos g ON g.path = fs.photo_path"
 
 
-def gone_sql(alias: str = 'photos') -> str:
-    """True for a photo whose file Facet recorded as gone."""
+def gone_sql(alias: str = 'photos', correlated: bool = False) -> str:
+    """True for a photo whose file Facet recorded as gone.
+
+    ``correlated`` probes the side table per row instead, for a query pinned to one photo.
+    """
+    if correlated:
+        return f"EXISTS (SELECT 1 FROM photo_file_state fs WHERE fs.photo_path = {alias}.path)"
     return f"{alias}.rowid IN ({_GONE_ROWIDS})"
 
 
-def on_disk_sql(alias: str = 'photos') -> str:
+def on_disk_sql(alias: str = 'photos', correlated: bool = False) -> str:
     """True for a photo with no recorded file state: the default view."""
+    if correlated:
+        return f"NOT {gone_sql(alias, correlated=True)}"
     return f"{alias}.rowid NOT IN ({_GONE_ROWIDS})"
 
 
