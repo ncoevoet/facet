@@ -30,7 +30,9 @@ from api.models.gallery import (
 from api.models.discovery import PhotoSetResponse, PhotoTypeCountsResponse, ViewerConfigResponse
 from api.models.provenance import PhotoProvenance
 from api.models.related_files import RelatedFilesResponse
+from db.file_state import gone_sql, on_disk_sql
 from api.db_helpers import (
+    is_file_state_available,
     CAPTURE_DATE_MISSING_SQL,
     get_existing_columns, get_cached_count_async,
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
@@ -591,7 +593,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
     # suppresses the toggles for.
     blinks_only = params.get('blinks_only') in ('1', 'true')
     duplicates_only = params.get('duplicates_only') in ('1', 'true')
-    if blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true'):
+    if (blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true')
+            or params.get('file_state') == 'gone'):
         hide_blinks_val = ''
         hide_bursts_val = ''
         hide_duplicates_val = ''
@@ -664,6 +667,24 @@ EXIF_RANGE_COLUMNS = [
     ("f_stop", "min_aperture", "max_aperture", True),
     ("focal_length", "min_focal_length", "max_focal_length", True),
 ]
+
+
+def _apply_file_state_filter(where_clauses, params, conn):
+    """Only photos still on disk unless ``file_state`` asks for the gone ones too.
+
+    A photo whose file Facet trashed or moved, or that was confirmed missing,
+    keeps its row (its decisions train the taste model) but has nothing left
+    to look at, act on or export. A schema without the table has no gone photo.
+    """
+    file_state = params.get('file_state') or ''
+    if not is_file_state_available(conn):
+        if file_state == 'gone':
+            where_clauses.append('0=1')
+        return
+    if file_state == 'gone':
+        where_clauses.append(gone_sql())
+    elif file_state != 'all':
+        where_clauses.append(on_disk_sql())
 
 
 def _apply_score_range_filters(where_clauses, sql_params, params, user_id=None, preference_columns=None):
@@ -771,6 +792,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
                         correlated_search=single_photo)
     preference_columns = {field: f'photos.{field}' for field in ('star_rating', 'is_favorite', 'is_kept', 'is_rejected')} if logical else None
     _apply_preference_filters(where_clauses, sql_params, params, user_id, preference_columns)
+    _apply_file_state_filter(where_clauses, params, conn)
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)

@@ -285,9 +285,12 @@ class TestCullApply:
             preview = response.json()
             real = os.path.realpath(disk)
             assert preview['would_move'] == [real, os.path.realpath(companion)]
-            assert preview['thumbnail_paths'] == {real: stored}
+            [item] = preview['items']
+            assert item['path'] == stored
+            assert item['files'] == [real, os.path.realpath(companion)]
+            assert item['size_bytes'] == os.path.getsize(real) + os.path.getsize(companion)
             assert preview['excluded_by_state'] == 1
-            thumb = client.get('/thumbnail', params={'path': preview['thumbnail_paths'][real], 'size': 320})
+            thumb = client.get('/thumbnail', params={'path': item['path'], 'size': 320})
             assert thumb.status_code == 200
             assert thumb.content == blob
         assert Path(disk).read_bytes() == b'DATA'

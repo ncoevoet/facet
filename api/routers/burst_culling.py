@@ -29,6 +29,8 @@ from api.auth import CurrentUser, get_optional_user, require_edition
 from api.config import _FULL_CONFIG, config_number
 from api.database import get_db
 from api.subject_bbox import parse_subject_bbox
+from db.file_state import on_disk_sql
+from db.schema import table_exists
 from api.db_helpers import (
     get_visibility_clause, paginate, is_multi_user_enabled, get_photos_from_clause,
     get_preference_columns,
@@ -57,6 +59,21 @@ logger = logging.getLogger(__name__)
 # Kinds whose frames were shot to be combined, so the set is kept whole and no
 # comparison pair is ever recorded from choosing within it.
 _KEEP_WHOLE_KINDS = (BRACKET_KIND, PANORAMA, HDR_PANORAMA)
+
+
+
+def _culling_visibility_clause(conn, user_id):
+    """Visible photos whose file is still on disk.
+
+    The darkroom never offers a photo Facet trashed or moved, or one confirmed
+    missing (``photo_file_state``): its row stays for the taste model, but
+    there is nothing left to review. A released schema without the table (an
+    ``--auto-cull`` dry run must not migrate it) has no such photo to leave out.
+    """
+    vis_sql, vis_params = get_visibility_clause(user_id)
+    if vis_sql == NO_VISIBILITY_SQL or not table_exists(conn, 'photo_file_state'):
+        return vis_sql, vis_params
+    return f"({vis_sql}) AND {on_disk_sql()}", vis_params
 
 
 def _rejected_clause(user_id):
@@ -673,7 +690,7 @@ def get_burst_groups(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
             formatted, total_groups, total_pages = _query_burst_groups(
                 conn, vis_sql, vis_params, page=page, per_page=per_page, user_id=user_id,
             )
@@ -769,7 +786,7 @@ def select_burst_photos(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
 
             # Fetch photos in this burst group
             photos = conn.execute(
@@ -845,7 +862,7 @@ def get_similar_groups(
             page_groups = shuffled[offset:offset + per_page]
 
             # Batch-fetch all photos for this page in a single query
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
             photos_by_group = _fetch_similar_group_photos(conn, page_groups, vis_sql, vis_params)
 
             formatted = []
@@ -884,7 +901,7 @@ def select_similar_photos(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
 
             group_paths = set(body.paths)
             keep_set = set(body.keep_paths)
@@ -1082,7 +1099,7 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
     )
     if not scenes:
         return []
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     max_per_group = max((s['count'] for s in scenes), default=1)
     photos_by_idx = _fetch_similar_group_photos(
         conn,
@@ -1431,8 +1448,8 @@ def api_culling_group_faces(
         return {'faces_by_path': {}, 'thresholds': thresholds}
 
     user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
             f"SELECT photo_path, id, face_index, bbox_x1, bbox_y1, bbox_x2, bbox_y2, "
@@ -1558,8 +1575,8 @@ def api_culling_group_subjects(
         return {'subjects_by_path': {}}
 
     user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
             f"SELECT path, thumbnail, subject_bbox, subject_sharpness, subject_prominence "
@@ -1651,7 +1668,7 @@ def api_culling_groups(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
 
             if album_id is not None:
                 from api.routers.albums import _check_album_access
@@ -1800,7 +1817,7 @@ def keeper_hints(
             return {}
         from optimization.keeper_head import keeper_probs_for_group
         optimizer = _keeper_optimizer()
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         req = {
             r['path']: r['burst_group_id']
             for r in select_in_chunks(
@@ -1862,8 +1879,8 @@ def _keep_whole_kind_for(paths, user_id):
     paths = [p for p in (paths or []) if p]
     if not paths:
         return None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         kinds = {
             row['sequence_kind'] for row in select_in_chunks(
                 conn,
@@ -1907,7 +1924,7 @@ def _confirm_sequence_group(body, user, kind):
         raise HTTPException(status_code=400, detail=f'paths is required for a {kind} group')
     keep = set(body.keep_paths or [])
     with get_db() as conn:
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         placeholders = ','.join('?' * len(paths))
         in_set = {
             r['path'] for r in conn.execute(
@@ -2165,7 +2182,7 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
     ``use_cache=False`` keeps the similar/scene computation from writing
     ``stats_cache``; ``path_scope`` confines their candidates in SQL.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     if group_by == 'scene':
         groups = _fetch_scene_groups(
             conn, user_id=user_id, album_id=album_id,
@@ -2363,7 +2380,7 @@ def _query_shoot_type_evidence(conn, user_id, album_id, date_from, date_to):
     from ``_shoot_type_evidence`` so its cache wrapper has one single, named
     call to skip on a cache hit.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     album_sql, album_params = album_filter_clause(album_id)
     window_clauses, window_params = time_window_clauses(date_from, date_to)
     where_sql = f"{vis_sql} AND {album_sql}" + "".join(f" AND {c}" for c in window_clauses)
@@ -2400,7 +2417,7 @@ def _shoot_type_evidence(conn, user_id, album_id, date_from, date_to):
     nothing but the scope string itself — which is precisely what an anonymous
     caller on a locked install must not be able to write at will.
     """
-    vis_sql, _ = get_visibility_clause(user_id)
+    vis_sql, _ = _culling_visibility_clause(conn, user_id)
     if vis_sql == NO_VISIBILITY_SQL:
         return []
 
@@ -2927,7 +2944,7 @@ def run_auto_cull(conn, db_path, user_id, *, group_by, strictness, min_keep,
     if not dry_run and not conn.in_transaction:
         conn.execute('BEGIN IMMEDIATE')
     cfg = _get_auto_cull_config()
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     if album_id is not None:
         from api.routers.albums import _check_album_access
         _check_album_access(conn, album_id, user_id)
@@ -3288,7 +3305,7 @@ def reject_standalone_below(conn, user_id, scope, min_score, exclude_paths, dry_
         from_clause, from_params = logical.sql, logical.params
         is_rejected_col = 'photos.is_rejected'
         prefs = {field: f'photos.{field}' for field in prefs}
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     per_user = bool(user_id and is_multi_user_enabled())
     # A released read-only schema predating Keep cannot hold Keep decisions.
@@ -3351,7 +3368,7 @@ def list_keeper_paths(conn, user_id, scope, exclude_paths=()):
     database does not reflect them yet; after an apply it is empty.
     """
     from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     rows = conn.execute(
         f"""SELECT photos.path FROM {from_clause}
@@ -3366,7 +3383,7 @@ def list_keeper_paths(conn, user_id, scope, exclude_paths=()):
 def list_rejected_paths(conn, user_id, scope):
     """Every visible photo in ``scope`` the user has rejected."""
     from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     rows = conn.execute(
         f"""SELECT photos.path FROM {from_clause}
@@ -3382,7 +3399,7 @@ def _visible_paths_or_404(conn, paths, user_id):
     Resolved before any write, so a forged path list can never reach a photo
     outside the caller's directory scope.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     placeholders = ','.join('?' * len(paths))
     visible = [
         row['path'] for row in conn.execute(

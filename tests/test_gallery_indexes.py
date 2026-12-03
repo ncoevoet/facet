@@ -353,6 +353,11 @@ def _gallery_cover_read(plan_lines):
     return any(f"COVERING INDEX {name}" in line for line in plan_lines for name in _GALLERY_COVER_INDEXES)
 
 
+def _photos_cover_read(plan_lines):
+    """A covering read of ``photos``; the per-row ``photo_file_state`` probe (alias ``fs``) is always one."""
+    return any("COVERING INDEX" in line and "SEARCH fs " not in line for line in plan_lines)
+
+
 def _bare_scan(plan_lines):
     return any(line.strip() == "SCAN photos" for line in plan_lines)
 
@@ -393,7 +398,7 @@ def test_review_progress_count_is_a_covering_read(gallery, traced, sparse_db, sc
     # Control: without it the count reads table rows (is_kept is in no gallery index).
     _drop_registry(sparse_db, ["idx_review_progress"])
     control = _plan(sparse_db, sql)
-    assert not any("COVERING INDEX" in line for line in control), control
+    assert not _photos_cover_read(control), control
 
 
 @pytest.mark.parametrize("sort, direction, index", [
@@ -499,7 +504,7 @@ def test_top_picks_count_and_summary_are_covered_by_the_aggregate_index(gallery,
                       f"aggregate DESC, path, {_C}, category, camera_model, lens_model")
         conn.execute("ANALYZE photos")
     control = _plans(sparse_db, found)
-    assert not any("COVERING INDEX" in line for line in control["count"]), control["count"]
+    assert not _photos_cover_read(control["count"]), control["count"]
 
 
 def test_every_column_the_top_picks_score_reads_is_in_the_aggregate_index():

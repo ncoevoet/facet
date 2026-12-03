@@ -244,8 +244,10 @@ def test_single_photo_search_membership_probes_instead_of_listing(captioned_phot
         conn.close()
     plan_text = "\n".join(plan)
     assert "LIST SUBQUERY" not in plan_text, plan_text
-    # One indexed probe per source: FTS rowid, faces→persons, manual tags, objects.
-    assert plan_text.count("CORRELATED SCALAR SUBQUERY") == 4, plan_text
+    # One indexed probe per source: FTS rowid, faces→persons, manual tags, objects,
+    # plus the photo_file_state primary-key probe that keeps a gone photo out.
+    assert plan_text.count("CORRELATED SCALAR SUBQUERY") == 5, plan_text
+    assert "SEARCH fs USING COVERING INDEX sqlite_autoindex_photo_file_state_1" in plan_text, plan_text
 
 
 def test_database_error_is_503(edition_client, seeded_photos, monkeypatch):

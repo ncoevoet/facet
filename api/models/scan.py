@@ -204,6 +204,29 @@ class RecomputeStatusResponse(BaseModel):
     scope: Optional[str] = None
 
 
+class CullItem(BaseModel):
+    """One photo in a cull preview: its library path, the files on disk the
+    action would touch (the photo first, then any companions) and what the user
+    needs to recognise it."""
+
+    path: str
+    files: list[str]
+    size_bytes: int
+    date_taken: Optional[str] = None
+    aggregate: Optional[float] = None
+    category: Optional[str] = None
+
+
+class MarkMissingResponse(BaseModel):
+    """``POST /api/photos/mark_missing``: the paths now marked gone; how many already
+    carried a state; and how many could not be confirmed missing (their file is on
+    disk, their folder is missing or offline, or the caller cannot see them)."""
+
+    marked: list[str]
+    already_marked: int
+    unconfirmed: int
+
+
 class CullApplyResponse(BaseModel):
     """``POST /api/cull/apply`` -- see ``api.routers.export.api_cull_apply`` for
     the invariants the fields carry.
@@ -217,8 +240,8 @@ class CullApplyResponse(BaseModel):
     action: str
     dry_run: bool
     preview_digest: Optional[str] = None
-    thumbnail_paths: Optional[dict[str, str]] = Field(default=None,
-        description="Dry-run disk file paths mapped to authorized library identities for thumbnail requests. Companions without their own entry may have no thumbnail.")
+    items: Optional[list[CullItem]] = Field(default=None,
+        description="Dry run only: one entry per photo the action would touch, in the order of the `would_*` list.")
     would_copy: Optional[list[str]] = None
     would_move: Optional[list[str]] = None
     would_trash: Optional[list[str]] = None

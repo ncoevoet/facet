@@ -1,0 +1,234 @@
+"""What becomes of a photo whose file Facet trashed or moved: ``photo_file_state``.
+
+The ``photos`` row and its decisions stay (they train the taste model); the
+side table is what takes the photo out of the default gallery and the culling
+feed, and a scan or relink that finds the file again clears it.
+"""
+import os
+import sqlite3
+from unittest import mock
+
+import pytest
+
+from db import file_state, relink
+from db.file_state import FileState
+from db.maintenance import delete_photo_rows
+from tests.conftest import _TEST_DB_FILE
+from tests.test_cull import _EXPORT_MODULE, _db, _db_cm, _make_file
+
+_PREFIX = '/filestate/'
+
+
+def _states(db):
+    with sqlite3.connect(db) as conn:
+        return {r[0]: (r[1], r[2]) for r in conn.execute(
+            'SELECT photo_path, state, moved_to FROM photo_file_state')}
+
+
+def _trash(client, db, paths, send=None, **body):
+    send = send or mock.MagicMock()
+    with (
+        mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
+        mock.patch(f'{_EXPORT_MODULE}.VIEWER_CONFIG', {'cull': {'allow_trash': True}}),
+        mock.patch.dict('sys.modules', {'send2trash': mock.Mock(send2trash=send)}),
+    ):
+        return client.post('/api/cull/apply', json={
+            'paths': paths, 'action': 'trash_rejects', 'dry_run': False, **body})
+
+
+class TestCullRecordsFileState:
+    def test_trash_keeps_row_and_training_pair_and_marks_it_trashed(self, edition_client, tmp_path):
+        rejected = _make_file(tmp_path, 'rejected.jpg')
+        kept = _make_file(tmp_path, 'kept.jpg')
+        db = _db(tmp_path, [(rejected, 1), (kept, 0)])
+        with sqlite3.connect(db) as conn:
+            conn.execute("INSERT INTO comparisons (photo_a_path, photo_b_path, winner, source) "
+                         "VALUES (?, ?, 'b', 'culling')", (rejected, kept))
+
+        resp = _trash(edition_client, db, [rejected])
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['trashed'] == 1
+        assert _states(db) == {rejected: ('trashed', None)}
+        with sqlite3.connect(db) as conn:
+            assert conn.execute('SELECT is_rejected FROM photos WHERE path = ?', (rejected,)).fetchone() == (1,)
+            assert conn.execute('SELECT COUNT(*) FROM comparisons').fetchone() == (1,)
+
+    def test_a_failed_trash_records_nothing(self, edition_client, tmp_path):
+        rejected = _make_file(tmp_path, 'rejected.jpg')
+        db = _db(tmp_path, [(rejected, 1)])
+
+        resp = _trash(edition_client, db, [rejected], send=mock.Mock(side_effect=OSError('busy')))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['errors'] == 1
+        assert _states(db) == {}
+
+    def test_companion_with_its_own_row_is_marked_too(self, edition_client, tmp_path):
+        jpeg = _make_file(tmp_path, 'shot.jpg')
+        raw = _make_file(tmp_path, 'shot.cr2')
+        db = _db(tmp_path, [(jpeg, 1), (raw, 1)])
+
+        resp = _trash(edition_client, db, [jpeg], include_companions=True)
+
+        assert resp.status_code == 200, resp.text
+        assert _states(db) == {jpeg: ('trashed', None), raw: ('trashed', None)}
+
+    def test_move_records_where_the_file_went(self, edition_client, tmp_path):
+        rejected = _make_file(tmp_path, 'rejected.jpg')
+        db = _db(tmp_path, [(rejected, 1)])
+        target = tmp_path / 'out'
+        with (
+            mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
+            mock.patch(f'{_EXPORT_MODULE}._allowed_export_roots', return_value=[str(tmp_path)]),
+        ):
+            resp = edition_client.post('/api/cull/apply', json={
+                'paths': [rejected], 'action': 'move_rejects', 'target_dir': str(target), 'dry_run': False})
+
+        assert resp.status_code == 200, resp.text
+        [(state, moved_to)] = _states(db).values()
+        assert state == 'moved'
+        assert os.path.isfile(moved_to) and os.path.dirname(moved_to) == os.path.realpath(target)
+
+    def test_dry_run_lists_each_photo_with_what_identifies_it(self, edition_client, tmp_path):
+        jpeg = _make_file(tmp_path, 'shot.jpg', b'JPEG-BYTES')
+        raw = _make_file(tmp_path, 'shot.cr2', b'RAW')
+        db = _db(tmp_path, [(jpeg, 1)])
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE photos SET date_taken = '2026:11:01 16:11:28', aggregate = 6.5, "
+                         "category = 'landscape' WHERE path = ?", (jpeg,))
+        with (
+            mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
+            mock.patch(f'{_EXPORT_MODULE}.VIEWER_CONFIG', {'cull': {'allow_trash': True}}),
+            mock.patch.dict('sys.modules', {'send2trash': mock.Mock()}),
+        ):
+            resp = edition_client.post('/api/cull/apply', json={
+                'paths': [jpeg], 'action': 'trash_rejects', 'include_companions': True})
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['items'] == [{
+            'path': jpeg, 'files': [os.path.realpath(jpeg), os.path.realpath(raw)], 'size_bytes': 13,
+            'date_taken': '2026:11:01 16:11:28', 'aggregate': 6.5, 'category': 'landscape',
+        }]
+        assert _states(db) == {}
+
+
+class TestMarkMissing:
+    def _post(self, client, db, paths):
+        with mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)):
+            return client.post('/api/photos/mark_missing', json={'paths': paths})
+
+    def test_marks_only_confirmed_missing_files(self, edition_client, tmp_path):
+        present = _make_file(tmp_path, 'present.jpg')
+        gone = str(tmp_path / 'gone.jpg')
+        unmounted = str(tmp_path / 'volume' / 'offline.jpg')
+        trashed = str(tmp_path / 'trashed.jpg')
+        db = _db(tmp_path, [(present, 1), (gone, 1), (unmounted, 1), (trashed, 1)])
+        with sqlite3.connect(db) as conn:
+            file_state.record(conn, [(trashed, FileState.TRASHED, None)])
+
+        resp = self._post(edition_client, db, [present, gone, unmounted, trashed, '/not/in/library.jpg'])
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {'marked': [gone], 'already_marked': 1, 'unconfirmed': 3}
+        assert _states(db) == {gone: ('missing', None), trashed: ('trashed', None)}
+
+    def test_requires_edition(self, regular_client):
+        resp = regular_client.post('/api/photos/mark_missing', json={'paths': ['/a.jpg']})
+        assert resp.status_code in (401, 403)
+
+
+class TestGalleryFileStateFilter:
+    @pytest.fixture()
+    def seeded(self, seed_photos_prefix):
+        on_disk, trashed = _PREFIX + 'on_disk.jpg', _PREFIX + 'trashed.jpg'
+        seed_photos_prefix(_PREFIX, [
+            {'path': on_disk, 'filename': 'on_disk.jpg', 'is_rejected': 1},
+            {'path': trashed, 'filename': 'trashed.jpg', 'is_rejected': 1},
+        ])
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            file_state.record(conn, [(trashed, FileState.TRASHED, None)])
+        return on_disk, trashed
+
+    def _get(self, client, **params):
+        resp = client.get('/api/photos', params={
+            'path_prefix': _PREFIX, 'hide_rejected': '0', 'per_page': 50, **params})
+        assert resp.status_code == 200, resp.text
+        return {p['path']: p.get('file_state') for p in resp.json()['photos']}
+
+    def test_default_view_shows_only_photos_on_disk(self, edition_client, seeded):
+        on_disk, _ = seeded
+        assert self._get(edition_client) == {on_disk: None}
+
+    def test_gone_view_shows_the_trashed_photo_with_its_state(self, edition_client, seeded):
+        _, trashed = seeded
+        assert self._get(edition_client, file_state='gone') == {trashed: 'trashed'}
+
+    def test_all_shows_both(self, edition_client, seeded):
+        on_disk, trashed = seeded
+        assert self._get(edition_client, file_state='all') == {on_disk: None, trashed: 'trashed'}
+
+    def test_unknown_value_is_refused(self, edition_client, seeded):
+        resp = edition_client.get('/api/photos', params={'path_prefix': _PREFIX, 'file_state': 'trashed'})
+        assert resp.status_code == 422
+
+
+class TestClearingAndCascade:
+    def _library(self, tmp_path):
+        a, b = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        db = _db(tmp_path, [(a, 1), (b, 1)])
+        conn = sqlite3.connect(db)
+        conn.execute('PRAGMA foreign_keys = ON')
+        file_state.record(conn, [(a, FileState.TRASHED, None), (b, FileState.MISSING, None)])
+        conn.commit()
+        return conn, a, b
+
+    def test_clear_drops_only_the_named_paths(self, tmp_path):
+        conn, a, b = self._library(tmp_path)
+        assert file_state.clear(conn, [a, '/unrelated.jpg']) == 1
+        assert [r[0] for r in conn.execute('SELECT photo_path FROM photo_file_state')] == [b]
+
+    def test_deleting_the_photo_row_drops_its_state(self, tmp_path):
+        conn, a, b = self._library(tmp_path)
+        delete_photo_rows(conn, [a])
+        assert [r[0] for r in conn.execute('SELECT photo_path FROM photo_file_state')] == [b]
+
+    def test_culling_visibility_leaves_out_gone_photos(self, tmp_path):
+        from api.routers.burst_culling import _culling_visibility_clause
+        conn, a, b = self._library(tmp_path)
+        c = str(tmp_path / 'c.jpg')
+        conn.execute('INSERT INTO photos (path, filename) VALUES (?, ?)', (c, 'c.jpg'))
+        with mock.patch('api.routers.burst_culling.get_visibility_clause', return_value=('1=1', [])):
+            vis_sql, vis_params = _culling_visibility_clause(conn, 'test')
+        assert [r[0] for r in conn.execute(f'SELECT path FROM photos WHERE {vis_sql}', vis_params)] == [c]
+
+    def test_culling_visibility_on_a_released_schema_without_the_table(self, tmp_path):
+        from api.routers.burst_culling import _culling_visibility_clause
+        conn = sqlite3.connect(':memory:')
+        conn.execute('CREATE TABLE photos (path TEXT PRIMARY KEY)')
+        conn.execute("INSERT INTO photos VALUES ('/a.jpg')")
+        with mock.patch('api.routers.burst_culling.get_visibility_clause', return_value=('1=1', [])):
+            vis_sql, vis_params = _culling_visibility_clause(conn, 'test')
+        assert [r[0] for r in conn.execute(f'SELECT path FROM photos WHERE {vis_sql}', vis_params)] == ['/a.jpg']
+
+
+def test_relink_clears_the_state_of_a_moved_photo(tmp_path):
+    from PIL import Image
+    root = tmp_path.resolve()
+    (root / 'before').mkdir()
+    (root / 'after').mkdir()
+    old, new = str(root / 'before' / 'a.jpg'), str(root / 'after' / 'a.jpg')
+    Image.new('RGB', (40, 30), 'blue').save(new)
+    db = str(root / 'library.db')
+    from db.schema import init_database
+    init_database(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute('PRAGMA foreign_keys=ON')
+        conn.execute('INSERT INTO photos(path,filename,image_width,image_height) VALUES (?,?,40,30)', (old, 'a.jpg'))
+        file_state.record(conn, [(old, FileState.MOVED, new)])
+    config = {'viewer': {'scan_directories': [str(root)]}, 'users': {}}
+    plan = relink.preview_relinks(db, [{'old': old, 'new': new}], config, None)
+
+    relink.apply_relinks(db, plan, config, acknowledge_plan=plan['plan_id'], acknowledge_unverified_identity=True)
+
+    assert _states(db) == {}

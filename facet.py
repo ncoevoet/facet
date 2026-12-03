@@ -1941,6 +1941,13 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         deduplicated.setdefault(resolved, f)
     all_files = list(deduplicated.values())
 
+    # A trashed or moved file found on disk again is an ordinary photo again.
+    if not args.dry_run:
+        from db.file_state import clear as clear_file_state
+        with get_connection(args.db, row_factory=False) as conn:
+            if clear_file_state(conn, (_resolved(f) for f in all_files)):
+                conn.commit()
+
     # --retry-failed: the worklist comes from scan_failures, not the dir walk
     if args.retry_failed:
         from processing.scan_state import get_failed_paths

@@ -41,12 +41,13 @@ from api.db_helpers import (
     get_preference_columns,
     get_visibility_clause,
 )
-from api.models.scan import CullApplyResponse, PhotoDeleteResponse
+from api.models.scan import CullApplyResponse, MarkMissingResponse, PhotoDeleteResponse
 from api.models.sidecar_jobs import SidecarJobStatus
 from api.models.export_preview import ExportApplyRequest, ExportPreviewRequest, ExportPreviewResponse
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
 from comparison.training_scope import read_snapshot
+from db.file_state import FileState, on_disk_sql, record as record_file_state
 from db.maintenance import delete_photo_rows
 from processing.xmp_export import (
     FaceRegion,
@@ -696,6 +697,32 @@ def _resolve_cull_files(paths, include_companions):
     return items, skipped
 
 
+def _cull_item_details(conn, items):
+    """One entry per photo in a cull preview: its files, their size, and what the
+    user needs to recognise the photo (capture date, score, category)."""
+    rows = {r['path']: r for r in _chunked_path_rows(
+        conn, [db_path for db_path, _ in items],
+        sql_fn=lambda ph: f"SELECT path, date_taken, aggregate, category FROM photos WHERE path IN ({ph})",
+        params_fn=lambda chunk: chunk,
+    )}
+    details = []
+    for db_path, files in items:
+        size = 0
+        for f in files:
+            try:
+                size += os.path.getsize(f)
+            except OSError:
+                pass
+        row = rows.get(db_path)
+        details.append({
+            'path': db_path, 'files': files, 'size_bytes': size,
+            'date_taken': row['date_taken'] if row else None,
+            'aggregate': row['aggregate'] if row else None,
+            'category': row['category'] if row else None,
+        })
+    return details
+
+
 def _authorize_cull_companions(conn, items, user_id):
     """Validate every bundle before exposing a preview or performing any write.
 
@@ -844,16 +871,15 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
     return siblings
 
 
-def _reassign_dead_leads(conn, removed_db_paths, user_id, commit: bool = True):
+def _reassign_dead_leads(conn, removed_db_paths, user_id):
     """Re-pick a surviving frame as lead for any panorama-kind sequence group
     whose lead was just moved/trashed, and for any burst left without a lead
     (``_reassign_dead_burst_leads``).
 
-    ``move_rejects``/``trash_rejects`` touch only the filesystem, so a removed
-    panorama lead keeps satisfying ``HIDE_PANORAMAS_SQL`` -- and keeps serving
-    its stored thumbnail -- until a rescan prunes the row, at which point every
-    surviving frame has ``is_sequence_lead = 0`` and the whole set disappears
-    from the default gallery. Scoped by the ``(sequence_kind,
+    ``move_rejects``/``trash_rejects`` keep the photo row and only mark it
+    gone in ``photo_file_state``, which hides it from the default gallery, so
+    a removed panorama lead would leave every surviving frame with
+    ``is_sequence_lead = 0`` and the whole set would disappear from it. Scoped by the ``(sequence_kind,
     sequence_group_id)`` pair per the same invariant as ``_sequence_siblings``,
     and confined to the ``is_sequence_lead`` column -- nothing else about the
     row is touched. The demotion is guarded by ``if survivors:`` exactly like
@@ -882,14 +908,11 @@ def _reassign_dead_leads(conn, removed_db_paths, user_id, commit: bool = True):
     like every sibling helper in this file, and the dead-lead lookup is
     chunked at ``_PATH_QUERY_CHUNK`` since ``removed_db_paths`` is unbounded.
 
-    ``commit`` defaults to ``True`` so ``api_cull_apply``'s two call sites
-    (via ``_reassign_dead_leads_after_removal``, on its own private
-    connection) keep committing the re-pick in its own transaction,
-    unchanged. ``POST /api/photo/delete`` passes ``commit=False`` and issues
-    a single ``conn.commit()`` itself after also running ``delete_photo_rows``
-    on the SAME connection -- one transaction covering both writes, so a
-    crash between them cannot strand a re-picked lead pointing at a photo
-    whose row deletion never happened.
+    Never commits: each caller commits the re-pick together with its own
+    write on the SAME connection -- ``delete_photo_rows`` for
+    ``POST /api/photo/delete``, the ``photo_file_state`` record for
+    ``api_cull_apply`` -- so a crash between them cannot strand a re-picked
+    lead beside a photo whose removal was never recorded.
     """
     if not removed_db_paths:
         return
@@ -907,7 +930,7 @@ def _reassign_dead_leads(conn, removed_db_paths, user_id, commit: bool = True):
     for lead in dead_leads:
         members = conn.execute(
             "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
-            f"AND {vis_sql} ORDER BY date_taken, path",
+            f"AND {vis_sql} AND {on_disk_sql()} ORDER BY date_taken, path",
             [lead["sequence_kind"], lead["sequence_group_id"]] + vis_params,
         ).fetchall()
         survivors = [m for m in members if m["path"] not in removed]
@@ -923,8 +946,6 @@ def _reassign_dead_leads(conn, removed_db_paths, user_id, commit: bool = True):
                 (survivors[len(survivors) // 2]["path"],),
             )
     _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params)
-    if commit:
-        conn.commit()
 
 
 def _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params):
@@ -955,7 +976,7 @@ def _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params):
     for group, dead_paths in dead_leads.items():
         cur = conn.execute(
             f"SELECT path, is_burst_lead, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
-            f"WHERE burst_group_id = ? AND phash IS NOT NULL AND {vis_sql}",
+            f"WHERE burst_group_id = ? AND phash IS NOT NULL AND {vis_sql} AND {on_disk_sql()}",
             [group] + vis_params,
         )
         names = [d[0] for d in cur.description]
@@ -967,20 +988,36 @@ def _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params):
             conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (pick_lead(survivors)["path"],))
 
 
-def _reassign_dead_leads_after_removal(items, succeeded, user_id):
-    """Re-pick a lead for any panorama group whose lead's PRIMARY file just
-    moved/trashed successfully.
+def _after_files_removed(items, succeeded, user_id, state: FileState):
+    """Re-pick leads and record the file state of every photo whose file just left disk.
 
-    ``items`` is the ``(db_path, [files])`` list ``_resolve_cull_files``
-    built for the request; only the primary file (``fs[0]``, never a
-    companion) determines whether the db row's own photo is actually gone.
-    Shared by the move and trash branches of ``api_cull_apply`` so the
-    "which files actually moved -> which db rows are gone -> reassign" chain
-    exists in one place.
+    ``items`` is the ``(db_path, [files])`` list ``_resolve_cull_files`` built
+    for the request and ``succeeded`` maps each source file that moved/trashed
+    to its destination (``None`` for the trash). Only the primary file
+    (``fs[0]``) decides whether the photo itself is gone; a companion that has
+    a ``photos`` row of its own is recorded too. The rows stay, so the
+    decisions that train the taste model survive; ``photo_file_state`` is what
+    hides them from the default views. Shared by the move and trash branches
+    of ``api_cull_apply``, as one transaction.
     """
-    removed_db_paths = {db_path for db_path, fs in items if fs[0] in succeeded}
-    with get_db() as reassign_conn:
-        _reassign_dead_leads(reassign_conn, removed_db_paths, user_id)
+    removed = {db_path: fs[0] for db_path, fs in items if fs[0] in succeeded}
+    companions = [f for _, fs in items for f in fs[1:] if f in succeeded]
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for path in _photo_membership(conn, companions):
+            removed.setdefault(path, path)
+        _reassign_dead_leads(conn, set(removed), user_id)
+        record_file_state(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id)
+        conn.commit()
+    if removed:
+        _invalidate_file_state_views()
+
+
+def _invalidate_file_state_views():
+    """Counts and the culling feed both leave out photos whose file is gone."""
+    from api.routers.burst_culling import _invalidate_culling_groups_cache
+    invalidate_stats_cache()
+    _invalidate_culling_groups_cache()
 
 
 def _visible_photo_paths(conn, paths, user_id):
@@ -1009,9 +1046,10 @@ def _visible_photo_paths(conn, paths, user_id):
 def _photo_membership(conn, paths):
     """Which of ``paths`` exist in ``photos`` at all, ignoring visibility.
 
-    Used only to classify a path ``_visible_photo_paths`` dropped as
-    ``not_found`` (never in the DB) vs ``not_visible`` (in the DB, hidden from
-    this user) for ``POST /api/photo/delete``'s response.
+    Classifies a path ``_visible_photo_paths`` dropped as ``not_found`` (never
+    in the DB) vs ``not_visible`` (in the DB, hidden from this user) for
+    ``POST /api/photo/delete``'s response, and finds which removed cull
+    companions have a row of their own to mark gone.
     """
     if not paths:
         return set()
@@ -1078,19 +1116,19 @@ def _reject_state_map(conn, paths, user_id):
 def _move_into(files, target_dir):
     """Move each file into the (already validated) ``target_dir``.
 
-    Returns ``(moved, errors, succeeded)`` where ``succeeded`` is the set of
-    source paths that moved without error -- the caller uses it to tell which
-    photos' primary file is actually gone from disk (for sequence-lead
-    reassignment).
+    Returns ``(moved, errors, succeeded)`` where ``succeeded`` maps each
+    source path that moved without error to its destination -- the caller uses
+    it to tell which photos' primary file is gone from disk and where it went.
     """
     os.makedirs(target_dir, exist_ok=True)
     moved = errors = 0
-    succeeded = set()
+    succeeded = {}
     for src in files:
         try:
-            shutil.move(src, _unique_dest(target_dir, os.path.basename(src)))
+            dest = _unique_dest(target_dir, os.path.basename(src))
+            shutil.move(src, dest)
             moved += 1
-            succeeded.add(src)
+            succeeded[src] = dest
         except (OSError, shutil.Error):
             logger.exception("Failed to move %s into %s", src, target_dir)
             errors += 1
@@ -1423,14 +1461,14 @@ def api_cull_apply(
         items, skipped = _resolve_cull_files(action_paths, body.include_companions)
         if body.include_companions:
             _authorize_cull_companions(conn, items, user_id)
+        details = _cull_item_details(conn, items) if body.dry_run else []
     files = [f for _, fs in items for f in fs]
 
     preview_digest = None
 
     def respond(dry_run, errors, **verb):
         return {
-            **({'preview_digest': preview_digest,
-                'thumbnail_paths': {fs[0]: db_path for db_path, fs in items}} if dry_run else {}),
+            **({'preview_digest': preview_digest, 'items': details} if dry_run else {}),
             "action": body.action,
             "dry_run": dry_run,
             **verb,
@@ -1456,7 +1494,7 @@ def api_cull_apply(
         if body.dry_run:
             return respond(True, [], would_move=files)
         moved, errors, succeeded = _move_into(files, safe_target)
-        _reassign_dead_leads_after_removal(items, succeeded, user_id)
+        _after_files_removed(items, succeeded, user_id, FileState.MOVED)
         return respond(False, errors, moved=moved)
 
     # trash_rejects
@@ -1465,17 +1503,53 @@ def api_cull_apply(
     if body.dry_run:
         return respond(True, [], would_trash=files)
     trashed = errors = 0
-    succeeded = set()
+    succeeded = {}
     for src in files:
         try:
             send2trash.send2trash(src)
             trashed += 1
-            succeeded.add(src)
+            succeeded[src] = None
         except OSError:
             logger.exception("Failed to trash %s", src)
             errors += 1
-    _reassign_dead_leads_after_removal(items, succeeded, user_id)
+    _after_files_removed(items, succeeded, user_id, FileState.TRASHED)
     return respond(False, errors, trashed=trashed)
+
+
+class MarkMissingRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=_CULL_FILTER_MAX)
+
+
+@router.post("/api/photos/mark_missing", response_model=MarkMissingResponse)
+def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(require_edition)):
+    """Record photos whose file is gone from disk so the default views stop showing them.
+
+    The rows are kept, unlike ``POST /api/photo/delete``'s ``remove_missing``,
+    so their decisions keep training the taste model. A path qualifies only
+    when it is visible to the caller, has no recorded state yet, and its file is
+    confirmed gone by ``_reconcilable_missing`` -- a disconnected library volume
+    reads as every file missing, and those rows are left alone. The filesystem
+    checks run outside the write transaction. A later scan that finds the file
+    again clears the mark.
+    """
+    paths = list(dict.fromkeys(body.paths))
+    with get_db() as conn:
+        visible = _visible_photo_paths(conn, paths, user.user_id)
+        already = {r['photo_path'] for r in _chunked_path_rows(
+            conn, list(visible),
+            sql_fn=lambda ph: f"SELECT photo_path FROM photo_file_state WHERE photo_path IN ({ph})",
+            params_fn=lambda chunk: chunk,
+        )}
+    candidates = [p for p in paths if p in visible and p not in already]
+    marked = _reconcilable_missing(candidates)
+    if marked:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            record_file_state(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id)
+            conn.commit()
+        _invalidate_file_state_views()
+    return MarkMissingResponse(marked=marked, already_marked=len(already),
+                               unconfirmed=len(paths) - len(already) - len(marked))
 
 
 def _invalidate_removed_photos(removed_db_paths: set[str]) -> None:
@@ -1591,7 +1665,7 @@ def api_photo_delete(
             # Do not reveal whether an unavailable path belongs to another account.
             unavailable = [p for p in paths if p not in visible]
             if not body.dry_run:
-                _reassign_dead_leads(conn, set(removed), user.user_id, commit=False)
+                _reassign_dead_leads(conn, set(removed), user.user_id)
                 delete_photo_rows(conn, removed, preserve_auto_retrain_counters=True)
                 conn.commit()
         if not body.dry_run and removed:
@@ -1692,7 +1766,7 @@ def api_photo_delete(
         # trashed paths: one lead re-pick pass, one `delete_photo_rows`, one
         # commit -- a missing row and a trashed row are equally gone.
         removed_db_paths |= set(removed_missing)
-        _reassign_dead_leads(conn, removed_db_paths, user_id, commit=False)
+        _reassign_dead_leads(conn, removed_db_paths, user_id)
         delete_photo_rows(conn, list(removed_db_paths), preserve_auto_retrain_counters=True)
         conn.commit()
 

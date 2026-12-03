@@ -665,6 +665,12 @@ SEQUENCE_OVERRIDE_SELECT = (
     "WHERE o.photo_path = photos.path) AS sequence_override"
 )
 
+# What became of a photo's file ('trashed' | 'moved' | 'missing'), NULL while it
+# is on disk. Same correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT.
+FILE_STATE_SELECT = (
+    "(SELECT fs.state FROM photo_file_state fs WHERE fs.photo_path = photos.path) AS file_state"
+)
+
 # A photo's user-authored tags, GROUP_CONCAT'ed with TAG_SEPARATOR (\x1f, which
 # normalize_manual_tag rejects, so a stored tag can never contain it). Same
 # correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT. split_photo_tags turns
@@ -835,6 +841,11 @@ def _side_table_available(name: str, conn=None) -> bool:
 def is_manual_tags_available(conn=None):
     """True when the ``photo_manual_tags`` table exists."""
     return _side_table_available('photo_manual_tags', conn)
+
+
+def is_file_state_available(conn=None):
+    """True when the ``photo_file_state`` table exists."""
+    return _side_table_available('photo_file_state', conn)
 
 
 def is_photo_objects_available(conn=None):
@@ -1203,6 +1214,8 @@ def build_photo_select_columns(conn, user_id=None, include_manual_tags=True, *, 
                 select_cols.append(c)
     select_cols.append(SEQUENCE_OVERRIDE_SELECT)
     select_cols.append(SEQUENCE_OVERRIDE_PENDING_SELECT)
+    if is_file_state_available(conn):
+        select_cols.append(FILE_STATE_SELECT)
     if include_manual_tags and is_manual_tags_available(conn):
         select_cols.append(MANUAL_TAGS_SELECT)
     return select_cols
