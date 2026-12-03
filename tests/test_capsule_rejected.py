@@ -148,7 +148,7 @@ def cached_capsule(seed_photos_prefix, monkeypatch):
     cache = {}
     monkeypatch.setattr("api.routers.capsules._capsule_cache", cache)
     # The capsule router reaches the multi-user check through the reject fragment.
-    monkeypatch.setattr("api.routers.capsules.get_visibility_clause", lambda *a, **k: ("1=1", []))
+    monkeypatch.setattr("api.routers.capsules.get_on_disk_visibility_clause", lambda *a, **k: ("1=1", []))
 
     def put(user_id, multi_user):
         monkeypatch.setattr("api.db_helpers.is_multi_user_enabled", lambda: multi_user)

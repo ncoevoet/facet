@@ -11,6 +11,7 @@ Complete coverage for all changed code paths:
 """
 
 import sqlite3
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -73,6 +74,7 @@ def _photo(path, date_taken, **overrides):
 def _make_db(path: str, photos: list[dict], persons=None, faces=None):
     conn = sqlite3.connect(path)
     conn.executescript(_PHOTOS_SCHEMA)
+    conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
     for p in photos:
         cols = list(p.keys())
         placeholders = ", ".join("?" for _ in cols)

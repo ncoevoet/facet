@@ -354,8 +354,9 @@ def _gallery_cover_read(plan_lines):
 
 
 def _photos_cover_read(plan_lines):
-    """A covering read of ``photos``; the per-row ``photo_file_state`` probe (alias ``fs``) is always one."""
-    return any("COVERING INDEX" in line and "SEARCH fs " not in line for line in plan_lines)
+    """A covering read of ``photos``, not counting the on-disk subquery (aliases ``fs`` and ``g``)."""
+    return any("COVERING INDEX" in line and not line.lstrip().startswith(("SEARCH fs ", "SCAN g ", "SEARCH g "))
+               for line in plan_lines)
 
 
 def _bare_scan(plan_lines):
