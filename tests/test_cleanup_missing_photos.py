@@ -382,3 +382,33 @@ def test_purge_deletes_rows_already_marked_gone(tmp_path):
 
     assert _paths_in_db(db) == {str(present)}
     assert _file_states(db) == {}
+
+
+def test_an_already_trashed_photo_does_not_disarm_the_unmounted_guard(tmp_path):
+    db = str(tmp_path / 'scores.db')
+    paths = [str(tmp_path / f'{n}.jpg') for n in 'abc']
+    _make_db(db, paths)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO photo_file_state (photo_path, state) VALUES (?, 'trashed')", (paths[0],))
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(RuntimeError, match='hide the whole library'):
+        cleanup_missing_photos(db, verbose=False)
+    assert _file_states(db) == {paths[0]: 'trashed'}
+
+
+def test_cleanup_refuses_a_schema_without_the_table(tmp_path):
+    db = str(tmp_path / 'scores.db')
+    present = tmp_path / 'present.jpg'
+    present.write_bytes(b'x')
+    _make_db(db, [str(present), str(tmp_path / 'gone.jpg')])
+    conn = sqlite3.connect(db)
+    conn.execute('DROP TABLE photo_file_state')
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(RuntimeError, match='predates photo_file_state'):
+        cleanup_missing_photos(db, verbose=False)
+    assert len(_paths_in_db(db)) == 2
+    assert cleanup_missing_photos(db, verbose=False, purge=True) == 1

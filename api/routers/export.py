@@ -18,6 +18,7 @@ modified — only ``.xmp`` sidecars are written, or copies/symlinks created.
 """
 
 from contextlib import contextmanager
+import functools
 import hashlib
 import json
 import logging
@@ -761,27 +762,31 @@ def _has_entries(directory):
         return False
 
 
-def _reconcilable_missing(paths):
-    """The ``paths`` whose file is genuinely gone, safe for ``remove_missing``.
+def _missing_files(paths):
+    """``(path, real_path)`` for each of ``paths`` whose file is absent from disk.
 
-    A path qualifies only when it passed the scan-directory containment check
-    and its file is absent (``PhotoFileMissing``) -- a containment refusal is
-    the same 404 to every other caller but its file may well be on disk -- and
-    when the folder that held it is still there with something in it. An
-    unmounted library volume reads as every file missing; its folders are gone
-    or its mount point is empty, so its rows stay ``skipped`` rather than lose
-    their ratings, faces and album membership to one delete click.
+    Only paths that passed the scan-directory containment check count: a
+    containment refusal is the same 404 to every other caller but its file may
+    well be on disk.
     """
-    missing = []
     for path in paths:
         try:
             resolve_photo_disk_path(path)
         except PhotoFileMissing as ex:
-            if _has_entries(os.path.dirname(ex.real_path)):
-                missing.append(path)
+            yield path, ex.real_path
         except HTTPException:
             continue
-    return missing
+
+
+def _reconcilable_missing(paths):
+    """The ``paths`` whose file is genuinely gone, safe for ``remove_missing``.
+
+    The folder that held the file must still be there with something in it.
+    An unmounted library volume reads as every file missing; its folders are
+    gone or its mount point is empty, so its rows stay ``skipped`` rather than
+    lose their ratings, faces and album membership to one delete click.
+    """
+    return [path for path, real in _missing_files(paths) if _has_entries(os.path.dirname(real))]
 
 
 def _confirmed_gone(paths):
@@ -795,16 +800,12 @@ def _confirmed_gone(paths):
     it; with no scan directory configured, the photo's own folder has to.
     """
     roots = [os.path.realpath(d) for d in get_all_scan_directories()]
+    has_entries = functools.cache(_has_entries)  # most paths share one scan directory
     gone = []
-    for path in paths:
-        try:
-            resolve_photo_disk_path(path)
-        except PhotoFileMissing as ex:
-            under = [r for r in roots if ex.real_path.startswith(r + os.sep)]
-            if _has_entries(max(under, key=len) if under else os.path.dirname(ex.real_path)):
-                gone.append(path)
-        except HTTPException:
-            continue
+    for path, real in _missing_files(paths):
+        under = [r for r in roots if real.startswith(r + os.sep)]
+        if has_entries(max(under, key=len) if under else os.path.dirname(real)):
+            gone.append(path)
     return gone
 
 
@@ -923,7 +924,7 @@ def _reassign_dead_leads(conn, removed_db_paths, user_id):
     bracket's representative is its ``sequence_ev_offset = 0`` frame -- a
     physical fact of the exposures, not a mark that can be moved -- so moving
     or trashing a bracket's base exposure leaves the rest of that set hidden
-    once a rescan prunes the base row, and only re-running
+    behind a base row now marked gone, and only re-running
     ``--detect-sequences`` restores it. This scoping also matters beyond
     panoramas: ``is_sequence_lead = 1`` is the one flag ``hide_bursts_sql``
     exempts from its own hide clause (``api/db_helpers.py``), so setting it on
@@ -987,8 +988,8 @@ def _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params):
     burst, and deleting a disappointing edit is a natural move. The new lead is chosen by
     ``pick_lead`` over the surviving phash rows, the rule the burst pass applies. A burst
     that still has a lead (burst culling can keep several) gets no new one, and a burst
-    removed whole is left alone. Cull to folder keeps a moved row until a rescan prunes
-    it, so a removed lead gives up its flag whenever a frame survives, as a panorama
+    removed whole is left alone. A moved or trashed row stays, marked gone in
+    ``photo_file_state``, so a removed lead gives up its flag whenever a frame survives, as a panorama
     lead does: otherwise the burst would show as two tiles under Hide bursts.
     """
     from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
@@ -1032,15 +1033,21 @@ def _after_files_removed(items, succeeded, user_id, state: FileState):
     """
     removed = {db_path: fs[0] for db_path, fs in items if fs[0] in succeeded}
     companions = [f for _, fs in items for f in fs[1:] if f in succeeded]
-    with get_db() as conn:
-        conn.execute('BEGIN IMMEDIATE')
-        for path in _photo_membership(conn, companions):
-            removed.setdefault(path, path)
-        _reassign_dead_leads(conn, set(removed), user_id)
-        record_file_state(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id)
-        conn.commit()
-    if removed:
-        _invalidate_file_state_views()
+    if not removed and not companions:
+        return
+    try:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            for path in _photo_membership(conn, companions):
+                removed.setdefault(path, path)
+            _reassign_dead_leads(conn, set(removed), user_id)
+            record_file_state(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id)
+            conn.commit()
+    except sqlite3.Error:
+        # The files already left disk, so the counts still go back; Mark as gone recovers the state.
+        logger.exception("Could not record the file state of %d photos", len(removed))
+        return
+    _invalidate_file_state_views()
 
 
 def _invalidate_file_state_views():
@@ -1120,7 +1127,8 @@ def _reject_state_map(conn, paths, user_id):
     """Map each visible, in-DB path to its per-user ``is_rejected`` bool.
 
     Used to bound a destructive cull to the user's actual reject set: paths not
-    visible / not in the DB are simply absent from the map. Fully visible
+    visible / not in the DB, or whose file is already gone, are simply absent
+    from the map. Fully visible
     logical groups use their account decision; partially visible groups refuse
     the action rather than falling back to a conflicting physical label.
     """
@@ -1133,7 +1141,7 @@ def _reject_state_map(conn, paths, user_id):
         conn, paths,
         sql_fn=lambda ph: (
             f"SELECT photos.path AS path, {pref_cols['is_rejected']} AS is_rejected "
-            f"FROM {from_clause} WHERE photos.path IN ({ph}) AND {vis_sql}"
+            f"FROM {from_clause} WHERE photos.path IN ({ph}) AND {vis_sql} AND {on_disk_sql()}"
         ),
         params_fn=lambda chunk: from_params + chunk + vis_params,
     )

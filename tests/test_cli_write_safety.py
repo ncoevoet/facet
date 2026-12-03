@@ -91,7 +91,7 @@ def test_supported_previews_preserve_database_and_config_bytes(library, flag):
 
 
 @pytest.mark.parametrize('args', [
-    ('--force',), ('--force-export',), ('--role', 'user'), ('--display-name', 'Test'),
+    ('--force',), ('--purge',), ('--force-export',), ('--role', 'user'), ('--display-name', 'Test'),
     ('--user', 'alice'), ('--keep', '3'), ('--info', '--backup'),
     ('--relink-photos', '--info'), ('--relink-photo',),
     ('--add-user', ''), ('--export-viewer-db', ''),

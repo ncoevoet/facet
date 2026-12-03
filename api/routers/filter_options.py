@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG, is_multi_user_enabled
 from api.database import get_async_db, get_db
-from api.db_helpers import ON_DISK_WHERE, is_manual_tags_available, is_photo_tags_available, get_visibility_clause
+from api.db_helpers import on_disk_vis_where, on_disk_where, is_manual_tags_available, is_photo_tags_available, get_visibility_clause
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER, JUNK_NOT_JUNK
 from api.models.gallery import PERSON_FILTER_LIMIT, person_filter_ids
 from api.models.media import (
@@ -28,7 +28,7 @@ from api.models.media import (
     MediaLocationNameResponse,
 )
 from db import person_not_hidden_clause
-from db.file_state import on_disk_sql
+from db.file_state import path_on_disk_sql
 from db.stats_cache import METRIC_RANGES_KEY, cache_stat_if_unchanged, cache_stats_best_effort
 
 router = APIRouter(prefix="/api/filter_options", tags=["filter_options"])
@@ -93,16 +93,12 @@ def _vis_where(user: Optional[CurrentUser]):
     """Return (where_fragment, params) for visibility filtering.
 
     Photos whose file is gone are always left out, so a fully open install
-    gets exactly ``ON_DISK_WHERE``. On an access-controlled deployment
+    gets exactly ``on_disk_where()``. On an access-controlled deployment
     (multi-user, or a single-user viewer password) an unauthenticated request
     resolves to (' AND 0=1 ...', []) so it sees nothing; ``get_visibility_clause``
     owns that carve-out, so this must never short-circuit before calling it.
     """
-    user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
-    if vis_sql == '1=1':
-        return ON_DISK_WHERE, []
-    return f' AND {vis_sql}{ON_DISK_WHERE}', vis_params
+    return on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
 
 
 async def _cached_filter_query(cache_key, result_key, query_fn, vis):
@@ -114,14 +110,14 @@ async def _cached_filter_query(cache_key, result_key, query_fn, vis):
     ``vis`` is the fragment ``_vis_where`` resolved for this caller. The cached
     payload is the whole on-disk library — ``database.py --refresh-stats`` builds
     it with no user in scope — so it may only answer a caller under no restriction
-    at all. Any fragment but ``ON_DISK_WHERE`` means this request must not see
+    at all. Any fragment but ``on_disk_where()`` means this request must not see
     everything, and the
     cache is skipped so the clause inside ``query_fn`` actually runs. Resolving
     the clause is not the same as applying it: returning here first is how the
     whole-library answer reached a caller the clause was meant to stop.
     """
     from db import get_cached_stat, DEFAULT_DB_PATH
-    if vis == ON_DISK_WHERE and not is_multi_user_enabled():
+    if vis == on_disk_where() and not is_multi_user_enabled():
         data, is_fresh = await asyncio.to_thread(
             get_cached_stat, DEFAULT_DB_PATH, cache_key, max_age_seconds=300)
         if data and is_fresh:
@@ -224,7 +220,7 @@ async def tags(
     Owns a private cache branch instead of ``_cached_filter_query`` because the
     payload is trimmed to ``max_tags`` on the way out, but it is gated on the
     same rule: the cached list is whole-library, so a caller with any ``vis``
-    fragment but ``ON_DISK_WHERE`` must miss it and run the clause. A `query`-filtered read
+    fragment but ``on_disk_where()`` must miss it and run the clause. A `query`-filtered read
     misses it too: the cached rows are already LIMIT-cut, so they cannot narrow
     past the cut.
     """
@@ -235,7 +231,7 @@ async def tags(
     needle = _like_needle(query)
     limit = _dropdown_query_limit(max_tags, request, needle)
 
-    if vis == ON_DISK_WHERE and not needle and not is_multi_user_enabled():
+    if vis == on_disk_where() and not needle and not is_multi_user_enabled():
         data, is_fresh = await asyncio.to_thread(
             get_cached_stat, DEFAULT_DB_PATH, 'tags', max_age_seconds=300)
         if data and is_fresh:
@@ -250,7 +246,7 @@ async def tags(
 
         if photo_tags_ready:
             try:
-                if vis != ON_DISK_WHERE:
+                if vis != on_disk_where():
                     # The visibility filter needs the (photo, tag) pair rows, so this
                     # branch keeps the pair-level UNION. UNION (not UNION ALL) de-dupes
                     # (photo, tag): a manual tag equal to an AI tag counts that photo once.
@@ -280,7 +276,7 @@ async def tags(
                         " UNION ALL SELECT m.tag, COUNT(*) FROM photo_manual_tags m"
                         " WHERE NOT EXISTS (SELECT 1 FROM photo_tags t"
                         " WHERE t.photo_path = m.photo_path AND t.tag = m.tag)"
-                        f" AND {on_disk_sql('m.photo_path')}"
+                        f" AND {path_on_disk_sql('m.photo_path')}"
                         " GROUP BY m.tag"
                         if manual_ready else ""
                     )
@@ -542,7 +538,7 @@ async def colors(user: Optional[CurrentUser] = Depends(get_optional_user)):
     from api.routers.gallery import HUE_BUCKETS, bucket_for_hue
     from db import get_cached_stat, DEFAULT_DB_PATH
     vis, vp = _vis_where(user)
-    use_cache = vis == ON_DISK_WHERE and not is_multi_user_enabled()
+    use_cache = vis == on_disk_where() and not is_multi_user_enabled()
 
     if use_cache:
         def read_cached():

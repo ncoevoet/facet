@@ -2194,8 +2194,8 @@ export interface paths {
          *
          *     Owns a private cache branch instead of ``_cached_filter_query`` because the
          *     payload is trimmed to ``max_tags`` on the way out, but it is gated on the
-         *     same rule: the cached list is whole-library, so a caller with a non-empty
-         *     ``vis`` fragment must miss it and run the clause. A `query`-filtered read
+         *     same rule: the cached list is whole-library, so a caller with any ``vis``
+         *     fragment but ``on_disk_where()`` must miss it and run the clause. A `query`-filtered read
          *     misses it too: the cached rows are already LIMIT-cut, so they cannot narrow
          *     past the cut.
          */
@@ -4346,7 +4346,7 @@ export interface paths {
          *     The rows are kept, unlike ``POST /api/photo/delete``'s ``remove_missing``,
          *     so their decisions keep training the taste model. A path qualifies only
          *     when it is visible to the caller, has no recorded state yet, and its file is
-         *     confirmed gone by ``_reconcilable_missing`` -- a disconnected library volume
+         *     confirmed gone by ``_confirmed_gone`` -- a disconnected library volume
          *     reads as every file missing, and those rows are left alone. The filesystem
          *     checks run outside the write transaction. A later scan that finds the file
          *     again clears the mark.
@@ -7209,7 +7209,7 @@ export interface components {
             excluded_by_state: number;
             /**
              * Items
-             * @description Dry run only: one entry per photo the action would touch, in the order of the `would_*` list.
+             * @description Dry run only: one entry per photo the action would touch, newest capture first and undated photos last; `files` lists the photo's own file, then its companions.
              */
             items?: components["schemas"]["CullItem"][] | null;
             /** Matched */

@@ -12,7 +12,7 @@ import time as time_module
 logger = logging.getLogger("facet.stats_cache")
 
 from db.connection import DEFAULT_DB_PATH, get_connection
-from db.file_state import on_disk_sql
+from db.file_state import on_disk_sql, path_on_disk_sql
 from db.render_version import count_pending_render
 from db.schema import _build_create_table_sql, STATS_CACHE_COLUMNS, table_exists
 
@@ -58,9 +58,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
         # A schema that predates photo_file_state has none.
         has_file_state = table_exists(conn, 'photo_file_state')
 
-        def on_disk(path_col='photos.path'):
-            return on_disk_sql(path_col) if has_file_state else '1=1'
-        on_disk_where = on_disk()
+        on_disk_where = on_disk_sql() if has_file_state else '1=1'
+
+        def on_disk(path_col):
+            return path_on_disk_sql(path_col) if has_file_state else '1=1'
 
         if verbose:
             logger.info("Refreshing statistics cache...")

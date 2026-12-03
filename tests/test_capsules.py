@@ -152,7 +152,7 @@ class TestCapsulePhotos:
             mock.patch(f"{_ROUTER_MODULE}._capsule_cache", {(None, "", ""): cache_entry}),
             mock.patch(f"{_ROUTER_MODULE}.get_async_db", _async_cm),
             mock.patch(f"{_ROUTER_MODULE}.build_photo_select_columns", return_value=["path", "tags", "date_taken"]),
-            mock.patch(f"{_ROUTER_MODULE}.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch(f"{_ROUTER_MODULE}.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch(f"{_ROUTER_MODULE}.split_photo_tags", return_value=photo_rows),
             mock.patch(f"{_ROUTER_MODULE}.attach_person_data_async", _async_noop),
             mock.patch(f"{_ROUTER_MODULE}.sanitize_float_values"),

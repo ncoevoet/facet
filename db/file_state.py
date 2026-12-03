@@ -21,14 +21,24 @@ class FileState(str, Enum):
 _CHUNK = 500
 
 
-def gone_sql(path_col: str = 'photos.path') -> str:
-    """True for a photo whose file Facet recorded as gone. ``path_col`` must be qualified."""
-    return f"EXISTS (SELECT 1 FROM photo_file_state fs WHERE fs.photo_path = {path_col})"
+# Matched on rowid, which every index carries, so a count served from a covering
+# index stays covering; SQLite builds the list once from a usually empty table.
+_GONE_ROWIDS = "SELECT g.rowid FROM photo_file_state fs JOIN photos g ON g.path = fs.photo_path"
 
 
-def on_disk_sql(path_col: str = 'photos.path') -> str:
+def gone_sql(alias: str = 'photos') -> str:
+    """True for a photo whose file Facet recorded as gone."""
+    return f"{alias}.rowid IN ({_GONE_ROWIDS})"
+
+
+def on_disk_sql(alias: str = 'photos') -> str:
     """True for a photo with no recorded file state: the default view."""
-    return f"NOT {gone_sql(path_col)}"
+    return f"{alias}.rowid NOT IN ({_GONE_ROWIDS})"
+
+
+def path_on_disk_sql(path_col: str) -> str:
+    """``on_disk_sql`` for a side table keyed by photo path (faces, tags)."""
+    return f"{path_col} NOT IN (SELECT photo_path FROM photo_file_state)"
 
 
 def record(conn, entries, user_id=None) -> int:

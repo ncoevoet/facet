@@ -2421,7 +2421,8 @@ class TestCullPreviewPrecondition:
             fresh = client.post('/api/cull/apply', json=request)
             assert fresh.status_code == 200, fresh.text
             assert fresh.json()['would_trash'] == [failed]
-            assert set(fresh.json()['skipped']) == {first, last}
+            # The two already in the trash are recorded as gone, not listed as skipped.
+            assert fresh.json()['skipped'] == []
             assert fresh.json()['preview_digest'] != digest
             assert send.call_count == 3
             retry = client.post('/api/cull/apply', json={

@@ -184,6 +184,10 @@ def library_lock_held_error(returncode):
         f"{_BUSY_MESSAGES[0]} (another library job holds the library lock)")
 
 
+# Side-table probes read synchronously inside async handlers.
+_WARMED_SIDE_TABLES = ('photo_manual_tags', 'photo_file_state')
+
+
 def _schema_caches_warm(now: float) -> bool:
     """True when no cached schema probe would open a connection for a while yet."""
     from api import config as _config_mod
@@ -197,7 +201,8 @@ def _schema_caches_warm(now: float) -> bool:
                 or now - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2):
             return False
     # Refreshed at half its lifetime, like photo_tags above.
-    if _side_table_cached((str(DEFAULT_DB_PATH), 'photo_manual_tags'), now, PHOTO_TAGS_CACHE_TTL / 2) is None:
+    if any(_side_table_cached((str(DEFAULT_DB_PATH), name), now, PHOTO_TAGS_CACHE_TTL / 2) is None
+           for name in _WARMED_SIDE_TABLES):
         return False
     from api.change_token import change_token_sentinel_open
     return change_token_sentinel_open(DEFAULT_DB_PATH)
@@ -210,19 +215,20 @@ def _warm_schema_caches() -> None:
         if time.monotonic() - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2:
             # Expire it so the call below re-probes instead of answering from cache.
             _config_mod._photo_tags_checked_at = 0.0
-    key = (str(DEFAULT_DB_PATH), 'photo_manual_tags')
-    if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
-        _side_table_present.pop(key, None)
+    for name in _WARMED_SIDE_TABLES:
+        key = (str(DEFAULT_DB_PATH), name)
+        if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
+            _side_table_present.pop(key, None)
+        _side_table_available(name)
     is_photo_tags_available()
-    is_manual_tags_available()
     db_change_token(DEFAULT_DB_PATH)
 
 
 async def warm_schema_caches(request: HTTPConnection) -> None:
     """App-wide dependency: fill the cached schema probes on a worker thread.
 
-    The column list, the photo_tags and photo_manual_tags probes and the
-    change-token sentinel are read synchronously deep inside async handlers
+    The column list, the photo_tags, photo_manual_tags and photo_file_state
+    probes and the change-token sentinel are read synchronously deep inside async handlers
     (``build_photo_select_columns``, ``_add_tag_filter``, the count-cache key);
     a cold or expiring entry would open a SQLite connection on the event loop
     and stall every request in flight. Warm, this costs a few lookups. The
@@ -1718,10 +1724,21 @@ def get_visibility_clause(user_id, table_alias='photos'):
     return f"({' OR '.join(conditions)})", params
 
 
-# The open-install fragment of ``_vis_where`` in the filter-option and stats
-# routers: the caller sees the whole on-disk library, so whole-library caches
-# (built with the same rule) may answer it.
-ON_DISK_WHERE = f' AND {on_disk_sql()}'
+def on_disk_where():
+    """``' AND <on disk>'``, or ``''`` on a schema that predates ``photo_file_state``."""
+    return f' AND {on_disk_sql()}' if is_file_state_available() else ''
+
+
+def on_disk_vis_where(vis_sql, vis_params):
+    """The ``(' AND ...', params)`` fragment of the filter-option and stats routers.
+
+    Visibility plus photos still on disk. A fully open install gets exactly
+    ``on_disk_where()``, the one fragment whole-library caches (built with the
+    same rule) may answer.
+    """
+    if vis_sql == '1=1':
+        return on_disk_where(), []
+    return f' AND {vis_sql}{on_disk_where()}', vis_params
 
 
 def get_on_disk_visibility_clause(user_id, table_alias='photos'):
@@ -1731,7 +1748,9 @@ def get_on_disk_visibility_clause(user_id, table_alias='photos'):
     own ``file_state`` filter instead.
     """
     vis_sql, vis_params = get_visibility_clause(user_id, table_alias)
-    return f"{vis_sql} AND {on_disk_sql(f'{table_alias}.path')}", vis_params
+    if not is_file_state_available():
+        return vis_sql, vis_params
+    return f"{vis_sql} AND {on_disk_sql(table_alias)}", vis_params
 
 
 def person_visibility_exists(user_id, person_col):

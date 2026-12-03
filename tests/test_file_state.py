@@ -58,10 +58,23 @@ class TestCullRecordsFileState:
         rejected = _make_file(tmp_path, 'rejected.jpg')
         db = _db(tmp_path, [(rejected, 1)])
 
-        resp = _trash(edition_client, db, [rejected], send=mock.Mock(side_effect=OSError('busy')))
+        with mock.patch(f'{_EXPORT_MODULE}._invalidate_file_state_views') as invalidate:
+            resp = _trash(edition_client, db, [rejected], send=mock.Mock(side_effect=OSError('busy')))
 
         assert resp.status_code == 200, resp.text
         assert resp.json()['errors'] == 1
+        assert _states(db) == {}
+        invalidate.assert_not_called()
+
+    def test_a_database_error_after_trashing_still_reports_the_trash(self, edition_client, tmp_path):
+        rejected = _make_file(tmp_path, 'rejected.jpg')
+        db = _db(tmp_path, [(rejected, 1)])
+
+        with mock.patch(f'{_EXPORT_MODULE}.record_file_state', side_effect=sqlite3.OperationalError('locked')):
+            resp = _trash(edition_client, db, [rejected])
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['trashed'] == 1
         assert _states(db) == {}
 
     def test_companion_with_its_own_row_is_marked_too(self, edition_client, tmp_path):
@@ -167,6 +180,27 @@ class TestMarkMissing:
         assert resp.status_code == 200, resp.text
         assert sorted(resp.json()['marked']) == sorted([in_emptied, in_removed])
 
+    def test_marked_photos_leave_the_preview_and_the_cached_views(self, edition_client, tmp_path):
+        on_disk = _make_file(tmp_path, 'on_disk.jpg')
+        gone = str(tmp_path / 'gone.jpg')
+        db = _db(tmp_path, [(on_disk, 1), (gone, 1)])
+
+        with mock.patch(f'{_EXPORT_MODULE}._invalidate_file_state_views') as invalidate:
+            assert self._post(edition_client, db, [on_disk, gone]).json()['marked'] == [gone]
+            invalidate.assert_called_once_with()
+            assert self._post(edition_client, db, [on_disk, gone]).json()['marked'] == []
+            invalidate.assert_called_once_with()
+        with (
+            mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
+            mock.patch(f'{_EXPORT_MODULE}.VIEWER_CONFIG', {'cull': {'allow_trash': True}}),
+        ):
+            preview = edition_client.post('/api/cull/apply', json={
+                'paths': [on_disk, gone], 'action': 'trash_rejects', 'dry_run': True})
+
+        assert preview.status_code == 200, preview.text
+        assert preview.json()['would_trash'] == [on_disk]
+        assert preview.json()['skipped'] == []
+
     @pytest.mark.parametrize('mount_point', ['missing', 'empty'])
     def test_an_unplugged_library_marks_nothing(self, edition_client, tmp_path, mount_point):
         library = tmp_path / 'volume'
@@ -242,7 +276,8 @@ class TestLibraryCountsLeaveOutGonePhotos:
     @pytest.fixture()
     def seeded(self, seed_photos_prefix):
         on_disk, gone = self._COUNTS + 'on_disk.jpg', self._COUNTS + 'gone.jpg'
-        row = {'camera_model': 'FileStateCam', 'date_taken': '1901:06:01 12:00:00', 'tags': 'filestatetag'}
+        row = {'camera_model': 'FileStateCam', 'date_taken': '1901:06:01 12:00:00', 'tags': 'filestatetag',
+               'category': 'filestatecat', 'aggregate': 5.0, 'gps_latitude': 10.0, 'gps_longitude': 20.0}
         seed_photos_prefix(self._COUNTS, [
             {'path': on_disk, 'filename': 'on_disk.jpg', **row},
             {'path': gone, 'filename': 'gone.jpg', **row},
@@ -276,6 +311,29 @@ class TestLibraryCountsLeaveOutGonePhotos:
         years = self._json(edition_client, '/api/timeline/years', date_from='1901-01-01', date_to='1901-12-31')['years']
         assert [(y['year'], y['count']) for y in years] == [('1901', 1)]
 
+    def test_statistics(self, edition_client, seeded):
+        from api.config import invalidate_stats_cache
+        invalidate_stats_cache()
+        categories = self._json(edition_client, '/api/stats/categories')
+        assert [c['count'] for c in categories if c['category'] == 'filestatecat'] == [1]
+        metric = self._json(edition_client, '/api/stats/metric_distribution', category='filestatecat')
+        assert metric['count'] == 1
+
+    def test_map_and_type_counts(self, edition_client, seeded, monkeypatch):
+        """Library-wide totals: one more photo once the gone one is back on disk."""
+        import api.types as types
+
+        def totals():
+            monkeypatch.setattr(types, '_photo_types_cache', {'data': {}, 'expires': 0})
+            type_counts = self._json(edition_client, '/api/type_counts')['types']
+            return (self._json(edition_client, '/api/photos/map/count')['count'],
+                    next(t['count'] for t in type_counts if t['id'] == ''))
+
+        map_count, all_count = totals()
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            file_state.clear(conn, [self._COUNTS + 'gone.jpg'])
+        assert totals() == (map_count + 1, all_count + 1)
+
     def test_shared_clause_used_by_map_search_and_memories(self, edition_client, seeded):
         from api.db_helpers import get_on_disk_visibility_clause
         vis_sql, vis_params = get_on_disk_visibility_clause(None)
@@ -284,18 +342,28 @@ class TestLibraryCountsLeaveOutGonePhotos:
                                 [self._COUNTS + '%', *vis_params]).fetchall()
         assert rows == [(self._COUNTS + 'on_disk.jpg',)]
 
-    def test_precomputed_stats_cache(self, tmp_path):
+    @pytest.mark.parametrize('has_table', [True, False], ids=['file-state', 'released-schema'])
+    def test_precomputed_stats_cache(self, tmp_path, has_table):
         from db.schema import init_database
         from db.stats_cache import refresh_stats_cache
         db = str(tmp_path / 'stats.db')
         init_database(db)
         with sqlite3.connect(db) as conn:
-            conn.executemany("INSERT INTO photos (path, filename, camera_model) VALUES (?, ?, 'Cam')",
-                             [('/a.jpg', 'a.jpg'), ('/b.jpg', 'b.jpg')])
+            conn.executemany(
+                "INSERT INTO photos (path, filename, camera_model, lens_model, category, composition_pattern, "
+                "f_stop, focal_length) VALUES (?, ?, 'Cam', 'Lens', 'cat', 'rule_of_thirds', 2.8, 50)",
+                [('/a.jpg', 'a.jpg'), ('/b.jpg', 'b.jpg')])
+            conn.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, 'tree')", [('/a.jpg',), ('/b.jpg',)])
             file_state.record(conn, [('/b.jpg', FileState.TRASHED, None)])
+            if not has_table:
+                conn.execute('DROP TABLE photo_file_state')
         stats = refresh_stats_cache(db, verbose=False)
-        assert stats['total_photos'] == 1
-        assert stats['cameras'] == [('Cam', 1)]
+        n = 1 if has_table else 2
+        assert stats['total_photos'] == n
+        for key, value in [('cameras', 'Cam'), ('lenses', 'Lens'), ('categories', 'cat'),
+                           ('composition_patterns', 'rule_of_thirds'), ('apertures', 2.8),
+                           ('focal_lengths', 50), ('tags', 'tree')]:
+            assert stats[key] == [(value, n)], key
 
 
 class TestClearingAndCascade:
@@ -337,9 +405,12 @@ class TestClearingAndCascade:
 
     def test_culling_visibility_on_a_released_schema_without_the_table(self, tmp_path):
         from api.routers.burst_culling import _culling_visibility_clause
-        conn = sqlite3.connect(':memory:')
-        conn.execute('CREATE TABLE photos (path TEXT PRIMARY KEY)')
-        conn.execute("INSERT INTO photos VALUES ('/a.jpg')")
+        from db.schema import init_database
+        db = str(tmp_path / 'released.db')
+        init_database(db)
+        conn = sqlite3.connect(db)
+        conn.execute('DROP TABLE photo_file_state')
+        conn.execute("INSERT INTO photos (path, filename) VALUES ('/a.jpg', 'a.jpg')")
         with mock.patch('api.routers.burst_culling.get_visibility_clause', return_value=('1=1', [])):
             vis_sql, vis_params = _culling_visibility_clause(conn, 'test')
         assert [r[0] for r in conn.execute(f'SELECT path FROM photos WHERE {vis_sql}', vis_params)] == ['/a.jpg']

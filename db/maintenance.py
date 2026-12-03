@@ -640,6 +640,8 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
             logger.warning("    ... and %d more.", len(inaccessible_paths) - 10)
 
     targets = deleted_paths + inaccessible_paths if force else deleted_paths
+    # Judged before already-gone photos drop out, or one trashed photo would disarm it.
+    everything_missing = len(targets) == len(all_paths)
     if not purge:
         if not table_exists(conn, 'photo_file_state'):
             conn.close()
@@ -670,7 +672,7 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
         conn.close()
         return len(targets)
 
-    if len(targets) == len(all_paths) and not force:
+    if everything_missing and not force:
         conn.close()
         raise RuntimeError(
             f"All {len(all_paths)} photos appear missing on disk — refusing to "

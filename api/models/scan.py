@@ -241,7 +241,8 @@ class CullApplyResponse(BaseModel):
     dry_run: bool
     preview_digest: Optional[str] = None
     items: Optional[list[CullItem]] = Field(default=None,
-        description="Dry run only: one entry per photo the action would touch, in the order of the `would_*` list.")
+        description="Dry run only: one entry per photo the action would touch, newest capture first and "
+                    "undated photos last; `files` lists the photo's own file, then its companions.")
     would_copy: Optional[list[str]] = None
     would_move: Optional[list[str]] = None
     would_trash: Optional[list[str]] = None
