@@ -57,13 +57,13 @@ frozenlist==1.8.0
 fsspec==2026.6.0
 ftfy==6.3.1
 future==1.0.0
-grpcio==1.85.3
+grpcio==1.85.4
 h11==0.16.0
 hdbscan==0.8.44
 hf-xet==1.8.0
 httpcore==1.0.9
 httpcore2==2.14.0
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.14.0
 huggingface_hub==1.33.0
 hypothesis==6.168.5
@@ -124,7 +124,7 @@ pytest-timeout==2.4.0
 pytest-xdist==3.8.0
 pytest==9.2.0
 python-dateutil==2.9.0.post0
-python-discovery==1.9.6
+python-discovery==1.9.8
 python-etcd==0.4.5
 python-multipart==0.0.32
 PyWavelets==1.9.0
@@ -164,7 +164,7 @@ types-dataclasses==0.6.6
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.54.0
-virtualenv==21.15.12
+virtualenv==21.15.14
 websockets==16.1.1
 Werkzeug==3.1.9
 xxhash==3.8.2
