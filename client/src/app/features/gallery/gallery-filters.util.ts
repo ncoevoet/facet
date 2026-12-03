@@ -209,6 +209,8 @@ export interface GalleryFilters {
   hide_brackets: boolean;
   hide_panoramas: boolean;
   review_status: '' | 'undecided' | 'kept' | 'rejected';
+  /** '' = photos on disk; 'gone' = only those Facet trashed or moved, or marked missing; 'all' = both. */
+  file_state: '' | 'gone' | 'all';
   hide_rejected: boolean;
   favorites_only: boolean;
   // Positive "only X" filters, the counterpart of the hide toggles above.
@@ -395,7 +397,7 @@ export function setScopePatch(
 /** Common string-typed filter keys shared across URL sync, API params, and filter counting. */
 export const RANGE_AND_SELECT_KEYS: (keyof GalleryFilters)[] = [
   'type', 'camera', 'lens', 'tag', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
-  'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status',
+  'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status', 'file_state',
   'min_score', 'max_score', 'min_aesthetic', 'max_aesthetic',
   'min_quality_score', 'max_quality_score', 'min_topiq', 'max_topiq',
   'min_face_quality', 'max_face_quality', 'min_composition', 'max_composition',
@@ -548,6 +550,7 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   hide_brackets: true,
   hide_panoramas: true,
   review_status: '',
+  file_state: '',
   hide_rejected: true,
   favorites_only: false,
   show_rejected: false,
@@ -654,6 +657,7 @@ export function applyQueryParams(
   result.no_capture_date = ['1', 'true'].includes(result.no_capture_date) ? '1' : '';
   if (!result.person_id || !['all', 'any'].includes(result.person_match)) result.person_match = 'all';
   if (!['', 'undecided', 'kept', 'rejected'].includes(result.review_status)) result.review_status = '';
+  if (!['', 'gone', 'all'].includes(result.file_state)) result.file_state = '';
   if (result.review_status) Object.assign(result, reviewStatusPatch(result, false));
   result.no_gps = ['1', 'true'].includes(result.no_gps) ? '1' : '';
   if (result.no_gps) {

@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { HttpErrorResponse } from '@angular/common/http';
 import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { StackActionsService } from './stack-actions.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog } from '@angular/material/dialog';
@@ -4076,12 +4076,31 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('culling.auto_cull.preview_changed');
   });
 
+  const trashRef = (closed: Observable<unknown>, decisionsChanged = false) =>
+    ({ afterClosed: () => closed, componentInstance: { decisionsChanged: () => decisionsChanged } }) as any;
+
+  it.each([
+    ['an applied trash', true, false, true],
+    ['a cancel after an undone reject', undefined, true, true],
+    ['a plain cancel', undefined, false, false],
+  ])('reloads the feed after %s', async (_, closedWith, changed, reloads) => {
+    vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
+    const closed = new Subject<unknown>();
+    vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(closed, changed));
+    const reload = vi.spyOn((component as unknown as { cull: { resetForReload(): void } }).cull, 'resetForReload')
+      .mockImplementation(() => undefined);
+    await (component as unknown as { openTrashRejects(): Promise<void> }).openTrashRejects();
+    expect(reload).not.toHaveBeenCalled();
+    closed.next(closedWith); closed.complete();
+    expect(reload).toHaveBeenCalledTimes(reloads ? 1 : 0);
+  });
+
   it('opens the all-rejects preview from the toolbar without applying it', async () => {
     vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
     fixture.detectChanges();
     const button = fixture.debugElement.query(By.css('button[aria-label="cull.trash_all_rejects"]'));
     expect(button).toBeTruthy();
-    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
     const post = TestBed.inject(ApiService).post as Mock;
     post.mockClear();
     (button.nativeElement as HTMLButtonElement).click();
@@ -4102,7 +4121,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
         .mockReturnValue({ cull: { trash_available: true } } as any);
       const auth = TestBed.inject(AuthService);
       const owner = vi.spyOn(auth, 'identity').mockReturnValue('alice');
-      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
       const pending = (component as unknown as { openTrashRejects(): Promise<void> }).openTrashRejects();
       if (change === 'identity') owner.mockReturnValue('bob');
       else if (change === 'permission') vi.spyOn(auth, 'isEdition').mockReturnValue(false);
@@ -4116,7 +4135,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
 
   it('coalesces repeated trash clicks while the lazy dialog loads', async () => {
     vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
-    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
     const launch = component as unknown as { openTrashRejects(): Promise<void> };
     await Promise.all([launch.openTrashRejects(), launch.openTrashRejects()]);
     expect(open).toHaveBeenCalledOnce();

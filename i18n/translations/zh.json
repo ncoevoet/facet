@@ -1396,11 +1396,13 @@
         "manual_faces_need_review": "显示人脸修正尚未被检测运行应用的照片。",
         "sequence_override": "显示你修正过包围曝光或全景分组的照片。",
         "favorites_only": "只显示你收藏的照片。",
-        "monochrome_only": "只显示黑白照片。"
+        "monochrome_only": "只显示黑白照片。",
+        "file_state": "Facet 在把文件移到回收站或移走后仍保留该照片，这样你的决定会继续训练“我的偏好”。除非在这里选择显示，这些照片默认隐藏。"
       },
       "review": {
         "decision": "决定",
         "rejected": "已拒绝",
+        "files": "文件",
         "sets": "成组",
         "bursts": "连拍",
         "duplicates": "重复",
@@ -1421,7 +1423,9 @@
           "only_these": "仅这些",
           "base_exposure": "基准曝光",
           "middle_frame": "中间帧",
-          "only_rejected": "仅已拒绝"
+          "only_rejected": "仅已拒绝",
+          "on_disk": "在磁盘上",
+          "gone": "已移到回收站或已移动"
         },
         "desc": {
           "decision_all": "所有照片，不论审阅决定。",
@@ -1442,7 +1446,10 @@
           "panoramas_all": "每组全景的所有帧。",
           "rejected_hide": "隐藏你已拒绝的照片。",
           "rejected_show": "将已拒绝的照片与其他照片一起显示。",
-          "rejected_only": "只显示你已拒绝的照片。"
+          "rejected_only": "只显示你已拒绝的照片。",
+          "files_on_disk": "显示文件仍在磁盘上的照片。",
+          "files_gone": "只显示 Facet 已将文件移到回收站或其他文件夹、或你已标记为丢失的照片。",
+          "files_all": "显示磁盘上的照片和文件已不在的照片。"
         },
         "quick": "快速筛选",
         "rejected_locked": "上方已选择决定时不可用",
@@ -1802,6 +1809,11 @@
       "tooltip_mode": "照片详情的打开方式：悬停、点击、在侧边面板中，或不显示",
       "tile_fit": "将缩略图裁切为正方形，或按原有比例显示每张照片",
       "reset_display": "恢复默认的布局、缩略图大小和照片详情。筛选、排序和选择保持不变。"
+    },
+    "file_state": {
+      "trashed": "在回收站",
+      "moved": "已移动",
+      "missing": "已丢失"
     }
   },
   "composition_patterns": {
@@ -3644,18 +3656,26 @@
   },
   "cull": {
     "file_preview": {
-      "title": "本次操作的文件",
-      "help": "应用前请检查文件。点击图片可放大。取消操作后可更改照片决定。",
+      "title": "本次操作的照片",
+      "help": "应用前请逐张检查。点击照片可放大。“撤销拒绝”会把照片改回“未决定”，并将其排除在本次操作之外。",
       "back": "返回文件列表",
       "unavailable": "预览不可用",
-      "sidecar": "XMP 附属文件",
       "enlarge": "放大 {name}",
-      "pages": "文件预览分页",
+      "pages": "照片预览分页",
       "previous": "上一页",
       "next": "下一页",
-      "range": "文件 {start}–{end}，共 {total} 个",
+      "range": "照片 {start}–{end}，共 {total}",
       "trash": "将 {count} 个文件移至系统回收站",
-      "trash_one": "将 1 个文件移至系统回收站"
+      "trash_one": "将 1 个文件移至系统回收站",
+      "undo_reject": "撤销拒绝",
+      "undo_reject_label": "撤销对 {name} 的拒绝：改回“未决定”并排除在本次操作之外",
+      "undone": "{name} 已改回“未决定”",
+      "undo_failed": "无法更改决定",
+      "companions_one": "+1 个附属文件",
+      "companions": "+{count} 个附属文件",
+      "stat_photos": "照片",
+      "stat_files": "文件",
+      "stat_size": "大小"
     },
     "action": "选片后导出／清理…",
     "title": "选片后导出／清理",
@@ -3671,8 +3691,6 @@
     "target_dir": "目标文件夹",
     "include_companions": "包含配套的 RAW／XMP 文件",
     "include_sequence_siblings": "包含同组其他照片（包围曝光／全景组）",
-    "would_affect": "个文件将受影响",
-    "skipped": "个已跳过（磁盘上不存在）",
     "excluded_by_state": "个已排除（不在本次操作范围内）",
     "sequence_siblings": "张同组其他照片",
     "nothing_matched": "选中的照片均不符合此操作的条件",
@@ -3689,7 +3707,16 @@
     "delete_failed": "删除失败 — 没有任何内容被发送到回收站",
     "delete_disabled_view_scope_tooltip": "请明确选择照片以删除——此处不能使用整视图选择",
     "remove_missing_rows": "同时移除磁盘上已缺失文件的库记录",
-    "preview_error": "无法预览"
+    "preview_error": "无法预览",
+    "gone": {
+      "title": "已不在磁盘上：{count}",
+      "help": "Facet 仍记录着这些照片，但它们的文件已不在磁盘上。将它们标记为已丢失，即可在图库和此列表中隐藏。它们的决定会继续训练“我的偏好”。",
+      "mark": "标记为已丢失",
+      "marked": "已将 {count} 张标记为已丢失",
+      "failed": "无法将这些照片标记为已丢失",
+      "unconfirmed": "有 {count} 张无法确认已丢失，因此未作更改。它们所在的文件夹可能不存在或处于离线状态。"
+    },
+    "open_gallery": "在图库中查看所有被拒绝的照片"
   },
   "shortcuts": {
     "title": "键盘快捷键",

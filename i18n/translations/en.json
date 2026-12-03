@@ -1426,11 +1426,13 @@
         "manual_faces_need_review": "Show photos whose face corrections have not been applied by a detection run yet.",
         "sequence_override": "Show photos where you corrected a bracket or panorama grouping.",
         "favorites_only": "Show only your favorite photos.",
-        "monochrome_only": "Show only black-and-white photos."
+        "monochrome_only": "Show only black-and-white photos.",
+        "file_state": "Facet keeps a photo after it trashes or moves the file, so your decisions keep training My Taste. These photos are hidden unless you show them here."
       },
       "review": {
         "decision": "Decision",
         "rejected": "Rejected",
+        "files": "Files",
         "sets": "Sets",
         "bursts": "Bursts",
         "duplicates": "Duplicates",
@@ -1451,7 +1453,9 @@
           "only_these": "Only these",
           "base_exposure": "Base exposure",
           "middle_frame": "Middle frame",
-          "only_rejected": "Only rejected"
+          "only_rejected": "Only rejected",
+          "on_disk": "On disk",
+          "gone": "Trashed or moved"
         },
         "desc": {
           "decision_all": "Every photo, whatever its review decision.",
@@ -1472,7 +1476,10 @@
           "panoramas_all": "Every frame of each panorama set.",
           "rejected_hide": "Hide the photos you rejected.",
           "rejected_show": "Show rejected photos along with the others.",
-          "rejected_only": "Show only the photos you rejected."
+          "rejected_only": "Show only the photos you rejected.",
+          "files_on_disk": "Show photos whose file is still on disk.",
+          "files_gone": "Show only photos whose file Facet moved to the trash or to another folder, or that you marked as gone.",
+          "files_all": "Show photos on disk and photos whose file is gone."
         },
         "quick": "Quick filters",
         "rejected_locked": "Not available while a decision is selected above",
@@ -1827,6 +1834,11 @@
       "tooltip_mode": "How a photo's details open: on hover, on click, in the side panel, or not at all",
       "tile_fit": "Crop thumbnails to squares, or show each photo in its original aspect ratio",
       "reset_display": "Restore the default layout, thumbnail size and photo details. Filters, sort and selection stay as they are."
+    },
+    "file_state": {
+      "trashed": "In Trash",
+      "moved": "Moved",
+      "missing": "Gone"
     }
   },
   "composition_patterns": {
@@ -3669,18 +3681,26 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Files in this operation",
-      "help": "Review the files before applying. Click an image to enlarge it. Cancel to change your photo decisions.",
+      "title": "Photos in this operation",
+      "help": "Check each photo before you apply. Click a photo to enlarge it. Undo reject moves a photo back to Undecided and leaves it out.",
       "back": "Back to files",
       "unavailable": "Preview unavailable",
-      "sidecar": "XMP sidecar",
       "enlarge": "Enlarge {name}",
-      "pages": "File preview pages",
+      "pages": "Photo preview pages",
       "previous": "Previous",
       "next": "Next",
-      "range": "Files {start}–{end} of {total}",
+      "range": "Photos {start}–{end} of {total}",
       "trash": "Move {count} files to OS Trash",
-      "trash_one": "Move 1 file to OS Trash"
+      "trash_one": "Move 1 file to OS Trash",
+      "undo_reject": "Undo reject",
+      "undo_reject_label": "Undo reject for {name}: move it back to Undecided and leave it out",
+      "undone": "{name} moved back to Undecided",
+      "undo_failed": "Could not change the decision",
+      "companions_one": "+1 companion file",
+      "companions": "+{count} companion files",
+      "stat_photos": "Photos",
+      "stat_files": "Files",
+      "stat_size": "Size"
     },
     "action": "Cull to folder…",
     "title": "Cull to folder",
@@ -3696,8 +3716,6 @@
     "target_dir": "Target folder",
     "include_companions": "Include companion RAW / XMP",
     "include_sequence_siblings": "Include sequence siblings (bracket/panorama frames)",
-    "would_affect": "files would be affected",
-    "skipped": "skipped (not on disk)",
     "excluded_by_state": "excluded (not in this action’s scope)",
     "sequence_siblings": "more frame(s) in this set",
     "nothing_matched": "None of the selected photos qualify for this action",
@@ -3714,7 +3732,16 @@
     "delete_failed": "Delete failed — nothing was sent to trash",
     "delete_disabled_view_scope_tooltip": "Select photos explicitly to delete them — a whole-view selection can’t be used here",
     "remove_missing_rows": "Also remove library entries whose file is already missing from disk",
-    "preview_error": "Could not preview"
+    "preview_error": "Could not preview",
+    "gone": {
+      "title": "Already gone from disk: {count}",
+      "help": "Facet still lists these photos, but their files are no longer on disk. Mark them as gone to hide them from the gallery and from this list. Their decisions keep training My Taste.",
+      "mark": "Mark as gone",
+      "marked": "{count} marked as gone",
+      "failed": "Could not mark the photos as gone",
+      "unconfirmed": "{count} could not be confirmed missing, so they were left alone. Their folder may be missing or offline."
+    },
+    "open_gallery": "Review all rejects in the gallery"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",

@@ -1396,11 +1396,13 @@
         "manual_faces_need_review": "Zeigt Fotos, deren Gesichtskorrekturen noch nicht von einem Erkennungslauf angewendet wurden.",
         "sequence_override": "Zeigt Fotos, bei denen Sie eine Belichtungsreihen- oder Panorama-Gruppierung korrigiert haben.",
         "favorites_only": "Zeigt nur Ihre Favoriten.",
-        "monochrome_only": "Zeigt nur Schwarzweißfotos."
+        "monochrome_only": "Zeigt nur Schwarzweißfotos.",
+        "file_state": "Facet behält ein Foto, nachdem es die Datei in den Papierkorb gelegt oder verschoben hat, damit Ihre Entscheidungen weiter „Mein Geschmack“ trainieren. Diese Fotos bleiben ausgeblendet, bis Sie sie hier einblenden."
       },
       "review": {
         "decision": "Entscheidung",
         "rejected": "Abgelehnt",
+        "files": "Dateien",
         "sets": "Gruppen",
         "bursts": "Serien",
         "duplicates": "Duplikate",
@@ -1421,7 +1423,9 @@
           "only_these": "Nur diese",
           "base_exposure": "Basisbelichtung",
           "middle_frame": "Mittleres Bild",
-          "only_rejected": "Nur abgelehnte"
+          "only_rejected": "Nur abgelehnte",
+          "on_disk": "Auf dem Datenträger",
+          "gone": "Im Papierkorb oder verschoben"
         },
         "desc": {
           "decision_all": "Alle Fotos, unabhängig von der Prüfentscheidung.",
@@ -1442,7 +1446,10 @@
           "panoramas_all": "Jedes Bild jedes Panoramas.",
           "rejected_hide": "Blendet die von Ihnen abgelehnten Fotos aus.",
           "rejected_show": "Zeigt abgelehnte Fotos zusammen mit den übrigen.",
-          "rejected_only": "Zeigt nur die von Ihnen abgelehnten Fotos."
+          "rejected_only": "Zeigt nur die von Ihnen abgelehnten Fotos.",
+          "files_on_disk": "Zeigt Fotos, deren Datei noch auf dem Datenträger liegt.",
+          "files_gone": "Zeigt nur Fotos, deren Datei Facet in den Papierkorb oder in einen anderen Ordner verschoben hat oder die Sie als verschwunden markiert haben.",
+          "files_all": "Zeigt Fotos auf dem Datenträger und Fotos ohne Datei."
         },
         "quick": "Schnellfilter",
         "rejected_locked": "Nicht verfügbar, solange oben eine Entscheidung gewählt ist",
@@ -1802,6 +1809,11 @@
       "tooltip_mode": "Wie sich die Details eines Fotos öffnen: beim Überfahren, per Klick, in der Seitenleiste oder gar nicht",
       "tile_fit": "Schneidet Miniaturbilder quadratisch zu oder zeigt jedes Foto im Originalformat",
       "reset_display": "Stellt Standardlayout, Miniaturbildgröße und Fotodetails wieder her. Filter, Sortierung und Auswahl bleiben erhalten."
+    },
+    "file_state": {
+      "trashed": "Im Papierkorb",
+      "moved": "Verschoben",
+      "missing": "Verschwunden"
     }
   },
   "composition_patterns": {
@@ -3644,18 +3656,26 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Dateien für diesen Vorgang",
-      "help": "Prüfen Sie die Dateien vor dem Anwenden. Klicken Sie zum Vergrößern auf ein Bild. Brechen Sie ab, um Ihre Fotoentscheidungen zu ändern.",
+      "title": "Fotos in diesem Vorgang",
+      "help": "Prüfen Sie jedes Foto, bevor Sie anwenden. Klicken Sie auf ein Foto, um es zu vergrößern. „Ablehnung aufheben“ setzt ein Foto zurück auf Offen und nimmt es aus dem Vorgang.",
       "back": "Zurück zu den Dateien",
       "unavailable": "Vorschau nicht verfügbar",
-      "sidecar": "XMP-Begleitdatei",
       "enlarge": "{name} vergrößern",
-      "pages": "Seiten der Dateivorschau",
+      "pages": "Seiten der Fotovorschau",
       "previous": "Zurück",
       "next": "Weiter",
-      "range": "Dateien {start}–{end} von {total}",
+      "range": "Fotos {start}–{end} von {total}",
       "trash": "{count} Dateien in den Systempapierkorb verschieben",
-      "trash_one": "1 Datei in den Systempapierkorb verschieben"
+      "trash_one": "1 Datei in den Systempapierkorb verschieben",
+      "undo_reject": "Ablehnung aufheben",
+      "undo_reject_label": "Ablehnung für {name} aufheben: zurück auf Offen setzen und aus dem Vorgang nehmen",
+      "undone": "{name} ist wieder offen",
+      "undo_failed": "Die Entscheidung konnte nicht geändert werden",
+      "companions_one": "+1 Begleitdatei",
+      "companions": "+{count} Begleitdateien",
+      "stat_photos": "Fotos",
+      "stat_files": "Dateien",
+      "stat_size": "Größe"
     },
     "action": "In Ordner aussortieren…",
     "title": "In Ordner aussortieren",
@@ -3671,8 +3691,6 @@
     "target_dir": "Zielordner",
     "include_companions": "Zugehörige RAW / XMP einbeziehen",
     "include_sequence_siblings": "Zugehörige Bilder einbeziehen (Belichtungsreihe/Panorama)",
-    "would_affect": "Dateien wären betroffen",
-    "skipped": "übersprungen (nicht auf Datenträger)",
     "excluded_by_state": "ausgeschlossen (außerhalb des Bereichs dieser Aktion)",
     "sequence_siblings": "weitere(s) Bild(er) in dieser Serie",
     "nothing_matched": "Keines der ausgewählten Fotos erfüllt die Kriterien für diese Aktion",
@@ -3689,7 +3707,16 @@
     "delete_failed": "Löschen fehlgeschlagen — nichts wurde in den Papierkorb verschoben",
     "delete_disabled_view_scope_tooltip": "Wählen Sie Fotos explizit aus, um sie zu löschen — eine Auswahl der gesamten Ansicht kann hier nicht verwendet werden",
     "remove_missing_rows": "Bibliothekseinträge ebenfalls entfernen, deren Datei auf der Platte bereits fehlt",
-    "preview_error": "Vorschau nicht möglich"
+    "preview_error": "Vorschau nicht möglich",
+    "gone": {
+      "title": "Schon nicht mehr auf dem Datenträger: {count}",
+      "help": "Facet führt diese Fotos noch, aber ihre Dateien liegen nicht mehr auf dem Datenträger. Markieren Sie sie als verschwunden, um sie in der Galerie und in dieser Liste auszublenden. Ihre Entscheidungen trainieren weiter „Mein Geschmack“.",
+      "mark": "Als verschwunden markieren",
+      "marked": "{count} als verschwunden markiert",
+      "failed": "Die Fotos konnten nicht als verschwunden markiert werden",
+      "unconfirmed": "{count} konnten nicht als fehlend bestätigt werden und bleiben unverändert. Ihr Ordner fehlt vielleicht oder ist offline."
+    },
+    "open_gallery": "Alle Ablehnungen in der Galerie prüfen"
   },
   "shortcuts": {
     "title": "Tastenkürzel",

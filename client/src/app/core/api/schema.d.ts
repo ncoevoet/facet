@@ -4330,6 +4330,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/mark_missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Mark Missing
+         * @description Record photos whose file is gone from disk so the default views stop showing them.
+         *
+         *     The rows are kept, unlike ``POST /api/photo/delete``'s ``remove_missing``,
+         *     so their decisions keep training the taste model. A path qualifies only
+         *     when it is visible to the caller, has no recorded state yet, and its file is
+         *     confirmed gone by ``_reconcilable_missing`` -- a disconnected library volume
+         *     reads as every file missing, and those rows are left alone. The filesystem
+         *     checks run outside the write transaction. A later scan that finds the file
+         *     again clears the mark.
+         */
+        post: operations["api_mark_missing_api_photos_mark_missing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/paths": {
         parameters: {
             query?: never;
@@ -7179,6 +7207,11 @@ export interface components {
             errors: number | string[];
             /** Excluded By State */
             excluded_by_state: number;
+            /**
+             * Items
+             * @description Dry run only: one entry per photo the action would touch, in the order of the `would_*` list.
+             */
+            items?: components["schemas"]["CullItem"][] | null;
             /** Matched */
             matched: number;
             /** Moved */
@@ -7191,13 +7224,6 @@ export interface components {
             sequence_siblings: number;
             /** Skipped */
             skipped: string[];
-            /**
-             * Thumbnail Paths
-             * @description Dry-run disk file paths mapped to authorized library identities for thumbnail requests. Companions without their own entry may have no thumbnail.
-             */
-            thumbnail_paths?: {
-                [key: string]: string;
-            } | null;
             /** Trashed */
             trashed?: number | null;
             /** Would Copy */
@@ -7225,6 +7251,26 @@ export interface components {
             allow_trash: boolean;
             /** Trash Available */
             trash_available: boolean;
+        };
+        /**
+         * CullItem
+         * @description One photo in a cull preview: its library path, the files on disk the
+         *     action would touch (the photo first, then any companions) and what the user
+         *     needs to recognise it.
+         */
+        CullItem: {
+            /** Aggregate */
+            aggregate?: number | null;
+            /** Category */
+            category?: string | null;
+            /** Date Taken */
+            date_taken?: string | null;
+            /** Files */
+            files: string[];
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** CullProfile */
         CullProfile: {
@@ -8648,6 +8694,25 @@ export interface components {
             /** Longitude */
             longitude: number;
         };
+        /** MarkMissingRequest */
+        MarkMissingRequest: {
+            /** Paths */
+            paths: string[];
+        };
+        /**
+         * MarkMissingResponse
+         * @description ``POST /api/photos/mark_missing``: the paths now marked gone; how many already
+         *     carried a state; and how many could not be confirmed missing (their file is on
+         *     disk, their folder is missing or offline, or the caller cannot see them).
+         */
+        MarkMissingResponse: {
+            /** Already Marked */
+            already_marked: number;
+            /** Marked */
+            marked: string[];
+            /** Unconfirmed */
+            unconfirmed: number;
+        };
         /** McpCallRequest */
         McpCallRequest: {
             /** Arguments */
@@ -9471,6 +9536,8 @@ export interface components {
             face_sharpness?: number | null;
             /** File Size */
             file_size?: number | null;
+            /** File State */
+            file_state?: ("trashed" | "moved" | "missing") | null;
             /** Filename */
             filename?: string | null;
             /** Flash */
@@ -10971,6 +11038,8 @@ export interface components {
             face_sharpness?: number | null;
             /** File Size */
             file_size?: number | null;
+            /** File State */
+            file_state?: ("trashed" | "moved" | "missing") | null;
             /** Filename */
             filename?: string | null;
             /** Flash */
@@ -18665,6 +18734,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoMapCountResponse"];
+                };
+            };
+        };
+    };
+    api_mark_missing_api_photos_mark_missing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkMissingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkMissingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

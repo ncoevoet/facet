@@ -119,7 +119,7 @@ export const TAB_ICONS: Record<SidebarTabId, string> = {
 
 const DEFAULT_TAB: SidebarTabId = 'find';
 
-export type SegmentRowId = 'decision' | 'rejected' | 'bursts' | 'duplicates' | 'blinks' | 'brackets' | 'panoramas';
+export type SegmentRowId = 'decision' | 'rejected' | 'files' | 'bursts' | 'duplicates' | 'blinks' | 'brackets' | 'panoramas';
 
 /**
  * The filter keys each segment of a Review row writes. "Only" clears the matching "hide" toggle (the
@@ -145,6 +145,7 @@ export const SEGMENT_PATCHES: Record<Exclude<SegmentRowId, 'decision'>, Record<s
   },
   brackets: { base: { hide_brackets: true }, all: { hide_brackets: false } },
   panoramas: { lead: { hide_panoramas: true }, all: { hide_panoramas: false } },
+  files: { on_disk: { file_state: '' }, gone: { file_state: 'gone' }, all: { file_state: 'all' } },
 };
 
 /** One choice of a Review row: a short value label, and the sentence that says what it does. */
@@ -176,7 +177,7 @@ export const UNIT_PANEL: Record<string, string> = {
   type: 'content', tag: 'content', keyword_branch: 'content', tag_groups: 'tag_rules',
   composition_pattern: COMPOSITION_SECTION,
   camera: 'equipment', lens: 'equipment',
-  review_status: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
+  review_status: 'refine', file_state: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
   blinks_only: 'refine', duplicates_only: 'refine', sequence_override: 'refine', manual_faces_need_review: 'refine',
   path_prefix: 'folder',
   gps: 'location',
@@ -1443,6 +1444,15 @@ export class GalleryFilterSidebarComponent {
           { value: 'hide', labelKey: vals.hidden, descKey: desc.rejected_hide },
           { value: 'show', labelKey: vals.shown, descKey: desc.rejected_show },
           { value: 'only', labelKey: vals.only_rejected, descKey: desc.rejected_only },
+        ],
+      },
+      {
+        id: 'files', icon: 'delete_sweep', labelKey: rv.files, helpKey: help.file_state,
+        value: f.file_state || 'on_disk', disabled: false,
+        options: [
+          { value: 'on_disk', labelKey: vals.on_disk, descKey: desc.files_on_disk },
+          { value: 'gone', labelKey: vals.gone, descKey: desc.files_gone },
+          { value: 'all', labelKey: vals.all, descKey: desc.files_all },
         ],
       },
     ];

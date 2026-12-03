@@ -2735,11 +2735,16 @@ export class BurstCullingComponent implements OnDestroy {
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
-      this.dialog.open(CullDialogComponent, {
+      const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
         width: '48rem',
         maxWidth: '95vw',
         data: { paths: [], filters: ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
+      });
+      const dialog = ref.componentInstance;
+      // Trashed photos leave the feed, and an undone reject changes a group's decisions.
+      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(applied => {
+        if ((applied || dialog.decisionsChanged()) && owner === this.auth.identity()) this.cull.resetForReload();
       });
     } finally {
       this.trashOpening = false;

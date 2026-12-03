@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NEVER, Subject, of, throwError } from 'rxjs';
 import { provideRouter } from '@angular/router';
@@ -28,7 +29,7 @@ describe('CullDialogComponent', () => {
       providers: [
         { provide: ApiService, useValue: { post } },
         { provide: MatSnackBar, useValue: { open: snackOpen } },
-        { provide: I18nService, useValue: { t: (k: string) => k } },
+        { provide: I18nService, useValue: { t: (k: string) => k, locale: signal('en') } },
         { provide: MatDialogRef, useValue: { close: dialogClose, beforeClosed: () => NEVER } },
         { provide: MAT_DIALOG_DATA, useValue: { paths, trashAvailable, allowTrash } },
       ],
@@ -80,7 +81,7 @@ describe('CullDialogComponent', () => {
       providers: [
         { provide: ApiService, useValue: { post } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
-        { provide: I18nService, useValue: { t: (k: string) => k } },
+        { provide: I18nService, useValue: { t: (k: string) => k, locale: signal('en') } },
         { provide: MatDialogRef, useValue: { close: vi.fn(), beforeClosed: () => NEVER } },
         { provide: MAT_DIALOG_DATA,
           useValue: { paths: [], filters, trashAvailable: true, action: 'trash_rejects' } },
@@ -102,7 +103,7 @@ describe('CullDialogComponent', () => {
         providers: [
           { provide: ApiService, useValue: { post: vi.fn(() => of({ would_copy: [], skipped: [] })) } },
           { provide: MatSnackBar, useValue: { open: vi.fn() } },
-          { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}) } },
+          { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}), locale: signal('en') } },
           { provide: MatDialogRef, useValue: { close: vi.fn(), beforeClosed: () => NEVER } },
           { provide: MAT_DIALOG_DATA, useValue: { paths: ['/a.jpg'], trashAvailable, allowTrash } },
         ],
@@ -138,12 +139,98 @@ describe('CullDialogComponent', () => {
     });
   });
 
-  it('preview posts dry_run=true and stores the affected list', async () => {
+  it('preview posts dry_run=true and stores the photos, file count and total size', async () => {
     build(['/a.jpg', '/b.jpg']);
+    const items = [
+      { path: '/a.jpg', files: ['/a.jpg', '/a.CR3'], size_bytes: 300 },
+      { path: '/b.jpg', files: ['/b.jpg'], size_bytes: 200 },
+    ];
+    post.mockReturnValueOnce(of({ would_copy: ['/a.jpg', '/a.CR3', '/b.jpg'], items, skipped: ['/gone.jpg'] }));
     set('targetDir', '/dest');
     await component.runPreview();
     expect(post).toHaveBeenCalledWith('/cull/apply', expect.objectContaining({ dry_run: true, target_dir: '/dest' }));
-    expect(read<{ affected: string[] }>('preview')!.affected).toEqual(['/a.jpg', '/b.jpg']);
+    expect(read<object>('preview')).toMatchObject({ items, files: 3, bytes: 500, skipped: ['/gone.jpg'] });
+  });
+
+  describe('changing a decision from the preview', () => {
+    function buildTrash(response: object) {
+      build(['/a.jpg', '/b.jpg'], true);
+      (component as unknown as { setAction(a: string): void }).setAction('trash_rejects');
+      post.mockReturnValue(of(response));
+    }
+    const undo = (path: string) => (component as unknown as { undoReject(p: string): Promise<void> }).undoReject(path);
+    const markGone = () => (component as unknown as { markGone(): Promise<void> }).markGone();
+    const trashPreview = (paths: string[], skipped: string[] = []) => ({
+      would_trash: paths, items: paths.map(path => ({ path, files: [path], size_bytes: 1 })),
+      skipped, matched: paths.length, preview_digest: 'd'.repeat(64),
+    });
+
+    it('Undo reject moves the photo to undecided, refreshes the preview in place and flags the change', async () => {
+      buildTrash(trashPreview(['/a.jpg', '/b.jpg']));
+      await component.runPreview();
+      const before = read<object>('preview');
+      const review = new Subject<object>();
+      post.mockImplementationOnce(() => review);
+      const pending = undo('/a.jpg');
+      expect(post).toHaveBeenLastCalledWith('/photos/batch_review', { photo_paths: ['/a.jpg'], decision: 'undecided' });
+      expect(read<ReadonlySet<string>>('pending').has('/a.jpg')).toBe(true);
+      // Apply waits for the undo and the refreshed preview.
+      await component.apply();
+      expect(post).not.toHaveBeenCalledWith('/cull/apply', expect.objectContaining({ dry_run: false }));
+      post.mockReturnValueOnce(of(trashPreview(['/b.jpg'])));
+      review.next({}); review.complete();
+      expect(read<object>('preview')).toBe(before); // kept on screen while the refresh loads
+      await pending;
+      expect(post).toHaveBeenLastCalledWith('/cull/apply', expect.objectContaining({ dry_run: true }));
+      expect(read<{ items: { path: string }[] }>('preview').items.map(i => i.path)).toEqual(['/b.jpg']);
+      expect(read<ReadonlySet<string>>('pending').size).toBe(0);
+      expect(component.decisionsChanged()).toBe(true);
+      expect(snackOpen).toHaveBeenCalledWith('cull.file_preview.undone', '', expect.anything());
+    });
+
+    it('a failed Undo reject keeps the preview and the decision flag unchanged', async () => {
+      buildTrash(trashPreview(['/a.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(throwError(() => new Error('boom')));
+      await undo('/a.jpg');
+      expect(read<{ items: unknown[] }>('preview').items).toHaveLength(1);
+      expect(component.decisionsChanged()).toBe(false);
+      expect(read<ReadonlySet<string>>('pending').size).toBe(0);
+      expect(snackOpen).toHaveBeenCalledWith('cull.file_preview.undo_failed', '', expect.anything());
+    });
+
+    it('a refresh asked for while a preview is loading runs once that one lands', async () => {
+      buildTrash(trashPreview(['/a.jpg', '/b.jpg']));
+      const first = new Subject<object>();
+      post.mockImplementationOnce(() => first);
+      const loading = component.runPreview();
+      void component.runPreview(true);
+      expect(post).toHaveBeenCalledTimes(1);
+      first.next(trashPreview(['/a.jpg', '/b.jpg'])); first.complete();
+      await loading;
+      await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    });
+
+    it('Mark as gone sends the skipped photos, reports the unconfirmed ones and refreshes', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/gone1.jpg', '/gone2.jpg', '/offline.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(of({ marked: ['/gone1.jpg', '/gone2.jpg'], already_marked: 0, unconfirmed: 1 }));
+      post.mockReturnValueOnce(of(trashPreview(['/a.jpg'], ['/offline.jpg'])));
+      await markGone();
+      expect(post).toHaveBeenCalledWith('/photos/mark_missing', { paths: ['/gone1.jpg', '/gone2.jpg', '/offline.jpg'] });
+      expect(read<number>('unconfirmed')).toBe(1);
+      expect(read<{ skipped: string[] }>('preview').skipped).toEqual(['/offline.jpg']);
+      expect(component.decisionsChanged()).toBe(true);
+      expect(read<boolean>('marking')).toBe(false);
+    });
+
+    it('Mark as gone that marks nothing does not ask the page behind to reload', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/offline.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(of({ marked: [], already_marked: 0, unconfirmed: 1 }));
+      await markGone();
+      expect(component.decisionsChanged()).toBe(false);
+    });
   });
 
   it('apply posts dry_run=false and closes with true', async () => {
@@ -287,7 +374,7 @@ describe('CullDialogComponent', () => {
         providers: [
           { provide: ApiService, useValue: { post } },
           { provide: MatSnackBar, useValue: { open: vi.fn() } },
-          { provide: I18nService, useValue: { t: (k: string) => k } },
+          { provide: I18nService, useValue: { t: (k: string) => k, locale: signal('en') } },
           { provide: MatDialogRef, useValue: { close: dialogClose, beforeClosed: () => NEVER } },
           { provide: MAT_DIALOG_DATA, useValue: { paths, filters, exclude, count } },
         ],
@@ -337,7 +424,7 @@ describe('CullDialogComponent', () => {
         providers: [
           { provide: ApiService, useValue: { post } },
           { provide: MatSnackBar, useValue: { open: vi.fn() } },
-          { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}) } },
+          { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}), locale: signal('en') } },
           { provide: MatDialogRef, useValue: { close: vi.fn(), beforeClosed: () => NEVER } },
           { provide: MAT_DIALOG_DATA, useValue: { paths } },
         ],
@@ -348,9 +435,24 @@ describe('CullDialogComponent', () => {
     }
 
     function paragraphs(fixture: ReturnType<typeof buildRendered>): string[] {
-      return Array.from(fixture.debugElement.nativeElement.querySelectorAll('p'))
+      return Array.from(fixture.debugElement.nativeElement.querySelectorAll('p, li'))
         .map((el) => (el as HTMLElement).textContent?.trim() ?? '');
     }
+
+    it('skipped photos render the gone-from-disk block with Mark as gone', async () => {
+      const fixture = buildRendered();
+      post.mockReturnValueOnce(of({ would_copy: ['/a.jpg'], items: [{ path: '/a.jpg', files: ['/a.jpg'], size_bytes: 1 }],
+        skipped: ['/x.jpg', '/y.jpg'], matched: 1 }));
+      const comp = fixture.componentInstance as unknown as { targetDir: { set(v: string): void } };
+      comp.targetDir.set('/dest');
+      await fixture.componentInstance.runPreview();
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(paragraphs(fixture)).toContain('cull.gone.title');
+      expect([...root.querySelectorAll('button')].some(b => b.textContent?.includes('cull.gone.mark'))).toBe(true);
+      // The gallery link belongs to the all-rejects dialog only.
+      expect(root.textContent).not.toContain('cull.open_gallery');
+    });
 
     it('matched: 0 renders the cull.nothing_matched message', async () => {
       const fixture = buildRendered();
@@ -362,7 +464,21 @@ describe('CullDialogComponent', () => {
 
       const text = paragraphs(fixture);
       expect(text).toContain('cull.nothing_matched');
-      expect(text).not.toContain('cull.would_affect');
+      expect(fixture.nativeElement.textContent).not.toContain('cull.file_preview.stat_photos');
+    });
+
+    it('every matched photo already gone: no empty stats, and nothing to apply', async () => {
+      const fixture = buildRendered();
+      post.mockReturnValueOnce(of({ would_copy: [], items: [], skipped: ['/a.jpg', '/b.jpg'], matched: 2 }));
+      (fixture.componentInstance as unknown as { targetDir: { set(v: string): void } }).targetDir.set('/dest');
+      await fixture.componentInstance.runPreview();
+      fixture.detectChanges();
+
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('dl')).toBeNull();
+      expect(root.textContent).toContain('cull.gone.title');
+      const apply = [...root.querySelectorAll('button')].find(b => b.textContent?.includes('cull.apply')) as HTMLButtonElement;
+      expect(apply.disabled).toBe(true);
     });
 
     it('sequence_siblings: 4 renders the siblings line', async () => {

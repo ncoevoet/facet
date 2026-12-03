@@ -8,14 +8,16 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationStart, Router } from '@angular/router';
+import { NavigationStart, Router, RouterLink } from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { extractErrorDetail } from '../../core/utils/http-error.util';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
-import { CullFilePreviewComponent } from './cull-file-preview.component';
+import { FileSizePipe } from '../../shared/pipes/file-size.pipe';
+import { FilenamePipe } from '../../shared/pipes/filename.pipe';
+import { CullFilePreviewComponent, CullItem } from './cull-file-preview.component';
 
 type CullAction = 'copy_keeps' | 'trash_rejects' | 'move_rejects';
 
@@ -39,7 +41,7 @@ interface CullRequest {
 
 interface CullResponse {
   preview_digest?: string;
-  thumbnail_paths?: Record<string, string>;
+  items?: CullItem[];
   would_copy?: string[];
   would_move?: string[];
   would_trash?: string[];
@@ -53,6 +55,30 @@ interface CullResponse {
   errors?: number | string[];
 }
 
+interface MarkMissingResponse {
+  marked: string[];
+  already_marked: number;
+  unconfirmed: number;
+}
+
+/** The gallery showing every rejected photo, the same scope as "Trash all rejects". */
+const ALL_REJECTS_QUERY = {
+  show_rejected: 'true', hide_rejected: 'false', hide_blinks: 'false', hide_bursts: 'false',
+  hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
+};
+
+interface CullPreview {
+  items: CullItem[];
+  /** Every file the action touches, companions included. */
+  files: number;
+  bytes: number;
+  skipped: string[];
+  excluded: number;
+  matched: number;
+  siblings: number;
+  digest?: string;
+}
+
 /**
  * Edition-only "Cull to folder…" dialog. Defaults to the additive copy action
  * and always previews (dry-run) before any destructive apply. Move/trash need a
@@ -62,7 +88,7 @@ interface CullResponse {
   selector: 'app-cull-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatDialogModule, MatButtonModule, MatIconModule, MatCheckboxModule,
-            MatProgressSpinnerModule, TranslatePipe, CullFilePreviewComponent],
+            MatProgressSpinnerModule, RouterLink, TranslatePipe, FileSizePipe, CullFilePreviewComponent],
   template: `
     <h2 mat-dialog-title class="!flex !items-center !gap-3 !text-base !font-semibold !m-0 !px-6 !pt-5 !pb-4 before:!content-none">
       <span class="w-9 h-9 rounded-lg bg-[var(--mat-sys-primary-container)] flex items-center justify-center shrink-0">
@@ -112,24 +138,54 @@ interface CullResponse {
       </mat-checkbox>
 
       @if (preview(); as p) {
-        <div class="mt-3 p-2 rounded bg-[var(--mat-sys-surface-container)] text-sm">
-          @if (p.matched === 0) {
-            <p>{{ I18N.cull.nothing_matched | translate }}</p>
-          } @else {
-            <p>{{ p.affected.length }} {{ I18N.cull.would_affect | translate }}</p>
-          }
-          @if (p.siblings) {
-            <p class="text-[var(--mat-sys-on-surface-variant)]">{{ p.siblings }} {{ I18N.cull.sequence_siblings | translate }}</p>
-          }
-          @if (p.excluded) {
-            <p class="text-[var(--mat-sys-on-surface-variant)]">{{ p.excluded }} {{ I18N.cull.excluded_by_state | translate }}</p>
-          }
-          @if (p.skipped.length) {
-            <p class="text-[var(--mat-sys-on-surface-variant)]">{{ p.skipped.length }} {{ I18N.cull.skipped | translate }}</p>
-          }
-        </div>
-        @if (p.affected.length) {
-          <app-cull-file-preview [paths]="p.affected" [thumbnailPaths]="p.thumbnailPaths" />
+        @if (p.matched === 0 && !p.items.length) {
+          <p class="mt-3 p-3 rounded-lg bg-[var(--mat-sys-surface-container)] text-sm">{{ I18N.cull.nothing_matched | translate }}</p>
+        } @else if (p.items.length) {
+          <dl class="mt-3 grid grid-cols-3 gap-2" aria-live="polite">
+            <div class="rounded-lg bg-[var(--mat-sys-surface-container)] px-3 py-2">
+              <dt class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.cull.file_preview.stat_photos | translate }}</dt>
+              <dd class="m-0 text-lg font-semibold">{{ p.items.length }}</dd>
+            </div>
+            <div class="rounded-lg bg-[var(--mat-sys-surface-container)] px-3 py-2">
+              <dt class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.cull.file_preview.stat_files | translate }}</dt>
+              <dd class="m-0 text-lg font-semibold">{{ p.files }}</dd>
+            </div>
+            <div class="rounded-lg bg-[var(--mat-sys-surface-container)] px-3 py-2">
+              <dt class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.cull.file_preview.stat_size | translate }}</dt>
+              <dd class="m-0 text-lg font-semibold">{{ p.bytes | fileSize: locale() }}</dd>
+            </div>
+          </dl>
+        }
+        @if (p.siblings || p.excluded) {
+          <ul class="mt-2 text-xs text-[var(--mat-sys-on-surface-variant)] list-none p-0 m-0">
+            @if (p.siblings) { <li>{{ p.siblings }} {{ I18N.cull.sequence_siblings | translate }}</li> }
+            @if (p.excluded) { <li>{{ p.excluded }} {{ I18N.cull.excluded_by_state | translate }}</li> }
+          </ul>
+        }
+        @if (p.skipped.length) {
+          <div class="mt-3 flex flex-col gap-2 rounded-lg border border-[var(--mat-sys-outline-variant)] p-3" role="group"
+               [attr.aria-label]="I18N.cull.gone.title | translate:{ count: p.skipped.length }">
+            <div class="flex items-start gap-2">
+              <mat-icon aria-hidden="true" class="shrink-0 text-[var(--mat-sys-on-surface-variant)]">cloud_off</mat-icon>
+              <div class="min-w-0">
+                <p class="text-sm font-medium m-0">{{ I18N.cull.gone.title | translate:{ count: p.skipped.length } }}</p>
+                <p class="text-xs text-[var(--mat-sys-on-surface-variant)] m-0 mt-1">{{ I18N.cull.gone.help | translate }}</p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button mat-stroked-button type="button" [disabled]="marking() || applying()" (click)="markGone()">
+                @if (marking()) { <mat-spinner diameter="16" class="!inline-block !align-middle !mr-1" [attr.aria-label]="I18N.ui.labels.loading | translate" /> }
+                {{ I18N.cull.gone.mark | translate }}
+              </button>
+            </div>
+          </div>
+        }
+        @if (unconfirmed()) {
+          <p class="mt-2 text-xs text-[var(--mat-sys-on-surface-variant)]" role="status">{{ I18N.cull.gone.unconfirmed | translate:{ count: unconfirmed() } }}</p>
+        }
+        @if (p.items.length) {
+          <app-cull-file-preview [items]="p.items" [pending]="pending()" [canUndo]="action() !== 'copy_keeps'"
+                                 (undoReject)="undoReject($event)" />
         }
       }
 
@@ -141,7 +197,13 @@ interface CullResponse {
         <p class="mt-1 text-xs text-[var(--mat-sys-error)] opacity-80">{{ I18N.errors.server_detail | translate }} {{ detail }}</p>
       }
     </mat-dialog-content>
-    <mat-dialog-actions align="end">
+    <mat-dialog-actions align="end" class="!flex-wrap !gap-y-2">
+      @if (data.allRejects) {
+        <a mat-button routerLink="/" [queryParams]="ALL_REJECTS_QUERY" class="!mr-auto">
+          <mat-icon aria-hidden="true">photo_library</mat-icon>
+          {{ I18N.cull.open_gallery | translate }}
+        </a>
+      }
       <button mat-button mat-dialog-close [disabled]="applying()">{{ I18N.cull.cancel | translate }}</button>
       <button mat-stroked-button [disabled]="busy() || (needsTarget() && !targetDir())"
               (click)="runPreview()">
@@ -149,17 +211,18 @@ interface CullResponse {
         {{ I18N.cull.preview | translate }}
       </button>
       <button mat-flat-button color="primary" [attr.aria-busy]="applying()"
-              [disabled]="busy() || !preview() || (data.action && !preview()?.digest) || (needsTarget() && !targetDir())"
+              [disabled]="busy() || pending().size > 0 || marking() || !preview() || preview()?.files === 0 || (data.action && !preview()?.digest) || (needsTarget() && !targetDir())"
               (click)="apply()">
         @if (applying()) { <mat-spinner diameter="16" class="!inline-block !align-middle !mr-1" [attr.aria-label]="I18N.ui.labels.loading | translate" /> }
         {{ (action() === 'trash_rejects' && preview()
-          ? (preview()?.affected?.length === 1 ? I18N.cull.file_preview.trash_one : I18N.cull.file_preview.trash) : I18N.cull.apply) | translate:{ count: preview()?.affected?.length ?? 0 } }}
+          ? (preview()?.files === 1 ? I18N.cull.file_preview.trash_one : I18N.cull.file_preview.trash) : I18N.cull.apply) | translate:{ count: preview()?.files ?? 0 } }}
       </button>
     </mat-dialog-actions>
   `,
 })
 export class CullDialogComponent {
   protected readonly I18N = i18nKeys();
+  protected readonly ALL_REJECTS_QUERY = ALL_REJECTS_QUERY;
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
@@ -171,6 +234,7 @@ export class CullDialogComponent {
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly dialogRef = inject(MatDialogRef<CullDialogComponent>);
+  private readonly filename = new FilenamePipe();
   protected readonly data = inject<{
     paths: string[];
     /** Set when the selection is the whole filtered view rather than a path list. */
@@ -194,9 +258,17 @@ export class CullDialogComponent {
   protected readonly targetDir = signal('');
   protected readonly includeCompanions = signal(false);
   protected readonly includeSequenceSiblings = signal(false);
-  protected readonly preview = signal<{
-    affected: string[]; thumbnailPaths: Record<string, string>; skipped: string[]; excluded: number; matched: number; siblings: number; digest?: string;
-  } | null>(null);
+  protected readonly preview = signal<CullPreview | null>(null);
+  protected readonly locale = this.i18n.locale;
+  /** Photos whose reject is being undone. Apply waits for them and the refreshed preview. */
+  protected readonly pending = signal<ReadonlySet<string>>(new Set());
+  protected readonly marking = signal(false);
+  /** How many of the last "Mark as gone" could not be confirmed missing. */
+  protected readonly unconfirmed = signal(0);
+  /** A decision or file state changed here, so the page behind must reload even on Cancel. */
+  readonly decisionsChanged = signal(false);
+  /** A refresh asked for while a preview was in flight; runs once that one lands. */
+  private refreshOwed = false;
   protected readonly busy = signal(false);
   protected readonly applying = signal(false);
   protected readonly errorDetail = signal<string | null>(null);
@@ -265,9 +337,17 @@ export class CullDialogComponent {
       && this.auth.isEdition() && (this.navigatedDuringApply() || this.originUrl === this.router.url);
   }
 
-  async runPreview(): Promise<void> {
-    if (!this.current() || this.busy()) return;
-    this.preview.set(null);
+  /** `refresh` keeps the current preview on screen while the new one loads. */
+  async runPreview(refresh = false): Promise<void> {
+    if (!this.current()) return;
+    if (this.busy()) {
+      this.refreshOwed ||= refresh;
+      return;
+    }
+    if (!refresh) {
+      this.preview.set(null);
+      this.unconfirmed.set(0);
+    }
     this.partialFailure.set(false);
     this.busy.set(true);
     this.errorDetail.set(null);
@@ -278,10 +358,13 @@ export class CullDialogComponent {
       if (!this.current() || !this.matchesCurrentForm(requested)) {
         return;
       }
-      const affected = res.would_copy ?? res.would_move ?? res.would_trash ?? [];
+      const files = res.would_copy ?? res.would_move ?? res.would_trash ?? [];
+      const items = res.items ?? [];
       this.preview.set({
-        digest: res.preview_digest, affected, thumbnailPaths: res.thumbnail_paths ?? {}, skipped: res.skipped ?? [], excluded: res.excluded_by_state ?? 0,
-        matched: res.matched ?? affected.length, siblings: res.sequence_siblings ?? 0,
+        digest: res.preview_digest, items, files: files.length,
+        bytes: items.reduce((sum, item) => sum + item.size_bytes, 0),
+        skipped: res.skipped ?? [], excluded: res.excluded_by_state ?? 0,
+        matched: res.matched ?? items.length, siblings: res.sequence_siblings ?? 0,
       });
     } catch (error) {
       if (!this.current() || !this.matchesCurrentForm(requested)) return;
@@ -293,11 +376,52 @@ export class CullDialogComponent {
       if (!this.errorDetail()) this.snackBar.open(this.i18n.t(I18N.cull.preview_error), '', { duration: 3000 });
     } finally {
       this.busy.set(false);
+      if (this.refreshOwed) {
+        this.refreshOwed = false;
+        void this.runPreview(true);
+      }
+    }
+  }
+
+  /** Move a photo back to Undecided, which takes it out of this reject action. */
+  protected async undoReject(path: string): Promise<void> {
+    if (!this.current() || this.pending().has(path) || this.applying()) return;
+    this.pending.update(paths => new Set([...paths, path]));
+    try {
+      await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [path], decision: 'undecided' }));
+      if (!this.current()) return;
+      this.decisionsChanged.set(true);
+      this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undone, { name: this.filename.transform(path) }), '', { duration: 2500 });
+      await this.runPreview(true);
+    } catch {
+      if (this.current()) this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undo_failed), '', { duration: 3000 });
+    } finally {
+      this.pending.update(paths => new Set([...paths].filter(p => p !== path)));
+    }
+  }
+
+  /** Record the photos whose file is already gone, so they leave the gallery and this list. */
+  protected async markGone(): Promise<void> {
+    const paths = this.preview()?.skipped ?? [];
+    if (!this.current() || !paths.length || this.marking() || this.applying()) return;
+    this.marking.set(true);
+    try {
+      const res = await firstValueFrom(this.api.post<MarkMissingResponse>('/photos/mark_missing', { paths }));
+      if (!this.current()) return;
+      if (res.marked.length) this.decisionsChanged.set(true);
+      this.unconfirmed.set(res.unconfirmed);
+      this.snackBar.open(this.i18n.t(I18N.cull.gone.marked, { count: res.marked.length }), '', { duration: 2500 });
+      await this.runPreview(true);
+    } catch (error) {
+      if (this.current()) this.snackBar.open(extractErrorDetail(error) ?? this.i18n.t(I18N.cull.gone.failed), '', { duration: 3000 });
+    } finally {
+      this.marking.set(false);
     }
   }
 
   async apply(): Promise<void> {
-    if (!this.current() || this.busy() || !this.preview() || (this.data.action && !this.preview()?.digest)) return;
+    if (!this.current() || this.busy() || this.pending().size || this.marking() || !this.preview()
+      || (this.data.action && !this.preview()?.digest)) return;
     this.partialFailure.set(false);
     this.errorTitleKey.set(I18N.cull.error);
     this.busy.set(true);
