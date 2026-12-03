@@ -35,13 +35,13 @@ describe('CullFilePreviewComponent', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       path: '/photos/0.jpg', size: '320', v: '3', 'ngsw-bypass': '1', session: expect.stringMatching(/^[a-f0-9]{32}$/),
     });
-    expect(button('previous').disabled).toBe(true);
+    expect(button('previous').getAttribute('aria-disabled')).toBe('true');
     button('next').click(); fixture.detectChanges();
     expect(root.querySelector('img')?.alt).toBe('24.jpg');
     button('next').click(); fixture.detectChanges();
     expect(tiles()).toHaveLength(1);
     expect(root.querySelector('img')?.alt).toBe('48.jpg');
-    expect(button('next').disabled).toBe(true);
+    expect(button('next').getAttribute('aria-disabled')).toBe('true');
     expect(root.textContent).toContain('"start":49,"end":49,"total":49');
     button('previous').click(); fixture.detectChanges();
     expect(root.querySelector('img')?.alt).toBe('24.jpg');
@@ -104,8 +104,24 @@ describe('CullFilePreviewComponent', () => {
     undo(1).click();
     expect(emitted).toEqual(['/b.jpg']);
     fixture.componentRef.setInput('pending', new Set(['/b.jpg'])); fixture.detectChanges();
-    expect(undo(1).disabled).toBe(true);
-    expect(undo(0).disabled).toBe(false);
+    expect(undo(1).getAttribute('aria-disabled')).toBe('true');
+    expect(undo(0).getAttribute('aria-disabled')).toBeNull();
+    undo(1).click();
+    expect(emitted).toEqual(['/b.jpg']);
+  });
+
+  it('moves focus to the undo button that takes an undone tile\'s place', async () => {
+    const { fixture, tiles } = build([item('/a.jpg'), item('/b.jpg'), item('/c.jpg')]);
+    fixture.componentRef.setInput('canUndo', true); fixture.detectChanges();
+    const undo = (n: number) => [...tiles()[n].querySelectorAll('button')]
+      .find(b => b.textContent?.includes('cull.file_preview.undo_reject'))! as HTMLButtonElement;
+    undo(1).focus();
+    undo(1).click();
+    fixture.componentRef.setInput('items', [item('/a.jpg'), item('/c.jpg')]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(undo(1));
+    expect(tiles()[1].textContent).toContain('c.jpg');
   });
 
   it('offers no Undo reject when the action is not on rejects', () => {
@@ -149,7 +165,7 @@ describe('CullFilePreviewComponent', () => {
     expect(root.textContent).toContain('"start":25,"end":26,"total":26');
     root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })); fixture.detectChanges();
     expect(shown()).toBe('p25.jpg');
-    expect(iconButton('next_photo').disabled).toBe(true);
+    expect(iconButton('next_photo').getAttribute('aria-disabled')).toBe('true');
     root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); fixture.detectChanges();
     expect(shown()).toBe('p24.jpg');
   });

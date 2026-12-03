@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, output, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, inject, input, linkedSignal, output, signal, viewChild, viewChildren } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import type { components } from '../../core/api/schema';
 import { i18nKeys } from '../../core/i18n/keys';
 import { I18nService } from '../../core/services/i18n.service';
 import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
@@ -16,15 +18,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 const PAGE_SIZE = 24;
 
 /** One photo of a cull preview, as `POST /api/cull/apply` lists it on a dry run. */
-export interface CullItem {
-  path: string;
-  /** The photo's own file first, then any companion RAW / XMP. */
-  files: string[];
-  size_bytes: number;
-  date_taken?: string | null;
-  aggregate?: number | null;
-  category?: string | null;
-}
+export type CullItem = components['schemas']['CullItem'];
 
 interface PreviewTile extends CullItem {
   score: number | null;
@@ -40,7 +34,7 @@ interface PreviewTile extends CullItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
   // Arrow keys step through photos while one is enlarged (a no-op otherwise).
   host: { '(keydown.arrowleft)': 'step(-1)', '(keydown.arrowright)': 'step(1)' },
-  imports: [MatButtonModule, MatIconModule, CaptureDatePipe, CategoryNamePipe, FileSizePipe, FilenamePipe,
+  imports: [MatButtonModule, MatIconModule, NgTemplateOutlet, CaptureDatePipe, CategoryNamePipe, FileSizePipe, FilenamePipe,
             FixedPipe, PluralKeyPipe, ThumbnailUrlPipe, TranslatePipe],
   template: `
     <section class="mt-4" [attr.aria-label]="I18N.cull.file_preview.title | translate">
@@ -55,11 +49,11 @@ interface PreviewTile extends CullItem {
           <span class="ml-auto text-xs text-[var(--mat-sys-on-surface-variant)]" aria-live="polite">
             {{ I18N.cull.file_preview.position | translate:{ index: selectedIndex() + 1, total: items().length } }}
           </span>
-          <button mat-icon-button type="button" [disabled]="selectedIndex() === 0" (click)="step(-1)"
+          <button mat-icon-button type="button" disabledInteractive [disabled]="selectedIndex() === 0" (click)="step(-1)"
                   [attr.aria-label]="I18N.cull.file_preview.previous_photo | translate">
             <mat-icon aria-hidden="true">chevron_left</mat-icon>
           </button>
-          <button mat-icon-button type="button" [disabled]="selectedIndex() === items().length - 1" (click)="step(1)"
+          <button mat-icon-button type="button" disabledInteractive [disabled]="selectedIndex() === items().length - 1" (click)="step(1)"
                   [attr.aria-label]="I18N.cull.file_preview.next_photo | translate">
             <mat-icon aria-hidden="true">chevron_right</mat-icon>
           </button>
@@ -77,7 +71,8 @@ interface PreviewTile extends CullItem {
               <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.date_taken | captureDate: locale() }}</span>
             }
             <span class="text-[var(--mat-sys-on-surface-variant)]">
-              @if (item.aggregate !== null && item.aggregate !== undefined) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.aggregate | fixed:1 }} · }
+              @if ((item.aggregate ?? null) !== null) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.aggregate | fixed:1 }} }
+              @if ((item.aggregate ?? null) !== null && item.category) { · }
               {{ item.category | categoryName }}
             </span>
             <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.size_bytes | fileSize: locale() }}</span>
@@ -85,11 +80,11 @@ interface PreviewTile extends CullItem {
               @for (file of item.files; track file) { <li>{{ file }}</li> }
             </ul>
             @if (canUndo()) {
-              <button mat-stroked-button type="button" class="mt-2 self-start" [disabled]="pending().has(item.path)"
+              <button mat-stroked-button type="button" class="mt-2 self-start" disabledInteractive
+                      [disabled]="pending().has(item.path)"
                       [attr.aria-label]="I18N.cull.file_preview.undo_reject_label | translate:{ name: (item.path | filename) }"
-                      (click)="undoReject.emit(item.path)">
-                <mat-icon aria-hidden="true">undo</mat-icon>
-                {{ I18N.cull.file_preview.undo_reject | translate }}
+                      (click)="undo(item.path)">
+                <ng-container *ngTemplateOutlet="undoContent" />
               </button>
             }
           </figcaption>
@@ -102,7 +97,7 @@ interface PreviewTile extends CullItem {
             <button type="button" class="block w-full enabled:cursor-zoom-in focus-visible:outline-2 focus-visible:outline-[var(--mat-sys-primary)]"
                     [disabled]="failed().has(item.path)"
                     [attr.aria-label]="I18N.cull.file_preview.enlarge | translate:{ name: (item.path | filename) }"
-                    [attr.aria-pressed]="selected()?.path === item.path"
+                    [attr.aria-current]="selected()?.path === item.path ? 'true' : null"
                     (click)="showPreview(item, $event)">
               @if (failed().has(item.path)) {
                 <span class="aspect-[4/3] flex flex-col items-center justify-center gap-1 p-2 bg-[var(--mat-sys-surface-container)]">
@@ -133,12 +128,11 @@ interface PreviewTile extends CullItem {
               </span>
             </div>
             @if (canUndo()) {
-              <button mat-button type="button" class="!mx-1 !mb-1 !mt-1 !justify-start"
+              <button #tileUndo mat-button type="button" class="!mx-1 !mb-1 !mt-1 !justify-start" disabledInteractive
                       [disabled]="item.busy"
                       [attr.aria-label]="I18N.cull.file_preview.undo_reject_label | translate:{ name: (item.path | filename) }"
-                      (click)="undoReject.emit(item.path)">
-                <mat-icon aria-hidden="true">undo</mat-icon>
-                {{ I18N.cull.file_preview.undo_reject | translate }}
+                      (click)="undo(item.path, $index)">
+                <ng-container *ngTemplateOutlet="undoContent" />
               </button>
             }
           </li>
@@ -146,12 +140,16 @@ interface PreviewTile extends CullItem {
       </ul>
       @if (items().length > PAGE_SIZE) {
         <nav class="flex items-center justify-between gap-2 mt-3" [attr.aria-label]="I18N.cull.file_preview.pages | translate">
-          <button mat-button type="button" [disabled]="page() === 0" (click)="changePage(-1)">{{ I18N.cull.file_preview.previous | translate }}</button>
+          <button mat-button type="button" disabledInteractive [disabled]="page() === 0" (click)="changePage(-1)">{{ I18N.cull.file_preview.previous | translate }}</button>
           <span class="text-xs text-center" aria-live="polite">{{ I18N.cull.file_preview.range | translate:{ start: start() + 1, end: end(), total: items().length } }}</span>
-          <button mat-button type="button" [disabled]="end() >= items().length" (click)="changePage(1)">{{ I18N.cull.file_preview.next | translate }}</button>
+          <button mat-button type="button" disabledInteractive [disabled]="end() >= items().length" (click)="changePage(1)">{{ I18N.cull.file_preview.next | translate }}</button>
         </nav>
       }
     </section>
+    <ng-template #undoContent>
+      <mat-icon aria-hidden="true">undo</mat-icon>
+      {{ I18N.cull.file_preview.undo_reject | translate }}
+    </ng-template>
   `,
 })
 export class CullFilePreviewComponent {
@@ -186,17 +184,35 @@ export class CullFilePreviewComponent {
     const path = this.selected()?.path;
     return this.items().findIndex(item => item.path === path);
   });
-  protected readonly failed = linkedSignal<CullItem[], Set<string>>({
-    source: this.items, computation: (_, previous) => previous?.value ?? new Set<string>() });
+  protected readonly failed = signal(new Set<string>());
   protected readonly largeFailed = linkedSignal({ source: this.selected, computation: () => false });
   protected readonly start = computed(() => this.page() * PAGE_SIZE);
   protected readonly end = computed(() => Math.min(this.start() + PAGE_SIZE, this.items().length));
+  // An undone tile leaves the grid; focus moves to the undo button now in its place.
+  private refocus: { index: number; items: CullItem[] } | null = null;
+  private readonly tileUndoButtons = viewChildren('tileUndo', { read: ElementRef<HTMLButtonElement> });
   protected readonly pageItems = computed((): PreviewTile[] => {
     const pending = this.pending();
     return this.items().slice(this.start(), this.end())
       .map(item => ({ ...item, score: item.aggregate ?? null, companions: item.files.length - 1, filesTitle: item.files.join('\n'),
         busy: pending.has(item.path) }));
   });
+
+  constructor() {
+    afterRenderEffect(() => {
+      const items = this.items();
+      const buttons = this.tileUndoButtons();
+      if (!this.refocus || items === this.refocus.items) return;
+      buttons[Math.min(this.refocus.index, buttons.length - 1)]?.nativeElement.focus();
+      this.refocus = null;
+    });
+  }
+
+  protected undo(path: string, tileIndex?: number): void {
+    if (this.pending().has(path)) return; // a disabled-interactive button still delivers the click
+    this.refocus = tileIndex === undefined ? null : { index: tileIndex, items: this.items() };
+    this.undoReject.emit(path);
+  }
 
   protected showPreview(item: CullItem, event: Event): void {
     this.trigger = event.currentTarget as HTMLElement;

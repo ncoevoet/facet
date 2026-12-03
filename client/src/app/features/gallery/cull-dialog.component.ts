@@ -15,6 +15,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { extractErrorDetail } from '../../core/utils/http-error.util';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
+import type { components } from '../../core/api/schema';
 import { FileSizePipe } from '../../shared/pipes/file-size.pipe';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { CullFilePreviewComponent, CullItem } from './cull-file-preview.component';
@@ -55,15 +56,12 @@ interface CullResponse {
   errors?: number | string[];
 }
 
-interface MarkMissingResponse {
-  marked: string[];
-  already_marked: number;
-  unconfirmed: number;
-}
+type MarkMissingResponse = components['schemas']['MarkMissingResponse'];
 
-/** The gallery showing every rejected photo, the same scope as "Trash all rejects". */
-const ALL_REJECTS_QUERY = {
-  show_rejected: 'true', hide_rejected: 'false', hide_blinks: 'false', hide_bursts: 'false',
+/** Every rejected photo, frames hidden by the gallery defaults included: what "Trash all rejects"
+ *  acts on, and the gallery link that shows the same photos. */
+export const ALL_REJECTS_SCOPE = {
+  show_rejected: 'true', hide_rejected: 'false', type: '', hide_blinks: 'false', hide_bursts: 'false',
   hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
 };
 
@@ -202,7 +200,7 @@ export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
     </mat-dialog-content>
     <mat-dialog-actions align="end" class="!flex-wrap !gap-y-2">
       @if (data.allRejects) {
-        <a mat-button routerLink="/" [queryParams]="ALL_REJECTS_QUERY" class="!mr-auto">
+        <a mat-button routerLink="/" [queryParams]="ALL_REJECTS_SCOPE" class="!mr-auto">
           <mat-icon aria-hidden="true">photo_library</mat-icon>
           {{ I18N.cull.open_gallery | translate }}
         </a>
@@ -225,7 +223,7 @@ export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
 })
 export class CullDialogComponent {
   protected readonly I18N = i18nKeys();
-  protected readonly ALL_REJECTS_QUERY = ALL_REJECTS_QUERY;
+  protected readonly ALL_REJECTS_SCOPE = ALL_REJECTS_SCOPE;
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
@@ -386,7 +384,6 @@ export class CullDialogComponent {
     }
   }
 
-  /** Move a photo back to Undecided, which takes it out of this reject action. */
   /** Move a reject back to Undecided; the snackbar can reject it again. */
   protected async undoReject(path: string): Promise<void> {
     if (!await this.review(path, 'undecided')) return;

@@ -3669,7 +3669,7 @@
       "trash": "将 {count} 个文件移至系统回收站",
       "trash_one": "将 1 个文件移至系统回收站",
       "undo_reject": "撤销拒绝",
-      "undo_reject_label": "撤销对 {name} 的拒绝：改回“未决定”并排除在本次操作之外",
+      "undo_reject_label": "撤销拒绝：将 {name} 改回“未决定”并排除在本次操作之外",
       "undone": "{name} 已改回“未决定”",
       "undo_failed": "无法更改决定",
       "companions_one": "+1 个附属文件",

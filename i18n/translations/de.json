@@ -3669,7 +3669,7 @@
       "trash": "{count} Dateien in den Systempapierkorb verschieben",
       "trash_one": "1 Datei in den Systempapierkorb verschieben",
       "undo_reject": "Ablehnung aufheben",
-      "undo_reject_label": "Ablehnung für {name} aufheben: zurück auf Offen setzen und aus dem Vorgang nehmen",
+      "undo_reject_label": "Ablehnung aufheben: {name} zurück auf Offen setzen und aus dem Vorgang nehmen",
       "undone": "{name} ist wieder offen",
       "undo_failed": "Die Entscheidung konnte nicht geändert werden",
       "companions_one": "+1 Begleitdatei",

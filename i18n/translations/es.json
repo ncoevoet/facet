@@ -3669,7 +3669,7 @@
       "trash": "Mover {count} archivos a la papelera del sistema",
       "trash_one": "Mover 1 archivo a la papelera del sistema",
       "undo_reject": "Deshacer rechazo",
-      "undo_reject_label": "Deshacer el rechazo de {name}: devolverla a Sin decidir y dejarla fuera",
+      "undo_reject_label": "Deshacer rechazo: devolver {name} a Sin decidir y dejarla fuera",
       "undone": "{name} vuelve a Sin decidir",
       "undo_failed": "No se pudo cambiar la decisión",
       "companions_one": "+1 archivo asociado",

@@ -128,11 +128,6 @@ const DARKROOM_THUMB_SIZE = RENDERED_THUMBNAIL_EDGE;
  *  transform snapshots an imported binding used as a field initializer before a
  *  lazily-initialised shared chunk sets it. */
 const STORED_EDGE = STORED_THUMBNAIL_EDGE;
-/** All rejects, including frames hidden by the gallery defaults. */
-const ALL_REJECTS_SCOPE = {
-  show_rejected: '1', type: '', hide_blinks: 'false', hide_bursts: 'false',
-  hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
-};
 
 /** Label of what an auto-cull would do to a photo that already carries a decision. */
 const PROPOSED_LABEL_KEYS: Record<'keep' | 'reject' | 'unchanged', string> = {
@@ -2731,7 +2726,7 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const { CullDialogComponent, CULL_DIALOG_SIZE } = await import('./cull-dialog.component');
+      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = await import('./cull-dialog.component');
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;

@@ -3669,7 +3669,7 @@
       "trash": "Sposta {count} file nel cestino di sistema",
       "trash_one": "Sposta 1 file nel cestino di sistema",
       "undo_reject": "Annulla scarto",
-      "undo_reject_label": "Annulla lo scarto di {name}: riportala tra Indecise e lasciala fuori",
+      "undo_reject_label": "Annulla scarto: riporta {name} tra Indecise e lasciala fuori",
       "undone": "{name} è di nuovo tra le Indecise",
       "undo_failed": "Impossibile cambiare la decisione",
       "companions_one": "+1 file associato",

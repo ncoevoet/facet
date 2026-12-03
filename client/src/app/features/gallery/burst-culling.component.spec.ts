@@ -4108,7 +4108,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(open.mock.calls[0][1]?.data).toEqual({
       paths: [], trashAvailable: true, action: 'trash_rejects', allRejects: true,
       filters: {
-        show_rejected: '1', type: '', hide_blinks: 'false', hide_bursts: 'false',
+        show_rejected: 'true', hide_rejected: 'false', type: '', hide_blinks: 'false', hide_bursts: 'false',
         hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
       },
     });

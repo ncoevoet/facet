@@ -653,13 +653,13 @@ export class PhotoCardComponent {
   protected readonly showsFavoriteBadge = computed(() =>
     this.badges().favorite && this.isEditionMode() && !!this.photo().is_favorite);
 
-  /** Single source of truth for the rejected badge's @if -- see
-   *  showsFavoriteBadge(). */
   protected readonly fileStateIcon = computed(() => {
     const state = this.photo().file_state;
     return state ? FILE_STATE_ICONS[state] : '';
   });
 
+  /** Single source of truth for the rejected badge's @if -- see
+   *  showsFavoriteBadge(). */
   protected readonly showsRejectedBadge = computed(() =>
     this.badges().rejected && this.isEditionMode() && !!this.photo().is_rejected);
 
