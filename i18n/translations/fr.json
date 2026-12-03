@@ -3718,7 +3718,7 @@
       "mark": "Marquer comme disparues",
       "marked": "{count} marquées comme disparues",
       "failed": "Impossible de marquer les photos comme disparues",
-      "unconfirmed": "{count} n’ont pas pu être confirmées absentes et restent inchangées. Leur dossier est peut-être absent ou hors ligne."
+      "unconfirmed": "{count} n’ont pas pu être confirmées absentes et restent inchangées. Le dossier de bibliothèque dont elles font partie semble hors ligne ou vide."
     },
     "open_gallery": "Revoir tous les rejets dans la galerie"
   },

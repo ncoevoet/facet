@@ -152,6 +152,44 @@ class TestMarkMissing:
         assert resp.json() == {'marked': [gone], 'already_marked': 1, 'unconfirmed': 3}
         assert _states(db) == {gone: ('missing', None), trashed: ('trashed', None)}
 
+    def test_a_folder_the_user_emptied_or_removed_counts_while_the_library_is_mounted(self, edition_client, tmp_path):
+        library = tmp_path / 'library'
+        (library / 'kept').mkdir(parents=True)
+        _make_file(library / 'kept', 'other.jpg')
+        (library / 'emptied').mkdir()
+        in_emptied = str(library / 'emptied' / 'a.jpg')
+        in_removed = str(library / 'removed' / 'b.jpg')
+        db = _db(tmp_path, [(in_emptied, 1), (in_removed, 1)])
+
+        with self._scan_dirs([str(library)]):
+            resp = self._post(edition_client, db, [in_emptied, in_removed])
+
+        assert resp.status_code == 200, resp.text
+        assert sorted(resp.json()['marked']) == sorted([in_emptied, in_removed])
+
+    @pytest.mark.parametrize('mount_point', ['missing', 'empty'])
+    def test_an_unplugged_library_marks_nothing(self, edition_client, tmp_path, mount_point):
+        library = tmp_path / 'volume'
+        if mount_point == 'empty':
+            library.mkdir()
+        photo = str(library / 'DCIM' / 'a.jpg')
+        db = _db(tmp_path, [(photo, 1)])
+
+        with self._scan_dirs([str(library)]):
+            resp = self._post(edition_client, db, [photo])
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {'marked': [], 'already_marked': 0, 'unconfirmed': 1}
+        assert _states(db) == {}
+
+    @staticmethod
+    def _scan_dirs(dirs):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        for target in ('api.path_validation.get_all_scan_directories', f'{_EXPORT_MODULE}.get_all_scan_directories'):
+            stack.enter_context(mock.patch(target, return_value=dirs))
+        return stack
+
     def test_requires_edition(self, regular_client):
         resp = regular_client.post('/api/photos/mark_missing', json={'paths': ['/a.jpg']})
         assert resp.status_code in (401, 403)

@@ -753,6 +753,14 @@ def _authorize_cull_companions(conn, items, user_id):
             raise HTTPException(403, 'A companion file is not available to this account')
 
 
+def _has_entries(directory):
+    try:
+        with os.scandir(directory) as entries:
+            return any(entries)
+    except OSError:
+        return False
+
+
 def _reconcilable_missing(paths):
     """The ``paths`` whose file is genuinely gone, safe for ``remove_missing``.
 
@@ -769,16 +777,35 @@ def _reconcilable_missing(paths):
         try:
             resolve_photo_disk_path(path)
         except PhotoFileMissing as ex:
-            parent = os.path.dirname(ex.real_path)
-            try:
-                with os.scandir(parent) as entries:
-                    if any(entries):
-                        missing.append(path)
-            except OSError:
-                continue
+            if _has_entries(os.path.dirname(ex.real_path)):
+                missing.append(path)
         except HTTPException:
             continue
     return missing
+
+
+def _confirmed_gone(paths):
+    """The ``paths`` whose file is gone while the library holding it is still there.
+
+    Looser than ``_reconcilable_missing``, which guards a row delete: marking a
+    photo gone keeps its row and the next scan that finds the file clears it,
+    so a folder the user emptied or removed must not keep its photos
+    unconfirmed forever. What it must not mark is a volume that is unplugged,
+    so the scan directory the photo lives under has to exist with something in
+    it; with no scan directory configured, the photo's own folder has to.
+    """
+    roots = [os.path.realpath(d) for d in get_all_scan_directories()]
+    gone = []
+    for path in paths:
+        try:
+            resolve_photo_disk_path(path)
+        except PhotoFileMissing as ex:
+            under = [r for r in roots if ex.real_path.startswith(r + os.sep)]
+            if _has_entries(max(under, key=len) if under else os.path.dirname(ex.real_path)):
+                gone.append(path)
+        except HTTPException:
+            continue
+    return gone
 
 
 def _chunked_path_rows(conn, paths, sql_fn, params_fn):
@@ -1530,7 +1557,7 @@ def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(requi
     The rows are kept, unlike ``POST /api/photo/delete``'s ``remove_missing``,
     so their decisions keep training the taste model. A path qualifies only
     when it is visible to the caller, has no recorded state yet, and its file is
-    confirmed gone by ``_reconcilable_missing`` -- a disconnected library volume
+    confirmed gone by ``_confirmed_gone`` -- a disconnected library volume
     reads as every file missing, and those rows are left alone. The filesystem
     checks run outside the write transaction. A later scan that finds the file
     again clears the mark.
@@ -1544,7 +1571,7 @@ def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(requi
             params_fn=lambda chunk: chunk,
         )}
     candidates = [p for p in paths if p in visible and p not in already]
-    marked = _reconcilable_missing(candidates)
+    marked = _confirmed_gone(candidates)
     if marked:
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')

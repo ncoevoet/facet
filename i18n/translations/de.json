@@ -3718,7 +3718,7 @@
       "mark": "Als verschwunden markieren",
       "marked": "{count} als verschwunden markiert",
       "failed": "Die Fotos konnten nicht als verschwunden markiert werden",
-      "unconfirmed": "{count} konnten nicht als fehlend bestätigt werden und bleiben unverändert. Ihr Ordner fehlt vielleicht oder ist offline."
+      "unconfirmed": "{count} konnten nicht als fehlend bestätigt werden und bleiben unverändert. Der Bibliotheksordner, zu dem sie gehören, scheint offline oder leer zu sein."
     },
     "open_gallery": "Alle Ablehnungen in der Galerie prüfen"
   },

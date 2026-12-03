@@ -3718,7 +3718,7 @@
       "mark": "Marcar como desaparecidas",
       "marked": "{count} marcadas como desaparecidas",
       "failed": "No se pudieron marcar las fotos como desaparecidas",
-      "unconfirmed": "No se pudo confirmar que faltan {count}, así que no se han tocado. Puede que su carpeta falte o esté desconectada."
+      "unconfirmed": "No se pudo confirmar que faltan {count}, así que no se han tocado. La carpeta de la biblioteca a la que pertenecen parece desconectada o vacía."
     },
     "open_gallery": "Revisar todos los rechazos en la galería"
   },

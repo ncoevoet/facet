@@ -3743,7 +3743,7 @@
       "mark": "Mark as gone",
       "marked": "{count} marked as gone",
       "failed": "Could not mark the photos as gone",
-      "unconfirmed": "{count} could not be confirmed missing, so they were left alone. Their folder may be missing or offline."
+      "unconfirmed": "{count} could not be confirmed missing, so they were left alone. The library folder they belong to looks offline or empty."
     },
     "open_gallery": "Review all rejects in the gallery"
   },

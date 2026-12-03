@@ -3718,7 +3718,7 @@
       "mark": "Segna come sparite",
       "marked": "{count} segnate come sparite",
       "failed": "Impossibile segnare le foto come sparite",
-      "unconfirmed": "Non è stato possibile confermare che {count} mancano, quindi non sono state toccate. La loro cartella potrebbe mancare o essere offline."
+      "unconfirmed": "Non è stato possibile confermare che {count} mancano, quindi non sono state toccate. La cartella della libreria a cui appartengono sembra offline o vuota."
     },
     "open_gallery": "Rivedi tutti gli scarti nella galleria"
   },

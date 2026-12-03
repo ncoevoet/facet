@@ -3718,7 +3718,7 @@
       "mark": "Marcar como sumidas",
       "marked": "{count} marcadas como sumidas",
       "failed": "Não foi possível marcar as fotos como sumidas",
-      "unconfirmed": "Não deu para confirmar que {count} estão faltando, então elas ficaram como estavam. A pasta delas pode estar faltando ou offline."
+      "unconfirmed": "Não deu para confirmar que {count} estão faltando, então elas ficaram como estavam. A pasta da biblioteca a que pertencem parece offline ou vazia."
     },
     "open_gallery": "Revisar todas as rejeições na galeria"
   },
