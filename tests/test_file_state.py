@@ -14,7 +14,7 @@ from db import file_state, relink
 from db.file_state import FileState
 from db.maintenance import delete_photo_rows
 from tests.conftest import _TEST_DB_FILE
-from tests.test_cull import _EXPORT_MODULE, _db, _db_cm, _make_file
+from tests.test_cull import _EXPORT_MODULE, _PANORAMA, _db, _db_cm, _lead_paths, _make_file
 
 _PREFIX = '/filestate/'
 
@@ -164,6 +164,18 @@ class TestMarkMissing:
         assert resp.status_code == 200, resp.text
         assert resp.json() == {'marked': [gone], 'already_marked': 1, 'unconfirmed': 3}
         assert _states(db) == {gone: ('missing', None), trashed: ('trashed', None)}
+
+    def test_marking_a_panorama_lead_gone_hands_the_lead_to_a_surviving_frame(self, edition_client, tmp_path):
+        lead = str(tmp_path / 'lead.jpg')  # never created
+        f1, f2 = _make_file(tmp_path, 'f1.jpg'), _make_file(tmp_path, 'f2.jpg')
+        pano = {'sequence_kind': _PANORAMA, 'sequence_group_id': 1}
+        db = _db(tmp_path, [(lead, 1, {**pano, 'is_sequence_lead': 1}),
+                            (f1, 0, {**pano, 'is_sequence_lead': 0}), (f2, 0, {**pano, 'is_sequence_lead': 0})])
+
+        assert self._post(edition_client, db, [lead]).json()['marked'] == [lead]
+
+        leads = _lead_paths(db, _PANORAMA, 1)
+        assert len(leads) == 1 and leads[0] in (f1, f2)
 
     def test_a_folder_the_user_emptied_or_removed_counts_while_the_library_is_mounted(self, edition_client, tmp_path):
         library = tmp_path / 'library'

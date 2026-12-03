@@ -189,7 +189,7 @@ export class CullFilePreviewComponent {
   protected readonly start = computed(() => this.page() * PAGE_SIZE);
   protected readonly end = computed(() => Math.min(this.start() + PAGE_SIZE, this.items().length));
   // An undone tile leaves the grid; focus moves to the undo button now in its place.
-  private refocus: { index: number; items: CullItem[] } | null = null;
+  private refocus: { index: number; path: string } | null = null;
   private readonly tileUndoButtons = viewChildren('tileUndo', { read: ElementRef<HTMLButtonElement> });
   protected readonly pageItems = computed((): PreviewTile[] => {
     const pending = this.pending();
@@ -200,17 +200,17 @@ export class CullFilePreviewComponent {
 
   constructor() {
     afterRenderEffect(() => {
-      const items = this.items();
-      const buttons = this.tileUndoButtons();
-      if (!this.refocus || items === this.refocus.items) return;
-      buttons[Math.min(this.refocus.index, buttons.length - 1)]?.nativeElement.focus();
+      const [refocus, pending, items, buttons] = [this.refocus, this.pending(), this.items(), this.tileUndoButtons()];
+      if (!refocus || pending.has(refocus.path)) return;
       this.refocus = null;
+      if (items.some(item => item.path === refocus.path)) return; // the undo failed: the tile stays
+      buttons[Math.min(refocus.index, buttons.length - 1)]?.nativeElement.focus();
     });
   }
 
   protected undo(path: string, tileIndex?: number): void {
     if (this.pending().has(path)) return; // a disabled-interactive button still delivers the click
-    this.refocus = tileIndex === undefined ? null : { index: tileIndex, items: this.items() };
+    this.refocus = tileIndex === undefined ? null : { index: tileIndex, path };
     this.undoReject.emit(path);
   }
 
@@ -240,7 +240,9 @@ export class CullFilePreviewComponent {
   }
 
   protected changePage(delta: number): void {
-    this.page.update(page => Math.max(0, Math.min(this.lastPage(), page + delta)));
+    const page = Math.max(0, Math.min(this.lastPage(), this.page() + delta));
+    if (page === this.page()) return; // a disabled-interactive button still delivers the click
+    this.page.set(page);
     this.selected.set(null);
   }
 }

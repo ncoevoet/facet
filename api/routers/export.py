@@ -845,7 +845,8 @@ def _sequence_group_keys(conn, paths, user_id):
     return {r["path"]: (r["sequence_kind"], r["sequence_group_id"]) for r in rows}
 
 
-def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=False, require_primary=False):
+def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=False, require_primary=False,
+                       on_disk=False):
     """Every visible sibling sharing a ``(sequence_kind, sequence_group_id)``
     found in ``group_keys``, excluding ``exclude_paths`` and de-duplicated
     across groups.
@@ -862,6 +863,8 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
     their own groups from 1, so grouping by id alone would mix two unrelated
     sets that happen to share a number. Both columns are always bound
     together in the WHERE clause below so that can't happen.
+
+    ``on_disk`` leaves out frames whose file is already gone, for a file action.
     """
     if not group_keys:
         return []
@@ -888,7 +891,7 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
         f"SELECT {columns} FROM json_each(?) AS requested CROSS JOIN {from_sql} "
         "WHERE sequence_kind = json_extract(requested.value, '$[0]') "
         "AND sequence_group_id = json_extract(requested.value, '$[1]') "
-        f"AND {vis_sql}{exclude_sql}",
+        f"AND {vis_sql}{exclude_sql}{f' AND {on_disk_sql()}' if on_disk else ''}",
         [groups] + source_params + vis_params + exclude_params,
     ).fetchall()
     for r in rows:
@@ -1044,7 +1047,7 @@ def _after_files_removed(items, succeeded, user_id, state: FileState):
             record_file_state(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id)
             conn.commit()
     except sqlite3.Error:
-        # The files already left disk, so the counts still go back; Mark as gone recovers the state.
+        # The files already left disk, so the counts still go back; Mark as gone recovers the state and leads.
         logger.exception("Could not record the file state of %d photos", len(removed))
         return
     _invalidate_file_state_views()
@@ -1476,7 +1479,7 @@ def api_cull_apply(
         # a matching one returned as a sibling and was acted on.
         sibling_paths = _sequence_siblings(
             conn, group_keys, set(matching) | set(body.exclude or ()), user_id,
-            logical=True, require_primary=body.include_sequence_siblings)
+            logical=True, require_primary=body.include_sequence_siblings, on_disk=True)
         # Siblings are auto-added, not requested directly -- bound them to the
         # SAME reject-state check as `matching` (Finding 1, 2026-08-17 review)
         # rather than acting on a whole group regardless of each frame's own
@@ -1486,7 +1489,7 @@ def api_cull_apply(
     excluded_by_state = sum(1 for p in paths if p in state and state[p] != want_rejected)
     if body.include_sequence_siblings:
         excluded_by_state += len(sibling_paths) - len(sibling_matching)
-    # Not in state at all: invisible to this user, or not in the DB. Not acted
+    # Not in state at all: invisible to this user, not in the DB, or its file already gone. Not acted
     # on either way, but distinct from excluded_by_state — surface it so the
     # totals (matching + excluded_by_state + not_visible) reconcile with len(paths).
     not_visible = sum(1 for p in paths if p not in state)
@@ -1583,6 +1586,7 @@ def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(requi
     if marked:
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')
+            _reassign_dead_leads(conn, set(marked), user.user_id)
             record_file_state(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id)
             conn.commit()
         _invalidate_file_state_views()

@@ -1128,6 +1128,31 @@ class TestCullApplySequences:
         assert len(body_on["would_copy"]) == 5
         assert body_on["sequence_siblings"] == 4
 
+    def test_a_sibling_already_gone_is_not_counted_or_excluded(self, client, tmp_path):
+        from db import file_state
+        from db.file_state import FileState
+        lead = _make_file(tmp_path, "lead.jpg")
+        kept, gone = _make_file(tmp_path, "kept.jpg"), str(tmp_path / "gone.jpg")
+        pano = {"sequence_kind": _PANORAMA, "sequence_group_id": 1}
+        db = _db(tmp_path, [(lead, 1, {**pano, "is_sequence_lead": 1}),
+                            (kept, 1, {**pano, "is_sequence_lead": 0}), (gone, 0, {**pano, "is_sequence_lead": 0})])
+        with sqlite3.connect(db) as conn:
+            file_state.record(conn, [(gone, FileState.TRASHED, None)])
+        with (
+            mock.patch(f"{_EXPORT_MODULE}.get_db", _db_cm(db)),
+            mock.patch(f"{_EXPORT_MODULE}.VIEWER_CONFIG", {"cull": {"allow_trash": True}}),
+            mock.patch.dict("sys.modules", {"send2trash": mock.Mock()}),
+        ):
+            resp = client.post("/api/cull/apply", json={
+                "paths": [lead], "action": "trash_rejects", "dry_run": True,
+                "include_companions": False, "include_sequence_siblings": True,
+            })
+        body = resp.json()
+        assert resp.status_code == 200, resp.text
+        assert body["sequence_siblings"] == 1
+        assert body["excluded_by_state"] == 0
+        assert set(body["would_trash"]) == {lead, kept}
+
     def test_move_rejects_panorama_lead_reassigns_surviving_frame(self, client, tmp_path):
         """A5#2 + #3: move/trash never wrote to the DB, so a moved panorama
         lead kept satisfying HIDE_PANORAMAS_SQL (and kept serving its stored

@@ -124,6 +124,28 @@ describe('CullFilePreviewComponent', () => {
     expect(tiles()[1].textContent).toContain('c.jpg');
   });
 
+  it('leaves focus alone after a failed undo, even when a later refresh drops that photo', async () => {
+    const { fixture, tiles } = build([item('/a.jpg'), item('/b.jpg'), item('/c.jpg')]);
+    fixture.componentRef.setInput('canUndo', true); fixture.detectChanges();
+    const undo = (n: number) => [...tiles()[n].querySelectorAll('button')]
+      .find(b => b.textContent?.includes('cull.file_preview.undo_reject'))! as HTMLButtonElement;
+    undo(1).click();
+    fixture.componentRef.setInput('pending', new Set(['/b.jpg'])); fixture.detectChanges();
+    fixture.componentRef.setInput('pending', new Set()); fixture.detectChanges(); // failed: the tile stays
+    await fixture.whenStable();
+    undo(0).focus();
+    fixture.componentRef.setInput('items', [item('/a.jpg'), item('/c.jpg')]); fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(undo(0));
+  });
+
+  it('keeps the enlarged photo when a disabled page button is clicked', () => {
+    const { fixture, root, tiles, button } = build(Array.from({ length: 30 }, (_, n) => item(`/p${n}.jpg`)));
+    (tiles()[0].querySelector('button') as HTMLButtonElement).click(); fixture.detectChanges();
+    button('previous').click(); fixture.detectChanges();
+    expect(root.querySelector('figure img')?.getAttribute('alt')).toBe('p0.jpg');
+  });
+
   it('offers no Undo reject when the action is not on rejects', () => {
     const { root } = build([item('/a.jpg')], false);
     expect(root.textContent).not.toContain('cull.file_preview.undo_reject');
