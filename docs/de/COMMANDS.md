@@ -525,8 +525,9 @@ Sowohl interaktive Reparaturen als auch `--auto-fix` nehmen die Bibliothekssperr
 | `python database.py --export-viewer-db` | Leichtgewichtige Viewer-Datenbank exportieren (keine BLOBs, kleinere Thumbnails; inkrementell) |
 | `python database.py --export-viewer-db --force-export` | Vollständigen Re-Export erzwingen |
 | `python database.py --cleanup-orphaned-persons` | Personen ohne Gesichter entfernen |
-| `python database.py --cleanup-missing-photos` | Fotos entfernen, die nicht mehr auf der Festplatte sind, samt Tags, Gesichtern und Albumeinträgen |
-| `python database.py --cleanup-missing-photos --dry-run` | Fehlende Dateien auflisten, ohne zu löschen |
+| `python database.py --cleanup-missing-photos` | Fotos, die nicht mehr auf der Festplatte sind, als verschwunden markieren: Sie verlassen Galerie und Zähler, ihre Zeilen und Entscheidungen bleiben aber für My Taste erhalten |
+| `python database.py --cleanup-missing-photos --purge` | Diese Fotos stattdessen löschen, samt Tags, Gesichtern, Entscheidungen und Albumeinträgen |
+| `python database.py --cleanup-missing-photos --dry-run` | Fehlende Dateien auflisten, ohne etwas zu ändern |
 | `python database.py --cleanup-missing-photos --force` | Auch fortfahren, wenn jedes Foto fehlend erscheint (siehe Warnung) |
 | `python database.py --relink-photos` | Pfade selbst verschobener Fotos aktualisieren (standardmäßig Vorschau). Siehe [Verschobene Fotos neu verknüpfen](#verschobene-fotos-neu-verknüpfen) |
 | `python database.py --migrate-storage-fs` | Thumbnails und Embeddings aus der Datenbank in das Dateisystem verschieben |
@@ -543,7 +544,7 @@ Sowohl interaktive Reparaturen als auch `--auto-fix` nehmen die Bibliothekssperr
 
 **`--migrate-tags`** ist nur einmal nötig. Danach halten Scans, `--recompute-tags`, `--recompute-tags-vlm` und `tag_existing.py` die Tabelle aktuell. Solange sie nicht gefüllt ist, nutzen Tag-Filter eine langsamere `LIKE`-Suche.
 
-**`--cleanup-missing-photos`** leert außerdem den Vektorindex und setzt die Vergleichszähler des automatischen Neutrainings zurück. Bibliothekszustand wie trainierte Modelle, Immich-Synchronisationsstand und der Perzentil-Snapshot bleibt erhalten.
+**`--cleanup-missing-photos`** überspringt Fotos, die bereits als gelöscht, verschoben oder verschwunden erfasst sind; ein Scan oder Relink, der die Datei wiederfindet, hebt die Markierung auf. Mit `--purge` leert es außerdem den Vektorindex und setzt die Vergleichszähler des automatischen Neutrainings zurück. Bibliothekszustand wie trainierte Modelle, Immich-Synchronisationsstand und der Perzentil-Snapshot bleibt erhalten.
 
 > **Warnung:** Ohne `--force` bricht `--cleanup-missing-photos` ab, wenn jedes Foto fehlend erscheint, was meist bedeutet, dass ein Volume nicht eingehängt ist. Prüfen Sie den Mount, bevor Sie `--force` hinzufügen.
 

@@ -21,6 +21,8 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas
+from db.file_state import FileState, record as record_file_state
+from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
 logger = logging.getLogger("facet.db_maintenance")
@@ -572,10 +574,15 @@ def delete_photo_rows(conn, paths: list[str], *, preserve_auto_retrain_counters:
     return {"deleted": len(paths), "emptied_persons": emptied_persons}
 
 
-def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True):
-    """Delete photos from the database that are no longer on disk.
+def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True, purge=False):
+    """Mark photos whose file is no longer on disk as gone, or delete them with ``purge``.
 
-    Cascading foreign keys clean up faces, tags, comparisons, learned scores
+    Marking records them as ``missing`` in ``photo_file_state``: the row, and the
+    decisions and comparisons that train the taste model, stay, and the photo
+    is hidden like a trashed one until a scan or relink finds the file again.
+    A photo already recorded as trashed or moved keeps that state.
+
+    With ``purge``, cascading foreign keys clean up faces, tags, comparisons, learned scores
     and per-user preferences. Stores without a cascade are cleaned explicitly
     so no orphans remain: album memberships (album_photos), client proofing
     picks (album_client_picks), album covers, and the sqlite-vec index
@@ -583,14 +590,15 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     Args:
         db_path: Path to SQLite database
-        dry_run: If True, only preview what would be deleted
-        force: If True, delete even when every photo appears missing. Off by
+        dry_run: If True, only preview what would be marked or deleted
+        force: If True, proceed even when every photo appears missing. Off by
             default so a temporarily unmounted volume (e.g. a NAS share) cannot
-            wipe the whole database.
+            hide or wipe the whole library.
         verbose: If True, print progress
+        purge: If True, delete the rows instead of marking them
 
     Returns:
-        Number of photos deleted (or that would be deleted in dry-run)
+        Number of photos marked or deleted (or that would be, in dry-run)
     """
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"Database not found: {db_path}")
@@ -632,6 +640,13 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
             logger.warning("    ... and %d more.", len(inaccessible_paths) - 10)
 
     targets = deleted_paths + inaccessible_paths if force else deleted_paths
+    if not purge:
+        if not table_exists(conn, 'photo_file_state'):
+            conn.close()
+            raise RuntimeError("This database predates photo_file_state. Run 'python database.py' "
+                               "to upgrade it first.")
+        already_gone = {row[0] for row in cursor.execute("SELECT photo_path FROM photo_file_state")}
+        targets = [p for p in targets if p not in already_gone]
 
     if not targets:
         if verbose:
@@ -647,7 +662,7 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     if dry_run:
         if verbose:
-            logger.info("DRY RUN: The following files would be removed:")
+            logger.info("DRY RUN: The following files would be %s:", "removed" if purge else "marked as gone")
             for p in targets[:10]:
                 logger.info("  - %s", p)
             if len(targets) > 10:
@@ -658,10 +673,20 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
     if len(targets) == len(all_paths) and not force:
         conn.close()
         raise RuntimeError(
-            f"All {len(all_paths)} photos appear missing on disk — refusing to wipe the "
-            "database. Check that the photo volume is mounted, preview with --dry-run, "
-            "then re-run with --force if this is intended."
+            f"All {len(all_paths)} photos appear missing on disk — refusing to "
+            f"{'wipe the database' if purge else 'hide the whole library'}. Check that the "
+            "photo volume is mounted, preview with --dry-run, then re-run with --force if "
+            "this is intended."
         )
+
+    if not purge:
+        record_file_state(conn, [(p, FileState.MISSING, None) for p in targets])
+        conn.commit()
+        conn.close()
+        if verbose:
+            logger.info("Marked %d missing files as gone. Their rows and decisions are kept; "
+                        "--purge deletes them instead.", len(targets))
+        return len(targets)
 
     if verbose:
         logger.info("Removing missing files from the database (cascading deletes will clean up faces, tags, etc.)...")

@@ -525,8 +525,9 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python database.py --export-viewer-db` | 导出轻量的查看器数据库（无 BLOB、缩略图更小；增量） |
 | `python database.py --export-viewer-db --force-export` | 强制完整重新导出 |
 | `python database.py --cleanup-orphaned-persons` | 删除没有关联人脸的人物 |
-| `python database.py --cleanup-missing-photos` | 删除磁盘上已不存在的照片，连同其标签、人脸和相册条目 |
-| `python database.py --cleanup-missing-photos --dry-run` | 列出缺失的文件但不删除 |
+| `python database.py --cleanup-missing-photos` | 将磁盘上已不存在的照片标记为已消失：它们不再出现在图库和计数中，但其记录和决定会保留给 My Taste |
+| `python database.py --cleanup-missing-photos --purge` | 改为删除这些照片，连同其标签、人脸、决定和相册条目 |
+| `python database.py --cleanup-missing-photos --dry-run` | 列出缺失的文件但不做任何更改 |
 | `python database.py --cleanup-missing-photos --force` | 即使全部照片看起来都缺失也继续执行（见警告） |
 | `python database.py --relink-photos` | 更新你自行移动的照片的路径（默认仅预览）。参见[重新关联已移动的照片](#重新关联已移动的照片) |
 | `python database.py --migrate-storage-fs` | 把缩略图和特征向量从数据库移到文件系统 |
@@ -543,7 +544,7 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 
 **`--migrate-tags`** 只需运行一次。此后，扫描、`--recompute-tags`、`--recompute-tags-vlm` 和 `tag_existing.py` 会使该表保持最新。在它被填充之前，标签筛选使用较慢的 `LIKE` 搜索。
 
-**`--cleanup-missing-photos`** 还会清除向量索引，并重置自动重新训练的比较计数。训练好的模型、Immich 同步状态和百分位快照等照片库状态会保留。
+**`--cleanup-missing-photos`** 会跳过已记录为已移到废纸篓、已移动或已消失的照片；扫描或重新链接再次找到文件时会清除该标记。加上 `--purge` 时还会清除向量索引，并重置自动重新训练的比较计数。训练好的模型、Immich 同步状态和百分位快照等照片库状态会保留。
 
 > **警告：** 不加 `--force` 时，当全部照片看起来都缺失时，`--cleanup-missing-photos` 会停止，这通常意味着某个卷未挂载。请在加上 `--force` 之前检查挂载。
 

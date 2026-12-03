@@ -525,8 +525,9 @@ Both interactive repairs and `--auto-fix` take the library lock and check the is
 | `python database.py --export-viewer-db` | Export a lightweight viewer database (no BLOBs, smaller thumbnails; incremental) |
 | `python database.py --export-viewer-db --force-export` | Force a full re-export |
 | `python database.py --cleanup-orphaned-persons` | Remove persons with no faces |
-| `python database.py --cleanup-missing-photos` | Remove photos no longer on disk, with their tags, faces and album entries |
-| `python database.py --cleanup-missing-photos --dry-run` | List missing files without deleting |
+| `python database.py --cleanup-missing-photos` | Mark photos no longer on disk as gone: they leave the gallery and counts, but their rows and decisions stay for My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Delete those photos instead, with their tags, faces, decisions and album entries |
+| `python database.py --cleanup-missing-photos --dry-run` | List missing files without changing anything |
 | `python database.py --cleanup-missing-photos --force` | Proceed even when every photo looks missing (see warning) |
 | `python database.py --relink-photos` | Update paths of photos you moved yourself (preview by default). See [Relink moved photos](#relink-moved-photos) |
 | `python database.py --migrate-storage-fs` | Move thumbnails and embeddings from the database to the filesystem |
@@ -535,7 +536,7 @@ Both interactive repairs and `--auto-fix` take the library lock and check the is
 | `python database.py --add-user alice --role user --display-name "Alice"` | Add a user with a display name |
 | `python database.py --migrate-user-preferences --user alice` | Copy ratings from photos to user_preferences (exits 1 when the `user_preferences` table is missing) |
 
-Choose one primary `database.py` command per invocation; conflicting commands and orphan modifiers exit 2 before initialization or lock checks. `--dry-run` and `--force` belong to `--cleanup-missing-photos`, `--force-export` to `--export-viewer-db`, `--role` / `--display-name` to `--add-user`, `--user` to `--migrate-user-preferences`, and `--keep` to `--backup`. Spell option names in full. With no primary command, the normal schema initialization still runs.
+Choose one primary `database.py` command per invocation; conflicting commands and orphan modifiers exit 2 before initialization or lock checks. `--dry-run`, `--force` and `--purge` belong to `--cleanup-missing-photos`, `--force-export` to `--export-viewer-db`, `--role` / `--display-name` to `--add-user`, `--user` to `--migrate-user-preferences`, and `--keep` to `--backup`. Spell option names in full. With no primary command, the normal schema initialization still runs.
 
 Backups treat `--db` as a literal filesystem path, including spaces, Unicode and URI-reserved characters such as `#`, `?` and `%` where supported by the OS. The old comparisons-table upgrade is transactional: a failed or interrupted rebuild preserves the original votes. If initialization reports an existing `comparisons_new` recovery table, stop the viewer, take a backup and inspect both comparison tables before recovery; initialization deliberately preserves them instead of deleting potentially recoverable votes.
 
@@ -547,7 +548,7 @@ Backups treat `--db` as a literal filesystem path, including spaces, Unicode and
 
 **`--migrate-tags`** is needed once. After that, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the table current. Until it is populated, tag filters use a slower `LIKE` search.
 
-**`--cleanup-missing-photos`** also clears the vector index and resets the auto-retrain comparison counters. Library state such as trained models, Immich sync state and the percentile snapshot is kept.
+**`--cleanup-missing-photos`** skips photos already recorded as trashed, moved or gone; a scan or relink that finds the file again clears the mark. With `--purge` it also clears the vector index and resets the auto-retrain comparison counters. Library state such as trained models, Immich sync state and the percentile snapshot is kept.
 
 > **Warning:** without `--force`, `--cleanup-missing-photos` stops when every photo appears missing, which usually means a volume is unmounted. Check the mount before adding `--force`.
 

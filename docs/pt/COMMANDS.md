@@ -525,8 +525,9 @@ Tanto os reparos interativos quanto o `--auto-fix` pegam o bloqueio da bibliotec
 | `python database.py --export-viewer-db` | Exporta um banco de dados leve para o visualizador (sem BLOBs, miniaturas menores; incremental) |
 | `python database.py --export-viewer-db --force-export` | Força uma reexportação completa |
 | `python database.py --cleanup-orphaned-persons` | Remove pessoas sem rostos |
-| `python database.py --cleanup-missing-photos` | Remove fotos que não estão mais no disco, com as suas tags, rostos e entradas de álbum |
-| `python database.py --cleanup-missing-photos --dry-run` | Lista os arquivos ausentes sem excluir |
+| `python database.py --cleanup-missing-photos` | Marca como desaparecidas as fotos que não estão mais no disco: saem da galeria e das contagens, mas as suas linhas e decisões ficam para o My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Exclui essas fotos em vez disso, com as suas tags, rostos, decisões e entradas de álbum |
+| `python database.py --cleanup-missing-photos --dry-run` | Lista os arquivos ausentes sem alterar nada |
 | `python database.py --cleanup-missing-photos --force` | Prossegue mesmo quando todas as fotos parecem ausentes (veja o aviso) |
 | `python database.py --relink-photos` | Atualiza os caminhos de fotos que você mesmo moveu (pré-visualização por padrão). Veja [Religar fotos movidas](#religar-fotos-movidas) |
 | `python database.py --migrate-storage-fs` | Move miniaturas e embeddings do banco de dados para o sistema de arquivos |
@@ -543,7 +544,7 @@ Tanto os reparos interativos quanto o `--auto-fix` pegam o bloqueio da bibliotec
 
 **`--migrate-tags`** é necessário uma vez. Depois, escaneamentos, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantêm a tabela atualizada. Enquanto ela não está preenchida, os filtros de tags usam uma busca `LIKE` mais lenta.
 
-**`--cleanup-missing-photos`** também limpa o índice vetorial e zera os contadores de comparação do retreinamento automático. O estado da biblioteca, como modelos treinados, o estado da sincronização com o Immich e o instantâneo de percentis, é mantido.
+**`--cleanup-missing-photos`** ignora as fotos já registradas como na lixeira, movidas ou desaparecidas; uma varredura ou religação que encontre o arquivo de novo retira a marca. Com `--purge`, também limpa o índice vetorial e zera os contadores de comparação do retreinamento automático. O estado da biblioteca, como modelos treinados, o estado da sincronização com o Immich e o instantâneo de percentis, é mantido.
 
 > **Aviso:** sem `--force`, `--cleanup-missing-photos` para quando todas as fotos parecem ausentes, o que geralmente significa que um volume está desmontado. Confira a montagem antes de acrescentar `--force`.
 
