@@ -699,7 +699,8 @@ def _resolve_cull_files(paths, include_companions):
 
 def _cull_item_details(conn, items):
     """One entry per photo in a cull preview: its files, their size, and what the
-    user needs to recognise the photo (capture date, score, category)."""
+    user needs to recognise the photo (capture date, score, category), newest
+    capture first so a photo is found where the user expects it."""
     rows = {r['path']: r for r in _chunked_path_rows(
         conn, [db_path for db_path, _ in items],
         sql_fn=lambda ph: f"SELECT path, date_taken, aggregate, category FROM photos WHERE path IN ({ph})",
@@ -720,6 +721,8 @@ def _cull_item_details(conn, items):
             'aggregate': row['aggregate'] if row else None,
             'category': row['category'] if row else None,
         })
+    # EXIF 'YYYY:MM:DD HH:MM:SS' sorts as text; an undated photo goes last.
+    details.sort(key=lambda d: d['date_taken'] or '', reverse=True)
     return details
 
 

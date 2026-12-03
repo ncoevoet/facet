@@ -520,12 +520,11 @@ export class GallerySelectionActions {
     try {
       // Taken before the dialog: the reload after a cull may drop these rows.
       const culled = explicit ? this.store.photos().filter(p => paths.includes(p.path)) : [];
-      const { CullDialogComponent } = await import('./cull-dialog.component');
+      const { CullDialogComponent, CULL_DIALOG_SIZE } = await import('./cull-dialog.component');
       if (!current()) return;
       const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
-        width: '48rem',
-        maxWidth: '95vw',
+        ...CULL_DIALOG_SIZE,
         data: {
           paths,
           // Same trade as the export: the filter travels instead of the paths,

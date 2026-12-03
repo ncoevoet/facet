@@ -1455,7 +1455,7 @@
           "middle_frame": "Middle frame",
           "only_rejected": "Only rejected",
           "on_disk": "On disk",
-          "gone": "Trashed or moved"
+          "gone": "Gone from disk"
         },
         "desc": {
           "decision_all": "Every photo, whatever its review decision.",
@@ -3683,7 +3683,7 @@
     "file_preview": {
       "title": "Photos in this operation",
       "help": "Check each photo before you apply. Click a photo to enlarge it. Undo reject moves a photo back to Undecided and leaves it out.",
-      "back": "Back to files",
+      "back": "Back to all photos",
       "unavailable": "Preview unavailable",
       "enlarge": "Enlarge {name}",
       "pages": "Photo preview pages",
@@ -3700,7 +3700,11 @@
       "companions": "+{count} companion files",
       "stat_photos": "Photos",
       "stat_files": "Files",
-      "stat_size": "Size"
+      "stat_size": "Size",
+      "position": "{index} of {total}",
+      "previous_photo": "Previous photo",
+      "next_photo": "Next photo",
+      "reject_again": "Reject again"
     },
     "action": "Cull to folder…",
     "title": "Cull to folder",

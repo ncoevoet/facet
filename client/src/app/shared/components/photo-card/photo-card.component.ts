@@ -71,7 +71,7 @@ export const DEFAULT_BADGE_VISIBILITY: BadgeVisibility = {
 const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
 
 const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
-  trashed: 'delete', moved: 'drive_file_move', missing: 'help_outline',
+  trashed: 'delete', moved: 'drive_file_move', missing: 'cloud_off',
 };
 
 @Component({

@@ -1425,7 +1425,7 @@
           "middle_frame": "Fotograma central",
           "only_rejected": "Solo rechazadas",
           "on_disk": "En el disco",
-          "gone": "En la papelera o movidas"
+          "gone": "Fuera del disco"
         },
         "desc": {
           "decision_all": "Todas las fotos, sea cual sea la decisión de revisión.",
@@ -3658,7 +3658,7 @@
     "file_preview": {
       "title": "Fotos de esta operación",
       "help": "Revisa cada foto antes de aplicar. Haz clic en una foto para ampliarla. «Deshacer rechazo» devuelve la foto a Sin decidir y la deja fuera.",
-      "back": "Volver a los archivos",
+      "back": "Volver a todas las fotos",
       "unavailable": "Vista previa no disponible",
       "enlarge": "Ampliar {name}",
       "pages": "Páginas de la vista previa de fotos",
@@ -3675,7 +3675,11 @@
       "companions": "+{count} archivos asociados",
       "stat_photos": "Fotos",
       "stat_files": "Archivos",
-      "stat_size": "Tamaño"
+      "stat_size": "Tamaño",
+      "position": "{index} de {total}",
+      "previous_photo": "Foto anterior",
+      "next_photo": "Foto siguiente",
+      "reject_again": "Rechazar de nuevo"
     },
     "action": "Descartar a carpeta…",
     "title": "Descartar a carpeta",

@@ -113,6 +113,25 @@ class TestCullRecordsFileState:
         assert _states(db) == {}
 
 
+    def test_dry_run_lists_newest_capture_first_and_undated_last(self, edition_client, tmp_path):
+        old, new, undated = (_make_file(tmp_path, n) for n in ('old.jpg', 'new.jpg', 'undated.jpg'))
+        db = _db(tmp_path, [(old, 1), (undated, 1), (new, 1)])
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE photos SET date_taken = '2025:01:01 10:00:00' WHERE path = ?", (old,))
+            conn.execute("UPDATE photos SET date_taken = '2026:06:01 10:00:00' WHERE path = ?", (new,))
+            conn.execute("UPDATE photos SET date_taken = NULL WHERE path = ?", (undated,))
+        with (
+            mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
+            mock.patch(f'{_EXPORT_MODULE}.VIEWER_CONFIG', {'cull': {'allow_trash': True}}),
+            mock.patch.dict('sys.modules', {'send2trash': mock.Mock()}),
+        ):
+            resp = edition_client.post('/api/cull/apply', json={
+                'paths': [old, undated, new], 'action': 'trash_rejects'})
+
+        assert resp.status_code == 200, resp.text
+        assert [i['path'] for i in resp.json()['items']] == [new, old, undated]
+
+
 class TestMarkMissing:
     def _post(self, client, db, paths):
         with mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)):

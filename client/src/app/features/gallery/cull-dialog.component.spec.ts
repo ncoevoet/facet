@@ -20,11 +20,13 @@ describe('CullDialogComponent', () => {
   let post: ReturnType<typeof vi.fn>;
   let dialogClose: ReturnType<typeof vi.fn>;
   let snackOpen: ReturnType<typeof vi.fn>;
+  let snackAction: Subject<void>;
 
   function build(paths = ['/a.jpg', '/b.jpg'], trashAvailable?: boolean, allowTrash?: boolean) {
     post = vi.fn(() => of({ would_copy: paths, skipped: [] }));
     dialogClose = vi.fn();
-    snackOpen = vi.fn();
+    snackAction = new Subject<void>();
+    snackOpen = vi.fn(() => ({ onAction: () => snackAction }));
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { post } },
@@ -185,7 +187,19 @@ describe('CullDialogComponent', () => {
       expect(read<{ items: { path: string }[] }>('preview').items.map(i => i.path)).toEqual(['/b.jpg']);
       expect(read<ReadonlySet<string>>('pending').size).toBe(0);
       expect(component.decisionsChanged()).toBe(true);
-      expect(snackOpen).toHaveBeenCalledWith('cull.file_preview.undone', '', expect.anything());
+      expect(snackOpen).toHaveBeenCalledWith('cull.file_preview.undone', 'cull.file_preview.reject_again', expect.anything());
+    });
+
+    it('Reject again on the snackbar puts the photo back in the operation', async () => {
+      buildTrash(trashPreview(['/a.jpg', '/b.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(of({})).mockReturnValueOnce(of(trashPreview(['/b.jpg'])));
+      await undo('/a.jpg');
+      post.mockReturnValueOnce(of({})).mockReturnValueOnce(of(trashPreview(['/a.jpg', '/b.jpg'])));
+      snackAction.next();
+      expect(post).toHaveBeenCalledWith('/photos/batch_review', { photo_paths: ['/a.jpg'], decision: 'rejected' });
+      await vi.waitFor(() => expect(read<{ items: unknown[] }>('preview').items).toHaveLength(2));
+      expect(read<ReadonlySet<string>>('pending').size).toBe(0);
     });
 
     it('a failed Undo reject keeps the preview and the decision flag unchanged', async () => {

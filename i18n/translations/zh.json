@@ -1425,7 +1425,7 @@
           "middle_frame": "中间帧",
           "only_rejected": "仅已拒绝",
           "on_disk": "在磁盘上",
-          "gone": "已移到回收站或已移动"
+          "gone": "已不在磁盘上"
         },
         "desc": {
           "decision_all": "所有照片，不论审阅决定。",
@@ -3658,7 +3658,7 @@
     "file_preview": {
       "title": "本次操作的照片",
       "help": "应用前请逐张检查。点击照片可放大。“撤销拒绝”会把照片改回“未决定”，并将其排除在本次操作之外。",
-      "back": "返回文件列表",
+      "back": "返回全部照片",
       "unavailable": "预览不可用",
       "enlarge": "放大 {name}",
       "pages": "照片预览分页",
@@ -3675,7 +3675,11 @@
       "companions": "+{count} 个附属文件",
       "stat_photos": "照片",
       "stat_files": "文件",
-      "stat_size": "大小"
+      "stat_size": "大小",
+      "position": "第 {index} 张，共 {total} 张",
+      "previous_photo": "上一张照片",
+      "next_photo": "下一张照片",
+      "reject_again": "重新拒绝"
     },
     "action": "选片后导出／清理…",
     "title": "选片后导出／清理",

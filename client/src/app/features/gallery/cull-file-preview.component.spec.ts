@@ -123,9 +123,46 @@ describe('CullFilePreviewComponent', () => {
     fixture.componentRef.setInput('items', items.filter(i => i.path !== '/p3.jpg')); fixture.detectChanges();
     expect(root.querySelector('figure img')?.getAttribute('alt')).toBe('p24.jpg');
     expect(root.textContent).toContain('"start":25,"end":29,"total":29');
-    // The enlarged photo left the list, and the list fits on one page now.
+    // The enlarged photo left the list and the list fits on one page now: the
+    // nearest remaining photo takes its place.
     fixture.componentRef.setInput('items', items.slice(0, 5)); fixture.detectChanges();
-    expect(root.querySelector('figure')).toBeNull();
+    expect(root.querySelector('figure img')?.getAttribute('alt')).toBe('p4.jpg');
     expect(tiles().map(t => t.querySelector('img')?.alt)).toEqual(['p0.jpg', 'p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg']);
+  });
+
+  it('after an undo in the enlarged view, the next photo is shown', () => {
+    const items = [item('/a.jpg'), item('/b.jpg'), item('/c.jpg')];
+    const { fixture, root, tiles } = build(items);
+    (tiles()[1].querySelector('button') as HTMLButtonElement).click(); fixture.detectChanges();
+    fixture.componentRef.setInput('items', [items[0], items[2]]); fixture.detectChanges();
+    expect(root.querySelector('figure img')?.getAttribute('alt')).toBe('c.jpg');
+  });
+
+  it('steps through photos from the enlarged view, across pages, by button and arrow key', () => {
+    const { fixture, root, tiles } = build(Array.from({ length: 26 }, (_, n) => item(`/p${n}.jpg`)));
+    const iconButton = (key: string) => root.querySelector(`button[aria-label="cull.file_preview.${key} {}"]`) as HTMLButtonElement;
+    const shown = () => root.querySelector('figure img')?.getAttribute('alt');
+    (tiles()[23].querySelector('button') as HTMLButtonElement).click(); fixture.detectChanges();
+    expect(root.textContent).toContain('cull.file_preview.position {"index":24,"total":26}');
+    iconButton('next_photo').click(); fixture.detectChanges();
+    expect(shown()).toBe('p24.jpg');
+    expect(root.textContent).toContain('"start":25,"end":26,"total":26');
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })); fixture.detectChanges();
+    expect(shown()).toBe('p25.jpg');
+    expect(iconButton('next_photo').disabled).toBe(true);
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })); fixture.detectChanges();
+    expect(shown()).toBe('p24.jpg');
+  });
+
+  it("offers Undo reject in the enlarged view, with the photo's details", () => {
+    const { fixture, root, tiles } = build([item('/p/shot.jpg', { date_taken: '2026:11:01 16:11:28', aggregate: 7.14, category: 'landscape' })]);
+    const emitted: string[] = [];
+    fixture.componentInstance.undoReject.subscribe(path => emitted.push(path));
+    (tiles()[0].querySelector('button') as HTMLButtonElement).click(); fixture.detectChanges();
+    const caption = root.querySelector('figcaption')!;
+    expect(caption.textContent).toContain('7.1');
+    expect(caption.textContent).toContain('category_names.landscape');
+    ([...caption.querySelectorAll('button')].find(b => b.textContent?.includes('cull.file_preview.undo_reject')) as HTMLButtonElement).click();
+    expect(emitted).toEqual(['/p/shot.jpg']);
   });
 });

@@ -2731,14 +2731,13 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const { CullDialogComponent } = await import('./cull-dialog.component');
+      const { CullDialogComponent, CULL_DIALOG_SIZE } = await import('./cull-dialog.component');
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
       const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
-        width: '48rem',
-        maxWidth: '95vw',
+        ...CULL_DIALOG_SIZE,
         data: { paths: [], filters: ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
       });
       const dialog = ref.componentInstance;

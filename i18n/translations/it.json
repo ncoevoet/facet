@@ -1425,7 +1425,7 @@
           "middle_frame": "Fotogramma centrale",
           "only_rejected": "Solo scartate",
           "on_disk": "Sul disco",
-          "gone": "Nel cestino o spostate"
+          "gone": "Non più sul disco"
         },
         "desc": {
           "decision_all": "Tutte le foto, qualunque sia la decisione di revisione.",
@@ -3658,7 +3658,7 @@
     "file_preview": {
       "title": "Foto in questa operazione",
       "help": "Controlla ogni foto prima di applicare. Fai clic su una foto per ingrandirla. «Annulla scarto» riporta la foto tra Indecise e la lascia fuori.",
-      "back": "Torna ai file",
+      "back": "Torna a tutte le foto",
       "unavailable": "Anteprima non disponibile",
       "enlarge": "Ingrandisci {name}",
       "pages": "Pagine dell’anteprima foto",
@@ -3675,7 +3675,11 @@
       "companions": "+{count} file associati",
       "stat_photos": "Foto",
       "stat_files": "File",
-      "stat_size": "Dimensione"
+      "stat_size": "Dimensione",
+      "position": "{index} di {total}",
+      "previous_photo": "Foto precedente",
+      "next_photo": "Foto successiva",
+      "reject_again": "Scarta di nuovo"
     },
     "action": "Scarta in cartella…",
     "title": "Scarta in cartella",

@@ -1425,7 +1425,7 @@
           "middle_frame": "Mittleres Bild",
           "only_rejected": "Nur abgelehnte",
           "on_disk": "Auf dem Datenträger",
-          "gone": "Im Papierkorb oder verschoben"
+          "gone": "Nicht mehr auf dem Datenträger"
         },
         "desc": {
           "decision_all": "Alle Fotos, unabhängig von der Prüfentscheidung.",
@@ -3658,7 +3658,7 @@
     "file_preview": {
       "title": "Fotos in diesem Vorgang",
       "help": "Prüfen Sie jedes Foto, bevor Sie anwenden. Klicken Sie auf ein Foto, um es zu vergrößern. „Ablehnung aufheben“ setzt ein Foto zurück auf Offen und nimmt es aus dem Vorgang.",
-      "back": "Zurück zu den Dateien",
+      "back": "Zurück zu allen Fotos",
       "unavailable": "Vorschau nicht verfügbar",
       "enlarge": "{name} vergrößern",
       "pages": "Seiten der Fotovorschau",
@@ -3675,7 +3675,11 @@
       "companions": "+{count} Begleitdateien",
       "stat_photos": "Fotos",
       "stat_files": "Dateien",
-      "stat_size": "Größe"
+      "stat_size": "Größe",
+      "position": "{index} von {total}",
+      "previous_photo": "Vorheriges Foto",
+      "next_photo": "Nächstes Foto",
+      "reject_again": "Wieder ablehnen"
     },
     "action": "In Ordner aussortieren…",
     "title": "In Ordner aussortieren",

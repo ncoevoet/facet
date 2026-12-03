@@ -79,6 +79,9 @@ interface CullPreview {
   digest?: string;
 }
 
+/** Wide enough for five photo tiles a row in the preview. */
+export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
+
 /**
  * Edition-only "Cull to folder…" dialog. Defaults to the additive copy action
  * and always previews (dry-run) before any destructive apply. Move/trash need a
@@ -384,17 +387,27 @@ export class CullDialogComponent {
   }
 
   /** Move a photo back to Undecided, which takes it out of this reject action. */
+  /** Move a reject back to Undecided; the snackbar can reject it again. */
   protected async undoReject(path: string): Promise<void> {
-    if (!this.current() || this.pending().has(path) || this.applying()) return;
+    if (!await this.review(path, 'undecided')) return;
+    this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undone, { name: this.filename.transform(path) }),
+      this.i18n.t(I18N.cull.file_preview.reject_again), { duration: 6000 })
+      .onAction().subscribe(() => void this.review(path, 'rejected'));
+  }
+
+  /** Record one photo's decision and refresh the preview; false when it did not happen. */
+  private async review(path: string, decision: 'undecided' | 'rejected'): Promise<boolean> {
+    if (!this.current() || this.pending().has(path) || this.applying()) return false;
     this.pending.update(paths => new Set([...paths, path]));
     try {
-      await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [path], decision: 'undecided' }));
-      if (!this.current()) return;
+      await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [path], decision }));
+      if (!this.current()) return false;
       this.decisionsChanged.set(true);
-      this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undone, { name: this.filename.transform(path) }), '', { duration: 2500 });
       await this.runPreview(true);
+      return true;
     } catch {
       if (this.current()) this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undo_failed), '', { duration: 3000 });
+      return false;
     } finally {
       this.pending.update(paths => new Set([...paths].filter(p => p !== path)));
     }

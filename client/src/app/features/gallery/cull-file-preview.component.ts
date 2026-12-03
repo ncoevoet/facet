@@ -38,6 +38,8 @@ interface PreviewTile extends CullItem {
 @Component({
   selector: 'app-cull-file-preview',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // Arrow keys step through photos while one is enlarged (a no-op otherwise).
+  host: { '(keydown.arrowleft)': 'step(-1)', '(keydown.arrowright)': 'step(1)' },
   imports: [MatButtonModule, MatIconModule, CaptureDatePipe, CategoryNamePipe, FileSizePipe, FilenamePipe,
             FixedPipe, PluralKeyPipe, ThumbnailUrlPipe, TranslatePipe],
   template: `
@@ -45,25 +47,55 @@ interface PreviewTile extends CullItem {
       <h3 class="text-sm font-medium mb-1">{{ I18N.cull.file_preview.title | translate }}</h3>
       <p class="text-xs text-[var(--mat-sys-on-surface-variant)] mb-3">{{ I18N.cull.file_preview.help | translate }}</p>
       @if (selected(); as item) {
-        <button #previewBack mat-button type="button" (click)="closePreview()">
-          <mat-icon aria-hidden="true">arrow_back</mat-icon>
-          {{ I18N.cull.file_preview.back | translate }}
-        </button>
-        <figure class="mt-2 mb-3">
+        <div class="flex items-center gap-1">
+          <button #previewBack mat-button type="button" (click)="closePreview()">
+            <mat-icon aria-hidden="true">arrow_back</mat-icon>
+            {{ I18N.cull.file_preview.back | translate }}
+          </button>
+          <span class="ml-auto text-xs text-[var(--mat-sys-on-surface-variant)]" aria-live="polite">
+            {{ I18N.cull.file_preview.position | translate:{ index: selectedIndex() + 1, total: items().length } }}
+          </span>
+          <button mat-icon-button type="button" [disabled]="selectedIndex() === 0" (click)="step(-1)"
+                  [attr.aria-label]="I18N.cull.file_preview.previous_photo | translate">
+            <mat-icon aria-hidden="true">chevron_left</mat-icon>
+          </button>
+          <button mat-icon-button type="button" [disabled]="selectedIndex() === items().length - 1" (click)="step(1)"
+                  [attr.aria-label]="I18N.cull.file_preview.next_photo | translate">
+            <mat-icon aria-hidden="true">chevron_right</mat-icon>
+          </button>
+        </div>
+        <figure class="mt-2 mb-4 flex flex-col md:flex-row gap-4">
           @if (largeFailed()) {
-            <p class="p-6 text-center text-sm" role="status">{{ I18N.cull.file_preview.unavailable | translate }}</p>
+            <p class="p-6 text-center text-sm md:flex-1" role="status">{{ I18N.cull.file_preview.unavailable | translate }}</p>
           } @else {
             <img [src]="item.path | thumbnailUrl:1920" [alt]="item.path | filename"
-                 class="w-full max-h-[45vh] object-contain" (error)="largeFailed.set(true)" />
+                 class="w-full md:flex-1 md:min-w-0 max-h-[45vh] object-contain bg-[var(--mat-sys-surface-container)] rounded-lg" (error)="largeFailed.set(true)" />
           }
-          <figcaption class="mt-2 text-xs">
-            <ul data-files class="list-none p-0 m-0 break-all">
+          <figcaption class="md:w-64 shrink-0 flex flex-col gap-1 text-xs min-w-0">
+            <span class="text-sm font-medium break-all">{{ item.path | filename }}</span>
+            @if (item.date_taken) {
+              <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.date_taken | captureDate: locale() }}</span>
+            }
+            <span class="text-[var(--mat-sys-on-surface-variant)]">
+              @if (item.aggregate !== null && item.aggregate !== undefined) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.aggregate | fixed:1 }} · }
+              {{ item.category | categoryName }}
+            </span>
+            <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.size_bytes | fileSize: locale() }}</span>
+            <ul data-files class="list-none p-0 m-0 mt-1 break-all text-[var(--mat-sys-on-surface-variant)]">
               @for (file of item.files; track file) { <li>{{ file }}</li> }
             </ul>
+            @if (canUndo()) {
+              <button mat-stroked-button type="button" class="mt-2 self-start" [disabled]="pending().has(item.path)"
+                      [attr.aria-label]="I18N.cull.file_preview.undo_reject_label | translate:{ name: (item.path | filename) }"
+                      (click)="undoReject.emit(item.path)">
+                <mat-icon aria-hidden="true">undo</mat-icon>
+                {{ I18N.cull.file_preview.undo_reject | translate }}
+              </button>
+            }
           </figcaption>
         </figure>
       }
-      <ul class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+      <ul class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
         @for (item of pageItems(); track item.path) {
           <li data-tile class="min-w-0 flex flex-col rounded-lg border border-[var(--mat-sys-outline-variant)] overflow-hidden bg-[var(--mat-sys-surface-container-low)]"
               [class.opacity-50]="item.busy">
@@ -84,7 +116,7 @@ interface PreviewTile extends CullItem {
               }
             </button>
             <div class="flex flex-col gap-0.5 px-2 pt-2 text-xs min-w-0 grow">
-              <span class="font-medium truncate" [title]="item.path">{{ item.path | filename }}</span>
+              <span class="font-medium break-all line-clamp-2" [title]="item.path">{{ item.path | filename }}</span>
               @if (item.date_taken) {
                 <span class="text-[var(--mat-sys-on-surface-variant)] truncate">{{ item.date_taken | captureDate: locale() }}</span>
               }
@@ -141,11 +173,19 @@ export class CullFilePreviewComponent {
   // shrank below it lands on its new last page.
   protected readonly page = linkedSignal<number, number>({
     source: this.lastPage, computation: (last, previous) => Math.min(previous?.value ?? 0, last) });
+  // A refreshed list keeps the enlarged photo; when it left (an undo), its
+  // neighbour takes its place so the review carries on from there.
   protected readonly selected = linkedSignal<CullItem[], CullItem | null>({
     source: this.items, computation: (items, previous) => {
       const path = previous?.value?.path;
-      return path ? items.find(item => item.path === path) ?? null : null;
+      if (!path) return null;
+      const index = previous.source.findIndex(item => item.path === path);
+      return items.find(item => item.path === path) ?? items[Math.min(index, items.length - 1)] ?? null;
     } });
+  protected readonly selectedIndex = computed(() => {
+    const path = this.selected()?.path;
+    return this.items().findIndex(item => item.path === path);
+  });
   protected readonly failed = linkedSignal<CullItem[], Set<string>>({
     source: this.items, computation: (_, previous) => previous?.value ?? new Set<string>() });
   protected readonly largeFailed = linkedSignal({ source: this.selected, computation: () => false });
@@ -164,6 +204,14 @@ export class CullFilePreviewComponent {
     afterNextRender(() => {
       if (this.selected() === item) this.previewBack()?.nativeElement.focus();
     }, { injector: this.injector });
+  }
+
+  protected step(delta: number): void {
+    if (!this.selected()) return;
+    const next = this.items()[this.selectedIndex() + delta];
+    if (!next) return;
+    this.selected.set(next);
+    this.page.set(Math.floor(this.selectedIndex() / PAGE_SIZE));
   }
 
   protected closePreview(): void {

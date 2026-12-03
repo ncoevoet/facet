@@ -489,7 +489,7 @@ describe('PhotoCardComponent', () => {
 
   describe('file state badge', () => {
     it.each([
-      ['trashed', 'delete'], ['moved', 'drive_file_move'], ['missing', 'help_outline'],
+      ['trashed', 'delete'], ['moved', 'drive_file_move'], ['missing', 'cloud_off'],
     ] as const)('labels a %s photo, whether or not the viewer can edit', (state, icon) => {
       fixture.componentInstance.isEditionMode.set(false);
       fixture.componentInstance.photo.set(makePhoto({ file_state: state }));

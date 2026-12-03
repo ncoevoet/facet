@@ -399,7 +399,7 @@ Shared by `POST /api/export/sidecars`, `POST /api/lightroom/manifest` and `POST 
 - `include_companions` (default `false`): add each file's same-stem companion RAW and `.xmp`. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
 - `include_sequence_siblings` (default `false`): add every other frame sharing a matched photo's `(sequence_kind, sequence_group_id)` **whose own reject state matches the action**. Excluded paths are never re-added as siblings.
 - `dry_run` (default `true`) returns `preview_digest`, a 64-character digest of the resolved files and settings. Send it with Apply: `409` before any write if the preview changed.
-- A dry run also returns `items`, one per photo in `would_*` order: `{path, files, size_bytes, date_taken, aggregate, category}`, where `files` lists the photo's own file first, then its companions.
+- A dry run also returns `items`, one per photo, newest `date_taken` first and undated photos last: `{path, files, size_bytes, date_taken, aggregate, category}`, where `files` lists the photo's own file first, then its companions.
 - Move and trash keep each photo's row and record it in `photo_file_state` (`moved` with its destination, or `trashed`), which takes it out of the default gallery and culling. A rescan that finds the file again, or a relink, clears it.
 - Response adds `matched` and `sequence_siblings` (count, reported even when the flag is off) to `skipped` / `excluded_by_state` / `not_visible`.
 

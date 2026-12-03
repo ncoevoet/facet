@@ -1425,7 +1425,7 @@
           "middle_frame": "Image centrale",
           "only_rejected": "Seulement rejetées",
           "on_disk": "Sur le disque",
-          "gone": "À la corbeille ou déplacées"
+          "gone": "Plus sur le disque"
         },
         "desc": {
           "decision_all": "Toutes les photos, quelle que soit la décision de tri.",
@@ -3658,7 +3658,7 @@
     "file_preview": {
       "title": "Photos de cette opération",
       "help": "Vérifiez chaque photo avant d’appliquer. Cliquez sur une photo pour l’agrandir. « Annuler le rejet » remet une photo en Indécise et la retire de l’opération.",
-      "back": "Retour aux fichiers",
+      "back": "Retour à toutes les photos",
       "unavailable": "Aperçu indisponible",
       "enlarge": "Agrandir {name}",
       "pages": "Pages de l’aperçu des photos",
@@ -3675,7 +3675,11 @@
       "companions": "+{count} fichiers associés",
       "stat_photos": "Photos",
       "stat_files": "Fichiers",
-      "stat_size": "Taille"
+      "stat_size": "Taille",
+      "position": "{index} sur {total}",
+      "previous_photo": "Photo précédente",
+      "next_photo": "Photo suivante",
+      "reject_again": "Rejeter à nouveau"
     },
     "action": "Trier vers un dossier…",
     "title": "Trier vers un dossier",
