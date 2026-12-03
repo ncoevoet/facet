@@ -211,7 +211,7 @@ python database.py --export-viewer-db --force-export
 ```
 
 > **Warnung:** `--force-export` verwirft im Viewer auf dem NAS gesetzte Bewertungen, Standorte,
-> manuelle Tags und private gespeicherte oder zuletzt verwendete Orte. Nur ein inkrementeller Export behält sie.
+> manuelle Tags, Papierkorb- und Verschiebe-Markierungen und private gespeicherte oder zuletzt verwendete Orte. Nur ein inkrementeller Export behält sie.
 
 **Abschluss und Wiederholung.** Ein vollständiger Export wird in einem nur für den Eigentümer lesbaren temporären Verzeichnis neben dem Ziel vorbereitet, vom privaten Quellzustand befreit, verdichtet und vor der Veröffentlichung auf SQLite- und Fremdschlüssel-Konsistenz geprüft. Eine neue Ausgabe erscheint erst, wenn sie fertig ist. Das Ersetzen einer vorhandenen Ausgabe nutzt die Backup-Transaktion von SQLite und erhält ihren Inode für offene Leser und WAL-Verbindungen; bei einem Fehler bleibt die vorherige Datenbank erhalten. Eine vorhandene Ausgabe, die SQLite nicht öffnen kann, weil sie keine Datenbank oder beschädigt ist, wird als Datei ersetzt. Neue Ausgaben und Backup-Snapshots erfordern ein Dateisystem mit Hardlink-Unterstützung. Ohne diese schlägt der Befehl fehl, ohne eine unvollständige Datei zu veröffentlichen; wählen Sie dann ein kompatibles Ausgabeverzeichnis.
 

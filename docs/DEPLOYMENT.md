@@ -206,7 +206,7 @@ Exports are incremental: only new and changed photos are synced. For a full rebu
 python database.py --export-viewer-db --force-export
 ```
 
-> **Warning:** `--force-export` discards ratings, locations, manual tags and private saved/recent places set in the
+> **Warning:** `--force-export` discards ratings, locations, manual tags, trash and move marks and private saved/recent places set in the
 > viewer on the NAS. Only an incremental export keeps them.
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.

@@ -499,7 +499,8 @@ only what reading those two will NOT tell you.
   same-stem RAW/`.xmp`; the separate `include_sequence_siblings` opt-in is what reaches the rest
   of the set (every other row sharing `(sequence_kind, sequence_group_id)`), and moving/trashing
   a set's lead re-picks a surviving sibling as the new `is_sequence_lead` so the set stays visible
-  under the default hide toggles — the one DB write this otherwise file-only endpoint makes. The
+  under the default hide toggles. Its only DB writes are that re-pick and the `photo_file_state` rows of
+  the photos it moved or trashed. The
   `/culling` darkroom is set-aware unconditionally: `_KEEP_WHOLE_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
   its feeds ignore the `hide_*` toggles entirely — the opposite of the gallery's default.

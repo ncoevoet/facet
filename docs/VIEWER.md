@@ -465,7 +465,7 @@ A filter-scoped cull follows the same filter rules as the gallery, Photo Type in
 - **Scope.** The named file only by default. **Include companion RAW / XMP** (`include_companions`) and **Include sequence siblings** (`include_sequence_siblings`) widen it, as in Cull to folder. Both default off.
 - **Bracket base exposures are protected.** A bracket's base frame (`sequence_ev_offset = 0`) is refused (`refused_bracket_lead`) unless you include siblings; then the whole bracket goes together. A deleted panorama lead promotes a surviving sibling.
 - **Partial results.** Each path is reported separately. A refused bracket lead does not stop the rest. A file whose trash attempt failed (`errors`) keeps its row.
-- **Files already missing from disk.** **Also remove library entries whose file is already missing from disk** (on by default) removes those rows too, reported as `removed_missing`. Unchecked, they come back in `skipped` with their rows kept. A path outside the scan directories, or in a missing or empty folder (an offline volume), always stays in `skipped`. Use `--cleanup-missing-photos` to sweep a whole library.
+- **Files already missing from disk.** **Also remove library entries whose file is already missing from disk** (on by default) removes those rows too, reported as `removed_missing`. Unchecked, they come back in `skipped` with their rows kept. A path outside the scan directories, or in a missing or empty folder (an offline volume), always stays in `skipped`. Use `--cleanup-missing-photos` to hide every missing photo in the library, or add `--purge` to remove their rows.
 
 Response fields and status codes: [API.md](API.md).
 

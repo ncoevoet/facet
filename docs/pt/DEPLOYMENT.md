@@ -206,7 +206,7 @@ As exportações são incrementais: apenas as fotos novas e alteradas são sincr
 python database.py --export-viewer-db --force-export
 ```
 
-> **Aviso:** `--force-export` descarta as classificações, localizações, tags manuais e locais privados salvos ou recentes definidos no
+> **Aviso:** `--force-export` descarta as classificações, localizações, tags manuais, marcas de lixeira e de movimentação e locais privados salvos ou recentes definidos no
 > visualizador no NAS. Apenas uma exportação incremental os mantém.
 
 **Conclusão e nova tentativa.** Uma exportação completa é preparada em um diretório temporário exclusivo do proprietário ao lado do destino, livre do estado privado da origem, compactada e verificada quanto à consistência do SQLite e das chaves estrangeiras antes da publicação. Uma saída nova só aparece quando está pronta. Substituir uma saída existente usa a transação de backup do SQLite, preservando o inode para leitores abertos e conexões WAL; se falhar, o banco anterior é mantido. Uma saída existente que o SQLite não consegue abrir, por não ser um banco de dados ou estar corrompida, é substituída como arquivo. Saídas novas e snapshots de backup exigem um sistema de arquivos com suporte a hard links. Se não houver, o comando falha sem publicar um arquivo parcial; escolha um diretório de saída compatível.
