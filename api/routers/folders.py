@@ -11,7 +11,7 @@ from db.preview_versions import attach_preview_versions_async
 from api.auth import CurrentUser, get_optional_user
 from api.database import get_async_db
 from api.db_helpers import (
-    get_visibility_clause, get_photos_from_clause,
+    get_on_disk_visibility_clause, get_photos_from_clause,
     hide_toggle_params, hide_clauses_from_toggles,
 )
 from api.models.scan import FoldersResponse
@@ -41,7 +41,7 @@ async def api_folders(
     async with get_async_db() as conn:
         try:
             from_clause, from_params = get_photos_from_clause(user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql]
             sql_params = list(from_params) + list(vis_params)

@@ -234,6 +234,70 @@ class TestGalleryFileStateFilter:
         assert resp.status_code == 422
 
 
+class TestLibraryCountsLeaveOutGonePhotos:
+    """Sidebar counts, timeline, map and search count only photos still on disk."""
+
+    _COUNTS = _PREFIX + 'counts/'
+
+    @pytest.fixture()
+    def seeded(self, seed_photos_prefix):
+        on_disk, gone = self._COUNTS + 'on_disk.jpg', self._COUNTS + 'gone.jpg'
+        row = {'camera_model': 'FileStateCam', 'date_taken': '1901:06:01 12:00:00', 'tags': 'filestatetag'}
+        seed_photos_prefix(self._COUNTS, [
+            {'path': on_disk, 'filename': 'on_disk.jpg', **row},
+            {'path': gone, 'filename': 'gone.jpg', **row},
+        ])
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("INSERT INTO photo_tags (photo_path, tag) VALUES (?, 'filestatetag'), (?, 'filestatetag')",
+                         (on_disk, gone))
+            file_state.record(conn, [(gone, FileState.MISSING, None)])
+        yield
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("DELETE FROM photo_tags WHERE tag = 'filestatetag'")
+
+    def _json(self, client, url, **params):
+        resp = client.get(url, params=params)
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_filter_option_counts(self, edition_client, seeded):
+        assert self._json(edition_client, '/api/filter_options/cameras', query='FileStateCam')['cameras'] == [['FileStateCam', 1]]
+        assert self._json(edition_client, '/api/filter_options/tags', query='filestatetag')['tags'] == [['filestatetag', 1]]
+
+    @pytest.mark.parametrize('indexed', [False, True], ids=['split-tags', 'photo_tags'])
+    def test_whole_library_tag_counts(self, edition_client, seeded, indexed):
+        with mock.patch('api.routers.filter_options._tag_tables_ready', return_value=(indexed, True)):
+            tags = dict(self._json(edition_client, '/api/filter_options/tags')['tags'])
+        assert tags.get('filestatetag') == 1
+
+    def test_folders_and_timeline(self, edition_client, seeded):
+        folders = self._json(edition_client, '/api/folders', prefix=_PREFIX.rstrip('/'))['folders']
+        assert [(f['name'], f['photo_count']) for f in folders if f['name'] == 'counts'] == [('counts', 1)]
+        years = self._json(edition_client, '/api/timeline/years', date_from='1901-01-01', date_to='1901-12-31')['years']
+        assert [(y['year'], y['count']) for y in years] == [('1901', 1)]
+
+    def test_shared_clause_used_by_map_search_and_memories(self, edition_client, seeded):
+        from api.db_helpers import get_on_disk_visibility_clause
+        vis_sql, vis_params = get_on_disk_visibility_clause(None)
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            rows = conn.execute(f"SELECT path FROM photos WHERE path LIKE ? AND {vis_sql}",
+                                [self._COUNTS + '%', *vis_params]).fetchall()
+        assert rows == [(self._COUNTS + 'on_disk.jpg',)]
+
+    def test_precomputed_stats_cache(self, tmp_path):
+        from db.schema import init_database
+        from db.stats_cache import refresh_stats_cache
+        db = str(tmp_path / 'stats.db')
+        init_database(db)
+        with sqlite3.connect(db) as conn:
+            conn.executemany("INSERT INTO photos (path, filename, camera_model) VALUES (?, ?, 'Cam')",
+                             [('/a.jpg', 'a.jpg'), ('/b.jpg', 'b.jpg')])
+            file_state.record(conn, [('/b.jpg', FileState.TRASHED, None)])
+        stats = refresh_stats_cache(db, verbose=False)
+        assert stats['total_photos'] == 1
+        assert stats['cameras'] == [('Cam', 1)]
+
+
 class TestClearingAndCascade:
     def _library(self, tmp_path):
         a, b = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
@@ -243,6 +307,14 @@ class TestClearingAndCascade:
         file_state.record(conn, [(a, FileState.TRASHED, None), (b, FileState.MISSING, None)])
         conn.commit()
         return conn, a, b
+
+    def test_recording_drops_cached_counts_but_keeps_library_state(self, tmp_path):
+        conn, a, _ = self._library(tmp_path)
+        conn.executemany("INSERT OR REPLACE INTO stats_cache (key, value, updated_at) VALUES (?, '1', 0)",
+                         [('cameras',), ('percentiles_snapshot',), ('auto_retrain_pending:u',)])
+        file_state.record(conn, [(a, FileState.MISSING, None)])
+        assert {r[0] for r in conn.execute('SELECT key FROM stats_cache')} == {
+            'percentiles_snapshot', 'auto_retrain_pending:u'}
 
     def test_clear_drops_only_the_named_paths(self, tmp_path):
         conn, a, b = self._library(tmp_path)

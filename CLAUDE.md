@@ -417,6 +417,9 @@ only what reading those two will NOT tell you.
   review writer is covered without extra code. What the trigger cannot know is the source:
   a sidecar import must call `record_sidecar_receipt` after its write, or the change reads
   as a local edit and later sidecar imports treat it as newer than the file.
+- **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
+  the taste model, but library-wide reads leave it out. A new count, listing or search goes through
+  `api.db_helpers.get_on_disk_visibility_clause`, not bare `get_visibility_clause`.
 - **`iqa_declined` rows are valid only while `scan_fingerprint` equals the photo's current
   `scanned_at || '|' || length(thumbnail)`.** The full-row save is an UPSERT, which never cascades, so
   a decline row survives a rescan; the rescan rewrites both fingerprint inputs and so silently

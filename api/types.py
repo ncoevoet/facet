@@ -283,11 +283,11 @@ QUALITY_MAP = VIEWER_CONFIG['quality_thresholds']
 def get_photo_types(hide_blinks=False, hide_bursts=False, hide_duplicates=False,
                     hide_brackets=False, hide_panoramas=False, user_id=None):
     """Build type list dynamically from database, showing only non-empty categories with counts."""
-    from api.db_helpers import get_db_connection, get_existing_columns, get_visibility_clause
+    from api.db_helpers import get_db_connection, get_existing_columns, get_on_disk_visibility_clause
 
     # Resolve even for anonymous callers before looking in the cache: a viewer
     # can become locked while the open-install counts are still warm.
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
     cache_key = (hide_blinks, hide_bursts, hide_duplicates,
                  hide_brackets, hide_panoramas, user_id or '', vis_sql, tuple(vis_params))
     with _photo_types_lock:

@@ -36,6 +36,7 @@ from api.change_token import db_change_token
 from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
+from db.file_state import on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
 from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
@@ -1715,6 +1716,22 @@ def get_visibility_clause(user_id, table_alias='photos'):
     if not conditions:
         return NO_VISIBILITY_SQL, []
     return f"({' OR '.join(conditions)})", params
+
+
+# The open-install fragment of ``_vis_where`` in the filter-option and stats
+# routers: the caller sees the whole on-disk library, so whole-library caches
+# (built with the same rule) may answer it.
+ON_DISK_WHERE = f' AND {on_disk_sql()}'
+
+
+def get_on_disk_visibility_clause(user_id, table_alias='photos'):
+    """``get_visibility_clause`` minus photos whose file is gone.
+
+    For library-wide counts, timeline, map and search; the gallery applies its
+    own ``file_state`` filter instead.
+    """
+    vis_sql, vis_params = get_visibility_clause(user_id, table_alias)
+    return f"{vis_sql} AND {on_disk_sql(f'{table_alias}.path')}", vis_params
 
 
 def person_visibility_exists(user_id, person_col):

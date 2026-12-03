@@ -23,7 +23,7 @@ from api.config import (
 )
 from api.database import get_async_db, get_db
 from api.db_helpers import (
-    get_visibility_clause, library_lock_held_error, refuse_while_gallery_index_build_runs,
+    ON_DISK_WHERE, get_visibility_clause, library_lock_held_error, refuse_while_gallery_index_build_runs,
     to_exif_date, to_iso_date,
 )
 from api.config_writes import update_category_weights
@@ -89,16 +89,17 @@ _WEIGHT_COLUMNS = {
 def _vis_where(user: Optional[CurrentUser]):
     """Return (where_clause_with_AND_prefix, params) for visibility filtering.
 
-    Returns ('', []) on a fully open install. On an access-controlled deployment
+    Photos whose file is gone are always left out, so a fully open install
+    gets exactly ``ON_DISK_WHERE``. On an access-controlled deployment
     (multi-user, or a single-user viewer password) an unauthenticated request
-    resolves to (' AND 0=1', []) so it sees nothing; ``get_visibility_clause``
+    resolves to (' AND 0=1 ...', []) so it sees nothing; ``get_visibility_clause``
     owns that carve-out, so this must never short-circuit before calling it.
     """
     user_id = user.user_id if user else None
     vis_sql, vis_params = get_visibility_clause(user_id)
     if vis_sql == '1=1':
-        return '', []
-    return f' AND {vis_sql}', vis_params
+        return ON_DISK_WHERE, []
+    return f' AND {vis_sql}{ON_DISK_WHERE}', vis_params
 
 
 def _stats_filter_where(user: Optional[CurrentUser],

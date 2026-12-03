@@ -3,8 +3,9 @@
 A row means the photo's file is no longer where its ``photos`` row says:
 Facet trashed it, moved it, or the user confirmed it is gone. The ``photos``
 row is kept on purpose, so the decisions and comparisons that train the taste
-model survive the file. Every gallery and culling read leaves these rows out
-unless it asks for them (the gallery's ``file_state`` filter).
+model survive the file. The gallery, culling, and library-wide counts, timeline,
+map and search leave these rows out unless asked (the gallery's ``file_state``
+filter).
 """
 from enum import Enum
 
@@ -20,19 +21,24 @@ class FileState(str, Enum):
 _CHUNK = 500
 
 
-def gone_sql(alias: str = 'photos') -> str:
-    """True for a photo whose file Facet recorded as gone."""
-    return f"EXISTS (SELECT 1 FROM photo_file_state fs WHERE fs.photo_path = {alias}.path)"
+def gone_sql(path_col: str = 'photos.path') -> str:
+    """True for a photo whose file Facet recorded as gone. ``path_col`` must be qualified."""
+    return f"EXISTS (SELECT 1 FROM photo_file_state fs WHERE fs.photo_path = {path_col})"
 
 
-def on_disk_sql(alias: str = 'photos') -> str:
+def on_disk_sql(path_col: str = 'photos.path') -> str:
     """True for a photo with no recorded file state: the default view."""
-    return f"NOT {gone_sql(alias)}"
+    return f"NOT {gone_sql(path_col)}"
 
 
 def record(conn, entries, user_id=None) -> int:
-    """Upsert ``(photo_path, FileState, moved_to)`` entries. Does not commit."""
+    """Upsert ``(photo_path, FileState, moved_to)`` entries and drop the cached counts. Does not commit."""
+    from db.maintenance import evict_derived_stats_cache  # db.maintenance imports this module
+
     rows = [(path, FileState(state).value, moved_to, user_id) for path, state, moved_to in entries]
+    if not rows:
+        return 0
+    evict_derived_stats_cache(conn, preserve_auto_retrain_counters=True)
     conn.executemany(
         "INSERT INTO photo_file_state (photo_path, state, moved_to, changed_by) VALUES (?, ?, ?, ?) "
         "ON CONFLICT(photo_path) DO UPDATE SET state = excluded.state, moved_to = excluded.moved_to, "

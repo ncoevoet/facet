@@ -16,7 +16,7 @@ from api.db_helpers import (
     build_date_range_clauses,
     build_photo_select_columns, sanitize_float_values,
     split_photo_tags, attach_person_data_async,
-    get_visibility_clause,
+    get_on_disk_visibility_clause,
     format_date, hide_toggle_params, hide_clauses_from_toggles,
 )
 from api.logical_collection import read_source_async
@@ -125,7 +125,7 @@ async def api_timeline(
             # Counts, rendered membership and preview revisions share a read snapshot.
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}", f"{capture_day} IS NOT NULL"]
             sql_params = list(from_params) + list(vis_params)
@@ -279,7 +279,7 @@ async def api_timeline_dates(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
             sql_params = list(from_params) + list(vis_params)
@@ -337,7 +337,7 @@ async def api_timeline_years(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
             sql_params = list(from_params) + list(vis_params)
@@ -381,7 +381,7 @@ async def api_timeline_months(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}",
                              "SUBSTR(date_taken,1,4) = ?"]

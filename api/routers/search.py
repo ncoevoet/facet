@@ -29,7 +29,7 @@ from api.change_token import db_change_token
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db
 from api.db_helpers import (
-    get_visibility_clause, get_photos_from_clause,
+    get_on_disk_visibility_clause, get_photos_from_clause,
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
 )
@@ -870,7 +870,7 @@ async def semantic_candidates(conn, q: str, threshold: Optional[float], user_id:
     cached = _candidates_lookup(key)
     if cached is not None:
         return cached
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
     text_emb = await asyncio.to_thread(_encode_text, q)
     if await _check_vec_available(conn):
         embedding = await _vec_threshold_set(conn, text_emb, resolved)
@@ -923,7 +923,7 @@ async def api_search(
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
             from_clause, from_params = get_photos_from_clause(user_id)
             # build_photo_select_columns(conn=None) reads the lifespan-warmed
             # cache, safe to call from this aiosqlite context.

@@ -17,7 +17,7 @@ from db.preview_versions import attach_preview_versions_async
 from api.auth import CurrentUser, get_optional_user, require_edition
 from api import organization_capture
 from api.database import get_async_db, get_db
-from api.db_helpers import get_existing_columns, get_visibility_clause, select_in_chunks, to_exif_date
+from api.db_helpers import get_existing_columns, get_on_disk_visibility_clause, get_visibility_clause, select_in_chunks, to_exif_date
 from api.models.discovery import PhotoMapCountResponse, PhotoMapResponse
 from api.logical_collection import read_source_async
 from api.path_validation import resolve_photo_disk_path
@@ -135,7 +135,7 @@ async def api_photos_map(
     async with get_async_db() as conn:
         await conn.execute("BEGIN")
         user_id = user.user_id if user else None
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
         from_clause, from_params, _ = await read_source_async(conn, user_id)
 
         # Handle antimeridian wrap-around: when sw_lng > ne_lng, the bounds
@@ -186,7 +186,7 @@ async def api_photos_map_count(
     async with get_async_db() as conn:
         await conn.execute("BEGIN")
         user_id = user.user_id if user else None
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
         from_clause, from_params, _ = await read_source_async(conn, user_id)
 
         cur = await conn.execute(
