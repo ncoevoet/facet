@@ -1236,6 +1236,18 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
+    # --- Merge photo_file_state (trashed / moved / gone photos; additive only) ---
+    # Same contract as photo_manual_tags: a photo trashed on the viewer deployment
+    # stays hidden after a re-export, and one gone on the scan host is hidden there.
+    # Known limit: a file restored on the scan host stays hidden on the viewer.
+    if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_file_state "
+            "(photo_path, state, moved_to, changed_at, changed_by) "
+            "SELECT photo_path, state, moved_to, changed_at, changed_by FROM src.photo_file_state "
+            "WHERE photo_path IN (SELECT path FROM main.photos)"
+        )
+
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
     # must not be copied (it would collide with the destination's own), so a row

@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 ### Changed
 
 - **`database.py --cleanup-missing-photos` marks missing photos as gone instead of deleting them**, so their decisions and comparisons keep training My Taste. Add `--purge` to delete the rows as before.
+- **An incremental `--export-viewer-db` carries trashed, moved and gone marks** to the viewer database, keeping the viewer's own.
 
 ## [1.32.1] "Surimpression" — 2026-12-01
 

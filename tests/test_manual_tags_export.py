@@ -314,3 +314,31 @@ class TestViewerDbAiEditsMerge:
         c.close()
         export_viewer_db(src, out, thumbnail_size=64, verbose=False)
         assert os.path.exists(out)
+
+
+class TestViewerDbFileStateMerge:
+    """photo_file_state follows the same additive contract as photo_manual_tags."""
+
+    _INS = "INSERT INTO photo_file_state (photo_path, state) VALUES (?, ?)"
+
+    def test_incremental_export_keeps_viewer_marks_and_adds_source_marks(self, tmp_path):
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y'), ('c.jpg', 'z')])
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        a, b = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        v = sqlite3.connect(out)
+        v.execute(self._INS, (b, 'trashed'))
+        v.commit()
+        v.close()
+        s = sqlite3.connect(src)
+        s.execute(self._INS, (a, 'missing'))
+        s.execute(self._INS, (b, 'missing'))
+        s.commit()
+        s.close()
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        v = sqlite3.connect(out)
+        rows = set(v.execute("SELECT photo_path, state FROM photo_file_state").fetchall())
+        v.close()
+        assert rows == {(a, 'missing'), (b, 'trashed')}

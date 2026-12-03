@@ -540,7 +540,7 @@ Sowohl interaktive Reparaturen als auch `--auto-fix` nehmen die Bibliothekssperr
 
 **`--backup`** veröffentlicht einen fertigen Snapshot unter einem eindeutigen Zeitstempelnamen, bevor alte Snapshots rotiert werden. Läufe in derselben Sekunde behalten getrennte Snapshots; eine fehlgeschlagene Kopie lässt frühere Backups unberührt. Das Zieldateisystem muss Hardlinks unterstützen. Der neue Snapshot belegt immer einen der Aufbewahrungsplätze. Überlappende Schreibvorgänge können bis zum nächsten Backup vorübergehend zusätzliche Kopien hinterlassen.
 
-**`--export-viewer-db`** behält Änderungen und private Orte im Ziel bei der inkrementellen Synchronisierung. Vollständige Exporte lassen die gespeicherten/zuletzt verwendeten Orte der Quelle weg. Siehe [Exportabschluss und Wiederholung](DEPLOYMENT.md#leichtgewichtige-datenbank-exportieren) für Veröffentlichung, Schema-Upgrades und Wiederherstellung nach einem Fehler.
+**`--export-viewer-db`** behält Änderungen und private Orte im Ziel bei der inkrementellen Synchronisierung. Ein auf einer der beiden Seiten als gelöscht, verschoben oder verschwunden markiertes Foto bleibt im Viewer ausgeblendet. Vollständige Exporte lassen die gespeicherten/zuletzt verwendeten Orte der Quelle weg. Siehe [Exportabschluss und Wiederholung](DEPLOYMENT.md#leichtgewichtige-datenbank-exportieren) für Veröffentlichung, Schema-Upgrades und Wiederherstellung nach einem Fehler.
 
 **`--migrate-tags`** ist nur einmal nötig. Danach halten Scans, `--recompute-tags`, `--recompute-tags-vlm` und `tag_existing.py` die Tabelle aktuell. Solange sie nicht gefüllt ist, nutzen Tag-Filter eine langsamere `LIKE`-Suche.
 
