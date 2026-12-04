@@ -59,6 +59,41 @@ check(Updates.checksum(for: "Facet-1.32.0-1a2b3c4d5.dmg", in: sums) == "abc123",
 check(Updates.checksum(for: "other.dmg", in: sums) == "def456", "SHA256SUMS binary line, lowercased")
 check(Updates.checksum(for: "Facet.dmg", in: sums) == nil, "a file missing from SHA256SUMS has no hash")
 
+let assetURL = URL(string: "https://example.com/Facet.dmg")!
+let ok = HTTPURLResponse(url: assetURL, statusCode: 200, httpVersion: nil, headerFields: nil)!
+check((try? Updates.requireOK(ok)) != nil, "a complete HTTP download is accepted")
+for status in [404, 503, 206] {
+    let response = HTTPURLResponse(url: assetURL, statusCode: status, httpVersion: nil, headerFields: nil)!
+    do {
+        try Updates.requireOK(response)
+        check(false, "HTTP \(status) is refused")
+    } catch {
+        check(error.localizedDescription == "HTTP \(status)", "HTTP \(status) reports its status")
+    }
+}
+
+enum DetachFailure: Error { case busy, retryFailed }
+let mountPath = "/temporary/Facet update/mount"
+let normalDetach = ["detach", "-quiet", mountPath]
+let forcedDetach = ["detach", "-quiet", "-force", mountPath]
+var detachAttempts: [[String]] = []
+try await Updates.detachImage(at: mountPath) { detachAttempts.append($0) }
+check(detachAttempts == [normalDetach], "normal detach needs no retry")
+detachAttempts = []
+try await Updates.detachImage(at: mountPath) {
+    detachAttempts.append($0)
+    if $0 == normalDetach { throw DetachFailure.busy }
+}
+check(detachAttempts == [normalDetach, forcedDetach], "busy detach is retried on the same mount")
+do {
+    try await Updates.detachImage(at: mountPath) {
+        throw $0 == normalDetach ? DetachFailure.busy : DetachFailure.retryFailed
+    }
+    check(false, "an image that could not detach is reported")
+} catch DetachFailure.retryFailed {
+    check(true, "an image that could not detach is reported")
+}
+
 // A port held by a listener must not be offered.
 let held = socket(AF_INET, SOCK_STREAM, 0)
 var address = sockaddr_in()

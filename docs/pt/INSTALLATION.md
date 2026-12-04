@@ -204,7 +204,7 @@ pastas de fotos comuns.
 **Atualizando.** Uma vez por dia o app pergunta ao GitHub pela versão mais recente, e o menu oferece **Atualizar para o Facet …** quando há uma; **Procurar atualizações…** pergunta de imediato. A atualização descarrega a imagem de disco da versão, confere-a com o `SHA256SUMS` da versão, o ID do pacote, a versão e a assinatura, substitui o app e volta a abri-lo; se alguma verificação falhar, o app instalado mantém-se. Desligue a verificação diária com `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Arrastar a nova versão por cima da antiga continua funcionando. Quando uma atualização precisa de um novo
 ambiente, a janela de configuração abre na etapa de download; a sua biblioteca, a configuração e os
 modelos continuam onde estão. O app tem assinatura ad hoc, então depois de uma atualização o macOS
-pode pedir de novo acesso a pastas protegidas, como Documentos.
+pode pedir de novo acesso a pastas protegidas, como Documentos. Imediatamente antes de instalar, o Facet volta a verificar se está a decorrer uma análise. Se o menu não conseguir consultar o estado (por exemplo, porque definiu uma palavra-passe para o visualizador), aguarde pelo fim das análises, feche o Facet e instale a atualização manualmente.
 
 **Desinstalando.** Encerre o Facet pelo menu dele, apague o app e depois apague
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` e `~/Library/Logs/Facet`.

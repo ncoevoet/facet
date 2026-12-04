@@ -37,7 +37,7 @@ final class Updater {
     }
 
     enum UpdateError: LocalizedError {
-        case noDownload, badChecksum, badApp(String), tool(String, Int32), http(Int)
+        case noDownload, badChecksum, badApp(String), tool(String, Int32)
 
         var errorDescription: String? {
             switch self {
@@ -45,7 +45,6 @@ final class Updater {
             case .badChecksum: return L10n.t("update.bad_checksum")
             case .badApp(let version): return L10n.t("update.bad_app", ["version": version])
             case .tool(let tool, let status): return "\(tool) exited with \(status)"
-            case .http(let status): return "HTTP \(status)"
             }
         }
     }
@@ -117,8 +116,7 @@ final class Updater {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Facet/\(Self.current)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw UpdateError.http(status) }
+        try Updates.requireOK(response)
         let release = try JSONDecoder().decode(Release.self, from: data)
         UserDefaults.standard.set(Date(), forKey: Self.lastCheckKey)
         available = Updates.isNewer(release.version, than: Self.current) && release.downloads != nil ? release : nil
@@ -160,21 +158,30 @@ final class Updater {
     }
 
     private func install(_ release: Release) async {
+        guard !installing else { return }
         installing = true
         defer { installing = false }
         let app = Bundle.main.bundleURL
         let fm = FileManager.default
         var work: URL?
+        var mounted = false
+        defer {
+            // An attached volume must never be traversed by the staging cleanup.
+            if let work, !mounted { try? fm.removeItem(at: work) }
+        }
         do {
             // Same volume as the app, so the final swap is a rename.
             let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
             work = folder
             guard let (image, sums) = release.downloads else { throw UpdateError.noDownload }
-            let (sumsData, _) = try await URLSession.shared.data(from: sums.url)
+            let (sumsData, sumsResponse) = try await URLSession.shared.data(from: sums.url)
+            try Updates.requireOK(sumsResponse)
             guard let expected = Updates.checksum(for: image.name, in: String(decoding: sumsData, as: UTF8.self)) else {
                 throw UpdateError.noDownload
             }
-            let (downloaded, _) = try await URLSession.shared.download(from: image.url)
+            let (downloaded, imageResponse) = try await URLSession.shared.download(from: image.url)
+            defer { try? fm.removeItem(at: downloaded) }
+            try Updates.requireOK(imageResponse)
             let dmg = folder.appendingPathComponent(image.name)
             try fm.moveItem(at: downloaded, to: dmg)
             guard try Self.sha256(dmg) == expected else { throw UpdateError.badChecksum }
@@ -183,31 +190,36 @@ final class Updater {
             let newApp = folder.appendingPathComponent(app.lastPathComponent)
             try await Self.run("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen",
                                                     "-mountpoint", mount.path, dmg.path])
-            var copyError: Error?
+            mounted = true
+            let copy: Result<Void, Error>
             do {
                 try await Self.run("/usr/bin/ditto", [mount.appendingPathComponent("Facet.app").path, newApp.path])
+                copy = .success(())
             } catch {
-                copyError = error
+                copy = .failure(error)
             }
-            try await Self.run("/usr/bin/hdiutil", ["detach", "-quiet", mount.path])
-            if let copyError { throw copyError }
+            try await Updates.detachImage(at: mount.path) { try await Self.run("/usr/bin/hdiutil", $0) }
+            mounted = false
+            try copy.get()
             try Self.verify(newApp, version: release.version)
 
             // The viewer runs the bundled Python: stop it before its files are swapped out.
-            await model.stopServer()
+            try await model.stopServerForUpdate()
             do {
+                try Task.checkCancellation()
+                if model.terminating { throw CancellationError() }
                 _ = try fm.replaceItemAt(app, withItemAt: newApp, backupItemName: nil, options: .usingNewMetadataOnly)
             } catch {
-                await model.startServer()
+                await model.resumeAfterFailedUpdate()
                 throw error
             }
-            try? fm.removeItem(at: folder)
             InstallLocation.openAfterExit(app)
             // Not from inside this main-actor task: terminate waits for the quit handler's reply,
             // itself a main-actor task, which could never run while this one holds the actor.
             RunLoop.main.perform { NSApp.terminate(nil) }
+        } catch is CancellationError {
+            // The launcher is quitting or the installation was cancelled before the swap.
         } catch {
-            if let work { try? fm.removeItem(at: work) }
             AppModel.showError(L10n.t("update.install_failed", ["reason": error.localizedDescription]))
         }
     }

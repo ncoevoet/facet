@@ -53,7 +53,8 @@ final class AppModel {
 
     private var process: Process?
     private var starting: Task<Void, Never>?
-    private var stopping = false
+    private var stopping: Task<Void, Never>?
+    private var updatingApp = false
     private var restarts = 0
     var terminating = false
     private var runningSince: Date?
@@ -195,7 +196,7 @@ final class AppModel {
     /// the start already under way instead of returning before the viewer is up.
     func startServer() async {
         if let starting { return await starting.value }
-        if process != nil { return }
+        guard process == nil, stopping == nil else { return }
         let task = Task { await launchServer() }
         starting = task
         await task.value
@@ -204,8 +205,7 @@ final class AppModel {
 
     private func launchServer() async {
         // A restart still under way when the app quits must not leave a new viewer behind.
-        guard !terminating else { return }
-        stopping = false
+        guard !terminating, !updatingApp else { return }
         server = .starting
         await stopOrphanedServer()
         guard let port = Ports.free(preferred: UserDefaults.standard.integer(forKey: Self.portKey)) else {
@@ -257,7 +257,7 @@ final class AppModel {
         scanWatch?.cancel()
         scan = ScanState()
         setScanning(false)
-        if stopping {
+        if stopping != nil {
             server = .stopped
             UserDefaults.standard.removeObject(forKey: Self.serverPIDKey)
             return
@@ -281,14 +281,59 @@ final class AppModel {
 
     /// Stops the viewer and every scan it started: `facet_mac.py serve` gave it its own process group.
     func stopServer() async {
+        if let stopping { return await stopping.value }
         guard let process else { return }
-        stopping = true
-        await Self.stopGroup(process.processIdentifier)
-        process.waitUntilExit()
-        serverExited(process, status: process.terminationStatus)
+        let task = Task {
+            await Self.stopGroup(process.processIdentifier)
+            process.waitUntilExit()
+            serverExited(process, status: process.terminationStatus)
+            stopping = nil
+        }
+        stopping = task
+        await task.value
+    }
+
+    enum UpdateBlock: LocalizedError {
+        case scanRunning, statusUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .scanRunning: return L10n.t("update.scan_running")
+            case .statusUnavailable: return L10n.t("update.scan_status_unavailable")
+            }
+        }
+    }
+
+    /// The menu's poll can be 30 seconds old. Ask the same viewer again just before stopping it.
+    func stopServerForUpdate() async throws {
+        guard !terminating, starting == nil, stopping == nil, server != .starting else {
+            throw UpdateBlock.statusUnavailable
+        }
+        if let process {
+            guard let port else { throw UpdateBlock.statusUnavailable }
+            let status: ScanStatus
+            do {
+                status = try await readScanStatus(port: port)
+            } catch {
+                throw UpdateBlock.statusUnavailable
+            }
+            guard self.process === process, self.port == port, !terminating, stopping == nil else {
+                throw UpdateBlock.statusUnavailable
+            }
+            guard !status.running else { throw UpdateBlock.scanRunning }
+        }
+        try Task.checkCancellation()
+        updatingApp = true
+        await stopServer()
+    }
+
+    func resumeAfterFailedUpdate() async {
+        updatingApp = false
+        await startServer()
     }
 
     func restartServer() async {
+        guard !updatingApp else { return }
         restarts = 0
         server = .starting    // no port while it stops, so the menu sends nothing to a viewer on its way out
         await stopServer()
@@ -387,15 +432,22 @@ final class AppModel {
         let progress: Progress?
     }
 
+    private func readScanStatus(port: Int) async throws -> ScanStatus {
+        var request = Self.viewerRequest(port, "/api/scan/status", key: accessKey)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 5
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try Updates.requireOK(response)
+        return try JSONDecoder().decode(ScanStatus.self, from: data)
+    }
+
     /// Polls the viewer's scan status, whoever started the scan (the menu or the browser).
     private func watchScans() {
         scanWatch?.cancel()
         scanWatch = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, let port = self.port else { return }
-                let request = Self.viewerRequest(port, "/api/scan/status", key: self.accessKey)
-                if let (data, _) = try? await URLSession.shared.data(for: request),
-                   let status = try? JSONDecoder().decode(ScanStatus.self, from: data) {
+                if let status = try? await self.readScanStatus(port: port), !Task.isCancelled {
                     self.scan = ScanState(running: status.running,
                                           current: status.progress?.current.map { Int($0) },
                                           total: status.progress?.total.map { Int($0) })

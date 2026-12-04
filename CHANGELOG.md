@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The macOS updater checks for scans again before replacing the app.** A scan started in the browser during the download blocks installation when the viewer reports it. If scan status is unavailable, Facet leaves the installed app running. Download errors report the HTTP status, and the updater retries a busy disk-image detach.
+
 ## [1.32.1] "Surimpression" — 2026-12-01
 
 ### Fixed

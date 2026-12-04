@@ -204,7 +204,7 @@ indica a Facet normali cartelle di foto.
 **Aggiornamento.** Una volta al giorno l'app chiede a GitHub l'ultima versione, e il menu propone **Aggiorna a Facet …** quando c'è; **Cerca aggiornamenti…** chiede subito. L'aggiornamento scarica l'immagine disco della versione, la controlla con il suo `SHA256SUMS`, l'ID del bundle, la versione e la firma, sostituisce l'app e la riapre; se un controllo fallisce, resta l'app installata. Disattiva il controllo giornaliero con `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Trascinare la nuova versione sopra quella vecchia funziona ancora. Quando un aggiornamento richiede un
 nuovo ambiente, la finestra di configurazione si apre al passaggio del download; libreria,
 configurazione e modelli restano al loro posto. L'app ha una firma ad hoc, quindi dopo un
-aggiornamento macOS può chiedere di nuovo l'accesso a cartelle protette come Documenti.
+aggiornamento macOS può chiedere di nuovo l'accesso a cartelle protette come Documenti. Subito prima dell’installazione, Facet verifica di nuovo se è in corso una scansione. Se il menu non può controllare lo stato della scansione (ad esempio perché hai impostato una password per il visualizzatore), attendi la fine delle scansioni, chiudi Facet e installa l’aggiornamento manualmente.
 
 **Disinstallazione.** Esci da Facet dal suo menu, elimina l'app, poi elimina
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` e `~/Library/Logs/Facet`.
