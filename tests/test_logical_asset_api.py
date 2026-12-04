@@ -83,6 +83,33 @@ def test_marked_object_search_keeps_logical_pair_and_fts_identity(edition_client
     assert progress.json()['total'] == 1
 
 
+@pytest.mark.parametrize('semantic', [False, True])
+def test_gone_logical_primary_leaves_the_other_file_in_the_gallery(edition_client, bundle, monkeypatch, semantic):
+    created = submit(edition_client, bundle, draft(edition_client, bundle), acknowledge_review_conflicts=True)
+    assert created.status_code == 200, created.text
+    primary, survivor = bundle['paths']
+    Path(primary).unlink()
+    marked = edition_client.post('/api/photos/mark_missing', json={'paths': [primary]})
+    assert marked.status_code == 200, marked.text
+    assert marked.json()['marked'] == [primary]
+
+    query = {'path_prefix': str(Path(primary).parent), 'hide_rejected': False}
+    if semantic:
+        from api.routers import gallery as gallery_router
+        from api.routers.search import Candidates
+
+        async def candidates(*_args):
+            return Candidates({survivor: 0.9}, {survivor: 0.9}, json.dumps([survivor]))
+
+        monkeypatch.setattr(gallery_router, 'semantic_candidates', candidates)
+        query['semantic_q'] = 'fixture'
+
+    for state, expected in [('', survivor), ('gone', primary), ('all', primary)]:
+        gallery = edition_client.get('/api/photos', params={**query, 'file_state': state})
+        assert gallery.status_code == 200, gallery.text
+        assert [photo['path'] for photo in gallery.json()['photos']] == [expected]
+
+
 @pytest.mark.parametrize('changed', ['file', 'review', 'permission', 'request', 'secret'])
 def test_changed_preview_refuses_without_partial_membership(edition_client, bundle, monkeypatch, changed):
     from api import config, logical_asset_changes

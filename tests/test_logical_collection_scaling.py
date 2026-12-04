@@ -72,7 +72,8 @@ def test_selected_paths_use_bounded_sql_work(scaling_catalog, monkeypatch, opera
 
     from api.routers.search import Candidates
 
-    async def for_user(conn, user_id):
+    async def for_user(conn, user_id, *, file_state):
+        assert file_state == 'on_disk'
         assert user_id == "alice"
         return collection
 
@@ -107,7 +108,8 @@ def test_mapping_respects_partial_visibility_and_uncollapsed_sources(scaling_cat
         assert {row[0] for row in rows} == ({"/p/0", "/p/1"} if not values else set())
         collection = source(columns, **options)
 
-    async def for_user(conn, user_id):
+    async def for_user(conn, user_id, *, file_state):
+        assert file_state == 'on_disk'
         return collection
 
     monkeypatch.setattr("api.logical_collection.for_user_async", for_user)

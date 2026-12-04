@@ -48,6 +48,57 @@ def path_on_disk_sql(path_col: str) -> str:
     return f"{path_col} NOT IN (SELECT photo_path FROM photo_file_state)"
 
 
+def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility_params=()):
+    """Promote surviving panorama and burst frames in the caller's transaction.
+
+    A bracket's base exposure is fixed. Access-scoped callers supply the same
+    visibility filter for both the removed leads and their possible replacements.
+    """
+    if not removed_paths:
+        return
+    from utils.panorama import KINDS
+    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
+
+    removed = set(removed_paths)
+    paths = list(removed)
+    bursts = {}
+    for offset in range(0, len(paths), _CHUNK):
+        batch = paths[offset:offset + _CHUNK]
+        placeholders = ','.join('?' * len(batch))
+        leads = conn.execute(
+            "SELECT path, sequence_kind, sequence_group_id, is_sequence_lead, burst_group_id, is_burst_lead "
+            f"FROM photos WHERE path IN ({placeholders}) AND {visibility_sql} "
+            "AND (is_sequence_lead = 1 OR is_burst_lead = 1)",
+            (*batch, *visibility_params),
+        ).fetchall()
+        for path, kind, sequence, sequence_lead, burst, burst_lead in leads:
+            if sequence_lead and kind in KINDS:
+                members = conn.execute(
+                    "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
+                    f"AND {visibility_sql} AND {on_disk_sql()} ORDER BY date_taken, path",
+                    (kind, sequence, *visibility_params),
+                )
+                survivors = [member for (member,) in members if member not in removed]
+                if survivors:
+                    conn.execute('UPDATE photos SET is_sequence_lead = 0 WHERE path = ?', (path,))
+                    conn.execute('UPDATE photos SET is_sequence_lead = 1 WHERE path = ?',
+                                 (survivors[len(survivors) // 2],))
+            if burst_lead and burst is not None:
+                bursts.setdefault(burst, []).append(path)
+    for group, dead_paths in bursts.items():
+        cur = conn.execute(
+            f"SELECT path, is_burst_lead, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
+            f"WHERE burst_group_id = ? AND phash IS NOT NULL AND {visibility_sql} AND {on_disk_sql()}",
+            (group, *visibility_params),
+        )
+        names = [column[0] for column in cur.description]
+        survivors = [dict(zip(names, row)) for row in cur if row[0] not in removed]
+        if survivors:
+            conn.executemany('UPDATE photos SET is_burst_lead = 0 WHERE path = ?', [(path,) for path in dead_paths])
+            if not any(row['is_burst_lead'] for row in survivors):
+                conn.execute('UPDATE photos SET is_burst_lead = 1 WHERE path = ?', (pick_lead(survivors)['path'],))
+
+
 def record(conn, entries, user_id=None) -> int:
     """Upsert ``(photo_path, FileState, moved_to)`` entries and drop the cached counts. Does not commit."""
     from db.maintenance import evict_derived_stats_cache  # db.maintenance imports this module
@@ -81,4 +132,8 @@ def clear(conn, paths) -> int:
         cur = conn.execute(
             f"DELETE FROM photo_file_state WHERE photo_path IN ({','.join('?' * len(batch))})", batch)
         cleared += cur.rowcount
+    if cleared:
+        from db.maintenance import evict_derived_stats_cache
+
+        evict_derived_stats_cache(conn, preserve_auto_retrain_counters=True)
     return cleared

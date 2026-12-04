@@ -917,8 +917,14 @@ def gallery_scope_sql(conn, filters, user_id, exclude=None, prepared=None, *, lo
         visibility, values = get_visibility_clause(user_id)
         multi_user = is_multi_user_enabled()
         collection_source = source(sorted(get_existing_columns(conn)), owner=(user_id or '') if multi_user else '',
-                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values)
+                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values,
+                                   file_state=_logical_file_state(filters) if is_file_state_available(conn) else None)
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner, collection_source=collection_source)
+
+
+def _logical_file_state(filters):
+    state = (filters or {}).get('file_state')
+    return state if state in ('all', 'gone') else 'on_disk'
 
 
 async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared=None, *, logical=False, logical_collapse=True):
@@ -944,7 +950,8 @@ async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared
     collection_source = None
     if logical:
         from api.logical_collection import for_user_async
-        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse)
+        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse,
+                                                 file_state=_logical_file_state(filters))
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner,
                                       hierarchy_available=hierarchy_available, collection_source=collection_source)
 
@@ -1307,7 +1314,8 @@ async def api_review_progress(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
+                    file_state=_logical_file_state(qp))
             pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
@@ -1355,7 +1363,8 @@ async def api_photos_count(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1423,7 +1432,8 @@ async def api_photos_paths(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1496,7 +1506,7 @@ def _require_semantic_search_enabled():
         raise HTTPException(status_code=400, detail="Semantic search is disabled")
 
 
-async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False):
+async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False, file_state='on_disk'):
     """Narrow a scope to the semantic candidates: ``(candidates, where_str, params)``.
 
     Never degrades to the whole library: a gate that cannot be resolved is a 503 (busy accelerator or any
@@ -1507,7 +1517,7 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         candidates = await semantic_candidates(conn, semantic_q, threshold, user_id)
         if logical:
             from api.logical_collection import remap_candidates
-            candidates = await remap_candidates(conn, candidates, user_id)
+            candidates = await remap_candidates(conn, candidates, user_id, file_state=file_state)
     except AcceleratorBusy:
         logger.warning("Semantic %s gave up waiting for the MPS lock: %s", label, semantic_q)
         raise HTTPException(status_code=503, detail="Search model is busy with another task, try again in a moment")
@@ -1590,7 +1600,8 @@ async def api_photos(
             candidates = None
             if semantic_q is not None:
                 candidates, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical)
+                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical,
+                    file_state=_logical_file_state(qp))
 
             total_count = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token)

@@ -31,13 +31,14 @@ def catalog(tmp_path):
     conn.close()
 
 
-def collection(conn, owner="", multi_user=False, visibility="1=1", params=()):
+def collection(conn, owner="", multi_user=False, visibility="1=1", params=(), file_state=None):
     return source(
         [row[1] for row in conn.execute("PRAGMA table_info(photos)")],
         owner=owner,
         multi_user=multi_user,
         visibility_sql=visibility,
         visibility_params=params,
+        file_state=file_state,
     )
 
 
@@ -86,6 +87,18 @@ def test_one_logical_count_uses_explicit_primary_metadata_and_shared_review(cata
         == 1
     )
     assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize(('state', 'expected'), [('on_disk', '/a.jpg'), ('gone', '/a.CR2'), ('all', '/a.CR2')])
+def test_file_state_selects_the_matching_representation_without_changing_the_primary(catalog, state, expected):
+    conn, key = catalog
+    conn.execute("INSERT INTO photo_file_state(photo_path, state) VALUES ('/a.CR2', 'trashed')")
+    query = collection(conn, file_state=state)
+    row = conn.execute(
+        f'SELECT path, _logical_primary_path, star_rating FROM {query.sql} WHERE _logical_asset_id=?',
+        [*query.params, key],
+    ).fetchone()
+    assert tuple(row) == (expected, '/a.CR2', 5)
 
 
 def test_sequence_siblings_use_logical_representatives_and_exclude_whole_pairs(catalog, monkeypatch):

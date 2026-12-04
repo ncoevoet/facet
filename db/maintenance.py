@@ -21,7 +21,7 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas
-from db.file_state import FileState, record as record_file_state
+from db.file_state import FileState, reassign_removed_leads, record as record_file_state
 from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
@@ -643,12 +643,13 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
     # Judged before already-gone photos drop out, or one trashed photo would disarm it.
     everything_missing = len(targets) == len(all_paths)
     if not purge:
-        if not table_exists(conn, 'photo_file_state'):
+        if table_exists(conn, 'photo_file_state'):
+            already_gone = {row[0] for row in cursor.execute("SELECT photo_path FROM photo_file_state")}
+            targets = [p for p in targets if p not in already_gone]
+        elif not dry_run:
             conn.close()
             raise RuntimeError("This database predates photo_file_state. Run 'python database.py' "
                                "to upgrade it first.")
-        already_gone = {row[0] for row in cursor.execute("SELECT photo_path FROM photo_file_state")}
-        targets = [p for p in targets if p not in already_gone]
 
     if not targets:
         if verbose:
@@ -682,9 +683,14 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
         )
 
     if not purge:
-        record_file_state(conn, [(p, FileState.MISSING, None) for p in targets])
-        conn.commit()
-        conn.close()
+        with closing(conn), conn:
+            conn.execute('BEGIN IMMEDIATE')
+            eligible = set(conn.execute(
+                'SELECT path FROM photos WHERE path NOT IN (SELECT photo_path FROM photo_file_state)'
+            ))
+            targets = [path for path in targets if (path,) in eligible]
+            reassign_removed_leads(conn, targets)
+            record_file_state(conn, [(p, FileState.MISSING, None) for p in targets])
         if verbose:
             logger.info("Marked %d missing files as gone. Their rows and decisions are kept; "
                         "--purge deletes them instead.", len(targets))
@@ -1245,10 +1251,16 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
         dest_conn.execute(
             "INSERT OR IGNORE INTO main.photo_file_state "
-            "(photo_path, state, moved_to, changed_at, changed_by) "
-            "SELECT photo_path, state, moved_to, changed_at, changed_by FROM src.photo_file_state "
+            "(photo_path, state, changed_at) "
+            "SELECT photo_path, state, changed_at FROM src.photo_file_state "
             "WHERE photo_path IN (SELECT path FROM main.photos)"
         )
+    if 'photo_file_state' in dest_tables:
+        gone_leads = [path for (path,) in dest_conn.execute(
+            'SELECT photos.path FROM main.photo_file_state JOIN main.photos ON photos.path = photo_path '
+            'WHERE is_sequence_lead = 1 OR is_burst_lead = 1'
+        )]
+        reassign_removed_leads(dest_conn, gone_leads)
 
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
@@ -1532,6 +1544,9 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
         dst_conn.execute('DROP TRIGGER "' + trigger.replace('"', '""') + '"')
     if table_exists(dst_conn, 'organization_revisions'):
         dst_conn.execute("DELETE FROM organization_revisions WHERE kind='stack'")
+    if table_exists(dst_conn, 'photo_file_state'):
+        # The durable file state and its timestamp ship. Source-local details do not.
+        dst_conn.execute('UPDATE photo_file_state SET moved_to = NULL, changed_by = NULL')
 
     # Drop source-private jobs, credentials, owner history, stacks and import receipts.
     # The destination builds its own import baselines below; incremental sync keeps

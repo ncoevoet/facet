@@ -37,7 +37,6 @@ from api.database import get_db
 from api.db_helpers import (
     LIBRARY_BUSY_DETAIL,
     LIBRARY_BUSY_RETRY_AFTER_SECONDS,
-    PANORAMA_KINDS_SQL,
     get_photos_from_clause,
     get_preference_columns,
     get_visibility_clause,
@@ -48,7 +47,7 @@ from api.models.export_preview import ExportApplyRequest, ExportPreviewRequest, 
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
 from comparison.training_scope import read_snapshot
-from db.file_state import FileState, on_disk_sql, record as record_file_state
+from db.file_state import FileState, on_disk_sql, reassign_removed_leads, record as record_file_state
 from db.maintenance import delete_photo_rows
 from processing.xmp_export import (
     FaceRegion,
@@ -879,7 +878,8 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
         multi_user = is_multi_user_enabled()
         collection = source(['path', *REVIEW_FIELDS, 'sequence_kind', 'sequence_group_id'],
                             owner=(user_id or '') if multi_user else '', multi_user=multi_user,
-                            visibility_sql=vis_sql, visibility_params=vis_params)
+                            visibility_sql=vis_sql, visibility_params=vis_params,
+                            file_state='on_disk' if on_disk else None)
         from_sql, source_params = collection.sql, collection.params
         excluded = membership('SELECT value AS photo_path FROM json_each(?)', [json.dumps(sorted(exclude))])
         exclude_sql, exclude_params = f' AND NOT ({excluded.sql})', excluded.params
@@ -906,120 +906,8 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
 
 
 def _reassign_dead_leads(conn, removed_db_paths, user_id):
-    """Re-pick a surviving frame as lead for any panorama-kind sequence group
-    whose lead was just moved/trashed, and for any burst left without a lead
-    (``_reassign_dead_burst_leads``).
-
-    ``move_rejects``/``trash_rejects`` keep the photo row and only mark it
-    gone in ``photo_file_state``, which hides it from the default gallery, so
-    a removed panorama lead would leave every surviving frame with
-    ``is_sequence_lead = 0`` and the whole set would disappear from it. Scoped by the ``(sequence_kind,
-    sequence_group_id)`` pair per the same invariant as ``_sequence_siblings``,
-    and confined to the ``is_sequence_lead`` column -- nothing else about the
-    row is touched. The demotion is guarded by ``if survivors:`` exactly like
-    the promotion, so a whole group removed together (no surviving frame to
-    promote) is a true no-op: demoting the dead lead's flag with nothing to
-    promote in its place would leave the set with no lead at all, which is
-    worse than leaving a stale flag for the next ``--detect-sequences`` run
-    to clean up.
-
-    Restricted to ``PANORAMA_KINDS`` (``panorama``/``hdr_panorama``): a
-    bracket's representative is its ``sequence_ev_offset = 0`` frame -- a
-    physical fact of the exposures, not a mark that can be moved -- so moving
-    or trashing a bracket's base exposure leaves the rest of that set hidden
-    behind a base row now marked gone, and only re-running
-    ``--detect-sequences`` restores it. This scoping also matters beyond
-    panoramas: ``is_sequence_lead = 1`` is the one flag ``hide_bursts_sql``
-    exempts from its own hide clause (``api/db_helpers.py``), so setting it on
-    a bracket frame would grant that frame an unintended hide_bursts exemption.
-
-    Fetches each dead lead's group members by the ``(sequence_kind,
-    sequence_group_id)`` key and filters ``removed_db_paths`` out in Python,
-    rather than binding the whole removed-path list into a ``NOT IN`` per dead
-    lead -- O(D) group queries instead of O(D x R) binds, so the write
-    transaction holding the DB lock stays short even when R (every path
-    touched by this request) is large. Both queries are visibility-scoped
-    like every sibling helper in this file, and the dead-lead lookup is
-    chunked at ``_PATH_QUERY_CHUNK`` since ``removed_db_paths`` is unbounded.
-
-    Never commits: each caller commits the re-pick together with its own
-    write on the SAME connection -- ``delete_photo_rows`` for
-    ``POST /api/photo/delete``, the ``photo_file_state`` record for
-    ``api_cull_apply`` -- so a crash between them cannot strand a re-picked
-    lead beside a photo whose removal was never recorded.
-    """
-    if not removed_db_paths:
-        return
-    removed = set(removed_db_paths)
     vis_sql, vis_params = get_visibility_clause(user_id)
-    dead_leads = list(_chunked_path_rows(
-        conn, list(removed),
-        sql_fn=lambda ph: (
-            "SELECT path, sequence_kind, sequence_group_id FROM photos "
-            f"WHERE path IN ({ph}) AND is_sequence_lead = 1 "
-            f"AND sequence_kind IN {PANORAMA_KINDS_SQL} AND {vis_sql}"
-        ),
-        params_fn=lambda chunk: chunk + vis_params,
-    ))
-    for lead in dead_leads:
-        members = conn.execute(
-            "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
-            f"AND {vis_sql} AND {on_disk_sql()} ORDER BY date_taken, path",
-            [lead["sequence_kind"], lead["sequence_group_id"]] + vis_params,
-        ).fetchall()
-        survivors = [m for m in members if m["path"] not in removed]
-        if survivors:
-            conn.execute("UPDATE photos SET is_sequence_lead = 0 WHERE path = ?", (lead["path"],))
-            # The MIDDLE surviving frame in capture order, matching how the
-            # detector chose in the first place (``utils/panorama.py``): a sweep
-            # has no best frame, and the middle one is likeliest to hold the
-            # subject. Promoting an edge frame would leave the set represented
-            # in the gallery by its least representative tile.
-            conn.execute(
-                "UPDATE photos SET is_sequence_lead = 1 WHERE path = ?",
-                (survivors[len(survivors) // 2]["path"],),
-            )
-    _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params)
-
-
-def _reassign_dead_burst_leads(conn, removed, vis_sql, vis_params):
-    """Re-pick a burst lead when the only lead of a burst was just removed.
-
-    ``hide_bursts`` shows a burst through its lead, so a burst whose every remaining
-    frame has ``is_burst_lead = 0`` disappears from the default gallery until the next
-    scan. That became common with AI edits: an edit that outscores its original leads the
-    burst, and deleting a disappointing edit is a natural move. The new lead is chosen by
-    ``pick_lead`` over the surviving phash rows, the rule the burst pass applies. A burst
-    that still has a lead (burst culling can keep several) gets no new one, and a burst
-    removed whole is left alone. A moved or trashed row stays, marked gone in
-    ``photo_file_state``, so a removed lead gives up its flag whenever a frame survives, as a panorama
-    lead does: otherwise the burst would show as two tiles under Hide bursts.
-    """
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
-
-    dead_leads = {}
-    for row in _chunked_path_rows(
-        conn, list(removed),
-        sql_fn=lambda ph: (
-            "SELECT path, burst_group_id FROM photos "
-            f"WHERE path IN ({ph}) AND is_burst_lead = 1 AND burst_group_id IS NOT NULL AND {vis_sql}"
-        ),
-        params_fn=lambda chunk: chunk + vis_params,
-    ):
-        dead_leads.setdefault(row["burst_group_id"], []).append(row["path"])
-    for group, dead_paths in dead_leads.items():
-        cur = conn.execute(
-            f"SELECT path, is_burst_lead, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
-            f"WHERE burst_group_id = ? AND phash IS NOT NULL AND {vis_sql} AND {on_disk_sql()}",
-            [group] + vis_params,
-        )
-        names = [d[0] for d in cur.description]
-        survivors = [dict(zip(names, r)) for r in cur.fetchall() if r[0] not in removed]
-        if not survivors:
-            continue
-        conn.executemany("UPDATE photos SET is_burst_lead = 0 WHERE path = ?", [(p,) for p in dead_paths])
-        if not any(s["is_burst_lead"] for s in survivors):
-            conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (pick_lead(survivors)["path"],))
+    reassign_removed_leads(conn, removed_db_paths, vis_sql, vis_params)
 
 
 def _after_files_removed(items, succeeded, user_id, state: FileState):
@@ -1586,9 +1474,18 @@ def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(requi
     if marked:
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            _reassign_dead_leads(conn, set(marked), user.user_id)
-            record_file_state(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id)
+            still_visible = _visible_photo_paths(conn, marked, user.user_id)
+            already.update(r['photo_path'] for r in _chunked_path_rows(
+                conn, list(still_visible),
+                sql_fn=lambda ph: f"SELECT photo_path FROM photo_file_state WHERE photo_path IN ({ph})",
+                params_fn=lambda chunk: chunk,
+            ))
+            marked = [path for path in marked if path in still_visible and path not in already]
+            if marked:
+                _reassign_dead_leads(conn, set(marked), user.user_id)
+                record_file_state(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id)
             conn.commit()
+    if marked:
         _invalidate_file_state_views()
     return MarkMissingResponse(marked=marked, already_marked=len(already),
                                unconfirmed=len(paths) - len(already) - len(marked))

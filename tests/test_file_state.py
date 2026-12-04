@@ -12,11 +12,32 @@ import pytest
 
 from db import file_state, relink
 from db.file_state import FileState
-from db.maintenance import delete_photo_rows
+from db.maintenance import cleanup_missing_photos, delete_photo_rows
 from tests.conftest import _TEST_DB_FILE
 from tests.test_cull import _EXPORT_MODULE, _PANORAMA, _db, _db_cm, _lead_paths, _make_file
 
 _PREFIX = '/filestate/'
+
+
+def test_cli_cleanup_keeps_surviving_panorama_and_burst_leads(tmp_path):
+    pano = str(tmp_path / 'gone-panorama.jpg')
+    burst = str(tmp_path / 'gone-burst.jpg')
+    pano_member = _make_file(tmp_path, 'panorama-frame.jpg')
+    burst_member = _make_file(tmp_path, 'burst-frame.jpg')
+    db = _db(tmp_path, [(path, 1) for path in (pano, burst, pano_member, burst_member)])
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE photos SET sequence_group_id = 1, sequence_kind = 'panorama' WHERE path IN (?, ?)",
+                     (pano, pano_member))
+        conn.execute("UPDATE photos SET is_sequence_lead = 1 WHERE path = ?", (pano,))
+        conn.execute("UPDATE photos SET burst_group_id = 1, phash = '0' WHERE path IN (?, ?)",
+                     (burst, burst_member))
+        conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (burst,))
+
+    assert cleanup_missing_photos(db, verbose=False) == 2
+    assert set(_states(db)) == {pano, burst}
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT path FROM photos WHERE is_sequence_lead = 1').fetchall() == [(pano_member,)]
+        assert conn.execute('SELECT path FROM photos WHERE is_burst_lead = 1').fetchall() == [(burst_member,)]
 
 
 def _states(db):
@@ -176,6 +197,24 @@ class TestMarkMissing:
 
         leads = _lead_paths(db, _PANORAMA, 1)
         assert len(leads) == 1 and leads[0] in (f1, f2)
+
+    def test_mark_missing_preserves_a_move_recorded_during_the_check(self, edition_client, tmp_path):
+        path = str(tmp_path / 'photo.jpg')
+        destination = str(tmp_path / 'moved' / 'photo.jpg')
+        db = _db(tmp_path, [(path, 1)])
+
+        def confirm(paths):
+            assert paths == [path]
+            with sqlite3.connect(db) as conn:
+                file_state.record(conn, [(path, FileState.MOVED, destination)])
+            return [path]
+
+        with mock.patch(f'{_EXPORT_MODULE}._confirmed_gone', side_effect=confirm):
+            response = self._post(edition_client, db, [path])
+
+        assert response.status_code == 200
+        assert response.json() == {'marked': [], 'already_marked': 1, 'unconfirmed': 0}
+        assert _states(db) == {path: ('moved', destination)}
 
     def test_a_folder_the_user_emptied_or_removed_counts_while_the_library_is_mounted(self, edition_client, tmp_path):
         library = tmp_path / 'library'
@@ -398,8 +437,11 @@ class TestClearingAndCascade:
 
     def test_clear_drops_only_the_named_paths(self, tmp_path):
         conn, a, b = self._library(tmp_path)
+        conn.executemany("INSERT INTO stats_cache (key, value, updated_at) VALUES (?, '1', 0)",
+                         [('cameras',), ('auto_retrain_pending:u',)])
         assert file_state.clear(conn, [a, '/unrelated.jpg']) == 1
         assert [r[0] for r in conn.execute('SELECT photo_path FROM photo_file_state')] == [b]
+        assert conn.execute('SELECT key FROM stats_cache').fetchall() == [('auto_retrain_pending:u',)]
 
     def test_deleting_the_photo_row_drops_its_state(self, tmp_path):
         conn, a, b = self._library(tmp_path)

@@ -541,8 +541,10 @@ def _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejecte
     columns = list(dict.fromkeys(['path', *_CULLING_PHOTO_COLS, 'star_rating', 'is_favorite',
                                  'is_kept', 'is_rejected', 'is_burst_lead', 'burst_group_id', 'burst_reviewed']))
     personal = is_multi_user_enabled()
+    authorization_sql, authorization_params = get_visibility_clause(user_id)
     collection = source(columns, owner=(user_id or '') if personal else '', multi_user=personal,
-                        visibility_sql=vis_sql, visibility_params=vis_params)
+                        visibility_sql=authorization_sql, visibility_params=authorization_params,
+                        file_state='on_disk' if table_exists(conn, 'photo_file_state') else None)
     album_sql, album_params = album_predicate(album_id)
     window, window_params = time_window_clauses(date_from, date_to)
     qualifier = ' AND '.join(['burst_reviewed IS NOT 1', *window])

@@ -544,7 +544,7 @@ Backups treat `--db` as a literal filesystem path, including spaces, Unicode and
 
 **`--backup`** publishes a completed snapshot under a unique timestamped name before rotating old snapshots. Runs in the same second keep separate snapshots; a failed copy leaves earlier backups intact. The destination filesystem must support hard links. The new snapshot always counts as one of the retained copies; overlapping writes can temporarily leave extra copies until the next backup.
 
-**`--export-viewer-db`** keeps destination edits and private places during incremental sync. A photo marked as trashed, moved or gone on either side stays hidden on the viewer. Full exports omit source saved/recent places. See [export completion and retry](DEPLOYMENT.md#export-lightweight-database) for publication, schema upgrades and recovery after an error.
+**`--export-viewer-db`** keeps destination edits and private places during incremental sync. A photo marked as trashed, moved or gone on either side stays hidden on the viewer. Full exports omit source saved/recent places. See [export completion and retry](DEPLOYMENT.md#export-lightweight-database) for publication, schema upgrades and recovery after an error. An export copies the file state and its timestamp. The source's move destination and operator stay on the source, and incremental exports preserve the viewer's own marks.
 
 **`--migrate-tags`** is needed once. After that, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the table current. Until it is populated, tag filters use a slower `LIKE` search.
 
