@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { parseTagQuery, serializeTagQuery } from '../../features/gallery/tag-query.util';
 import { parseScorePresence, serializeScorePresence } from '../../features/gallery/score-presence.util';
 import { LEVEL_RANK, agentLevel } from './agent-level';
@@ -579,7 +580,7 @@ export function createUiToolHandlers(deps: UiToolDeps): Record<string, UiToolHan
       const selection = selectionSnapshot();
       const pinned = gallery.pinnedPaths() !== null;
       const level = sessionLevel();
-      const storedProfile = localStorage.getItem(CULL_PROFILE_KEY) || null;
+      const storedProfile = localSettings.getItem(CULL_PROFILE_KEY) || null;
       const since = typeof args['activity_since'] === 'number' ? args['activity_since'] : 0;
       const focusedPath = inGallery
         ? gallery.focusedPath()

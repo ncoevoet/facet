@@ -68,62 +68,54 @@ if [[ "$SKIP_CLIENT" -eq 0 && -f "client/package.json" ]]; then
     ok "Node: $node_version"
 fi
 
-# --- Step 1: Find Python ---
-PYTHON=""
-for cmd in python3.12 python3.13 python3.11 python3.10 python3 python; do
-    if command -v "$cmd" &>/dev/null; then
-        version=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null || true)
-        major=$("$cmd" -c "import sys; print(sys.version_info.major)" 2>/dev/null || true)
-        minor=$("$cmd" -c "import sys; print(sys.version_info.minor)" 2>/dev/null || true)
-        if [[ "$major" == "3" && "$minor" -ge 10 ]]; then
-            PYTHON="$cmd"
-            break
-        fi
-    fi
-done
-
-if [[ -z "$PYTHON" ]]; then
-    err "Python 3.10+ not found. Install Python 3.12 from https://python.org"
-    exit 1
-fi
-ok "Python: $($PYTHON --version)"
-
-# --- Step 2: Virtual environment ---
-if [[ -n "${VIRTUAL_ENV:-}" ]]; then
-    ok "Virtual environment: $VIRTUAL_ENV"
-else
+# --- Steps 1–2: Select or create the virtual environment ---
+if [[ -z "${VIRTUAL_ENV:-}" ]]; then
     if [[ ! -d "venv" ]]; then
+        BOOTSTRAP_PYTHON=""
+        for cmd in python3.12 python3.13 python3.11 python3.10 python3 python; do
+            if command -v "$cmd" &>/dev/null &&
+                "$cmd" -c 'import sys; sys.exit(not ((3, 10) <= sys.version_info[:2] < (4, 0)))'; then
+                BOOTSTRAP_PYTHON="$cmd"
+                break
+            fi
+        done
+        if [[ -z "$BOOTSTRAP_PYTHON" ]]; then
+            err "Python 3.10+ not found. Install Python 3.12 from https://python.org"
+            exit 1
+        fi
         info "Creating virtual environment..."
-        $PYTHON -m venv venv
+        "$BOOTSTRAP_PYTHON" -m venv venv
     fi
     source venv/bin/activate
-    ok "Virtual environment: $VIRTUAL_ENV"
 fi
+PYTHON="$VIRTUAL_ENV/bin/python"
+if [[ ! -x "$PYTHON" ]] ||
+    ! "$PYTHON" -c 'import sys; sys.exit(not ((3, 10) <= sys.version_info[:2] < (4, 0)))'; then
+    err "Facet needs a Python 3.10+ virtual environment at $VIRTUAL_ENV"
+    exit 1
+fi
+ok "Python: $("$PYTHON" --version)"
+ok "Virtual environment: $VIRTUAL_ENV"
 
 # --- Step 3: Install uv (or fall back to pip) ---
-INSTALLER="pip"
+INSTALLER=("$PYTHON" -m pip install)
+UNINSTALLER=("$PYTHON" -m pip uninstall -y)
 if [[ "$NO_UV" -eq 0 ]]; then
-    if command -v uv &>/dev/null; then
-        INSTALLER="uv pip"
-        ok "Package installer: uv ($(uv --version))"
-    else
+    if ! command -v uv &>/dev/null; then
         info "Installing uv for faster dependency resolution..."
-        if pip install uv &>/dev/null; then
-            INSTALLER="uv pip"
-            ok "Package installer: uv"
-        else
-            warn "Could not install uv, falling back to pip"
-        fi
+        "$PYTHON" -m pip install uv >/dev/null 2>&1 || warn "Could not install uv, falling back to pip"
+    fi
+    UV="$(command -v uv || true)"
+    if [[ -x "$VIRTUAL_ENV/bin/uv" ]]; then
+        UV="$VIRTUAL_ENV/bin/uv"
+    fi
+    if [[ -n "$UV" ]]; then
+        INSTALLER=("$UV" pip install --python "$PYTHON")
+        UNINSTALLER=("$UV" pip uninstall --python "$PYTHON")
+        ok "Package installer: uv ($("$UV" --version))"
     fi
 else
     ok "Package installer: pip (--no-uv)"
-fi
-# uv's uninstall has no -y (it never prompts); pip's needs it. Both exit 0 when a
-# name is not installed, which the ONNX Runtime swap below relies on.
-if [[ "$INSTALLER" == "uv pip" ]]; then
-    UNINSTALLER="uv pip uninstall"
-else
-    UNINSTALLER="pip uninstall -y"
 fi
 
 # --- Step 4: Detect GPU / CUDA ---
@@ -248,31 +240,37 @@ fi
 # --- Step 5: Install PyTorch ---
 info "Installing PyTorch..."
 if [[ -n "$TORCH_INDEX" ]]; then
-    $INSTALLER install torch torchvision --index-url "$TORCH_INDEX"
+    "${INSTALLER[@]}" torch torchvision --index-url "$TORCH_INDEX"
 else
     # PyPI supplies the native macOS wheel with its MPS backend.
-    $INSTALLER install torch torchvision
+    "${INSTALLER[@]}" torch torchvision
 fi
 ok "PyTorch installed"
+# Record the explicit choice for --doctor within this environment.
+if [[ "$FORCE_CPU" -eq 1 ]]; then
+    touch "$VIRTUAL_ENV/.facet-cpu-install"
+elif [[ -f "$VIRTUAL_ENV/.facet-cpu-install" ]]; then
+    rm -- "$VIRTUAL_ENV/.facet-cpu-install"
+fi
 
 # --- Step 6: Install project dependencies ---
 info "Installing Facet dependencies..."
 if [[ "$COMMERCIAL" -eq 0 ]]; then
     # Default: base + restricted (insightface, pyiqa) — the full feature set.
-    $INSTALLER install -r requirements.txt -r requirements.restricted.txt
+    "${INSTALLER[@]}" -r requirements.txt -r requirements.restricted.txt
 else
     # Commercial: base only. mediapipe MUST go in with --no-deps (its bundled
     # opencv-contrib-python would double-install the cv2 namespace), then its
     # real runtime deps separately.
-    $INSTALLER install -r requirements.txt
-    $INSTALLER install mediapipe==0.10.35 --no-deps
-    $INSTALLER install absl-py flatbuffers
+    "${INSTALLER[@]}" -r requirements.txt
+    "${INSTALLER[@]}" mediapipe==0.10.35 --no-deps
+    "${INSTALLER[@]}" absl-py flatbuffers
 fi
 ok "Dependencies installed"
 
 # --- Step 7: Install transformers + accelerate (needed for 8gb+ profiles) ---
 info "Installing transformers + accelerate..."
-$INSTALLER install "transformers>=5.3.0,<5.16" "accelerate>=0.25.0"
+"${INSTALLER[@]}" "transformers>=5.3.0,<5.16" "accelerate>=0.25.0"
 ok "Transformers installed"
 
 # --- Step 8: Install ONNX Runtime (insightface only; skipped with --commercial) ---
@@ -285,8 +283,8 @@ ok "Transformers installed"
 # holding the other (a re-run with --cpu over a GPU venv, or the reverse) would leave both.
 if [[ "$COMMERCIAL" -eq 0 ]]; then
     info "Installing ONNX Runtime ($ONNX_PACKAGE) last: insightface pulls the CPU build and would overwrite the GPU one..."
-    $UNINSTALLER onnxruntime onnxruntime-gpu
-    $INSTALLER install "$ONNX_PACKAGE"
+    "${UNINSTALLER[@]}" onnxruntime onnxruntime-gpu
+    "${INSTALLER[@]}" "$ONNX_PACKAGE"
     ok "ONNX Runtime installed"
 else
     info "Skipping ONNX Runtime (--commercial: insightface is not installed)"
@@ -306,7 +304,7 @@ fi
 # carries opencv-python in --commercial mode too, so there is no mode check. The version is
 # the headless one's when it is installed, else opencv-python's; nothing is touched when
 # neither distribution is installed.
-CV_VER=$($PYTHON -c '
+CV_VER=$("$PYTHON" -c '
 import importlib.metadata as metadata
 for name in ("opencv-python-headless", "opencv-python"):
     try:
@@ -317,8 +315,8 @@ for name in ("opencv-python-headless", "opencv-python"):
 ' 2>/dev/null || true)
 if [[ -n "$CV_VER" ]]; then
     info "Keeping only OpenCV headless $CV_VER: the GUI build needs libGL, which many hosts lack..."
-    $UNINSTALLER opencv-python opencv-python-headless
-    $INSTALLER install --no-deps "opencv-python-headless==$CV_VER"
+    "${UNINSTALLER[@]}" opencv-python opencv-python-headless
+    "${INSTALLER[@]}" --no-deps "opencv-python-headless==$CV_VER"
     ok "OpenCV installed (opencv-python-headless $CV_VER)"
 else
     info "Skipping the OpenCV swap (no OpenCV distribution is installed)"
@@ -389,7 +387,7 @@ if [[ "$COMMERCIAL" -eq 0 ]]; then
     CORE_IMPORTS="$CORE_IMPORTS, insightface"
 fi
 IMPORTS_FAILED=0
-if $PYTHON -c "import $CORE_IMPORTS; cv2.__version__" 2>/dev/null; then
+if "$PYTHON" -c "import $CORE_IMPORTS; cv2.__version__" 2>/dev/null; then
     ok "All core imports successful"
 else
     IMPORTS_FAILED=1
@@ -417,7 +415,7 @@ report_lines() {  # report_lines PRINTER TEXT: the first line through PRINTER, t
 }
 if [[ "$COMMERCIAL" -eq 0 && "$ONNX_PACKAGE" == onnxruntime-gpu* ]]; then
     ort_rc=0
-    ORT_REPORT=$($PYTHON -c '
+    ORT_REPORT=$("$PYTHON" -c '
 import sys
 try:
     from diagnostics import verify_onnx_runtime
@@ -465,6 +463,10 @@ echo -e "${GREEN}═════════════════════
 echo -e "${GREEN}  Installation complete!${NC}"
 echo -e "${GREEN}══════════════════════════════════${NC}"
 echo ""
+if [[ -n "$CV_VER" && "$COMMERCIAL" -eq 0 ]]; then
+    info "pip check may report missing opencv-python for insightface or facexlib."
+    echo "     Facet keeps opencv-python-headless as the sole cv2 provider; the import check passed."
+fi
 echo "  Next steps:"
 echo ""
 echo "    # Activate the venv (install.sh ran in a subshell — your shell doesn't see it)"

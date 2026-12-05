@@ -7,12 +7,15 @@ scan_runs bookkeeping, structured progress) and guarantees GPU/RAM are fully
 released between scans. Requires the optional `watchdog` package.
 """
 
+import json
 import logging
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE
 from utils.image_loading import SCANNABLE_IMAGE_EXTENSIONS, WATCHABLE_IMAGE_EXTENSIONS
@@ -25,6 +28,8 @@ logger = logging.getLogger("facet.watcher")
 WATCH_SUFFIXES = WATCHABLE_IMAGE_EXTENSIONS
 
 MAX_CONSECUTIVE_FAILURES = 3
+MAX_DEBOUNCE_WINDOWS = 4
+WATCH_DEFERRED_PATHS_ENV = "FACET_WATCH_DEFERRED_PATHS"
 # A change-triggered watch scan that outlives this timeout is considered hung
 # (a dead NFS handle, an uncovered decode deadlock): it is killed and counted as
 # one failure, so the consecutive-failure give-up can fire instead of the
@@ -40,30 +45,57 @@ _LIBRARY_BUSY = object()
 
 
 class _PendingChanges:
-    """Thread-safe accumulator of changed paths with a settle timestamp."""
+    """Track when the batch began and when each path last changed."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._paths = set()
+        self._paths: dict[str, float] = {}
+        self._first_event = 0.0
         self._last_event = 0.0
 
     def add(self, path):
         if os.path.splitext(path)[1].lower() not in WATCH_SUFFIXES:
             return
         with self._lock:
-            self._paths.add(path)
-            self._last_event = time.monotonic()
+            now = time.monotonic()
+            if not self._paths:
+                self._first_event = now
+            self._paths[path] = now
+            self._last_event = now
 
     def take_if_settled(self, debounce_seconds):
-        """Return and clear the pending set once no event arrived for the debounce window."""
+        """Drain quiet paths, even when other paths keep receiving events."""
         with self._lock:
             if not self._paths:
                 return None
-            if time.monotonic() - self._last_event < debounce_seconds:
+            now = time.monotonic()
+            if now - self._last_event >= debounce_seconds:
+                paths = set(self._paths)
+                self._paths.clear()
+                return paths
+            if now - self._first_event < MAX_DEBOUNCE_WINDOWS * debounce_seconds:
                 return None
-            paths = self._paths
-            self._paths = set()
-            return paths
+            paths = {path for path, changed in self._paths.items() if now - changed >= debounce_seconds}
+            if paths:
+                for path in paths:
+                    del self._paths[path]
+                self._first_event = min(self._paths.values())
+            return paths or None
+
+    def unsettled_paths(self, debounce_seconds):
+        """Snapshot paths the next subprocess should defer to a later scan."""
+        with self._lock:
+            now = time.monotonic()
+            return [os.path.abspath(path) for path, changed in self._paths.items()
+                    if now - changed < debounce_seconds]
+
+
+def read_deferred_watch_paths():
+    """Read the watcher's snapshot of files still receiving change events."""
+    manifest = os.environ.get(WATCH_DEFERRED_PATHS_ENV)
+    if not manifest:
+        return set()
+    return {str(Path(path).resolve()) for path in json.loads(Path(manifest).read_text(encoding="utf-8"))}
 
 
 def _has_scannable_path(paths):
@@ -174,10 +206,22 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     def _run_scan(reason, scan_cmd=cmd, timeout=WATCH_SCAN_TIMEOUT_SECONDS):
         logger.info("Starting scan (%s)...", reason)
         try:
-            result = subprocess.run(scan_cmd, timeout=timeout)
+            deferred = pending.unsettled_paths(debounce_seconds) if timeout is not None else []
+            if deferred:
+                # A manifest avoids command-line size limits on large imports.
+                with tempfile.TemporaryDirectory(prefix="facet-watch-") as directory:
+                    manifest = Path(directory) / "deferred.json"
+                    manifest.write_text(json.dumps(deferred), encoding="utf-8")
+                    env = {**os.environ, WATCH_DEFERRED_PATHS_ENV: str(manifest)}
+                    result = subprocess.run(scan_cmd, timeout=timeout, env=env)
+            else:
+                result = subprocess.run(scan_cmd, timeout=timeout)
         except subprocess.TimeoutExpired:
             logger.warning("Scan hung past the %d s watch timeout and was killed; "
                            "counting it as a failure.", WATCH_SCAN_TIMEOUT_SECONDS)
+            return False
+        except OSError as exc:
+            logger.warning("Could not start scan: %s", exc)
             return False
         if result.returncode == 0:
             logger.info("Scan finished.")
@@ -190,10 +234,10 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
             return None
         if result.returncode == LIBRARY_LOCK_HELD_EXIT_CODE:
             # Another job holds the library lock: transient by definition, so a busy
-            # stretch must not accumulate toward giving up. The caller re-queues the
-            # batch, which is otherwise already drained and would never be scanned.
+            # stretch must not accumulate toward giving up. The caller schedules
+            # another scan without waiting for more filesystem events.
             logger.warning("Scan skipped: the library lock is held by another job (exit code %d). "
-                           "Retrying after the next quiet period.", result.returncode)
+                           "Retrying after one debounce interval.", result.returncode)
             return _LIBRARY_BUSY
         logger.warning("Scan exited with code %d", result.returncode)
         return False
@@ -201,6 +245,7 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     consecutive_failures = 0
     gave_up = False
     initial_retry_at: float | None = None
+    retry_at: float | None = None
     try:
         for directory in dict.fromkeys(directories):
             try:
@@ -222,14 +267,15 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                 initial_retry_at = time.monotonic() + debounce_seconds
             elif outcome is False:
                 consecutive_failures = 1
-        logger.info("Watch mode active - new files trigger a scan after %ds of quiet "
-                    "(Ctrl+C to stop)", debounce_seconds)
+        logger.info("Watch mode active - scanning after %ds of quiet or after %ds with settled files "
+                    "(Ctrl+C to stop)", debounce_seconds, MAX_DEBOUNCE_WINDOWS * debounce_seconds)
         while True:
             time.sleep(1)
             if not _has_live_watches():
                 gave_up = True
                 break
-            if initial_retry_at is not None:
+            retrying_initial = initial_retry_at is not None
+            if retrying_initial:
                 if time.monotonic() < initial_retry_at:
                     continue
                 outcome = _run_scan('initial retry', initial_cmd, timeout=None)
@@ -239,6 +285,14 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                 initial_retry_at = None
                 # Do not drain events queued during the initial scan: those
                 # still need an incremental scan after the initial attempt.
+            elif retry_at is not None:
+                if time.monotonic() < retry_at:
+                    continue
+                outcome = _run_scan('change-triggered retry')
+                retry_at = None
+                if outcome is _LIBRARY_BUSY:
+                    retry_at = time.monotonic() + debounce_seconds
+                    continue
             else:
                 batch = pending.take_if_settled(debounce_seconds)
                 if not batch:
@@ -252,8 +306,7 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                     continue
                 outcome = _run_scan(f'{len(batch)} changed files')
                 if outcome is _LIBRARY_BUSY:
-                    for path in batch:
-                        pending.add(path)
+                    retry_at = time.monotonic() + debounce_seconds
                     continue
             if outcome is None:
                 continue
@@ -267,6 +320,12 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                         "underlying error and restart.", consecutive_failures)
                     gave_up = True
                     break
+                delay = debounce_seconds * 2 ** (consecutive_failures - 1)
+                if retrying_initial:
+                    initial_retry_at = time.monotonic() + delay
+                else:
+                    retry_at = time.monotonic() + delay
+                logger.info("Retrying the scan in %ds", delay)
     except KeyboardInterrupt:
         logger.info("Watch mode stopped.")
     finally:

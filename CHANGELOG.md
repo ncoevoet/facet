@@ -4,6 +4,12 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Local installs and readiness checks report actionable status.** The installer verifies the same virtual environment it used for dependencies and explains the headless OpenCV package check. CPU installs get CPU diagnostics, and `/ready` reports an unpopulated vector index separately from a failure.
+- **Watch mode catches up during continuous imports and after failures.** Settled paths can trigger a scan after four quiet-period intervals, and failed change-triggered scans retry even when no new file events arrive.
+- **The gallery opens when the browser blocks local storage.** Display settings can still be changed for the current tab.
+
 ## [1.32.1] "Surimpression" — 2026-12-01
 
 ### Fixed

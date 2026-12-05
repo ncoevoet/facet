@@ -182,6 +182,23 @@ class TestPendingChangesSettle:
         assert pending.take_if_settled(30) is None
 
 
+    def test_continuous_import_releases_quiet_paths_after_four_windows(self, monkeypatch):
+        clock = [0]
+        monkeypatch.setattr(watcher.time, "monotonic", lambda: clock[0])
+        pending = _PendingChanges()
+        for second in range(0, 120, 10):
+            clock[0] = second
+            pending.add(f"/library/{second}.jpg")
+            pending.add("/library/in-progress.jpg")
+            assert pending.take_if_settled(30) is None
+
+        clock[0] = 120
+        pending.add("/library/in-progress.jpg")
+        assert pending.take_if_settled(30) == {f"/library/{second}.jpg" for second in range(0, 100, 10)}
+        clock[0] = 150
+        assert pending.take_if_settled(30) == {"/library/100.jpg", "/library/110.jpg", "/library/in-progress.jpg"}
+
+
 class TestBuildScanCommand:
     def test_without_config(self):
         cmd = _build_scan_command(["/a", "/b"], "/data/photos.db", None)
@@ -848,17 +865,56 @@ def test_a_hung_scan_is_killed_and_counts_toward_the_give_up(monkeypatch, tmp_pa
         raise subprocess.TimeoutExpired(cmd, watcher.WATCH_SCAN_TIMEOUT_SECONDS)
 
     monkeypatch.setattr(watcher.subprocess, "run", hang)
-    batches = iter([["/library/new.jpg"]] * MAX_CONSECUTIVE_FAILURES)
-    monkeypatch.setattr(watcher._PendingChanges, "take_if_settled",
-                        lambda self, debounce: next(batches, None))
-    ticks = iter([0] * (MAX_CONSECUTIVE_FAILURES * 3))
-    monkeypatch.setattr(watcher.time, "sleep",
-                        lambda seconds: next(ticks, None) is None and (_ for _ in ()).throw(KeyboardInterrupt))
+    clock = [0]
+    monkeypatch.setattr(watcher.time, "monotonic", lambda: clock[0])
+
+    def tick(seconds):
+        clock[0] += seconds
+        if clock[0] == 1:
+            handler, _, _ = native.scheduled[0]
+            handler.on_created(SimpleNamespace(is_directory=False, src_path="/library/new.jpg"))
+        if clock[0] > 121:
+            raise AssertionError("timed-out scan did not retry and stop without new events")
+
+    monkeypatch.setattr(watcher.time, "sleep", tick)
 
     db_path = str(tmp_path / "photos.db")
     assert watcher.run_watch_loop(["/library"], db_path, initial_scan=False) is False
-    # Every change-triggered spawn carried the timeout, and the give-up happened at the cap.
     assert hung == [watcher.WATCH_SCAN_TIMEOUT_SECONDS] * MAX_CONSECUTIVE_FAILURES
+    assert clock[0] == 121  # 30s settle, then 30s and 60s retry delays
+
+
+def test_capped_scan_and_retry_exclude_paths_still_receiving_events(monkeypatch, tmp_path):
+    native = _FakeObserver()
+    monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
+    stable = tmp_path / "ready.jpg"
+    changing = tmp_path / "importing.jpg"
+    clock = [0]
+    manifests = []
+
+    def tick(seconds):
+        clock[0] += 10
+        handler, _, _ = native.scheduled[0]
+        if clock[0] == 10:
+            handler.on_created(SimpleNamespace(is_directory=False, src_path=str(stable)))
+        handler.on_modified(SimpleNamespace(is_directory=False, src_path=str(changing)))
+        if clock[0] > 160:
+            raise KeyboardInterrupt
+
+    def scan(cmd, **kwargs):
+        manifest = kwargs["env"][watcher.WATCH_DEFERRED_PATHS_ENV]
+        manifests.append(manifest)
+        with monkeypatch.context() as child:
+            child.setenv(watcher.WATCH_DEFERRED_PATHS_ENV, manifest)
+            assert watcher.read_deferred_watch_paths() == {str(changing.resolve())}
+        return SimpleNamespace(returncode=1 if len(manifests) == 1 else 0)
+
+    monkeypatch.setattr(watcher.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(watcher.time, "sleep", tick)
+    monkeypatch.setattr(watcher.subprocess, "run", scan)
+    assert watcher.run_watch_loop([str(tmp_path)], str(tmp_path / "photos.db"), initial_scan=False)
+    assert len(manifests) == 2  # First scan at 130s, retry at 160s.
+    assert not any(os.path.exists(manifest) for manifest in manifests)
 
 
 def test_the_initial_scan_and_its_retry_are_never_timed_out(monkeypatch, tmp_path):

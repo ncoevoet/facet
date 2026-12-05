@@ -585,6 +585,8 @@ Wenn Sie den Code aktualisieren und `install.sh` erneut ausführen, wird die Gal
 | `--no-uv` | Verwendet pip statt uv |
 | `--commercial` | Kommerziell unbedenkliche Installation: ohne insightface, pyiqa und ONNX Runtime, mediapipe mit `--no-deps`; `licensing.mode` setzen Sie selbst auf `commercial` |
 
+Das Installationsskript verwendet die aktive virtuelle Umgebung für Pakete und Prüfungen und speichert ein explizites `--cpu` für `--doctor`. Die Standardinstallation behält nur Headless-OpenCV für `cv2`. Deshalb kann `pip check` für InsightFace oder facexlib ein fehlendes `opencv-python` melden, obwohl `import cv2` funktioniert.
+
 | Make-Ziel | Führt aus |
 |-------------|------|
 | `make install` / `make install-cpu` | `install.sh`, automatisch erkannt oder nur CPU |

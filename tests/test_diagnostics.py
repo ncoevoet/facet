@@ -788,6 +788,26 @@ class TestCheckVramProfileCompatibility:
 class TestRtx5070TiScenario:
     """End-to-end tests simulating RTX 5070 Ti detection issue."""
 
+    def test_explicit_cpu_install_omits_driver_repair_advice(self, capsys, tmp_path, monkeypatch):
+        mock_torch = _make_mock_torch_module()
+        mock_torch.__version__ = "2.5.0+cpu"
+        mock_torch.version = types.SimpleNamespace(cuda=None)
+        mock_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        mock_torch.backends = types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda: None))
+        monkeypatch.delenv("FACET_DEVICE", raising=False)
+        monkeypatch.setattr("diagnostics.sys.prefix", str(tmp_path))
+        (tmp_path / ".facet-cpu-install").touch()
+
+        with mock.patch.dict("sys.modules", {"torch": mock_torch}), \
+             mock.patch("diagnostics.subprocess.run", side_effect=FileNotFoundError("nvidia-smi")), \
+             mock.patch.object(ScoringConfig, "detect_gpu_vram_gb", return_value=None):
+            run_doctor(config_path=str(tmp_path / "no.json"), db_path=str(tmp_path / "no.db"))
+
+        out = capsys.readouterr().out
+        assert "CPU mode selected" in out
+        assert "Install the NVIDIA driver" not in out
+        assert "GPU Troubleshooting" not in out
+
     def test_full_doctor_output(self, capsys, tmp_path, monkeypatch):
         """Simulate RTX 5070 Ti with no CUDA support — full doctor run."""
         mock_torch = _make_mock_torch_module()

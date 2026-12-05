@@ -31,6 +31,8 @@
 | `python facet.py /path --watch` | Riscansiona quando compaiono nuove foto (richiede `pip install watchdog`; `--watch-debounce N`, predefinito 30s) |
 | `python facet.py /path --force-low-space` | Salta il controllo dello spazio libero prima della scansione |
 
+Durante un’importazione continua, un percorso stabile da un intervallo intero può avviare una scansione dopo quattro intervalli (120 secondi per impostazione predefinita). Una scansione avviata da modifiche e non riuscita viene ritentata, senza nuovi eventi, dopo uno e poi due intervalli, fino al limite di tre errori.
+
 **`--resume`** recupera anche una scansione terminata da un crash, da memoria esaurita o da un'interruzione di corrente: un'esecuzione ancora contrassegnata come `running` il cui heartbeat è più vecchio di `processing.scan_stale_seconds` (predefinito 120). Riutilizza le directory di quell'esecuzione. Con `--force`, salta i file già rivalutati dall'inizio dell'esecuzione. Rifiuta di partire se un'altra scansione sembra attiva.
 
 Senza percorsi espliciti, `--resume` ignora le esecuzioni senza directory di scansione riutilizzabili, inclusi i tentativi basati su elenchi di lavoro. Se non resta alcuna scansione di directory da riprendere, specifica le directory oppure usa `--retry-failed` per riprovare sui singoli file.
