@@ -63,7 +63,7 @@ interface PreviewTile extends CullItem {
             <p class="p-6 text-center text-sm md:flex-1" role="status">{{ I18N.cull.file_preview.unavailable | translate }}</p>
           } @else {
             <img [src]="item.path | thumbnailUrl:1920" [alt]="item.path | filename"
-                 class="w-full md:flex-1 md:min-w-0 max-h-[45vh] object-contain bg-[var(--mat-sys-surface-container)] rounded-lg" (error)="largeFailed.set(true)" />
+                 class="w-full md:flex-1 md:min-w-0 max-h-[34vh] md:max-h-[45vh] object-contain bg-[var(--mat-sys-surface-container)] rounded-lg" (error)="largeFailed.set(true)" />
           }
           <figcaption class="md:w-64 shrink-0 flex flex-col gap-1 text-xs min-w-0">
             <span class="text-sm font-medium break-all">{{ item.path | filename }}</span>
@@ -218,7 +218,10 @@ export class CullFilePreviewComponent {
     this.trigger = event.currentTarget as HTMLElement;
     this.selected.set(item);
     afterNextRender(() => {
-      if (this.selected() === item) this.previewBack()?.nativeElement.focus();
+      const back = this.previewBack()?.nativeElement;
+      if (!back || this.selected() !== item) return;
+      back.focus({ preventScroll: true });
+      back.scrollIntoView?.({ block: 'start', inline: 'nearest' });
     }, { injector: this.injector });
   }
 

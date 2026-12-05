@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { DefaultUrlSerializer, Router, TitleStrategy, provideRouter } from '@angular/router';
 import { Component, Provider, TemplateRef, signal, viewChild } from '@angular/core';
-import { NEVER, Subject, of } from 'rxjs';
+import { NEVER, Subject, firstValueFrom, of } from 'rxjs';
 import { App } from './app';
 import { I18nTitleStrategy } from './core/i18n-title.strategy';
 import { HeaderSlotService } from './core/services/header-slot.service';
@@ -67,7 +67,7 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
       App,
       { provide: Router, useValue: mockRouter },
       { provide: GalleryStore, useValue: mockStore },
-      { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(() => Promise.resolve()) } },
+      { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(() => Promise.resolve()) } },
       { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
       { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       { provide: CompareFiltersService, useValue: { selectedCategory: compareCategorySig } },
@@ -256,7 +256,7 @@ describe('App', () => {
           useValue: {
             identity: () => '0|', session: () => '0|',
             isAuthenticated: vi.fn(() => true),
-            checkStatus: vi.fn(() => Promise.resolve()),
+            loadStatus: vi.fn(() => Promise.resolve()),
             isEdition: vi.fn(() => edition),
           },
         },
@@ -344,7 +344,7 @@ describe('App', () => {
             useValue: {
             identity: () => '0|', session: () => '0|',
               isAuthenticated: vi.fn(() => true),
-              checkStatus: vi.fn(() => Promise.resolve()),
+              loadStatus: vi.fn(() => Promise.resolve()),
               isEdition: vi.fn(() => edition),
             },
           },
@@ -383,7 +383,7 @@ describe('App', () => {
         providers: [
           { provide: Router, useValue: mockRouter },
           { provide: GalleryStore, useValue: { filters: signal({ ...DEFAULT_FILTERS }), persons: signal([]), selectionCount: signal(0), config: signal(null), types: signal([]), loadTypeCounts: vi.fn(), loadConfig: vi.fn(), viewFilterParams: signal({}), pinnedPaths: signal<string[] | null>(null) } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(false), hasFeature: () => false, isReadOnlyInstall: signal(isReadOnlyInstall), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(false), hasFeature: () => false, isReadOnlyInstall: signal(isReadOnlyInstall), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
@@ -428,7 +428,7 @@ describe('App', () => {
           provideRouter([]),
           { provide: GalleryStore, useValue: store },
           { provide: ScanService, useValue: { canLaunch: canLaunchSig, openLauncher, status: signal({ progress: { phase: 'done', saved: saved ?? undefined } }) } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
@@ -507,6 +507,25 @@ describe('App', () => {
   });
 
   describe('account configuration', () => {
+    it('waits for the confirmed session before loading configuration on direct navigation', async () => {
+      const status = new Subject<void>();
+      const loadStatus = vi.fn(() => firstValueFrom(status));
+      const { app, mockStore } = createApp('/culling', [
+        { provide: AuthService, useValue: {
+          loadStatus, status: signal(null), session: () => '0|',
+          hasFeature: () => false, isMultiUser: () => false, isEdition: () => false,
+          editionPasswordRequired: () => false, loginPasswordRequired: () => false,
+        } },
+      ]);
+
+      void app.ngOnInit();
+      await vi.waitFor(() => expect(loadStatus).toHaveBeenCalledTimes(1));
+      expect(mockStore.loadConfig).not.toHaveBeenCalled();
+
+      status.next();
+      await vi.waitFor(() => expect(mockStore.loadConfig).toHaveBeenCalledTimes(1));
+    });
+
     it('refreshes when another account with the same role loads through a pending status', () => {
       const alice: AuthStatus = {
         authenticated: true, multi_user: true, edition_enabled: true,
@@ -540,7 +559,7 @@ describe('App', () => {
         TestBed.resetTestingModule();
         const { app, mockRouter } = createApp(url, [
           { provide: Router, useValue: { url, events: NEVER, navigate: vi.fn(), config } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(true)) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(true)) } },
         ]);
         await (app as any).lockEdition();
         return { app, router: TestBed.inject(Router) as unknown as { navigate: ReturnType<typeof vi.fn> }, mockRouter };
@@ -555,7 +574,7 @@ describe('App', () => {
       const { app } = createApp('/compare', [
         { provide: Router, useValue: router },
         { provide: MatSnackBar, useValue: snackBar },
-        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(false)) } },
+        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(false)) } },
       ]);
       await (app as unknown as { lockEdition: () => Promise<void> }).lockEdition();
       expect(router.navigate).not.toHaveBeenCalled();
@@ -574,7 +593,7 @@ describe('App', () => {
           { provide: TitleStrategy, useExisting: I18nTitleStrategy },
           { provide: GalleryStore, useValue: { filters: signal({ ...DEFAULT_FILTERS }), galleryMode: signal('grid'), persons: signal([]), selectionCount: signal(0), config: signal(null), types: signal([]), total: signal(0), photoTotal: signal(0), loadTypeCounts: vi.fn(() => Promise.resolve()), loadConfig: vi.fn(), viewFilterParams: signal({}), activeFilterCount: signal(0), filterDrawerOpen: signal(false), hiddenFiltersStash: signal(null), collapseStacks: signal(true), toggleStackCollapse: vi.fn(), slideshowActive: signal(false), pinnedPaths: signal<string[] | null>(null), setFilterDrawerOpen: vi.fn(), updateFilter: vi.fn(), resetFilters: vi.fn(), restoreHidden: vi.fn(), showAllHidden: vi.fn(), reviewProgressVisible: signal(true), setReviewProgressVisible: vi.fn(), notifyOrganizationRestored: vi.fn() } },
           { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn() } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(edition), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(multiUser), isSuperadmin: signal(superadmin), isInstallAdmin: signal(multiUser ? superadmin : edition), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(edition), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(multiUser), isSuperadmin: signal(superadmin), isInstallAdmin: signal(multiUser ? superadmin : edition), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { isLoaded: () => true, load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
