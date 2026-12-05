@@ -1765,11 +1765,7 @@ export class CullingStore {
   /** The one writer of the strictness: the slider, a preset and a shown plan all store what they set. */
   setStrictness(value: number): void {
     this.strictnessState.set(value);
-    try {
-      localSettings.setItem(CULL_STRICTNESS_KEY, String(value));
-    } catch {
-      // Storage full or blocked: the value still applies for this visit.
-    }
+    localSettings.setItem(CULL_STRICTNESS_KEY, String(value));
   }
 
   /** Moving a knob by hand drops the preset label — the mix is now custom. */
