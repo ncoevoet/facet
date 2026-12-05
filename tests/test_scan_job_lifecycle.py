@@ -94,6 +94,21 @@ def test_job_identity_and_completion_persist_only_after_the_full_tail(pipeline):
     assert any('idx_scan_runs_viewer_job' in item[3] for item in plan)
 
 
+def test_watch_scan_defers_an_unsettled_file_in_the_same_directory(pipeline, tmp_path, monkeypatch):
+    from processing.watcher import WATCH_DEFERRED_PATHS_ENV
+
+    db, _ = pipeline
+    incoming = tmp_path / 'incoming.jpg'
+    incoming.write_bytes(b'partial fixture')
+    manifest = tmp_path / 'deferred.json'
+    manifest.write_text(json.dumps([str(incoming)]), encoding='utf-8')
+    monkeypatch.setenv(WATCH_DEFERRED_PATHS_ENV, str(manifest))
+    monkeypatch.setattr(sys, 'argv', ['facet.py', str(tmp_path), '--db', str(db)])
+    facet.main()  # The pipeline fixture asserts that only one.jpg reaches scoring.
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT total_files, job_status FROM scan_runs').fetchone() == (1, 'completed')
+
+
 def test_pipeline_records_scoring_and_each_post_scan_duration(pipeline, monkeypatch):
     from processing.stage_timing import PhaseLedger
     from processing.multi_pass import ChunkedMultiPassProcessor

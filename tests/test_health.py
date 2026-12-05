@@ -90,8 +90,14 @@ class TestReadyEndpoint:
         class _Cursor:
             async def fetchone(self): return (1,)
             async def close(self): pass
+            def __await__(self):
+                async def cursor():
+                    return self
+                return cursor().__await__()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *_): pass
         class _Conn:
-            async def execute(self, *a, **kw):
+            def execute(self, *a, **kw):
                 if execute_side_effect is not None:
                     raise execute_side_effect
                 return _Cursor()
@@ -105,6 +111,40 @@ class TestReadyEndpoint:
         body = resp.json()
         assert body["status"] == "ready"
         assert body["checks"]["database"] == "ok"
+
+    @pytest.mark.parametrize(("extension", "index", "has_photos", "expected"), [
+        (False, None, False, "unavailable"),
+        (True, None, False, "unpopulated"),
+        (True, "empty", False, "unpopulated"),
+        (True, None, True, "not_indexed"),
+        (True, "empty", True, "not_indexed"),
+        (True, "populated", True, "ok"),
+    ])
+    def test_vector_readiness_distinguishes_empty_from_unavailable(
+            self, client, extension, index, has_photos, expected):
+        from contextlib import asynccontextmanager
+
+        import aiosqlite
+
+        @asynccontextmanager
+        async def open_db():
+            async with aiosqlite.connect(":memory:") as conn:
+                if extension:
+                    # Model the per-connection function so this test runs even on
+                    # Python builds that disallow loading SQLite extensions.
+                    await conn.create_function("vec_version", 0, lambda: "v0.1.9")
+                await conn.execute("CREATE VIEW photos AS SELECT 1 AS id" + ("" if has_photos else " WHERE 0"))
+                if index:
+                    await conn.execute("CREATE TABLE photos_vec (path TEXT)")
+                if index == "populated":
+                    await conn.execute("INSERT INTO photos_vec VALUES ('photo.jpg')")
+                yield conn
+
+        with mock.patch("api.routers.health.get_async_db", open_db):
+            response = client.get("/ready")
+        assert response.status_code == 200
+        assert response.json()["checks"]["vec"] == expected
+        assert ("vec" in response.json()["degraded"]) == (expected in {"unavailable", "not_indexed"})
 
     def test_not_ready_when_database_unavailable(self, client):
         from contextlib import asynccontextmanager

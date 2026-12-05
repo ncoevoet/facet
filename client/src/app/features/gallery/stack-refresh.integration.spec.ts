@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { ApplicationRef, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -640,7 +641,11 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
       flushSideData();
       expect(store.collapseStacks()).toBe(false);
       expect(store.photos()).toEqual(rows);
-    } finally { blocked.mockRestore(); }
+    } finally {
+      blocked.mockRestore();
+      // The refused write lives in the tab-local fallback, which localStorage.clear() cannot reach.
+      localSettings.removeItem('facet_collapse_stacks');
+    }
   });
 
   it.each(['cover', 'hidden-member', 'two-member-dissolve'] as const)('reconciles %s deletion without expanding the requested targets', async scenario => {

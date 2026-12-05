@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { Injectable, signal, computed } from '@angular/core';
 
 function hexToHsl(hex: string): [number, number, number] {
@@ -67,9 +68,9 @@ export class ThemeService {
     this.applyDarkMode(this.darkMode());
 
     // Listen for system preference changes when no explicit user choice is saved
-    if (localStorage.getItem(this.DARK_MODE_KEY) === null) {
+    if (localSettings.getItem(this.DARK_MODE_KEY) === null) {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-        if (localStorage.getItem(this.DARK_MODE_KEY) === null) {
+        if (localSettings.getItem(this.DARK_MODE_KEY) === null) {
           this.darkMode.set(e.matches);
           this.applyDarkMode(e.matches);
         }
@@ -80,22 +81,22 @@ export class ThemeService {
   setTheme(id: string): void {
     this.applyClass(id);
     this.theme.set(id);
-    localStorage.setItem(this.STORAGE_KEY, id);
+    localSettings.setItem(this.STORAGE_KEY, id);
   }
 
   toggleDarkMode(): void {
     const dark = !this.darkMode();
     this.darkMode.set(dark);
-    localStorage.setItem(this.DARK_MODE_KEY, String(dark));
+    localSettings.setItem(this.DARK_MODE_KEY, String(dark));
     this.applyDarkMode(dark);
   }
 
   private loadSaved(): string {
-    return localStorage.getItem(this.STORAGE_KEY) ?? '';
+    return localSettings.getItem(this.STORAGE_KEY) ?? '';
   }
 
   private loadDarkMode(): boolean {
-    const stored = localStorage.getItem(this.DARK_MODE_KEY);
+    const stored = localSettings.getItem(this.DARK_MODE_KEY);
     if (stored !== null) return stored === 'true';
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
