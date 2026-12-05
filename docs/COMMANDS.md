@@ -31,7 +31,7 @@
 | `python facet.py /path --watch` | Re-scan when new photos appear (needs `pip install watchdog`; `--watch-debounce N`, default 30s) |
 | `python facet.py /path --force-low-space` | Skip the free-space check before the scan |
 
-During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit.
+During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit. Files still receiving events when such a scan starts are left out of it and scanned once they settle. A failed initial scan is retried the same way and keeps its initial flags, including `--force`.
 
 **`--resume`** also recovers a scan killed by a crash, out-of-memory or power loss: a run still marked `running` whose heartbeat is older than `processing.scan_stale_seconds` (default 120). It reuses that run's directories. With `--force`, it skips files already re-scored since the run started. It refuses to start if another scan looks live.
 

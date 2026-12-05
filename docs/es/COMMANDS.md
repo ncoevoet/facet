@@ -31,7 +31,7 @@
 | `python facet.py /path --watch` | Vuelve a escanear cuando aparecen fotos nuevas (requiere `pip install watchdog`; `--watch-debounce N`, por defecto 30 s) |
 | `python facet.py /path --force-low-space` | Omite la comprobación de espacio libre antes del escaneo |
 
-Durante una importación continua, una ruta que lleve un intervalo completo sin cambios puede iniciar un escaneo tras cuatro intervalos (120 segundos por defecto). Si falla un escaneo activado por cambios, se reintenta sin nuevos eventos tras uno y luego dos intervalos, hasta el límite de tres fallos.
+Durante una importación continua, una ruta que lleve un intervalo completo sin cambios puede iniciar un escaneo tras cuatro intervalos (120 segundos por defecto). Si falla un escaneo activado por cambios, se reintenta sin nuevos eventos tras uno y luego dos intervalos, hasta el límite de tres fallos. Los archivos que aún reciben eventos cuando empieza ese escaneo quedan fuera y se escanean cuando se estabilizan. Un escaneo inicial fallido se reintenta del mismo modo y conserva sus opciones iniciales, incluido `--force`.
 
 **`--resume`** también recupera un escaneo interrumpido por un fallo, falta de memoria o corte de corriente: una ejecución aún marcada como `running` cuyo heartbeat es más antiguo que `processing.scan_stale_seconds` (por defecto 120). Reutiliza los directorios de esa ejecución. Con `--force`, omite los archivos ya repuntuados desde que comenzó la ejecución. Se niega a iniciarse si otro escaneo parece activo.
 

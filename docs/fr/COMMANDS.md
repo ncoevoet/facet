@@ -31,7 +31,7 @@
 | `python facet.py /path --watch` | Réanalyse dès que de nouvelles photos apparaissent (nécessite `pip install watchdog` ; `--watch-debounce N`, 30 s par défaut) |
 | `python facet.py /path --force-low-space` | Ignore la vérification d'espace libre avant l'analyse |
 
-Pendant un import continu, un chemin stable depuis un intervalle complet peut déclencher une analyse après quatre intervalles (120 secondes par défaut). Une analyse déclenchée par des changements qui échoue est relancée sans nouvel événement après un puis deux intervalles, dans la limite de trois échecs.
+Pendant un import continu, un chemin stable depuis un intervalle complet peut déclencher une analyse après quatre intervalles (120 secondes par défaut). Une analyse déclenchée par des changements qui échoue est relancée sans nouvel événement après un puis deux intervalles, dans la limite de trois échecs. Les fichiers qui reçoivent encore des événements au début d’une telle analyse en sont exclus et analysés une fois stables. Une analyse initiale qui échoue est relancée de la même façon et conserve ses options initiales, y compris `--force`.
 
 **`--resume`** récupère aussi une analyse tuée par un plantage, un manque de mémoire ou une coupure de courant : une exécution encore marquée `running` dont le heartbeat est plus ancien que `processing.scan_stale_seconds` (120 par défaut). Il réutilise les répertoires de cette exécution. Avec `--force`, il ignore les fichiers déjà re-notés depuis le démarrage de l'exécution. Il refuse de démarrer si une autre analyse semble active.
 

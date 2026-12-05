@@ -31,7 +31,7 @@
 | `python facet.py /path --watch` | Erneut scannen, sobald neue Fotos auftauchen (erfordert `pip install watchdog`; `--watch-debounce N`, Standard 30 s) |
 | `python facet.py /path --force-low-space` | Die Speicherplatzprüfung vor dem Scan überspringen |
 
-Bei fortlaufenden Importen kann ein Pfad, der ein volles Intervall unverändert blieb, nach vier Intervallen (standardmäßig 120 Sekunden) einen Scan auslösen. Ein fehlgeschlagener Änderungsscan wird ohne neue Ereignisse nach einem und dann zwei Intervallen bis zur bestehenden Grenze von drei Fehlern erneut versucht.
+Bei fortlaufenden Importen kann ein Pfad, der ein volles Intervall unverändert blieb, nach vier Intervallen (standardmäßig 120 Sekunden) einen Scan auslösen. Ein fehlgeschlagener Änderungsscan wird ohne neue Ereignisse nach einem und dann zwei Intervallen bis zur bestehenden Grenze von drei Fehlern erneut versucht. Dateien, die beim Start eines solchen Scans noch Ereignisse erhalten, werden ausgelassen und gescannt, sobald sie unverändert bleiben. Ein fehlgeschlagener Anfangsscan wird ebenso erneut versucht und behält seine Anfangsoptionen, einschließlich `--force`.
 
 **`--resume`** setzt auch einen Scan fort, der durch Absturz, Speichermangel oder Stromausfall beendet wurde: einen Lauf, der noch als `running` markiert ist und dessen Heartbeat älter als `processing.scan_stale_seconds` ist (Standard 120). Es verwendet die Verzeichnisse dieses Laufs erneut. Mit `--force` überspringt es Dateien, die seit dem Start des Laufs bereits neu bewertet wurden. Es verweigert den Start, wenn ein anderer Scan noch aktiv zu sein scheint.
 

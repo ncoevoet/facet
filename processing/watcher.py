@@ -261,12 +261,15 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
         logger.info("Watching %d of %d directories", len(active_watches), len(set(directories)))
         if initial_scan:
             # A failing initial scan counts as the streak's first failure, so a
-            # broken install cannot watch forever while every scan crashes.
+            # broken install cannot watch forever while every scan crashes. It is
+            # retried with its own flags, like a busy one, so a failed --force is
+            # not silently replaced by incremental scans.
             outcome = _run_scan('initial', initial_cmd, timeout=None)
             if outcome is _LIBRARY_BUSY:
                 initial_retry_at = time.monotonic() + debounce_seconds
             elif outcome is False:
                 consecutive_failures = 1
+                initial_retry_at = time.monotonic() + debounce_seconds
         logger.info("Watch mode active - scanning after %ds of quiet or after %ds with settled files "
                     "(Ctrl+C to stop)", debounce_seconds, MAX_DEBOUNCE_WINDOWS * debounce_seconds)
         while True:

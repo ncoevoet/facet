@@ -917,6 +917,31 @@ def test_capped_scan_and_retry_exclude_paths_still_receiving_events(monkeypatch,
     assert not any(os.path.exists(manifest) for manifest in manifests)
 
 
+def test_a_failed_initial_scan_retries_with_its_flags_without_new_events(monkeypatch, tmp_path):
+    native = _FakeObserver()
+    monkeypatch.setattr(watchdog.observers, 'Observer', lambda: native)
+    clock = [0]
+    monkeypatch.setattr(watcher.time, 'monotonic', lambda: clock[0])
+    runs = []
+    codes = iter([1, 0])
+
+    def run(cmd, **kwargs):
+        runs.append((clock[0], cmd))
+        return SimpleNamespace(returncode=next(codes))
+
+    def tick(seconds):
+        clock[0] += 10
+        if clock[0] > 60:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(watcher.subprocess, 'run', run)
+    monkeypatch.setattr(watcher.time, 'sleep', tick)
+    db_path = str(tmp_path / 'photos.db')
+    assert watcher.run_watch_loop(['/library'], db_path, debounce_seconds=30, initial_scan_args=['--force'])
+    forced = _build_scan_command(['/library'], db_path, None) + ['--force']
+    assert runs == [(0, forced), (30, forced)]
+
+
 def test_the_initial_scan_and_its_retry_are_never_timed_out(monkeypatch, tmp_path):
     """A first watch over a large library (or an initial --force) legitimately
     runs past the hung-scan timeout, and a killed initial scan is never retried:
