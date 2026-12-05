@@ -123,7 +123,7 @@ describe('AuthService', () => {
       if (key === 'facet_auth_cookie_uncertain') throw new DOMException('Storage is full', 'QuotaExceededError');
     });
 
-    expect(await service.login('password', 'other')).toBe('unavailable');
+    expect(await service.login('password', 'other')).toBe('storage');
     httpTesting.expectNone('/api/auth/login');
     expect(service.status()).toBe(mockStatus);
   });

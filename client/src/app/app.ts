@@ -115,7 +115,8 @@ export class EditionDialogComponent {
     this.error.set(
       outcome === 'unavailable' ? I18N.auth.config_unreadable
         : outcome === 'rate_limited' ? I18N.errors.rate_limited
-          : I18N.edition.invalid_password,
+          : outcome === 'storage' ? I18N.auth.storage_blocked
+            : I18N.edition.invalid_password,
     );
   }
 }

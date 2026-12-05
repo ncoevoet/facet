@@ -43,8 +43,12 @@ interface LoginResponse {
  * routes answer 429 from `_login_limiter.is_allowed()` before the password is
  * ever checked, so it is never a wrong password either -- and retyping one
  * only extends the lockout window.
+ *
+ * `'storage'` means the browser refused to store the credential (blocked site
+ * data, private mode, full quota) before or after the request: neither the
+ * password nor the server is at fault.
  */
-export type LoginOutcome = 'ok' | 'invalid' | 'unavailable' | 'rate_limited';
+export type LoginOutcome = 'ok' | 'invalid' | 'unavailable' | 'rate_limited' | 'storage';
 
 /** Slack allowed on the client's own clock before it judges a token dead. The
  *  verdict that matters is the server's; a browser clock running ahead would
@@ -431,6 +435,7 @@ export class AuthService {
    * never bad credentials either.
    */
   private classifyLoginError(err: unknown): LoginOutcome {
+    if (err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'SecurityError')) return 'storage';
     if (!(err instanceof HttpErrorResponse)) return 'unavailable';
     if (err.status < 400 || err.status >= 500) return 'unavailable';
     return err.status === 429 ? 'rate_limited' : 'invalid';

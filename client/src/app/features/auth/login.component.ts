@@ -87,6 +87,8 @@ export class LoginComponent {
         // The rate limiter rejected the request before any password check ran.
         // Retyping "invalid" credentials here would only extend the lockout.
         this.error.set(this.i18n.t(I18N.errors.rate_limited));
+      } else if (outcome === 'storage') {
+        this.error.set(this.i18n.t(I18N.auth.storage_blocked));
       } else {
         this.error.set(this.i18n.t(I18N.auth.invalid_credentials));
       }
