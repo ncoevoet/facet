@@ -71,9 +71,13 @@ def _culling_visibility_clause(conn, user_id):
     ``--auto-cull`` dry run must not migrate it) has no such photo to leave out.
     """
     vis_sql, vis_params = get_visibility_clause(user_id)
+    return _on_disk_culling_scope(conn, vis_sql), vis_params
+
+
+def _on_disk_culling_scope(conn, vis_sql):
     if vis_sql == NO_VISIBILITY_SQL or not table_exists(conn, 'photo_file_state'):
-        return vis_sql, vis_params
-    return f"({vis_sql}) AND {on_disk_sql()}", vis_params
+        return vis_sql
+    return f"({vis_sql}) AND {on_disk_sql()}"
 
 
 def _rejected_clause(user_id):
@@ -541,14 +545,13 @@ def _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejecte
     columns = list(dict.fromkeys(['path', *_CULLING_PHOTO_COLS, 'star_rating', 'is_favorite',
                                  'is_kept', 'is_rejected', 'is_burst_lead', 'burst_group_id', 'burst_reviewed']))
     personal = is_multi_user_enabled()
-    authorization_sql, authorization_params = get_visibility_clause(user_id)
     collection = source(columns, owner=(user_id or '') if personal else '', multi_user=personal,
-                        visibility_sql=authorization_sql, visibility_params=authorization_params,
+                        visibility_sql=vis_sql, visibility_params=vis_params,
                         file_state='on_disk' if table_exists(conn, 'photo_file_state') else None)
     album_sql, album_params = album_predicate(album_id)
     window, window_params = time_window_clauses(date_from, date_to)
     qualifier = ' AND '.join(['burst_reviewed IS NOT 1', *window])
-    member_where = f'burst_group_id IS NOT NULL AND ({vis_sql}) AND ({album_sql})'
+    member_where = f'burst_group_id IS NOT NULL AND ({_on_disk_culling_scope(conn, vis_sql)}) AND ({album_sql})'
     if exclude_rejected:
         member_where += ' AND COALESCE(photos.is_rejected,0)=0'
     member_params = [*vis_params, *album_params]
@@ -590,7 +593,7 @@ def _query_burst_groups(conn, vis_sql, vis_params, page=None, per_page=None, exc
                                            album_id, date_from, date_to)
         if logical is not None:
             return _query_logical_bursts(conn, logical, page, per_page)
-        return _query_physical_burst_groups(conn, vis_sql, vis_params, page, per_page, exclude_rejected,
+        return _query_physical_burst_groups(conn, _on_disk_culling_scope(conn, vis_sql), vis_params, page, per_page, exclude_rejected,
                                             user_id, album_id, date_from, date_to)
 
 
@@ -692,7 +695,7 @@ def get_burst_groups(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
+            vis_sql, vis_params = get_visibility_clause(user_id)
             formatted, total_groups, total_pages = _query_burst_groups(
                 conn, vis_sql, vis_params, page=page, per_page=per_page, user_id=user_id,
             )
@@ -988,6 +991,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
     logical = _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejected)
     if logical is not None:
         return conn.execute(f'SELECT COUNT(*) FROM ({logical.groups_sql})', logical.group_params).fetchone()[0]
+    vis_sql = _on_disk_culling_scope(conn, vis_sql)
     if exclude_rejected:
         from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
         row = conn.execute(
@@ -1670,7 +1674,8 @@ def api_culling_groups(
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
+            authorization_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql = _on_disk_culling_scope(conn, authorization_sql)
 
             if album_id is not None:
                 from api.routers.albums import _check_album_access
@@ -1740,7 +1745,7 @@ def api_culling_groups(
                     burst_groups = []
                     if group_by in ('all', 'burst'):
                         burst_groups = _fetch_unreviewed_burst_groups(
-                            conn, vis_sql, vis_params,
+                            conn, authorization_sql, vis_params,
                             page=None, per_page=None,
                             exclude_rejected=exclude_rejected, user_id=user_id,
                             album_id=album_id, date_from=date_from, date_to=date_to,
@@ -2184,7 +2189,8 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
     ``use_cache=False`` keeps the similar/scene computation from writing
     ``stats_cache``; ``path_scope`` confines their candidates in SQL.
     """
-    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
+    authorization_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql = _on_disk_culling_scope(conn, authorization_sql)
     if group_by == 'scene':
         groups = _fetch_scene_groups(
             conn, user_id=user_id, album_id=album_id,
@@ -2195,7 +2201,7 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
         groups = []
         if group_by in ('all', 'burst'):
             groups += _fetch_unreviewed_burst_groups(
-                conn, vis_sql, vis_params, page=None, per_page=None,
+                conn, authorization_sql, vis_params, page=None, per_page=None,
                 exclude_rejected=False, user_id=user_id,
                 album_id=album_id, date_from=date_from, date_to=date_to,
             )

@@ -1244,16 +1244,19 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
-    # --- Merge photo_file_state (trashed / moved / gone photos; additive only) ---
-    # Same contract as photo_manual_tags: a photo trashed on the viewer deployment
-    # stays hidden after a re-export, and one gone on the scan host is hidden there.
-    # Known limit: a file restored on the scan host stays hidden on the viewer.
+    # Use the attached source snapshot for imported marks. Local viewer marks
+    # win even if the source changes its status or restores the original.
     if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
         dest_conn.execute(
-            "INSERT OR IGNORE INTO main.photo_file_state "
-            "(photo_path, state, changed_at) "
-            "SELECT photo_path, state, changed_at FROM src.photo_file_state "
-            "WHERE photo_path IN (SELECT path FROM main.photos)"
+            "DELETE FROM main.photo_file_state WHERE viewer_imported = 1 "
+            "AND NOT EXISTS (SELECT 1 FROM src.photo_file_state s WHERE s.photo_path = main.photo_file_state.photo_path)"
+        )
+        dest_conn.execute(
+            "INSERT INTO main.photo_file_state (photo_path, state, changed_at, viewer_imported) "
+            "SELECT photo_path, state, changed_at, 1 FROM src.photo_file_state "
+            "WHERE photo_path IN (SELECT path FROM main.photos) "
+            "ON CONFLICT(photo_path) DO UPDATE SET state = excluded.state, changed_at = excluded.changed_at "
+            "WHERE photo_file_state.viewer_imported = 1"
         )
     if 'photo_file_state' in dest_tables:
         gone_leads = [path for (path,) in dest_conn.execute(
@@ -1545,8 +1548,10 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
     if table_exists(dst_conn, 'organization_revisions'):
         dst_conn.execute("DELETE FROM organization_revisions WHERE kind='stack'")
     if table_exists(dst_conn, 'photo_file_state'):
-        # The durable file state and its timestamp ship. Source-local details do not.
-        dst_conn.execute('UPDATE photo_file_state SET moved_to = NULL, changed_by = NULL')
+        from db.schema import PHOTO_FILE_STATE_COLUMNS, _migrate_add_missing_columns
+        _migrate_add_missing_columns(dst_conn, 'photo_file_state', PHOTO_FILE_STATE_COLUMNS)
+        # A full copy starts with source-owned marks and no source-local detail.
+        dst_conn.execute('UPDATE photo_file_state SET moved_to = NULL, changed_by = NULL, viewer_imported = 1')
 
     # Drop source-private jobs, credentials, owner history, stacks and import receipts.
     # The destination builds its own import baselines below; incremental sync keeps

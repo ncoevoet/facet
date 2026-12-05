@@ -110,7 +110,7 @@ def record(conn, entries, user_id=None) -> int:
     conn.executemany(
         "INSERT INTO photo_file_state (photo_path, state, moved_to, changed_by) VALUES (?, ?, ?, ?) "
         "ON CONFLICT(photo_path) DO UPDATE SET state = excluded.state, moved_to = excluded.moved_to, "
-        "changed_at = datetime('now'), changed_by = excluded.changed_by",
+        "changed_at = datetime('now'), changed_by = excluded.changed_by, viewer_imported = 0",
         rows)
     return len(rows)
 

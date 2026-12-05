@@ -378,3 +378,36 @@ class TestViewerDbFileStateMerge:
 
         with sqlite3.connect(out) as conn:
             assert conn.execute('SELECT path FROM photos WHERE is_sequence_lead=1').fetchall() == [(survivor,)]
+
+    def test_source_restore_clears_only_source_owned_marks_across_exports(self, tmp_path):
+        from db import file_state
+
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y'), ('c.jpg', 'z')])
+        a, b, c = (str(tmp_path / f'{name}.jpg') for name in 'abc')
+        out = str(tmp_path / 'viewer.db')
+        with sqlite3.connect(src) as conn:
+            file_state.record(conn, [(a, 'missing', None), (b, 'missing', None)])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            file_state.record(conn, [(b, 'moved', '/viewer/b.jpg')], 'viewer-operator')
+        with sqlite3.connect(src) as conn:
+            file_state.clear(conn, [a, b])
+            file_state.record(conn, [(c, 'missing', None)])
+            conn.execute("INSERT INTO photo_file_state (photo_path, state) VALUES (NULL, 'missing')")
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert set(conn.execute('SELECT photo_path, state, moved_to, changed_by FROM photo_file_state')) == {
+                (b, 'moved', '/viewer/b.jpg', 'viewer-operator'), (c, 'missing', None, None),
+            }
+
+        with sqlite3.connect(src) as conn:
+            file_state.record(conn, [(c, 'trashed', None)])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert conn.execute('SELECT state FROM photo_file_state WHERE photo_path=?', (c,)).fetchone() == ('trashed',)
+
+        with sqlite3.connect(src) as conn:
+            file_state.clear(conn, [c])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert conn.execute('SELECT photo_path, state FROM photo_file_state').fetchall() == [(b, 'moved')]

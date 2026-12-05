@@ -1102,6 +1102,7 @@ PHOTO_FILE_STATE_COLUMNS = [
     ('moved_to', 'TEXT'),
     ('changed_at', "TEXT DEFAULT (datetime('now'))"),
     ('changed_by', 'TEXT'),
+    ('viewer_imported', 'INTEGER NOT NULL DEFAULT 0 CHECK (viewer_imported IN (0, 1))'),
 ]
 
 # Sticky per-set panorama override — a side table for the same reason as
