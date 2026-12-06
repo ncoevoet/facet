@@ -31,6 +31,8 @@
 | `python facet.py /path --watch` | Reescaneia quando novas fotos aparecem (requer `pip install watchdog`; `--watch-debounce N`, padrão 30s) |
 | `python facet.py /path --force-low-space` | Ignora a verificação de espaço livre antes do escaneamento |
 
+Durante uma importação contínua, um caminho estável por um intervalo inteiro pode iniciar um escaneamento após quatro intervalos (120 segundos por padrão). Um escaneamento iniciado por mudanças que falhar é repetido sem novos eventos, após um e depois dois intervalos, até o limite de três falhas. Os arquivos que ainda recebem eventos quando esse escaneamento começa ficam de fora e são escaneados quando se estabilizam. Um escaneamento inicial que falhar é repetido da mesma forma e mantém as opções iniciais, incluindo `--force`.
+
 **`--resume`** também recupera um escaneamento encerrado por uma queda, falta de memória ou falta de energia: uma execução ainda marcada como `running` cujo heartbeat é mais antigo que `processing.scan_stale_seconds` (padrão 120). Ele reutiliza os diretórios dessa execução. Com `--force`, ignora os arquivos já repontuados desde o início da execução. Recusa-se a iniciar se outro escaneamento parecer ativo.
 
 Sem caminhos explícitos, `--resume` ignora execuções sem diretórios de escaneamento reutilizáveis, inclusive as novas tentativas baseadas em listas de trabalho. Se não houver nenhum escaneamento de diretórios a retomar, informe os diretórios explicitamente ou use `--retry-failed` para tentar novamente arquivos individuais.

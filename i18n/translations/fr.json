@@ -1112,6 +1112,7 @@
     "invalid_credentials": "Identifiants invalides",
     "error": "Échec de la connexion",
     "config_unreadable": "La configuration du serveur n'a pas pu être lue — consultez le journal du serveur",
+    "storage_blocked": "Ce navigateur bloque le stockage du site, la connexion ne peut donc pas être conservée — autorisez les données de site pour cette page ou quittez la navigation privée",
     "user_menu": "Menu utilisateur"
   },
   "gallery": {

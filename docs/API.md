@@ -434,7 +434,7 @@ Shared by `POST /api/export/sidecars`, `POST /api/lightroom/manifest` and `POST 
 | Endpoint | Description |
 |----------|-------------|
 | `GET /health` | Server health check |
-| `GET /ready` | Server readiness check |
+| `GET /ready` | Server readiness check. The vector check reports `unpopulated` for an empty library, `not_indexed` when photos exist without vector index entries, and `unavailable` for extension or query failures. The latter two are listed as degraded. |
 | `GET /metrics` | Prometheus-format metrics: photo counts, embedding coverage, DB size, process memory |
 
 ## Internationalization

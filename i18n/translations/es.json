@@ -1112,6 +1112,7 @@
     "invalid_credentials": "Credenciales incorrectas",
     "error": "Error de inicio de sesión",
     "config_unreadable": "No se pudo leer la configuración del servidor — consulte el registro del servidor",
+    "storage_blocked": "Este navegador bloquea el almacenamiento del sitio, por lo que no se puede mantener la sesión — permita los datos del sitio para esta página o salga de la navegación privada",
     "user_menu": "Menú de usuario"
   },
   "gallery": {

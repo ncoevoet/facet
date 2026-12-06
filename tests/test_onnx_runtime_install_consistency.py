@@ -102,7 +102,7 @@ class TestInstallShVerify:
     def test_run_outside_the_repo_root_the_check_could_not_run_and_says_so(self, tmp_path):
         """The wrapper cannot import ``diagnostics`` from another directory: exit 2, never the 'not on CUDA' code."""
         code = _code("install.sh")
-        snippet = code[code.index("$PYTHON -c '", code.index("ORT_REPORT=")) + len("$PYTHON -c '"):]
+        snippet = code[code.index("\"$PYTHON\" -c '", code.index("ORT_REPORT=")) + len("\"$PYTHON\" -c '"):]
         snippet = snippet[:snippet.index("'")]
         result = subprocess.run([sys.executable, "-c", snippet], cwd=tmp_path, capture_output=True, text=True,
                                 env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": ""}, check=False)
@@ -114,10 +114,10 @@ class TestInstallShOrder:
     def test_the_swap_runs_after_every_install_that_pulls_the_cpu_build(self):
         """insightface (``requirements.restricted.txt``) requires plain onnxruntime and overwrites the GPU one."""
         code = _code("install.sh")
-        restricted = _position(code, "install -r requirements.txt -r requirements.restricted.txt")
+        restricted = _position(code, '"${INSTALLER[@]}" -r requirements.txt -r requirements.restricted.txt')
         transformers = _position(code, '"transformers>=')
-        uninstall = _position(code, "$UNINSTALLER onnxruntime onnxruntime-gpu")
-        install = _position(code, '$INSTALLER install "$ONNX_PACKAGE"')
+        uninstall = _position(code, '"${UNINSTALLER[@]}" onnxruntime onnxruntime-gpu')
+        install = _position(code, '"${INSTALLER[@]}" "$ONNX_PACKAGE"')
         verify = _position(code, 'info "Verifying installation..."')
         assert restricted < uninstall
         assert transformers < uninstall
@@ -126,11 +126,11 @@ class TestInstallShOrder:
     def test_the_opencv_swap_runs_after_every_install_that_can_pull_opencv_python(self):
         """requirements.txt, insightface and facexlib pull the GUI wheel into the headless one's ``cv2/``; the last wins."""
         code = _code("install.sh")
-        restricted = _position(code, "install -r requirements.txt -r requirements.restricted.txt")
+        restricted = _position(code, '"${INSTALLER[@]}" -r requirements.txt -r requirements.restricted.txt')
         transformers = _position(code, '"transformers>=')
-        ort_install = _position(code, '$INSTALLER install "$ONNX_PACKAGE"')
-        uninstall = _position(code, "$UNINSTALLER opencv-python opencv-python-headless")
-        install = _position(code, '$INSTALLER install --no-deps "opencv-python-headless==$CV_VER"')
+        ort_install = _position(code, '"${INSTALLER[@]}" "$ONNX_PACKAGE"')
+        uninstall = _position(code, '"${UNINSTALLER[@]}" opencv-python opencv-python-headless')
+        install = _position(code, '"${INSTALLER[@]}" --no-deps "opencv-python-headless==$CV_VER"')
         verify = _position(code, 'info "Verifying installation..."')
         assert restricted < uninstall
         assert transformers < uninstall
@@ -157,25 +157,34 @@ def _smi(version):
 
 
 _STUBS = {
-    "python3.12": '''#!/bin/bash
-if [ "$1" = "--version" ]; then echo "Python 3.12.3"; exit 0; fi
+    "python": '''#!/bin/bash
+if [ "$1" = "--version" ]; then echo "Python 3.13.1"; exit 0; fi
+if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
+  shift 2
+  echo "CMD pip $*" >> "$LOG"
+  exit 0
+fi
 if [ "$1" = "-c" ]; then
   case "$2" in
     *version_info*) exec "$REAL_PYTHON" -c "$2";;
     *verify_onnx_runtime*) echo "CMD verify-ort" >> "$LOG"; [ -n "$FAKE_ORT_OUT" ] && printf '%b\\n' "$FAKE_ORT_OUT"; exit "${FAKE_ORT_RC:-1}";;
     *importlib.metadata*) printf '%s' "$FAKE_CV_VER"; exit 0;;
-    "import torch,"*) exit "${FAKE_CORE_RC:-0}";;
+    "import torch,"*) echo "CMD verify-core" >> "$LOG"; exit "${FAKE_CORE_RC:-0}";;
     *) exit 0;;
   esac
 fi
-exit 0
+exit 1
+''',
+    "python3.12": '''#!/bin/bash
+echo "CMD unexpected-system-python" >> "$LOG"
+exit 1
 ''',
     "uv": '''#!/bin/bash
 [ "$1" = "--version" ] && { echo "uv 0.9"; exit 0; }
-echo "CMD uv $*" >> "$LOG"
-''',
-    "pip": '''#!/bin/bash
-echo "CMD pip $*" >> "$LOG"
+[ "$3" = "--python" ] && [ "$4" = "$VIRTUAL_ENV/bin/python" ] || exit 1
+action="$2"
+shift 4
+echo "CMD uv pip $action $*" >> "$LOG"
 ''',
     "uname": '''#!/bin/bash
 case "$1" in -s) echo "${FAKE_OS:-Linux}";; -m) echo "${FAKE_ARCH:-x86_64}";; *) /usr/bin/uname "$@";; esac
@@ -201,13 +210,16 @@ def run_install(tmp_path):
     for name, body in _STUBS.items():
         (stubs / name).write_text(body, encoding="utf-8")
         (stubs / name).chmod(stubs.stat().st_mode | stat.S_IXUSR)
+    venv = tmp_path / "active env"
+    (venv / "bin").mkdir(parents=True)
+    (stubs / "python").rename(venv / "bin" / "python")
     workdir = tmp_path / "work"
     workdir.mkdir()
 
     def run(*args, **fake):
         log = tmp_path / "commands.log"
         log.write_text("", encoding="utf-8")
-        env = {"HOME": str(tmp_path), "PATH": f"{stubs}:/usr/bin:/bin", "VIRTUAL_ENV": "/fake/venv",
+        env = {"HOME": str(tmp_path), "PATH": f"{stubs}:/usr/bin:/bin", "VIRTUAL_ENV": str(venv),
                "LOG": str(log), "REAL_PYTHON": sys.executable}
         env.update({f"FAKE_{key.upper()}": str(value) for key, value in fake.items()})
         result = subprocess.run(["bash", str(ROOT / "install.sh"), "--skip-client", *args], cwd=workdir, env=env,
@@ -225,6 +237,18 @@ def _ort_commands(commands):
 
 class TestInstallShRuns:
     """Which ONNX Runtime each install.sh path ends on, with the package managers stubbed out."""
+
+    def test_explicit_cpu_uses_the_active_venv_for_checks(self, run_install, tmp_path):
+        rc, commands, output = run_install("--cpu", "--no-uv", cv_ver="5.0.0.93")
+        assert rc == 0
+        assert "Python: Python 3.13.1" in output
+        assert "verify-core" in commands
+        assert "unexpected-system-python" not in commands
+        assert "pip check may report missing opencv-python" in output
+        marker = tmp_path / "active env" / ".facet-cpu-install"
+        assert marker.is_file()
+        assert run_install()[0] == 0
+        assert not marker.exists()
 
     @pytest.mark.parametrize("flags, installer, uninstall", [
         ([], "uv pip", "uv pip uninstall onnxruntime onnxruntime-gpu"),
@@ -325,7 +349,7 @@ def _opencv_commands(commands):
 
 def _cv_ver_snippet():
     """The Python install.sh runs to read the installed OpenCV version, exactly as it is written there."""
-    opener = "CV_VER=$($PYTHON -c '"
+    opener = "CV_VER=$(\"$PYTHON\" -c '"
     code = _code("install.sh")
     start = _position(code, opener) + len(opener)
     return code[start:code.index("'", start)]

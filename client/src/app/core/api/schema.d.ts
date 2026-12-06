@@ -6050,7 +6050,7 @@ export interface paths {
          *     fast paths are unavailable — load balancers should keep routing traffic.
          *     The ``degraded`` array lists subsystems running in fallback mode so
          *     operators can see "did the production deploy actually wire up
-         *     sqlite-vec?" with one curl.
+         *     sqlite-vec?" with one curl. An unpopulated vector index is normal on a fresh library.
          *
          *     Reference implementation of the get_async_db() migration pattern: the
          *     endpoint is fully async, opens an aiosqlite connection, runs a trivial

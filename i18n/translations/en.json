@@ -1137,6 +1137,7 @@
     "invalid_credentials": "Invalid credentials",
     "error": "Login failed",
     "config_unreadable": "Server configuration could not be read — check the server log",
+    "storage_blocked": "This browser is blocking site storage, so you cannot stay signed in — allow site data for this page or leave private browsing",
     "user_menu": "User menu"
   },
   "gallery": {

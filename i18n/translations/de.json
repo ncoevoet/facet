@@ -1112,6 +1112,7 @@
     "invalid_credentials": "Ungültige Anmeldedaten",
     "error": "Anmeldung fehlgeschlagen",
     "config_unreadable": "Serverkonfiguration konnte nicht gelesen werden — prüfen Sie das Serverprotokoll",
+    "storage_blocked": "Dieser Browser blockiert den Website-Speicher, daher kann die Anmeldung nicht bestehen bleiben — erlauben Sie Websitedaten für diese Seite oder verlassen Sie den privaten Modus",
     "user_menu": "Benutzermenü"
   },
   "gallery": {

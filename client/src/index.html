@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <script>
     // Apply light-mode class before first paint to match persisted theme
-    (function(){var d=localStorage.getItem('facet_dark_mode');var light=d==='false'||(d===null&&!window.matchMedia('(prefers-color-scheme: dark)').matches);if(light)document.documentElement.classList.add('light-mode')})();
+    (function(){var d=null;try{d=localStorage.getItem('facet_dark_mode')}catch{};var light=d==='false'||(d===null&&!window.matchMedia('(prefers-color-scheme: dark)').matches);if(light)document.documentElement.classList.add('light-mode')})();
   </script>
 </head>
 <body>

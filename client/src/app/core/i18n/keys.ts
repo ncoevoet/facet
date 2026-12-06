@@ -1151,6 +1151,7 @@ export const I18N = {
     invalid_credentials: "auth.invalid_credentials",
     error: "auth.error",
     config_unreadable: "auth.config_unreadable",
+    storage_blocked: "auth.storage_blocked",
     user_menu: "auth.user_menu",
   },
   gallery: {

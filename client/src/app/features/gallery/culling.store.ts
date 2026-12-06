@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { updateMapSignal, deleteMapKey } from '../../shared/utils/map-signal';
 import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory, StalenessGuard } from '../../core/services/staleness-guard.service';
@@ -85,23 +86,18 @@ export type GroupBy = typeof GROUP_BY_VALUES[number];
 const SORT_VALUES = ['easiest', 'redundant', 'best', 'recent', 'needs_comparisons', 'chronological'];
 
 export function readStoredGroupBy(): GroupBy {
-  const v = localStorage.getItem(CULL_GROUP_BY_KEY);
+  const v = localSettings.getItem(CULL_GROUP_BY_KEY);
   return (GROUP_BY_VALUES as readonly string[]).includes(v ?? '') ? v as GroupBy : 'all';
 }
 
 export function readStoredSort(): string {
-  const v = localStorage.getItem(CULL_SORT_KEY);
+  const v = localSettings.getItem(CULL_SORT_KEY);
   return v && SORT_VALUES.includes(v) ? v : 'easiest';
 }
 
 /** The stored strictness when it is an integer in 0..100, else null; a blocked localStorage reads as nothing stored. */
 export function readStoredStrictnessOrNull(): number | null {
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(CULL_STRICTNESS_KEY);
-  } catch {
-    return null;
-  }
+  const raw = localSettings.getItem(CULL_STRICTNESS_KEY);
   if (raw === null || !/^\d{1,3}$/.test(raw)) return null;
   const value = Number(raw);
   return value <= 100 ? value : null;
@@ -114,7 +110,7 @@ export function readStoredStrictness(): number {
 
 /** Stored sort direction. '' means "whatever the active mode naturally does". */
 export function readStoredSortDirection(): '' | 'asc' | 'desc' {
-  const v = localStorage.getItem(CULL_SORT_DIR_KEY);
+  const v = localSettings.getItem(CULL_SORT_DIR_KEY);
   return v === 'asc' || v === 'desc' ? v : '';
 }
 
@@ -719,7 +715,7 @@ export class CullingStore {
   private readonly passTimers = new Map<string, { timeoutId: ReturnType<typeof setTimeout>; intervalId: ReturnType<typeof setInterval>; onElapsed: () => Promise<void> | void; commit: boolean; onCancel?: () => void }>();
 
   /** Active preset id ('' = custom / none). Persisted; re-applied on open. */
-  readonly selectedProfile = signal<string>(localStorage.getItem(CULL_PROFILE_KEY) ?? '');
+  readonly selectedProfile = signal<string>(localSettings.getItem(CULL_PROFILE_KEY) ?? '');
   /** The preset the current scope's own content argues for
    *  (GET /culling/suggest_profile), or null while none was inferred. */
   readonly profileSuggestion = signal<ProfileSuggestion | null>(null);
@@ -1039,7 +1035,7 @@ export class CullingStore {
     // still supplies its other knobs (the keeper floor), and a later no-knob `auto_cull` uses the pair.
     if (request.profile) {
       this.selectedProfile.set(request.profile);
-      localStorage.setItem(CULL_PROFILE_KEY, request.profile);
+      localSettings.setItem(CULL_PROFILE_KEY, request.profile);
       this.profileChosen.set(true);
     }
     if (request.strictness != null) {
@@ -1145,8 +1141,8 @@ export class CullingStore {
       this.scopeTo.set(prev.to);
       this.scopeScene.set(prev.scene);
       this.selectedProfile.set(prev.profile);
-      if (prev.profile) localStorage.setItem(CULL_PROFILE_KEY, prev.profile);
-      else localStorage.removeItem(CULL_PROFILE_KEY);
+      if (prev.profile) localSettings.setItem(CULL_PROFILE_KEY, prev.profile);
+      else localSettings.removeItem(CULL_PROFILE_KEY);
       this.notice$.next({ key: I18N.culling.error_loading, duration: 2000 });
       return;
     }
@@ -1769,18 +1765,14 @@ export class CullingStore {
   /** The one writer of the strictness: the slider, a preset and a shown plan all store what they set. */
   setStrictness(value: number): void {
     this.strictnessState.set(value);
-    try {
-      localStorage.setItem(CULL_STRICTNESS_KEY, String(value));
-    } catch {
-      // Storage full or blocked: the value still applies for this visit.
-    }
+    localSettings.setItem(CULL_STRICTNESS_KEY, String(value));
   }
 
   /** Moving a knob by hand drops the preset label — the mix is now custom. */
   clearProfileSelection(): void {
     if (this.selectedProfile()) {
       this.selectedProfile.set('');
-      localStorage.removeItem(CULL_PROFILE_KEY);
+      localSettings.removeItem(CULL_PROFILE_KEY);
     }
   }
 
@@ -1831,7 +1823,7 @@ export class CullingStore {
     if (!this.cullWritesAllowed()) return;
     this.selectedProfile.set(p.id);
     if (persist) {
-      localStorage.setItem(CULL_PROFILE_KEY, p.id);
+      localSettings.setItem(CULL_PROFILE_KEY, p.id);
       this.profileChosen.set(true);
     }
     if (p.strictness != null) this.setStrictness(p.strictness);

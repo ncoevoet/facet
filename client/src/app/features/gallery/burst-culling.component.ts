@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
 import { RecomputePoller } from '../../shared/utils/recompute-poller';
 import { DarkroomRenditions } from './darkroom-renditions';
@@ -99,7 +100,7 @@ function parseStackReviewFilters(raw: string | null): Record<string, string> {
 
 /** Stored face-panel slider value (0-10); 0 = highlight filter off. */
 function readStoredFaceMin(key: string): number {
-  const v = Number(localStorage.getItem(key));
+  const v = Number(localSettings.getItem(key));
   return Number.isFinite(v) && v >= 0 && v <= 10 ? v : 0;
 }
 
@@ -113,7 +114,7 @@ const FACE_SIZE_DEFAULT_PX = 112;
 /** Stored face close-up size (px); falls back to the default on anything
  *  not on the slider's step grid within [min, max]. */
 function readStoredFaceSize(): number {
-  const v = Number(localStorage.getItem(CULL_FACE_SIZE_KEY));
+  const v = Number(localSettings.getItem(CULL_FACE_SIZE_KEY));
   const onStep = (v - FACE_SIZE_MIN_PX) % FACE_SIZE_STEP_PX === 0;
   return Number.isFinite(v) && v >= FACE_SIZE_MIN_PX && v <= FACE_SIZE_MAX_PX && onStep
     ? v
@@ -1898,10 +1899,10 @@ export class BurstCullingComponent implements OnDestroy {
   );
 
   /** One-line swipe hint, shown until the user says they have read it. */
-  protected readonly swipeHintDismissed = signal(localStorage.getItem(CULL_SWIPE_HINT_KEY) === 'true');
+  protected readonly swipeHintDismissed = signal(localSettings.getItem(CULL_SWIPE_HINT_KEY) === 'true');
 
   protected dismissSwipeHint(): void {
-    localStorage.setItem(CULL_SWIPE_HINT_KEY, 'true');
+    localSettings.setItem(CULL_SWIPE_HINT_KEY, 'true');
     this.swipeHintDismissed.set(true);
   }
   /** True while the darkroom dialog is the document's fullscreen element. */
@@ -1919,7 +1920,7 @@ export class BurstCullingComponent implements OnDestroy {
   /** Keyboard-shortcut legend in the darkroom header. Hidden by default (it was
    *  permanent chrome noise, and the French labels reflowed to two rows at
    *  1280-1440px); persisted like the rest of the toolbar prefs above. */
-  protected readonly legendVisible = signal(localStorage.getItem(CULL_LEGEND_KEY) === 'true');
+  protected readonly legendVisible = signal(localSettings.getItem(CULL_LEGEND_KEY) === 'true');
 
   /** Focus peaking over the darkroom frames (P). Session-only, like the compare
    *  mode and the style preview; legend and loupe preferences are remembered. */
@@ -1928,7 +1929,7 @@ export class BurstCullingComponent implements OnDestroy {
    *  by default (unlike the grid's own loupe toggle, which defaults off) and
    *  persisted, unlike the rest of the darkroom's session-only view toggles —
    *  it's a pixel-peeking aid a culler wants to keep set the way they left it. */
-  protected readonly darkroomLoupeActive = signal(localStorage.getItem(CULL_DARKROOM_LOUPE_KEY) !== 'false');
+  protected readonly darkroomLoupeActive = signal(localSettings.getItem(CULL_DARKROOM_LOUPE_KEY) !== 'false');
   /** Shared zoom level for every darkroom loupe instance (single pane, compare
    *  panes, face strip) — same signal the spec calls for, from the same
    *  createLoupeState() the grid uses. */
@@ -1942,7 +1943,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleDarkroomLoupe(): void {
     const next = !this.darkroomLoupeActive();
     this.darkroomLoupeActive.set(next);
-    localStorage.setItem(CULL_DARKROOM_LOUPE_KEY, String(next));
+    localSettings.setItem(CULL_DARKROOM_LOUPE_KEY, String(next));
   }
   /** Composition grid: off → rule of thirds → golden ratio (G). Session-only. */
   protected readonly gridMode = signal<GridMode>('');
@@ -2065,7 +2066,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleLegend(): void {
     const next = !this.legendVisible();
     this.legendVisible.set(next);
-    localStorage.setItem(CULL_LEGEND_KEY, String(next));
+    localSettings.setItem(CULL_LEGEND_KEY, String(next));
   }
 
   /** Cycle the composition grid: off → rule of thirds → golden ratio. */
@@ -2119,12 +2120,12 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onFaceEyesMinChange(value: number): void {
     this.faceEyesMin.set(value);
-    localStorage.setItem(CULL_FACE_EYES_KEY, String(value));
+    localSettings.setItem(CULL_FACE_EYES_KEY, String(value));
   }
 
   protected onFaceSmileMinChange(value: number): void {
     this.faceSmileMin.set(value);
-    localStorage.setItem(CULL_FACE_SMILE_KEY, String(value));
+    localSettings.setItem(CULL_FACE_SMILE_KEY, String(value));
   }
 
   /** Face close-up display size (px), persisted browser preference. */
@@ -2135,7 +2136,7 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onFaceSizeChange(value: number): void {
     this.faceSize.set(value);
-    localStorage.setItem(CULL_FACE_SIZE_KEY, String(value));
+    localSettings.setItem(CULL_FACE_SIZE_KEY, String(value));
   }
 
   /** A pointer drag (or a plain click) on a face-strip slider leaves the thumb
@@ -2198,7 +2199,7 @@ export class BurstCullingComponent implements OnDestroy {
   });
 
   /** Content-category to cull ('' = all). Filters the visible group list client-side. Persisted. */
-  protected readonly categoryFilter = signal(localStorage.getItem(CULL_CATEGORY_KEY) ?? '');
+  protected readonly categoryFilter = signal(localSettings.getItem(CULL_CATEGORY_KEY) ?? '');
 
   /** Distinct categories among loaded groups, for the header filter select. */
   protected readonly availableCategories = computed<string[]>(() => {
@@ -2752,13 +2753,13 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onCategoryFilterChange(value: string): void {
     this.categoryFilter.set(value);
-    localStorage.setItem(CULL_CATEGORY_KEY, value);
+    localSettings.setItem(CULL_CATEGORY_KEY, value);
     this.selectedGroupIndex.set(0);
   }
 
   protected onSortChange(value: string): void {
     this.cull.sortMode.set(value);
-    localStorage.setItem(CULL_SORT_KEY, value);
+    localSettings.setItem(CULL_SORT_KEY, value);
     this.selectedGroupIndex.set(0);
     this.cull.resetForReload();
   }
@@ -2768,7 +2769,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleSortDirection(): void {
     const next = this.sortAscending() ? 'desc' : 'asc';
     this.cull.sortDirection.set(next);
-    localStorage.setItem(CULL_SORT_DIR_KEY, next);
+    localSettings.setItem(CULL_SORT_DIR_KEY, next);
     this.selectedGroupIndex.set(0);
     this.cull.resetForReload();
   }
@@ -2777,7 +2778,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected onGroupByChange(value: GroupBy): void {
     if (value === this.cull.groupBy()) return;
     this.cull.groupBy.set(value);
-    localStorage.setItem(CULL_GROUP_BY_KEY, value);
+    localSettings.setItem(CULL_GROUP_BY_KEY, value);
     this.selectedGroupIndex.set(0);
     void this.router.navigate([], { queryParams: { group_by: value }, queryParamsHandling: 'merge' });
     this.cull.resetForReload();

@@ -1,3 +1,4 @@
+import { localSettings } from './shared/utils/local-settings';
 import { pathOf } from './shared/utils/url-path';
 import { Component, inject, computed, signal, effect, untracked, OnInit, ChangeDetectionStrategy, DestroyRef, ElementRef, viewChild, afterRenderEffect } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
@@ -114,7 +115,8 @@ export class EditionDialogComponent {
     this.error.set(
       outcome === 'unavailable' ? I18N.auth.config_unreadable
         : outcome === 'rate_limited' ? I18N.errors.rate_limited
-          : I18N.edition.invalid_password,
+          : outcome === 'storage' ? I18N.auth.storage_blocked
+            : I18N.edition.invalid_password,
     );
   }
 }
@@ -377,12 +379,12 @@ export class App implements OnInit {
   private async maybeAnnounceNewRelease(): Promise<void> {
     if (!this.auth.isEdition()) return;
     const now = Date.now();
-    const last = Number(localStorage.getItem(RELEASE_NOTICE_KEY)) || 0;
+    const last = Number(localSettings.getItem(RELEASE_NOTICE_KEY)) || 0;
     if (now - last < RELEASE_NOTICE_INTERVAL_MS) return;
     try {
       const res = await firstValueFrom(this.api.get<ReleaseCheck>('/updates/check'));
       if (!res?.update_available || !res.latest) return;
-      localStorage.setItem(RELEASE_NOTICE_KEY, String(now));
+      localSettings.setItem(RELEASE_NOTICE_KEY, String(now));
       const ref = this.snackBar.open(
         this.i18n.t(I18N.updates.available, { version: res.latest }),
         res.release_url ? this.i18n.t(I18N.updates.view) : '',
