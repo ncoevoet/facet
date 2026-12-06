@@ -490,3 +490,15 @@ def test_relink_clears_the_state_of_a_moved_photo(tmp_path):
     relink.apply_relinks(db, plan, config, acknowledge_plan=plan['plan_id'], acknowledge_unverified_identity=True)
 
     assert _states(db) == {}
+
+
+def test_a_scan_clears_the_state_of_files_it_finds_again():
+    """The scan pipeline is too heavy to run here; the recovery path is the call and its dry-run guard."""
+    import inspect
+
+    import facet
+
+    source = inspect.getsource(facet._run_scan_pipeline)
+    assert 'clear as clear_file_state' in source
+    guarded = source.split('if not args.dry_run:', 1)[1].split('# --retry-failed', 1)[0]
+    assert 'clear_file_state(conn, (_resolved(f) for f in all_files))' in guarded

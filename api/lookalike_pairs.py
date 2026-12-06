@@ -172,7 +172,7 @@ def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, dat
     stays: that is the missed case. ``best_path`` prefers a decided photo, so a deliberate keeper
     starts out kept.
     """
-    from api.db_helpers import album_filter_clause, get_visibility_clause, time_window_clauses
+    from api.db_helpers import album_filter_clause, get_visibility_clause, path_on_disk_clause, time_window_clauses
     from api.logical_collection import album_predicate
     from api.logical_culling import read_culling_labels, standalone_source
 
@@ -181,7 +181,7 @@ def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, dat
     logical = standalone_source(conn, user_id, extra=('clip_embedding', 'camera_model', 'date_taken'))
     album_sql, album_params = (album_filter_clause if logical is None else album_predicate)(album_id)
     from_sql, from_params = ('photos', []) if logical is None else (logical.sql, logical.params)
-    where = ' AND '.join(['clip_embedding IS NOT NULL', vis_sql, album_sql, *window_clauses])
+    where = ' AND '.join(['clip_embedding IS NOT NULL', vis_sql, path_on_disk_clause(conn), album_sql, *window_clauses])
     rows = conn.execute(
         f"""SELECT path, clip_embedding, camera_model, date_taken, aggregate
             FROM {from_sql} WHERE {where} ORDER BY date_taken DESC LIMIT ?""",

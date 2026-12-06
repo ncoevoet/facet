@@ -49,29 +49,34 @@ def path_on_disk_sql(path_col: str) -> str:
 
 
 def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility_params=()):
-    """Promote surviving panorama and burst frames in the caller's transaction.
+    """Promote a surviving frame wherever a gone photo was what the default view shows.
 
-    A bracket's base exposure is fixed. Access-scoped callers supply the same
+    The default gallery shows one frame per set: a burst or duplicate lead, a
+    panorama's marked middle frame, a bracket's base exposure (``ev_offset = 0``).
+    When that frame is gone the whole set would vanish, so the caller's
+    transaction promotes a survivor. Access-scoped callers supply the same
     visibility filter for both the removed leads and their possible replacements.
     """
     if not removed_paths:
         return
     from utils.panorama import KINDS
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
+    from utils.sequence import BRACKET
 
     removed = set(removed_paths)
     paths = list(removed)
-    bursts = {}
+    bursts, duplicates = {}, {}
     for offset in range(0, len(paths), _CHUNK):
         batch = paths[offset:offset + _CHUNK]
         placeholders = ','.join('?' * len(batch))
         leads = conn.execute(
-            "SELECT path, sequence_kind, sequence_group_id, is_sequence_lead, burst_group_id, is_burst_lead "
+            "SELECT path, sequence_kind, sequence_group_id, is_sequence_lead, burst_group_id, is_burst_lead, "
+            "duplicate_group_id, is_duplicate_lead, sequence_ev_offset "
             f"FROM photos WHERE path IN ({placeholders}) AND {visibility_sql} "
-            "AND (is_sequence_lead = 1 OR is_burst_lead = 1)",
+            "AND (is_sequence_lead = 1 OR is_burst_lead = 1 OR is_duplicate_lead = 1 "
+            f"OR (sequence_kind = '{BRACKET}' AND sequence_ev_offset = 0))",
             (*batch, *visibility_params),
         ).fetchall()
-        for path, kind, sequence, sequence_lead, burst, burst_lead in leads:
+        for path, kind, sequence, sequence_lead, burst, burst_lead, duplicate, duplicate_lead, ev_offset in leads:
             if sequence_lead and kind in KINDS:
                 members = conn.execute(
                     "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
@@ -83,20 +88,60 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
                     conn.execute('UPDATE photos SET is_sequence_lead = 0 WHERE path = ?', (path,))
                     conn.execute('UPDATE photos SET is_sequence_lead = 1 WHERE path = ?',
                                  (survivors[len(survivors) // 2],))
+            if kind == BRACKET and ev_offset == 0:
+                # shortcut: relabels the surviving frame nearest the base as 0 EV so the set stays
+                # visible; the next bracket pass recomputes every offset from the frames it finds.
+                members = conn.execute(
+                    "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
+                    f"AND {visibility_sql} AND {on_disk_sql()} "
+                    "ORDER BY ABS(COALESCE(sequence_ev_offset, 0)), path",
+                    (kind, sequence, *visibility_params),
+                )
+                survivors = [member for (member,) in members if member not in removed]
+                if survivors:
+                    conn.execute('UPDATE photos SET sequence_ev_offset = 0 WHERE path = ?', (survivors[0],))
             if burst_lead and burst is not None:
                 bursts.setdefault(burst, []).append(path)
-    for group, dead_paths in bursts.items():
+            if duplicate_lead and duplicate is not None:
+                duplicates.setdefault(duplicate, []).append(path)
+    _repick_group_leads(conn, 'burst_group_id', 'is_burst_lead', bursts, removed,
+                        "AND phash IS NOT NULL", visibility_sql, visibility_params)
+    _repick_group_leads(conn, 'duplicate_group_id', 'is_duplicate_lead', duplicates, removed,
+                        '', visibility_sql, visibility_params)
+
+
+def _repick_group_leads(conn, group_col, lead_col, groups, removed, extra_sql, visibility_sql, visibility_params):
+    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
+
+    for group, dead_paths in groups.items():
         cur = conn.execute(
-            f"SELECT path, is_burst_lead, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
-            f"WHERE burst_group_id = ? AND phash IS NOT NULL AND {visibility_sql} AND {on_disk_sql()}",
+            f"SELECT path, {lead_col}, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
+            f"WHERE {group_col} = ? {extra_sql} AND {visibility_sql} AND {on_disk_sql()}",
             (group, *visibility_params),
         )
         names = [column[0] for column in cur.description]
         survivors = [dict(zip(names, row)) for row in cur if row[0] not in removed]
         if survivors:
-            conn.executemany('UPDATE photos SET is_burst_lead = 0 WHERE path = ?', [(path,) for path in dead_paths])
-            if not any(row['is_burst_lead'] for row in survivors):
-                conn.execute('UPDATE photos SET is_burst_lead = 1 WHERE path = ?', (pick_lead(survivors)['path'],))
+            conn.executemany(f'UPDATE photos SET {lead_col} = 0 WHERE path = ?', [(path,) for path in dead_paths])
+            if not any(row[lead_col] for row in survivors):
+                conn.execute(f'UPDATE photos SET {lead_col} = 1 WHERE path = ?', (pick_lead(survivors)['path'],))
+
+
+def reassign_gone_leads(db_path) -> None:
+    """Re-pick the lead of every set whose lead is gone, after a grouping pass.
+
+    The burst, duplicate, bracket and panorama passes read every photo row, gone
+    ones included, so a rescan can elect a trashed frame again.
+    """
+    from db.connection import get_connection
+
+    with get_connection(db_path, row_factory=False) as conn:
+        if not table_exists(conn, 'photo_file_state'):
+            return
+        gone = [path for (path,) in conn.execute('SELECT photo_path FROM photo_file_state')]
+        if gone:
+            reassign_removed_leads(conn, gone)
+            conn.commit()
 
 
 def record(conn, entries, user_id=None) -> int:

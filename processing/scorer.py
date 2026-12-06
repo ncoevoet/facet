@@ -3467,6 +3467,9 @@ def process_bursts(db_path, config_path=None):
         logger.info("Burst state: %d rows changed", len(changes))
         logger.info("Assigned %d burst groups", group_id + 1 if last_grouped else group_id)
 
+    from db.file_state import reassign_gone_leads
+    reassign_gone_leads(db_path)
+
     # Emit plugin events for burst groups
     from plugins import get_plugin_manager
     pm = get_plugin_manager()

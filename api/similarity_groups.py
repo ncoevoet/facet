@@ -197,7 +197,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        scope_sql,
+        scope_sql, path_on_disk_clause,
     )
 
     sg_config = _get_similarity_config()
@@ -239,6 +239,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
             HIDE_BURSTS_SQL,
             "(similarity_reviewed IS NULL OR similarity_reviewed = 0)",
             vis_sql,
+            path_on_disk_clause(conn),
             album_sql,
             scope_fragment,
         ] + window_clauses

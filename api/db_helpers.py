@@ -36,7 +36,7 @@ from api.change_token import db_change_token
 from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
-from db.file_state import on_disk_sql
+from db.file_state import on_disk_sql, path_on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
 from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
@@ -1727,6 +1727,15 @@ def get_visibility_clause(user_id, table_alias='photos'):
 def on_disk_where():
     """``' AND <on disk>'``, or ``''`` on a schema that predates ``photo_file_state``."""
     return f' AND {on_disk_sql()}' if is_file_state_available() else ''
+
+
+def path_on_disk_clause(conn=None, path_col='path'):
+    """Photos still on disk, keyed on a path column rather than the ``photos`` rowid.
+
+    For a grouping feed that reads a derived source (the logical collection) as
+    well as ``photos``; a no-op on a schema that predates ``photo_file_state``.
+    """
+    return path_on_disk_sql(path_col) if is_file_state_available(conn) else '1=1'
 
 
 def on_disk_vis_where(vis_sql, vis_params):
