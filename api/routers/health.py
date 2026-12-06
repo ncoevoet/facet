@@ -7,6 +7,7 @@ and load balancers.
 
 import collections
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -89,6 +90,27 @@ def health():
     return {"status": "ok", "gallery_indexes": index_build_status()}
 
 
+async def _vector_readiness(conn) -> Literal["ok", "unpopulated", "not_indexed", "unavailable"]:
+    """Check the extension and index on this connection, without cached search state."""
+    try:
+        async with conn.execute("SELECT vec_version()") as cursor:
+            await cursor.fetchone()
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='photos_vec'"
+        ) as cursor:
+            has_index = await cursor.fetchone() is not None
+        if has_index:
+            async with conn.execute("SELECT 1 FROM photos_vec LIMIT 1") as cursor:
+                if await cursor.fetchone() is not None:
+                    return "ok"
+
+        # Keep readiness inexpensive on libraries where embeddings are disabled.
+        async with conn.execute("SELECT 1 FROM photos LIMIT 1") as cursor:
+            return "not_indexed" if await cursor.fetchone() is not None else "unpopulated"
+    except sqlite3.Error:
+        return "unavailable"
+
+
 @router.get("/ready")
 async def ready():
     """Readiness check — verifies the database is accessible and reports
@@ -98,7 +120,7 @@ async def ready():
     fast paths are unavailable — load balancers should keep routing traffic.
     The ``degraded`` array lists subsystems running in fallback mode so
     operators can see "did the production deploy actually wire up
-    sqlite-vec?" with one curl.
+    sqlite-vec?" with one curl. An unpopulated vector index is normal on a fresh library.
 
     Reference implementation of the get_async_db() migration pattern: the
     endpoint is fully async, opens an aiosqlite connection, runs a trivial
@@ -113,15 +135,10 @@ async def ready():
             await cursor.fetchone()
             await cursor.close()
             checks["database"] = "ok"
-            # Probe fast-path availability on the same async connection so a
-            # /ready call after a fresh restart populates the cached state
-            # before the first /api/search hits production traffic.
             try:
-                from api.routers.search import _check_vec_available, _has_fts
-                vec_ok = await _check_vec_available(conn)
-                fts_ok = await _has_fts(conn)
-                checks["vec"] = "ok" if vec_ok else "unavailable"
-                checks["fts"] = "ok" if fts_ok else "unavailable"
+                from api.routers.search import _has_fts
+                checks["vec"] = await _vector_readiness(conn)
+                checks["fts"] = "ok" if await _has_fts(conn) else "unavailable"
             except Exception:
                 logger.warning("Fast-path probe failed in /ready", exc_info=True)
     except Exception:
@@ -136,7 +153,7 @@ async def ready():
     if len(_ready_latency_samples) > _LATENCY_RING_SIZE:
         _ready_latency_samples.pop(0)
 
-    degraded = [name for name in ("vec", "fts") if checks.get(name) == "unavailable"]
+    degraded = [name for name in ("vec", "fts") if checks.get(name) in {"unavailable", "not_indexed"}]
     return {
         "status": "ready",
         "checks": checks,

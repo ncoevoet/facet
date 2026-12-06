@@ -559,6 +559,8 @@ Updating the code and rerunning `install.sh` rebuilds the gallery even when `cli
 | `--no-uv` | Use pip instead of uv |
 | `--commercial` | Commercial-safe install: skips insightface, pyiqa and ONNX Runtime, installs mediapipe with `--no-deps`; set `licensing.mode` to `commercial` yourself |
 
+The installer uses the active virtual environment for package installation and checks. It records an explicit `--cpu` choice for `--doctor`. The default installation keeps headless OpenCV as the sole `cv2` provider, so `pip check` may report that InsightFace or facexlib requires `opencv-python` even when `import cv2` succeeds.
+
 | Make target | Runs |
 |-------------|------|
 | `make install` / `make install-cpu` | `install.sh`, auto-detected or CPU-only |

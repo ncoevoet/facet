@@ -540,6 +540,8 @@ python -c "import torch, cv2, fastapi, insightface, open_clip, pyiqa, numpy, sci
 | `--no-uv` | 使用 pip 而不是 uv |
 | `--commercial` | 可用于商业用途的安装：跳过 insightface、pyiqa 和 ONNX Runtime，以 `--no-deps` 安装 mediapipe；需自行将 `licensing.mode` 设为 `commercial` |
 
+安装脚本在当前激活的虚拟环境中安装依赖并执行检查，并记录显式选择的 `--cpu`，供 `--doctor` 读取。默认安装只保留无界面版 OpenCV 来提供 `cv2`，因此即使 `import cv2` 成功，`pip check` 仍可能提示 InsightFace 或 facexlib 缺少 `opencv-python`。
+
 | Make 目标 | 执行内容 |
 |-------------|------|
 | `make install` / `make install-cpu` | `install.sh`，自动检测或纯 CPU |

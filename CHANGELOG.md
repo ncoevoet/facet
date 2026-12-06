@@ -7,6 +7,9 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **The macOS updater checks for scans again before replacing the app.** A scan started in the browser during the download blocks installation when the viewer reports it. If scan status is unavailable, Facet leaves the installed app running. Download errors report the HTTP status, and the updater retries a busy disk-image detach.
+- **Local installs and readiness checks report actionable status.** The installer verifies the same virtual environment it used for dependencies and explains the headless OpenCV package check. CPU installs get CPU diagnostics, and `/ready` reports an unpopulated vector index separately from a failure.
+- **Watch mode catches up during continuous imports and after failures.** Settled paths can trigger a scan after four quiet-period intervals, and failed change-triggered scans retry even when no new file events arrive.
+- **The gallery opens when the browser blocks local storage.** Display settings can still be changed for the current tab.
 
 ## [1.32.1] "Surimpression" — 2026-12-01
 

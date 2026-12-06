@@ -1112,6 +1112,7 @@
     "invalid_credentials": "Credenziali non valide",
     "error": "Accesso non riuscito",
     "config_unreadable": "Impossibile leggere la configurazione del server — controlla il log del server",
+    "storage_blocked": "Questo browser blocca l'archiviazione del sito, quindi l'accesso non può essere mantenuto — consenti i dati del sito per questa pagina o esci dalla navigazione privata",
     "user_menu": "Menu utente"
   },
   "gallery": {

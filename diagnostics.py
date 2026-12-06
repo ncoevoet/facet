@@ -639,6 +639,10 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
     has_mps = False
     arch_mismatch = None
     resolved_profile = None
+    device_override = os.environ.get('FACET_DEVICE', '').strip().lower()
+    cpu_requested = device_override == 'cpu' or (
+        device_override in {'', 'auto'} and (pathlib.Path(sys.prefix) / '.facet-cpu-install').is_file()
+    )
 
     if simulating:
         vram_str = f", {simulate_vram:.0f}GB VRAM" if simulate_vram else ""
@@ -675,7 +679,7 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             elif has_mps:
                 _info("CUDA (compiled)", "not applicable on Apple Metal")
             else:
-                _warn("CUDA (compiled)", cuda_version)
+                _info("CUDA (compiled)", cuda_version)
 
             try:
                 cudnn = torch.backends.cudnn.version()
@@ -683,21 +687,6 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             except Exception:
                 _info("cuDNN", "not available")
 
-            if arch_mismatch is not None:
-                _warn("torch.cuda.is_available()",
-                      f"True, but no kernel can run on this GPU — {arch_mismatch.reason}")
-            elif torch.cuda.is_available():
-                _ok("torch.cuda.is_available()", "True")
-            elif has_mps:
-                _info("torch.cuda.is_available()", "False (using MPS)")
-            else:
-                _warn("torch.cuda.is_available()", "False")
-
-            if has_mps:
-                _ok("Apple Silicon (MPS)", "available")
-            else:
-                hint = " — Facet will run on CPU on this Mac" if sys.platform == "darwin" else ""
-                _info("Apple Silicon (MPS)", f"not available{hint}")
             try:
                 selected_device = get_device()
                 _ok("Facet runtime device", selected_device)
@@ -706,6 +695,24 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
                     _info("MPS operator fallback", "enabled" if fallback == '1' else "disabled")
             except (RuntimeError, ValueError) as e:
                 _warn("Facet runtime device", str(e))
+
+            if cpu_requested and selected_device == 'cpu':
+                _info("CUDA acceleration", "CPU mode selected")
+            elif arch_mismatch is not None:
+                _warn("torch.cuda.is_available()",
+                      f"True, but no kernel can run on this GPU — {arch_mismatch.reason}")
+            elif torch.cuda.is_available():
+                _ok("torch.cuda.is_available()", "True")
+            elif has_mps:
+                _info("torch.cuda.is_available()", "False (using MPS)")
+            else:
+                _info("torch.cuda.is_available()", "False")
+
+            if has_mps:
+                _ok("Apple Silicon (MPS)", "available")
+            else:
+                hint = " — Facet will run on CPU on this Mac" if sys.platform == "darwin" else ""
+                _info("Apple Silicon (MPS)", f"not available{hint}")
         except ImportError:
             _warn("torch", "NOT INSTALLED")
             logger.warning("  Install PyTorch: pip install torch torchvision")
@@ -729,6 +736,10 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
         _ok("Device", "Apple Metal Performance Shaders (MPS)")
         _info("Memory", "unified with system RAM")
         _info("InsightFace", "ONNX Runtime CPU provider")
+
+    elif torch is not None and cpu_requested and selected_device == 'cpu':
+        _section("GPU")
+        _info("Device", "CPU mode selected")
 
     elif torch is not None and _cuda_is_usable(torch):
         _section("GPU")
@@ -781,8 +792,11 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             else:
                 _info("nvidia-smi", "no GPU found — is a GPU installed?")
         except FileNotFoundError:
-            _warn("nvidia-smi", "not found — NVIDIA driver may not be installed")
-            logger.warning("  Install the NVIDIA driver for your GPU, then reinstall PyTorch with CUDA.")
+            if device_override == 'cuda' or torch.version.cuda:
+                _warn("nvidia-smi", "not found — NVIDIA driver may not be installed")
+                logger.warning("  Install the NVIDIA driver for your GPU, then reinstall PyTorch with CUDA.")
+            else:
+                _info("nvidia-smi", "not found; running on CPU")
         except Exception as e:
             _warn("nvidia-smi", f"error: {e}")
 

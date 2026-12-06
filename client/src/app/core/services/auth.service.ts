@@ -1,7 +1,8 @@
+import { localSettings, setPersistentLocalItem } from '../../shared/utils/local-settings';
 import { DestroyRef, Injectable, inject, signal, computed } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { firstValueFrom, timeout, TimeoutError } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { clearReviewQueues, REVIEW_QUEUE_STORAGE_KEY } from './review-queue.storage';
 import { clearPersonAssignmentHistory } from './person-assignment-history.storage';
 import { clearThumbnailCaches } from './thumbnail-cache';
@@ -42,8 +43,12 @@ interface LoginResponse {
  * routes answer 429 from `_login_limiter.is_allowed()` before the password is
  * ever checked, so it is never a wrong password either -- and retyping one
  * only extends the lockout window.
+ *
+ * `'storage'` means the browser refused to store the credential (blocked site
+ * data, private mode, full quota) before or after the request: neither the
+ * password nor the server is at fault.
  */
-export type LoginOutcome = 'ok' | 'invalid' | 'unavailable' | 'rate_limited';
+export type LoginOutcome = 'ok' | 'invalid' | 'unavailable' | 'rate_limited' | 'storage';
 
 /** Slack allowed on the client's own clock before it judges a token dead. The
  *  verdict that matters is the server's; a browser clock running ahead would
@@ -104,7 +109,7 @@ export class AuthService {
   private cookieUncertain = false;
   // Public installation mode keeps the retry form usable even when an unknown
   // HttpOnly cookie prevents restoring any identity, including after a reload.
-  private readonly multiUserMode = signal(localStorage.getItem(this.MULTI_USER_MODE_KEY) === '1');
+  private readonly multiUserMode = signal(localSettings.getItem(this.MULTI_USER_MODE_KEY) === '1');
 
   /** Reactive auth state */
   readonly status = signal<AuthStatus | null>(null);
@@ -141,7 +146,7 @@ export class AuthService {
     // rotated token no longer carries — an amber Edition icon over a session
     // the server 403s. The event never fires in the tab that wrote the value.
     const onStorage = (event: StorageEvent) => {
-      if (event.storageArea && event.storageArea !== localStorage) return;
+      if (!localSettings.acceptStorageEvent(event)) return;
       if (event.key === this.COOKIE_UNCERTAINTY_KEY) {
         this.cookieUncertain = event.newValue !== null;
         this.invalidateSession();
@@ -159,7 +164,7 @@ export class AuthService {
   }
 
   get token(): string | null {
-    const token = localStorage.getItem(this.TOKEN_KEY);
+    const token = localSettings.getItem(this.TOKEN_KEY);
     return token && !isExpired(token) ? token : null;
   }
 
@@ -179,7 +184,7 @@ export class AuthService {
 
   private async refreshStatus(): Promise<AuthStatus> {
     const epoch = this.authEpoch;
-    const token = localStorage.getItem(this.TOKEN_KEY);
+    const token = localSettings.getItem(this.TOKEN_KEY);
     const request = ++this.statusRequest;
     const status = await firstValueFrom(
       this.http.get<AuthStatus>('/api/auth/status').pipe(timeout(AUTH_REQUEST_TIMEOUT_MS)),
@@ -197,7 +202,7 @@ export class AuthService {
     }
     this.appliedStatusRequest = request;
     this.multiUserMode.set(status.multi_user);
-    localStorage.setItem(this.MULTI_USER_MODE_KEY, status.multi_user ? '1' : '0');
+    localSettings.setItem(this.MULTI_USER_MODE_KEY, status.multi_user ? '1' : '0');
     this.confirmedStatus = status;
     confirmPrivateImageOwner(authIdentity(status));
     if (!this.pendingCookieMutations) this.publish(status);
@@ -212,7 +217,7 @@ export class AuthService {
   }
 
   private isCurrentSession(epoch: number, token: string | null): boolean {
-    return epoch === this.authEpoch && token === localStorage.getItem(this.TOKEN_KEY);
+    return epoch === this.authEpoch && token === localSettings.getItem(this.TOKEN_KEY);
   }
 
   /** Drop state and in-flight ownership whenever the shared credential changes.
@@ -271,7 +276,12 @@ export class AuthService {
       await this.reconcileCookie();
       return 'unavailable';
     }
-    localStorage.setItem(this.TOKEN_KEY, res.access_token);
+    try {
+      setPersistentLocalItem(this.TOKEN_KEY, res.access_token);
+    } catch {
+      await this.reconcileCookie();
+      return 'unavailable';
+    }
     if (account) resetPrivateImageSession();
     this.markCookieUncertain(false);
     this.invalidateSession();
@@ -288,7 +298,7 @@ export class AuthService {
       this.confirmedStatus = this.status();
       if (this.confirmedStatus) {
         this.multiUserMode.set(this.confirmedStatus.multi_user);
-        localStorage.setItem(this.MULTI_USER_MODE_KEY, this.confirmedStatus.multi_user ? '1' : '0');
+        localSettings.setItem(this.MULTI_USER_MODE_KEY, this.confirmedStatus.multi_user ? '1' : '0');
       }
     }
     this.pendingCookieMutations++;
@@ -296,7 +306,7 @@ export class AuthService {
     const run = async () => {
       const apply = async () => {
         const previous = this.confirmedStatus;
-        const token = localStorage.getItem(this.TOKEN_KEY);
+        const token = localSettings.getItem(this.TOKEN_KEY);
         this.invalidateSession();
         const epoch = this.authEpoch;
         const restorePrevious = () => {
@@ -340,7 +350,8 @@ export class AuthService {
     // RxJS timeout unsubscribes from HttpClient, aborting the actual request
     // before the queue/lock is released; a plain Promise race would not.
     const wasUncertain = this.hasUncertainCookie();
-    this.markCookieUncertain(true);
+    const signingOut = url === '/api/auth/logout';
+    this.markCookieUncertain(true, signingOut);
     try {
       return await firstValueFrom(this.http.post<T>(url, body).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS)));
     } catch (error) {
@@ -348,28 +359,34 @@ export class AuthService {
       // Only an explicit HTTP error response proves this auth route refused
       // the request without issuing a new cookie.
       if (!(error instanceof HttpErrorResponse) || error.status < 400) await this.reconcileCookie();
-      else if (!wasUncertain) this.markCookieUncertain(false);
+      else if (!wasUncertain) this.markCookieUncertain(false, signingOut);
       throw error;
     }
   }
 
   private hasUncertainCookie(): boolean {
-    return this.cookieUncertain || localStorage.getItem(this.COOKIE_UNCERTAINTY_KEY) !== null;
+    return this.cookieUncertain || localSettings.getItem(this.COOKIE_UNCERTAINTY_KEY) !== null;
   }
 
-  private markCookieUncertain(value: boolean): void {
+  private markCookieUncertain(value: boolean, signingOut = false): void {
+    if (!value) {
+      localSettings.removeItem(this.COOKIE_UNCERTAINTY_KEY);
+    } else if (signingOut) {
+      // Clearing a cookie-only session must work even when storage is denied.
+      localSettings.setItem(this.COOKIE_UNCERTAINTY_KEY, '1');
+    } else {
+      setPersistentLocalItem(this.COOKIE_UNCERTAINTY_KEY, '1');
+    }
     this.cookieUncertain = value;
-    if (value) localStorage.setItem(this.COOKIE_UNCERTAINTY_KEY, '1');
-    else localStorage.removeItem(this.COOKIE_UNCERTAINTY_KEY);
   }
 
   private async reconcileCookie(): Promise<void> {
-    this.markCookieUncertain(true);
+    this.markCookieUncertain(true, true);
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = this.token;
       if (!token) break;
       const epoch = this.authEpoch;
-      const storedToken = localStorage.getItem(this.TOKEN_KEY);
+      const storedToken = localSettings.getItem(this.TOKEN_KEY);
       try {
         // Re-establish the cookie from the known Bearer, without minting a new
         // credential. Only a complete response confirms their identities match.
@@ -383,7 +400,7 @@ export class AuthService {
         return;
       } catch { break; /* Invalid or unconfirmed Bearer: clear the complete session. */ }
     }
-    localStorage.removeItem(this.TOKEN_KEY);
+    localSettings.removeItem(this.TOKEN_KEY);
     resetPrivateImageSession();
     clearPersonAssignmentHistory();
     clearReviewQueues();
@@ -418,8 +435,8 @@ export class AuthService {
    * never bad credentials either.
    */
   private classifyLoginError(err: unknown): LoginOutcome {
-    if (err instanceof TimeoutError || (err instanceof DOMException && err.name === 'AbortError')) return 'unavailable';
-    if (!(err instanceof HttpErrorResponse)) return 'invalid';
+    if (err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'SecurityError')) return 'storage';
+    if (!(err instanceof HttpErrorResponse)) return 'unavailable';
     if (err.status < 400 || err.status >= 500) return 'unavailable';
     return err.status === 429 ? 'rate_limited' : 'invalid';
   }
@@ -460,13 +477,13 @@ export class AuthService {
         await this.postAuth('/api/auth/logout', {});
         this.markCookieUncertain(false);
       } finally {
-        localStorage.removeItem(this.TOKEN_KEY);
+        localSettings.removeItem(this.TOKEN_KEY);
         // Images loaded until the cookie was cleared used the old account's cookie.
         resetPrivateImageSession();
         this.invalidateSession(true);
       }
     }).catch(() => undefined);
-    localStorage.removeItem(this.TOKEN_KEY);
+    localSettings.removeItem(this.TOKEN_KEY);
     resetPrivateImageSession();
     clearPersonAssignmentHistory();
     clearReviewQueues();
@@ -484,7 +501,12 @@ export class AuthService {
           await this.reconcileCookie();
           return false;
         }
-        localStorage.setItem(this.TOKEN_KEY, res.access_token);
+        try {
+          setPersistentLocalItem(this.TOKEN_KEY, res.access_token);
+        } catch {
+          await this.reconcileCookie();
+          return false;
+        }
         this.markCookieUncertain(false);
         this.invalidateSession();
         this.confirmedStatus = previous ? { ...previous, edition_authenticated: false } : null;

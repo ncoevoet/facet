@@ -1112,6 +1112,7 @@
     "invalid_credentials": "登录信息错误",
     "error": "登录失败",
     "config_unreadable": "无法读取服务器配置，请查看服务器日志",
+    "storage_blocked": "此浏览器阻止了网站存储，因此无法保持登录状态 — 请允许此页面的网站数据或退出隐私浏览模式",
     "user_menu": "用户菜单"
   },
   "gallery": {
