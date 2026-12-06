@@ -4386,7 +4386,8 @@
       "bad_checksum": "the download does not match its checksum",
       "bad_app": "the downloaded app is not a valid Facet {version}",
       "scan_running": "A scan is running, and installing the update would stop it. Choose the update again from the menu once the scan finishes.",
-      "scan_status_unavailable": "Facet could not verify whether a scan is running. Try again, or quit Facet and install the update manually after all scans finish."
+      "scan_status_unavailable": "Facet could not verify whether a scan is running. Try again, or quit Facet and install the update manually after all scans finish.",
+      "viewer_busy": "Facet is starting or stopping its viewer. Try again in a moment."
     }
   }
 }

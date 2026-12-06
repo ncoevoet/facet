@@ -165,11 +165,16 @@ public enum Updates {
         guard http.statusCode == 200 else { throw HTTPError(status: http.statusCode) }
     }
 
-    /// Spotlight can keep the updater's private, read-only mount busy after copying.
-    public static func detachImage(at mount: String, run: ([String]) async throws -> Void) async throws {
+    /// Spotlight can keep the updater's private, read-only mount busy after copying: wait a moment,
+    /// then force it. A cancelled detach is not retried.
+    public static func detachImage(at mount: String, retryDelay: UInt64 = 1_000_000_000,
+                                   run: ([String]) async throws -> Void) async throws {
         do {
             try await run(["detach", "-quiet", mount])
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
+            try await Task.sleep(nanoseconds: retryDelay)
             try await run(["detach", "-quiet", "-force", mount])
         }
     }

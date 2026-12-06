@@ -80,18 +80,28 @@ var detachAttempts: [[String]] = []
 try await Updates.detachImage(at: mountPath) { detachAttempts.append($0) }
 check(detachAttempts == [normalDetach], "normal detach needs no retry")
 detachAttempts = []
-try await Updates.detachImage(at: mountPath) {
+try await Updates.detachImage(at: mountPath, retryDelay: 0) {
     detachAttempts.append($0)
     if $0 == normalDetach { throw DetachFailure.busy }
 }
 check(detachAttempts == [normalDetach, forcedDetach], "busy detach is retried on the same mount")
 do {
-    try await Updates.detachImage(at: mountPath) {
+    try await Updates.detachImage(at: mountPath, retryDelay: 0) {
         throw $0 == normalDetach ? DetachFailure.busy : DetachFailure.retryFailed
     }
     check(false, "an image that could not detach is reported")
 } catch DetachFailure.retryFailed {
     check(true, "an image that could not detach is reported")
+}
+detachAttempts = []
+do {
+    try await Updates.detachImage(at: mountPath, retryDelay: 0) {
+        detachAttempts.append($0)
+        throw CancellationError()
+    }
+    check(false, "a cancelled detach is reported")
+} catch is CancellationError {
+    check(detachAttempts == [normalDetach], "a cancelled detach is not retried")
 }
 
 // A port held by a listener must not be offered.

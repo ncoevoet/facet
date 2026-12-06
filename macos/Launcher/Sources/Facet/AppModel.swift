@@ -294,12 +294,13 @@ final class AppModel {
     }
 
     enum UpdateBlock: LocalizedError {
-        case scanRunning, statusUnavailable
+        case scanRunning, statusUnavailable, viewerBusy
 
         var errorDescription: String? {
             switch self {
             case .scanRunning: return L10n.t("update.scan_running")
             case .statusUnavailable: return L10n.t("update.scan_status_unavailable")
+            case .viewerBusy: return L10n.t("update.viewer_busy")
             }
         }
     }
@@ -307,7 +308,7 @@ final class AppModel {
     /// The menu's poll can be 30 seconds old. Ask the same viewer again just before stopping it.
     func stopServerForUpdate() async throws {
         guard !terminating, starting == nil, stopping == nil, server != .starting else {
-            throw UpdateBlock.statusUnavailable
+            throw UpdateBlock.viewerBusy
         }
         if let process {
             guard let port else { throw UpdateBlock.statusUnavailable }

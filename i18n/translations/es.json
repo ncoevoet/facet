@@ -4386,7 +4386,8 @@
       "bad_checksum": "la descarga no coincide con su suma de verificación",
       "bad_app": "la app descargada no es un Facet {version} válido",
       "scan_running": "Hay un escaneo en curso y la actualización lo detendría. Vuelve a elegir la actualización en el menú cuando termine el escaneo.",
-      "scan_status_unavailable": "Facet no pudo comprobar si hay un escaneo en curso. Inténtalo de nuevo o, cuando terminen todos los escaneos, cierra Facet e instala la actualización manualmente."
+      "scan_status_unavailable": "Facet no pudo comprobar si hay un escaneo en curso. Inténtalo de nuevo o, cuando terminen todos los escaneos, cierra Facet e instala la actualización manualmente.",
+      "viewer_busy": "Facet está iniciando o deteniendo su visor. Inténtalo de nuevo en un momento."
     }
   }
 }
