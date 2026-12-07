@@ -12,6 +12,10 @@ All notable changes to Facet are documented in this file.
 - **The gallery opens when the browser blocks local storage.** Display settings can still be changed for the current tab.
 - **Culling no longer splits exposure brackets and panoramas** ([#584](https://github.com/ncoevoet/facet/issues/584)). A set's frames are left out of burst, similar and scene groups, and so out of **All**; confirming one of those groups never keeps or rejects a set frame. A bracket you kept in its own feed is no longer offered for rejection rung by rung. A photo left as the only other frame of such a burst is offered in **Similar** instead. A photo you already kept now starts kept in every group.
 
+### Security
+
+- **Dependency bumps closing the open Dependabot alerts.** `filelock` 4.3.0 in both Docker images and the macOS app, for the 30 low and medium advisories published on 2026-12-07 (among them a `ReadWriteLock` that a directory swap can turn into overwriting another user's files). `minimatch` 11.0.11 under `typescript-eslint`'s parser (GHSA-cf2h-pxjq-68xw, quadratic compile time for long wildcard patterns, and GHSA-c859-jr93-m5j4), now resolved normally: the parser asks for `^11.0.1` itself, so the `overrides` entry that forced 11.0.5 is gone and later fixes reach it through Dependabot. It is lint tooling only and ships in no install or image.
+
 ## [1.32.1] "Surimpression" — 2026-12-01
 
 ### Fixed
