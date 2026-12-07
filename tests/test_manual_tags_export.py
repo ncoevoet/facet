@@ -379,6 +379,27 @@ class TestViewerDbFileStateMerge:
         with sqlite3.connect(out) as conn:
             assert conn.execute('SELECT path FROM photos WHERE is_sequence_lead=1').fetchall() == [(survivor,)]
 
+    def test_incremental_export_keeps_the_live_duplicate_visible(self, tmp_path):
+        """The sync restores the source's flags, so a viewer-gone duplicate lead leads again."""
+        from api.db_helpers import HIDE_DUPLICATES_SQL
+        from db.file_state import on_disk_sql
+
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y')])
+        lead, survivor = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        with sqlite3.connect(src) as conn:
+            conn.execute('UPDATE photos SET duplicate_group_id=7, is_duplicate_lead=(path=?)', (lead,))
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            conn.execute(self._INS, (lead, 'trashed', None, 'viewer-operator'))
+            conn.execute('UPDATE photos SET is_duplicate_lead=(path=?)', (survivor,))
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        with sqlite3.connect(out) as conn:
+            assert conn.execute(
+                f'SELECT path FROM photos WHERE {HIDE_DUPLICATES_SQL} AND {on_disk_sql()}').fetchall() == [(survivor,)]
+
     def test_source_restore_clears_only_source_owned_marks_across_exports(self, tmp_path):
         from db import file_state
 

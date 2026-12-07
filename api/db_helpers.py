@@ -1724,9 +1724,9 @@ def get_visibility_clause(user_id, table_alias='photos'):
     return f"({' OR '.join(conditions)})", params
 
 
-def on_disk_where():
+def on_disk_where(conn=None):
     """``' AND <on disk>'``, or ``''`` on a schema that predates ``photo_file_state``."""
-    return f' AND {on_disk_sql()}' if is_file_state_available() else ''
+    return f' AND {on_disk_sql()}' if is_file_state_available(conn) else ''
 
 
 def path_on_disk_clause(conn=None, path_col='path'):

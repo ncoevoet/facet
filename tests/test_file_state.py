@@ -91,7 +91,7 @@ class TestCullRecordsFileState:
         rejected = _make_file(tmp_path, 'rejected.jpg')
         db = _db(tmp_path, [(rejected, 1)])
 
-        with mock.patch(f'{_EXPORT_MODULE}.record_file_state', side_effect=sqlite3.OperationalError('locked')):
+        with mock.patch(f'{_EXPORT_MODULE}.mark_gone', side_effect=sqlite3.OperationalError('locked')):
             resp = _trash(edition_client, db, [rejected])
 
         assert resp.status_code == 200, resp.text
@@ -106,6 +106,24 @@ class TestCullRecordsFileState:
         resp = _trash(edition_client, db, [jpeg], include_companions=True)
 
         assert resp.status_code == 200, resp.text
+        assert _states(db) == {jpeg: ('trashed', None), raw: ('trashed', None)}
+
+    @pytest.mark.parametrize('library', ['/scanner/library', 'D:\\scanner\\library'], ids=['posix', 'windows'])
+    def test_companion_is_marked_under_its_library_path_through_a_path_mapping(
+            self, edition_client, tmp_path, monkeypatch, library):
+        """The companion file is a path on this host; its row is keyed by the scanner's path."""
+        import api.config as api_config
+        _make_file(tmp_path, 'shot.jpg')
+        _make_file(tmp_path, 'shot.cr2')
+        separator = '\\' if '\\' in library else '/'
+        jpeg, raw = (library + separator + name for name in ('shot.jpg', 'shot.cr2'))
+        monkeypatch.setitem(api_config.VIEWER_CONFIG, 'path_mapping', {library: str(tmp_path)})
+        db = _db(tmp_path, [(jpeg, 1), (raw, 1)])
+
+        resp = _trash(edition_client, db, [jpeg], include_companions=True)
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['trashed'] == 2
         assert _states(db) == {jpeg: ('trashed', None), raw: ('trashed', None)}
 
     def test_move_records_where_the_file_went(self, edition_client, tmp_path):
@@ -267,6 +285,23 @@ class TestMarkMissing:
         assert resp.json() == {'marked': [], 'already_marked': 0, 'unconfirmed': 1}
         assert _states(db) == {}
 
+    def test_a_drive_mounted_below_a_scan_directory_is_judged_by_its_own_mount(self, edition_client, tmp_path):
+        """Scan directories ``lib`` and ``lib/usb``: an empty ``usb`` is an unplugged drive, however full ``lib`` is."""
+        library = tmp_path / 'lib'
+        usb = library / 'usb'
+        usb.mkdir(parents=True)
+        _make_file(library, 'other.jpg')
+        photo = str(usb / 'DCIM' / 'a.jpg')
+        db = _db(tmp_path, [(photo, 1)])
+
+        with self._scan_dirs([str(library), str(usb)]):
+            unplugged = self._post(edition_client, db, [photo])
+            _make_file(usb, 'present.jpg')
+            plugged = self._post(edition_client, db, [photo])
+
+        assert unplugged.json() == {'marked': [], 'already_marked': 0, 'unconfirmed': 1}
+        assert plugged.json() == {'marked': [photo], 'already_marked': 0, 'unconfirmed': 0}
+
     @staticmethod
     def _scan_dirs(dirs):
         from contextlib import ExitStack
@@ -314,6 +349,10 @@ class TestGalleryFileStateFilter:
         on_disk, trashed = seeded
         assert self._get(edition_client, file_state='all') == {on_disk: None, trashed: 'trashed'}
 
+    def test_all_shows_the_trashed_reject_while_rejects_are_hidden(self, edition_client, seeded):
+        _, trashed = seeded
+        assert self._get(edition_client, file_state='all', hide_rejected='1').get(trashed) == 'trashed'
+
     def test_unknown_value_is_refused(self, edition_client, seeded):
         resp = edition_client.get('/api/photos', params={'path_prefix': _PREFIX, 'file_state': 'trashed'})
         assert resp.status_code == 422
@@ -328,7 +367,8 @@ class TestLibraryCountsLeaveOutGonePhotos:
     def seeded(self, seed_photos_prefix):
         on_disk, gone = self._COUNTS + 'on_disk.jpg', self._COUNTS + 'gone.jpg'
         row = {'camera_model': 'FileStateCam', 'date_taken': '1901:06:01 12:00:00', 'tags': 'filestatetag',
-               'category': 'filestatecat', 'aggregate': 5.0, 'gps_latitude': 10.0, 'gps_longitude': 20.0}
+               'category': 'filestatecat', 'aggregate': 5.0, 'gps_latitude': 10.0, 'gps_longitude': 20.0,
+               'caption': 'filestatecaption'}
         seed_photos_prefix(self._COUNTS, [
             {'path': on_disk, 'filename': 'on_disk.jpg', **row},
             {'path': gone, 'filename': 'gone.jpg', **row},
@@ -385,6 +425,30 @@ class TestLibraryCountsLeaveOutGonePhotos:
             file_state.clear(conn, [self._COUNTS + 'gone.jpg'])
         assert totals() == (map_count + 1, all_count + 1)
 
+    def test_text_search(self, edition_client, seeded):
+        found = self._json(edition_client, '/api/search', q='filestatecaption', scope='text')
+        assert [p['path'] for p in found['photos']] == [self._COUNTS + 'on_disk.jpg']
+
+    def test_memories(self, edition_client, seeded):
+        body = self._json(edition_client, '/api/memories', date='1902-06-01')
+        paths = {p['path'] for year in body['years'] for p in year['photos']}
+        assert {path for path in paths if path.startswith(self._COUNTS)} == {self._COUNTS + 'on_disk.jpg'}
+
+    def test_cached_capsule_photos(self, edition_client, seeded, monkeypatch):
+        """A capsule cached before its photo was trashed drops it when served."""
+        import time
+        on_disk, gone = self._COUNTS + 'on_disk.jpg', self._COUNTS + 'gone.jpg'
+        capsule = {'id': 'filestate', 'type': 'golden', 'title': 'Best', 'title_key': '', 'title_params': {},
+                   'subtitle': '', 'cover_photo_path': gone, 'photo_count': 2, 'icon': 'star',
+                   'params': {'paths': [gone, on_disk]}}
+        monkeypatch.setattr('api.routers.capsules._capsule_cache',
+                            {('test', '', ''): {'data': [capsule], 'ts': time.time()}})
+
+        body = self._json(edition_client, '/api/capsules/filestate/photos')
+
+        assert [p['path'] for p in body['photos']] == [on_disk]
+        assert body['capsule']['cover_photo_path'] == on_disk
+
     def test_shared_clause_used_by_map_search_and_memories(self, edition_client, seeded):
         from api.db_helpers import get_on_disk_visibility_clause
         vis_sql, vis_params = get_on_disk_visibility_clause(None)
@@ -415,6 +479,39 @@ class TestLibraryCountsLeaveOutGonePhotos:
                            ('composition_patterns', 'rule_of_thirds'), ('apertures', 2.8),
                            ('focal_lengths', 50), ('tags', 'tree')]:
             assert stats[key] == [(value, n)], key
+
+
+class TestReleasedSchemaWithoutTheTable:
+    """A failed start-up migration leaves the server on a schema without ``photo_file_state``."""
+
+    @pytest.fixture()
+    def released(self, tmp_path, monkeypatch):
+        rejected, frame = _make_file(tmp_path, 'rejected.jpg'), _make_file(tmp_path, 'frame.jpg')
+        pano = {'sequence_kind': _PANORAMA, 'sequence_group_id': 1}
+        db = _db(tmp_path, [(rejected, 1, {**pano, 'is_sequence_lead': 1}), (frame, 0, {**pano, 'is_sequence_lead': 0})])
+        with sqlite3.connect(db) as conn:
+            conn.execute('DROP TABLE photo_file_state')
+        # Every connection and the process-wide table probe answer for this database.
+        monkeypatch.setattr('api.database.DEFAULT_DB_PATH', db)
+        monkeypatch.setattr('api.db_helpers._side_table_present', {})
+        return rejected
+
+    def test_cull_preview(self, edition_client, released):
+        with (
+            mock.patch(f'{_EXPORT_MODULE}.VIEWER_CONFIG', {'cull': {'allow_trash': True}}),
+            mock.patch.dict('sys.modules', {'send2trash': mock.Mock()}),
+        ):
+            resp = edition_client.post('/api/cull/apply', json={'paths': [released], 'action': 'trash_rejects'})
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()['would_trash'] == [os.path.realpath(released)]
+        assert resp.json()['sequence_siblings'] == 1
+
+    def test_mark_missing_asks_for_the_upgrade(self, edition_client, released):
+        resp = edition_client.post('/api/photos/mark_missing', json={'paths': [released]})
+
+        assert resp.status_code == 412, resp.text
+        assert 'database.py' in resp.json()['detail']
 
 
 class TestClearingAndCascade:
@@ -457,13 +554,15 @@ class TestClearingAndCascade:
             vis_sql, vis_params = _culling_visibility_clause(conn, 'test')
         assert [r[0] for r in conn.execute(f'SELECT path FROM photos WHERE {vis_sql}', vis_params)] == [c]
 
-    def test_culling_visibility_on_a_released_schema_without_the_table(self, tmp_path):
+    def test_culling_visibility_on_a_released_schema_without_the_table(self, tmp_path, monkeypatch):
         from api.routers.burst_culling import _culling_visibility_clause
         from db.schema import init_database
         db = str(tmp_path / 'released.db')
         init_database(db)
         conn = sqlite3.connect(db)
         conn.execute('DROP TABLE photo_file_state')
+        # The table probe is cached per process; start it cold so this connection answers it.
+        monkeypatch.setattr('api.db_helpers._side_table_present', {})
         conn.execute("INSERT INTO photos (path, filename) VALUES ('/a.jpg', 'a.jpg')")
         with mock.patch('api.routers.burst_culling.get_visibility_clause', return_value=('1=1', [])):
             vis_sql, vis_params = _culling_visibility_clause(conn, 'test')
@@ -492,13 +591,61 @@ def test_relink_clears_the_state_of_a_moved_photo(tmp_path):
     assert _states(db) == {}
 
 
-def test_a_scan_clears_the_state_of_files_it_finds_again():
-    """The scan pipeline is too heavy to run here; the recovery path is the call and its dry-run guard."""
-    import inspect
-
+@pytest.mark.parametrize('dry_run', [False, True], ids=['scan', 'dry-run'])
+def test_a_scan_clears_the_state_of_files_it_finds_again(tmp_path, dry_run):
     import facet
 
-    source = inspect.getsource(facet._run_scan_pipeline)
-    assert 'clear as clear_file_state' in source
-    guarded = source.split('if not args.dry_run:', 1)[1].split('# --retry-failed', 1)[0]
-    assert 'clear_file_state(conn, (_resolved(f) for f in all_files))' in guarded
+    found, still_gone = str(tmp_path / 'found.jpg'), str(tmp_path / 'still_gone.jpg')
+    db = _db(tmp_path, [(found, 1), (still_gone, 1)])
+    with sqlite3.connect(db) as conn:
+        file_state.record(conn, [(found, FileState.TRASHED, None), (still_gone, FileState.MISSING, None)])
+
+    facet._clear_found_file_state(db, iter([found]), dry_run)
+
+    assert set(_states(db)) == ({found, still_gone} if dry_run else {still_gone})
+
+
+@pytest.mark.parametrize('dry_run', [False, True], ids=['scan', 'dry-run'])
+def test_the_scan_pipeline_clears_the_state_of_the_resolved_files_it_walked(tmp_path, monkeypatch, dry_run):
+    """The walk goes through a symlinked root; the clear must get the stored (resolved) path and the run's dry_run.
+
+    The recorder stops the pipeline there, so nothing past the walk runs.
+    """
+    import cli_args
+    import facet
+    import plugins
+    import processing.scorer
+    from config import ScoringConfig
+    from PIL import Image
+
+    real = tmp_path / 'real'
+    real.mkdir()
+    Image.new('RGB', (8, 8), 'blue').save(real / 'a.jpg')
+    (tmp_path / 'link').symlink_to(real, target_is_directory=True)
+    config_path = tmp_path / 'scoring_config.json'
+    config_path.write_text('{}', encoding='utf-8')
+    db = str(tmp_path / 'library.db')
+
+    class _Stop(Exception):
+        pass
+
+    class _Scorer:
+        def __init__(self, db_path, config_path, multi_pass):
+            self.db_path, self.config = db_path, ScoringConfig(config_path, validate=False)
+
+    calls = []
+
+    def record(db_path, found_paths, dry_run):
+        calls.append((db_path, list(found_paths), dry_run))
+        raise _Stop
+
+    monkeypatch.setattr(processing.scorer, 'Facet', _Scorer)
+    monkeypatch.setattr(plugins, 'init_global_plugin_manager', lambda config: None)
+    monkeypatch.setattr(facet, '_clear_found_file_state', record)
+    args = cli_args.build_parser().parse_args([str(tmp_path / 'link'), '--db', db, '--config', str(config_path)])
+    args.dry_run = dry_run
+
+    with pytest.raises(_Stop):
+        facet._run_scan_pipeline(args, None, None)
+
+    assert calls == [(db, [str((real / 'a.jpg').resolve())], dry_run)]

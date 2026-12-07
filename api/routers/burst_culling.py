@@ -29,14 +29,13 @@ from api.auth import CurrentUser, get_optional_user, require_edition
 from api.config import _FULL_CONFIG, config_number
 from api.database import get_db
 from api.subject_bbox import parse_subject_bbox
-from db.file_state import on_disk_sql
-from db.schema import table_exists
 from api.db_helpers import (
     get_visibility_clause, paginate, is_multi_user_enabled, get_photos_from_clause,
     get_preference_columns,
     trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
     select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
+    is_file_state_available, on_disk_where,
     SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT,
 )
 from api.similarity_groups import _get_similarity_config, compute_similarity_groups
@@ -75,9 +74,9 @@ def _culling_visibility_clause(conn, user_id):
 
 
 def _on_disk_culling_scope(conn, vis_sql):
-    if vis_sql == NO_VISIBILITY_SQL or not table_exists(conn, 'photo_file_state'):
+    if vis_sql == NO_VISIBILITY_SQL:
         return vis_sql
-    return f"({vis_sql}) AND {on_disk_sql()}"
+    return f"({vis_sql}){on_disk_where(conn)}"
 
 
 def _rejected_clause(user_id):
@@ -547,7 +546,7 @@ def _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejecte
     personal = is_multi_user_enabled()
     collection = source(columns, owner=(user_id or '') if personal else '', multi_user=personal,
                         visibility_sql=vis_sql, visibility_params=vis_params,
-                        file_state='on_disk' if table_exists(conn, 'photo_file_state') else None)
+                        file_state='on_disk' if is_file_state_available(conn) else None)
     album_sql, album_params = album_predicate(album_id)
     window, window_params = time_window_clauses(date_from, date_to)
     qualifier = ' AND '.join(['burst_reviewed IS NOT 1', *window])

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas
-from db.file_state import FileState, reassign_removed_leads, record as record_file_state
+from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
@@ -689,8 +689,7 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
                 'SELECT path FROM photos WHERE path NOT IN (SELECT photo_path FROM photo_file_state)'
             ))
             targets = [path for path in targets if (path,) in eligible]
-            reassign_removed_leads(conn, targets)
-            record_file_state(conn, [(p, FileState.MISSING, None) for p in targets])
+            mark_gone(conn, [(p, FileState.MISSING, None) for p in targets])
         if verbose:
             logger.info("Marked %d missing files as gone. Their rows and decisions are kept; "
                         "--purge deletes them instead.", len(targets))
@@ -1259,11 +1258,7 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             "WHERE photo_file_state.viewer_imported = 1"
         )
     if 'photo_file_state' in dest_tables:
-        gone_leads = [path for (path,) in dest_conn.execute(
-            'SELECT photos.path FROM main.photo_file_state JOIN main.photos ON photos.path = photo_path '
-            'WHERE is_sequence_lead = 1 OR is_burst_lead = 1'
-        )]
-        reassign_removed_leads(dest_conn, gone_leads)
+        reassign_removed_leads(dest_conn, gone_lead_paths(dest_conn, 'main'))
 
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that

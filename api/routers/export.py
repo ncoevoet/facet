@@ -22,6 +22,7 @@ import functools
 import hashlib
 import json
 import logging
+import ntpath
 import os
 import shutil
 import sqlite3
@@ -40,6 +41,8 @@ from api.db_helpers import (
     get_photos_from_clause,
     get_preference_columns,
     get_visibility_clause,
+    is_file_state_available,
+    on_disk_where,
 )
 from api.models.scan import CullApplyResponse, MarkMissingResponse, PhotoDeleteResponse
 from api.models.sidecar_jobs import SidecarJobStatus
@@ -47,7 +50,7 @@ from api.models.export_preview import ExportApplyRequest, ExportPreviewRequest, 
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
 from comparison.training_scope import read_snapshot
-from db.file_state import FileState, on_disk_sql, reassign_removed_leads, record as record_file_state
+from db.file_state import FileState, mark_gone, on_disk_sql, reassign_removed_leads
 from db.maintenance import delete_photo_rows
 from processing.xmp_export import (
     FaceRegion,
@@ -867,6 +870,7 @@ def _sequence_siblings(conn, group_keys, exclude_paths, user_id, *, logical=Fals
     """
     if not group_keys:
         return []
+    on_disk = on_disk and is_file_state_available(conn)
     vis_sql, vis_params = get_visibility_clause(user_id)
     exclude = set(exclude_paths)
     from_sql, source_params = 'photos', []
@@ -910,6 +914,16 @@ def _reassign_dead_leads(conn, removed_db_paths, user_id):
     reassign_removed_leads(conn, removed_db_paths, vis_sql, vis_params)
 
 
+def _companion_db_path(db_path, companion):
+    """The library path of a companion file, from its photo's library path.
+
+    The companion is a file on this host, the photo's path is the scanner's
+    (``viewer.path_mapping`` maps one to the other), and the two share a folder.
+    """
+    basename = (ntpath if '\\' in db_path else os.path).basename(db_path)
+    return db_path[:len(db_path) - len(basename)] + os.path.basename(companion)
+
+
 def _after_files_removed(items, succeeded, user_id, state: FileState):
     """Re-pick leads and record the file state of every photo whose file just left disk.
 
@@ -923,16 +937,16 @@ def _after_files_removed(items, succeeded, user_id, state: FileState):
     of ``api_cull_apply``, as one transaction.
     """
     removed = {db_path: fs[0] for db_path, fs in items if fs[0] in succeeded}
-    companions = [f for _, fs in items for f in fs[1:] if f in succeeded]
+    companions = {_companion_db_path(db_path, f): f for db_path, fs in items for f in fs[1:] if f in succeeded}
     if not removed and not companions:
         return
     try:
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')
             for path in _photo_membership(conn, companions):
-                removed.setdefault(path, path)
-            _reassign_dead_leads(conn, set(removed), user_id)
-            record_file_state(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id)
+                removed.setdefault(path, companions[path])
+            mark_gone(conn, [(path, state, succeeded[src]) for path, src in removed.items()], user_id,
+                      *get_visibility_clause(user_id))
             conn.commit()
     except sqlite3.Error:
         # The files already left disk, so the counts still go back; Mark as gone recovers the state and leads.
@@ -1028,11 +1042,12 @@ def _reject_state_map(conn, paths, user_id):
     pref_cols = get_preference_columns(user_id)
     from_clause, from_params = get_photos_from_clause(user_id)
     vis_sql, vis_params = get_visibility_clause(user_id)
+    on_disk = on_disk_where(conn)
     rows = _chunked_path_rows(
         conn, paths,
         sql_fn=lambda ph: (
             f"SELECT photos.path AS path, {pref_cols['is_rejected']} AS is_rejected "
-            f"FROM {from_clause} WHERE photos.path IN ({ph}) AND {vis_sql} AND {on_disk_sql()}"
+            f"FROM {from_clause} WHERE photos.path IN ({ph}) AND {vis_sql}{on_disk}"
         ),
         params_fn=lambda chunk: from_params + chunk + vis_params,
     )
@@ -1445,6 +1460,15 @@ def api_cull_apply(
     return respond(False, errors, trashed=trashed)
 
 
+def _already_marked(conn, paths):
+    """Which of ``paths`` already have a recorded file state."""
+    return {r['photo_path'] for r in _chunked_path_rows(
+        conn, list(paths),
+        sql_fn=lambda ph: f"SELECT photo_path FROM photo_file_state WHERE photo_path IN ({ph})",
+        params_fn=lambda chunk: chunk,
+    )}
+
+
 class MarkMissingRequest(BaseModel):
     paths: list[str] = Field(min_length=1, max_length=_CULL_FILTER_MAX)
 
@@ -1463,27 +1487,22 @@ def api_mark_missing(body: MarkMissingRequest, user: CurrentUser = Depends(requi
     """
     paths = list(dict.fromkeys(body.paths))
     with get_db() as conn:
+        if not is_file_state_available(conn):
+            raise HTTPException(status_code=412, detail="This database predates photo_file_state. "
+                                                        "Run 'python database.py' to upgrade it first.")
         visible = _visible_photo_paths(conn, paths, user.user_id)
-        already = {r['photo_path'] for r in _chunked_path_rows(
-            conn, list(visible),
-            sql_fn=lambda ph: f"SELECT photo_path FROM photo_file_state WHERE photo_path IN ({ph})",
-            params_fn=lambda chunk: chunk,
-        )}
+        already = _already_marked(conn, visible)
     candidates = [p for p in paths if p in visible and p not in already]
     marked = _confirmed_gone(candidates)
     if marked:
         with get_db() as conn:
             conn.execute('BEGIN IMMEDIATE')
             still_visible = _visible_photo_paths(conn, marked, user.user_id)
-            already.update(r['photo_path'] for r in _chunked_path_rows(
-                conn, list(still_visible),
-                sql_fn=lambda ph: f"SELECT photo_path FROM photo_file_state WHERE photo_path IN ({ph})",
-                params_fn=lambda chunk: chunk,
-            ))
+            already.update(_already_marked(conn, still_visible))
             marked = [path for path in marked if path in still_visible and path not in already]
             if marked:
-                _reassign_dead_leads(conn, set(marked), user.user_id)
-                record_file_state(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id)
+                mark_gone(conn, [(p, FileState.MISSING, None) for p in marked], user.user_id,
+                          *get_visibility_clause(user.user_id))
             conn.commit()
     if marked:
         _invalidate_file_state_views()

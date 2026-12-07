@@ -165,17 +165,15 @@ async def enabled_async(conn):
 
 async def for_user_async(conn, user_id, *, collapse=True, file_state='on_disk'):
     from api.config import is_multi_user_enabled
-    from api.db_helpers import get_visibility_clause
+    from api.db_helpers import get_visibility_clause, is_file_state_available
 
     cursor = await conn.execute('PRAGMA table_info(photos)')
     try:
         columns = [row[1] for row in await cursor.fetchall()]
     finally:
         await cursor.close()
-    if collapse and file_state != 'all':
-        async with conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='photo_file_state'") as cursor:
-            if await cursor.fetchone() is None:
-                file_state = None
+    if collapse and file_state != 'all' and not is_file_state_available(conn):
+        file_state = None
     visibility, params = get_visibility_clause(user_id)
     multi_user = is_multi_user_enabled()
     return source(columns, owner=(user_id or '') if multi_user else '', multi_user=multi_user,

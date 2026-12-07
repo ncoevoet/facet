@@ -1,5 +1,5 @@
 """Logical review reads for culling, including released-schema dry runs."""
-from api.db_helpers import Labels, get_visibility_clause, read_labels
+from api.db_helpers import Labels, get_visibility_clause, is_file_state_available, read_labels
 
 
 def training_paths(conn, keep_paths, reject_paths, user_id, excluded=()):
@@ -60,14 +60,13 @@ def standalone_source(conn, user_id, extra=()):
         return None
     from api.config import is_multi_user_enabled
     from api.logical_collection import source
-    from db.schema import table_exists
     visibility, params = get_visibility_clause(user_id)
     personal = is_multi_user_enabled()
     columns = ['path', 'star_rating', 'is_favorite', 'is_rejected', 'is_kept',
                'aggregate', 'sequence_kind', 'similarity_reviewed', 'burst_group_id', *extra]
     return source(columns, owner=(user_id or '') if personal else '',
                   multi_user=personal, visibility_sql=visibility, visibility_params=params,
-                  file_state='on_disk' if table_exists(conn, 'photo_file_state') else None)
+                  file_state='on_disk' if is_file_state_available(conn) else None)
 
 
 def read_culling_labels(conn, user_id, paths, *, include_kept=False):
