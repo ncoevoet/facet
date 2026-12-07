@@ -246,9 +246,10 @@ than a copy. The semantics you cannot read off a column name:
   flag for a bracket silently matches nothing; that once left the photo-delete guard
   for a bracket's base exposure dead.
 - **`sequence_ev_offset`** is signed the way a camera labels an AEB set: `-2` dark, `+2`
-  bright. NULL for panoramas, which have no base exposure. One exception: while the `0` frame
-  is gone from disk, the surviving frame nearest it is relabelled `0` so the set stays visible
-  (a bracket pass recomputes the offsets, then `reassign_gone_leads` hands the `0` over again).
+  bright. NULL for panoramas, which have no base exposure. One exception: when the `0` frame
+  goes from disk, the surviving frame nearest it is relabelled `0` so the set stays visible. Only
+  a bracket pass recomputes the offsets (then `reassign_gone_leads` relabels again if the frame is
+  still gone), so a frame brought back by a relink leaves the set with two `0` frames until then.
 - **`render_version`** marks WHICH RAW display render baked a row's stored thumbnail,
   not merely how current it is: `NULL` predates the stamp, `1` is the camera-preview
   render every scan bakes, `2` is the uncorrected render only `--refresh-thumbnails`
