@@ -569,7 +569,7 @@ class TestOptionalThresholdEndToEnd:
                 }),
                 mock.patch("api.routers.search.get_async_db", _async_cm(async_conn)),
                 mock.patch("api.routers.search._embedding_snapshot", _embedding_snapshot_cm(async_conn)),
-                mock.patch("api.routers.search.get_on_disk_visibility_clause", return_value=("1=1", [])),
+                mock.patch("api.routers.search.get_visibility_clause", return_value=("1=1", [])),
                 mock.patch("api.db_helpers.get_existing_columns", return_value={"path", "aggregate"}),
                 mock.patch("api.routers.search.get_photos_from_clause", return_value=("photos", [])),
                 mock.patch("api.db_helpers.get_preference_columns", return_value={}),
@@ -578,6 +578,7 @@ class TestOptionalThresholdEndToEnd:
                 mock.patch("api.routers.search._has_fts", _async_return(False)),
                 mock.patch("api.routers.search._manual_tag_search", _async_return({})),
                 mock.patch("api.routers.search._check_vec_available", _async_return(False)),
+                mock.patch("api.routers.search._gone_paths", _async_return(frozenset())),
                 mock.patch("api.routers.search.attach_person_data_async", _no_op_attach),
             ):
                 return client.get("/api/search", params=params)

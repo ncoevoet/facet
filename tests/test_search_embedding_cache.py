@@ -337,7 +337,7 @@ async def test_matrix_and_candidate_tokens_never_run_on_the_event_loop(tmp_path,
     monkeypatch.setattr(search, '_candidates_cache', OrderedDict())
     monkeypatch.setattr(search, '_candidate_model_key', lambda: ('test', 4))
     monkeypatch.setattr(search, '_encode_text', lambda _: np.frombuffer(vector(0), dtype=np.float32))
-    monkeypatch.setattr(search, 'get_on_disk_visibility_clause', lambda _: ('1=1', []))
+    monkeypatch.setattr(search, 'get_visibility_clause', lambda _: ('1=1', []))
     monkeypatch.setattr(search, '_check_vec_available', unavailable)
     monkeypatch.setattr(search, '_has_fts', unavailable)
     monkeypatch.setattr(search, '_manual_tag_search', no_tags)

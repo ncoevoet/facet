@@ -29,7 +29,7 @@ from api.change_token import db_change_token
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db
 from api.db_helpers import (
-    get_on_disk_visibility_clause, get_photos_from_clause,
+    get_visibility_clause, get_photos_from_clause, on_disk_where, is_file_state_available,
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
 )
@@ -601,8 +601,14 @@ async def _visible_embedding_paths(reader, vis_sql, vis_params):
         return {row[0] for row in await cursor.fetchall()}
 
 
-async def _search_numpy(conn, text_emb, limit, threshold, vis_sql, vis_params):
-    """Fallback: brute-force cosine similarity search via NumPy (async)."""
+async def _search_numpy(conn, text_emb, limit, threshold, vis_sql, vis_params, exclude=frozenset()):
+    """Fallback: brute-force cosine similarity search via NumPy (async).
+
+    ``exclude`` drops paths before ranking, so they never take a slot of ``limit``.
+    It is how a caller leaves out gone photos without folding them into
+    ``vis_sql``: any clause other than ``'1=1'`` costs a full visible-path
+    enumeration and fingerprint per search.
+    """
     async with _embedding_snapshot(conn) as (reader, key, cacheable):
         # Authorization precedes vector reads and allocation. A restricted
         # account must not build private vectors, even on its first cold search.
@@ -630,12 +636,24 @@ async def _search_numpy(conn, text_emb, limit, threshold, vis_sql, vis_params):
         indices = np.where(mask)[0]
         if visible is not None:
             indices = np.array([index for index in indices if paths[index] in visible], dtype=np.intp)
+        if exclude:
+            indices = np.array([index for index in indices if paths[index] not in exclude], dtype=np.intp)
         ranked = indices[np.argsort(-similarities[indices])]
         # limit=None is the uncapped threshold-passing set (semantic_candidates).
         top_indices = ranked if limit is None else ranked[:limit]
         return {paths[i]: float(similarities[i]) for i in top_indices}
 
     return await asyncio.to_thread(_compute)
+
+
+async def _gone_paths(conn) -> frozenset:
+    """Paths Facet recorded as gone from disk (trashed, moved or missing)."""
+    if not is_file_state_available():
+        return frozenset()
+    cur = await conn.execute("SELECT photo_path FROM photo_file_state")
+    rows = await cur.fetchall()
+    await cur.close()
+    return frozenset(row[0] for row in rows)
 
 
 async def _has_fts(conn):
@@ -870,7 +888,9 @@ async def semantic_candidates(conn, q: str, threshold: Optional[float], user_id:
     cached = _candidates_lookup(key)
     if cached is not None:
         return cached
-    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
+    # Plain visibility: the gallery's WHERE applies its own file_state filter,
+    # which may ask for gone photos too.
+    vis_sql, vis_params = get_visibility_clause(user_id)
     text_emb = await asyncio.to_thread(_encode_text, q)
     if await _check_vec_available(conn):
         embedding = await _vec_threshold_set(conn, text_emb, resolved)
@@ -923,7 +943,10 @@ async def api_search(
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
+            plain_vis_sql, vis_params = get_visibility_clause(user_id)
+            # Gone photos never show here. The NumPy search takes them as an
+            # exclusion set instead, which keeps its open-install fast path.
+            vis_sql = f"{plain_vis_sql}{on_disk_where()}"
             from_clause, from_params = get_photos_from_clause(user_id)
             # build_photo_select_columns(conn=None) reads the lifespan-warmed
             # cache, safe to call from this aiosqlite context.
@@ -965,7 +988,8 @@ async def api_search(
                 else:
                     global _search_vec_fallback_total
                     _search_vec_fallback_total += 1
-                    embedding_scores = await _search_numpy(conn, text_emb, limit, resolved_threshold, vis_sql, vis_params)
+                    embedding_scores = await _search_numpy(conn, text_emb, limit, resolved_threshold,
+                                                           plain_vis_sql, vis_params, exclude=await _gone_paths(conn))
 
             # --- Merge results ---
             # Embedding weight 0.7, FTS weight 0.3 (text-only scope: FTS at full weight)
