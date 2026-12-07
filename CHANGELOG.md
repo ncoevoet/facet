@@ -6,6 +6,9 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Local installs and readiness checks report actionable status.** The installer verifies the same virtual environment it used for dependencies and explains the headless OpenCV package check. CPU installs get CPU diagnostics, and `/ready` reports an unpopulated vector index separately from a failure.
+- **Watch mode catches up during continuous imports and after failures.** Settled paths can trigger a scan after four quiet-period intervals, and failed change-triggered scans retry even when no new file events arrive.
+- **The gallery opens when the browser blocks local storage.** Display settings can still be changed for the current tab.
 - **Culling no longer splits exposure brackets and panoramas** ([#584](https://github.com/ncoevoet/facet/issues/584)). A set's frames are left out of burst, similar and scene groups, and so out of **All**; confirming one of those groups never keeps or rejects a set frame. A bracket you kept in its own feed is no longer offered for rejection rung by rung. A photo left as the only other frame of such a burst is offered in **Similar** instead. A photo you already kept now starts kept in every group.
 
 ## [1.32.1] "Surimpression" — 2026-12-01

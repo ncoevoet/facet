@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { DEFAULT_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
 import { LogicalReviewAction, LogicalReviewService, LogicalReviewState, LogicalReviewWriteError } from '../../core/services/logical-review.service';
@@ -76,8 +77,7 @@ export function chunkPhotoPaths(paths: string[]): string[][] {
 }
 
 function readStackCollapse(): boolean {
-  try { return localStorage.getItem('facet_collapse_stacks') !== 'off'; }
-  catch { return true; }
+  return localSettings.getItem('facet_collapse_stacks') !== 'off';
 }
 
 // --- API response types ---
@@ -355,9 +355,7 @@ export class GalleryStore {
 
   setReviewProgressVisible(visible: boolean): void {
     this.reviewProgressVisible.set(visible);
-    try {
-      localStorage.setItem(REVIEW_PROGRESS_VISIBLE_KEY, visible ? 'true' : 'false');
-    } catch { /* session-only then */ }
+    localSettings.setItem(REVIEW_PROGRESS_VISIBLE_KEY, visible ? 'true' : 'false');
   }
   readonly reviewPercent = computed(() => {
     const progress = this.reviewProgress();
@@ -527,7 +525,7 @@ export class GalleryStore {
 
   async toggleStackCollapse(): Promise<void> {
     this.collapseStacks.update(value => !value);
-    try { localStorage.setItem('facet_collapse_stacks', this.collapseStacks() ? 'on' : 'off'); } catch { /* Tab-local preference still works. */ }
+    localSettings.setItem('facet_collapse_stacks', this.collapseStacks() ? 'on' : 'off');
     await this.loadPhotos();
   }
 
@@ -579,14 +577,14 @@ export class GalleryStore {
   readonly config = signal<ViewerConfig | null>(null);
   // On a phone the drawer is a full-screen overlay, so a state saved on a wide screen must not reopen it over the grid.
   readonly filterDrawerOpen = signal(
-    localStorage.getItem(DRAWER_STATE_KEY) === 'true'
+    localSettings.getItem(DRAWER_STATE_KEY) === 'true'
     && (typeof window.matchMedia !== 'function' || window.matchMedia(`(min-width: ${DEFAULT_BREAKPOINT_PX}px)`).matches),
   );
   readonly slideshowActive = signal(false);
-  readonly cardWidth = signal(parseInt(localStorage.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
-  readonly galleryMode = signal<GalleryMode>(parseGalleryMode(localStorage.getItem(GALLERY_MODE_KEY)));
+  readonly cardWidth = signal(parseInt(localSettings.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
+  readonly galleryMode = signal<GalleryMode>(parseGalleryMode(localSettings.getItem(GALLERY_MODE_KEY)));
   /** Row-windowed rendering for large galleries; 'off' opts back into full DOM rendering. */
-  readonly virtualScroll = signal(localStorage.getItem('facet_virtual_scroll') !== 'off');
+  readonly virtualScroll = signal(localSettings.getItem('facet_virtual_scroll') !== 'off');
 
   // Hidden-photo summary (populated from /photos response)
   readonly hiddenSummary = signal<HiddenSummary>({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
@@ -1049,7 +1047,7 @@ export class GalleryStore {
       }
 
       // Initialize gallery mode from localStorage or config default
-      if (!localStorage.getItem(GALLERY_MODE_KEY) && cfg.defaults?.gallery_mode) {
+      if (!localSettings.getItem(GALLERY_MODE_KEY) && cfg.defaults?.gallery_mode) {
         this.galleryMode.set(parseGalleryMode(cfg.defaults.gallery_mode));
       }
 
@@ -1061,8 +1059,7 @@ export class GalleryStore {
       // "sort how the config says", and a shared link's own sort beats both.
       // Relevance is never remembered: it means nothing without a query.
       const defaultSort = defaults?.sort || 'aggregate';
-      let lastSort = '';
-      try { lastSort = localStorage.getItem(LAST_SORT_KEY) ?? ''; } catch { /* ignore */ }
+      const lastSort = localSettings.getItem(LAST_SORT_KEY) ?? '';
       const rememberedSort = lastSort && lastSort !== defaultSort && lastSort !== RELEVANCE_SORT ? lastSort : '';
       const base: GalleryFilters = {
         ...DEFAULT_FILTERS,
@@ -1808,10 +1805,8 @@ export class GalleryStore {
    *  remembered (it means nothing without a query). */
   async setUserSort(sort: string): Promise<void> {
     if (sort !== RELEVANCE_SORT) {
-      try {
-        if (sort === (this.config()?.defaults?.sort || 'aggregate')) localStorage.removeItem(LAST_SORT_KEY);
-        else localStorage.setItem(LAST_SORT_KEY, sort);
-      } catch { /* ignore */ }
+      if (sort === (this.config()?.defaults?.sort || 'aggregate')) localSettings.removeItem(LAST_SORT_KEY);
+      else localSettings.setItem(LAST_SORT_KEY, sort);
     }
     await this.updateFilter('sort', sort);
   }
@@ -1932,7 +1927,7 @@ export class GalleryStore {
 
   /** Reset all filters to config defaults */
   async resetFilters(): Promise<void> {
-    try { localStorage.removeItem(LAST_SORT_KEY); } catch { /* ignore */ }
+    localSettings.removeItem(LAST_SORT_KEY);
     this.currentAlbum.set(null);
     this.journal.recordFilters({ reset: true });
     const cfg = this.config();
@@ -1957,7 +1952,7 @@ export class GalleryStore {
     });
     this.resetCardWidth();
     // Preserve user's gallery mode preference from localStorage
-    if (!localStorage.getItem(GALLERY_MODE_KEY)) {
+    if (!localSettings.getItem(GALLERY_MODE_KEY)) {
       this.setGalleryMode(defaults?.gallery_mode ?? 'grid');
     }
     this.transientDisplay = null;
@@ -1969,24 +1964,24 @@ export class GalleryStore {
 
   setFilterDrawerOpen(open: boolean): void {
     this.filterDrawerOpen.set(open);
-    try { localStorage.setItem(DRAWER_STATE_KEY, String(open)); } catch { /* ignore */ }
+    localSettings.setItem(DRAWER_STATE_KEY, String(open));
   }
 
   setCardWidth(px: number): void {
     this.cardWidth.set(px);
-    try { localStorage.setItem(CARD_WIDTH_KEY, String(px)); } catch { /* ignore */ }
+    localSettings.setItem(CARD_WIDTH_KEY, String(px));
   }
 
   resetCardWidth(): void {
     const cfg = this.config();
     const defaultPx = cfg?.display?.thumbnail_slider?.default_px ?? cfg?.display?.card_width_px ?? 168;
     this.cardWidth.set(defaultPx);
-    try { localStorage.removeItem(CARD_WIDTH_KEY); } catch { /* ignore */ }
+    localSettings.removeItem(CARD_WIDTH_KEY);
   }
 
   setGalleryMode(mode: GalleryMode): void {
     this.galleryMode.set(mode);
-    try { localStorage.setItem(GALLERY_MODE_KEY, mode); } catch { /* ignore */ }
+    localSettings.setItem(GALLERY_MODE_KEY, mode);
   }
 
   /** Restore the configured presentation without changing membership, paging or selection. */
@@ -2003,7 +1998,7 @@ export class GalleryStore {
 
   setVirtualScroll(enabled: boolean): void {
     this.virtualScroll.set(enabled);
-    try { localStorage.setItem('facet_virtual_scroll', enabled ? 'on' : 'off'); } catch { /* ignore */ }
+    localSettings.setItem('facet_virtual_scroll', enabled ? 'on' : 'off');
   }
 
   private metricRangesLoad: Promise<void> | null = null;
