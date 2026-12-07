@@ -458,13 +458,12 @@ export interface paths {
          *     Sets is_burst_lead=1 for kept photos, is_rejected=1 for non-kept,
          *     and burst_reviewed=1 for all photos in the group.
          *
-         *     A burst group that merely contains a sequence-kind frame (a bracket rung
-         *     or a panorama tile riding alongside unrelated shots -- see
-         *     ``_keep_whole_kind_for``) still resolves keep/reject for every member the
-         *     same way, but a sequence-kind member is never entered into
-         *     ``record_culling_pairs``: it can win or lose the group like any photo,
-         *     just without teaching the ranker that it beat (or lost to) another frame,
-         *     which would encode how the set was shot rather than a quality judgement.
+         *     A bracket or panorama frame named here is left untouched -- neither kept,
+         *     rejected nor marked reviewed. The feeds no longer put one in a burst (a set
+         *     is culled whole in its own feed), but a stale client or an assistant can
+         *     still send one, and rejecting it would split the set and overwrite the Keep
+         *     the user gave it there (issue #584). A wholly-set body never gets here:
+         *     ``confirm_culling_group`` routes it to ``_confirm_sequence_group``.
          */
         post: operations["select_burst_photos_api_burst_groups_select_post"];
         delete?: never;
@@ -5279,7 +5278,8 @@ export interface paths {
          *
          *     Accepts the full list of group photo paths and keep paths directly from the
          *     client, avoiding an expensive recomputation of all similarity groups.
-         *     Non-kept photos are marked as is_rejected=1.
+         *     Non-kept photos are marked as is_rejected=1. A bracket or panorama frame in
+         *     ``paths`` is left untouched, as in ``select_burst_photos`` (issue #584).
          */
         post: operations["select_similar_photos_api_similar_groups_select_post"];
         delete?: never;

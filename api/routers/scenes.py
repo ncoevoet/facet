@@ -362,6 +362,8 @@ def apply_scene_cull(
     invalidates the scenes cache and nudges an auto-retrain. Not a route of its
     own — the unified culling feed (``POST /api/culling-groups/confirm`` with
     ``type='scene'``) is the single cull surface; this is its scene branch.
+    A bracket or panorama frame in ``paths`` is left untouched, as in
+    ``burst_culling.select_burst_photos`` (issue #584).
     """
     with get_db() as conn:
         try:
@@ -388,10 +390,12 @@ def apply_scene_cull(
                 visible = {row['path'] for row in rows}
                 group_paths &= visible
                 keep_set &= visible
-                # A mixed scene's bracket/panorama frame must not enter the
-                # ranker's training pairs -- see burst_culling._sequence_members.
+                # A set is culled whole in its own feed: its frames are neither
+                # kept, rejected nor paired here -- see burst_culling._sequence_members.
                 from api.routers.burst_culling import _sequence_members
                 sequence_members = _sequence_members(rows)
+                group_paths -= sequence_members
+                keep_set -= sequence_members
 
             reject_paths = list(group_paths - keep_set)
             set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))

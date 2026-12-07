@@ -404,7 +404,7 @@ As ferramentas da câmara escura espelham a página `/culling`. Todas exigem o n
 | `suggest_culling_profile` | Indica o perfil adequado a um álbum ou intervalo de captura |
 | `keeper_hints` | Dicas por foto «existe uma foto melhor nesta rajada» para até 100 caminhos (vazias se não houver cabeça de classificação treinada) |
 | `auto_cull` | Triagem automática de um escopo com um orçamento de fotos a manter: pré-visualização do plano página a página e depois aplicação com o valor `confirm` |
-| `confirm_culling_groups` | Confirma até 20 grupos: mantém os seus `keep_paths` e rejeita o resto dos seus `paths` |
+| `confirm_culling_groups` | Confirma até 20 grupos: mantém os seus `keep_paths` e rejeita o resto dos seus `paths`. Um quadro de bracketing ou de panorama citado em um grupo de rajada, similares, parecidos ou cena é deixado intacto |
 
 - **Um grupo é identificado pelo par `(type, group_id)`**, nunca só por `group_id`: os ids dos grupos semelhantes são deslocados ao serem fundidos com as rajadas.
 - **O valor padrão `group_by: "all"` devolve apenas rajadas e grupos semelhantes.** Peça explicitamente `scene`, `bracket`, `panorama` ou `hdr_panorama`.
@@ -421,7 +421,7 @@ As ferramentas da câmara escura espelham a página `/culling`. Todas exigem o n
   - Os caminhos que não estão no plano são ignorados e comunicados como `ignored_overrides` (os 20 primeiros, com `ignored_overrides_count`).
   - São recusados como `invalid_input`, que nomeia os caminhos ou os grupos: remover um quadro que o plano MANTÉM em um bracketing, em um panorama ou em um panorama HDR; deixar um grupo sem foto mantida; indicar um caminho nas duas listas.
   - Remover um quadro que o plano já rejeita não faz nada.
-  - A regra das séries só cobre grupos formados inteiramente por um só tipo de série. Um grupo que mistura quadros comuns com quadros de série não é mantido inteiro, por isso os seus quadros podem ser substituídos como os de qualquer rajada.
+  - Os grupos de rajada, similares e cena nunca contêm um quadro de bracketing ou de panorama: todo quadro de série de um plano está em um grupo de série próprio, e a regra acima o cobre.
 - **A aplicação nunca lê as inversões do usuário na aba.** Para as respeitar, leia `ui_get_context.culling.changed` e passe os `keep_paths` / `reject_paths` desses grupos como `keep_paths` / `remove_paths` na simulação seguinte e na sua aplicação (as mesmas listas em ambas). Um grupo confirmado pelo usuário na aba sai do plano: o digest do plano muda, um `confirm` pendente responde `confirmation_required`, e a nova pré-visualização já não contém esse grupo. Nunca volte a decidi-lo.
 - **Se o usuário alterar algo entre a pré-visualização e a aplicação.** A aplicação é verificada contra a pré-visualização.
   - Uma foto cuja classificação, favorito ou estado de rejeição o usuário alterou desde a pré-visualização fica de fora e é comunicada como `skipped_user_changed` (os 50 primeiros caminhos, com `skipped_user_changed_count`). Um grupo que fica sem foto mantida é ignorado por inteiro e contado em `skipped_user_changed_groups`.

@@ -500,6 +500,9 @@ only what reading those two will NOT tell you.
   `/culling` darkroom is set-aware unconditionally: `_KEEP_WHOLE_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
   its feeds ignore the `hide_*` toggles entirely — the opposite of the gallery's default.
+  The burst, similar and scene feeds (so `All`) never contain a set frame
+  (`NOT_IN_KEEP_WHOLE_SET_SQL` in `api/db_helpers.py`), and their confirms drop `_sequence_members`
+  from the decision, so an ordinary group can neither keep nor reject one frame of a set.
   `facet.py --auto-cull` is the `/culling` side headless: the same set-aware rules (sets kept whole,
   spanning groups skipped as `spanning_skipped`), dry run unless `--apply`, with the rules read from
   the SERVER config (`api.config`), not `--config`. Its `--cull-min-score` is CLI-only and skips set

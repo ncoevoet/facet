@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Culling no longer splits exposure brackets and panoramas** ([#584](https://github.com/ncoevoet/facet/issues/584)). A set's frames are left out of burst, similar and scene groups, and so out of **All**; confirming one of those groups never keeps or rejects a set frame. A bracket you kept in its own feed is no longer offered for rejection rung by rung. A photo left as the only other frame of such a burst is offered in **Similar** instead. A photo you already kept now starts kept in every group.
+
 ## [1.32.1] "Surimpression" — 2026-12-01
 
 ### Fixed

@@ -597,6 +597,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
     add(confirm_culling_groups, "confirm_culling_groups",
         "Confirm up to 20 groups, each keyed by (type, group_id) with the group's `paths` and the "
         "`keep_paths` to keep; the rest are rejected. bracket/panorama/hdr_panorama groups must "
-        "keep every path. A group with empty keep_paths (reject all) first answers "
+        "keep every path; a set frame named in a burst, similar, lookalike or scene group is left "
+        "untouched. A group with empty keep_paths (reject all) first answers "
         "confirmation_required with a `confirm` value to repeat the call with." + SEE_GROUP,
         DESTRUCTIVE_ANNOTATIONS)

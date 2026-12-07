@@ -404,7 +404,7 @@ Gli strumenti della camera oscura rispecchiano la pagina `/culling`. Tutti richi
 | `suggest_culling_profile` | Indica il preset adatto a un album o a un intervallo di scatto |
 | `keeper_hints` | Indicazioni per foto «in questa raffica esiste uno scatto migliore» per fino a 100 percorsi (vuote se nessuna testa di classificazione è addestrata) |
 | `auto_cull` | Selezione automatica di un ambito con un budget di foto da mantenere: anteprima del piano pagina per pagina, poi applicazione con il valore `confirm` |
-| `confirm_culling_groups` | Conferma fino a 20 gruppi: tiene i loro `keep_paths`, scarta il resto dei `paths` |
+| `confirm_culling_groups` | Conferma fino a 20 gruppi: tiene i loro `keep_paths`, scarta il resto dei `paths`. Un fotogramma di bracketing o di panorama citato in un gruppo di raffica, di simili, di immagini quasi identiche o di scena resta intatto |
 
 - **Un gruppo è identificato dalla coppia `(type, group_id)`**, mai dal solo `group_id`: gli id dei gruppi simili sono traslati quando vengono uniti alle raffiche.
 - **Il valore predefinito `group_by: "all"` restituisce solo raffiche e gruppi simili.** Richiedi esplicitamente `scene`, `bracket`, `panorama` o `hdr_panorama`.
@@ -421,7 +421,7 @@ Gli strumenti della camera oscura rispecchiano la pagina `/culling`. Tutti richi
   - I percorsi che non sono nel piano sono ignorati e riportati come `ignored_overrides` (i primi 20, con `ignored_overrides_count`).
   - Rifiutati come `invalid_input`, che nomina i percorsi o i gruppi: rimuovere un fotogramma che il piano TIENE in una serie di bracketing, un panorama o un panorama HDR; lasciare un gruppo senza foto tenuta; citare un percorso in entrambi gli elenchi.
   - Rimuovere un fotogramma che il piano già scarta non fa nulla.
-  - La regola delle serie vale per i gruppi formati interamente da un solo tipo di serie. Un gruppo che mescola fotogrammi ordinari e di serie non è tenuto per intero, quindi i suoi fotogrammi si possono sostituire come quelli di qualsiasi raffica.
+  - I gruppi di raffica, di simili e di scena non contengono mai un fotogramma di bracketing o di panorama: ogni fotogramma di serie di un piano sta quindi in un gruppo di serie a sé, e la regola sopra lo copre.
 - **L'applicazione non legge mai le inversioni dell'utente dalla scheda.** Per rispettarle, leggi `ui_get_context.culling.changed` e passa i `keep_paths` / `reject_paths` di quei gruppi come `keep_paths` / `remove_paths` alla prova successiva e alla sua applicazione (gli stessi elenchi su entrambe). Un gruppo confermato dall'utente nella scheda esce dal piano: il digest del piano cambia, un `confirm` in sospeso risponde `confirmation_required` e la nuova anteprima non contiene più quel gruppo. Non ridecidere mai.
 - **Se l'utente cambia qualcosa tra anteprima e applicazione.** L'applicazione è confrontata con l'anteprima.
   - Una foto di cui l'utente ha cambiato valutazione, preferito o stato di scarto dopo l'anteprima è esclusa e riportata come `skipped_user_changed` (i primi 50 percorsi, con `skipped_user_changed_count`). Un gruppo rimasto senza foto tenuta è saltato per intero e contato in `skipped_user_changed_groups`.

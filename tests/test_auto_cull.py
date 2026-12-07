@@ -625,15 +625,14 @@ class TestProfileEndpoints:
 
 
 class TestAutoCullMixedSequenceGroup:
-    """A group mixing sequence frames with ordinary ones must pair neither frame.
+    """A burst mixing sequence frames with ordinary ones must neither pair nor split the set.
 
     ``_group_sequence_kind`` returns ``None`` unless EVERY frame shares a kind,
-    so ``_apply_auto_cull_group``'s group-level ``keep_whole`` guard does not
-    fire here — it only ever protected wholly-sequence groups. The sweep
-    therefore wrote "pan tile beat pan tile" pairs, teaching the ranker how the
-    set was shot, which is exactly what the three manual confirm feeds were
-    fixed for. The per-frame filter in ``record_culling_decision`` is what
-    closes it.
+    so ``_apply_auto_cull_group``'s group-level ``keep_whole`` guard never
+    fired for such a burst, and the sweep once wrote "pan tile beat pan tile"
+    pairs. Since issue #584 the burst feed leaves the set frames out before the
+    sweep sees them; the per-frame filter in ``record_culling_decision``
+    (tested directly in test_logical_culling_pairs.py) remains the backstop.
     """
 
     GROUP_ID = 7
@@ -704,6 +703,28 @@ class TestAutoCullMixedSequenceGroup:
         assert paired == {self.PLAIN_BEST, self.PLAIN_WEAK}, (
             f"expected exactly the two ordinary frames to pair, got {paired}"
         )
+
+    def test_a_wholly_set_group_from_an_ordinary_feed_is_kept_whole(self):
+        """The planner's guard for a set typed 'burst', which the feeds no longer build."""
+        from api.routers.burst_culling import _plan_auto_cull_groups
+        photos = [{'path': f'/p{i}.jpg', 'burst_score': 9.0 - 3 * i} for i in range(3)]
+        group = {'type': 'burst', 'group_id': 1, 'sequence_kind': 'panorama', 'photos': photos}
+        plan = _plan_auto_cull_groups([group], set(), strictness=100, min_keep=1)
+        assert plan[0]['keep_paths'] == ['/p0.jpg', '/p1.jpg', '/p2.jpg']
+        assert plan[0]['reject_paths'] == []
+
+    def test_no_sequence_frame_is_rejected(self, edition_client):
+        """Issue #584: an ordinary group never splits a set, whatever the strictness.
+
+        The panorama frames score below the best ordinary frame, so a burst that
+        still carried them would reject them one by one; only `trim_brackets`
+        may ever reduce a set.
+        """
+        conn = self._conn()
+        resp, _ = _post(edition_client, conn, {"dry_run": False, "group_by": "all", "strictness": 100})
+        assert resp.status_code == 200, resp.text
+        rejected = {r[0] for r in conn.execute("SELECT path FROM photos WHERE is_rejected = 1")}
+        assert rejected == {self.PLAIN_WEAK}
 
 
 def _many_groups(n, size=3, prefix="/m"):
@@ -831,16 +852,19 @@ class TestOverrides:
         assert body["plan_digest"] == base["plan_digest"] and body["ignored_overrides"] == []
 
     def test_auto_cull_overrides_keep_whole_removal_names_the_path(self, edition_client):
+        # A set reaches a plan only through its own route since issue #584 took
+        # set frames out of bursts: here, a redundant bracket under trim_brackets.
         conn = _db(photos=[])
-        for i in range(3):
+        for i, ev in enumerate((-2.0, 0.0, 2.0)):
             conn.execute(
                 "INSERT INTO photos (path, filename, date_taken, aggregate, aesthetic, tech_sharpness, "
-                "is_blink, is_burst_lead, burst_group_id, sequence_kind, sequence_group_id) "
-                "VALUES (?, ?, ?, 5, 5, 5, 0, 0, 5, 'panorama', 1)",
-                (f"/pan{i}.jpg", f"pan{i}.jpg", f"2024:09:01 10:00:0{i}"))
+                "is_blink, is_burst_lead, burst_group_id, sequence_kind, sequence_group_id, "
+                "sequence_ev_offset, shadow_clipped, highlight_clipped) "
+                "VALUES (?, ?, ?, 5, 5, 5, 0, 0, 5, 'bracket', 1, ?, 0, 0)",
+                (f"/brk{i}.jpg", f"brk{i}.jpg", f"2024:09:01 10:00:0{i}", ev))
         conn.commit()
-        resp = self._plan(edition_client, conn, remove_paths=["/pan1.jpg"])
-        assert resp.status_code == 400 and "/pan1.jpg" in resp.text, resp.text
+        resp = self._plan(edition_client, conn, trim_brackets=True, remove_paths=["/brk1.jpg"])
+        assert resp.status_code == 400 and "/brk1.jpg" in resp.text, resp.text
 
     def test_auto_cull_overrides_zero_keeper_names_the_group(self, edition_client):
         conn = _db()

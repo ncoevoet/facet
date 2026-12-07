@@ -404,7 +404,7 @@ The darkroom tools mirror the `/culling` page. All of them need the `edition` le
 | `suggest_culling_profile` | Name the preset that fits an album or a capture-time window |
 | `keeper_hints` | Per-photo "a better shot exists in this burst" hints for up to 100 paths (empty when no keeper head is trained) |
 | `auto_cull` | Auto-cull a scope under a keeper budget: preview the plan page by page, then apply it with the `confirm` value |
-| `confirm_culling_groups` | Confirm up to 20 groups: keep their `keep_paths`, reject the rest of their `paths` |
+| `confirm_culling_groups` | Confirm up to 20 groups: keep their `keep_paths`, reject the rest of their `paths`. A bracket or panorama frame named in a burst, similar, look-alike or scene group is left untouched |
 
 - **A group is identified by the pair `(type, group_id)`**, never by `group_id` alone: similar-group ids are offset when merged with bursts.
 - **The default `group_by: "all"` returns bursts plus similar groups only.** Ask for `scene`, `bracket`, `panorama` or `hdr_panorama` explicitly.
@@ -421,7 +421,7 @@ The darkroom tools mirror the `/culling` page. All of them need the `edition` le
   - Paths not in the plan are ignored and reported as `ignored_overrides` (the first 20, with `ignored_overrides_count`).
   - Refused as `invalid_input`, naming the paths or groups: removing a frame the plan KEEPS in a bracket, panorama or HDR panorama set; leaving a group without a keeper; listing a path in both lists.
   - Removing a frame the plan already rejects does nothing.
-  - The set rule only covers groups made entirely of one set kind. A group mixing ordinary frames with set frames is not kept whole, so its frames can be overridden like those of any burst.
+  - Burst, similar and scene groups never contain a bracket or panorama frame, so every set frame a plan holds is in a set group of its own, and the rule above covers it.
 - **The apply never reads the user's flips from the tab.** To honour them, read `ui_get_context.culling.changed` and pass those groups' `keep_paths` / `reject_paths` as `keep_paths` / `remove_paths` on the next dry run and on its apply (the same lists on both). A group the user confirmed in the tab leaves the plan: the plan digest moves, a pending `confirm` answers `confirmation_required`, and the new preview no longer contains that group. Never re-decide it.
 - **If the user changes something between preview and apply.** The apply is checked against the preview.
   - A photo whose rating, favourite or reject state the user changed since the preview is left out and reported as `skipped_user_changed` (the first 50 paths, with `skipped_user_changed_count`). A group left without a keeper is skipped whole and counted in `skipped_user_changed_groups`.

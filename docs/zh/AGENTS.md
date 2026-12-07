@@ -404,7 +404,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `suggest_culling_profile` | 指出适合某个相册或拍摄时间段的预设 |
 | `keeper_hints` | 逐张照片的“这组连拍中有更好的一张”提示，最多 100 个路径（未训练保留者排序头时为空） |
 | `auto_cull` | 在保留预算下对某个范围自动筛选:逐页预览方案,再用 `confirm` 值应用 |
-| `confirm_culling_groups` | 确认最多 20 个分组：保留其 `keep_paths`，淘汰 `paths` 中的其余照片 |
+| `confirm_culling_groups` | 确认最多 20 个分组：保留其 `keep_paths`，淘汰 `paths` 中的其余照片。在连拍、相似、近似或场景分组中被点名的包围曝光或全景帧不会被改动 |
 
 - **分组由 `(type, group_id)` 这一对标识**，绝不能只用 `group_id`：相似分组的 id 在与连拍合并时会被偏移。
 - **默认的 `group_by: "all"` 只返回连拍和相似分组。** 如需 `scene`、`bracket`、`panorama` 或 `hdr_panorama`，请明确指定。
@@ -421,7 +421,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   - 不在方案中的路径会被忽略，并以 `ignored_overrides` 报告（前 20 个，附 `ignored_overrides_count`）。
   - 以下情形会被拒绝为 `invalid_input`，并指明相关路径或分组：移除方案在包围曝光、全景或 HDR 全景组中保留的帧；使某个分组没有保留照片；把同一路径同时列入两个列表。
   - 移除方案本来就剔除的帧则不起作用。
-  - 成组规则只适用于完全由单一序列类型构成的分组。把普通帧与序列帧混合的分组不会整体保留，所以其中的帧可以像任何连拍一样被覆盖。
+  - 连拍、相似和场景分组从不包含包围曝光或全景帧，因此方案中的每个序列帧都位于各自的序列分组中，上面的规则已涵盖它。
 - **应用不会读取标签页中用户的调整。** 要尊重这些调整，请读取 `ui_get_context.culling.changed`，并把这些分组的 `keep_paths` / `reject_paths` 作为 `keep_paths` / `remove_paths` 传给下一次试运行及其应用（两次的列表相同）。在标签页中已确认的分组会离开方案：方案摘要随之改变，待处理的 `confirm` 会返回 `confirmation_required`，新的预览不再包含该分组。绝不要重新决定它。
 - **如果用户在预览与应用之间改动了内容。** 应用会与预览比对。
   - 用户自预览以来更改了评分、收藏或拒绝状态的照片会被排除，并以 `skipped_user_changed` 报告（前 50 个路径，附 `skipped_user_changed_count`）。没有保留照片的分组会被整体跳过，并计入 `skipped_user_changed_groups`。
