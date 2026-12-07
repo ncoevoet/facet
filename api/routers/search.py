@@ -37,6 +37,7 @@ from api.model_cache import AcceleratorBusy, accelerator_lock
 from api.models.discovery import PhotoSearchResponse
 from db.connection import HAS_SQLITE_VEC
 from db.embedding_revision import TRIGGER_NAMES, is_valid_revision
+from db.file_state import path_on_disk_sql
 from db.manual_tags import ManualTagError, normalize_manual_tag
 
 router = APIRouter(tags=["search"])
@@ -700,7 +701,7 @@ async def _has_fts(conn):
         return False
 
 
-async def _fts_search(conn, query, limit, scope=None):
+async def _fts_search(conn, query, limit, scope=None, on_disk=False):
     """Run FTS5 search and return {path: normalized_score} dict (async).
 
     BM25 rank values are negative (lower = better match).
@@ -710,6 +711,9 @@ async def _fts_search(conn, query, limit, scope=None):
     columns (OCR text + AI captions) using FTS5 column filters, so a query
     only hits words found *in* the image or its caption — not filenames,
     camera models, or tags.
+
+    ``on_disk`` leaves gone photos out inside the query, so they never take a
+    slot of ``limit``.
     """
     # Sanitize the raw user text into a safe FTS5 expression (shared with the
     # gallery search): unbalanced parens/quotes or a bare NOT would otherwise
@@ -724,9 +728,10 @@ async def _fts_search(conn, query, limit, scope=None):
         match_expr = f"{{caption caption_translated ocr_text}} : ({safe_query})"
     else:
         match_expr = safe_query
+    gone_filter = f" AND {path_on_disk_sql('path')}" if on_disk and is_file_state_available() else ''
     try:
         cur = await conn.execute(
-            "SELECT path, rank FROM photos_fts WHERE photos_fts MATCH ? "
+            f"SELECT path, rank FROM photos_fts WHERE photos_fts MATCH ?{gone_filter} "
             "ORDER BY rank LIMIT ?",
             (match_expr, limit)
         )
@@ -957,7 +962,7 @@ async def api_search(
 
             # --- FTS5 text search ---
             if await _has_fts(conn):
-                fts_scores = await _fts_search(conn, q, limit, scope='text' if text_only else None)
+                fts_scores = await _fts_search(conn, q, limit, scope='text' if text_only else None, on_disk=True)
 
             # --- Manual-tag companion (outside the FTS path so it works without FTS5;
             # skipped for scope='text', which excludes tags by design) ---

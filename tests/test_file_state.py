@@ -429,6 +429,22 @@ class TestLibraryCountsLeaveOutGonePhotos:
         found = self._json(edition_client, '/api/search', q='filestatecaption', scope='text')
         assert [p['path'] for p in found['photos']] == [self._COUNTS + 'on_disk.jpg']
 
+    def test_a_gone_text_hit_never_takes_the_only_slot(self, edition_client, seed_photos_prefix):
+        """The gone photo is the better FTS match, yet the one slot goes to the photo on disk."""
+        gone, kept = _PREFIX + 'fts/gone.jpg', _PREFIX + 'fts/kept.jpg'
+        seed_photos_prefix(_PREFIX + 'fts/', [
+            {'path': gone, 'filename': 'gone.jpg', 'caption': 'filestateword filestateword filestateword'},
+            {'path': kept, 'filename': 'kept.jpg', 'caption': 'filestateword and a much longer caption with other words'},
+        ])
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            file_state.record(conn, [(gone, FileState.TRASHED, None)])
+        try:
+            found = self._json(edition_client, '/api/search', q='filestateword', scope='text', limit=1)
+        finally:
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                file_state.clear(conn, [gone])
+        assert [p['path'] for p in found['photos']] == [kept]
+
     def test_memories(self, edition_client, seeded):
         body = self._json(edition_client, '/api/memories', date='1902-06-01')
         paths = {p['path'] for year in body['years'] for p in year['photos']}
