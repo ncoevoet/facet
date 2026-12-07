@@ -7,7 +7,8 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
-import { CullDialogComponent } from './cull-dialog.component';
+import { ALL_REJECTS_SCOPE, CullDialogComponent } from './cull-dialog.component';
+import { DEFAULT_FILTERS, applyQueryParams } from './gallery-filters.util';
 
 describe('CullDialogComponent', () => {
   beforeEach(() => {
@@ -661,6 +662,16 @@ describe('CullDialogComponent', () => {
       fixture.detectChanges();
 
       expect(paragraphs(fixture)).toContain('4 cull.sequence_siblings');
+    });
+  });
+
+  describe('ALL_REJECTS_SCOPE', () => {
+    it('shows every reject even when a saved filter would narrow the gallery', () => {
+      const saved = { ...DEFAULT_FILTERS, favorites_only: true, is_monochrome: true, hide_rejected: true };
+      const opened = applyQueryParams(saved, ALL_REJECTS_SCOPE);
+      expect(opened.show_rejected).toBe(true);
+      expect(opened.favorites_only).toBe(false);
+      expect(opened.is_monochrome).toBe(false);
     });
   });
 });

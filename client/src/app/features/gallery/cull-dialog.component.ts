@@ -64,6 +64,8 @@ type MarkMissingResponse = components['schemas']['MarkMissingResponse'];
 export const ALL_REJECTS_SCOPE = {
   show_rejected: 'true', hide_rejected: 'false', type: '', hide_blinks: 'false', hide_bursts: 'false',
   hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
+  // Saved display filters outlive the URL; either would hide rejects the action still trashes.
+  favorites_only: 'false', is_monochrome: 'false',
 };
 
 interface CullPreview {

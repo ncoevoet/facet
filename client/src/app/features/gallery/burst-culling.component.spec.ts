@@ -4110,6 +4110,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
       filters: {
         show_rejected: 'true', hide_rejected: 'false', type: '', hide_blinks: 'false', hide_bursts: 'false',
         hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
+        favorites_only: 'false', is_monochrome: 'false',
       },
     });
     expect(post).not.toHaveBeenCalled();
