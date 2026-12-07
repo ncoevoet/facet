@@ -246,7 +246,9 @@ than a copy. The semantics you cannot read off a column name:
   flag for a bracket silently matches nothing; that once left the photo-delete guard
   for a bracket's base exposure dead.
 - **`sequence_ev_offset`** is signed the way a camera labels an AEB set: `-2` dark, `+2`
-  bright. NULL for panoramas, which have no base exposure.
+  bright. NULL for panoramas, which have no base exposure. One exception: while the `0` frame
+  is gone from disk, the surviving frame nearest it is relabelled `0` so the set stays visible
+  (a bracket pass recomputes the offsets, then `reassign_gone_leads` hands the `0` over again).
 - **`render_version`** marks WHICH RAW display render baked a row's stored thumbnail,
   not merely how current it is: `NULL` predates the stamp, `1` is the camera-preview
   render every scan bakes, `2` is the uncorrected render only `--refresh-thumbnails`
@@ -499,8 +501,11 @@ only what reading those two will NOT tell you.
   same-stem RAW/`.xmp`; the separate `include_sequence_siblings` opt-in is what reaches the rest
   of the set (every other row sharing `(sequence_kind, sequence_group_id)`), and moving/trashing
   a set's lead re-picks a surviving sibling as the new `is_sequence_lead` so the set stays visible
-  under the default hide toggles. Its only DB writes are that re-pick and the `photo_file_state` rows of
-  the photos it moved or trashed. The
+  under the default hide toggles. Its DB writes are the `photo_file_state` rows of the photos it
+  moved or trashed, the eviction of the derived `stats_cache` rows, and the lead hand-over of
+  `reassign_removed_leads` (`db/file_state.py`): that `is_sequence_lead` re-pick, a gone burst or
+  duplicate lead's `is_burst_lead` / `is_duplicate_lead`, and, for a gone bracket base, the
+  surviving frame nearest it relabelled `sequence_ev_offset = 0`. The
   `/culling` darkroom is set-aware unconditionally: `_KEEP_WHOLE_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
   its feeds ignore the `hide_*` toggles entirely — the opposite of the gallery's default.
