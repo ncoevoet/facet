@@ -305,24 +305,29 @@ final class AppModel {
         }
     }
 
-    /// The menu's poll can be 30 seconds old. Ask the same viewer again just before stopping it.
+    /// Throws when an update must not stop the viewer now. The menu's poll can be 30 seconds old,
+    /// so this asks the viewer itself. A launcher that is quitting throws CancellationError.
+    func checkCanUpdate() async throws {
+        guard !terminating else { throw CancellationError() }
+        guard starting == nil, stopping == nil, server != .starting else { throw UpdateBlock.viewerBusy }
+        guard let process else { return }
+        guard let port else { throw UpdateBlock.statusUnavailable }
+        let status: ScanStatus
+        do {
+            status = try await readScanStatus(port: port)
+        } catch {
+            // A quit stops the viewer, which can reset the request.
+            if terminating { throw CancellationError() }
+            throw UpdateBlock.statusUnavailable
+        }
+        guard !terminating else { throw CancellationError() }
+        guard self.process === process, self.port == port, stopping == nil else { throw UpdateBlock.viewerBusy }
+        guard !status.running else { throw UpdateBlock.scanRunning }
+    }
+
+    /// Checks again just before stopping the viewer: a scan may have started during the download.
     func stopServerForUpdate() async throws {
-        guard !terminating, starting == nil, stopping == nil, server != .starting else {
-            throw UpdateBlock.viewerBusy
-        }
-        if let process {
-            guard let port else { throw UpdateBlock.statusUnavailable }
-            let status: ScanStatus
-            do {
-                status = try await readScanStatus(port: port)
-            } catch {
-                throw UpdateBlock.statusUnavailable
-            }
-            guard self.process === process, self.port == port, !terminating, stopping == nil else {
-                throw UpdateBlock.statusUnavailable
-            }
-            guard !status.running else { throw UpdateBlock.scanRunning }
-        }
+        try await checkCanUpdate()
         try Task.checkCancellation()
         updatingApp = true
         await stopServer()

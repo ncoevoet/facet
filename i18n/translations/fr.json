@@ -4386,7 +4386,7 @@
       "bad_checksum": "le téléchargement ne correspond pas à sa somme de contrôle",
       "bad_app": "l'app téléchargée n'est pas un Facet {version} valide",
       "scan_running": "Un scan est en cours, et la mise à jour l'arrêterait. Choisissez à nouveau la mise à jour dans le menu quand le scan est terminé.",
-      "scan_status_unavailable": "Facet n’a pas pu vérifier si un scan était en cours. Réessayez ou attendez la fin de tous les scans, puis quittez Facet et installez la mise à jour manuellement.",
+      "scan_status_unavailable": "Facet n'a pas pu vérifier si un scan était en cours. Attendez la fin de tous les scans, quittez Facet, puis installez la mise à jour manuellement.",
       "viewer_busy": "Facet démarre ou arrête son visualiseur. Réessayez dans un instant."
     }
   }

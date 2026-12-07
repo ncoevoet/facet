@@ -136,12 +136,16 @@ final class Updater {
         alert.addButton(withTitle: L10n.t("update.later"))
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        // Installing stops the viewer, and a running scan with it.
-        if writable, model.scan.running {
-            AppModel.showError(L10n.t("update.scan_running"))
-            return
-        }
         if writable {
+            // Installing stops the viewer, and a running scan with it: refuse before the download.
+            do {
+                try await model.checkCanUpdate()
+            } catch let block as AppModel.UpdateBlock {
+                AppModel.showError(block.localizedDescription)
+                return
+            } catch {
+                return    // the launcher is quitting
+            }
             await install(release)
         } else {
             NSWorkspace.shared.open(release.page)
@@ -219,6 +223,9 @@ final class Updater {
             RunLoop.main.perform { NSApp.terminate(nil) }
         } catch is CancellationError {
             // The launcher is quitting or the installation was cancelled before the swap.
+        } catch let block as AppModel.UpdateBlock {
+            // A full sentence of its own, not a reason to splice into install_failed.
+            AppModel.showError(block.localizedDescription)
         } catch {
             AppModel.showError(L10n.t("update.install_failed", ["reason": error.localizedDescription]))
         }
