@@ -828,29 +828,52 @@ def _side_table_available(name: str, conn=None) -> bool:
 
     Readers that touch the table check this first, because a lifespan
     ``init_database`` failure only logs: a server can run against an older
-    schema. Safe to call with ``conn=None`` or an aiosqlite connection: any
-    connection that is not a synchronous ``sqlite3.Connection`` is replaced by a
-    short-lived one of our own on a cache miss.
+    schema. A synchronous ``sqlite3.Connection`` answers for the database file it
+    is open on (a ``--db`` run, a test fixture), not the server's. With
+    ``conn=None`` or an aiosqlite connection the server's database answers,
+    through a short-lived connection of our own on a cache miss.
     """
+    if isinstance(conn, sqlite3.Connection):
+        return _side_table_on(conn, name)
     key = (str(DEFAULT_DB_PATH), name)
     now = time.monotonic()
     cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
     if cached is not None:
         return cached
-    close_conn = False
-    if not isinstance(conn, sqlite3.Connection):
-        conn = get_db_connection()
-        close_conn = True
+    own_conn = get_db_connection()
     try:
-        found = table_exists(conn, name)
-    except sqlite3.OperationalError:
-        logger.debug("%s availability check failed", name, exc_info=True)
-        found = False
+        found = _probe_side_table(own_conn, name)
     finally:
-        if close_conn:
-            conn.close()
+        own_conn.close()
     _side_table_present[key] = (found, now)
     return found
+
+
+def _side_table_on(conn: sqlite3.Connection, name: str) -> bool:
+    """``_side_table_available`` for a given connection, cached by its database file.
+
+    Reading the file name is a ``PRAGMA database_list``, several times cheaper
+    than the ``sqlite_master`` probe it saves. An in-memory database has no file
+    to share an answer with, so it is probed every time.
+    """
+    db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not db_file:
+        return _probe_side_table(conn, name)
+    key = (db_file, name)
+    now = time.monotonic()
+    cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
+    if cached is None:
+        cached = _probe_side_table(conn, name)
+        _side_table_present[key] = (cached, now)
+    return cached
+
+
+def _probe_side_table(conn: sqlite3.Connection, name: str) -> bool:
+    try:
+        return table_exists(conn, name)
+    except sqlite3.OperationalError:
+        logger.debug("%s availability check failed", name, exc_info=True)
+        return False
 
 
 def is_manual_tags_available(conn=None):
