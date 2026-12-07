@@ -204,7 +204,7 @@ indiquez à Facet des dossiers de photos ordinaires.
 **Mise à jour.** Une fois par jour, l'application demande à GitHub la dernière version, et le menu propose **Mettre à jour vers Facet …** quand il y en a une ; **Rechercher des mises à jour…** demande tout de suite. La mise à jour télécharge l'image disque de la version, la vérifie avec le `SHA256SUMS` de la version, son identifiant de bundle, sa version et sa signature, remplace l'application et la rouvre ; si une vérification échoue, l'application installée reste. Désactivez la vérification quotidienne avec `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Glisser la nouvelle version par-dessus l'ancienne fonctionne toujours. Quand une mise à jour exige un nouvel
 environnement, la fenêtre d'installation s'ouvre à l'étape de téléchargement ; votre bibliothèque, votre
 configuration et vos modèles sont conservés. L'application est signée ad hoc, donc macOS peut redemander
-l'accès aux dossiers protégés comme Documents après une mise à jour.
+l'accès aux dossiers protégés comme Documents après une mise à jour. Juste avant l’installation, Facet vérifie de nouveau si un scan est en cours. Si le menu ne peut pas consulter l’état du scan (par exemple, si vous avez défini un mot de passe pour la visionneuse), attendez la fin des scans, quittez Facet et installez la mise à jour manuellement.
 
 **Désinstallation.** Quittez Facet depuis son menu, supprimez l'application, puis supprimez
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` et `~/Library/Logs/Facet`.

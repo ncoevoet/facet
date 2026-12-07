@@ -4400,6 +4400,8 @@ export const I18N = {
       bad_checksum: "macos_app.update.bad_checksum",
       bad_app: "macos_app.update.bad_app",
       scan_running: "macos_app.update.scan_running",
+      scan_status_unavailable: "macos_app.update.scan_status_unavailable",
+      viewer_busy: "macos_app.update.viewer_busy",
     },
   },
 } as const;

@@ -202,7 +202,7 @@ visor que hayas iniciado en un terminal, ocupa a menudo el 5000). La app activa 
 **Actualizar.** Una vez al día la app pregunta a GitHub por la última versión, y el menú ofrece **Actualizar a Facet …** cuando la hay; **Buscar actualizaciones…** pregunta en el momento. La actualización descarga la imagen de disco de la versión, la comprueba con el `SHA256SUMS` de la versión, su ID de paquete, su versión y su firma, cambia la app y la vuelve a abrir; si falla alguna comprobación, se queda la app instalada. Desactiva la consulta diaria con `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Arrastrar la nueva versión sobre la anterior sigue funcionando. Cuando una actualización necesita un entorno
 nuevo, la ventana de configuración se abre en el paso de descarga; tu biblioteca, tu configuración y tus
 modelos se conservan. La app tiene una firma ad hoc, así que tras una actualización macOS puede volver a
-pedir acceso a carpetas protegidas como Documentos.
+pedir acceso a carpetas protegidas como Documentos. Justo antes de instalar, Facet vuelve a comprobar si hay un escaneo en curso. Si el menú no puede consultar el estado de los escaneos (por ejemplo, porque has configurado una contraseña del visor), espera a que terminen, cierra Facet e instala la actualización manualmente.
 
 **Desinstalar.** Sal de Facet desde su menú, borra la app y luego borra
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` y `~/Library/Logs/Facet`.

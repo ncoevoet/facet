@@ -4385,7 +4385,9 @@
       "no_download": "该发布不包含带校验和的 Facet 磁盘映像",
       "bad_checksum": "下载的文件与其校验和不符",
       "bad_app": "下载的应用不是有效的 Facet {version}",
-      "scan_running": "正在扫描，安装更新会中断扫描。请在扫描完成后从菜单中再次选择更新。"
+      "scan_running": "正在扫描，安装更新会中断扫描。请在扫描完成后从菜单中再次选择更新。",
+      "scan_status_unavailable": "Facet 无法确认是否正在扫描。请等待所有扫描完成，退出 Facet 后手动安装更新。",
+      "viewer_busy": "Facet 正在启动或停止其查看器。请稍后重试。"
     }
   }
 }
