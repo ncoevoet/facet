@@ -35,7 +35,7 @@ from api.db_helpers import (
     trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
     select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
-    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT,
+    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL,
 )
 from api.similarity_groups import _get_similarity_config, compute_similarity_groups
 from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBody
@@ -492,10 +492,10 @@ def _format_group(photos, burst_group_id):
 def _group_sequence_kind(photos):
     """The sequence kind when every frame belongs to one, else None.
 
-    Only an unmixed group earns the label. A burst that merely contains a
-    bracket is still a set of competing takes and must keep being culled as one;
-    saying "bracket" there would tell the user not to choose when choosing is
-    exactly what is left to do.
+    Only an unmixed group earns the label. The burst, similar and scene feeds
+    leave set frames out (``NOT_IN_KEEP_WHOLE_SET_SQL``), so a group they build
+    is never mixed; a mixed list still answers None, never a set kind, because
+    its ordinary frames are competing takes.
     """
     kinds = {p.get('sequence_kind') for p in photos}
     if len(kinds) == 1:
@@ -529,7 +529,7 @@ def _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejecte
     album_sql, album_params = album_predicate(album_id)
     window, window_params = time_window_clauses(date_from, date_to)
     qualifier = ' AND '.join(['burst_reviewed IS NOT 1', *window])
-    member_where = f'burst_group_id IS NOT NULL AND ({vis_sql}) AND ({album_sql})'
+    member_where = f'burst_group_id IS NOT NULL AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND ({vis_sql}) AND ({album_sql})'
     if exclude_rejected:
         member_where += ' AND COALESCE(photos.is_rejected,0)=0'
     member_params = [*vis_params, *album_params]
@@ -590,9 +590,13 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
     """
     album_sql, album_params = album_filter_clause(album_id)
     window_clauses, window_params = time_window_clauses(date_from, date_to)
-    sel_sql = f" AND {album_sql}" + "".join(f" AND {c}" for c in window_clauses)
+    # A bracket or panorama frame is never a competing take: the set is culled
+    # whole in its own feed, so it is left out of both the qualifying count and
+    # the members, and a burst left with one ordinary frame is no group at all.
+    sel_sql = (f" AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
+               + "".join(f" AND {c}" for c in window_clauses))
     sel_params = album_params + window_params
-    member_sql = f" AND {album_sql}"
+    member_sql = f" AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
     member_params = album_params
 
     if exclude_rejected:
@@ -609,15 +613,20 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
         order_sql = (f"SELECT burst_group_id FROM {from_clause} WHERE {sel_where} "
                      f"GROUP BY burst_group_id HAVING COUNT(*) >= 2 ORDER BY burst_group_id")
     else:
-        sel_where = f"burst_group_id IS NOT NULL AND burst_reviewed IS NOT 1 AND {vis_sql}{sel_sql}"
-        sel_base_params = vis_params + sel_params
+        # Counted over the members the fetch below returns, so a burst left with
+        # one ordinary frame is neither counted nor paged; the window and the
+        # reviewed flag only qualify a group (as in the logical path).
+        qualifier = " AND ".join(["burst_reviewed IS NOT 1", *window_clauses])
+        groups_sql = (f"SELECT burst_group_id FROM photos "
+                      f"WHERE burst_group_id IS NOT NULL AND {vis_sql}{member_sql} "
+                      f"GROUP BY burst_group_id "
+                      f"HAVING COUNT(*) >= 2 AND MAX(CASE WHEN {qualifier} THEN 1 ELSE 0 END) = 1")
+        sel_base_params = vis_params + member_params + window_params
         count_row = conn.execute(
-            f"SELECT COUNT(DISTINCT burst_group_id) as cnt FROM photos WHERE {sel_where}",
-            sel_base_params,
+            f"SELECT COUNT(*) as cnt FROM ({groups_sql})", sel_base_params,
         ).fetchone()
         total_groups = count_row['cnt'] if count_row else 0
-        order_sql = (f"SELECT DISTINCT burst_group_id FROM photos WHERE {sel_where} "
-                     f"ORDER BY burst_group_id")
+        order_sql = groups_sql + " ORDER BY burst_group_id"
 
     if page is not None and per_page is not None:
         total_pages, offset = paginate(total_groups, page, per_page)
@@ -758,13 +767,12 @@ def select_burst_photos(
     Sets is_burst_lead=1 for kept photos, is_rejected=1 for non-kept,
     and burst_reviewed=1 for all photos in the group.
 
-    A burst group that merely contains a sequence-kind frame (a bracket rung
-    or a panorama tile riding alongside unrelated shots -- see
-    ``_keep_whole_kind_for``) still resolves keep/reject for every member the
-    same way, but a sequence-kind member is never entered into
-    ``record_culling_pairs``: it can win or lose the group like any photo,
-    just without teaching the ranker that it beat (or lost to) another frame,
-    which would encode how the set was shot rather than a quality judgement.
+    A bracket or panorama frame named here is left untouched -- neither kept,
+    rejected nor marked reviewed. The feeds no longer put one in a burst (a set
+    is culled whole in its own feed), but a stale client or an assistant can
+    still send one, and rejecting it would split the set and overwrite the Keep
+    the user gave it there (issue #584). A wholly-set body never gets here:
+    ``confirm_culling_group`` routes it to ``_confirm_sequence_group``.
     """
     with get_db() as conn:
         try:
@@ -792,9 +800,11 @@ def select_burst_photos(
                     status_code=400,
                     detail=f'Paths not in burst group: {list(invalid)[:3]}',
                 )
+            keep_set -= sequence_members
 
             # Batch update burst lead status and mark as reviewed
             decided = group_paths if body.paths is None else group_paths & set(body.paths)
+            decided -= sequence_members
             keep_paths = list(keep_set)
             reject_paths = list(decided - keep_set)
             _mark_burst_reviewed(conn, keep_paths, reject_paths)
@@ -879,7 +889,8 @@ def select_similar_photos(
 
     Accepts the full list of group photo paths and keep paths directly from the
     client, avoiding an expensive recomputation of all similarity groups.
-    Non-kept photos are marked as is_rejected=1.
+    Non-kept photos are marked as is_rejected=1. A bracket or panorama frame in
+    ``paths`` is left untouched, as in ``select_burst_photos`` (issue #584).
     """
     with get_db() as conn:
         try:
@@ -902,6 +913,8 @@ def select_similar_photos(
                 f"SELECT path, sequence_kind FROM photos WHERE path IN ({{placeholders}}) AND {vis_sql}",
                 group_paths, after=vis_params,
             ))
+            group_paths -= sequence_members
+            keep_set -= sequence_members
 
             # Mark non-kept photos as rejected (per-user in multi-user mode, visibility-checked)
             reject_paths = list(group_paths - keep_set)
@@ -977,6 +990,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
                     FROM {from_clause}
                     WHERE burst_group_id IS NOT NULL
                       AND burst_reviewed IS NOT 1
+                      AND {NOT_IN_KEEP_WHOLE_SET_SQL}
                       AND {vis_sql}
                       AND {is_rejected_col} = 0
                     GROUP BY burst_group_id
@@ -987,11 +1001,16 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
         return row['cnt'] if row else 0
     else:
         row = conn.execute(
-            f"""SELECT COUNT(DISTINCT burst_group_id) as cnt
-                FROM photos
-                WHERE burst_group_id IS NOT NULL
-                  AND burst_reviewed IS NOT 1
-                  AND {vis_sql}""",
+            f"""SELECT COUNT(*) as cnt FROM (
+                    SELECT burst_group_id
+                    FROM photos
+                    WHERE burst_group_id IS NOT NULL
+                      AND {NOT_IN_KEEP_WHOLE_SET_SQL}
+                      AND {vis_sql}
+                    GROUP BY burst_group_id
+                    HAVING COUNT(*) >= 2
+                       AND MAX(CASE WHEN burst_reviewed IS NOT 1 THEN 1 ELSE 0 END) = 1
+                )""",
             vis_params,
         ).fetchone()
         return row['cnt'] if row else 0
@@ -1092,7 +1111,10 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
     )
     groups = []
     for idx, scene in enumerate(scenes):
-        photos = photos_by_idx.get(idx, [])
+        # The Scenes page still shows a set's frames; only this culling feed
+        # leaves them out, since a set is culled whole in its own feed.
+        photos = [p for p in photos_by_idx.get(idx, [])
+                  if p.get('sequence_kind') not in _KEEP_WHOLE_KINDS]
         if not photos:
             continue
         present = {p['path'] for p in photos}
@@ -1871,13 +1893,10 @@ def _keep_whole_kind_for(paths, user_id):
                 paths, after=vis_params,
             )
         }
-    # Unmixed, exactly as `_group_sequence_kind` requires: a burst that merely
-    # contains a panorama frame is still a set of competing takes for its
-    # ordinary members, so it does not get the full no-pairs treatment this
-    # function grants an unmixed set. The panorama frame itself is still
-    # protected -- every feed that calls `record_culling_pairs` (burst,
-    # similar, scene) filters `_KEEP_WHOLE_KINDS` members out via
-    # `_sequence_members` first, regardless of what this function returns.
+    # Unmixed, exactly as `_group_sequence_kind` requires: a body that mixes a
+    # set's frames with ordinary ones goes to its own feed's confirm, which
+    # decides the ordinary members only -- burst, similar and scene all drop
+    # `_sequence_members` from the decision (issue #584) and from the pairs.
     if len(kinds) != 1:
         return None
     kind = kinds.pop()
@@ -2216,10 +2235,10 @@ def _apply_auto_cull_group(conn, group, keep_paths, reject_paths, user_id, vis_s
     whole sweep.
 
     The ``keep_whole`` early return below tests the GROUP's kind, which is
-    ``None`` for a MIXED group (see ``_group_sequence_kind``) -- so it cannot be
-    the only guard. The per-frame ``_sequence_members`` filter is what catches a
-    scene holding a panorama alongside ordinary frames. Returns the number of
-    comparison pairs inserted.
+    ``None`` for a MIXED group (see ``_group_sequence_kind``). The feeds no
+    longer build one (issue #584), and the per-frame ``_sequence_members``
+    filter in ``record_culling_decision`` stays as the backstop should one ever
+    reach here. Returns the number of comparison pairs inserted.
     """
     gtype = group['type']
     keep_whole = group.get('sequence_kind') in _KEEP_WHOLE_KINDS

@@ -1261,6 +1261,10 @@ export class CullingStore {
    * to destroy the set. Trimming a bracket stays available deliberately,
    * through auto-cull's `trim_brackets`, which first checks the base exposure
    * clips nothing.
+   *
+   * A photo the user already kept starts kept too, whatever its score: a
+   * decision made in another group must not be proposed for rejection here,
+   * where confirming would silently overwrite it (issue #584).
    */
   private computeAutoKeep(group: CullingGroup): Set<string> {
     if (group.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(group.sequence_kind)) {
@@ -1280,6 +1284,9 @@ export class CullingStore {
           kept.add(photo.path);
         }
       }
+    }
+    for (const photo of group.photos) {
+      if (photo.is_kept) kept.add(photo.path);
     }
     return kept;
   }

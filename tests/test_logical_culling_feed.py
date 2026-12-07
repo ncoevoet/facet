@@ -258,3 +258,51 @@ def test_grouped_memo_never_reuses_another_database(catalog, feed_client, monkey
     assert _feed_paths(feed_client) == {jpg, other}
     monkeypatch.setattr(database, 'DEFAULT_DB_PATH', original_path)
     assert _feed_paths(feed_client) == {raw, other}
+
+
+def _add_bracket(conn, tmp_path):
+    frames = [str(tmp_path / f'k{rung}.jpg') for rung in range(3)]
+    conn.executemany(
+        "INSERT INTO photos(path,filename,aggregate,burst_group_id,is_burst_lead,date_taken,is_rejected,is_kept,"
+        "star_rating,is_favorite,sequence_kind,sequence_group_id,sequence_ev_offset) "
+        "VALUES (?,?,8,1,0,'2026:10:01 10:00:02',0,1,0,0,'bracket',1,?)",
+        [(path, path.rsplit('/', 1)[-1], (rung - 1) * 2.0) for rung, path in enumerate(frames)])
+    conn.commit()
+    return frames
+
+
+def test_logical_burst_never_lists_a_set_frame(catalog, tmp_path):
+    """Issue #584: the logical source drops bracket frames from a burst too."""
+    conn, _, _, raw, other = catalog
+    frames = _add_bracket(conn, tmp_path)
+    groups, total, _ = _query_burst_groups(conn, '1=1', [])
+    assert total == 1
+    assert {p['path'] for p in groups[0]['photos']} == {raw, other}
+    assert _count_unreviewed_burst_groups(conn, '1=1', []) == 1
+    assert not {p['path'] for g in groups for p in g['photos']} & set(frames)
+
+
+def test_logical_similar_candidates_never_include_a_set_frame(catalog, tmp_path):
+    from api.similarity_groups import compute_similarity_groups
+    conn, _, jpg, raw, other = catalog
+    frames = _add_bracket(conn, tmp_path)
+    conn.execute('UPDATE photos SET burst_group_id=NULL')
+    conn.commit()
+    _embed(conn, [jpg, raw, other, *frames])
+    groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
+    assert [set(g['paths']) for g in groups] == [{raw, other}]
+
+
+def test_logical_lone_pair_beside_a_set_lead_is_a_similar_candidate(catalog, tmp_path):
+    """A RAW+JPEG pair is one photo: a burst left with it and a bracket has no burst group."""
+    from api.similarity_groups import compute_similarity_groups
+    conn, _, jpg, raw, other = catalog
+    frames = _add_bracket(conn, tmp_path)
+    conn.execute('UPDATE photos SET is_burst_lead=0')
+    conn.execute('UPDATE photos SET is_burst_lead=1 WHERE path=?', (frames[1],))
+    conn.execute('UPDATE photos SET burst_group_id=NULL WHERE path=?', (other,))
+    conn.commit()
+    _embed(conn, [jpg, raw, other, *frames])
+    assert _query_burst_groups(conn, '1=1', [])[1] == 0
+    groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
+    assert [set(g['paths']) for g in groups] == [{raw, other}]

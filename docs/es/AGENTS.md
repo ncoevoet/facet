@@ -404,7 +404,7 @@ Las herramientas del cuarto oscuro reflejan la página `/culling`. Todas exigen 
 | `suggest_culling_profile` | Nombra el ajuste que encaja con un álbum o un rango de captura |
 | `keeper_hints` | Pistas por foto «en esta ráfaga hay una toma mejor» para hasta 100 rutas (vacías si no hay cabeza de clasificación entrenada) |
 | `auto_cull` | Descarte automático de un ámbito con un presupuesto de fotos a conservar: vista previa del plan página a página y después aplicación con el valor `confirm` |
-| `confirm_culling_groups` | Confirma hasta 20 grupos: conserva sus `keep_paths` y descarta el resto de sus `paths` |
+| `confirm_culling_groups` | Confirma hasta 20 grupos: conserva sus `keep_paths` y descarta el resto de sus `paths`. Un fotograma de bracketing o de panorama nombrado en un grupo de ráfaga, similares, parecidos o escena se deja intacto |
 
 - **Un grupo se identifica por el par `(type, group_id)`**, nunca solo por `group_id`: los ids de los grupos similares se desplazan al fusionarse con las ráfagas.
 - **El valor por defecto `group_by: "all"` devuelve solo ráfagas y grupos similares.** Pide explícitamente `scene`, `bracket`, `panorama` o `hdr_panorama`.
@@ -421,7 +421,7 @@ Las herramientas del cuarto oscuro reflejan la página `/culling`. Todas exigen 
   - Las rutas que no están en el plan se ignoran y se informan como `ignored_overrides` (las 20 primeras, con `ignored_overrides_count`).
   - Se rechazan como `invalid_input`, nombrando las rutas o los grupos: quitar un fotograma que el plan CONSERVA en un bracketing, un panorama o un panorama HDR; dejar un grupo sin foto conservada; citar una ruta en ambas listas.
   - Quitar un fotograma que el plan ya descarta no hace nada.
-  - La regla de las series solo cubre los grupos formados enteramente por un solo tipo de serie. Un grupo que mezcla fotogramas ordinarios y de serie no se conserva entero, así que sus fotogramas se pueden sustituir como los de cualquier ráfaga.
+  - Los grupos de ráfaga, similares y escena nunca contienen un fotograma de bracketing o de panorama: todo fotograma de serie de un plan está en un grupo de serie propio, y la regla anterior lo cubre.
 - **La aplicación nunca lee las inversiones del usuario en la pestaña.** Para respetarlas, lee `ui_get_context.culling.changed` y pasa los `keep_paths` / `reject_paths` de esos grupos como `keep_paths` / `remove_paths` en la siguiente simulación y en su aplicación (las mismas listas en ambas). Un grupo confirmado por el usuario en la pestaña sale del plan: el digest del plan cambia, un `confirm` pendiente responde `confirmation_required` y la nueva vista previa ya no contiene ese grupo. No vuelvas a decidirlo nunca.
 - **Si el usuario cambia algo entre la vista previa y la aplicación.** La aplicación se comprueba contra la vista previa.
   - Una foto cuya valoración, favorito o estado de rechazo haya cambiado el usuario desde la vista previa se deja fuera y se informa como `skipped_user_changed` (las 50 primeras rutas, con `skipped_user_changed_count`). Un grupo que se queda sin foto conservada se omite entero y se cuenta en `skipped_user_changed_groups`.
