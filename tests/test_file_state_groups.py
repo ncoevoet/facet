@@ -4,6 +4,7 @@ Sets (burst, duplicate, bracket) are shown through one lead frame by default, so
 lead that Facet trashed or marked gone has to hand over to a surviving frame, and a
 later grouping pass must not elect the gone frame again.
 """
+import re
 import sqlite3
 from contextlib import closing
 
@@ -171,7 +172,9 @@ def test_gone_lead_paths_walks_the_side_table_not_every_photo(conn, tmp_path):
     assert file_state.gone_lead_paths(conn, 'main') == ['/lib/1.jpg']
 
     conn.set_trace_callback(None)
-    plan = [row[3] for row in conn.execute(f'EXPLAIN QUERY PLAN {statements[-1]}')]
+    # SQLite before 3.36 names the table too: 'SCAN TABLE photo_file_state AS fs' (3.31.1, measured).
+    plan = [re.sub(r'^(SCAN|SEARCH) TABLE \S+ AS ', r'\1 ', row[3])
+            for row in conn.execute(f'EXPLAIN QUERY PLAN {statements[-1]}')]
     assert plan[0].startswith('SCAN fs') and plan[1].startswith('SEARCH p '), plan
 
 

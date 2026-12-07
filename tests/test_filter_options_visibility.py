@@ -16,8 +16,8 @@ dependencies — per the repo LAW, auth is swapped via the shared conftest
 import json
 import sqlite3
 
-from api.db_helpers import on_disk_where
 from api.routers import filter_options
+from db.file_state import on_disk_sql
 
 
 def test_vis_where_calls_visibility_clause_for_anonymous(monkeypatch):
@@ -47,7 +47,7 @@ def test_vis_where_fails_closed_on_locked_install(monkeypatch):
 
     frag, params = filter_options._vis_where(None)
 
-    assert frag == ' AND 0=1' + on_disk_where()
+    assert frag == ' AND 0=1 AND ' + on_disk_sql()
     assert params == []
 
 
@@ -57,7 +57,7 @@ def test_vis_where_open_install_returns_only_the_on_disk_filter(monkeypatch):
         filter_options, 'get_visibility_clause', lambda user_id: ('1=1', [])
     )
 
-    assert filter_options._vis_where(None) == (on_disk_where(), [])
+    assert filter_options._vis_where(None) == (' AND ' + on_disk_sql(), [])
 
 
 def test_vis_where_passes_authenticated_user_id(monkeypatch):
@@ -76,7 +76,7 @@ def test_vis_where_passes_authenticated_user_id(monkeypatch):
     frag, params = filter_options._vis_where(_U())
 
     assert seen == ['alice']
-    assert frag == ' AND path LIKE ?' + on_disk_where()
+    assert frag == ' AND path LIKE ? AND ' + on_disk_sql()
     assert params == ['/u/alice/%']
 
 

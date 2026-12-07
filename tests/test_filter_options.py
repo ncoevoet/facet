@@ -1,13 +1,13 @@
 """Tests for /filter_options/persons endpoint — focusing on the `ids` force-include logic."""
 
 import sqlite3
-from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api import create_app
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 
 
 # ---------------------------------------------------------------------------

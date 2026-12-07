@@ -11,7 +11,6 @@ recomputes against the seeded data. The POST write endpoint stays sync.
 """
 
 import sqlite3
-from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 from contextlib import asynccontextmanager
 from unittest import mock
 
@@ -20,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import get_optional_user
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 
 
 # ---------------------------------------------------------------------------

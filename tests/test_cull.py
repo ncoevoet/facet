@@ -1576,6 +1576,15 @@ class TestCullAllowTrashCoercion:
             assert cull["trash_available"] == (expected_allow_trash and package_present)
 
 
+def _file_states(db):
+    """``{photo_path: state}`` of every photo recorded as gone."""
+    conn = sqlite3.connect(db)
+    try:
+        return dict(conn.execute('SELECT photo_path, state FROM photo_file_state'))
+    finally:
+        conn.close()
+
+
 def _remaining_paths(db):
     """Every path still present in ``photos`` -- used by the delete tests to
     assert a row is actually gone (or actually survived a partial failure)."""
@@ -2436,6 +2445,7 @@ class TestCullPreviewPrecondition:
             assert (trash_dir / 'first.jpg').read_bytes() == b'first'
             assert (trash_dir / 'last.jpg').read_bytes() == b'last'
             assert _remaining_paths(db) == set(paths)
+            assert _file_states(db) == {first: 'trashed', last: 'trashed'}
 
             stale_retry = client.post('/api/cull/apply', json={
                 **request, 'dry_run': False, 'preview_digest': digest,

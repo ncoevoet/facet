@@ -11,13 +11,13 @@ Complete coverage for all changed code paths:
 """
 
 import sqlite3
-from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import get_optional_user
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 
 
 # ---------------------------------------------------------------------------
