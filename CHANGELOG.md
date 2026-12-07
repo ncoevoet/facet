@@ -13,6 +13,7 @@ All notable changes to Facet are documented in this file.
 
 - **`database.py --cleanup-missing-photos` marks missing photos as gone instead of deleting them**, so their decisions and comparisons keep training My Taste. Add `--purge` to delete the rows as before.
 - **An incremental `--export-viewer-db` carries trashed, moved and gone marks** to the viewer database, keeping the viewer's own.
+- **`POST /api/cull/apply` dry runs return `items` in place of `thumbnail_paths`**: one entry per photo with its path, files, size in bytes, capture date, aggregate score and category.
 
 ### Fixed
 
