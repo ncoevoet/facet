@@ -95,6 +95,18 @@ describe('CullFilePreviewComponent', () => {
     expect(tiles()[0].querySelector('img')).not.toBeNull();
   });
 
+  it('says the enlarged photo is unavailable, and tries the next photo again', () => {
+    const { fixture, root, tiles } = build([item('/a.jpg'), item('/b.jpg')]);
+    (tiles()[0].querySelector('button') as HTMLButtonElement).click(); fixture.detectChanges();
+    root.querySelector('figure img')!.dispatchEvent(new Event('error')); fixture.detectChanges();
+    expect(root.querySelector('figure img')).toBeNull();
+    expect(root.querySelector('figure p[role="status"]')?.textContent).toContain('cull.file_preview.unavailable');
+    expect(root.querySelector('figure figcaption')?.textContent).toContain('a.jpg');
+    (root.querySelector('button[aria-label="cull.file_preview.next_photo {}"]') as HTMLButtonElement).click(); fixture.detectChanges();
+    expect(root.querySelector('figure img')?.getAttribute('alt')).toBe('b.jpg');
+    expect(root.querySelector('figure p[role="status"]')).toBeNull();
+  });
+
   it('emits Undo reject for one photo and disables it while that photo is pending', () => {
     const { fixture, tiles } = build([item('/a.jpg'), item('/b.jpg')]);
     const emitted: string[] = [];

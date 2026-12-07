@@ -145,7 +145,9 @@ export const SEGMENT_PATCHES: Record<Exclude<SegmentRowId, 'decision'>, Record<s
   },
   brackets: { base: { hide_brackets: true }, all: { hide_brackets: false } },
   panoramas: { lead: { hide_panoramas: true }, all: { hide_panoramas: false } },
-  files: { on_disk: { file_state: '' }, gone: { file_state: 'gone' }, all: { file_state: 'all' } },
+  // Gone and All show rejects whatever the Rejected row says, so choosing either also clears
+  // show_rejected: left on, it would restrict the view to rejects while the row reads Shown.
+  files: { on_disk: { file_state: '' }, gone: { file_state: 'gone', show_rejected: false }, all: { file_state: 'all', show_rejected: false } },
 };
 
 /** One choice of a Review row: a short value label, and the sentence that says what it does. */
@@ -1385,6 +1387,7 @@ export class GalleryFilterSidebarComponent {
       if (hide) return 'hide';
       return fallback;
     };
+    const rejectsForced = f.file_state === 'gone' || f.file_state === 'all';
     const rows: Omit<SegmentRow, 'valueLabelKey'>[] = [
       {
         id: 'decision', icon: 'rule', labelKey: rv.decision, helpKey: help.review_status,
@@ -1440,9 +1443,10 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'rejected', icon: 'block', labelKey: rv.rejected, helpKey: help.hide_rejected,
-        // The gone view shows rejects whatever this row says, so it reads Shown there.
-        value: f.file_state === 'gone' ? 'show' : triState(f.show_rejected, f.hide_rejected, 'show'),
-        lockedKey: f.review_status ? rv.rejected_locked : f.file_state === 'gone' ? rv.rejected_locked_gone : null,
+        // The gone and all-files views show rejects whatever this row says, so it reads Shown there.
+        value: rejectsForced ? 'show' : triState(f.show_rejected, f.hide_rejected, 'show'),
+        lockedKey: f.review_status ? rv.rejected_locked
+          : f.file_state === 'gone' ? rv.rejected_locked_gone : f.file_state === 'all' ? rv.rejected_locked_all : null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.rejected_hide },
           { value: 'show', labelKey: vals.shown, descKey: desc.rejected_show },

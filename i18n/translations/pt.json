@@ -1455,6 +1455,7 @@
         "quick": "Filtros rápidos",
         "rejected_locked": "Indisponível enquanto houver uma decisão selecionada acima",
         "rejected_locked_gone": "“Fora do disco” também mostra as fotos rejeitadas, já que quase todas são",
+        "rejected_locked_all": "“Todas” também mostra as fotos rejeitadas, já que quase todas as sumidas são",
         "rating_any": "Todas",
         "rating_min": "{count}★ ou mais",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "Já fora do disco: {count}",
       "help": "O Facet ainda lista essas fotos, mas os arquivos não estão mais no disco. Marque-as como sumidas para ocultá-las da galeria e desta lista. As decisões delas continuam treinando Meu gosto.",
       "mark": "Marcar como sumidas",
+      "marked_one": "{count} marcada como sumida",
       "marked": "{count} marcadas como sumidas",
       "failed": "Não foi possível marcar as fotos como sumidas",
+      "unconfirmed_one": "Não deu para confirmar que {count} está faltando, então ela ficou como estava. A pasta da biblioteca a que pertence parece offline ou vazia.",
       "unconfirmed": "Não deu para confirmar que {count} estão faltando, então elas ficaram como estavam. A pasta da biblioteca a que pertencem parece offline ou vazia."
     },
     "open_gallery": "Revisar todas as rejeições na galeria"

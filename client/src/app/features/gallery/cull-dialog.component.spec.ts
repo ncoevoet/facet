@@ -21,18 +21,22 @@ describe('CullDialogComponent', () => {
   let dialogClose: ReturnType<typeof vi.fn>;
   let snackOpen: ReturnType<typeof vi.fn>;
   let snackAction: Subject<void>;
+  let snackDismiss: ReturnType<typeof vi.fn>;
+  let beforeClosed: Subject<void>;
 
   function build(paths = ['/a.jpg', '/b.jpg'], trashAvailable?: boolean, allowTrash?: boolean) {
     post = vi.fn(() => of({ would_copy: paths, skipped: [] }));
     dialogClose = vi.fn();
     snackAction = new Subject<void>();
-    snackOpen = vi.fn(() => ({ onAction: () => snackAction }));
+    snackDismiss = vi.fn();
+    snackOpen = vi.fn(() => ({ onAction: () => snackAction, dismiss: snackDismiss }));
+    beforeClosed = new Subject<void>();
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { post } },
         { provide: MatSnackBar, useValue: { open: snackOpen } },
         { provide: I18nService, useValue: { t: (k: string) => k, locale: signal('en') } },
-        { provide: MatDialogRef, useValue: { close: dialogClose, beforeClosed: () => NEVER } },
+        { provide: MatDialogRef, useValue: { close: dialogClose, beforeClosed: () => beforeClosed } },
         { provide: MAT_DIALOG_DATA, useValue: { paths, trashAvailable, allowTrash } },
       ],
     });
@@ -238,6 +242,73 @@ describe('CullDialogComponent', () => {
       expect(read<boolean>('marking')).toBe(false);
     });
 
+    it('an Undo reject that lands after the dialog closed opens no Reject again snackbar', async () => {
+      // Cancel waits for the request, but navigating away or switching account still closes the dialog.
+      buildTrash(trashPreview(['/a.jpg']));
+      await component.runPreview();
+      const review = new Subject<object>();
+      post.mockImplementationOnce(() => review);
+      const pending = undo('/a.jpg');
+      beforeClosed.next();
+      review.next({}); review.complete();
+      await pending;
+      expect(snackOpen).not.toHaveBeenCalled();
+      expect(read<ReadonlySet<string>>('pending').size).toBe(0);
+    });
+
+    it('closing the dialog dismisses the open Reject again snackbar', async () => {
+      buildTrash(trashPreview(['/a.jpg', '/b.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(of({})).mockReturnValueOnce(of(trashPreview(['/b.jpg'])));
+      await undo('/a.jpg');
+      expect(snackOpen).toHaveBeenCalledWith('cull.file_preview.undone', 'cull.file_preview.reject_again', expect.anything());
+      expect(snackDismiss).not.toHaveBeenCalled();
+      beforeClosed.next();
+      expect(snackDismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('a failed Mark as gone toasts the server detail and releases the button', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/gone1.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(throwError(() => ({ error: { detail: 'mark_missing refused' } })));
+      await markGone();
+      expect(snackOpen).toHaveBeenCalledWith('mark_missing refused', '', expect.anything());
+      expect(read<boolean>('marking')).toBe(false);
+      expect(component.decisionsChanged()).toBe(false);
+    });
+
+    it('a failed Mark as gone without a detail falls back to cull.gone.failed', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/gone1.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(throwError(() => new Error('boom')));
+      await markGone();
+      expect(snackOpen).toHaveBeenCalledWith('cull.gone.failed', '', expect.anything());
+      expect(read<boolean>('marking')).toBe(false);
+    });
+
+    it('Mark as gone announces a single photo with the singular key', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/gone1.jpg']));
+      await component.runPreview();
+      post.mockReturnValueOnce(of({ marked: ['/gone1.jpg'], already_marked: 0, unconfirmed: 0 }));
+      post.mockReturnValueOnce(of(trashPreview(['/a.jpg'])));
+      await markGone();
+      expect(snackOpen).toHaveBeenCalledWith('cull.gone.marked_one', '', expect.anything());
+    });
+
+    it('apply does nothing while Mark as gone is in flight', async () => {
+      buildTrash(trashPreview(['/a.jpg'], ['/gone1.jpg']));
+      await component.runPreview();
+      const marking = new Subject<object>();
+      post.mockImplementationOnce(() => marking);
+      const pending = markGone();
+      expect(read<boolean>('marking')).toBe(true);
+      await component.apply();
+      expect(post).not.toHaveBeenCalledWith('/cull/apply', expect.objectContaining({ dry_run: false }));
+      post.mockReturnValueOnce(of(trashPreview(['/a.jpg'])));
+      marking.next({ marked: [], already_marked: 0, unconfirmed: 1 }); marking.complete();
+      await pending;
+    });
+
     it('Mark as gone that marks nothing does not ask the page behind to reload', async () => {
       buildTrash(trashPreview(['/a.jpg'], ['/offline.jpg']));
       await component.runPreview();
@@ -254,6 +325,17 @@ describe('CullDialogComponent', () => {
     await component.apply();
     expect(post).toHaveBeenCalledWith('/cull/apply', expect.objectContaining({ dry_run: false }));
     expect(dialogClose).toHaveBeenCalledWith(true);
+  });
+
+  it('a partial failure keeps the dialog open but flags the change, since some files already moved', async () => {
+    build();
+    set('targetDir', '/dest');
+    await component.runPreview();
+    post.mockReturnValueOnce(of({ errors: ['/b.jpg'] }));
+    await component.apply();
+    expect(component.decisionsChanged()).toBe(true);
+    expect(read<boolean>('partialFailure')).toBe(true);
+    expect(dialogClose).not.toHaveBeenCalled();
   });
 
   it('does not close on apply error', async () => {
@@ -431,15 +513,18 @@ describe('CullDialogComponent', () => {
   });
 
   describe('preview rendering', () => {
+    let dialogRef: { close: ReturnType<typeof vi.fn>; beforeClosed: () => typeof NEVER; disableClose: boolean | undefined };
+
     function buildRendered(paths = ['/a.jpg', '/b.jpg']) {
       post = vi.fn(() => of({ would_copy: paths, skipped: [] }));
+      dialogRef = { close: vi.fn(), beforeClosed: () => NEVER, disableClose: false };
       TestBed.configureTestingModule({
         imports: [CullDialogComponent],
         providers: [
           { provide: ApiService, useValue: { post } },
-          { provide: MatSnackBar, useValue: { open: vi.fn() } },
+          { provide: MatSnackBar, useValue: { open: vi.fn(() => ({ onAction: () => NEVER, dismiss: vi.fn() })) } },
           { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}), locale: signal('en') } },
-          { provide: MatDialogRef, useValue: { close: vi.fn(), beforeClosed: () => NEVER } },
+          { provide: MatDialogRef, useValue: dialogRef },
           { provide: MAT_DIALOG_DATA, useValue: { paths } },
         ],
       });
@@ -466,6 +551,78 @@ describe('CullDialogComponent', () => {
       expect([...root.querySelectorAll('button')].some(b => b.textContent?.includes('cull.gone.mark'))).toBe(true);
       // The gallery link belongs to the all-rejects dialog only.
       expect(root.textContent).not.toContain('cull.open_gallery');
+    });
+
+    describe('a decision or file-state request in flight holds the dialog open', () => {
+      // The page behind reads `decisionsChanged` once, when the dialog closes: a request
+      // landing after Cancel would never reload it.
+      const trashPreview = (paths: string[], skipped: string[] = []) => ({
+        would_trash: paths, items: paths.map(path => ({ path, files: [path], size_bytes: 1 })),
+        skipped, matched: paths.length, preview_digest: 'd'.repeat(64),
+      });
+      interface Hosted { setAction(a: string): void; markGone(): Promise<void>; undoReject(p: string): Promise<void> }
+
+      async function previewed() {
+        const fixture = buildRendered();
+        (fixture.componentInstance as unknown as Hosted).setAction('trash_rejects');
+        post.mockReturnValueOnce(of(trashPreview(['/a.jpg'], ['/gone.jpg'])));
+        await fixture.componentInstance.runPreview();
+        fixture.detectChanges();
+        return fixture;
+      }
+
+      function cancel(fixture: ReturnType<typeof buildRendered>): HTMLButtonElement {
+        return [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+          .find(b => b.textContent?.includes('cull.cancel')) as HTMLButtonElement;
+      }
+
+      it('while Mark as gone is pending, Cancel is disabled and disableClose is set; both are restored once it lands', async () => {
+        const fixture = await previewed();
+        expect(cancel(fixture).disabled).toBe(false);
+        expect(dialogRef.disableClose).toBe(false);
+
+        const marking = new Subject<object>();
+        post.mockImplementationOnce(() => marking);
+        const pending = (fixture.componentInstance as unknown as Hosted).markGone();
+        fixture.detectChanges();
+        expect(cancel(fixture).disabled).toBe(true);
+        expect(dialogRef.disableClose).toBe(true);
+
+        post.mockReturnValueOnce(of(trashPreview(['/a.jpg'])));
+        marking.next({ marked: ['/gone.jpg'], already_marked: 0, unconfirmed: 0 }); marking.complete();
+        await pending;
+        fixture.detectChanges();
+        expect(cancel(fixture).disabled).toBe(false);
+        expect(dialogRef.disableClose).toBe(false);
+        expect(fixture.componentInstance.decisionsChanged()).toBe(true);
+      });
+
+      it('while an Undo reject is pending, Cancel is disabled and disableClose is set; both are restored once it lands', async () => {
+        const fixture = await previewed();
+        const review = new Subject<object>();
+        post.mockImplementationOnce(() => review);
+        const pending = (fixture.componentInstance as unknown as Hosted).undoReject('/a.jpg');
+        fixture.detectChanges();
+        expect(cancel(fixture).disabled).toBe(true);
+        expect(dialogRef.disableClose).toBe(true);
+
+        post.mockReturnValueOnce(of(trashPreview([], ['/gone.jpg'])));
+        review.next({}); review.complete();
+        await pending;
+        fixture.detectChanges();
+        expect(cancel(fixture).disabled).toBe(false);
+        expect(dialogRef.disableClose).toBe(false);
+        expect(fixture.componentInstance.decisionsChanged()).toBe(true);
+      });
+
+      it('a failed Mark as gone releases Cancel and disableClose too', async () => {
+        const fixture = await previewed();
+        post.mockReturnValueOnce(throwError(() => new Error('boom')));
+        await (fixture.componentInstance as unknown as Hosted).markGone();
+        fixture.detectChanges();
+        expect(cancel(fixture).disabled).toBe(false);
+        expect(dialogRef.disableClose).toBe(false);
+      });
     });
 
     it('matched: 0 renders the cull.nothing_matched message', async () => {

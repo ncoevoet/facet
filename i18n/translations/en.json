@@ -1485,6 +1485,7 @@
         "quick": "Quick filters",
         "rejected_locked": "Not available while a decision is selected above",
         "rejected_locked_gone": "Gone from disk shows rejected photos too, since most gone photos are rejects",
+        "rejected_locked_all": "All shows rejected photos too, since most gone photos are rejects",
         "rating_any": "Any",
         "rating_min": "{count}★ and up",
         "rating_range": "{min}–{max}★",
@@ -3743,8 +3744,10 @@
       "title": "Already gone from disk: {count}",
       "help": "Facet still lists these photos, but their files are no longer on disk. Mark them as gone to hide them from the gallery and from this list. Their decisions keep training My Taste.",
       "mark": "Mark as gone",
+      "marked_one": "{count} marked as gone",
       "marked": "{count} marked as gone",
       "failed": "Could not mark the photos as gone",
+      "unconfirmed_one": "{count} could not be confirmed missing, so it was left alone. The library folder it belongs to looks offline or empty.",
       "unconfirmed": "{count} could not be confirmed missing, so they were left alone. The library folder they belong to looks offline or empty."
     },
     "open_gallery": "Review all rejects in the gallery"

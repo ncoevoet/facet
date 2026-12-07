@@ -504,7 +504,7 @@ interface SceneSummary {
             </button>
           }
           @if (auth.isEdition() && store.config()?.cull?.trash_available) {
-            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()"
+            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()" [disabled]="cull.planActive()"
                     [matTooltip]="I18N.cull.trash_all_rejects | translate"
                     [attr.aria-label]="I18N.cull.trash_all_rejects | translate">
               <mat-icon>delete_sweep</mat-icon>

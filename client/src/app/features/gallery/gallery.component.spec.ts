@@ -5990,6 +5990,56 @@ describe('GalleryComponent', () => {
         expect(mockStore.clearSelection).not.toHaveBeenCalled();
       });
 
+      describe('on the whole selection (no explicit paths)', () => {
+        const reloadDropsViewScope = () => mockStore.reloadPhotos.mockImplementation(() => {
+          if (mockStore.viewScopeSelected()) {
+            mockStore.viewScopeSelected.set(false);
+            mockStore.selectionScope.set('paths');
+            mockStore.selectedPaths.set(new Set());
+            mockStore.excludedPaths.set(new Set());
+          }
+          return Promise.resolve();
+        });
+
+        it('a cancel that changed a decision keeps the whole-view selection and its exclusions', async () => {
+          selectView();
+          mockStore.excludedPaths.set(new Set(['/e.jpg']));
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect(mockStore.viewScopeSelected()).toBe(true);
+          expect(mockStore.selectionScope()).toBe('view');
+          expect([...mockStore.excludedPaths()]).toEqual(['/e.jpg']);
+        });
+
+        it('an applied cull clears the whole-view selection after the reload', async () => {
+          selectView();
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).toHaveBeenCalledTimes(1);
+          expect(mockStore.selectWholeView).not.toHaveBeenCalled();
+        });
+
+        it('a cancel that changed a decision keeps a path selection', async () => {
+          mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
+          mockStore.selectionCount.set(2);
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect([...mockStore.selectedPaths()]).toEqual(['/a.jpg', '/b.jpg']);
+        });
+      });
+
       it('touches nothing when the dialog is dismissed', async () => {
         mockStore.selectedPaths.set(new Set(['/x.jpg']));
         (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null), componentInstance: { decisionsChanged: () => false } });

@@ -1455,6 +1455,7 @@
         "quick": "快速筛选",
         "rejected_locked": "上方已选择决定时不可用",
         "rejected_locked_gone": "“已不在磁盘上”也会显示已拒绝的照片，因为其中大多是被拒绝的",
+        "rejected_locked_all": "“全部”也会显示已拒绝的照片，因为已丢失的照片大多是被拒绝的",
         "rating_any": "全部",
         "rating_min": "{count}★ 及以上",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "已不在磁盘上：{count}",
       "help": "Facet 仍记录着这些照片，但它们的文件已不在磁盘上。将它们标记为已丢失，即可在图库和此列表中隐藏。它们的决定会继续训练“我的偏好”。",
       "mark": "标记为已丢失",
+      "marked_one": "已将 {count} 张标记为已丢失",
       "marked": "已将 {count} 张标记为已丢失",
       "failed": "无法将这些照片标记为已丢失",
+      "unconfirmed_one": "有 {count} 张无法确认已丢失，因此未作更改。它们所属的图库文件夹似乎处于离线状态或为空。",
       "unconfirmed": "有 {count} 张无法确认已丢失，因此未作更改。它们所属的图库文件夹似乎处于离线状态或为空。"
     },
     "open_gallery": "在图库中查看所有被拒绝的照片"

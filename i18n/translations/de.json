@@ -1455,6 +1455,7 @@
         "quick": "Schnellfilter",
         "rejected_locked": "Nicht verfügbar, solange oben eine Entscheidung gewählt ist",
         "rejected_locked_gone": "„Nicht mehr auf dem Datenträger“ zeigt auch abgelehnte Fotos, da die meisten davon abgelehnt sind",
+        "rejected_locked_all": "„Alle“ zeigt auch abgelehnte Fotos, da die meisten nicht mehr vorhandenen abgelehnt sind",
         "rating_any": "Alle",
         "rating_min": "{count}★ und mehr",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "Schon nicht mehr auf dem Datenträger: {count}",
       "help": "Facet führt diese Fotos noch, aber ihre Dateien liegen nicht mehr auf dem Datenträger. Markieren Sie sie als verschwunden, um sie in der Galerie und in dieser Liste auszublenden. Ihre Entscheidungen trainieren weiter „Mein Geschmack“.",
       "mark": "Als verschwunden markieren",
+      "marked_one": "{count} als verschwunden markiert",
       "marked": "{count} als verschwunden markiert",
       "failed": "Die Fotos konnten nicht als verschwunden markiert werden",
+      "unconfirmed_one": "{count} konnte nicht als fehlend bestätigt werden und bleibt unverändert. Der Bibliotheksordner, zu dem es gehört, scheint offline oder leer zu sein.",
       "unconfirmed": "{count} konnten nicht als fehlend bestätigt werden und bleiben unverändert. Der Bibliotheksordner, zu dem sie gehören, scheint offline oder leer zu sein."
     },
     "open_gallery": "Alle Ablehnungen in der Galerie prüfen"

@@ -542,21 +542,20 @@ export class GallerySelectionActions {
       // An undone reject or a photo marked gone changes the view even when the
       // dialog is cancelled; only an applied cull removes photos from the selection.
       if ((applied || dialog.decisionsChanged()) && current()) {
-        // Reload first: clearing the selection hands focus back to the marked
-        // card, and the rows the cull has just moved away are still standing in
-        // the list until this returns.
-        if (!explicit) {
-          await this.store.reloadPhotos();
-          if (current() && applied) this.host.clearSelection();
-          return;
-        }
         // loadPhotos() drops a whole-view selection (a view selection names the
         // view, and the reload is what the store reads as "the view changed"),
         // so what the user built is captured first and put back after it.
         const wasViewScoped = this.viewScoped();
         const kept = wasViewScoped ? new Set(this.excludedPaths()) : new Set(this.selectedPaths());
+        // Reload first: clearing the selection hands focus back to the marked
+        // card, and the rows the cull has just moved away are still standing in
+        // the list until this returns.
         await this.store.reloadPhotos();
-        if (current()) this.restoreSelectionWithout(wasViewScoped, kept, applied ? culled : []);
+        if (!current()) return;
+        // Only an applied cull of the whole selection ends it; a cancel that
+        // changed a decision keeps what the user built, as an explicit cull does.
+        if (!explicit && applied) this.host.clearSelection();
+        else this.restoreSelectionWithout(wasViewScoped, kept, explicit && applied ? culled : []);
       }
     } finally { dispose(); }
   }

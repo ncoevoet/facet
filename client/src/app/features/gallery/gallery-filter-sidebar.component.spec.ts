@@ -1441,6 +1441,29 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
     });
 
+    it('locks the rejected row as Shown while Files is All, with its own reason, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'all' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_all');
+      toggleFilters({ file_state: 'gone' });
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_gone');
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
+    it.each(['gone', 'all'])('choosing Files %s also clears show_rejected, so Shown is not locked over Only rejected', value => {
+      showTab('review');
+      toggleFilters({ show_rejected: true, hide_rejected: false });
+      expect(rowValue('rejected')).toBe(`${VALUES}only_rejected`);
+      choose('files', value);
+      expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ file_state: value, show_rejected: false });
+    });
+
     it('names the current value in every row trigger, so a screen reader hears "label: value"', () => {
       vi.mocked(TestBed.inject(I18nService).t).mockImplementation((k: string, vars?: Record<string, string | number>) =>
         k.endsWith('review.value_aria') ? `${vars!['label']}: ${vars!['value']}` : k);

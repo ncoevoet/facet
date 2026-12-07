@@ -5,7 +5,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationStart, Router, RouterLink } from '@angular/router';
@@ -18,6 +18,7 @@ import { I18N, i18nKeys } from '../../core/i18n/keys';
 import type { components } from '../../core/api/schema';
 import { FileSizePipe } from '../../shared/pipes/file-size.pipe';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
+import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
 import { CullFilePreviewComponent, CullItem } from './cull-file-preview.component';
 
 type CullAction = 'copy_keeps' | 'trash_rejects' | 'move_rejects';
@@ -89,7 +90,7 @@ export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
   selector: 'app-cull-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatDialogModule, MatButtonModule, MatIconModule, MatCheckboxModule,
-            MatProgressSpinnerModule, RouterLink, TranslatePipe, FileSizePipe, CullFilePreviewComponent],
+            MatProgressSpinnerModule, RouterLink, TranslatePipe, PluralKeyPipe, FileSizePipe, CullFilePreviewComponent],
   template: `
     <h2 mat-dialog-title class="!flex !items-center !gap-3 !text-base !font-semibold !m-0 !px-6 !pt-5 !pb-4 before:!content-none">
       <span class="w-9 h-9 rounded-lg bg-[var(--mat-sys-primary-container)] flex items-center justify-center shrink-0">
@@ -182,7 +183,7 @@ export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
           </div>
         }
         @if (unconfirmed()) {
-          <p class="mt-2 text-xs text-[var(--mat-sys-on-surface-variant)]" role="status">{{ I18N.cull.gone.unconfirmed | translate:{ count: unconfirmed() } }}</p>
+          <p class="mt-2 text-xs text-[var(--mat-sys-on-surface-variant)]" role="status">{{ unconfirmed() | pluralKey:I18N.cull.gone.unconfirmed_one:I18N.cull.gone.unconfirmed | translate:{ count: unconfirmed() } }}</p>
         }
         @if (p.items.length) {
           <app-cull-file-preview [items]="p.items" [pending]="pending()" [canUndo]="action() !== 'copy_keeps'"
@@ -205,7 +206,7 @@ export const CULL_DIALOG_SIZE = { width: '72rem', maxWidth: '95vw' };
           {{ I18N.cull.open_gallery | translate }}
         </a>
       }
-      <button mat-button mat-dialog-close [disabled]="applying()">{{ I18N.cull.cancel | translate }}</button>
+      <button mat-button mat-dialog-close [disabled]="holdingOpen()">{{ I18N.cull.cancel | translate }}</button>
       <button mat-stroked-button [disabled]="busy() || (needsTarget() && !targetDir())"
               (click)="runPreview()">
         @if (busy() && !applying()) { <mat-spinner diameter="16" class="!inline-block !align-middle !mr-1" [attr.aria-label]="I18N.ui.labels.loading | translate" /> }
@@ -231,6 +232,8 @@ export class CullDialogComponent {
   private readonly owner = this.auth.identity();
   private readonly originUrl = this.router.url;
   private closed = false;
+  /** The "Reject again" snackbar of the last undo, dismissed with the dialog. */
+  private undoSnackBar: MatSnackBarRef<TextOnlySnackBar> | null = null;
   private readonly navigatedDuringApply = signal(false);
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
@@ -278,13 +281,20 @@ export class CullDialogComponent {
   protected readonly partialFailure = signal(false);
 
   protected readonly needsTarget = computed(() => this.action() !== 'trash_rejects');
+  /** A request that changes decisions or files is in flight. The hosts read `decisionsChanged`
+   *  once, when the dialog closes, so Cancel, Escape and the backdrop wait for it. */
+  protected readonly holdingOpen = computed(() => this.applying() || this.pending().size > 0 || this.marking());
+  private readonly baseDisableClose = this.dialogRef.disableClose;
   protected readonly count = this.data.count ?? this.data.paths.length;
 
   constructor() {
     effect(() => {
       if (!this.current()) this.dialogRef.close();
     });
-    this.dialogRef.beforeClosed().pipe(takeUntilDestroyed()).subscribe(() => { this.closed = true; });
+    this.dialogRef.beforeClosed().pipe(takeUntilDestroyed()).subscribe(() => {
+      this.closed = true;
+      this.undoSnackBar?.dismiss();
+    });
     this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
       if (event instanceof NavigationStart) {
         // The request can already have moved files. Keep its result visible;
@@ -387,19 +397,21 @@ export class CullDialogComponent {
   /** Move a reject back to Undecided; the snackbar can reject it again. */
   protected async undoReject(path: string): Promise<void> {
     if (!await this.review(path, 'undecided')) return;
-    this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undone, { name: this.filename.transform(path) }),
-      this.i18n.t(I18N.cull.file_preview.reject_again), { duration: 6000 })
-      .onAction().subscribe(() => void this.review(path, 'rejected'));
+    if (!this.current()) return;
+    this.undoSnackBar = this.snackBar.open(this.i18n.t(I18N.cull.file_preview.undone, { name: this.filename.transform(path) }),
+      this.i18n.t(I18N.cull.file_preview.reject_again), { duration: 6000 });
+    this.undoSnackBar.onAction().subscribe(() => void this.review(path, 'rejected'));
   }
 
   /** Record one photo's decision and refresh the preview; false when it did not happen. */
   private async review(path: string, decision: 'undecided' | 'rejected'): Promise<boolean> {
     if (!this.current() || this.pending().has(path) || this.applying()) return false;
     this.pending.update(paths => new Set([...paths, path]));
+    this.syncDisableClose();
     try {
       await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [path], decision }));
-      if (!this.current()) return false;
       this.decisionsChanged.set(true);
+      if (!this.current()) return false;
       await this.runPreview(true);
       return true;
     } catch {
@@ -407,6 +419,7 @@ export class CullDialogComponent {
       return false;
     } finally {
       this.pending.update(paths => new Set([...paths].filter(p => p !== path)));
+      this.syncDisableClose();
     }
   }
 
@@ -415,18 +428,24 @@ export class CullDialogComponent {
     const paths = this.preview()?.skipped ?? [];
     if (!this.current() || !paths.length || this.marking() || this.applying()) return;
     this.marking.set(true);
+    this.syncDisableClose();
     try {
       const res = await firstValueFrom(this.api.post<MarkMissingResponse>('/photos/mark_missing', { paths }));
-      if (!this.current()) return;
       if (res.marked.length) this.decisionsChanged.set(true);
+      if (!this.current()) return;
       this.unconfirmed.set(res.unconfirmed);
-      this.snackBar.open(this.i18n.t(I18N.cull.gone.marked, { count: res.marked.length }), '', { duration: 2500 });
+      this.snackBar.open(this.i18n.t(res.marked.length === 1 ? I18N.cull.gone.marked_one : I18N.cull.gone.marked, { count: res.marked.length }), '', { duration: 2500 });
       await this.runPreview(true);
     } catch (error) {
       if (this.current()) this.snackBar.open(extractErrorDetail(error) ?? this.i18n.t(I18N.cull.gone.failed), '', { duration: 3000 });
     } finally {
       this.marking.set(false);
+      this.syncDisableClose();
     }
+  }
+
+  private syncDisableClose(): void {
+    this.dialogRef.disableClose = this.holdingOpen() || this.baseDisableClose;
   }
 
   async apply(): Promise<void> {
@@ -436,18 +455,20 @@ export class CullDialogComponent {
     this.errorTitleKey.set(I18N.cull.error);
     this.busy.set(true);
     this.applying.set(true);
-    const disableClose = this.dialogRef.disableClose;
-    this.dialogRef.disableClose = true;
+    this.syncDisableClose();
     this.errorDetail.set(null);
     try {
       const result = await firstValueFrom(this.api.post<CullResponse>('/cull/apply', this.body(false)));
-      if (!this.current()) return;
       if (Array.isArray(result.errors) ? result.errors.length : result.errors) {
+        // The files that did succeed were moved, copied or recorded gone server-side.
+        this.decisionsChanged.set(true);
+        if (!this.current()) return;
         this.preview.set(null);
         this.partialFailure.set(true);
         this.snackBar.open(this.i18n.t(I18N.cull.partial_error), '', { duration: 4000 });
         return;
       }
+      if (!this.current()) return;
       this.snackBar.open(this.i18n.t(I18N.cull.done), '', { duration: 2500 });
       this.dialogRef.close(true);
     } catch (error) {
@@ -457,7 +478,7 @@ export class CullDialogComponent {
       this.snackBar.open(this.i18n.t(I18N.cull.error), '', { duration: 3000 });
     } finally {
       this.applying.set(false);
-      this.dialogRef.disableClose = disableClose;
+      this.syncDisableClose();
       this.busy.set(false);
     }
   }

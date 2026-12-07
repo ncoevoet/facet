@@ -1455,6 +1455,7 @@
         "quick": "Filtros rápidos",
         "rejected_locked": "No disponible mientras haya una decisión seleccionada arriba",
         "rejected_locked_gone": "«Fuera del disco» también muestra las fotos rechazadas, porque la mayoría lo están",
+        "rejected_locked_all": "«Todas» también muestra las fotos rechazadas, porque la mayoría de las desaparecidas lo están",
         "rating_any": "Todas",
         "rating_min": "{count}★ o más",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "Ya no están en el disco: {count}",
       "help": "Facet aún tiene estas fotos, pero sus archivos ya no están en el disco. Márcalas como desaparecidas para ocultarlas de la galería y de esta lista. Sus decisiones siguen entrenando Mis gustos.",
       "mark": "Marcar como desaparecidas",
+      "marked_one": "{count} marcada como desaparecida",
       "marked": "{count} marcadas como desaparecidas",
       "failed": "No se pudieron marcar las fotos como desaparecidas",
+      "unconfirmed_one": "No se pudo confirmar que falta {count}, así que no se ha tocado. La carpeta de la biblioteca a la que pertenece parece desconectada o vacía.",
       "unconfirmed": "No se pudo confirmar que faltan {count}, así que no se han tocado. La carpeta de la biblioteca a la que pertenecen parece desconectada o vacía."
     },
     "open_gallery": "Revisar todos los rechazos en la galería"

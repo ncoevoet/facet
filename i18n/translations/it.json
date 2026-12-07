@@ -1455,6 +1455,7 @@
         "quick": "Filtri rapidi",
         "rejected_locked": "Non disponibile mentre è selezionata una decisione qui sopra",
         "rejected_locked_gone": "«Non più sul disco» mostra anche le foto scartate, perché quasi tutte lo sono",
+        "rejected_locked_all": "«Tutte» mostra anche le foto scartate, perché quasi tutte quelle sparite lo sono",
         "rating_any": "Tutte",
         "rating_min": "{count}★ e oltre",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "Già sparite dal disco: {count}",
       "help": "Facet elenca ancora queste foto, ma i loro file non sono più sul disco. Segnale come sparite per nasconderle dalla galleria e da questo elenco. Le loro decisioni continuano ad addestrare I miei gusti.",
       "mark": "Segna come sparite",
+      "marked_one": "{count} segnata come sparita",
       "marked": "{count} segnate come sparite",
       "failed": "Impossibile segnare le foto come sparite",
+      "unconfirmed_one": "Non è stato possibile confermare che {count} manca, quindi non è stata toccata. La cartella della libreria a cui appartiene sembra offline o vuota.",
       "unconfirmed": "Non è stato possibile confermare che {count} mancano, quindi non sono state toccate. La cartella della libreria a cui appartengono sembra offline o vuota."
     },
     "open_gallery": "Rivedi tutti gli scarti nella galleria"

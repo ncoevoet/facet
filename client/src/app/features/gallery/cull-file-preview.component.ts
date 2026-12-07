@@ -21,7 +21,6 @@ const PAGE_SIZE = 24;
 export type CullItem = components['schemas']['CullItem'];
 
 interface PreviewTile extends CullItem {
-  score: number | null;
   companions: number;
   /** Every file the action touches for this photo, one per line, for the tooltip. */
   filesTitle: string;
@@ -67,15 +66,7 @@ interface PreviewTile extends CullItem {
           }
           <figcaption class="md:w-64 shrink-0 flex flex-col gap-1 text-xs min-w-0">
             <span class="text-sm font-medium break-all">{{ item.path | filename }}</span>
-            @if (item.date_taken) {
-              <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.date_taken | captureDate: locale() }}</span>
-            }
-            <span class="text-[var(--mat-sys-on-surface-variant)]">
-              @if ((item.aggregate ?? null) !== null) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.aggregate | fixed:1 }} }
-              @if ((item.aggregate ?? null) !== null && item.category) { · }
-              {{ item.category | categoryName }}
-            </span>
-            <span class="text-[var(--mat-sys-on-surface-variant)]">{{ item.size_bytes | fileSize: locale() }}</span>
+            <ng-container *ngTemplateOutlet="details; context: { $implicit: item, clamp: false, companions: 0, title: null }" />
             <ul data-files class="list-none p-0 m-0 mt-1 break-all text-[var(--mat-sys-on-surface-variant)]">
               @for (file of item.files; track file) { <li>{{ file }}</li> }
             </ul>
@@ -112,20 +103,7 @@ interface PreviewTile extends CullItem {
             </button>
             <div class="flex flex-col gap-0.5 px-2 pt-2 text-xs min-w-0 grow">
               <span class="font-medium break-all line-clamp-2" [title]="item.path">{{ item.path | filename }}</span>
-              @if (item.date_taken) {
-                <span class="text-[var(--mat-sys-on-surface-variant)] truncate">{{ item.date_taken | captureDate: locale() }}</span>
-              }
-              <span class="text-[var(--mat-sys-on-surface-variant)] truncate">
-                @if (item.score !== null) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.score | fixed:1 }} }
-                @if (item.score !== null && item.category) { · }
-                {{ item.category | categoryName }}
-              </span>
-              <span class="text-[var(--mat-sys-on-surface-variant)] truncate" [title]="item.filesTitle">
-                {{ item.size_bytes | fileSize: locale() }}
-                @if (item.companions) {
-                  · {{ (item.companions | pluralKey: I18N.cull.file_preview.companions_one : I18N.cull.file_preview.companions) | translate:{ count: item.companions } }}
-                }
-              </span>
+              <ng-container *ngTemplateOutlet="details; context: { $implicit: item, clamp: true, companions: item.companions, title: item.filesTitle }" />
             </div>
             @if (canUndo()) {
               <button #tileUndo mat-button type="button" class="!mx-1 !mb-1 !mt-1 !justify-start" disabledInteractive
@@ -146,6 +124,22 @@ interface PreviewTile extends CullItem {
         </nav>
       }
     </section>
+    <ng-template #details let-item let-clamp="clamp" let-companions="companions" let-title="title">
+      @if (item.date_taken) {
+        <span class="text-[var(--mat-sys-on-surface-variant)]" [class.truncate]="clamp">{{ item.date_taken | captureDate: locale() }}</span>
+      }
+      <span class="text-[var(--mat-sys-on-surface-variant)]" [class.truncate]="clamp">
+        @if ((item.aggregate ?? null) !== null) { {{ I18N.photo_detail.assessment.score | translate }} {{ item.aggregate | fixed:1 }} }
+        @if ((item.aggregate ?? null) !== null && item.category) { · }
+        {{ item.category | categoryName }}
+      </span>
+      <span class="text-[var(--mat-sys-on-surface-variant)]" [class.truncate]="clamp" [attr.title]="title">
+        {{ item.size_bytes | fileSize: locale() }}
+        @if (companions) {
+          · {{ (companions | pluralKey: I18N.cull.file_preview.companions_one : I18N.cull.file_preview.companions) | translate:{ count: companions } }}
+        }
+      </span>
+    </ng-template>
     <ng-template #undoContent>
       <mat-icon aria-hidden="true">undo</mat-icon>
       {{ I18N.cull.file_preview.undo_reject | translate }}
@@ -194,7 +188,7 @@ export class CullFilePreviewComponent {
   protected readonly pageItems = computed((): PreviewTile[] => {
     const pending = this.pending();
     return this.items().slice(this.start(), this.end())
-      .map(item => ({ ...item, score: item.aggregate ?? null, companions: item.files.length - 1, filesTitle: item.files.join('\n'),
+      .map(item => ({ ...item, companions: item.files.length - 1, filesTitle: item.files.join('\n'),
         busy: pending.has(item.path) }));
   });
 

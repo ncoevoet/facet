@@ -4115,6 +4115,17 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it('disables Trash rejects while a plan is active, like the other controls that would reshuffle its feed', () => {
+    vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
+    const cull = fixture.debugElement.injector.get(CullingStore);
+    const button = () => fixture.debugElement.query(By.css('button[aria-label="cull.trash_all_rejects"]')).nativeElement as HTMLButtonElement;
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
+    cull.planActive.set(true);
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+  });
+
   it.each(['identity', 'permission', 'availability', 'navigation', 'destroy'])(
     'does not open a stale trash preview after %s changes during lazy import', async change => {
       const config = vi.spyOn(TestBed.inject(GalleryStore), 'config')

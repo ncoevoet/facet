@@ -1455,6 +1455,7 @@
         "quick": "Filtres rapides",
         "rejected_locked": "Indisponible tant qu'une décision est sélectionnée ci-dessus",
         "rejected_locked_gone": "« Plus sur le disque » affiche aussi les photos rejetées, car la plupart le sont",
+        "rejected_locked_all": "« Toutes » affiche aussi les photos rejetées, car la plupart des photos disparues le sont",
         "rating_any": "Toutes",
         "rating_min": "{count}★ et plus",
         "rating_range": "{min}–{max}★",
@@ -3718,8 +3719,10 @@
       "title": "Déjà absentes du disque : {count}",
       "help": "Facet connaît encore ces photos, mais leurs fichiers ne sont plus sur le disque. Marquez-les comme disparues pour les masquer de la galerie et de cette liste. Leurs décisions continuent d’entraîner Mes goûts.",
       "mark": "Marquer comme disparues",
+      "marked_one": "{count} marquée comme disparue",
       "marked": "{count} marquées comme disparues",
       "failed": "Impossible de marquer les photos comme disparues",
+      "unconfirmed_one": "{count} n’a pas pu être confirmée absente et reste inchangée. Le dossier de bibliothèque dont elle fait partie semble hors ligne ou vide.",
       "unconfirmed": "{count} n’ont pas pu être confirmées absentes et restent inchangées. Le dossier de bibliothèque dont elles font partie semble hors ligne ou vide."
     },
     "open_gallery": "Revoir tous les rejets dans la galerie"
