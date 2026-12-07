@@ -208,7 +208,7 @@ Facet gewöhnliche Fotoordner an.
 **Aktualisieren.** Einmal am Tag fragt die App GitHub nach dem neuesten Release, und das Menü bietet dann **Auf Facet … aktualisieren** an; **Nach Updates suchen…** fragt sofort. Das Update lädt das Disk-Image des Releases, prüft es gegen die `SHA256SUMS` des Releases, Bundle-ID, Version und Signatur, tauscht die App aus und öffnet sie wieder; schlägt eine Prüfung fehl, bleibt die installierte App. Die tägliche Abfrage schalten Sie mit `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false` ab. Die neue Version über die alte zu ziehen geht weiterhin. Braucht ein Update eine neue Umgebung, öffnet
 sich das Einrichtungsfenster beim Download-Schritt; Ihre Bibliothek, Konfiguration und Modelle bleiben
 erhalten. Die App ist ad hoc signiert, daher fragt macOS nach einem Update eventuell erneut nach Zugriff auf
-geschützte Ordner wie Dokumente.
+geschützte Ordner wie Dokumente. Unmittelbar vor der Installation prüft Facet erneut, ob ein Scan läuft. Wenn das Menü den Scanstatus nicht abrufen kann (etwa weil Sie ein Viewer-Passwort gesetzt haben), warten Sie auf das Ende aller Scans, beenden Sie Facet und installieren Sie das Update manuell.
 
 **Deinstallieren.** Beenden Sie Facet über sein Menü, löschen Sie die App und löschen Sie dann
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` und `~/Library/Logs/Facet`.

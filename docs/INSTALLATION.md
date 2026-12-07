@@ -202,7 +202,7 @@ skipped: point Facet at ordinary photo folders.
 
 **Updating.** Once a day the app asks GitHub for the latest release, and the menu offers **Update to Facet …** when there is one; **Check for Updates…** asks right away. The update downloads the release's disk image, checks it against the release's `SHA256SUMS`, its bundle ID, version and signature, swaps the app and opens it again; any failed check keeps the installed app. Turn the daily check off with `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Dragging the new version over the old one works too. When an update needs a new environment, the
 setup window opens at the download step; your library, config and models stay. The app is signed
-ad hoc, so macOS may ask again for access to protected folders such as Documents after an update.
+ad hoc, so macOS may ask again for access to protected folders such as Documents after an update. Facet checks again for a running scan just before installing. If the menu cannot check scan status (for example, because you set a viewer password), wait for scans to finish, quit Facet, then install the update manually.
 
 **Uninstalling.** Quit Facet from its menu, delete the app, then delete
 `~/Library/Application Support/Facet`, `~/Library/Caches/Facet` and `~/Library/Logs/Facet`.

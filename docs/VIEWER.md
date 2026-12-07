@@ -975,11 +975,11 @@ An empty keeper draft disables Confirm in both the contact sheet and darkroom; c
 
 During a confirmation countdown, the captured keeper set cannot be edited; Undo restores editing. With no keepers, ordinary Confirm is disabled and explains why. Reject entire group remains a separate confirmation flow.
 
-The culling page (`/culling`, edition mode) groups near-identical shots so you keep the best of each and reject the rest. Pick the keeper(s) in each group; confirming rejects the others. Confirms are deferred and can be undone (see [Undo](#undo)).
+The culling page (`/culling`, edition mode) groups near-identical shots so you keep the best of each and reject the rest. Pick the keeper(s) in each group; confirming rejects the others. A photo you already kept (**Kept**) starts kept in every group, so confirming never rejects it unless you deselect it. Confirms are deferred and can be undone (see [Undo](#undo)).
 
 **Granularity** (the first toolbar control) chooses how photos are grouped:
 
-- **All** (default) — bursts and similar groups merged.
+- **All** (default) — bursts and similar groups merged. Frames of an exposure bracket or panorama are never in it (see **Keep-whole sets**).
 - **Bursts** — photos shot close together in time.
 - **Similar** — photos that look alike whatever their time, by CLIP/SigLIP similarity. A slider sets how strict (lower finds looser look-alikes). A scene larger than `similarity_groups.max_group_size` is split at a stricter threshold instead of dropped, and a card that shows fewer photos than its group holds says "N of M photos shown".
 - **Look-alikes** — a second look at near-duplicates the other views leave out. Facet scores *pairs* of photos from three signals: how alike they look (the stored image embeddings), near-identical content (the perceptual hash, which catches re-saves and resizes) and how close in time they were taken (on the same camera). It also reads photos that were already reviewed or sit inside a burst, so a new shot that resembles an earlier keeper finally meets it: the earlier keeper starts out kept and the card says "one kept earlier". Each card lists its evidence ("96% alike · 10 s apart · same camera"). A frame of a bracket or panorama set is never paired (those sets are kept whole), and pairs that share a burst or whose photos are both already decided are left out; each photo appears in one pair, strongest match first. Nothing here is automatic: there is no auto-cull, sort or threshold, and confirming a pair works like confirming a similar group.
@@ -988,7 +988,7 @@ The culling page (`/culling`, edition mode) groups near-identical shots so you k
 - **Panoramas** — sweeps found by [`--detect-panoramas`](COMMANDS.md), in capture order, middle frame marked.
 - **HDR panoramas** — panorama sweeps with an exposure spread past `hdr_min_span_stops`. A tripod HDR set first appears under **Exposure brackets** and moves here (as `hdr_panorama`) once the panorama pass recognizes the sweep. If it never does, it stays a bracket.
 
-**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas are not part of **All**. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
+**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas have feeds of their own. Their frames never appear in All, Bursts, Similar or Scenes, even when the set was shot in the same burst as other photos, and confirming one of those groups never keeps or rejects a set frame. A photo left as the only other frame of such a burst joins **Similar** instead. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
 
 A group left with fewer than 2 frames after already-rejected photos are removed is dropped from the feed.
 

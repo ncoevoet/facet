@@ -404,7 +404,7 @@ Les outils de la chambre noire reprennent la page `/culling`. Tous exigent le ni
 | `suggest_culling_profile` | Nomme le préréglage adapté à un album ou à une plage de prise de vue |
 | `keeper_hints` | Indications par photo « un meilleur cliché existe dans cette rafale » pour jusqu'à 100 chemins (vides si aucune tête de classement n'est entraînée) |
 | `auto_cull` | Tri automatique d'un périmètre sous un budget de photos à conserver : aperçu du plan page par page, puis application avec la valeur `confirm` |
-| `confirm_culling_groups` | Confirme jusqu'à 20 groupes : conserve leurs `keep_paths`, rejette le reste de leurs `paths` |
+| `confirm_culling_groups` | Confirme jusqu'à 20 groupes : conserve leurs `keep_paths`, rejette le reste de leurs `paths`. Une image de bracketing ou de panorama citée dans un groupe de rafale, similaire, d'images ressemblantes ou de scène est laissée intacte |
 
 - **Un groupe est identifié par le couple `(type, group_id)`**, jamais par `group_id` seul : les identifiants des groupes similaires sont décalés lors de la fusion avec les rafales.
 - **Le `group_by: "all"` par défaut ne renvoie que les rafales et les groupes similaires.** Demandez explicitement `scene`, `bracket`, `panorama` ou `hdr_panorama`.
@@ -421,7 +421,7 @@ Les outils de la chambre noire reprennent la page `/culling`. Tous exigent le ni
   - Les chemins absents du plan sont ignorés et signalés dans `ignored_overrides` (les 20 premiers, avec `ignored_overrides_count`).
   - Refusés avec `invalid_input`, qui nomme les chemins ou les groupes : retirer une image que le plan GARDE dans un bracketing, un panorama ou un panorama HDR ; laisser un groupe sans photo gardée ; citer un chemin dans les deux listes.
   - Retirer une image que le plan rejette déjà ne fait rien.
-  - La règle des séries ne s'applique qu'aux groupes entièrement composés d'un seul type de série. Un groupe mêlant images ordinaires et images de série n'est pas gardé en entier : ses images peuvent donc être remplacées comme celles de n'importe quelle rafale.
+  - Les groupes de rafale, similaires et de scène ne contiennent jamais d'image de bracketing ou de panorama : toute image de série d'un plan se trouve donc dans un groupe de série à part, et la règle ci-dessus la couvre.
 - **L'application ne relit jamais les inversions de l'utilisateur dans l'onglet.** Pour les respecter, lisez `ui_get_context.culling.changed` et passez les `keep_paths` / `reject_paths` de ces groupes comme `keep_paths` / `remove_paths` au prochain essai à blanc et à son application (les mêmes listes aux deux). Un groupe confirmé dans l'onglet quitte le plan : le condensé du plan change, donc un `confirm` en attente répond `confirmation_required`, et le nouvel aperçu ne contient plus ce groupe. Ne le redécidez jamais.
 - **Si l'utilisateur change quelque chose entre l'aperçu et l'application.** L'application est comparée à l'aperçu.
   - Une photo dont l'utilisateur a modifié la note, le favori ou l'état de rejet depuis l'aperçu est écartée et signalée dans `skipped_user_changed` (les 50 premiers chemins, avec `skipped_user_changed_count`). Un groupe resté sans photo gardée est ignoré en entier et compté dans `skipped_user_changed_groups`.

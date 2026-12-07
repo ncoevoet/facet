@@ -404,7 +404,7 @@ Die Dunkelkammer-Werkzeuge spiegeln die Seite `/culling`. Alle brauchen die Stuf
 | `suggest_culling_profile` | Nennt die zu einem Album oder Aufnahmezeitraum passende Voreinstellung |
 | `keeper_hints` | Hinweise pro Foto „in dieser Serie gibt es ein besseres Bild“ für bis zu 100 Pfade (leer, wenn kein Keeper-Kopf trainiert ist) |
 | `auto_cull` | Automatische Auswahl eines Bereichs mit einem Behalte-Budget: den Plan seitenweise ansehen, dann mit dem Wert `confirm` anwenden |
-| `confirm_culling_groups` | Bestätigt bis zu 20 Gruppen: behält ihre `keep_paths`, lehnt den Rest ihrer `paths` ab |
+| `confirm_culling_groups` | Bestätigt bis zu 20 Gruppen: behält ihre `keep_paths`, lehnt den Rest ihrer `paths` ab. Ein Belichtungsreihen- oder Panoramabild, das in einer Serienbild-, Ähnlichkeits-, Look-alike- oder Szenengruppe genannt wird, bleibt unberührt |
 
 - **Eine Gruppe wird durch das Paar `(type, group_id)` identifiziert**, nie durch `group_id` allein: Die IDs ähnlicher Gruppen werden beim Zusammenführen mit Serien versetzt.
 - **Der Standardwert `group_by: "all"` liefert nur Serien und ähnliche Gruppen.** Fordern Sie `scene`, `bracket`, `panorama` oder `hdr_panorama` ausdrücklich an.
@@ -421,7 +421,7 @@ Die Dunkelkammer-Werkzeuge spiegeln die Seite `/culling`. Alle brauchen die Stuf
   - Pfade, die nicht im Plan stehen, werden ignoriert und als `ignored_overrides` gemeldet (die ersten 20, mit `ignored_overrides_count`).
   - Als `invalid_input` abgelehnt, mit Nennung der Pfade oder Gruppen: ein Bild zu entfernen, das der Plan in einer Belichtungsreihe, einem Panorama oder einem HDR-Panorama BEHÄLT; eine Gruppe ohne behaltenes Foto zurückzulassen; einen Pfad in beiden Listen zu nennen.
   - Ein Bild zu entfernen, das der Plan ohnehin verwirft, bewirkt nichts.
-  - Die Serienregel gilt nur für Gruppen, die ganz aus einer Serienart bestehen. Eine Gruppe, die gewöhnliche Bilder mit Serienbildern mischt, wird nicht ganz behalten, ihre Bilder lassen sich also wie die jedes Serienbilds überschreiben.
+  - Serienbild-, Ähnlichkeits- und Szenengruppen enthalten nie ein Belichtungsreihen- oder Panoramabild; jedes Serienbild eines Plans liegt also in einer eigenen Seriengruppe, und die obige Regel deckt es ab.
 - **Die Anwendung liest die Umstellungen des Benutzers nie aus dem Tab.** Um sie zu berücksichtigen, lesen Sie `ui_get_context.culling.changed` und übergeben die `keep_paths` / `reject_paths` dieser Gruppen als `keep_paths` / `remove_paths` beim nächsten Probelauf und bei dessen Anwendung (auf beiden dieselben Listen). Eine im Tab bestätigte Gruppe verlässt den Plan: Der Plan-Digest ändert sich, ein ausstehendes `confirm` antwortet `confirmation_required`, und die neue Vorschau enthält diese Gruppe nicht mehr. Entscheiden Sie nie neu über sie.
 - **Wenn der Benutzer zwischen Vorschau und Anwendung etwas ändert.** Die Anwendung wird gegen die Vorschau geprüft.
   - Ein Foto, dessen Bewertung, Favorit oder Ablehnungsstatus der Benutzer seit der Vorschau geändert hat, wird ausgelassen und als `skipped_user_changed` gemeldet (die ersten 50 Pfade, mit `skipped_user_changed_count`). Eine Gruppe ohne behaltenes Foto wird ganz übersprungen und in `skipped_user_changed_groups` gezählt.

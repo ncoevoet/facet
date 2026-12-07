@@ -291,11 +291,11 @@ def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
 
     EVERY feed that writes pairs from a culling decision goes through here, so
     that exclusion cannot be forgotten by the next one. That is four: the burst,
-    similar and scene confirms, and the ``/api/culling/auto`` sweep. The sweep
-    was the counter-example this helper is named for -- it tested the GROUP's
-    ``sequence_kind``, which ``_group_sequence_kind`` sets to ``None`` for a
-    mixed group, so a scene holding a panorama plus ordinary frames wrote
-    "pan tile 3 beat pan tile 5" pairs while looking guarded.
+    similar and scene confirms, and the ``/api/culling/auto`` sweep. Those feeds
+    no longer group set frames with ordinary ones and their confirms drop them
+    from the decision (issue #584), so this is the backstop: before that, a
+    sweep testing only the GROUP's ``sequence_kind`` (``None`` for a mixed
+    group) wrote "pan tile 3 beat pan tile 5" pairs while looking guarded.
 
     Logical photos train through their chosen primary only. Missing-primary,
     sequence and contradictory alias identities do not produce training pairs;
@@ -488,6 +488,14 @@ HIDE_PANORAMAS_SQL = (
     "OR is_sequence_lead = 1)")
 HIDDEN_PANORAMA_SQL = (
     f"(sequence_kind IN {PANORAMA_KINDS_SQL} AND is_sequence_lead = 0)")
+
+# Ordinary culling groups (burst, similar, scene) leave out every frame of a
+# bracket or panorama set. Those frames were shot to be combined, so a set is
+# culled whole in its own feed, never one rung or one tile at a time beside
+# unrelated takes (issue #584).
+KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in (BRACKET_KIND, *PANORAMA_KINDS))
+NOT_IN_KEEP_WHOLE_SET_SQL = (
+    f"(sequence_kind IS NULL OR sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
 
 
 DATE_FILTER_EXPR = "DATE(REPLACE(SUBSTR(date_taken,1,10),':','-'))"

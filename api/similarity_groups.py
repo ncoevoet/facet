@@ -197,7 +197,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        scope_sql, path_on_disk_clause,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql, path_on_disk_clause,
     )
 
     sg_config = _get_similarity_config()
@@ -230,13 +230,35 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
             ).fetchone()
 
         # Load embeddings — cap for performance (O(n²) computation)
-        # Exclude burst non-leads to avoid overlap with burst culling. The
-        # similarity_reviewed column is guaranteed present by the lifespan
+        # Exclude burst non-leads to avoid overlap with burst culling, and every
+        # bracket/panorama frame: a set is culled whole in its own feed. A
+        # non-lead stays a candidate when the set frames leave its burst with no
+        # other ordinary frame, since the burst feed then has no group for it (a
+        # bracket that took the lead leaves its lone companion nowhere else).
+        # It is matched on ``path``: testing ``burst_group_id``'s value on every
+        # scanned row reads past the inline thumbnail. ``LIMIT -1`` stops the
+        # inner read from being flattened, which keeps it on a covering index.
+        # The similarity_reviewed column is guaranteed present by the lifespan
         # init_database() migration (api/__init__.py:lifespan).
+        if logical is None:
+            ordinary_in_burst = "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid) - COUNT(*)"
+        else:
+            # A RAW+JPEG pair is one photo, as in the logical burst feed.
+            ordinary_in_burst = (
+                "(SELECT COUNT(DISTINCT COALESCE(member.asset_id, mate.path)) FROM photos AS mate "
+                "LEFT JOIN logical_asset_members AS member ON member.photo_path = mate.path "
+                "WHERE mate.burst_group_id = gid AND (mate.sequence_kind IS NULL "
+                f"OR mate.sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL})))")
+        lone_in_burst = (
+            "path IN (SELECT lone.path FROM photos AS lone WHERE lone.burst_group_id IN ("
+            "SELECT gid FROM (SELECT burst_group_id AS gid FROM photos "
+            f"WHERE sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL}) AND burst_group_id IS NOT NULL LIMIT -1) "
+            f"GROUP BY gid HAVING {ordinary_in_burst} = 1))")
         scope_fragment, scope_params = scope_sql(path_scope, 'path')
         where = [
             "clip_embedding IS NOT NULL",
-            HIDE_BURSTS_SQL,
+            f"({HIDE_BURSTS_SQL} OR {lone_in_burst})",
+            NOT_IN_KEEP_WHOLE_SET_SQL,
             "(similarity_reviewed IS NULL OR similarity_reviewed = 0)",
             vis_sql,
             path_on_disk_clause(conn),

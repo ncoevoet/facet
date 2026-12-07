@@ -108,6 +108,14 @@ describe('CullingStore', () => {
       expect([...store.selectionsMap().get('1_burst') ?? []]).toEqual(['/a.jpg']);
     });
 
+    it('starts a photo the user already kept as kept, whatever its score (issue #584)', async () => {
+      const group = makeGroup(3, 'similar', ['/a.jpg', '/b.jpg', '/c.jpg'], '/a.jpg');
+      group.photos[2].is_kept = 1;
+      api.get.mockReturnValue(of({ ...GROUPS_RESPONSE, groups: [group], total_groups: 1 }));
+      await store.loadGroups();
+      expect([...store.selectionsMap().get('3_similar') ?? []].sort()).toEqual(['/a.jpg', '/c.jpg']);
+    });
+
     it('reports a failed load as a notice and leaves the feed untouched', async () => {
       api.get.mockReturnValue(throwError(() => new Error('boom')));
       await store.loadGroups();
