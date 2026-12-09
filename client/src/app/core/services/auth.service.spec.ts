@@ -1276,6 +1276,25 @@ describe('AuthService', () => {
       expect(service.isEdition()).toBe(false);
     });
 
+    it('reports failure and keeps the edition session when the browser refuses the new token', async () => {
+      const token = makeJwt(3600, { edition: true });
+      trackTokenStorage(token);
+      const write = setItemSpy.getMockImplementation()!;
+      setItemSpy.mockImplementation((key: string, value: string) => {
+        if (key === 'facet_token') throw new DOMException('Storage is full', 'QuotaExceededError');
+        write(key, value);
+      });
+      service.status.set(editionStatus);
+      const dropping = service.dropEdition();
+      httpTesting.expectOne('/api/auth/edition/logout').flush({ access_token: makeJwt(3600, { edition: false }) });
+      await nextTurn();
+      const reconcile = httpTesting.expectOne('/api/auth/cookie');
+      expect(reconcile.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+      reconcile.flush(null, { status: 204, statusText: 'No Content' });
+      expect(await dropping).toBe(false);
+      expect(service.token).toBe(token);
+    });
+
     it.each([0, 401, 403, 500])('keeps the actual edition state and reports failure for HTTP %s', async status => {
       const token = makeJwt(3600, { edition: true });
       trackTokenStorage(token);

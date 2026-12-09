@@ -55,6 +55,7 @@ from api.models.culling import (
 
 logger = logging.getLogger(__name__)
 
+
 def _rejected_clause(user_id):
     """Return (from_clause, from_params, is_rejected_col) for filtering rejected photos."""
     from_clause, from_params = get_photos_from_clause(user_id)

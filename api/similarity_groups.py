@@ -201,7 +201,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql, is_multi_user_enabled,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql, hide_rejected_sql,
     )
 
     sg_config = _get_similarity_config()
@@ -225,7 +225,10 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         # One row per logical photo: a RAW+JPEG capture is not "similar" to itself.
         logical = standalone_source(conn, user_id, extra=('clip_embedding', 'date_taken', 'is_burst_lead', 'is_sequence_lead'))
         album_sql, album_params = (album_filter_clause if logical is None else album_predicate)(album_id)
-        cache_key = f"similarity_groups_{threshold}_{min_size}_{user_id}_{album_id}_{date_from}_{date_to}_split_threshold"
+        # The rejected-photo setting changes which burst frames are candidates, so
+        # each setting keeps its own entry instead of evicting the other's.
+        cache_key = (f"similarity_groups_{threshold}_{min_size}_{user_id}_{album_id}_{date_from}_{date_to}"
+                     f"_{int(exclude_rejected)}_split_threshold")
         cached = None
         if use_cache:
             cached = conn.execute(
@@ -242,9 +245,8 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         # bracket that took the lead leaves its lone companion nowhere else).
         # It is matched on ``path``: testing ``burst_group_id``'s value on every
         # scanned row reads past the inline thumbnail. ``LIMIT -1`` stops the
-        # inner read from being flattened; it searches idx_sequence_kind, which
-        # does not hold burst_group_id, so it reads one row per set frame, once
-        # per call (the subquery is uncorrelated).
+        # inner read from being flattened; it is uncorrelated, so the set frames'
+        # bursts are found once per call.
         # The similarity_reviewed column is guaranteed present by the lifespan
         # init_database() migration (api/__init__.py:lifespan).
         set_kinds = f"({KEEP_WHOLE_SET_KINDS_SQL})"
@@ -264,12 +266,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
                 "WHERE mate.burst_group_id = gid AND (mate.sequence_kind IS NULL "
                 f"OR mate.sequence_kind NOT IN {set_kinds}))")
         elif exclude_rejected:
-            if user_id and is_multi_user_enabled():
-                unrejected = ("COALESCE((SELECT up.is_rejected FROM user_preferences AS up "
-                              "WHERE up.photo_path = mate.path AND up.user_id = ?), 0) = 0")
-                ordinary_params = [user_id]
-            else:
-                unrejected = "COALESCE(mate.is_rejected, 0) = 0"
+            unrejected, ordinary_params = hide_rejected_sql(user_id, 'mate')
             ordinary_in_burst = (
                 "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid AND "
                 f"(mate.sequence_kind IS NULL OR mate.sequence_kind NOT IN {set_kinds}) AND {unrejected})")

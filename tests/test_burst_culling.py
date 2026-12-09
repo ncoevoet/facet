@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+from api.db_helpers import KEEP_WHOLE_SET_KINDS
 from api.models.culling import BurstGroupsResponse
 from api.routers.burst_culling import (
     _CULLING_GROUP_BY,
@@ -21,7 +22,6 @@ from api.routers.burst_culling import (
     _order_group_photos_by_capture,
 )
 from db.schema import init_database
-from api.db_helpers import KEEP_WHOLE_SET_KINDS
 
 
 def _cm(conn):
@@ -1854,6 +1854,33 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
         assert {p['path'] for p in groups[0]['photos']} == set(self.STANDALONE)
         assert groups[0]['count'] == 2
         assert groups[0]['best_path'] in self.STANDALONE
+
+    def test_a_scene_whose_other_photo_is_rejected_is_no_group(self, tmp_path):
+        from api.routers.burst_culling import _fetch_scene_groups
+        conn = self._db(tmp_path)
+        conn.execute("UPDATE photos SET is_rejected = 1 WHERE path = ?", (self.STANDALONE[1],))
+        conn.commit()
+        scenes = [{"scene_id": 1, "start": None, "end": None, "count": 2, "best_path": self.STANDALONE[0],
+                   "photos": [{"path": p} for p in self.STANDALONE]}]
+        with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
+            assert _fetch_scene_groups(conn, exclude_rejected=True) == []
+            assert [g['count'] for g in _fetch_scene_groups(conn, exclude_rejected=False)] == [2]
+
+    def test_each_rejected_setting_keeps_its_own_similarity_cache_entry(self, tmp_path):
+        from api.similarity_groups import compute_similarity_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        conn.execute(
+            "INSERT INTO photos (path, filename, aggregate, category, clip_embedding) "
+            "SELECT '/elsewhere-2.jpg', 'elsewhere-2.jpg', 5.0, 'default', clip_embedding "
+            "FROM photos WHERE path = '/elsewhere.jpg'")
+        conn.commit()
+        for _ in range(2):
+            hiding = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=True)
+            showing = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=False)
+            assert [set(g['paths']) for g in hiding] == [{'/a.jpg', '/b.jpg', '/elsewhere.jpg', '/elsewhere-2.jpg'}]
+            assert [set(g['paths']) for g in showing] == [{'/elsewhere.jpg', '/elsewhere-2.jpg'}]
+        keys = [r[0] for r in conn.execute("SELECT key FROM stats_cache WHERE key LIKE 'similarity_groups_%'")]
+        assert len(keys) == 2
 
     def test_a_scene_left_with_one_ordinary_frame_is_no_group(self, tmp_path):
         from api.routers.burst_culling import _fetch_scene_groups
