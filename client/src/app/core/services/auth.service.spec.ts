@@ -128,6 +128,19 @@ describe('AuthService', () => {
     expect(service.status()).toBe(mockStatus);
   });
 
+  it('reports storage and clears the new cookie when the token write is refused after the login', async () => {
+    setItemSpy.mockImplementation((key) => {
+      if (key === 'facet_token') throw new DOMException('Storage is full', 'QuotaExceededError');
+    });
+
+    const login = service.login('password', 'alice');
+    httpTesting.expectOne('/api/auth/login').flush({ access_token: makeJwt(3600, { sub: 'alice' }) });
+    await nextTurn();
+    httpTesting.expectOne('/api/auth/logout').flush({});
+    expect(await login).toBe('storage');
+    expect(service.status()).toBeNull();
+  });
+
   describe('initial state', () => {
     it('should have null status initially', () => {
       expect(service.status()).toBeNull();
@@ -1261,6 +1274,25 @@ describe('AuthService', () => {
       oldRequest.flush(editionStatus);
       await stale;
       expect(service.isEdition()).toBe(false);
+    });
+
+    it('reports failure and keeps the edition session when the browser refuses the new token', async () => {
+      const token = makeJwt(3600, { edition: true });
+      trackTokenStorage(token);
+      const write = setItemSpy.getMockImplementation()!;
+      setItemSpy.mockImplementation((key: string, value: string) => {
+        if (key === 'facet_token') throw new DOMException('Storage is full', 'QuotaExceededError');
+        write(key, value);
+      });
+      service.status.set(editionStatus);
+      const dropping = service.dropEdition();
+      httpTesting.expectOne('/api/auth/edition/logout').flush({ access_token: makeJwt(3600, { edition: false }) });
+      await nextTurn();
+      const reconcile = httpTesting.expectOne('/api/auth/cookie');
+      expect(reconcile.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+      reconcile.flush(null, { status: 204, statusText: 'No Content' });
+      expect(await dropping).toBe(false);
+      expect(service.token).toBe(token);
     });
 
     it.each([0, 401, 403, 500])('keeps the actual edition state and reports failure for HTTP %s', async status => {

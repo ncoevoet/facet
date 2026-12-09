@@ -266,6 +266,21 @@ export class AuthService {
   }
 
   /**
+   * Persist a freshly minted token. When the browser refuses it, the cookie the
+   * server just set no longer matches the stored session, so reconcile before
+   * reporting why: a refused write is the browser's storage, never the server.
+   */
+  private async storeToken(token: string): Promise<LoginOutcome | null> {
+    try {
+      setPersistentLocalItem(this.TOKEN_KEY, token);
+      return null;
+    } catch (err) {
+      await this.reconcileCookie();
+      return this.classifyLoginError(err);
+    }
+  }
+
+  /**
    * Store a minted token and refresh status. Shared by both login flows so
    * they cannot drift on what "success" writes. An account login starts a new
    * image key; an edition unlock keeps it, since edition changes no image's
@@ -276,12 +291,8 @@ export class AuthService {
       await this.reconcileCookie();
       return 'unavailable';
     }
-    try {
-      setPersistentLocalItem(this.TOKEN_KEY, res.access_token);
-    } catch {
-      await this.reconcileCookie();
-      return 'unavailable';
-    }
+    const refused = await this.storeToken(res.access_token);
+    if (refused) return refused;
     if (account) resetPrivateImageSession();
     this.markCookieUncertain(false);
     this.invalidateSession();
@@ -501,12 +512,7 @@ export class AuthService {
           await this.reconcileCookie();
           return false;
         }
-        try {
-          setPersistentLocalItem(this.TOKEN_KEY, res.access_token);
-        } catch {
-          await this.reconcileCookie();
-          return false;
-        }
+        if (await this.storeToken(res.access_token)) return false;
         this.markCookieUncertain(false);
         this.invalidateSession();
         this.confirmedStatus = previous ? { ...previous, edition_authenticated: false } : null;
