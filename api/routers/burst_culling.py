@@ -35,7 +35,7 @@ from api.db_helpers import (
     trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
     select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
-    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL,
+    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
     KEEP_WHOLE_SET_KINDS,
 )
 from api.similarity_groups import _get_similarity_config, compute_similarity_groups
@@ -590,10 +590,10 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
     # A bracket or panorama frame is never a competing take: the set is culled
     # whole in its own feed, so it is left out of both the qualifying count and
     # the members, and a burst left with one ordinary frame is no group at all.
-    sel_sql = (f" AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
+    sel_sql = (f" AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
                + "".join(f" AND {c}" for c in window_clauses))
     sel_params = album_params + window_params
-    member_sql = f" AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
+    member_sql = f" AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
     member_params = album_params
 
     if exclude_rejected:
@@ -987,7 +987,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
                     FROM {from_clause}
                     WHERE burst_group_id IS NOT NULL
                       AND burst_reviewed IS NOT 1
-                      AND {NOT_IN_KEEP_WHOLE_SET_SQL}
+                      AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL}
                       AND {vis_sql}
                       AND {is_rejected_col} = 0
                     GROUP BY burst_group_id
@@ -1002,7 +1002,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
                     SELECT burst_group_id
                     FROM photos
                     WHERE burst_group_id IS NOT NULL
-                      AND {NOT_IN_KEEP_WHOLE_SET_SQL}
+                      AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL}
                       AND {vis_sql}
                     GROUP BY burst_group_id
                     HAVING COUNT(*) >= 2

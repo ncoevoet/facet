@@ -491,6 +491,12 @@ KEEP_WHOLE_SET_KINDS = (BRACKET_KIND, *PANORAMA_KINDS)
 KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in KEEP_WHOLE_SET_KINDS)
 NOT_IN_KEEP_WHOLE_SET_SQL = (
     f"(sequence_kind IS NULL OR sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
+# The same test for a query over the photos table itself. sequence_kind is
+# stored after the inline thumbnail, so reading its text walks the row's
+# overflow pages; the set frames' rowids come from idx_sequence_kind instead,
+# once per query. A logical view has no rowid and keeps the column test above.
+PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL = (
+    f"photos.rowid NOT IN (SELECT rowid FROM photos WHERE sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
 
 
 DATE_FILTER_EXPR = "DATE(REPLACE(SUBSTR(date_taken,1,10),':','-'))"

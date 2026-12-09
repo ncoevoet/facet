@@ -201,7 +201,8 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql, hide_rejected_sql,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
+        scope_sql, hide_rejected_sql,
     )
 
     sg_config = _get_similarity_config()
@@ -269,7 +270,8 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
             unrejected, ordinary_params = hide_rejected_sql(user_id, 'mate')
             ordinary_in_burst = (
                 "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid AND "
-                f"(mate.sequence_kind IS NULL OR mate.sequence_kind NOT IN {set_kinds}) AND {unrejected})")
+                f"mate.rowid NOT IN (SELECT rowid FROM photos WHERE sequence_kind IN {set_kinds}) "
+                f"AND {unrejected})")
         else:
             # Every mate minus this burst's set frames, all read from idx_burst_group.
             ordinary_in_burst = "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid) - COUNT(*)"
@@ -282,7 +284,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         where = [
             "clip_embedding IS NOT NULL",
             f"({HIDE_BURSTS_SQL} OR {lone_in_burst})",
-            NOT_IN_KEEP_WHOLE_SET_SQL,
+            NOT_IN_KEEP_WHOLE_SET_SQL if logical is not None else PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
             "(similarity_reviewed IS NULL OR similarity_reviewed = 0)",
             vis_sql,
             album_sql,
