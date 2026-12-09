@@ -4,6 +4,17 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Take a photo back out of a trash or move preview.** Each photo in the Cull to folder and Trash all rejects previews now has **Undo reject**, which moves it back to Undecided and refreshes the preview without it. The previews show one tile per photo with its capture date, AI score, category, size and companion files, a count of photos, files and total size, and Trash all rejects links to the gallery showing every rejected photo.
+- **Photos Facet trashed or moved are tracked instead of lingering.** Their rows and decisions stay for My Taste, but they leave the gallery, smart albums and the culling darkroom, and carry an **In Trash**, **Moved** or **Gone** badge when shown. The Review tab's new **Files** row (On disk, Gone from disk, All) and the gallery's `file_state` parameter bring them back. Sidebar counts, folders, the timeline, the map, memories, search and statistics leave them out too, so their numbers match the gallery. **Mark as gone** in a preview, or `POST /api/photos/mark_missing`, does the same for any photo whose file is already missing, such as the rejects that used to come back in every preview as "skipped (not on disk)". A rescan that finds the file, or a relink, clears the mark. When the frame that stands for a burst, duplicate set, panorama or bracket is the one that is gone, a surviving frame takes its place, also after a later scan, so the rest of the set stays in the gallery. Similar, look-alike and scene groups leave gone photos out.
+
+### Changed
+
+- **`database.py --cleanup-missing-photos` marks missing photos as gone instead of deleting them**, so their decisions and comparisons keep training My Taste. Add `--purge` to delete the rows as before.
+- **An incremental `--export-viewer-db` carries trashed, moved and gone marks** to the viewer database, keeping the viewer's own.
+- **`POST /api/cull/apply` dry runs return `items` in place of `thumbnail_paths`**: one entry per photo with its path, files, size in bytes, capture date, aggregate score and category.
+
 ### Fixed
 
 - **The macOS updater checks for scans again before replacing the app.** A scan started in the browser during the download blocks installation when the viewer reports it. If scan status is unavailable, Facet leaves the installed app running. Download errors report the HTTP status, and the updater retries a busy disk-image detach.

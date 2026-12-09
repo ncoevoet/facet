@@ -23,8 +23,8 @@ from api.config import (
 )
 from api.database import get_async_db, get_db
 from api.db_helpers import (
-    get_visibility_clause, library_lock_held_error, refuse_while_gallery_index_build_runs,
-    to_exif_date, to_iso_date,
+    get_on_disk_visibility_clause, get_visibility_clause, library_lock_held_error, on_disk_vis_where,
+    refuse_while_gallery_index_build_runs, to_exif_date, to_iso_date,
 )
 from api.config_writes import update_category_weights
 from api.exposure import exposure_seconds_sql
@@ -89,16 +89,13 @@ _WEIGHT_COLUMNS = {
 def _vis_where(user: Optional[CurrentUser]):
     """Return (where_clause_with_AND_prefix, params) for visibility filtering.
 
-    Returns ('', []) on a fully open install. On an access-controlled deployment
+    Photos whose file is gone are always left out, so a fully open install
+    gets exactly ``on_disk_where()``. On an access-controlled deployment
     (multi-user, or a single-user viewer password) an unauthenticated request
-    resolves to (' AND 0=1', []) so it sees nothing; ``get_visibility_clause``
+    resolves to (' AND 0=1 ...', []) so it sees nothing; ``get_visibility_clause``
     owns that carve-out, so this must never short-circuit before calling it.
     """
-    user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
-    if vis_sql == '1=1':
-        return '', []
-    return f' AND {vis_sql}', vis_params
+    return on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
 
 
 def _stats_filter_where(user: Optional[CurrentUser],
@@ -1218,7 +1215,7 @@ def metric_distribution(column: str = Query("aggregate", max_length=80),
     sql_column = columns.get(column)
     if sql_column is None:
         raise HTTPException(422, 'Unknown metric')
-    visibility, params = get_visibility_clause(user.user_id if user else None)
+    visibility, params = get_on_disk_visibility_clause(user.user_id if user else None)
     where = f"{visibility} AND {sql_column} > ? AND {sql_column} < ?"
     params = [*params, float('-inf'), float('inf')]
     if category is not None:

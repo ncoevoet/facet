@@ -53,7 +53,7 @@ def test_inaccessible_dir_preserved_but_deleted_file_removed(tmp_path):
 
     os.chmod(locked_dir, 0o000)
     try:
-        removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False)
+        removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False, purge=True)
     finally:
         os.chmod(locked_dir, 0o700)
 
@@ -71,7 +71,7 @@ def test_unmounted_root_preserves_everything_without_force(tmp_path):
     db = str(tmp_path / 'scores.db')
     _make_db(db, photo_paths)
 
-    removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False)
+    removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False, purge=True)
 
     assert removed == 0
     assert _paths_in_db(db) == set(photo_paths)
@@ -83,7 +83,7 @@ def test_force_removes_inaccessible_paths(tmp_path):
     db = str(tmp_path / 'scores.db')
     _make_db(db, photo_paths)
 
-    removed = cleanup_missing_photos(db, dry_run=False, force=True, verbose=False)
+    removed = cleanup_missing_photos(db, dry_run=False, force=True, verbose=False, purge=True)
 
     assert removed == 3
     assert _paths_in_db(db) == set()
@@ -106,7 +106,7 @@ def test_client_picks_removed_for_deleted_photo(tmp_path):
     conn.commit()
     conn.close()
 
-    removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False)
+    removed = cleanup_missing_photos(db, dry_run=False, force=False, verbose=False, purge=True)
 
     conn = sqlite3.connect(db)
     remaining_picks = {r[0] for r in conn.execute("SELECT photo_path FROM album_client_picks").fetchall()}
@@ -219,7 +219,7 @@ def test_cleanup_missing_photos_keeps_the_percentile_snapshot(tmp_path):
     _make_db(db, [str(present), str(tmp_path / 'deleted.jpg')])
     _seed_stats_cache(db)
 
-    assert cleanup_missing_photos(db, dry_run=False, force=False, verbose=False) == 1
+    assert cleanup_missing_photos(db, dry_run=False, force=False, verbose=False, purge=True) == 1
 
     assert _stats_cache_keys(db) == {PERCENTILES_SNAPSHOT_KEY}
 
@@ -315,9 +315,100 @@ def test_provenance_marks_removed_for_deleted_photo(tmp_path):
     conn.commit()
     conn.close()
 
-    assert cleanup_missing_photos(db, dry_run=False, force=False, verbose=False) == 1
+    assert cleanup_missing_photos(db, dry_run=False, force=False, verbose=False, purge=True) == 1
 
     conn = sqlite3.connect(db)
     marks = {r[0] for r in conn.execute("SELECT photo_path FROM rating_provenance")}
     conn.close()
     assert marks == {str(present)}
+
+
+def _file_states(path):
+    conn = sqlite3.connect(path)
+    rows = dict(conn.execute("SELECT photo_path, state FROM photo_file_state").fetchall())
+    conn.close()
+    return rows
+
+
+def test_cleanup_marks_missing_photos_gone_and_keeps_their_rows(tmp_path):
+    present = tmp_path / 'present.jpg'
+    present.write_bytes(b'x')
+    deleted = str(tmp_path / 'deleted.jpg')
+    moved = str(tmp_path / 'moved.jpg')
+    db = str(tmp_path / 'scores.db')
+    _make_db(db, [str(present), deleted, moved])
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO photo_file_state (photo_path, state, moved_to) VALUES (?, 'moved', '/kept/moved.jpg')", (moved,))
+    conn.execute("UPDATE photos SET is_rejected = 1 WHERE path = ?", (deleted,))
+    conn.commit()
+    conn.close()
+
+    assert cleanup_missing_photos(db, dry_run=True, verbose=False) == 1
+    assert _file_states(db) == {moved: 'moved'}
+
+    assert cleanup_missing_photos(db, verbose=False) == 1
+
+    assert _paths_in_db(db) == {str(present), deleted, moved}
+    # A moved photo keeps its destination; only the untracked one is marked.
+    assert _file_states(db) == {deleted: 'missing', moved: 'moved'}
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT is_rejected FROM photos WHERE path = ?", (deleted,)).fetchone() == (1,)
+    conn.close()
+    assert cleanup_missing_photos(db, verbose=False) == 0
+
+
+def test_cleanup_refuses_to_hide_the_whole_library_without_force(tmp_path):
+    db = str(tmp_path / 'scores.db')
+    paths = [str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')]
+    _make_db(db, paths)
+
+    with pytest.raises(RuntimeError, match='hide the whole library'):
+        cleanup_missing_photos(db, verbose=False)
+    assert _file_states(db) == {}
+
+    assert cleanup_missing_photos(db, force=True, verbose=False) == 2
+    assert set(_file_states(db)) == set(paths)
+
+
+def test_purge_deletes_rows_already_marked_gone(tmp_path):
+    deleted = str(tmp_path / 'deleted.jpg')
+    present = tmp_path / 'present.jpg'
+    present.write_bytes(b'x')
+    db = str(tmp_path / 'scores.db')
+    _make_db(db, [str(present), deleted])
+    assert cleanup_missing_photos(db, verbose=False) == 1
+
+    assert cleanup_missing_photos(db, verbose=False, purge=True) == 1
+
+    assert _paths_in_db(db) == {str(present)}
+    assert _file_states(db) == {}
+
+
+def test_an_already_trashed_photo_does_not_disarm_the_unmounted_guard(tmp_path):
+    db = str(tmp_path / 'scores.db')
+    paths = [str(tmp_path / f'{n}.jpg') for n in 'abc']
+    _make_db(db, paths)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO photo_file_state (photo_path, state) VALUES (?, 'trashed')", (paths[0],))
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(RuntimeError, match='hide the whole library'):
+        cleanup_missing_photos(db, verbose=False)
+    assert _file_states(db) == {paths[0]: 'trashed'}
+
+
+def test_cleanup_refuses_a_schema_without_the_table(tmp_path):
+    db = str(tmp_path / 'scores.db')
+    present = tmp_path / 'present.jpg'
+    present.write_bytes(b'x')
+    _make_db(db, [str(present), str(tmp_path / 'gone.jpg')])
+    conn = sqlite3.connect(db)
+    conn.execute('DROP TABLE photo_file_state')
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(RuntimeError, match='predates photo_file_state'):
+        cleanup_missing_photos(db, verbose=False)
+    assert len(_paths_in_db(db)) == 2
+    assert cleanup_missing_photos(db, verbose=False, purge=True) == 1

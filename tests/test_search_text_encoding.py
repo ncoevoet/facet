@@ -578,6 +578,7 @@ class TestOptionalThresholdEndToEnd:
                 mock.patch("api.routers.search._has_fts", _async_return(False)),
                 mock.patch("api.routers.search._manual_tag_search", _async_return({})),
                 mock.patch("api.routers.search._check_vec_available", _async_return(False)),
+                mock.patch("api.routers.search._gone_paths", _async_return(frozenset())),
                 mock.patch("api.routers.search.attach_person_data_async", _no_op_attach),
             ):
                 return client.get("/api/search", params=params)

@@ -268,6 +268,9 @@ def detect_duplicates(db_path, config_path=None):
             conn.executemany(_DUP_WRITE_SQL, changed)
             conn.commit()
 
+    from db.file_state import reassign_gone_leads
+    reassign_gone_leads(db_path)
+
     if not dup_groups:
         return
 

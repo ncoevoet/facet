@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import get_optional_user
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +83,7 @@ def _make_stats_db(db_path, photos):
     """Create a photos table and insert rows."""
     conn = sqlite3.connect(db_path)
     conn.executescript(_PHOTOS_SCHEMA)
+    conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
     for p in photos:
         cols = list(p.keys())
         placeholders = ", ".join("?" for _ in cols)

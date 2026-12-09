@@ -515,6 +515,9 @@ def detect_sequences(db_path, config_path=None):
             )
         conn.commit()
 
+    from db.file_state import reassign_gone_leads
+    reassign_gone_leads(db_path)
+
     framed = sum(len(r) for r in runs)
     logger.info(
         "Found %d bracket sets (%d frames); re-centred %d burst groups on their base frame, "

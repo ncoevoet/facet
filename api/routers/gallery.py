@@ -30,7 +30,9 @@ from api.models.gallery import (
 from api.models.discovery import PhotoSetResponse, PhotoTypeCountsResponse, ViewerConfigResponse
 from api.models.provenance import PhotoProvenance
 from api.models.related_files import RelatedFilesResponse
+from db.file_state import gone_sql, on_disk_sql
 from api.db_helpers import (
+    is_file_state_available,
     CAPTURE_DATE_MISSING_SQL,
     get_existing_columns, get_cached_count_async,
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
@@ -591,7 +593,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
     # suppresses the toggles for.
     blinks_only = params.get('blinks_only') in ('1', 'true')
     duplicates_only = params.get('duplicates_only') in ('1', 'true')
-    if blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true'):
+    if (blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true')
+            or params.get('file_state') == 'gone'):
         hide_blinks_val = ''
         hide_bursts_val = ''
         hide_duplicates_val = ''
@@ -652,7 +655,9 @@ def _apply_preference_filters(where_clauses, sql_params, params, user_id, prefer
         return
     if params.get('show_rejected') in ('1', 'true'):
         where_clauses.append(f"{pref_cols['is_rejected']} = 1")
-    elif params.get('hide_rejected') in ('1', 'true'):
+    # Nearly every gone photo is a reject (that is how it got trashed), so the
+    # default rejected-hiding would leave the gone view empty and hide them from "all".
+    elif params.get('hide_rejected') in ('1', 'true') and params.get('file_state') not in ('gone', 'all'):
         where_clauses.append(f"({pref_cols['is_rejected']} = 0 OR {pref_cols['is_rejected']} IS NULL)")
 
 
@@ -664,6 +669,24 @@ EXIF_RANGE_COLUMNS = [
     ("f_stop", "min_aperture", "max_aperture", True),
     ("focal_length", "min_focal_length", "max_focal_length", True),
 ]
+
+
+def _apply_file_state_filter(where_clauses, params, conn, correlated=False):
+    """Only photos still on disk unless ``file_state`` asks for the gone ones too.
+
+    A photo whose file Facet trashed or moved, or that was confirmed missing,
+    keeps its row (its decisions train the taste model) but has nothing left
+    to look at, act on or export. A schema without the table has no gone photo.
+    """
+    file_state = params.get('file_state') or ''
+    if not is_file_state_available(conn):
+        if file_state == 'gone':
+            where_clauses.append('0=1')
+        return
+    if file_state == 'gone':
+        where_clauses.append(gone_sql(correlated=correlated))
+    elif file_state != 'all':
+        where_clauses.append(on_disk_sql(correlated=correlated))
 
 
 def _apply_score_range_filters(where_clauses, sql_params, params, user_id=None, preference_columns=None):
@@ -755,8 +778,8 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
     ``single_photo=True`` is for a caller that pins the query to one path: the
-    text search then probes its side tables per row instead of resolving every
-    match in the library first (see ``_apply_search_filter``).
+    text search and the file-state filter then probe their side tables per row
+    instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart
     # album JSON is user-controlled even when its keys begin with an underscore.
@@ -771,6 +794,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
                         correlated_search=single_photo)
     preference_columns = {field: f'photos.{field}' for field in ('star_rating', 'is_favorite', 'is_kept', 'is_rejected')} if logical else None
     _apply_preference_filters(where_clauses, sql_params, params, user_id, preference_columns)
+    _apply_file_state_filter(where_clauses, params, conn, correlated=single_photo)
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)
@@ -893,8 +917,14 @@ def gallery_scope_sql(conn, filters, user_id, exclude=None, prepared=None, *, lo
         visibility, values = get_visibility_clause(user_id)
         multi_user = is_multi_user_enabled()
         collection_source = source(sorted(get_existing_columns(conn)), owner=(user_id or '') if multi_user else '',
-                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values)
+                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values,
+                                   file_state=_logical_file_state(filters) if is_file_state_available(conn) else None)
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner, collection_source=collection_source)
+
+
+def _logical_file_state(filters):
+    state = (filters or {}).get('file_state')
+    return state if state in ('all', 'gone') else 'on_disk'
 
 
 async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared=None, *, logical=False, logical_collapse=True):
@@ -920,7 +950,8 @@ async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared
     collection_source = None
     if logical:
         from api.logical_collection import for_user_async
-        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse)
+        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse,
+                                                 file_state=_logical_file_state(filters))
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner,
                                       hierarchy_available=hierarchy_available, collection_source=collection_source)
 
@@ -1283,7 +1314,8 @@ async def api_review_progress(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
+                    file_state=_logical_file_state(qp))
             pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
@@ -1331,7 +1363,8 @@ async def api_photos_count(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1399,7 +1432,8 @@ async def api_photos_paths(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1472,7 +1506,7 @@ def _require_semantic_search_enabled():
         raise HTTPException(status_code=400, detail="Semantic search is disabled")
 
 
-async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False):
+async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False, file_state='on_disk'):
     """Narrow a scope to the semantic candidates: ``(candidates, where_str, params)``.
 
     Never degrades to the whole library: a gate that cannot be resolved is a 503 (busy accelerator or any
@@ -1483,7 +1517,7 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         candidates = await semantic_candidates(conn, semantic_q, threshold, user_id)
         if logical:
             from api.logical_collection import remap_candidates
-            candidates = await remap_candidates(conn, candidates, user_id)
+            candidates = await remap_candidates(conn, candidates, user_id, file_state=file_state)
     except AcceleratorBusy:
         logger.warning("Semantic %s gave up waiting for the MPS lock: %s", label, semantic_q)
         raise HTTPException(status_code=503, detail="Search model is busy with another task, try again in a moment")
@@ -1566,7 +1600,8 @@ async def api_photos(
             candidates = None
             if semantic_q is not None:
                 candidates, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical)
+                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical,
+                    file_state=_logical_file_state(qp))
 
             total_count = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token)

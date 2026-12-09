@@ -349,8 +349,33 @@ _GALLERY_COVER_INDEXES = tuple(
     if table == 'photos' and set(schema.GALLERY_COVER_COLUMNS) <= {c.strip() for c in expr.split(',')})
 
 
+def _photos_lines(plan_lines):
+    """The plan without the on-disk subquery's side-table scan and per-path probe (aliases ``fs`` and ``g``).
+
+    A ``SCAN g`` stays: that is the subquery walking every photo path.
+    """
+    return [line for line in plan_lines if not line.lstrip().startswith(("SCAN fs ", "SEARCH g "))]
+
+
 def _gallery_cover_read(plan_lines):
-    return any(f"COVERING INDEX {name}" in line for line in plan_lines for name in _GALLERY_COVER_INDEXES)
+    return any(f"COVERING INDEX {name}" in line for line in _photos_lines(plan_lines) for name in _GALLERY_COVER_INDEXES)
+
+
+def _photos_cover_read(plan_lines):
+    """A covering read of ``photos``."""
+    return any("COVERING INDEX" in line for line in _photos_lines(plan_lines))
+
+
+def _side_table_drives_the_on_disk_subquery(plan_lines):
+    """The gone-rowid list walks ``photo_file_state`` and probes ``photos`` by path, never the reverse.
+
+    ``ANALYZE photos`` leaves the side table without statistics, and a plain JOIN
+    was then planned from photos: every photo path read on every gallery statement.
+    """
+    lines = [line.strip() for line in plan_lines]
+    return (any(line.startswith("SCAN fs") for line in lines)
+            and any(line.startswith("SEARCH g ") for line in lines)
+            and not any(line.startswith("SCAN g") for line in lines))
 
 
 def _bare_scan(plan_lines):
@@ -371,6 +396,10 @@ def test_default_gallery_statements_use_the_covering_indexes(gallery, traced, sp
     assert not _bare_scan(plans["count"]) and not _bare_scan(plans["summary"])
     assert _uses(plans["page"], "idx_gallery_aggregate"), plans["page"]
     assert not _temp_sort(plans["page"]), plans["page"]
+    with sqlite3.connect(sparse_db) as conn:
+        assert conn.execute("SELECT 1 FROM sqlite_stat1 WHERE tbl = 'photos'").fetchone(), "the library is analyzed"
+    for role in ("count", "page"):
+        assert _side_table_drives_the_on_disk_subquery(plans[role]), plans[role]
 
     # Control: without the new indexes the same statements scan the table.
     _drop_registry(sparse_db, sorted({*EXPECTED_REGISTRY, *_GALLERY_COVER_INDEXES}))
@@ -393,7 +422,7 @@ def test_review_progress_count_is_a_covering_read(gallery, traced, sparse_db, sc
     # Control: without it the count reads table rows (is_kept is in no gallery index).
     _drop_registry(sparse_db, ["idx_review_progress"])
     control = _plan(sparse_db, sql)
-    assert not any("COVERING INDEX" in line for line in control), control
+    assert not _photos_cover_read(control), control
 
 
 @pytest.mark.parametrize("sort, direction, index", [
@@ -499,7 +528,7 @@ def test_top_picks_count_and_summary_are_covered_by_the_aggregate_index(gallery,
                       f"aggregate DESC, path, {_C}, category, camera_model, lens_model")
         conn.execute("ANALYZE photos")
     control = _plans(sparse_db, found)
-    assert not any("COVERING INDEX" in line for line in control["count"]), control["count"]
+    assert not _photos_cover_read(control["count"]), control["count"]
 
 
 def test_every_column_the_top_picks_score_reads_is_in_the_aggregate_index():

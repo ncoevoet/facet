@@ -91,7 +91,7 @@ def test_supported_previews_preserve_database_and_config_bytes(library, flag):
 
 
 @pytest.mark.parametrize('args', [
-    ('--force',), ('--force-export',), ('--role', 'user'), ('--display-name', 'Test'),
+    ('--force',), ('--purge',), ('--force-export',), ('--role', 'user'), ('--display-name', 'Test'),
     ('--user', 'alice'), ('--keep', '3'), ('--info', '--backup'),
     ('--relink-photos', '--info'), ('--relink-photo',),
     ('--add-user', ''), ('--export-viewer-db', ''),
@@ -103,7 +103,7 @@ def test_database_orphan_modifiers_and_conflicting_operations_do_not_initialize(
     assert snapshot(library) == before
 
 
-def test_cleanup_preview_stays_read_only_and_normal_cleanup_removes_missing_rows(library):
+def test_cleanup_preview_stays_read_only_marks_by_default_and_purge_removes_missing_rows(library):
     db, _, _ = library
     missing = db.parent / 'missing.jpg'
     with closing(sqlite3.connect(db)) as conn, conn:
@@ -113,6 +113,11 @@ def test_cleanup_preview_stays_read_only_and_normal_cleanup_removes_missing_rows
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert snapshot(library) == before
     proc = run_cli(library, 'database.py', '--cleanup-missing-photos')
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    with closing(sqlite3.connect(db)) as conn, conn:
+        assert conn.execute('SELECT state FROM photo_file_state WHERE photo_path=?', (str(missing),)).fetchone() == ('missing',)
+        assert conn.execute('SELECT COUNT(*) FROM photos WHERE path=?', (str(missing),)).fetchone() == (1,)
+    proc = run_cli(library, 'database.py', '--cleanup-missing-photos', '--purge')
     assert proc.returncode == 0, proc.stdout + proc.stderr
     with closing(sqlite3.connect(db)) as conn, conn:
         assert conn.execute('SELECT COUNT(*) FROM photos WHERE path=?', (str(missing),)).fetchone() == (0,)

@@ -487,6 +487,25 @@ describe('PhotoCardComponent', () => {
     });
   });
 
+  describe('file state badge', () => {
+    it.each([
+      ['trashed', 'delete'], ['moved', 'drive_file_move'], ['missing', 'cloud_off'],
+    ] as const)('labels a %s photo, whether or not the viewer can edit', (state, icon) => {
+      fixture.componentInstance.isEditionMode.set(false);
+      fixture.componentInstance.photo.set(makePhoto({ file_state: state }));
+      fixture.detectChanges();
+      const badge = (fixture.nativeElement as HTMLElement).querySelector('[data-file-state]')!;
+      expect(badge.getAttribute('aria-label')).toBe(`gallery.file_state.${state}`);
+      expect(badge.querySelector('mat-icon')?.textContent?.trim()).toBe(icon);
+    });
+
+    it('shows nothing while the file is on disk', () => {
+      fixture.componentInstance.photo.set(makePhoto({ file_state: null }));
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).querySelector('[data-file-state]')).toBeNull();
+    });
+  });
+
   describe('keeper hint badge', () => {
     function getTile(): HTMLElement {
       return fixture.nativeElement.querySelector('div[role="button"]') as HTMLElement;

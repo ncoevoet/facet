@@ -17,7 +17,7 @@ from api.db_helpers import (
     build_photo_select_columns,
     sanitize_float_values,
     get_photos_from_clause,
-    get_visibility_clause,
+    get_on_disk_visibility_clause,
     hide_rejected_sql,
     split_photo_tags,
     attach_person_data_async,
@@ -56,7 +56,7 @@ def _current_paths_clause(paths: list[str], user_id) -> tuple[str, list]:
     The capsule list is cached for hours, so a photo rejected since must be
     dropped at read time by everything that serves the cached paths.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
     rejected_sql, rejected_params = hide_rejected_sql(user_id)
     placeholders = ",".join(["?"] * len(paths))
     return (f"path IN ({placeholders}) AND {vis_sql} AND {rejected_sql}",

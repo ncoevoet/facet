@@ -385,17 +385,22 @@ def main():
     commands.add_argument(
         '--cleanup-missing-photos',
         action='store_true',
-        help='Remove deleted files from the database'
+        help='Mark photos whose file is gone as gone, keeping their rows (see --purge)'
     )
     parser.add_argument(
         '--dry-run',
         action='store_true',
-        help='Preview missing files without deleting (use with --cleanup-missing-photos)'
+        help='Preview missing files without changing anything (use with --cleanup-missing-photos)'
     )
     parser.add_argument(
         '--force',
         action='store_true',
-        help='Delete even if every photo appears missing (use with --cleanup-missing-photos)'
+        help='Proceed even if every photo appears missing (use with --cleanup-missing-photos)'
+    )
+    parser.add_argument(
+        '--purge',
+        action='store_true',
+        help='Delete the rows of missing photos instead of marking them (use with --cleanup-missing-photos)'
     )
     commands.add_argument(
         '--export-viewer-db',
@@ -484,6 +489,7 @@ def main():
 
     for flag, supplied, command in (
         ('--force', args.force, '--cleanup-missing-photos'),
+        ('--purge', args.purge, '--cleanup-missing-photos'),
         ('--force-export', args.force_export, '--export-viewer-db'),
         ('--role', args.role is not None, '--add-user'),
         ('--display-name', args.display_name is not None, '--add-user'),
@@ -567,7 +573,7 @@ def main():
     elif args.cleanup_orphaned_persons:
         cleanup_orphaned_persons(args.db, verbose=True)
     elif args.cleanup_missing_photos:
-        cleanup_missing_photos(args.db, dry_run=args.dry_run, force=args.force, verbose=True)
+        cleanup_missing_photos(args.db, dry_run=args.dry_run, force=args.force, verbose=True, purge=args.purge)
     elif args.export_viewer_db:
         export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
     elif args.add_user:

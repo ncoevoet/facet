@@ -527,8 +527,9 @@ Tanto las reparaciones interactivas como `--auto-fix` toman el bloqueo de la bib
 | `python database.py --export-viewer-db` | Exporta una base de datos ligera para el visor (sin BLOB, miniaturas más pequeñas; incremental) |
 | `python database.py --export-viewer-db --force-export` | Fuerza una reexportación completa |
 | `python database.py --cleanup-orphaned-persons` | Elimina las personas sin rostros |
-| `python database.py --cleanup-missing-photos` | Elimina las fotos que ya no están en disco, con sus etiquetas, rostros y entradas de álbum |
-| `python database.py --cleanup-missing-photos --dry-run` | Lista los archivos ausentes sin eliminar |
+| `python database.py --cleanup-missing-photos` | Marca como desaparecidas las fotos que ya no están en disco: salen de la galería y de los recuentos, pero sus filas y decisiones se conservan para My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Elimina esas fotos en su lugar, con sus etiquetas, rostros, decisiones y entradas de álbum |
+| `python database.py --cleanup-missing-photos --dry-run` | Lista los archivos ausentes sin cambiar nada |
 | `python database.py --cleanup-missing-photos --force` | Continúa aunque todas las fotos parezcan ausentes (ver advertencia) |
 | `python database.py --relink-photos` | Actualiza las rutas de las fotos que has movido tú mismo (vista previa por defecto). Ver [Volver a vincular fotos movidas](#volver-a-vincular-fotos-movidas) |
 | `python database.py --migrate-storage-fs` | Mueve las miniaturas y los embeddings de la base de datos al sistema de archivos |
@@ -541,11 +542,11 @@ Tanto las reparaciones interactivas como `--auto-fix` toman el bloqueo de la bib
 
 **`--backup`** publica una instantánea completada con un nombre único con marca de tiempo antes de rotar las instantáneas antiguas. Las ejecuciones en el mismo segundo conservan instantáneas separadas; una copia fallida deja intactas las copias anteriores. El sistema de archivos de destino debe admitir enlaces duros. La instantánea nueva siempre cuenta como una de las copias conservadas. Las escrituras simultáneas pueden dejar copias adicionales temporalmente, hasta la siguiente copia de seguridad.
 
-**`--export-viewer-db`** conserva las ediciones del destino y los lugares privados durante la sincronización incremental. Las exportaciones completas omiten los lugares guardados/recientes del origen. Consulta [finalización de la exportación y reintento](DEPLOYMENT.md#exportar-una-base-de-datos-ligera) para la publicación, las actualizaciones de esquema y la recuperación tras un error.
+**`--export-viewer-db`** conserva las ediciones del destino y los lugares privados durante la sincronización incremental. Una foto marcada como en la papelera, movida o desaparecida en cualquiera de los dos lados sigue oculta en el visor. Las exportaciones completas omiten los lugares guardados/recientes del origen. Consulta [finalización de la exportación y reintento](DEPLOYMENT.md#exportar-una-base-de-datos-ligera) para la publicación, las actualizaciones de esquema y la recuperación tras un error. La exportación copia el estado del archivo y su fecha. El destino del traslado y quien lo realizó se conservan en el origen. Las exportaciones incrementales mantienen las marcas del visor. Una marca del origen sigue el estado de la base de escaneo. Si un escaneo o una revinculación recupera el archivo allí, la siguiente exportación incremental elimina su marca en el visor. Las marcas realizadas en el visor se conservan.
 
 **`--migrate-tags`** hace falta una sola vez. Después, los escaneos, `--recompute-tags`, `--recompute-tags-vlm` y `tag_existing.py` mantienen la tabla al día. Mientras no esté rellena, los filtros de etiquetas usan una búsqueda `LIKE` más lenta.
 
-**`--cleanup-missing-photos`** también borra el índice vectorial y reinicia los contadores de comparaciones del reentrenamiento automático. El estado de la biblioteca, como los modelos entrenados, el estado de sincronización con Immich y la instantánea de percentiles, se conserva.
+**`--cleanup-missing-photos`** omite las fotos ya registradas como en la papelera, movidas o desaparecidas; un escaneo o una revinculación que vuelva a encontrar el archivo quita la marca. Con `--purge` también borra el índice vectorial y reinicia los contadores de comparaciones del reentrenamiento automático. El estado de la biblioteca, como los modelos entrenados, el estado de sincronización con Immich y la instantánea de percentiles, se conserva.
 
 > **Advertencia:** sin `--force`, `--cleanup-missing-photos` se detiene cuando todas las fotos parecen ausentes, lo que suele significar que un volumen está desmontado. Comprueba el montaje antes de añadir `--force`.
 

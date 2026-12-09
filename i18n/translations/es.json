@@ -1397,11 +1397,13 @@
         "manual_faces_need_review": "Muestra las fotos cuyas correcciones de rostros aún no ha aplicado una detección.",
         "sequence_override": "Muestra las fotos en las que corregiste el agrupamiento de horquillado o panorámica.",
         "favorites_only": "Muestra solo tus fotos favoritas.",
-        "monochrome_only": "Muestra solo las fotos en blanco y negro."
+        "monochrome_only": "Muestra solo las fotos en blanco y negro.",
+        "file_state": "Facet conserva una foto después de enviar su archivo a la papelera o moverlo, para que tus decisiones sigan entrenando Mis gustos. Estas fotos quedan ocultas salvo que las muestres aquí."
       },
       "review": {
         "decision": "Decisión",
         "rejected": "Rechazadas",
+        "files": "Archivos",
         "sets": "Series",
         "bursts": "Ráfagas",
         "duplicates": "Duplicados",
@@ -1422,7 +1424,9 @@
           "only_these": "Solo estos",
           "base_exposure": "Exposición base",
           "middle_frame": "Fotograma central",
-          "only_rejected": "Solo rechazadas"
+          "only_rejected": "Solo rechazadas",
+          "on_disk": "En el disco",
+          "gone": "Fuera del disco"
         },
         "desc": {
           "decision_all": "Todas las fotos, sea cual sea la decisión de revisión.",
@@ -1443,10 +1447,15 @@
           "panoramas_all": "Todos los fotogramas de cada panorámica.",
           "rejected_hide": "Oculta las fotos que has rechazado.",
           "rejected_show": "Muestra las fotos rechazadas junto con las demás.",
-          "rejected_only": "Muestra solo las fotos que has rechazado."
+          "rejected_only": "Muestra solo las fotos que has rechazado.",
+          "files_on_disk": "Muestra las fotos cuyo archivo sigue en el disco.",
+          "files_gone": "Muestra solo las fotos cuyo archivo Facet envió a la papelera o a otra carpeta, o que marcaste como desaparecidas.",
+          "files_all": "Muestra las fotos en el disco y las fotos sin archivo."
         },
         "quick": "Filtros rápidos",
         "rejected_locked": "No disponible mientras haya una decisión seleccionada arriba",
+        "rejected_locked_gone": "«Fuera del disco» también muestra las fotos rechazadas, porque la mayoría lo están",
+        "rejected_locked_all": "«Todas» también muestra las fotos rechazadas, porque la mayoría de las desaparecidas lo están",
         "rating_any": "Todas",
         "rating_min": "{count}★ o más",
         "rating_range": "{min}–{max}★",
@@ -1803,6 +1812,11 @@
       "tooltip_mode": "Cómo se abren los detalles de una foto: al pasar el ratón, al hacer clic, en el panel lateral o nunca",
       "tile_fit": "Recorta las miniaturas en cuadrado o muestra cada foto en su proporción original",
       "reset_display": "Restablece el diseño, el tamaño de las miniaturas y los detalles de las fotos predeterminados. Los filtros, el orden y la selección no cambian."
+    },
+    "file_state": {
+      "trashed": "En la papelera",
+      "moved": "Movida",
+      "missing": "Desaparecida"
     }
   },
   "composition_patterns": {
@@ -3645,18 +3659,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Archivos de esta operación",
-      "help": "Revise los archivos antes de aplicar. Pulse una imagen para ampliarla. Cancele para cambiar sus decisiones sobre las fotos.",
-      "back": "Volver a los archivos",
+      "title": "Fotos de esta operación",
+      "help": "Revisa cada foto antes de aplicar. Haz clic en una foto para ampliarla. «Deshacer rechazo» devuelve la foto a Sin decidir y la deja fuera.",
+      "back": "Volver a todas las fotos",
       "unavailable": "Vista previa no disponible",
-      "sidecar": "Archivo auxiliar XMP",
       "enlarge": "Ampliar {name}",
-      "pages": "Páginas de la vista previa de archivos",
+      "pages": "Páginas de la vista previa de fotos",
       "previous": "Anterior",
       "next": "Siguiente",
-      "range": "Archivos {start}–{end} de {total}",
+      "range": "Fotos {start}–{end} de {total}",
       "trash": "Mover {count} archivos a la papelera del sistema",
-      "trash_one": "Mover 1 archivo a la papelera del sistema"
+      "trash_one": "Mover 1 archivo a la papelera del sistema",
+      "undo_reject": "Deshacer rechazo",
+      "undo_reject_label": "Deshacer rechazo: devolver {name} a Sin decidir y dejarla fuera",
+      "undone": "{name} vuelve a Sin decidir",
+      "undo_failed": "No se pudo cambiar la decisión",
+      "companions_one": "+1 archivo asociado",
+      "companions": "+{count} archivos asociados",
+      "stat_photos": "Fotos",
+      "stat_files": "Archivos",
+      "stat_size": "Tamaño",
+      "position": "{index} de {total}",
+      "previous_photo": "Foto anterior",
+      "next_photo": "Foto siguiente",
+      "reject_again": "Rechazar de nuevo"
     },
     "action": "Descartar a carpeta…",
     "title": "Descartar a carpeta",
@@ -3672,8 +3698,6 @@
     "target_dir": "Carpeta de destino",
     "include_companions": "Incluir RAW / XMP asociados",
     "include_sequence_siblings": "Incluir fotogramas asociados (horquillado/panorama)",
-    "would_affect": "archivos se verían afectados",
-    "skipped": "omitidos (no en disco)",
     "excluded_by_state": "excluidos (fuera del alcance de esta acción)",
     "sequence_siblings": "fotograma(s) más en este conjunto",
     "nothing_matched": "Ninguna de las fotos seleccionadas cumple los criterios de esta acción",
@@ -3690,7 +3714,18 @@
     "delete_failed": "Error al eliminar — no se envió nada a la papelera",
     "delete_disabled_view_scope_tooltip": "Selecciona las fotos explícitamente para eliminarlas — aquí no se puede usar una selección de toda la vista",
     "remove_missing_rows": "Eliminar también las entradas de la biblioteca cuyo archivo ya falta en el disco",
-    "preview_error": "No se pudo previsualizar"
+    "preview_error": "No se pudo previsualizar",
+    "gone": {
+      "title": "Ya no están en el disco: {count}",
+      "help": "Facet aún tiene estas fotos, pero sus archivos ya no están en el disco. Márcalas como desaparecidas para ocultarlas de la galería y de esta lista. Sus decisiones siguen entrenando Mis gustos.",
+      "mark": "Marcar como desaparecidas",
+      "marked_one": "{count} marcada como desaparecida",
+      "marked": "{count} marcadas como desaparecidas",
+      "failed": "No se pudieron marcar las fotos como desaparecidas",
+      "unconfirmed_one": "No se pudo confirmar que falta {count}, así que no se ha tocado. La carpeta de la biblioteca a la que pertenece parece desconectada o vacía.",
+      "unconfirmed": "No se pudo confirmar que faltan {count}, así que no se han tocado. La carpeta de la biblioteca a la que pertenecen parece desconectada o vacía."
+    },
+    "open_gallery": "Revisar todos los rechazos en la galería"
   },
   "shortcuts": {
     "title": "Atajos de teclado",

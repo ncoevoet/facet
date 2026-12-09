@@ -1314,7 +1314,7 @@ describe('GalleryFilterSidebarComponent', () => {
 
     const row = (id: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-row="${id}"]`) as HTMLElement;
     const VALUES = 'gallery.sidebar.review.values.';
-    const REVIEW_ROWS = ['decision', 'bursts', 'duplicates', 'blinks', 'brackets', 'panoramas', 'rejected'];
+    const REVIEW_ROWS = ['decision', 'bursts', 'duplicates', 'blinks', 'brackets', 'panoramas', 'rejected', 'files'];
     const overlay = () => TestBed.inject(OverlayContainer).getContainerElement();
     const trigger = (id: string) => row(id) as HTMLButtonElement;
     const menuItems = () => Array.from(overlay().querySelectorAll('[role="menuitemradio"]')) as HTMLButtonElement[];
@@ -1344,7 +1344,7 @@ describe('GalleryFilterSidebarComponent', () => {
       expect((fixture.nativeElement as HTMLElement).querySelector('[data-section="review"]')).toBeTruthy();
     });
 
-    it('lists the decision, then the sets with Rejected last, then Rating, as menu rows', () => {
+    it('lists the decision, then the sets, Rejected and Files, then Rating, as menu rows', () => {
       showTab('review');
       const ids = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button[data-row][aria-haspopup="menu"]')).map(b => b.getAttribute('data-row'));
       expect(ids).toEqual([...REVIEW_ROWS, 'rating']);
@@ -1359,6 +1359,7 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(rowValue('blinks')).toBe(`${VALUES}hidden`);
       expect(rowValue('brackets')).toBe(`${VALUES}base_exposure`);
       expect(rowValue('panoramas')).toBe(`${VALUES}middle_frame`);
+      expect(rowValue('files')).toBe(`${VALUES}on_disk`);
       expect(fixture.componentInstance.totalActiveCount()).toBe(0);
     });
 
@@ -1399,6 +1400,13 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(rowValue('blinks')).toBe(`${VALUES}only_these`);
     });
 
+    it('counts showing trashed or moved photos as an active filter', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'gone' });
+      expect(rowValue('files')).toBe(`${VALUES}gone`);
+      expect(fixture.componentInstance.totalActiveCount()).toBe(1);
+    });
+
     it('counts a row once when it is off its default, and not for a hide toggle', () => {
       showTab('review');
       toggleFilters({ blinks_only: true, hide_blinks: false, hide_bursts: false });
@@ -1421,6 +1429,39 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(mockStore['updateFilter']).toHaveBeenLastCalledWith('review_status', '');
       toggleFilters({ review_status: '' });
       expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('locks the rejected row as Shown while Files is Gone from disk, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'gone' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
+    it('locks the rejected row as Shown while Files is All, with its own reason, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'all' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_all');
+      toggleFilters({ file_state: 'gone' });
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_gone');
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
+    it.each(['gone', 'all'])('choosing Files %s also clears show_rejected, so Shown is not locked over Only rejected', value => {
+      showTab('review');
+      toggleFilters({ show_rejected: true, hide_rejected: false });
+      expect(rowValue('rejected')).toBe(`${VALUES}only_rejected`);
+      choose('files', value);
+      expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ file_state: value, show_rejected: false });
     });
 
     it('names the current value in every row trigger, so a screen reader hears "label: value"', () => {
@@ -1456,7 +1497,7 @@ describe('GalleryFilterSidebarComponent', () => {
       showTab('review');
       const section = (fixture.nativeElement as HTMLElement).querySelector('[data-section="review"]') as HTMLElement;
       const rowTips = fixture.debugElement.queryAll(By.css('button[data-row]:not([data-row="rating"])[aria-haspopup="menu"]')).map(d => d.injector.get(MatTooltip));
-      expect(rowTips).toHaveLength(7);
+      expect(rowTips).toHaveLength(REVIEW_ROWS.length);
       for (const tip of rowTips) {
         expect(tip.message).toMatch(/^gallery\.sidebar\.refine_help\.\w+$/);
         expect(tip.position).toBe('left');

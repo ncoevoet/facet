@@ -18,7 +18,7 @@ import pytest
 from api.database import get_async_db
 from api.model_cache import AcceleratorBusy
 from api.routers import gallery, search
-from db import DEFAULT_DB_PATH
+from db import DEFAULT_DB_PATH, file_state
 from db.connection import HAS_SQLITE_VEC, get_connection
 
 DIM = 8
@@ -370,6 +370,41 @@ def _candidates(q="zzqq", threshold=0.2, user_id=None):
         async with get_async_db() as conn:
             return await search.semantic_candidates(conn, q, threshold, user_id)
     return asyncio.run(run())
+
+
+class TestGonePhotos:
+    """The NumPy gate takes the plain visibility clause; the gallery's file_state does the rest."""
+
+    @pytest.fixture()
+    def gone(self, library):
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            file_state.record(conn, [(_path(0), file_state.FileState.TRASHED, None)])
+        yield _path(0)
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            conn.execute("DELETE FROM photo_file_state WHERE photo_path = ?", (_path(0),))
+
+    @staticmethod
+    async def _no_vec(*_args, **_kwargs):
+        return False
+
+    def test_the_numpy_gate_follows_the_requested_file_state(self, edition_client, encoder, gone):
+        with mock.patch("api.routers.search._check_vec_available", self._no_vec):
+            on_disk = _listed(edition_client)
+            gone_view = _listed(edition_client, file_state="gone")
+            every = _listed(edition_client, file_state="all")
+        assert gone not in on_disk
+        assert gone_view == {gone}
+        assert gone in every
+
+    def test_a_gone_photo_never_takes_an_api_search_slot(self, edition_client, encoder, gone):
+        with (
+            mock.patch("api.routers.search._check_vec_available", self._no_vec),
+            mock.patch("api.routers.search._has_fts", self._no_vec),
+        ):
+            resp = edition_client.get("/api/search", params={"q": QUERY, "threshold": THRESHOLD, "limit": 1})
+        assert resp.status_code == 200, resp.text
+        assert "error" not in resp.json(), resp.json()
+        assert [p["path"] for p in resp.json()["photos"]] == [_path(1)]
 
 
 class TestSemanticCandidates:

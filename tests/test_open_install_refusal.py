@@ -183,6 +183,7 @@ EXPECTED_EDITION_ROUTES = frozenset({
     ('POST', '/api/photo/assign_all_faces'),
     ('POST', '/api/photo/clear_junk'),
     ('POST', '/api/photo/delete'),
+    ('POST', '/api/photos/mark_missing'),
     ('POST', '/api/photo/embed_metadata'),
     ('POST', '/api/photo/export_xmp'),
     ('POST', '/api/photo/unassign_person'),

@@ -21,6 +21,8 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas
+from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
+from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
 logger = logging.getLogger("facet.db_maintenance")
@@ -572,10 +574,15 @@ def delete_photo_rows(conn, paths: list[str], *, preserve_auto_retrain_counters:
     return {"deleted": len(paths), "emptied_persons": emptied_persons}
 
 
-def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True):
-    """Delete photos from the database that are no longer on disk.
+def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True, purge=False):
+    """Mark photos whose file is no longer on disk as gone, or delete them with ``purge``.
 
-    Cascading foreign keys clean up faces, tags, comparisons, learned scores
+    Marking records them as ``missing`` in ``photo_file_state``: the row, and the
+    decisions and comparisons that train the taste model, stay, and the photo
+    is hidden like a trashed one until a scan or relink finds the file again.
+    A photo already recorded as trashed or moved keeps that state.
+
+    With ``purge``, cascading foreign keys clean up faces, tags, comparisons, learned scores
     and per-user preferences. Stores without a cascade are cleaned explicitly
     so no orphans remain: album memberships (album_photos), client proofing
     picks (album_client_picks), album covers, and the sqlite-vec index
@@ -583,14 +590,15 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     Args:
         db_path: Path to SQLite database
-        dry_run: If True, only preview what would be deleted
-        force: If True, delete even when every photo appears missing. Off by
+        dry_run: If True, only preview what would be marked or deleted
+        force: If True, proceed even when every photo appears missing. Off by
             default so a temporarily unmounted volume (e.g. a NAS share) cannot
-            wipe the whole database.
+            hide or wipe the whole library.
         verbose: If True, print progress
+        purge: If True, delete the rows instead of marking them
 
     Returns:
-        Number of photos deleted (or that would be deleted in dry-run)
+        Number of photos marked or deleted (or that would be, in dry-run)
     """
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"Database not found: {db_path}")
@@ -632,6 +640,16 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
             logger.warning("    ... and %d more.", len(inaccessible_paths) - 10)
 
     targets = deleted_paths + inaccessible_paths if force else deleted_paths
+    # Judged before already-gone photos drop out, or one trashed photo would disarm it.
+    everything_missing = len(targets) == len(all_paths)
+    if not purge:
+        if table_exists(conn, 'photo_file_state'):
+            already_gone = {row[0] for row in cursor.execute("SELECT photo_path FROM photo_file_state")}
+            targets = [p for p in targets if p not in already_gone]
+        elif not dry_run:
+            conn.close()
+            raise RuntimeError("This database predates photo_file_state. Run 'python database.py' "
+                               "to upgrade it first.")
 
     if not targets:
         if verbose:
@@ -647,7 +665,7 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     if dry_run:
         if verbose:
-            logger.info("DRY RUN: The following files would be removed:")
+            logger.info("DRY RUN: The following files would be %s:", "removed" if purge else "marked as gone")
             for p in targets[:10]:
                 logger.info("  - %s", p)
             if len(targets) > 10:
@@ -655,13 +673,27 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
         conn.close()
         return len(targets)
 
-    if len(targets) == len(all_paths) and not force:
+    if everything_missing and not force:
         conn.close()
         raise RuntimeError(
-            f"All {len(all_paths)} photos appear missing on disk — refusing to wipe the "
-            "database. Check that the photo volume is mounted, preview with --dry-run, "
-            "then re-run with --force if this is intended."
+            f"All {len(all_paths)} photos appear missing on disk — refusing to "
+            f"{'wipe the database' if purge else 'hide the whole library'}. Check that the "
+            "photo volume is mounted, preview with --dry-run, then re-run with --force if "
+            "this is intended."
         )
+
+    if not purge:
+        with closing(conn), conn:
+            conn.execute('BEGIN IMMEDIATE')
+            eligible = set(conn.execute(
+                'SELECT path FROM photos WHERE path NOT IN (SELECT photo_path FROM photo_file_state)'
+            ))
+            targets = [path for path in targets if (path,) in eligible]
+            mark_gone(conn, [(p, FileState.MISSING, None) for p in targets])
+        if verbose:
+            logger.info("Marked %d missing files as gone. Their rows and decisions are kept; "
+                        "--purge deletes them instead.", len(targets))
+        return len(targets)
 
     if verbose:
         logger.info("Removing missing files from the database (cascading deletes will clean up faces, tags, etc.)...")
@@ -1211,6 +1243,23 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
+    # Use the attached source snapshot for imported marks. Local viewer marks
+    # win even if the source changes its status or restores the original.
+    if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
+        dest_conn.execute(
+            "DELETE FROM main.photo_file_state WHERE viewer_imported = 1 "
+            "AND NOT EXISTS (SELECT 1 FROM src.photo_file_state s WHERE s.photo_path = main.photo_file_state.photo_path)"
+        )
+        dest_conn.execute(
+            "INSERT INTO main.photo_file_state (photo_path, state, changed_at, viewer_imported) "
+            "SELECT photo_path, state, changed_at, 1 FROM src.photo_file_state "
+            "WHERE photo_path IN (SELECT path FROM main.photos) "
+            "ON CONFLICT(photo_path) DO UPDATE SET state = excluded.state, changed_at = excluded.changed_at "
+            "WHERE photo_file_state.viewer_imported = 1"
+        )
+    if 'photo_file_state' in dest_tables:
+        reassign_removed_leads(dest_conn, gone_lead_paths(dest_conn, 'main'))
+
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
     # must not be copied (it would collide with the destination's own), so a row
@@ -1493,6 +1542,11 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
         dst_conn.execute('DROP TRIGGER "' + trigger.replace('"', '""') + '"')
     if table_exists(dst_conn, 'organization_revisions'):
         dst_conn.execute("DELETE FROM organization_revisions WHERE kind='stack'")
+    if table_exists(dst_conn, 'photo_file_state'):
+        from db.schema import PHOTO_FILE_STATE_COLUMNS, _migrate_add_missing_columns
+        _migrate_add_missing_columns(dst_conn, 'photo_file_state', PHOTO_FILE_STATE_COLUMNS)
+        # A full copy starts with source-owned marks and no source-local detail.
+        dst_conn.execute('UPDATE photo_file_state SET moved_to = NULL, changed_by = NULL, viewer_imported = 1')
 
     # Drop source-private jobs, credentials, owner history, stacks and import receipts.
     # The destination builds its own import baselines below; incremental sync keeps

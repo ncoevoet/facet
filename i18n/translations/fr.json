@@ -1397,11 +1397,13 @@
         "manual_faces_need_review": "Affiche les photos dont les corrections de visages ne sont pas encore appliquées par une détection.",
         "sequence_override": "Affiche les photos dont vous avez corrigé le regroupement en bracketing ou panorama.",
         "favorites_only": "Affiche seulement vos photos favorites.",
-        "monochrome_only": "Affiche seulement les photos en noir et blanc."
+        "monochrome_only": "Affiche seulement les photos en noir et blanc.",
+        "file_state": "Facet garde une photo après avoir mis son fichier à la corbeille ou l’avoir déplacé, pour que vos décisions continuent d’entraîner Mes goûts. Ces photos restent masquées sauf si vous les affichez ici."
       },
       "review": {
         "decision": "Décision",
         "rejected": "Rejetées",
+        "files": "Fichiers",
         "sets": "Séries",
         "bursts": "Rafales",
         "duplicates": "Doublons",
@@ -1422,7 +1424,9 @@
           "only_these": "Seulement ceux-ci",
           "base_exposure": "Exposition de base",
           "middle_frame": "Image centrale",
-          "only_rejected": "Seulement rejetées"
+          "only_rejected": "Seulement rejetées",
+          "on_disk": "Sur le disque",
+          "gone": "Plus sur le disque"
         },
         "desc": {
           "decision_all": "Toutes les photos, quelle que soit la décision de tri.",
@@ -1443,10 +1447,15 @@
           "panoramas_all": "Toutes les images de chaque panorama.",
           "rejected_hide": "Masque les photos que vous avez rejetées.",
           "rejected_show": "Affiche les photos rejetées avec les autres.",
-          "rejected_only": "Affiche seulement les photos que vous avez rejetées."
+          "rejected_only": "Affiche seulement les photos que vous avez rejetées.",
+          "files_on_disk": "Afficher les photos dont le fichier est encore sur le disque.",
+          "files_gone": "Afficher seulement les photos dont Facet a mis le fichier à la corbeille ou dans un autre dossier, ou que vous avez marquées comme disparues.",
+          "files_all": "Afficher les photos sur le disque et celles dont le fichier a disparu."
         },
         "quick": "Filtres rapides",
         "rejected_locked": "Indisponible tant qu'une décision est sélectionnée ci-dessus",
+        "rejected_locked_gone": "« Plus sur le disque » affiche aussi les photos rejetées, car la plupart le sont",
+        "rejected_locked_all": "« Toutes » affiche aussi les photos rejetées, car la plupart des photos disparues le sont",
         "rating_any": "Toutes",
         "rating_min": "{count}★ et plus",
         "rating_range": "{min}–{max}★",
@@ -1803,6 +1812,11 @@
       "tooltip_mode": "Comment s’ouvrent les détails d’une photo : au survol, au clic, dans le panneau latéral, ou jamais",
       "tile_fit": "Recadre les vignettes en carré, ou montre chaque photo dans son ratio d’origine",
       "reset_display": "Rétablit la disposition, la taille des vignettes et les détails des photos par défaut. Les filtres, le tri et la sélection restent inchangés."
+    },
+    "file_state": {
+      "trashed": "À la corbeille",
+      "moved": "Déplacée",
+      "missing": "Disparue"
     }
   },
   "composition_patterns": {
@@ -3645,18 +3659,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Fichiers concernés",
-      "help": "Vérifiez les fichiers avant de continuer. Cliquez sur une image pour l’agrandir. Annulez pour modifier vos décisions.",
-      "back": "Retour aux fichiers",
+      "title": "Photos de cette opération",
+      "help": "Vérifiez chaque photo avant d’appliquer. Cliquez sur une photo pour l’agrandir. « Annuler le rejet » remet une photo en Indécise et la retire de l’opération.",
+      "back": "Retour à toutes les photos",
       "unavailable": "Aperçu indisponible",
-      "sidecar": "Fichier annexe XMP",
       "enlarge": "Agrandir {name}",
-      "pages": "Pages de l’aperçu des fichiers",
+      "pages": "Pages de l’aperçu des photos",
       "previous": "Précédent",
       "next": "Suivant",
-      "range": "Fichiers {start}–{end} sur {total}",
+      "range": "Photos {start}–{end} sur {total}",
       "trash": "Déplacer {count} fichiers vers la corbeille système",
-      "trash_one": "Déplacer 1 fichier vers la corbeille système"
+      "trash_one": "Déplacer 1 fichier vers la corbeille système",
+      "undo_reject": "Annuler le rejet",
+      "undo_reject_label": "Annuler le rejet de {name} : la remettre en Indécise et la retirer de l’opération",
+      "undone": "{name} est de nouveau Indécise",
+      "undo_failed": "Impossible de changer la décision",
+      "companions_one": "+1 fichier associé",
+      "companions": "+{count} fichiers associés",
+      "stat_photos": "Photos",
+      "stat_files": "Fichiers",
+      "stat_size": "Taille",
+      "position": "{index} sur {total}",
+      "previous_photo": "Photo précédente",
+      "next_photo": "Photo suivante",
+      "reject_again": "Rejeter à nouveau"
     },
     "action": "Trier vers un dossier…",
     "title": "Trier vers un dossier",
@@ -3672,8 +3698,6 @@
     "target_dir": "Dossier cible",
     "include_companions": "Inclure le RAW / XMP associé",
     "include_sequence_siblings": "Inclure les images associées (bracketing/panorama)",
-    "would_affect": "fichiers seraient affectés",
-    "skipped": "ignorés (absents du disque)",
     "excluded_by_state": "exclus (hors du périmètre de cette action)",
     "sequence_siblings": "image(s) supplémentaire(s) dans cette série",
     "nothing_matched": "Aucune des photos sélectionnées ne correspond à cette action",
@@ -3690,7 +3714,18 @@
     "delete_failed": "Échec de la suppression — rien n’a été envoyé à la corbeille",
     "delete_disabled_view_scope_tooltip": "Sélectionnez les photos explicitement pour les supprimer — une sélection de toute la vue ne peut pas être utilisée ici",
     "remove_missing_rows": "Supprimer aussi les entrées de la bibliothèque dont le fichier manque déjà sur le disque",
-    "preview_error": "Aperçu impossible"
+    "preview_error": "Aperçu impossible",
+    "gone": {
+      "title": "Déjà absentes du disque : {count}",
+      "help": "Facet connaît encore ces photos, mais leurs fichiers ne sont plus sur le disque. Marquez-les comme disparues pour les masquer de la galerie et de cette liste. Leurs décisions continuent d’entraîner Mes goûts.",
+      "mark": "Marquer comme disparues",
+      "marked_one": "{count} marquée comme disparue",
+      "marked": "{count} marquées comme disparues",
+      "failed": "Impossible de marquer les photos comme disparues",
+      "unconfirmed_one": "{count} n’a pas pu être confirmée absente et reste inchangée. Le dossier de bibliothèque dont elle fait partie semble hors ligne ou vide.",
+      "unconfirmed": "{count} n’ont pas pu être confirmées absentes et restent inchangées. Le dossier de bibliothèque dont elles font partie semble hors ligne ou vide."
+    },
+    "open_gallery": "Revoir tous les rejets dans la galerie"
   },
   "shortcuts": {
     "title": "Raccourcis clavier",

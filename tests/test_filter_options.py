@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import create_app
+from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
 
 
 # ---------------------------------------------------------------------------
@@ -21,6 +22,7 @@ def _make_db(path: str, persons: list, faces: list):
         CREATE TABLE faces (id INTEGER PRIMARY KEY, person_id INTEGER, photo_path TEXT);
         CREATE TABLE photos (path TEXT PRIMARY KEY);
     """)
+    conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
     conn.executemany("INSERT INTO persons (id, name) VALUES (?, ?)", persons)
     conn.executemany("INSERT INTO faces VALUES (?, ?, ?)", faces)
     photos = {f[2] for f in faces}
@@ -278,6 +280,7 @@ class TestQueryPushdown:
         conn.executescript(
             "CREATE TABLE photos (path TEXT PRIMARY KEY, category TEXT, camera_model TEXT);\n"
             "CREATE TABLE photo_tags (photo_path TEXT, tag TEXT);")
+        conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
         rows = len(categories) or len(cameras)
         conn.executemany(
             "INSERT INTO photos (path, category, camera_model) VALUES (?, ?, ?)",
@@ -537,6 +540,7 @@ class TestColorsEndpoint:
         conn.execute(
             "CREATE TABLE photos (path TEXT PRIMARY KEY, dominant_hue REAL, color_temp TEXT)"
         )
+        conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
         rows = [
             ("/a.jpg", 10.0, "warm"),     # red bucket
             ("/b.jpg", 40.0, "warm"),     # orange bucket

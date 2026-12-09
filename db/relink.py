@@ -16,6 +16,7 @@ import sys
 import unicodedata
 
 from db.connection import load_sqlite_vec
+from db.file_state import clear as clear_file_state
 from db.maintenance import evict_derived_stats_cache, is_path_deleted
 from db.stats_cache import invalidate_metric_ranges
 
@@ -488,6 +489,8 @@ def apply_relinks(db_path, plan, config, *, acknowledge_plan, acknowledge_unveri
                 old, new = entry['old'], entry['new']
                 conn.execute('UPDATE photos SET path=?,filename=? WHERE path=?', (new, Path(new).name, old))
                 _rewrite_refs(conn, refs, old, new)
+                # The file is on disk at its new path, so it is no longer trashed/moved/missing.
+                clear_file_state(conn, [new])
                 _flag_manual_faces(conn, new)
             evict_derived_stats_cache(conn)
             invalidate_metric_ranges(conn)

@@ -129,11 +129,6 @@ const DARKROOM_THUMB_SIZE = RENDERED_THUMBNAIL_EDGE;
  *  transform snapshots an imported binding used as a field initializer before a
  *  lazily-initialised shared chunk sets it. */
 const STORED_EDGE = STORED_THUMBNAIL_EDGE;
-/** All rejects, including frames hidden by the gallery defaults. */
-const ALL_REJECTS_SCOPE = {
-  show_rejected: '1', type: '', hide_blinks: 'false', hide_bursts: 'false',
-  hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
-};
 
 /** Label of what an auto-cull would do to a photo that already carries a decision. */
 const PROPOSED_LABEL_KEYS: Record<'keep' | 'reject' | 'unchanged', string> = {
@@ -509,7 +504,7 @@ interface SceneSummary {
             </button>
           }
           @if (auth.isEdition() && store.config()?.cull?.trash_available) {
-            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()"
+            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()" [disabled]="cull.planActive()"
                     [matTooltip]="I18N.cull.trash_all_rejects | translate"
                     [attr.aria-label]="I18N.cull.trash_all_rejects | translate">
               <mat-icon>delete_sweep</mat-icon>
@@ -2732,15 +2727,19 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const { CullDialogComponent } = await import('./cull-dialog.component');
+      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = await import('./cull-dialog.component');
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
-      this.dialog.open(CullDialogComponent, {
+      const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
-        width: '48rem',
-        maxWidth: '95vw',
+        ...CULL_DIALOG_SIZE,
         data: { paths: [], filters: ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
+      });
+      const dialog = ref.componentInstance;
+      // Trashed photos leave the feed, and an undone reject changes a group's decisions.
+      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(applied => {
+        if ((applied || dialog.decisionsChanged()) && owner === this.auth.identity()) this.cull.resetForReload();
       });
     } finally {
       this.trashOpening = false;

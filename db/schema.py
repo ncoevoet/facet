@@ -1094,6 +1094,19 @@ PHOTO_SCORING_OVERRIDES_COLUMNS = [
     ('created_by', 'TEXT'),
 ]
 
+# What became of a photo's file after Facet trashed or moved it, or after the
+# user confirmed it is gone from disk. A side table rather than a column on
+# `photos`: the row itself stays so the decisions and comparisons that train the
+# taste model survive the file. A rescan that finds the file again clears it.
+PHOTO_FILE_STATE_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE'),
+    ('state', "TEXT NOT NULL CHECK (state IN ('trashed', 'moved', 'missing'))"),
+    ('moved_to', 'TEXT'),
+    ('changed_at', "TEXT DEFAULT (datetime('now'))"),
+    ('changed_by', 'TEXT'),
+    ('viewer_imported', 'INTEGER NOT NULL DEFAULT 0 CHECK (viewer_imported IN (0, 1))'),
+]
+
 # Sticky per-set panorama override — a side table for the same reason as
 # photo_scoring_overrides, and one more: utils.panorama clears and rewrites
 # photos.sequence_* on every pass, so a correction stored there would not
@@ -1283,6 +1296,7 @@ _MIGRATED_TABLES = [
     ('user_preferences', USER_PREFERENCES_COLUMNS),
     ('photo_scoring_overrides', PHOTO_SCORING_OVERRIDES_COLUMNS),
     ('photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS),
+    ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1642,6 +1656,9 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute(_build_create_table_sql(
             'photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS
         ))
+
+        # Create photo_file_state for photos whose file Facet trashed or moved
+        conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
 
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)
         conn.execute(_build_create_table_sql(

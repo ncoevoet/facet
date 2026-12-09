@@ -70,6 +70,10 @@ export const DEFAULT_BADGE_VISIBILITY: BadgeVisibility = {
 
 const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
 
+const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
+  trashed: 'delete', moved: 'drive_file_move', missing: 'cloud_off',
+};
+
 @Component({
   selector: 'app-photo-card',
   standalone: true,
@@ -369,6 +373,16 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
           </div>
         }
 
+        <!-- The file is gone (trashed, moved or marked missing): the row stays for
+             My Taste, so say plainly that only the stored thumbnail is left. -->
+        @if (photo().file_state; as state) {
+          <div data-file-state class="absolute top-1.5 left-1.5 z-30 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[11px] font-semibold"
+               role="img" [attr.aria-label]="'gallery.file_state.' + state | translate">
+            <mat-icon class="!text-sm !w-3.5 !h-3.5 !leading-[14px]" aria-hidden="true">{{ fileStateIcon() }}</mat-icon>
+            <span aria-hidden="true">{{ 'gallery.file_state.' + state | translate }}</span>
+          </div>
+        }
+
         <!-- An AI edit: ✨ is kept for what an AI made or picked. Top centre, the one
              edge no other badge uses; like the clipping badge it fades under the hover bar. -->
         @if (photo().ai_edit_of) {
@@ -638,6 +652,11 @@ export class PhotoCardComponent {
    *  than the two conditions drifting apart. */
   protected readonly showsFavoriteBadge = computed(() =>
     this.badges().favorite && this.isEditionMode() && !!this.photo().is_favorite);
+
+  protected readonly fileStateIcon = computed(() => {
+    const state = this.photo().file_state;
+    return state ? FILE_STATE_ICONS[state] : '';
+  });
 
   /** Single source of truth for the rejected badge's @if -- see
    *  showsFavoriteBadge(). */

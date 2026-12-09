@@ -170,6 +170,8 @@ export interface Photo {
   /** Whether that correction is still waiting on a detection run. The badge
    *  keys on this, never on `sequence_override`, which stays set afterwards. */
   sequence_override_pending?: number | null;
+  /** What became of the file once Facet trashed or moved it, or it was marked missing; null while on disk. */
+  file_state?: 'trashed' | 'moved' | 'missing' | null;
   similarity?: number;
   embedding_similarity?: number;
   caption?: string | null;

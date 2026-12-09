@@ -338,7 +338,7 @@ class TestDatabaseCli:
         conn.close()
 
         # Both seeded photos are missing → all-missing guard requires --force.
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--force')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--force', '--purge')
         assert result.returncode == 0
         combined = result.stdout + result.stderr
         assert 'Successfully removed 2 missing files from the database.' in combined
@@ -354,7 +354,7 @@ class TestDatabaseCli:
 
     def test_cleanup_missing_photos_all_missing_refused_without_force(self, seeded_db):
         # Every photo missing looks like an unmounted volume → refuse to wipe.
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--purge')
         assert result.returncode != 0
         assert 'refusing to wipe' in (result.stdout + result.stderr)
         conn = sqlite3.connect(seeded_db)
@@ -380,7 +380,7 @@ class TestDatabaseCli:
         conn.commit()
         conn.close()
 
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--purge')
         assert result.returncode == 0, result.stderr
 
         conn = sqlite3.connect(seeded_db)

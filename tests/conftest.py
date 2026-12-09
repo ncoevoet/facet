@@ -440,6 +440,7 @@ def seed_photos_prefix():
             conn.execute("DELETE FROM photos WHERE replace(path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM user_preferences WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM rating_provenance WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
+            conn.execute("DELETE FROM photo_file_state WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM comparisons WHERE replace(photo_a_path, char(92), '/') LIKE ? OR replace(photo_b_path, char(92), '/') LIKE ?",
                          (prefix + "%", prefix + "%"))
         conn.commit()

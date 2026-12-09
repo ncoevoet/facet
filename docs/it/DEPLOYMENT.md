@@ -206,7 +206,7 @@ Le esportazioni sono incrementali: vengono sincronizzate solo le foto nuove e mo
 python database.py --export-viewer-db --force-export
 ```
 
-> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali e luoghi privati salvati o recenti impostati nel
+> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali, segni di cestino e di spostamento e luoghi privati salvati o recenti impostati nel
 > viewer sul NAS. Solo un'esportazione incrementale li conserva.
 
 **Completamento e nuovo tentativo.** Un'esportazione completa viene preparata in una directory temporanea riservata al proprietario accanto alla destinazione, ripulita dallo stato privato della sorgente, compattata e controllata per la coerenza di SQLite e delle chiavi esterne prima della pubblicazione. Un nuovo output compare solo quando è pronto. La sostituzione di un output esistente usa la transazione di backup di SQLite, preservandone l'inode per i lettori aperti e le connessioni WAL; in caso di errore resta il database precedente. Un output esistente che SQLite non riesce ad aprire, perché non è un database o è danneggiato, viene sostituito come file. I nuovi output e gli snapshot di backup richiedono un filesystem che supporti gli hard link. In caso contrario il comando fallisce senza pubblicare un file parziale; scegli una directory di output compatibile.

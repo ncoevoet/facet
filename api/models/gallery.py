@@ -149,6 +149,8 @@ class PhotoMetadata(BaseModel):
     image_aspect: Optional[float] = None
     sequence_override: Optional[str] = None
     sequence_override_pending: CoercedInt = None
+    # 'trashed' | 'moved' | 'missing' once the file left disk (photo_file_state); NULL while it is there.
+    file_state: Optional[Literal['trashed', 'moved', 'missing']] = None
     # Only `GET /api/photo` fills it: the manual category correction (photo_scoring_overrides).
     category_override: Optional[str] = None
     date_formatted: Optional[str] = None
@@ -385,6 +387,8 @@ class GalleryParams(BaseModel):
     hide_rejected: str = ''
     show_rejected: str = ''
     review_status: Literal['', 'undecided', 'kept', 'rejected'] = ''
+    # '' shows photos on disk; 'gone' only those Facet trashed or moved or that are confirmed missing; 'all' both
+    file_state: Literal['', 'gone', 'all'] = ''
     # Extended scores
     min_dynamic_range: str = ''
     max_dynamic_range: str = ''

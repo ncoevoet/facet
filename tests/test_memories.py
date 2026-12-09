@@ -76,7 +76,7 @@ class TestMemoriesEndpoint:
         conn = _make_async_conn([])
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(conn)),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
         ):
             resp = client.get("/api/memories/check", params={"date": "2025-03-14"})
@@ -93,7 +93,7 @@ class TestMemoriesEndpoint:
         """Non-ISO date string should return 400."""
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path", "date_taken", "aggregate", "tags"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
         ):
@@ -109,7 +109,7 @@ class TestMemoriesEndpoint:
 
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path", "date_taken", "aggregate", "tags"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.routers.memories.split_photo_tags", return_value=[]),
@@ -131,7 +131,7 @@ class TestMemoriesEndpoint:
 
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path", "date_taken", "aggregate", "tags"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.routers.memories.split_photo_tags", return_value=[]),
@@ -158,7 +158,7 @@ class TestMemoriesEndpoint:
 
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path", "date_taken", "aggregate", "tags"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.routers.memories.split_photo_tags", return_value=photos),
@@ -189,7 +189,7 @@ class TestMemoriesEndpoint:
 
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path", "date_taken", "aggregate", "tags"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.routers.memories.split_photo_tags", return_value=[]),
@@ -215,7 +215,7 @@ class TestMemoriesEndpoint:
 
         with (
             mock.patch("api.routers.memories.get_async_db", _async_cm(_make_async_conn([]))),
-            mock.patch("api.routers.memories.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.routers.memories.get_on_disk_visibility_clause", return_value=("1=1", [])),
             mock.patch("api.routers.memories.build_photo_select_columns", return_value=["path"]),
             mock.patch("api.routers.memories.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.routers.memories.split_photo_tags", return_value=photos),

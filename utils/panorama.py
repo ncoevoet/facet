@@ -815,6 +815,9 @@ def detect_panoramas(db_path, config_path=None, incremental=False):
         prune_run_cache(conn, signatures)
         conn.commit()
 
+    from db.file_state import reassign_gone_leads
+    reassign_gone_leads(db_path)
+
     frames = sum(len(segment['paths']) for segment in found)
     plain = sum(1 for segment in found if segment['kind'] == PANORAMA)
     logger.info("Found %d panorama sets (%d plain, %d HDR) covering %d frames.",

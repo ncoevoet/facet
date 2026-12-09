@@ -36,6 +36,7 @@ from api.change_token import db_change_token
 from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
+from db.file_state import on_disk_sql, path_on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
 from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
@@ -183,6 +184,10 @@ def library_lock_held_error(returncode):
         f"{_BUSY_MESSAGES[0]} (another library job holds the library lock)")
 
 
+# Side-table probes read synchronously inside async handlers.
+_WARMED_SIDE_TABLES = ('photo_manual_tags', 'photo_file_state')
+
+
 def _schema_caches_warm(now: float) -> bool:
     """True when no cached schema probe would open a connection for a while yet."""
     from api import config as _config_mod
@@ -196,7 +201,8 @@ def _schema_caches_warm(now: float) -> bool:
                 or now - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2):
             return False
     # Refreshed at half its lifetime, like photo_tags above.
-    if _side_table_cached((str(DEFAULT_DB_PATH), 'photo_manual_tags'), now, PHOTO_TAGS_CACHE_TTL / 2) is None:
+    if any(_side_table_cached((str(DEFAULT_DB_PATH), name), now, PHOTO_TAGS_CACHE_TTL / 2) is None
+           for name in _WARMED_SIDE_TABLES):
         return False
     from api.change_token import change_token_sentinel_open
     return change_token_sentinel_open(DEFAULT_DB_PATH)
@@ -209,19 +215,20 @@ def _warm_schema_caches() -> None:
         if time.monotonic() - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2:
             # Expire it so the call below re-probes instead of answering from cache.
             _config_mod._photo_tags_checked_at = 0.0
-    key = (str(DEFAULT_DB_PATH), 'photo_manual_tags')
-    if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
-        _side_table_present.pop(key, None)
+    for name in _WARMED_SIDE_TABLES:
+        key = (str(DEFAULT_DB_PATH), name)
+        if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
+            _side_table_present.pop(key, None)
+        _side_table_available(name)
     is_photo_tags_available()
-    is_manual_tags_available()
     db_change_token(DEFAULT_DB_PATH)
 
 
 async def warm_schema_caches(request: HTTPConnection) -> None:
     """App-wide dependency: fill the cached schema probes on a worker thread.
 
-    The column list, the photo_tags and photo_manual_tags probes and the
-    change-token sentinel are read synchronously deep inside async handlers
+    The column list, the photo_tags, photo_manual_tags and photo_file_state
+    probes and the change-token sentinel are read synchronously deep inside async handlers
     (``build_photo_select_columns``, ``_add_tag_filter``, the count-cache key);
     a cold or expiring entry would open a SQLite connection on the event loop
     and stall every request in flight. Warm, this costs a few lookups. The
@@ -696,6 +703,12 @@ SEQUENCE_OVERRIDE_SELECT = (
     "WHERE o.photo_path = photos.path) AS sequence_override"
 )
 
+# What became of a photo's file ('trashed' | 'moved' | 'missing'), NULL while it
+# is on disk. Same correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT.
+FILE_STATE_SELECT = (
+    "(SELECT fs.state FROM photo_file_state fs WHERE fs.photo_path = photos.path) AS file_state"
+)
+
 # A photo's user-authored tags, GROUP_CONCAT'ed with TAG_SEPARATOR (\x1f, which
 # normalize_manual_tag rejects, so a stored tag can never contain it). Same
 # correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT. split_photo_tags turns
@@ -838,34 +851,62 @@ def _side_table_available(name: str, conn=None) -> bool:
 
     Readers that touch the table check this first, because a lifespan
     ``init_database`` failure only logs: a server can run against an older
-    schema. Safe to call with ``conn=None`` or an aiosqlite connection: any
-    connection that is not a synchronous ``sqlite3.Connection`` is replaced by a
-    short-lived one of our own on a cache miss.
+    schema. A synchronous ``sqlite3.Connection`` answers for the database file it
+    is open on (a ``--db`` run, a test fixture), not the server's. With
+    ``conn=None`` or an aiosqlite connection the server's database answers,
+    through a short-lived connection of our own on a cache miss.
     """
+    if isinstance(conn, sqlite3.Connection):
+        return _side_table_on(conn, name)
     key = (str(DEFAULT_DB_PATH), name)
     now = time.monotonic()
     cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
     if cached is not None:
         return cached
-    close_conn = False
-    if not isinstance(conn, sqlite3.Connection):
-        conn = get_db_connection()
-        close_conn = True
+    own_conn = get_db_connection()
     try:
-        found = table_exists(conn, name)
-    except sqlite3.OperationalError:
-        logger.debug("%s availability check failed", name, exc_info=True)
-        found = False
+        found = _probe_side_table(own_conn, name)
     finally:
-        if close_conn:
-            conn.close()
+        own_conn.close()
     _side_table_present[key] = (found, now)
     return found
+
+
+def _side_table_on(conn: sqlite3.Connection, name: str) -> bool:
+    """``_side_table_available`` for a given connection, cached by its database file.
+
+    Reading the file name is a ``PRAGMA database_list``, several times cheaper
+    than the ``sqlite_master`` probe it saves. An in-memory database has no file
+    to share an answer with, so it is probed every time.
+    """
+    db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not db_file:
+        return _probe_side_table(conn, name)
+    key = (db_file, name)
+    now = time.monotonic()
+    cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
+    if cached is None:
+        cached = _probe_side_table(conn, name)
+        _side_table_present[key] = (cached, now)
+    return cached
+
+
+def _probe_side_table(conn: sqlite3.Connection, name: str) -> bool:
+    try:
+        return table_exists(conn, name)
+    except sqlite3.OperationalError:
+        logger.debug("%s availability check failed", name, exc_info=True)
+        return False
 
 
 def is_manual_tags_available(conn=None):
     """True when the ``photo_manual_tags`` table exists."""
     return _side_table_available('photo_manual_tags', conn)
+
+
+def is_file_state_available(conn=None):
+    """True when the ``photo_file_state`` table exists."""
+    return _side_table_available('photo_file_state', conn)
 
 
 def is_photo_objects_available(conn=None):
@@ -1234,6 +1275,8 @@ def build_photo_select_columns(conn, user_id=None, include_manual_tags=True, *, 
                 select_cols.append(c)
     select_cols.append(SEQUENCE_OVERRIDE_SELECT)
     select_cols.append(SEQUENCE_OVERRIDE_PENDING_SELECT)
+    if is_file_state_available(conn):
+        select_cols.append(FILE_STATE_SELECT)
     if include_manual_tags and is_manual_tags_available(conn):
         select_cols.append(MANUAL_TAGS_SELECT)
     return select_cols
@@ -1733,6 +1776,44 @@ def get_visibility_clause(user_id, table_alias='photos'):
     if not conditions:
         return NO_VISIBILITY_SQL, []
     return f"({' OR '.join(conditions)})", params
+
+
+def on_disk_where(conn=None):
+    """``' AND <on disk>'``, or ``''`` on a schema that predates ``photo_file_state``."""
+    return f' AND {on_disk_sql()}' if is_file_state_available(conn) else ''
+
+
+def path_on_disk_clause(conn=None, path_col='path'):
+    """Photos still on disk, keyed on a path column rather than the ``photos`` rowid.
+
+    For a grouping feed that reads a derived source (the logical collection) as
+    well as ``photos``; a no-op on a schema that predates ``photo_file_state``.
+    """
+    return path_on_disk_sql(path_col) if is_file_state_available(conn) else '1=1'
+
+
+def on_disk_vis_where(vis_sql, vis_params):
+    """The ``(' AND ...', params)`` fragment of the filter-option and stats routers.
+
+    Visibility plus photos still on disk. A fully open install gets exactly
+    ``on_disk_where()``, the one fragment whole-library caches (built with the
+    same rule) may answer.
+    """
+    if vis_sql == '1=1':
+        return on_disk_where(), []
+    return f' AND {vis_sql}{on_disk_where()}', vis_params
+
+
+def get_on_disk_visibility_clause(user_id, table_alias='photos'):
+    """``get_visibility_clause`` minus photos whose file is gone.
+
+    For library-wide counts, timeline, map and search; the gallery applies its
+    own ``file_state`` filter instead.
+    """
+    vis_sql, vis_params = get_visibility_clause(user_id, table_alias)
+    if not is_file_state_available():
+        return vis_sql, vis_params
+    return f"{vis_sql} AND {on_disk_sql(table_alias)}", vis_params
 
 
 def person_visibility_exists(user_id, person_col):

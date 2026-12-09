@@ -527,8 +527,9 @@ Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreri
 | `python database.py --export-viewer-db` | Esporta un database leggero per il visualizzatore (senza BLOB, miniature più piccole; incrementale) |
 | `python database.py --export-viewer-db --force-export` | Forza una riesportazione completa |
 | `python database.py --cleanup-orphaned-persons` | Rimuove le persone senza volti |
-| `python database.py --cleanup-missing-photos` | Rimuove le foto non più presenti su disco, con i loro tag, volti e voci degli album |
-| `python database.py --cleanup-missing-photos --dry-run` | Elenca i file mancanti senza eliminare |
+| `python database.py --cleanup-missing-photos` | Segna come sparite le foto non più presenti su disco: escono dalla galleria e dai conteggi, ma le loro righe e decisioni restano per My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Elimina invece quelle foto, con i loro tag, volti, decisioni e voci degli album |
+| `python database.py --cleanup-missing-photos --dry-run` | Elenca i file mancanti senza cambiare nulla |
 | `python database.py --cleanup-missing-photos --force` | Procede anche quando ogni foto sembra mancante (vedi avviso) |
 | `python database.py --relink-photos` | Aggiorna i percorsi delle foto che hai spostato tu (anteprima predefinita). Vedi [Ricollegare foto spostate](#ricollegare-foto-spostate) |
 | `python database.py --migrate-storage-fs` | Sposta miniature ed embedding dal database al filesystem |
@@ -541,11 +542,11 @@ Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreri
 
 **`--backup`** pubblica uno snapshot completato con un nome univoco con data e ora prima di ruotare i vecchi snapshot. Le esecuzioni nello stesso secondo mantengono snapshot separati; una copia fallita lascia intatti i backup precedenti. Il filesystem di destinazione deve supportare gli hard link. Il nuovo snapshot conta sempre tra le copie conservate. Scritture sovrapposte possono lasciare copie in più temporaneamente, fino al prossimo backup.
 
-**`--export-viewer-db`** mantiene le modifiche della destinazione e i luoghi privati durante la sincronizzazione incrementale. Le esportazioni complete omettono i luoghi salvati/recenti della sorgente. Vedi [completamento e nuovo tentativo dell'esportazione](DEPLOYMENT.md#esporta-il-database-leggero) per pubblicazione, aggiornamenti dello schema e ripristino dopo un errore.
+**`--export-viewer-db`** mantiene le modifiche della destinazione e i luoghi privati durante la sincronizzazione incrementale. Una foto segnata come cestinata, spostata o sparita su uno dei due lati resta nascosta nel visualizzatore. Le esportazioni complete omettono i luoghi salvati/recenti della sorgente. Vedi [completamento e nuovo tentativo dell'esportazione](DEPLOYMENT.md#esporta-il-database-leggero) per pubblicazione, aggiornamenti dello schema e ripristino dopo un errore. L’esportazione copia lo stato del file e la relativa data. La destinazione dello spostamento e il suo autore restano nella sorgente. Le esportazioni incrementali conservano le indicazioni del visualizzatore. Una segnalazione della sorgente segue il database di scansione. Se una scansione o un nuovo collegamento ritrova il file, l’esportazione incrementale successiva rimuove la segnalazione dal visualizzatore. Le segnalazioni impostate nel visualizzatore restano.
 
 **`--migrate-tags`** serve una sola volta. Dopo, scansioni, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantengono la tabella aggiornata. Finché non è popolata, i filtri sui tag usano una ricerca `LIKE` più lenta.
 
-**`--cleanup-missing-photos`** svuota anche l'indice vettoriale e azzera i contatori dei confronti del riaddestramento automatico. Lo stato della libreria, come i modelli addestrati, lo stato di sincronizzazione Immich e lo snapshot dei percentili, viene conservato.
+**`--cleanup-missing-photos`** salta le foto già registrate come cestinate, spostate o sparite; una scansione o un ricollegamento che ritrova il file toglie il segno. Con `--purge` svuota anche l'indice vettoriale e azzera i contatori dei confronti del riaddestramento automatico. Lo stato della libreria, come i modelli addestrati, lo stato di sincronizzazione Immich e lo snapshot dei percentili, viene conservato.
 
 > **Avviso:** senza `--force`, `--cleanup-missing-photos` si ferma quando ogni foto risulta mancante, il che di solito significa che un volume non è montato. Controlla il mount prima di aggiungere `--force`.
 

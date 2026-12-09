@@ -527,8 +527,9 @@ Les réparations interactives comme `--auto-fix` prennent le verrou de la biblio
 | `python database.py --export-viewer-db` | Exporte une base de données de visionneuse allégée (sans BLOB, miniatures réduites ; incrémental) |
 | `python database.py --export-viewer-db --force-export` | Force une réexportation complète |
 | `python database.py --cleanup-orphaned-persons` | Supprime les personnes sans visages |
-| `python database.py --cleanup-missing-photos` | Supprime les photos qui ne sont plus sur le disque, avec leurs étiquettes, visages et entrées d'albums |
-| `python database.py --cleanup-missing-photos --dry-run` | Liste les fichiers manquants sans supprimer |
+| `python database.py --cleanup-missing-photos` | Marque comme disparues les photos qui ne sont plus sur le disque : elles quittent la galerie et les compteurs, mais leurs lignes et décisions restent pour My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Supprime plutôt ces photos, avec leurs étiquettes, visages, décisions et entrées d'albums |
+| `python database.py --cleanup-missing-photos --dry-run` | Liste les fichiers manquants sans rien modifier |
 | `python database.py --cleanup-missing-photos --force` | Procède même si toutes les photos semblent manquantes (voir l'avertissement) |
 | `python database.py --relink-photos` | Met à jour les chemins des photos que vous avez déplacées vous-même (aperçu par défaut). Voir [Relier des photos déplacées](#relier-des-photos-déplacées) |
 | `python database.py --migrate-storage-fs` | Déplace les miniatures et embeddings de la base de données vers le système de fichiers |
@@ -541,11 +542,11 @@ Les réparations interactives comme `--auto-fix` prennent le verrou de la biblio
 
 **`--backup`** publie un instantané terminé sous un nom horodaté unique avant de faire tourner les anciens instantanés. Deux exécutions dans la même seconde gardent des instantanés distincts ; une copie en échec laisse intactes les sauvegardes précédentes. Le système de fichiers de destination doit prendre en charge les liens physiques. Le nouvel instantané compte toujours parmi les copies conservées. Des écritures qui se chevauchent peuvent laisser temporairement des copies supplémentaires jusqu’à la prochaine sauvegarde.
 
-**`--export-viewer-db`** conserve les modifications de la destination et les lieux privés lors d'une synchronisation incrémentale. Les exports complets omettent les lieux enregistrés/récents de la source. Voir [achèvement de l'export et nouvelle tentative](DEPLOYMENT.md#exporter-une-base-de-données-allégée) pour la publication, les mises à niveau de schéma et la reprise après une erreur.
+**`--export-viewer-db`** conserve les modifications de la destination et les lieux privés lors d'une synchronisation incrémentale. Une photo marquée comme mise à la corbeille, déplacée ou disparue d'un côté ou de l'autre reste masquée dans le visualiseur. Les exports complets omettent les lieux enregistrés/récents de la source. Voir [achèvement de l'export et nouvelle tentative](DEPLOYMENT.md#exporter-une-base-de-données-allégée) pour la publication, les mises à niveau de schéma et la reprise après une erreur. L’export copie l’état du fichier et sa date. La destination du déplacement et son auteur restent sur la source. Les exports incrémentaux conservent les marques de la visionneuse. Une marque de la source suit la base d’analyse. Si un scan ou une reconnexion y retrouve le fichier, l’export incrémental suivant enlève sa marque dans la visionneuse. Les marques saisies dans la visionneuse restent en place.
 
 **`--migrate-tags`** n'est nécessaire qu'une fois. Ensuite, les analyses, `--recompute-tags`, `--recompute-tags-vlm` et `tag_existing.py` tiennent la table à jour. Tant qu'elle n'est pas peuplée, les filtres d'étiquettes utilisent une recherche `LIKE` plus lente.
 
-**`--cleanup-missing-photos`** vide aussi l'index vectoriel et remet à zéro les compteurs de comparaisons du réentraînement automatique. L'état de la bibliothèque (modèles entraînés, état de synchronisation Immich, instantané de percentiles) est conservé.
+**`--cleanup-missing-photos`** ignore les photos déjà enregistrées comme mises à la corbeille, déplacées ou disparues ; un scan ou un reliage qui retrouve le fichier retire la marque. Avec `--purge`, il vide aussi l'index vectoriel et remet à zéro les compteurs de comparaisons du réentraînement automatique. L'état de la bibliothèque (modèles entraînés, état de synchronisation Immich, instantané de percentiles) est conservé.
 
 > **Avertissement :** sans `--force`, `--cleanup-missing-photos` s'arrête quand toutes les photos semblent manquantes, ce qui signifie généralement qu'un volume est démonté. Vérifiez le montage avant d'ajouter `--force`.
 

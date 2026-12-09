@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 from contextlib import contextmanager
 from io import BytesIO
+from pathlib import Path
 from unittest import mock
 from xml.etree import ElementTree as ET
 
@@ -314,3 +315,120 @@ class TestViewerDbAiEditsMerge:
         c.close()
         export_viewer_db(src, out, thumbnail_size=64, verbose=False)
         assert os.path.exists(out)
+
+
+class TestViewerDbFileStateMerge:
+    """photo_file_state follows the same additive contract as photo_manual_tags."""
+
+    _INS = "INSERT INTO photo_file_state (photo_path, state, moved_to, changed_by) VALUES (?, ?, ?, ?)"
+
+    def test_full_export_copies_status_without_private_source_fields(self, tmp_path):
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x')])
+        photo = str(tmp_path / 'a.jpg')
+        out = str(tmp_path / 'viewer.db')
+        with sqlite3.connect(src) as conn:
+            conn.execute(self._INS, (photo, 'moved', '/private/source-move/a.jpg', 'private-source-operator'))
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        with sqlite3.connect(out) as conn:
+            assert conn.execute(
+                "SELECT photo_path, state, moved_to, changed_by FROM photo_file_state"
+            ).fetchall() == [(photo, 'moved', None, None)]
+        assert b'/private/source-move' not in Path(out).read_bytes()
+        assert b'private-source-operator' not in Path(out).read_bytes()
+
+    def test_incremental_export_keeps_viewer_marks_and_adds_source_marks(self, tmp_path):
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y'), ('c.jpg', 'z')])
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        a, b = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        v = sqlite3.connect(out)
+        v.execute(self._INS, (b, 'moved', '/viewer-destination/b.jpg', 'viewer-operator'))
+        v.commit()
+        v.close()
+        s = sqlite3.connect(src)
+        s.execute(self._INS, (a, 'moved', '/private/source-move/a.jpg', 'private-source-operator'))
+        s.execute(self._INS, (b, 'missing', None, None))
+        s.commit()
+        s.close()
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        v = sqlite3.connect(out)
+        rows = set(v.execute("SELECT photo_path, state, moved_to, changed_by FROM photo_file_state").fetchall())
+        v.close()
+        assert rows == {(a, 'moved', None, None), (b, 'moved', '/viewer-destination/b.jpg', 'viewer-operator')}
+        assert b'/private/source-move' not in Path(out).read_bytes()
+        assert b'private-source-operator' not in Path(out).read_bytes()
+
+    def test_incremental_export_keeps_the_live_panorama_frame_visible(self, tmp_path):
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y')])
+        lead, survivor = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        with sqlite3.connect(src) as conn:
+            conn.execute("UPDATE photos SET sequence_kind='panorama', sequence_group_id=1, is_sequence_lead=(path=?)",
+                         (lead,))
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            conn.execute(self._INS, (lead, 'trashed', None, 'viewer-operator'))
+            conn.execute('UPDATE photos SET is_sequence_lead=(path=?)', (survivor,))
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        with sqlite3.connect(out) as conn:
+            assert conn.execute('SELECT path FROM photos WHERE is_sequence_lead=1').fetchall() == [(survivor,)]
+
+    def test_incremental_export_keeps_the_live_duplicate_visible(self, tmp_path):
+        """The sync restores the source's flags, so a viewer-gone duplicate lead leads again."""
+        from api.db_helpers import HIDE_DUPLICATES_SQL
+        from db.file_state import on_disk_sql
+
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y')])
+        lead, survivor = str(tmp_path / 'a.jpg'), str(tmp_path / 'b.jpg')
+        with sqlite3.connect(src) as conn:
+            conn.execute('UPDATE photos SET duplicate_group_id=7, is_duplicate_lead=(path=?)', (lead,))
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            conn.execute(self._INS, (lead, 'trashed', None, 'viewer-operator'))
+            conn.execute('UPDATE photos SET is_duplicate_lead=(path=?)', (survivor,))
+
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+
+        with sqlite3.connect(out) as conn:
+            assert conn.execute(
+                f'SELECT path FROM photos WHERE {HIDE_DUPLICATES_SQL} AND {on_disk_sql()}').fetchall() == [(survivor,)]
+
+    def test_source_restore_clears_only_source_owned_marks_across_exports(self, tmp_path):
+        from db import file_state
+
+        src = _db(tmp_path, 'scan.db', photos=[('a.jpg', 'x'), ('b.jpg', 'y'), ('c.jpg', 'z')])
+        a, b, c = (str(tmp_path / f'{name}.jpg') for name in 'abc')
+        out = str(tmp_path / 'viewer.db')
+        with sqlite3.connect(src) as conn:
+            file_state.record(conn, [(a, 'missing', None), (b, 'missing', None)])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            file_state.record(conn, [(b, 'moved', '/viewer/b.jpg')], 'viewer-operator')
+        with sqlite3.connect(src) as conn:
+            file_state.clear(conn, [a, b])
+            file_state.record(conn, [(c, 'missing', None)])
+            conn.execute("INSERT INTO photo_file_state (photo_path, state) VALUES (NULL, 'missing')")
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert set(conn.execute('SELECT photo_path, state, moved_to, changed_by FROM photo_file_state')) == {
+                (b, 'moved', '/viewer/b.jpg', 'viewer-operator'), (c, 'missing', None, None),
+            }
+
+        with sqlite3.connect(src) as conn:
+            file_state.record(conn, [(c, 'trashed', None)])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert conn.execute('SELECT state FROM photo_file_state WHERE photo_path=?', (c,)).fetchone() == ('trashed',)
+
+        with sqlite3.connect(src) as conn:
+            file_state.clear(conn, [c])
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        with sqlite3.connect(out) as conn:
+            assert conn.execute('SELECT photo_path, state FROM photo_file_state').fetchall() == [(b, 'moved')]

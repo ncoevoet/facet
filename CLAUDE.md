@@ -246,7 +246,10 @@ than a copy. The semantics you cannot read off a column name:
   flag for a bracket silently matches nothing; that once left the photo-delete guard
   for a bracket's base exposure dead.
 - **`sequence_ev_offset`** is signed the way a camera labels an AEB set: `-2` dark, `+2`
-  bright. NULL for panoramas, which have no base exposure.
+  bright. NULL for panoramas, which have no base exposure. One exception: when the `0` frame
+  goes from disk, the surviving frame nearest it is relabelled `0` so the set stays visible. Only
+  a bracket pass recomputes the offsets (then `reassign_gone_leads` relabels again if the frame is
+  still gone), so a frame brought back by a relink leaves the set with two `0` frames until then.
 - **`render_version`** marks WHICH RAW display render baked a row's stored thumbnail,
   not merely how current it is: `NULL` predates the stamp, `1` is the camera-preview
   render every scan bakes, `2` is the uncorrected render only `--refresh-thumbnails`
@@ -318,7 +321,7 @@ as what it means rather than what it is silently rewrites the wire.
 
 Lookup and side tables: `photo_tags`, `faces`, `persons`, `albums`, `album_photos`,
 `album_client_picks`, `photo_scoring_overrides`, `photo_sequence_overrides`,
-`photo_metadata_edits` (database-local per-account review edit clocks and XMP source receipts; scanner receipts are not copied into viewer databases), `photo_manual_tags`, `photo_stacks` and `photo_stack_members` (an account's private manual stacks: one cover and ordered members per stack, never rewritten by a rescan), `stack_suggestion_dismissals` (an account's skipped stack suggestions: one row per member of the skipped group, matched against the group's exact scoped membership so a skip lifts when the group gains or loses a photo; kept with the photo by the delete and path-update triggers, never exported), `immich_stack_links`, `immich_stack_receipts` and `immich_stack_send_claims` (the durable Immich stack pairing and its per-operation write receipts and admission claims), `saved_places` and `recent_places` (a viewer editor's private named pins and last-assigned points), `panorama_run_cache` (derived data, rebuilt by one panorama pass, not
+`photo_metadata_edits` (database-local per-account review edit clocks and XMP source receipts; scanner receipts are not copied into viewer databases), `photo_manual_tags`, `photo_stacks` and `photo_stack_members` (an account's private manual stacks: one cover and ordered members per stack, never rewritten by a rescan), `stack_suggestion_dismissals` (an account's skipped stack suggestions: one row per member of the skipped group, matched against the group's exact scoped membership so a skip lifts when the group gains or loses a photo; kept with the photo by the delete and path-update triggers, never exported), `immich_stack_links`, `immich_stack_receipts` and `immich_stack_send_claims` (the durable Immich stack pairing and its per-operation write receipts and admission claims), `saved_places` and `recent_places` (a viewer editor's private named pins and last-assigned points), `photo_file_state` (a photo whose file Facet trashed or moved, or that was marked missing: hidden from the default gallery and culling, row kept so its decisions keep training My Taste; a scan that finds the file again clears it), `panorama_run_cache` (derived data, rebuilt by one panorama pass, not
 merged or exported), `embedding_cache_revision` (derived singleton revision row kept current by triggers on `photos`; see NumPy fallback cache), `location_names`, `comparisons`, `learned_scores`, `weight_optimization_runs`,
 `weight_config_snapshots`, `recommendation_history`, `user_preferences`, `scan_runs`,
 `scan_failures`, `iqa_declined`, `stats_cache`, `organization_history` (the viewer's capped per-account undo
@@ -418,6 +421,9 @@ only what reading those two will NOT tell you.
   review writer is covered without extra code. What the trigger cannot know is the source:
   a sidecar import must call `record_sidecar_receipt` after its write, or the change reads
   as a local edit and later sidecar imports treat it as newer than the file.
+- **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
+  the taste model, but library-wide reads leave it out. A new count, listing or search goes through
+  `api.db_helpers.get_on_disk_visibility_clause`, not bare `get_visibility_clause`.
 - **`iqa_declined` rows are valid only while `scan_fingerprint` equals the photo's current
   `scanned_at || '|' || length(thumbnail)`.** The full-row save is an UPSERT, which never cascades, so
   a decline row survives a rescan; the rescan rewrites both fingerprint inputs and so silently
@@ -497,7 +503,11 @@ only what reading those two will NOT tell you.
   same-stem RAW/`.xmp`; the separate `include_sequence_siblings` opt-in is what reaches the rest
   of the set (every other row sharing `(sequence_kind, sequence_group_id)`), and moving/trashing
   a set's lead re-picks a surviving sibling as the new `is_sequence_lead` so the set stays visible
-  under the default hide toggles — the one DB write this otherwise file-only endpoint makes. The
+  under the default hide toggles. Its DB writes are the `photo_file_state` rows of the photos it
+  moved or trashed, the eviction of the derived `stats_cache` rows, and the lead hand-over of
+  `reassign_removed_leads` (`db/file_state.py`): that `is_sequence_lead` re-pick, a gone burst or
+  duplicate lead's `is_burst_lead` / `is_duplicate_lead`, and, for a gone bracket base, the
+  surviving frame nearest it relabelled `sequence_ev_offset = 0`. The
   `/culling` darkroom is set-aware unconditionally: `KEEP_WHOLE_SET_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
   its feeds ignore the `hide_*` toggles entirely — the opposite of the gallery's default.

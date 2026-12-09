@@ -3645,6 +3645,8 @@ describe('GalleryComponent', () => {
       mockStore.selectedPaths.set(new Set(paths));
       mockStore.selectionCount.set(paths.length);
     }
+    const cullRef = (closed: unknown, decisionsChanged = false) =>
+      ({ afterClosed: () => closed, componentInstance: { decisionsChanged: () => decisionsChanged } });
 
     // The dialog itself is covered by its own spec; this is the wiring — which
     // capability flags reach it, and that both read fail-closed off the config.
@@ -3652,7 +3654,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({ cull: { allow_trash: true, trash_available: true } });
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3665,7 +3667,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({ cull: { allow_trash: true, trash_available: false } });
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3678,7 +3680,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({});
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3694,7 +3696,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({});
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(true)));
       const order: string[] = [];
       mockStore.reloadPhotos.mockImplementation(() => {
         order.push('load');
@@ -3713,7 +3715,7 @@ describe('GalleryComponent', () => {
         select(['/a.jpg']);
         const result = new Subject<boolean>();
         const dialog = TestBed.inject(MatDialog);
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => result });
+        (dialog.open as Mock).mockReturnValue(cullRef(result));
         const pending = component.selectionActions.openCullDialog();
         await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
         if (loss === 'navigation')
@@ -3733,7 +3735,7 @@ describe('GalleryComponent', () => {
       mockAuth['isEdition'] = vi.fn(() => true);
       select(['/a.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(true)));
       let finish!: () => void;
       mockStore.reloadPhotos.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
       const pending = component.selectionActions.openCullDialog();
@@ -3742,6 +3744,30 @@ describe('GalleryComponent', () => {
       select(['/new.jpg']); finish(); await pending;
       expect(mockStore.clearSelection).not.toHaveBeenCalled();
       expect([...mockStore.selectedPaths()]).toEqual(['/new.jpg']);
+    });
+
+    it('reloads after a cancel that changed a decision, keeping the whole selection', async () => {
+      mockStore.config.set({});
+      select(['/a.jpg', '/b.jpg']);
+      const dialog = TestBed.inject(MatDialog);
+      (dialog.open as Mock).mockReturnValue(cullRef(of(undefined), true));
+
+      await component.selectionActions.openCullDialog(['/a.jpg']);
+
+      expect(mockStore.reloadPhotos).toHaveBeenCalled();
+      expect(mockStore.clearSelection).not.toHaveBeenCalled();
+      expect([...mockStore.selectedPaths()]).toEqual(['/a.jpg', '/b.jpg']);
+    });
+
+    it('does not reload after a plain cancel', async () => {
+      mockStore.config.set({});
+      select(['/a.jpg']);
+      const dialog = TestBed.inject(MatDialog);
+      (dialog.open as Mock).mockReturnValue(cullRef(of(undefined)));
+
+      await component.selectionActions.openCullDialog();
+
+      expect(mockStore.reloadPhotos).not.toHaveBeenCalled();
     });
 
     // The guard reads `if (!viewScoped && !paths.length) return;` -- widened
@@ -3754,7 +3780,7 @@ describe('GalleryComponent', () => {
       mockStore.excludedPaths.set(new Set(['/skip.jpg']));
       mockStore.selectionCount.set(650);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -5918,7 +5944,7 @@ describe('GalleryComponent', () => {
 
       it('sends the given paths with no filter even under view scope', async () => {
         selectView();
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5934,7 +5960,7 @@ describe('GalleryComponent', () => {
       it('keeps the whole-view selection across the reload, with the culled photo now excluded', async () => {
         selectView();
         mockStore.excludedPaths.set(new Set(['/e.jpg']));
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5946,7 +5972,7 @@ describe('GalleryComponent', () => {
       it('drops the target from a path selection, and only it', async () => {
         mockStore.selectedPaths.set(new Set(['/a.jpg', '/x.jpg']));
         mockStore.selectionCount.set(2);
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5956,7 +5982,7 @@ describe('GalleryComponent', () => {
       });
 
       it('leaves a path selection alone when the target was not selected', async () => {
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5964,9 +5990,59 @@ describe('GalleryComponent', () => {
         expect(mockStore.clearSelection).not.toHaveBeenCalled();
       });
 
+      describe('on the whole selection (no explicit paths)', () => {
+        const reloadDropsViewScope = () => mockStore.reloadPhotos.mockImplementation(() => {
+          if (mockStore.viewScopeSelected()) {
+            mockStore.viewScopeSelected.set(false);
+            mockStore.selectionScope.set('paths');
+            mockStore.selectedPaths.set(new Set());
+            mockStore.excludedPaths.set(new Set());
+          }
+          return Promise.resolve();
+        });
+
+        it('a cancel that changed a decision keeps the whole-view selection and its exclusions', async () => {
+          selectView();
+          mockStore.excludedPaths.set(new Set(['/e.jpg']));
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect(mockStore.viewScopeSelected()).toBe(true);
+          expect(mockStore.selectionScope()).toBe('view');
+          expect([...mockStore.excludedPaths()]).toEqual(['/e.jpg']);
+        });
+
+        it('an applied cull clears the whole-view selection after the reload', async () => {
+          selectView();
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).toHaveBeenCalledTimes(1);
+          expect(mockStore.selectWholeView).not.toHaveBeenCalled();
+        });
+
+        it('a cancel that changed a decision keeps a path selection', async () => {
+          mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
+          mockStore.selectionCount.set(2);
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect([...mockStore.selectedPaths()]).toEqual(['/a.jpg', '/b.jpg']);
+        });
+      });
+
       it('touches nothing when the dialog is dismissed', async () => {
         mockStore.selectedPaths.set(new Set(['/x.jpg']));
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 

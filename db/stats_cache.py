@@ -12,8 +12,9 @@ import time as time_module
 logger = logging.getLogger("facet.stats_cache")
 
 from db.connection import DEFAULT_DB_PATH, get_connection
+from db.file_state import on_disk_sql, path_on_disk_sql
 from db.render_version import count_pending_render
-from db.schema import _build_create_table_sql, STATS_CACHE_COLUMNS
+from db.schema import _build_create_table_sql, STATS_CACHE_COLUMNS, table_exists
 
 PENDING_RENDER_KEY = 'pending_render_count'
 # The persisted gallery metric ranges. Defined here so the viewer endpoint, the
@@ -53,12 +54,20 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         now = time_module.time()
         stats = {}
+        # Counts leave out photos whose file is gone, like the viewer's live queries.
+        # A schema that predates photo_file_state has none.
+        has_file_state = table_exists(conn, 'photo_file_state')
+
+        on_disk_where = on_disk_sql() if has_file_state else '1=1'
+
+        def on_disk(path_col):
+            return path_on_disk_sql(path_col) if has_file_state else '1=1'
 
         if verbose:
             logger.info("Refreshing statistics cache...")
 
         # 1. Total photo count
-        total = conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {on_disk_where}").fetchone()[0]
         stats['total_photos'] = total
         _cache_stat(conn, 'total_photos', total, now)
         if verbose:
@@ -67,13 +76,13 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
         # 2. Photo count by blink/burst status (for filtered counts)
         try:
             hide_blinks_count = conn.execute(
-                "SELECT COUNT(*) FROM photos WHERE is_blink = 0 OR is_blink IS NULL"
+                f"SELECT COUNT(*) FROM photos WHERE (is_blink = 0 OR is_blink IS NULL) AND {on_disk_where}"
             ).fetchone()[0]
             stats['count_hide_blinks'] = hide_blinks_count
             _cache_stat(conn, 'count_hide_blinks', hide_blinks_count, now)
 
             hide_bursts_count = conn.execute(
-                f"SELECT COUNT(*) FROM photos WHERE {HIDE_BURSTS_SQL}"
+                f"SELECT COUNT(*) FROM photos WHERE {HIDE_BURSTS_SQL} AND {on_disk_where}"
             ).fetchone()[0]
             stats['count_hide_bursts'] = hide_bursts_count
             _cache_stat(conn, 'count_hide_bursts', hide_bursts_count, now)
@@ -81,7 +90,7 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
             hide_both_count = conn.execute(
                 f"""SELECT COUNT(*) FROM photos
                    WHERE (is_blink = 0 OR is_blink IS NULL)
-                   AND {HIDE_BURSTS_SQL}"""
+                   AND {HIDE_BURSTS_SQL} AND {on_disk_where}"""
             ).fetchone()[0]
             stats['count_hide_both'] = hide_both_count
             _cache_stat(conn, 'count_hide_both', hide_both_count, now)
@@ -90,10 +99,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 3. Camera model counts
         try:
-            cameras = conn.execute("""
+            cameras = conn.execute(f"""
                 SELECT camera_model, COUNT(*) as cnt
                 FROM photos
-                WHERE camera_model IS NOT NULL
+                WHERE camera_model IS NOT NULL AND {on_disk_where}
                 GROUP BY camera_model
                 ORDER BY cnt DESC
             """).fetchall()
@@ -107,10 +116,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 4. Lens model counts
         try:
-            lenses = conn.execute("""
+            lenses = conn.execute(f"""
                 SELECT lens_model, COUNT(*) as cnt
                 FROM photos
-                WHERE lens_model IS NOT NULL
+                WHERE lens_model IS NOT NULL AND {on_disk_where}
                 GROUP BY lens_model
                 ORDER BY cnt DESC
             """).fetchall()
@@ -136,7 +145,7 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
                 SELECT p.id, p.name, COUNT(DISTINCT f.photo_path) as photo_count
                 FROM persons p
                 JOIN faces f ON f.person_id = p.id
-                WHERE {person_not_hidden_clause('p')}
+                WHERE {person_not_hidden_clause('p')} AND {on_disk('f.photo_path')}
                 GROUP BY p.id
                 HAVING photo_count >= ?
                 ORDER BY photo_count DESC
@@ -152,10 +161,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 6. Category counts
         try:
-            categories = conn.execute("""
+            categories = conn.execute(f"""
                 SELECT category, COUNT(*) as cnt
                 FROM photos
-                WHERE category IS NOT NULL
+                WHERE category IS NOT NULL AND {on_disk_where}
                 GROUP BY category
                 ORDER BY cnt DESC
             """).fetchall()
@@ -169,10 +178,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 7. Composition pattern counts
         try:
-            patterns = conn.execute("""
+            patterns = conn.execute(f"""
                 SELECT composition_pattern, COUNT(*) as cnt
                 FROM photos
-                WHERE composition_pattern IS NOT NULL AND composition_pattern != ''
+                WHERE composition_pattern IS NOT NULL AND composition_pattern != '' AND {on_disk_where}
                 GROUP BY composition_pattern
                 ORDER BY cnt DESC
             """).fetchall()
@@ -193,7 +202,7 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
             for table in ('photo_tags', 'photo_manual_tags'):
                 try:
                     if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
-                        sources.append(f"SELECT photo_path, tag FROM {table}")
+                        sources.append(f"SELECT photo_path, tag FROM {table} WHERE {on_disk(f'{table}.photo_path')}")
                 except sqlite3.OperationalError:
                     continue
             if sources:
@@ -217,10 +226,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 9. Aperture (rounded f_stop) counts
         try:
-            apertures = conn.execute("""
+            apertures = conn.execute(f"""
                 SELECT ROUND(f_stop, 1) as ap, COUNT(*) as cnt
                 FROM photos
-                WHERE f_stop IS NOT NULL AND f_stop > 0 AND f_stop < 1000
+                WHERE f_stop IS NOT NULL AND f_stop > 0 AND f_stop < 1000 AND {on_disk_where}
                 GROUP BY ap
                 ORDER BY ap ASC
             """).fetchall()
@@ -234,10 +243,10 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
 
         # 10. Focal length (rounded) counts
         try:
-            focals = conn.execute("""
+            focals = conn.execute(f"""
                 SELECT CAST(ROUND(focal_length) AS INTEGER) as fl, COUNT(*) as cnt
                 FROM photos
-                WHERE focal_length IS NOT NULL AND focal_length > 0
+                WHERE focal_length IS NOT NULL AND focal_length > 0 AND {on_disk_where}
                 GROUP BY fl
                 ORDER BY fl ASC
             """).fetchall()

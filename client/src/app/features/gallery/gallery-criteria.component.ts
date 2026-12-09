@@ -388,6 +388,7 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.semanticQuery && f.search_threshold) chips.push({ id: 'search_threshold', labelKey: I18N.gallery.semantic_search_threshold, value: `${f.search_threshold}%`, clearKeys: ['search_threshold'] });
     if (f.type) chips.push({ id: 'type', labelKey: I18N.ui.filters.type, value: this.i18n.t(f.type === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + f.type), clearKeys: ['type'] });
     if (f.review_status) chips.push({ id: 'review_status', labelKey: I18N.gallery.sidebar.review.decision, value: this.i18n.t('gallery.sidebar.review.values.' + f.review_status), clearKeys: ['review_status'] });
+    if (f.file_state) chips.push({ id: 'file_state', labelKey: I18N.gallery.sidebar.review.files, value: this.i18n.t('gallery.sidebar.review.values.' + f.file_state), clearKeys: ['file_state'] });
     if (f.sequence_override) chips.push({ id: 'sequence_override', labelKey: I18N.gallery.sequence_override.label, value: this.i18n.t('gallery.sequence_override.' + f.sequence_override), clearKeys: ['sequence_override'] });
     if (f.no_gps) chips.push({ id: 'no_gps', labelKey: I18N.gallery.sidebar.location, value: this.i18n.t(I18N.gallery.criteria.no_location), clearKeys: ['no_gps'] });
     if (f.no_capture_date) chips.push({ id: 'no_capture_date', labelKey: I18N.gallery.sidebar.date, value: this.i18n.t(I18N.gallery.no_capture_date), clearKeys: ['no_capture_date'] });

@@ -1397,11 +1397,13 @@
         "manual_faces_need_review": "Mostra as fotos cujas correções de rostos ainda não foram aplicadas por uma deteção.",
         "sequence_override": "Mostra as fotos em que corrigiu o agrupamento de bracketing ou panorama.",
         "favorites_only": "Mostra apenas as suas fotos favoritas.",
-        "monochrome_only": "Mostra apenas fotos a preto e branco."
+        "monochrome_only": "Mostra apenas fotos a preto e branco.",
+        "file_state": "O Facet mantém a foto depois de mandar o arquivo para a lixeira ou movê-lo, para que suas decisões continuem treinando Meu gosto. Essas fotos ficam ocultas, a menos que você as mostre aqui."
       },
       "review": {
         "decision": "Decisão",
         "rejected": "Rejeitadas",
+        "files": "Arquivos",
         "sets": "Séries",
         "bursts": "Rajadas",
         "duplicates": "Duplicatas",
@@ -1422,7 +1424,9 @@
           "only_these": "Só estes",
           "base_exposure": "Exposição base",
           "middle_frame": "Fotograma central",
-          "only_rejected": "Só rejeitadas"
+          "only_rejected": "Só rejeitadas",
+          "on_disk": "No disco",
+          "gone": "Fora do disco"
         },
         "desc": {
           "decision_all": "Todas as fotos, qualquer que seja a decisão de revisão.",
@@ -1443,10 +1447,15 @@
           "panoramas_all": "Todos os fotogramas de cada panorama.",
           "rejected_hide": "Oculta as fotos que rejeitou.",
           "rejected_show": "Mostra as fotos rejeitadas junto com as restantes.",
-          "rejected_only": "Mostra apenas as fotos que rejeitou."
+          "rejected_only": "Mostra apenas as fotos que rejeitou.",
+          "files_on_disk": "Mostra as fotos cujo arquivo ainda está no disco.",
+          "files_gone": "Mostra só as fotos cujo arquivo o Facet mandou para a lixeira ou para outra pasta, ou que você marcou como sumidas.",
+          "files_all": "Mostra as fotos no disco e as fotos sem arquivo."
         },
         "quick": "Filtros rápidos",
         "rejected_locked": "Indisponível enquanto houver uma decisão selecionada acima",
+        "rejected_locked_gone": "“Fora do disco” também mostra as fotos rejeitadas, já que quase todas são",
+        "rejected_locked_all": "“Todas” também mostra as fotos rejeitadas, já que quase todas as sumidas são",
         "rating_any": "Todas",
         "rating_min": "{count}★ ou mais",
         "rating_range": "{min}–{max}★",
@@ -1803,6 +1812,11 @@
       "tooltip_mode": "Como abrem os detalhes de uma foto: ao passar o rato, ao clicar, no painel lateral ou nunca",
       "tile_fit": "Recorta as miniaturas em quadrado ou mostra cada foto na proporção original",
       "reset_display": "Repõe o layout, o tamanho das miniaturas e os detalhes das fotos predefinidos. Os filtros, a ordenação e a seleção mantêm-se."
+    },
+    "file_state": {
+      "trashed": "Na lixeira",
+      "moved": "Movida",
+      "missing": "Sumida"
     }
   },
   "composition_patterns": {
@@ -3645,18 +3659,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Ficheiros desta operação",
-      "help": "Reveja os ficheiros antes de aplicar. Clique numa imagem para a ampliar. Cancele para alterar as decisões sobre as fotos.",
-      "back": "Voltar aos ficheiros",
+      "title": "Fotos nesta operação",
+      "help": "Confira cada foto antes de aplicar. Clique numa foto para ampliá-la. \"Desfazer rejeição\" volta a foto para Indecisas e a deixa de fora.",
+      "back": "Voltar a todas as fotos",
       "unavailable": "Pré-visualização indisponível",
-      "sidecar": "Ficheiro auxiliar XMP",
       "enlarge": "Ampliar {name}",
-      "pages": "Páginas da pré-visualização de ficheiros",
+      "pages": "Páginas da prévia de fotos",
       "previous": "Anterior",
       "next": "Seguinte",
-      "range": "Ficheiros {start}–{end} de {total}",
+      "range": "Fotos {start}–{end} de {total}",
       "trash": "Mover {count} ficheiros para o lixo do sistema",
-      "trash_one": "Mover 1 ficheiro para o lixo do sistema"
+      "trash_one": "Mover 1 ficheiro para o lixo do sistema",
+      "undo_reject": "Desfazer rejeição",
+      "undo_reject_label": "Desfazer rejeição: voltar {name} para Indecisas e deixar de fora",
+      "undone": "{name} voltou para Indecisas",
+      "undo_failed": "Não foi possível mudar a decisão",
+      "companions_one": "+1 arquivo associado",
+      "companions": "+{count} arquivos associados",
+      "stat_photos": "Fotos",
+      "stat_files": "Arquivos",
+      "stat_size": "Tamanho",
+      "position": "{index} de {total}",
+      "previous_photo": "Foto anterior",
+      "next_photo": "Próxima foto",
+      "reject_again": "Rejeitar de novo"
     },
     "action": "Selecionar para pasta…",
     "title": "Selecionar para pasta",
@@ -3672,8 +3698,6 @@
     "target_dir": "Pasta de destino",
     "include_companions": "Incluir RAW / XMP associados",
     "include_sequence_siblings": "Incluir quadros associados (bracketing/panorâmica)",
-    "would_affect": "arquivos seriam afetados",
-    "skipped": "ignorados (fora do disco)",
     "excluded_by_state": "excluídos (fora do escopo desta ação)",
     "sequence_siblings": "quadro(s) a mais neste conjunto",
     "nothing_matched": "Nenhuma das fotos selecionadas atende aos critérios desta ação",
@@ -3690,7 +3714,18 @@
     "delete_failed": "Falha ao excluir — nada foi enviado para a lixeira",
     "delete_disabled_view_scope_tooltip": "Selecione as fotos explicitamente para excluí-las — uma seleção de toda a visualização não pode ser usada aqui",
     "remove_missing_rows": "Remover também as entradas da biblioteca cujo arquivo já falta no disco",
-    "preview_error": "Não foi possível pré-visualizar"
+    "preview_error": "Não foi possível pré-visualizar",
+    "gone": {
+      "title": "Já fora do disco: {count}",
+      "help": "O Facet ainda lista essas fotos, mas os arquivos não estão mais no disco. Marque-as como sumidas para ocultá-las da galeria e desta lista. As decisões delas continuam treinando Meu gosto.",
+      "mark": "Marcar como sumidas",
+      "marked_one": "{count} marcada como sumida",
+      "marked": "{count} marcadas como sumidas",
+      "failed": "Não foi possível marcar as fotos como sumidas",
+      "unconfirmed_one": "Não deu para confirmar que {count} está faltando, então ela ficou como estava. A pasta da biblioteca a que pertence parece offline ou vazia.",
+      "unconfirmed": "Não deu para confirmar que {count} estão faltando, então elas ficaram como estavam. A pasta da biblioteca a que pertencem parece offline ou vazia."
+    },
+    "open_gallery": "Revisar todas as rejeições na galeria"
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
