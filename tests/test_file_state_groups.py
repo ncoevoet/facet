@@ -76,6 +76,19 @@ def test_grouping_feeds_leave_out_gone_photos(conn):
     assert '/lib/c.jpg' not in repr(scenes)
 
 
+def test_a_burst_frame_whose_only_on_disk_mate_is_rejected_is_a_similar_candidate(conn):
+    """A gone mate holds no frame in its burst: the burst feed leaves it out, so must Similar."""
+    _photo(conn, '/lib/lead.jpg', burst_group_id=7, is_burst_lead=1, is_rejected=1, clip_embedding=_VECTOR, aggregate=5)
+    _photo(conn, '/lib/a.jpg', burst_group_id=7, is_burst_lead=0, clip_embedding=_VECTOR, aggregate=6)
+    _photo(conn, '/lib/moved.jpg', burst_group_id=7, is_burst_lead=0, clip_embedding=_VECTOR, aggregate=4)
+    _photo(conn, '/lib/elsewhere.jpg', clip_embedding=_VECTOR, aggregate=7)
+    conn.commit()
+    _gone(conn, '/lib/moved.jpg')
+
+    groups = compute_similarity_groups(conn, threshold=0.85, use_cache=False, exclude_rejected=True)
+    assert any('/lib/a.jpg' in group['paths'] for group in groups)
+
+
 def test_lookalike_pairs_leave_out_a_gone_photo(conn):
     """``c`` pairs with ``d`` while it is on disk, so its absence afterwards is the gone filter."""
     for index, (path, vector) in enumerate((('/lib/a.jpg', _VECTOR), ('/lib/b.jpg', _VECTOR),

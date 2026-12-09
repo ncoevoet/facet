@@ -229,8 +229,11 @@ def _lone_in_burst_sql(conn, logical, user_id, album_id, date_from, date_to, exc
     """
     from api.db_helpers import (
         album_filter_clause, time_window_clauses, hide_rejected_by_rowid_sql,
-        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, is_file_state_available, path_on_disk_clause,
     )
+    from db.file_state import on_disk_sql
+    # A frame whose file is gone is no culling candidate, so it holds no mate in its burst either.
+    on_disk = is_file_state_available(conn)
     if logical is not None:
         from api.logical_collection import album_predicate
         album_sql, album_params = album_predicate(album_id)
@@ -238,11 +241,14 @@ def _lone_in_burst_sql(conn, logical, user_id, album_id, date_from, date_to, exc
         unrejected = " AND COALESCE(photos.is_rejected, 0) = 0" if exclude_rejected else ""
         return (f"photos.rowid IN (SELECT MIN(photos.rowid) FROM {logical.sql} "
                 f"WHERE photos.burst_group_id IN ({touched}) AND {NOT_IN_KEEP_WHOLE_SET_SQL} "
-                f"AND ({album_sql}){unrejected} GROUP BY photos.burst_group_id HAVING COUNT(*) = 1)",
+                f"AND ({album_sql}) AND {path_on_disk_clause(conn, 'photos.path')}{unrejected} "
+                "GROUP BY photos.burst_group_id HAVING COUNT(*) = 1)",
                 [*logical.params, *touched_params, *album_params])
     album_sql, params = album_filter_clause(album_id, table_alias='m')
     counted = ["m.burst_group_id IS NOT NULL",
                f"(m.sequence_kind IS NULL OR m.sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))", album_sql]
+    if on_disk:
+        counted.append(on_disk_sql('m'))
     if exclude_rejected:
         unrejected, unrejected_params = hide_rejected_by_rowid_sql(user_id, 'm')
         window, window_params = time_window_clauses(date_from, date_to, column='m.date_taken')
