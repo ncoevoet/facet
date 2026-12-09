@@ -429,7 +429,9 @@ INDEXES = [
     # Composite index for camera/lens DISTINCT queries
     ('idx_camera_lens', 'photos', 'camera_model, lens_model'),
     # Duplicate detection indexes
-    ('idx_burst_group', 'photos', 'burst_group_id'),
+    # Covers the burst feed's count and the similar feed's lone-frame pass
+    # (both group every burst frame): these flags are stored after the thumbnail.
+    ('idx_burst_members', 'photos', 'burst_group_id, burst_reviewed, is_rejected, sequence_kind'),
     ('idx_burst_reviewed', 'photos', 'burst_reviewed, burst_group_id'),
     ('idx_similarity_reviewed', 'photos', 'similarity_reviewed'),
     ('idx_duplicate_group', 'photos', 'duplicate_group_id'),
@@ -1771,6 +1773,12 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
                           'idx_render_version', 'idx_gallery_date_asc', 'idx_qrealign_score',
                           'idx_deqa_score', 'idx_aesthetic_v25', 'idx_faces_photo'):
             conn.execute(f'DROP INDEX IF EXISTS {stale_idx}')
+        # A superseded index a downgraded release recreated beside its replacement.
+        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        for wide, narrow in SUPERSEDED_INDEXES.items():
+            if wide in existing:
+                for old in narrow:
+                    conn.execute(f'DROP INDEX IF EXISTS {old}')
 
         # Create every remaining index group (photo_tags, comparisons,
         # learned_scores, weight-optimization, snapshots, scan_runs,
@@ -1849,7 +1857,8 @@ ANALYZE_KEY_INDEXES = ('idx_moment_confidence', 'idx_gallery_aggregate')
 # stale partial stats. A one-index ANALYZE scans the small covering index, not the
 # 16 GB table, so it costs seconds where ``ANALYZE photos`` costs the whole file.
 ANALYZE_ON_BUILD_INDEXES = ('idx_post_scan', 'idx_date_asc_cover', 'idx_qrealign_sort', 'idx_date_added_sort',
-                            'idx_date_added_asc', 'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person')
+                            'idx_date_added_asc', 'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person',
+                            'idx_burst_members')
 
 
 def missing_photo_indexes(conn):
@@ -1857,6 +1866,12 @@ def missing_photo_indexes(conn):
     existing = {r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'index'")}
     return [entry for entry in INDEXES if entry[0] not in existing]
+
+
+# A wider index that replaces a narrower one drops it once built, in the same
+# transaction, never before: the reads it served keep an index while the wider
+# one builds in the background on an upgraded library.
+SUPERSEDED_INDEXES = {'idx_burst_members': ('idx_burst_group',)}
 
 
 def create_photo_indexes(conn, should_stop=None, on_built=None):
@@ -1885,12 +1900,16 @@ def create_photo_indexes(conn, should_stop=None, on_built=None):
         # takes for finished (it is no longer missing) and the planner ignores.
         analyze_now = (idx_name in ANALYZE_ON_BUILD_INDEXES
                        and conn.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone() is not None)
+        superseded = SUPERSEDED_INDEXES.get(idx_name, ())
         try:
-            if analyze_now:
+            if analyze_now or superseded:
                 conn.execute('BEGIN')
             conn.execute(f'CREATE INDEX IF NOT EXISTS {idx_name} ON {table}({column_expr})')
             if analyze_now:
                 conn.execute(f'ANALYZE {idx_name}')
+            for old in superseded:
+                conn.execute(f'DROP INDEX IF EXISTS {old}')
+            if conn.in_transaction:
                 conn.commit()
         except BaseException:
             if conn.in_transaction:

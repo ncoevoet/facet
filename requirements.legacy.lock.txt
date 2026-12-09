@@ -49,7 +49,7 @@ ExifRead==3.5.1
 execnet==2.1.2
 expecttest==0.3.0
 fastapi==0.162.5
-filelock==4.2.1
+filelock==4.3.0
 filterpy==1.4.5
 flatbuffers==25.12.19
 fonttools==4.65.0

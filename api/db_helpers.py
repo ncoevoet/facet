@@ -492,10 +492,33 @@ HIDDEN_PANORAMA_SQL = (
 # Ordinary culling groups (burst, similar, scene) leave out every frame of a
 # bracket or panorama set. Those frames were shot to be combined, so a set is
 # culled whole in its own feed, never one rung or one tile at a time beside
-# unrelated takes (issue #584).
-KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in (BRACKET_KIND, *PANORAMA_KINDS))
+# unrelated takes (issue #584). No comparison pair is ever recorded from
+# choosing within such a set.
+KEEP_WHOLE_SET_KINDS = (BRACKET_KIND, *PANORAMA_KINDS)
+KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in KEEP_WHOLE_SET_KINDS)
 NOT_IN_KEEP_WHOLE_SET_SQL = (
     f"(sequence_kind IS NULL OR sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
+# The same test for a query over the photos table itself. sequence_kind is
+# stored after the inline thumbnail, so reading its text walks the row's
+# overflow pages; the set frames' rowids come from idx_sequence_kind instead,
+# once per query. A logical view has no rowid and keeps the column test above.
+PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL = (
+    f"photos.rowid NOT IN (SELECT rowid FROM photos WHERE sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
+
+
+def hide_rejected_by_rowid_sql(user_id, table_alias: str) -> tuple[str, list]:
+    """``hide_rejected_sql`` for a pass that reads index entries, never a photo's row.
+
+    Single-user rejection is the ``is_rejected`` column, which such a pass reads
+    from its own index. In multi-user mode the rejections live in
+    ``user_preferences``, keyed by path: testing them per photo would read each
+    row's path, so the user's rejected rowids are collected once instead,
+    joined to photos through the path primary key.
+    """
+    if user_id and is_multi_user_enabled():
+        return (f"{table_alias}.rowid NOT IN (SELECT photos.rowid FROM user_preferences rej "
+                "JOIN photos ON photos.path = rej.photo_path WHERE rej.user_id = ? AND rej.is_rejected = 1)"), [user_id]
+    return hide_rejected_sql(user_id, table_alias)
 
 
 DATE_FILTER_EXPR = "DATE(REPLACE(SUBSTR(date_taken,1,10),':','-'))"

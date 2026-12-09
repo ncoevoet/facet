@@ -593,6 +593,15 @@ class TestConfirm:
         done = env.call(token, "confirm_culling_groups", {"groups": groups, "confirm": again["confirm"]})
         assert done["ok"] and _rejected() == set(BURST_PATHS)
 
+    @pytest.mark.parametrize("type_", ["burst", "similar"])
+    def test_an_ordinary_group_naming_set_frames_leaves_them_untouched(self, env_token, type_):
+        """Issue #584: an assistant cannot reject one rung of a bracket through an ordinary group."""
+        env, token = env_token
+        result = env.call(token, "confirm_culling_groups", {
+            "groups": [self.group(type_, BURST_PATHS + BRACKET_PATHS, BURST_PATHS[:1])]})
+        assert result["ok"], result
+        assert _rejected() == set(BURST_PATHS[1:])
+
     def test_partial_selection_of_a_bracket_is_refused(self, env_token):
         env, token = env_token
         result = env.call(token, "confirm_culling_groups", {

@@ -277,7 +277,8 @@ than a copy. The semantics you cannot read off a column name:
   overflow pages per row (the burst pass took 483.0 s cold on a 129,737-photo copy
   at the previous release). `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
-  signatures) exist for that; their column lists in `db/schema.py` are the contract, and a
+  signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
+  unscoped lone-frame pass; an album or date scope reads rows) exist for that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.48.0 for
   the panorama read that names `length(thumbnail)`). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a
@@ -507,7 +508,7 @@ only what reading those two will NOT tell you.
   `reassign_removed_leads` (`db/file_state.py`): that `is_sequence_lead` re-pick, a gone burst or
   duplicate lead's `is_burst_lead` / `is_duplicate_lead`, and, for a gone bracket base, the
   surviving frame nearest it relabelled `sequence_ev_offset = 0`. The
-  `/culling` darkroom is set-aware unconditionally: `_KEEP_WHOLE_KINDS` (`bracket` / `panorama` /
+  `/culling` darkroom is set-aware unconditionally: `KEEP_WHOLE_SET_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
   its feeds ignore the `hide_*` toggles entirely — the opposite of the gallery's default.
   The burst, similar and scene feeds (so `All`) never contain a set frame

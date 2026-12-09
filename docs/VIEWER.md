@@ -988,9 +988,9 @@ The culling page (`/culling`, edition mode) groups near-identical shots so you k
 - **Panoramas** — sweeps found by [`--detect-panoramas`](COMMANDS.md), in capture order, middle frame marked.
 - **HDR panoramas** — panorama sweeps with an exposure spread past `hdr_min_span_stops`. A tripod HDR set first appears under **Exposure brackets** and moves here (as `hdr_panorama`) once the panorama pass recognizes the sweep. If it never does, it stays a bracket.
 
-**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas have feeds of their own. Their frames never appear in All, Bursts, Similar or Scenes, even when the set was shot in the same burst as other photos, and confirming one of those groups never keeps or rejects a set frame. A photo left as the only other frame of such a burst joins **Similar** instead. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
+**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas have feeds of their own. Their frames never appear in All, Bursts, Similar or Scenes, even when the set was shot in the same burst as other photos, and confirming one of those groups never keeps or rejects a set frame. A photo left alone in such a burst joins **Similar** instead. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
 
-A group left with fewer than 2 frames after already-rejected photos are removed is dropped from the feed.
+A group left with fewer than 2 frames after already-rejected photos are removed is dropped from the feed. In **Bursts**, the frame left over joins **Similar** instead, as does the one frame of a burst that falls inside the album you are culling.
 
 **Sorting.** The **sort mode** (easiest first, most redundant, best, most recent, needs comparisons, **oldest first**) sits beside the granularity, with an arrow button that reverses it. Oldest first also orders photos *inside* each group by capture time, which suits brackets and pans.
 

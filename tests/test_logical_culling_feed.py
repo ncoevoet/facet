@@ -306,3 +306,39 @@ def test_logical_lone_pair_beside_a_set_lead_is_a_similar_candidate(catalog, tmp
     assert _query_burst_groups(conn, '1=1', [])[1] == 0
     groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
     assert [set(g['paths']) for g in groups] == [{raw, other}]
+
+
+def test_logical_pair_whose_only_mate_is_rejected_is_a_similar_candidate(catalog, tmp_path):
+    """The burst feed hides the rejected mate, so the pair beside a set lead has no burst group."""
+    from api.routers.burst_culling import _count_unreviewed_similar_groups
+    conn, _, jpg, raw, other = catalog
+    frames = _add_bracket(conn, tmp_path)
+    elsewhere = str(tmp_path / 'elsewhere.jpg')
+    conn.execute("INSERT INTO photos(path,filename,aggregate,date_taken,is_rejected,is_kept,star_rating,is_favorite) "
+                 "VALUES (?,'elsewhere.jpg',5,'2026:10:01 11:00:00',0,0,0,0)", (elsewhere,))
+    conn.execute('UPDATE photos SET is_burst_lead=0')
+    conn.execute('UPDATE photos SET is_burst_lead=1 WHERE path=?', (frames[1],))
+    conn.execute('UPDATE photos SET is_rejected=1 WHERE path=?', (other,))
+    conn.commit()
+    _embed(conn, [jpg, raw, other, elsewhere, *frames])
+    assert _count_unreviewed_burst_groups(conn, '1=1', [], exclude_rejected=True) == 0
+    _, groups = _count_unreviewed_similar_groups(conn, 0.9, None, seed=1, exclude_rejected=True, use_cache=False)
+    assert [set(g['paths']) for g in groups] == [{raw, elsewhere}]
+
+
+def test_a_frame_whose_only_mate_is_a_rejected_pair_is_a_similar_candidate(catalog, tmp_path):
+    """The pair's rejection is its shared decision, never a flag on its files."""
+    from api.routers.burst_culling import _count_unreviewed_similar_groups
+    conn, key, jpg, raw, other = catalog
+    frames = _add_bracket(conn, tmp_path)
+    elsewhere = str(tmp_path / 'elsewhere.jpg')
+    conn.execute("INSERT INTO photos(path,filename,aggregate,date_taken,is_rejected,is_kept,star_rating,is_favorite) "
+                 "VALUES (?,'elsewhere.jpg',5,'2026:10:01 11:00:00',0,0,0,0)", (elsewhere,))
+    conn.execute('UPDATE photos SET is_burst_lead=0')
+    conn.execute('UPDATE photos SET is_burst_lead=1 WHERE path=?', (frames[1],))
+    conn.execute("INSERT INTO logical_review_fields VALUES (?, '', 'decision', 2, 'user')", (key,))
+    conn.commit()
+    _embed(conn, [jpg, raw, other, elsewhere, *frames])
+    assert _count_unreviewed_burst_groups(conn, '1=1', [], exclude_rejected=True) == 0
+    _, groups = _count_unreviewed_similar_groups(conn, 0.9, None, seed=1, exclude_rejected=True, use_cache=False)
+    assert [set(g['paths']) for g in groups] == [{other, elsewhere}]
