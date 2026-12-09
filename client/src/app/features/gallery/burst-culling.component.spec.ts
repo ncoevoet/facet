@@ -25,6 +25,7 @@ import { SyncedZoomComponent, LoadedSources, SHARP_PRELOAD_DEBOUNCE_MS } from '.
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective, SWIPE_SETTLE_MS } from '../../shared/directives/swipe-decision.directive';
+import type { Album } from '../../core/services/album.service';
 
 let changes$ = new Subject<AssistantChangeBatch>();
 
@@ -690,6 +691,24 @@ describe('BurstCullingComponent', () => {
 
       expect(scenesRequests()[0][1]).toEqual({ page: 1, per_page: 100, summary: true, album_id: '7' });
       expect(navigate).toHaveBeenCalledWith(['/culling'], { queryParams: expect.objectContaining({ album: '7', from: following.start }) });
+    });
+
+    it('passes over a one-photo scene, which /scenes offers no cull for', async () => {
+      const lone = { scene_id: 6, start: '2002:11:30 14:40:00', end: '2002:11:30 14:41:00', count: 1 };
+      serveScenes([earlier, culled, lone, following]);
+      store.confirmGroup(store.groups()[0]);
+      await vi.advanceTimersByTimeAsync(7000);
+      await settle();
+
+      expect(navigate).toHaveBeenCalledWith(['/culling'], { queryParams: expect.objectContaining({ from: following.start }) });
+      expect(navigate).not.toHaveBeenCalledWith(['/culling'], { queryParams: expect.objectContaining({ from: lone.start }) });
+    });
+
+    it('offers no one-photo scene in the album scope menu', async () => {
+      serveScenes([earlier, { ...culled, count: 1 }, following]);
+      await component['loadAlbumScenes']({ id: 7 } as Album);
+
+      expect(component['expandedScenes']().map((scene: { scene_id: number }) => scene.scene_id)).toEqual([3, 5]);
     });
 
     it('returns to /scenes with a notice after the last scene', async () => {

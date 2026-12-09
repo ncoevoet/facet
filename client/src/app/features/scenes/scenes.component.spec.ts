@@ -93,20 +93,20 @@ describe('ScenesComponent load more', () => {
 });
 
 describe('ScenesComponent layout', () => {
-  async function render() {
-    const scene = (id: number) => ({
-      scene_id: id, start: '2026-01-01T10:00:00', end: '2026-01-01T10:05:00', count: 1, best_path: '/a.jpg',
+  async function render(edition = false) {
+    const scene = (id: number, count = 1) => ({
+      scene_id: id, start: '2026-01-01T10:00:00', end: '2026-01-01T10:05:00', count, best_path: '/a.jpg',
       photos: [{ path: '/a.jpg', filename: 'a.jpg', aggregate: 7, date_taken: null }],
     });
     TestBed.configureTestingModule({
       providers: [
-        { provide: ApiService, useValue: { get: vi.fn(() => of({ scenes: [scene(1), scene(2)], total: 2, page: 1, per_page: 20, total_pages: 1 })) } },
+        { provide: ApiService, useValue: { get: vi.fn(() => of({ scenes: [scene(1), scene(2, 2)], total: 2, page: 1, per_page: 20, total_pages: 1 })) } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: vi.fn((key: string) => key), translations: () => ({}) } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) }, queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => edition) } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -132,6 +132,13 @@ describe('ScenesComponent layout', () => {
     expect(grid.className).toContain('xl:grid-cols-2');
     expect(grid.querySelectorAll(':scope > mat-card').length).toBe(2);
     expect(grid.querySelector('mat-card .grid')!.className).toContain('xl:grid-cols-3');
+  });
+
+  it('offers "Cull this scene" only on a scene of at least two photos', async () => {
+    const cards = (await render(true)).querySelectorAll('[data-scene-grid] > mat-card');
+    const cullButton = (card: Element) => [...card.querySelectorAll('button')].some(b => b.textContent!.includes('scenes.cull_this_scene'));
+    expect(cullButton(cards[0])).toBe(false);
+    expect(cullButton(cards[1])).toBe(true);
   });
 
   it('wraps the header row and keeps the title for assistive tech only', async () => {

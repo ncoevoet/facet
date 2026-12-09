@@ -136,7 +136,7 @@ interface ScenesResponse {
                   <mat-icon class="!text-sm !w-4 !h-4 !leading-4" [class]="'moment' | markTone">✦</mat-icon>{{ momentLabel }}@if (scene.moment_confidence | momentUncertain:momentConfidenceMin()) { <span class="opacity-80">({{ I18N.moments.uncertain | translate }})</span> }
                 </span>
               }
-              @if (auth.isEdition()) {
+              @if (auth.isEdition() && scene.count >= 2) {
                 <button mat-flat-button color="primary" class="!ml-auto"
                         (click)="cullScene(scene)">
                   <mat-icon>movie_filter</mat-icon>
@@ -292,7 +292,8 @@ export class ScenesComponent implements OnInit {
   }
 
   /** Open the rich culling darkroom scoped to just this scene's capture window
-   *  (edition only — the button is gated on auth.isEdition()). */
+   *  (edition only — the button is gated on auth.isEdition()). A one-photo scene
+   *  has nothing to choose between, so it offers no button. */
   protected cullScene(scene: Scene): void {
     void this.router.navigate(['/culling'], { queryParams: sceneCullParams(scene, this.albumId()) });
   }

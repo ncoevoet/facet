@@ -2569,7 +2569,8 @@ export class BurstCullingComponent implements OnDestroy {
       const data = await firstValueFrom(this.api.get<{ scenes: SceneSummary[] }>(
         '/scenes', { album_id: album.id, summary: true, per_page: 100 },
       ));
-      if (this.expandedAlbumId() === album.id) this.expandedScenes.set(data.scenes);
+      // A one-photo scene has nothing to choose between: it is no cull scope.
+      if (this.expandedAlbumId() === album.id) this.expandedScenes.set(data.scenes.filter(scene => scene.count >= 2));
     } catch {
       // Submenu still offers "Whole album".
     } finally {
@@ -2631,13 +2632,14 @@ export class BurstCullingComponent implements OnDestroy {
    * The first scene of /scenes (same album, same story order) ending after the culled window.
    * Not "starting after": /scenes leaves rejected photos out and re-cuts its scenes once they are
    * gone, so what remains of the culled scene can merge into the next, and that scene must not be skipped.
+   * A one-photo scene is passed over: /scenes offers it no cull either.
    */
   private async nextSceneAfter(album: string | null, to: string): Promise<SceneSummary | null> {
     for (let page = 1, pages = 1; page <= pages; page++) {
       const data = await firstValueFrom(this.api.get<{ scenes: SceneSummary[]; total_pages: number }>(
         '/scenes', { page, per_page: 100, summary: true, ...(album ? { album_id: album } : {}) },
       ));
-      const next = data.scenes.find(scene => scene.end !== null && scene.end > to);
+      const next = data.scenes.find(scene => scene.count >= 2 && scene.end !== null && scene.end > to);
       if (next) return next;
       pages = data.total_pages;
     }
