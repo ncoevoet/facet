@@ -166,6 +166,92 @@ def _split_oversized(matrix, members, threshold, max_size):
     return pieces
 
 
+def _logical_touched_bursts_sql(conn, user_id, album_id, exclude_rejected):
+    """``(sql, params)`` selecting the bursts a logical photo can be left alone in.
+
+    A burst counts fewer logical photos than ordinary files only where something
+    is left out: a set frame, a rejection (a file's own, or a pair's decision)
+    or, under an album, the files outside it. Each is read from an index that
+    carries ``burst_group_id``, never from a photo's row. A RAW+JPEG pair alone
+    in its burst with nothing left out is not among them. The path lookups name
+    idx_review_progress only once it exists: indexes are built in the background
+    while the viewer serves, and ``INDEXED BY`` an absent index is an error.
+    """
+    from api.db_helpers import album_filter_clause, KEEP_WHOLE_SET_KINDS_SQL
+    from api.config import is_multi_user_enabled
+    covered = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_review_progress'").fetchone()
+    hint = "INDEXED BY idx_review_progress " if covered else ""
+    by_path = f"SELECT burst_group_id FROM photos {hint}WHERE path IN ({{}})"
+    _, album_params = album_filter_clause(album_id)
+    if album_params:
+        return by_path.format("SELECT photo_path FROM album_photos WHERE album_id = ?"), album_params
+    parts = [f"SELECT burst_group_id FROM photos WHERE burst_group_id IS NOT NULL "
+             f"AND sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL})"]
+    params = []
+    if exclude_rejected:
+        multi_user = bool(user_id) and is_multi_user_enabled()
+        if multi_user:
+            parts.append(by_path.format("SELECT photo_path FROM user_preferences WHERE user_id = ? AND is_rejected = 1"))
+            params.append(user_id)
+        else:
+            parts.append("SELECT burst_group_id FROM photos WHERE burst_group_id IS NOT NULL AND is_rejected = 1")
+        parts.append(by_path.format(
+            "SELECT member.photo_path FROM logical_review_fields AS decision JOIN logical_asset_members AS member "
+            "ON member.asset_id = decision.asset_id WHERE decision.owner = ? AND decision.field = 'decision' "
+            "AND decision.value = 2"))
+        params.append(user_id if multi_user else '')
+    return " UNION ".join(parts), params
+
+
+def _lone_in_burst_sql(conn, logical, user_id, album_id, date_from, date_to, exclude_rejected):
+    """``(sql, params)`` passing a burst frame the burst feed has no group for.
+
+    The burst feed groups a burst only while at least two of its frames count
+    toward it, so the one frame of a burst that counts alone is a similarity
+    candidate: the same grouping with ``HAVING COUNT(*) = 1``. What counts
+    mirrors that feed: an in-album frame that is not a bracket or panorama
+    frame and, when rejected photos are hidden, one the caller has not rejected
+    (wherever that happened: the gallery, a similar confirm, auto-cull) -- on
+    the physical path also one not already burst-reviewed and inside the
+    capture window, as ``_query_physical_burst_groups`` filters them. A burst
+    confirm makes its keepers leads, so only a frame stranded outside that
+    confirm is ever freed.
+
+    Physically the pass reads idx_burst_members alone: every flag it tests is
+    stored after the inline thumbnail. Visibility is not applied to the counted
+    frames: in multi-user mode it is a path test, a row read per burst frame.
+    Counting a frame the caller cannot see can only keep its mate in the burst,
+    never offer it twice. A logical source counts its photos, a RAW+JPEG pair
+    once and by its shared decision, as ``_logical_burst_selection`` does, over
+    the bursts ``_logical_touched_bursts_sql`` names: building that source reads
+    every row it returns.
+    """
+    from api.db_helpers import (
+        album_filter_clause, time_window_clauses, hide_rejected_by_rowid_sql,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL,
+    )
+    if logical is not None:
+        from api.logical_collection import album_predicate
+        album_sql, album_params = album_predicate(album_id)
+        touched, touched_params = _logical_touched_bursts_sql(conn, user_id, album_id, exclude_rejected)
+        unrejected = " AND COALESCE(photos.is_rejected, 0) = 0" if exclude_rejected else ""
+        return (f"photos.rowid IN (SELECT MIN(photos.rowid) FROM {logical.sql} "
+                f"WHERE photos.burst_group_id IN ({touched}) AND {NOT_IN_KEEP_WHOLE_SET_SQL} "
+                f"AND ({album_sql}){unrejected} GROUP BY photos.burst_group_id HAVING COUNT(*) = 1)",
+                [*logical.params, *touched_params, *album_params])
+    album_sql, params = album_filter_clause(album_id, table_alias='m')
+    counted = ["m.burst_group_id IS NOT NULL",
+               f"(m.sequence_kind IS NULL OR m.sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))", album_sql]
+    if exclude_rejected:
+        unrejected, unrejected_params = hide_rejected_by_rowid_sql(user_id, 'm')
+        window, window_params = time_window_clauses(date_from, date_to, column='m.date_taken')
+        counted += ["m.burst_reviewed IS NOT 1", unrejected, *window]
+        params += [*unrejected_params, *window_params]
+    return (f"photos.rowid IN (SELECT MIN(m.rowid) FROM photos AS m WHERE {' AND '.join(counted)} "
+            "GROUP BY m.burst_group_id HAVING COUNT(*) = 1)", params)
+
+
 def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=None,
                               album_id=None, date_from=None, date_to=None, *,
                               use_cache=True, path_scope=None, exclude_rejected=False):
@@ -201,8 +287,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
-        scope_sql, hide_rejected_sql,
+        NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql,
     )
 
     sg_config = _get_similarity_config()
@@ -240,46 +325,12 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         # Load embeddings — cap for performance (O(n²) computation)
         # Exclude burst non-leads to avoid overlap with burst culling, and every
         # bracket/panorama frame: a set is culled whole in its own feed. A
-        # non-lead stays a candidate when the set frames leave its burst with no
-        # other ordinary frame (no other unrejected one when the burst feed hides
-        # rejected photos), since the burst feed then has no group for it (a
-        # bracket that took the lead leaves its lone companion nowhere else).
-        # It is matched on ``path``: testing ``burst_group_id``'s value on every
-        # scanned row reads past the inline thumbnail. ``LIMIT -1`` stops the
-        # inner read from being flattened; it is uncorrelated, so the set frames'
-        # bursts are found once per call.
-        # The similarity_reviewed column is guaranteed present by the lifespan
-        # init_database() migration (api/__init__.py:lifespan).
-        set_kinds = f"({KEEP_WHOLE_SET_KINDS_SQL})"
-        ordinary_params = []
-        if logical is not None and exclude_rejected:
-            # A RAW+JPEG pair's decision is shared, not stored on its files: count
-            # unrejected logical photos the way the logical burst feed does.
-            ordinary_in_burst = (
-                f"(SELECT COUNT(*) FROM {logical.sql} WHERE photos.burst_group_id = gid "
-                f"AND {NOT_IN_KEEP_WHOLE_SET_SQL} AND COALESCE(photos.is_rejected, 0) = 0)")
-            ordinary_params = list(logical.params)
-        elif logical is not None:
-            # A RAW+JPEG pair is one photo, as in the logical burst feed.
-            ordinary_in_burst = (
-                "(SELECT COUNT(DISTINCT COALESCE(member.asset_id, mate.path)) FROM photos AS mate "
-                "LEFT JOIN logical_asset_members AS member ON member.photo_path = mate.path "
-                "WHERE mate.burst_group_id = gid AND (mate.sequence_kind IS NULL "
-                f"OR mate.sequence_kind NOT IN {set_kinds}))")
-        elif exclude_rejected:
-            unrejected, ordinary_params = hide_rejected_sql(user_id, 'mate')
-            ordinary_in_burst = (
-                "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid AND "
-                f"mate.rowid NOT IN (SELECT rowid FROM photos WHERE sequence_kind IN {set_kinds}) "
-                f"AND {unrejected})")
-        else:
-            # Every mate minus this burst's set frames, all read from idx_burst_group.
-            ordinary_in_burst = "(SELECT COUNT(*) FROM photos AS mate WHERE mate.burst_group_id = gid) - COUNT(*)"
-        lone_in_burst = (
-            "path IN (SELECT lone.path FROM photos AS lone WHERE lone.burst_group_id IN ("
-            "SELECT gid FROM (SELECT burst_group_id AS gid FROM photos "
-            f"WHERE sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL}) AND burst_group_id IS NOT NULL LIMIT -1) "
-            f"GROUP BY gid HAVING {ordinary_in_burst} = 1))")
+        # non-lead stays a candidate when the burst feed has no group for it:
+        # no other frame of its burst would be counted there beside it (see
+        # _lone_in_burst_sql). The similarity_reviewed column is guaranteed
+        # present by the lifespan init_database() migration (api/__init__.py:lifespan).
+        lone_in_burst, lone_params = _lone_in_burst_sql(
+            conn, logical, user_id, album_id, date_from, date_to, exclude_rejected)
         scope_fragment, scope_params = scope_sql(path_scope, 'path')
         where = [
             "clip_embedding IS NOT NULL",
@@ -296,7 +347,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
                WHERE {' AND '.join(where)}
                ORDER BY date_taken DESC
                LIMIT ?""",
-            from_params + ordinary_params + vis_params + album_params + scope_params + window_params + [max_photos]
+            from_params + lone_params + vis_params + album_params + scope_params + window_params + [max_photos]
         ).fetchall()
 
         if len(rows) < 2:
