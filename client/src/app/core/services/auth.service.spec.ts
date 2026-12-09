@@ -128,6 +128,19 @@ describe('AuthService', () => {
     expect(service.status()).toBe(mockStatus);
   });
 
+  it('reports storage and clears the new cookie when the token write is refused after the login', async () => {
+    setItemSpy.mockImplementation((key) => {
+      if (key === 'facet_token') throw new DOMException('Storage is full', 'QuotaExceededError');
+    });
+
+    const login = service.login('password', 'alice');
+    httpTesting.expectOne('/api/auth/login').flush({ access_token: makeJwt(3600, { sub: 'alice' }) });
+    await nextTurn();
+    httpTesting.expectOne('/api/auth/logout').flush({});
+    expect(await login).toBe('storage');
+    expect(service.status()).toBeNull();
+  });
+
   describe('initial state', () => {
     it('should have null status initially', () => {
       expect(service.status()).toBeNull();
