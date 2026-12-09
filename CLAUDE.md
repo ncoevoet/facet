@@ -274,7 +274,8 @@ than a copy. The semantics you cannot read off a column name:
   overflow pages per row (the burst pass took 483.0 s cold on a 129,737-photo copy
   at the previous release). `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
-  signatures) exist for that; their column lists in `db/schema.py` are the contract, and a
+  signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
+  unscoped lone-frame pass; an album or date scope reads rows) exist for that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.48.0 for
   the panorama read that names `length(thumbnail)`). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a

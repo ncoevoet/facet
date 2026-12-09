@@ -1627,6 +1627,7 @@ class TestLegacyNullBurstReviewed:
     def _legacy_db(tmp_path):
         conn = _real_schema_db(tmp_path)
         conn.execute("DROP INDEX IF EXISTS idx_burst_reviewed")
+        conn.execute("DROP INDEX IF EXISTS idx_burst_members")
         conn.execute("ALTER TABLE photos DROP COLUMN burst_reviewed")
         conn.execute("ALTER TABLE photos ADD COLUMN burst_reviewed INTEGER")
         conn.executemany(
@@ -1877,7 +1878,7 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
         for _ in range(2):
             hiding = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=True)
             showing = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=False)
-            assert [set(g['paths']) for g in hiding] == [{'/a.jpg', '/b.jpg', '/elsewhere.jpg', '/elsewhere-2.jpg'}]
+            assert [set(g['paths']) for g in hiding] == [{'/a.jpg', '/elsewhere.jpg', '/elsewhere-2.jpg'}]
             assert [set(g['paths']) for g in showing] == [{'/elsewhere.jpg', '/elsewhere-2.jpg'}]
         keys = [r[0] for r in conn.execute("SELECT key FROM stats_cache WHERE key LIKE 'similarity_groups_%'")]
         assert len(keys) == 2

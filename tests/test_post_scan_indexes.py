@@ -326,6 +326,32 @@ def test_an_interrupted_init_database_keeps_the_first_finished_build(tmp_path):
     assert set(POST_SCAN) <= _index_names(db_path)
 
 
+def test_idx_burst_group_stays_until_idx_burst_members_is_built(tmp_path):
+    """An upgraded library keeps its narrow burst index while the wide one builds in the background."""
+    db_path = str(tmp_path / "burst.db")
+    init_database(db_path)
+    _populate(db_path)
+    _drop(db_path, ["idx_burst_members"])
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE INDEX idx_burst_group ON photos(burst_group_id)")
+        conn.commit()
+
+    init_database(db_path, build_photo_indexes=False)
+    assert "idx_burst_group" in _index_names(db_path)
+    assert "idx_burst_members" not in _index_names(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        assert "idx_burst_members" in schema.create_photo_indexes(conn)
+    assert "idx_burst_group" not in _index_names(db_path)
+    assert "idx_burst_members" in _stat_indexes(db_path)
+
+    with sqlite3.connect(db_path) as conn:  # a downgraded release recreates the narrow one
+        conn.execute("CREATE INDEX idx_burst_group ON photos(burst_group_id)")
+        conn.commit()
+    init_database(db_path, build_photo_indexes=False)
+    assert "idx_burst_group" not in _index_names(db_path)
+
+
 def test_an_interrupted_viewer_build_keeps_the_first_finished_build(tmp_path):
     from api.schema_startup import FAILED, PhotoIndexBuild, migrate_schema_at_startup
 
@@ -445,3 +471,30 @@ def test_the_lookalike_pair_reads_seek_indexes_instead_of_the_thumbnail_row(anal
     assert any("SEARCH photos USING COVERING INDEX idx_date_asc_cover" in line for line in plan), plan
     for sql, index in zip(_REVIEWED_SQL, ("idx_similarity_reviewed", "idx_burst_reviewed")):
         assert _covered_by(_plan(analyzed_library, sql), index), sql
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE,
+    reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
+def test_the_burst_frame_passes_read_idx_burst_members_alone(analyzed_library, monkeypatch):
+    """The burst feed's count and the similar feed's lone-frame pass both group every burst frame;
+    the flags they test sit after the thumbnail, so neither may read a photo row."""
+    from api import config
+    from api.routers.burst_culling import _count_unreviewed_burst_groups
+    from api.similarity_groups import _lone_in_burst_sql
+    monkeypatch.setitem(config._FULL_CONFIG, 'users', {})
+    with sqlite3.connect(analyzed_library) as conn:
+        conn.execute("UPDATE photos SET burst_group_id = rowid / 3")
+        conn.execute("ANALYZE photos")
+    sql, params = _lone_in_burst_sql(conn, None, None, None, None, None, exclude_rejected=True)
+    assert params == [] and sql.startswith("photos.rowid IN (") and sql.endswith(")")
+    statements = [sql[len("photos.rowid IN ("):-1]]
+    with sqlite3.connect(analyzed_library) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.set_trace_callback(statements.append)
+        _count_unreviewed_burst_groups(conn, '1=1', [], exclude_rejected=True)
+    for statement in (statements[0], *(s for s in statements[1:] if 'burst_group_id' in s)):
+        plan = _plan(analyzed_library, statement)
+        assert any("USING COVERING INDEX idx_burst_members (burst_group_id>?)" in line for line in plan), plan
+        reads = [line for line in plan if line.startswith(("SCAN photos", "SEARCH"))]
+        assert all("COVERING INDEX" in line for line in reads), plan
