@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.33.0] "Clair-obscur" — 2026-12-09
+
 ### Added
 
 - **Take a photo back out of a trash or move preview.** Each photo in the Cull to folder and Trash all rejects previews now has **Undo reject**, which moves it back to Undecided and refreshes the preview without it. The previews show one tile per photo with its capture date, AI score, category, size and companion files, a count of photos, files and total size, and Trash all rejects links to the gallery showing every rejected photo.
