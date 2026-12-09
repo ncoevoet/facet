@@ -36,6 +36,7 @@ from api.db_helpers import (
     album_filter_clause, time_window_clauses, window_or_400,
     select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
     SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL,
+    KEEP_WHOLE_SET_KINDS,
 )
 from api.similarity_groups import _get_similarity_config, compute_similarity_groups
 from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBody
@@ -53,11 +54,6 @@ from api.models.culling import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Kinds whose frames were shot to be combined, so the set is kept whole and no
-# comparison pair is ever recorded from choosing within it.
-_KEEP_WHOLE_KINDS = (BRACKET_KIND, PANORAMA, HDR_PANORAMA)
-
 
 def _rejected_clause(user_id):
     """Return (from_clause, from_params, is_rejected_col) for filtering rejected photos."""
@@ -753,7 +749,7 @@ def _sequence_members(rows):
     """
     return {
         r['path'] for r in rows
-        if ('sequence_kind' in r.keys() and r['sequence_kind'] in _KEEP_WHOLE_KINDS)
+        if ('sequence_kind' in r.keys() and r['sequence_kind'] in KEEP_WHOLE_SET_KINDS)
     }
 
 
@@ -1114,8 +1110,10 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
         # The Scenes page still shows a set's frames; only this culling feed
         # leaves them out, since a set is culled whole in its own feed.
         photos = [p for p in photos_by_idx.get(idx, [])
-                  if p.get('sequence_kind') not in _KEEP_WHOLE_KINDS]
-        if not photos:
+                  if p.get('sequence_kind') not in KEEP_WHOLE_SET_KINDS]
+        # A scene left with one photo (by its set frames or rejected photos) is
+        # no choice at all, as in the burst feed.
+        if len(photos) < 2:
             continue
         present = {p['path'] for p in photos}
         best_path = scene['best_path'] if scene.get('best_path') in present else photos[0]['path']
@@ -1190,7 +1188,7 @@ def _count_unreviewed_similar_groups(conn, threshold, user_id, seed, exclude_rej
     all_groups = compute_similarity_groups(
         conn, threshold=threshold, user_id=user_id,
         album_id=album_id, date_from=date_from, date_to=date_to,
-        use_cache=use_cache, path_scope=path_scope,
+        use_cache=use_cache, path_scope=path_scope, exclude_rejected=exclude_rejected,
     )
     if exclude_rejected:
         all_groups = _filter_similar_groups(conn, all_groups, user_id)
@@ -1217,6 +1215,7 @@ def _fetch_unreviewed_similar_groups(conn, threshold, vis_sql, vis_params, seed,
         all_groups = compute_similarity_groups(
             conn, threshold=threshold, user_id=user_id,
             album_id=album_id, date_from=date_from, date_to=date_to,
+            exclude_rejected=exclude_rejected,
         )
         if exclude_rejected:
             all_groups = _filter_similar_groups(conn, all_groups, user_id)
@@ -1703,7 +1702,7 @@ def api_culling_groups(
                 cached_groups, generation = _cached_culling_groups(cache_key, now)
                 if cached_groups is not None:
                     all_groups = cached_groups
-                elif group_by in _KEEP_WHOLE_KINDS:
+                elif group_by in KEEP_WHOLE_SET_KINDS:
                     # Brackets and panoramas are each their own granularity, and
                     # never merged into `all`: their frames were shot to be
                     # combined, not to compete, so the whole point is to see them
@@ -1900,7 +1899,7 @@ def _keep_whole_kind_for(paths, user_id):
     if len(kinds) != 1:
         return None
     kind = kinds.pop()
-    return kind if kind in _KEEP_WHOLE_KINDS else None
+    return kind if kind in KEEP_WHOLE_SET_KINDS else None
 
 
 def _confirm_sequence_group(body, user, kind):
@@ -1971,7 +1970,7 @@ def confirm_culling_group(
     # A declared sequence kind still routes on its own, so a set reached through
     # its own granularity keeps the existing "paths outside the set are skipped"
     # behaviour. The label is consulted only for the feeds that do NOT name one.
-    keep_whole = (body.type if body.type in _KEEP_WHOLE_KINDS
+    keep_whole = (body.type if body.type in KEEP_WHOLE_SET_KINDS
                   else _keep_whole_kind_for(body.paths, user_id))
     if keep_whole is not None:
         return _confirm_sequence_group(body, user, keep_whole)
@@ -2241,7 +2240,7 @@ def _apply_auto_cull_group(conn, group, keep_paths, reject_paths, user_id, vis_s
     reach here. Returns the number of comparison pairs inserted.
     """
     gtype = group['type']
-    keep_whole = group.get('sequence_kind') in _KEEP_WHOLE_KINDS
+    keep_whole = group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS
     if gtype == 'burst':
         _mark_burst_reviewed(conn, keep_paths, reject_paths)
     elif gtype == 'similar':
@@ -2676,7 +2675,7 @@ def _plan_group_name(entry):
 
 
 def _plan_keeps_whole(entry):
-    return entry['group'].get('sequence_kind') in _KEEP_WHOLE_KINDS
+    return entry['group'].get('sequence_kind') in KEEP_WHOLE_SET_KINDS
 
 
 def _plan_auto_cull_groups(groups, decided, strictness, min_keep):
@@ -2689,7 +2688,7 @@ def _plan_auto_cull_groups(groups, decided, strictness, min_keep):
             continue
         if group['type'] == 'bracket':
             keep, reject = _bracket_keep_split(photos)
-        elif group.get('sequence_kind') in _KEEP_WHOLE_KINDS:
+        elif group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS:
             # Reached through the `all`/`burst` feed, where a sweep is
             # still burst-grouped and arrives typed 'burst'. Judging it
             # on `type` alone auto-rejected every frame but the
@@ -2905,7 +2904,7 @@ def _confine_groups_to_scope(groups, path_scope):
             continue
         if len(inside) == len(photos):
             confined.append(group)
-        elif group['type'] == 'burst' or group.get('sequence_kind') in _KEEP_WHOLE_KINDS:
+        elif group['type'] == 'burst' or group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS:
             spanning_skipped += 1
         elif len(inside) >= 2:
             confined.append({**group, 'photos': inside})

@@ -21,6 +21,7 @@ from api.routers.burst_culling import (
     _order_group_photos_by_capture,
 )
 from db.schema import init_database
+from api.db_helpers import KEEP_WHOLE_SET_KINDS
 
 
 def _cm(conn):
@@ -1696,6 +1697,11 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
     BRACKET_1 = ("/k1-0.jpg", "/k1-1.jpg", "/k1-2.jpg")
     BRACKET_2 = ("/k2-0.jpg", "/k2-1.jpg", "/k2-2.jpg")
 
+    @pytest.fixture(autouse=True, params=KEEP_WHOLE_SET_KINDS)
+    def _set_kind(self, request):
+        """Every keep-whole kind is held out the same way, so each test runs once per kind."""
+        self.kind = request.param
+
     def _db(self, tmp_path, standalone=STANDALONE, kept_sets=False):
         conn = _real_schema_db(tmp_path)
         for second, path in enumerate(standalone):
@@ -1710,9 +1716,10 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
                     "INSERT INTO photos (path, filename, date_taken, aggregate, aesthetic, "
                     "tech_sharpness, burst_group_id, is_burst_lead, sequence_kind, "
                     "sequence_group_id, sequence_ev_offset, is_kept, category) "
-                    "VALUES (?, ?, ?, 4.0, 4.0, 4.0, ?, 0, 'bracket', ?, ?, ?, 'default')",
+                    "VALUES (?, ?, ?, 4.0, 4.0, 4.0, ?, 0, ?, ?, ?, ?, 'default')",
                     (path, path.lstrip('/'), f"2026:12:01 10:01:{seq_id * 10 + rung:02d}",
-                     self.GID, seq_id, (rung - 1) * 2.0, int(kept_sets)))
+                     self.GID, self.kind, seq_id,
+                     (rung - 1) * 2.0 if self.kind == 'bracket' else None, int(kept_sets)))
         conn.commit()
         return conn
 
@@ -1761,6 +1768,57 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
         groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
         assert [set(g['paths']) for g in groups] == [{'/lone.jpg', '/elsewhere.jpg'}]
 
+    def _lone_after_a_rejection(self, tmp_path):
+        """A set frame leads the burst; of its two ordinary mates one is rejected."""
+        import struct
+        conn = self._db(tmp_path, standalone=())
+        conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (self.BRACKET_1[1],))
+        for path, rejected in (('/a.jpg', 0), ('/b.jpg', 1)):
+            conn.execute(
+                "INSERT INTO photos (path, filename, burst_group_id, is_burst_lead, is_rejected, "
+                "aggregate, category) VALUES (?, ?, ?, 0, ?, 5.0, 'default')",
+                (path, path.lstrip('/'), self.GID, rejected))
+        conn.execute(
+            "INSERT INTO photos (path, filename, aggregate, category) "
+            "VALUES ('/elsewhere.jpg', 'elsewhere.jpg', 5.0, 'default')")
+        conn.execute("UPDATE photos SET clip_embedding = ?", (struct.pack('3f', 1.0, 0.0, 0.0),))
+        conn.commit()
+        return conn
+
+    def test_a_frame_whose_only_mate_is_rejected_is_a_similar_candidate(self, tmp_path):
+        """The burst feed hides the rejected mate and so has no group; similar must offer the frame."""
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=True) == 0
+        _, groups = _count_unreviewed_similar_groups(
+            conn, 0.9, None, seed=1, exclude_rejected=True, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [{'/a.jpg', '/elsewhere.jpg'}]
+
+    def test_a_mate_rejected_by_this_user_frees_the_frame_in_multi_user_mode(self, tmp_path, monkeypatch):
+        """Only the caller's own rejections count: photos.is_rejected is not theirs."""
+        from api import config
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        from api.db_helpers import get_visibility_clause
+        monkeypatch.setitem(config._FULL_CONFIG, 'users', {'u1': {'directories': ['/']}, 'u2': {'directories': ['/']}})
+        conn = self._lone_after_a_rejection(tmp_path)
+        conn.execute("UPDATE photos SET is_rejected = 0")
+        conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_rejected) VALUES ('u1', '/b.jpg', 1)")
+        conn.commit()
+        vis_sql, vis_params = get_visibility_clause('u1')
+        assert _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=True, user_id='u1') == 0
+        _, groups = _count_unreviewed_similar_groups(
+            conn, 0.9, 'u1', seed=1, exclude_rejected=True, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [{'/a.jpg', '/elsewhere.jpg'}]
+        assert _count_unreviewed_similar_groups(
+            conn, 0.9, 'u2', seed=1, exclude_rejected=True, use_cache=False) == (0, [])
+
+    def test_a_frame_with_a_rejected_mate_stays_in_its_burst_when_rejected_photos_are_shown(self, tmp_path):
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=False) == 1
+        assert _count_unreviewed_similar_groups(
+            conn, 0.9, None, seed=1, exclude_rejected=False, use_cache=False) == (0, [])
+
     def test_burst_non_leads_with_a_burst_group_stay_out_of_similar(self, tmp_path):
         """The positive control: two ordinary frames still belong to the burst feed alone."""
         import struct
@@ -1796,6 +1854,14 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
         assert {p['path'] for p in groups[0]['photos']} == set(self.STANDALONE)
         assert groups[0]['count'] == 2
         assert groups[0]['best_path'] in self.STANDALONE
+
+    def test_a_scene_left_with_one_ordinary_frame_is_no_group(self, tmp_path):
+        from api.routers.burst_culling import _fetch_scene_groups
+        conn = self._db(tmp_path, standalone=self.STANDALONE[:1])
+        scenes = [{"scene_id": 1, "start": None, "end": None, "count": 4, "best_path": self.BRACKET_1[1],
+                   "photos": [{"path": p} for p in self.STANDALONE[:1] + self.BRACKET_1]}]
+        with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
+            assert _fetch_scene_groups(conn, exclude_rejected=False) == []
 
     @pytest.fixture()
     def client(self):
