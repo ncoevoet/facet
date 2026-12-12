@@ -2,10 +2,13 @@
 
 import os
 import sqlite3
+import sys
+from pathlib import PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from db import fts
+from db import connection, fts
 
 
 @pytest.fixture(autouse=True)
@@ -34,6 +37,58 @@ def test_each_library_gets_its_own_answer(tmp_path):
     finally:
         with_fts.close()
         without_fts.close()
+
+
+def test_missing_default_library_is_not_created_or_cached(tmp_path, monkeypatch):
+    path = tmp_path / "library #100%.db"
+    monkeypatch.setattr(fts, "DEFAULT_DB_PATH", str(path))
+
+    assert fts.has_fts_table() is False
+    assert not path.exists()
+
+    _library(tmp_path, path.name, with_fts=True).close()
+    assert fts.has_fts_table() is True
+
+
+def test_an_inaccessible_library_preserves_the_open_error(tmp_path, monkeypatch):
+    path = str(tmp_path / "offline.db")
+    monkeypatch.setattr(fts, "DEFAULT_DB_PATH", path)
+    # Resolve the cache key before simulating an inaccessible parent directory.
+    fts._resolved_default_path()
+    real_stat = os.stat
+
+    def inaccessible(name, *args, **kwargs):
+        if name == path:
+            raise PermissionError(name)
+        return real_stat(name, *args, **kwargs)
+
+    def refuse_open(*args, **kwargs):
+        raise sqlite3.OperationalError("cannot open fixture database")
+
+    monkeypatch.setattr(fts.os, "stat", inaccessible)
+    monkeypatch.setattr(fts.sqlite3, "connect", refuse_open)
+    with pytest.raises(sqlite3.OperationalError, match="cannot open fixture database"):
+        fts.has_fts_table()
+
+
+def test_unc_share_is_part_of_the_filename_in_the_read_only_uri():
+    path = PureWindowsPath("//server/share/library #100%.db")
+    uri = urlsplit(connection._uri_for(path))
+    assert uri.netloc == ""
+    assert unquote(uri.path) == path.as_posix()
+    assert uri.query == "mode=ro"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC admin shares are Windows-only")
+def test_read_only_connection_opens_a_library_through_its_unc_share(tmp_path):
+    _library(tmp_path, "unc.db", with_fts=True).close()
+    drive, rest = os.path.splitdrive(str(tmp_path))
+    unc = f"\\\\localhost\\{drive[0]}${rest}\\unc.db"
+    if not os.path.exists(unc):
+        pytest.skip(f"admin share is not reachable: {unc}")
+    with connection.get_connection(unc, read_only=True) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+    assert "photos_fts" in tables
 
 
 def test_warm_path_opens_no_connection_for_a_non_sqlite3_caller(monkeypatch):

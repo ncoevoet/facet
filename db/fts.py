@@ -11,7 +11,7 @@ import sqlite3
 import threading
 import time
 
-from db.connection import get_connection, DEFAULT_DB_PATH
+from db.connection import get_connection, read_only_uri, DEFAULT_DB_PATH
 from db.schema import (
     PHOTOS_FTS_COLUMNS,
     PHOTOS_FTS_CREATE,
@@ -139,7 +139,17 @@ def has_fts_table(conn=None):
     # gallery calls this from the event loop with an aiosqlite connection.
     close_conn = False
     if probe_conn is None:
-        probe_conn = sqlite3.connect(probe_path)
+        try:
+            probe_conn = sqlite3.connect(read_only_uri(probe_path), uri=True)
+        except sqlite3.OperationalError:
+            try:
+                os.stat(probe_path)
+            except FileNotFoundError:
+                # The library may appear before the schema cache expires.
+                return False
+            except OSError:
+                pass  # Preserve SQLite's open error when the path is inaccessible.
+            raise
         close_conn = True
         logger.debug("FTS availability probed against the import-time DB_PATH: "
                      "the caller passed a non-sqlite3 connection whose file is unknown")
