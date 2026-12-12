@@ -439,7 +439,7 @@ SWALLOW_SITES = [
     ('processing/batch_processor.py', '_process_batch'),
     ('processing/scorer.py', 'score_photo_from_pil'),
     ('processing/scorer.py', 'process_single_photo'),
-    ('faces/processor.py', '_worker_thread_extract'),
+    ('faces/processor.py', 'run'),  # Worker exceptions surface at future.result().
     ('facet.py', '_run_scan_pipeline'),
 ]
 
