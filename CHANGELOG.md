@@ -6,7 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
-- Checking whether full-text search is available no longer creates an empty database at a missing library path.
+- **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 

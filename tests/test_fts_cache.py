@@ -2,12 +2,13 @@
 
 import os
 import sqlite3
+import sys
 from pathlib import PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from db import fts
+from db import connection, fts
 
 
 @pytest.fixture(autouse=True)
@@ -72,10 +73,22 @@ def test_an_inaccessible_library_preserves_the_open_error(tmp_path, monkeypatch)
 
 def test_unc_share_is_part_of_the_filename_in_the_read_only_uri():
     path = PureWindowsPath("//server/share/library #100%.db")
-    uri = urlsplit(fts._read_only_uri(path))
+    uri = urlsplit(connection._uri_for(path))
     assert uri.netloc == ""
     assert unquote(uri.path) == path.as_posix()
     assert uri.query == "mode=ro"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC admin shares are Windows-only")
+def test_read_only_connection_opens_a_library_through_its_unc_share(tmp_path):
+    _library(tmp_path, "unc.db", with_fts=True).close()
+    drive, rest = os.path.splitdrive(str(tmp_path))
+    unc = f"\\\\localhost\\{drive[0]}${rest}\\unc.db"
+    if not os.path.exists(unc):
+        pytest.skip(f"admin share is not reachable: {unc}")
+    with connection.get_connection(unc, read_only=True) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+    assert "photos_fts" in tables
 
 
 def test_warm_path_opens_no_connection_for_a_non_sqlite3_caller(monkeypatch):

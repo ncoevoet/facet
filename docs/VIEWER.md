@@ -156,7 +156,7 @@ python database.py --migrate-user-preferences --user alice
 
 ## Filtering Options
 
-Gallery text search keeps Unicode words and treats filename punctuation as word boundaries. `IMG_0042.JPG` searches for the prefixes `IMG`, `0042` and `JPG` together. Cyrillic and CJK terms work. FTS operators such as `OR` are treated as literal words. Checking for the text index leaves a missing library path untouched.
+Gallery text search keeps Unicode words and treats filename punctuation as word boundaries. `IMG_0042.JPG` searches for the prefixes `IMG`, `0042` and `JPG` together. Cyrillic and CJK terms work. FTS operators such as `OR` are treated as literal words.
 
 ### Sidebar Tabs
 
