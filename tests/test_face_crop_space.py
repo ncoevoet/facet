@@ -115,12 +115,9 @@ class TestRefillWorkerCrop:
     def _run_worker(self, image):
         processor = FaceProcessor(db_path=":memory:", config={}, num_workers=1,
                                   batch_size=1, mode='refill')
-        processor.work_queue.put((7, "/lib/shot.nef", *STORED_BBOX))
-        processor.work_queue.put(None)
         with mock.patch("faces.processor.load_image_for_face_crop",
                         return_value=image):
-            processor._worker_thread_refill()
-        return processor.result_queue.get_nowait()
+            return processor._refill_one((7, "/lib/shot.nef", *STORED_BBOX))
 
     def test_thumbnail_is_cropped_at_the_stored_bbox(self):
         result = self._run_worker(_marked_image())

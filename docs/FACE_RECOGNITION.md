@@ -323,7 +323,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Both commands use parallel processing for speed.
+Both commands use parallel processing for speed. Extraction and thumbnail regeneration save results in batches. A database write error stops the job and rolls back the failing batch. Earlier committed batches remain in the library. Use the incremental command to resume.
 
 ## Database Schema
 

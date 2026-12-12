@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Face extraction and thumbnail regeneration now stop on a failed database write and count only saved results. Workers keep a bounded number of results in memory while the database catches up.
+
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 
 ### Added
