@@ -1558,7 +1558,18 @@ class TestCullingGroupsUserMarks:
             for key in self.MARK_KEYS:
                 assert type(photo[key]) is int, (key, photo[key])
 
-    def test_multi_user_reads_user_preferences_not_the_photos_columns(self, client):
+    @pytest.fixture()
+    def multi_user_client(self, client, monkeypatch):
+        from api import config
+
+        # A lazy import of logical_culling would retain a patched visibility helper
+        # after the test. Scope the real user to the seeded photos instead.
+        monkeypatch.setitem(config._FULL_CONFIG, 'users', {
+            'cgmarks-user': {'directories': [self.PREFIX]},
+        })
+        return client
+
+    def test_multi_user_reads_user_preferences_not_the_photos_columns(self, multi_user_client):
         from tests.conftest import _TEST_DB_FILE
         path = self.PREFIX + "c.jpg"
         conn = sqlite3.connect(_TEST_DB_FILE.name)
@@ -1567,13 +1578,7 @@ class TestCullingGroupsUserMarks:
         conn.commit()
         conn.close()
         try:
-            with (
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            ):
-                photos = self._photos(client)
+            photos = self._photos(multi_user_client)
         finally:
             conn = sqlite3.connect(_TEST_DB_FILE.name)
             conn.execute("DELETE FROM user_preferences WHERE photo_path LIKE ?", (self.PREFIX + "%",))
@@ -1584,28 +1589,22 @@ class TestCullingGroupsUserMarks:
         # The photos-table values (a rejected, b favourite) belong to nobody in multi-user mode.
         assert (photos[self.PREFIX + "a.jpg"]["is_rejected"], photos[self.PREFIX + "b.jpg"]["star_rating"]) == (0, 0)
 
-    def test_keep_marks_are_per_user_and_refreshed_after_a_cached_fetch(self, client):
+    def test_keep_marks_are_per_user_and_refreshed_after_a_cached_fetch(self, multi_user_client):
         from tests.conftest import _TEST_DB_FILE
         path = self.PREFIX + "c.jpg"
         conn = sqlite3.connect(_TEST_DB_FILE.name)
         try:
-            with (
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            ):
-                conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('other-user', ?, 1)", (path,))
-                conn.commit()
-                before = self._photos(client)
-                assert before[path]["is_kept"] == 0
-                assert before[self.PREFIX + "b.jpg"]["is_kept"] == 0
-                conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('cgmarks-user', ?, 1)", (path,))
-                conn.commit()
-                assert self._photos(client)[path]["is_kept"] == 1
-                conn.execute("UPDATE user_preferences SET is_kept = 0 WHERE user_id = 'cgmarks-user' AND photo_path = ?", (path,))
-                conn.commit()
-                assert self._photos(client)[path]["is_kept"] == 0
+            conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('other-user', ?, 1)", (path,))
+            conn.commit()
+            before = self._photos(multi_user_client)
+            assert before[path]["is_kept"] == 0
+            assert before[self.PREFIX + "b.jpg"]["is_kept"] == 0
+            conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('cgmarks-user', ?, 1)", (path,))
+            conn.commit()
+            assert self._photos(multi_user_client)[path]["is_kept"] == 1
+            conn.execute("UPDATE user_preferences SET is_kept = 0 WHERE user_id = 'cgmarks-user' AND photo_path = ?", (path,))
+            conn.commit()
+            assert self._photos(multi_user_client)[path]["is_kept"] == 0
         finally:
             conn.execute("DELETE FROM user_preferences WHERE photo_path LIKE ?", (self.PREFIX + "%",))
             conn.commit()
