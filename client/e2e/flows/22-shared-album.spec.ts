@@ -27,6 +27,9 @@ test('a shared album opens by link without login and stops once unshared', async
       await expect(page.getByRole('heading', { name })).toBeVisible();
       await expect(page.getByRole('button', { name: 'IMG_0301.jpg', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'IMG_0300.jpg', exact: true })).toHaveCount(0);
+      // A revoked share answers its media with 404: let every thumbnail of this page land
+      // before step 4 revokes it, or a late one is reported as a failed load.
+      await page.waitForLoadState('networkidle');
     });
 
     await test.step('3. A wrong token is refused', async () => {
