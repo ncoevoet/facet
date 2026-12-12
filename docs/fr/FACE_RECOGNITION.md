@@ -323,7 +323,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Les deux commandes utilisent le traitement parallèle pour plus de rapidité.
+Les deux commandes utilisent le traitement parallèle pour plus de rapidité. L'extraction des visages et la régénération des miniatures enregistrent leurs résultats par lots. Une erreur d'écriture dans la base de données arrête la tâche et annule le lot en échec, tandis que les lots déjà validés restent dans la bibliothèque. Pour reprendre, relancez `--extract-faces-gpu-incremental` après une extraction ou `--refill-face-thumbnails-incremental` pour les miniatures.
 
 ## Schéma de base de données
 
