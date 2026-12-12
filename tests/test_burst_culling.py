@@ -534,6 +534,14 @@ class TestCullingGroupsEndpoint:
         similar_count.assert_not_called()
 
 
+@pytest.fixture()
+def single_user_mode(monkeypatch):
+    from api import config
+
+    # Keep the visibility helper real even when a confirm lazily imports logical_culling.
+    monkeypatch.setitem(config._FULL_CONFIG, 'users', {})
+
+
 class TestConfirmBracketGroup:
     """The bracket branch of POST /api/culling-groups/confirm.
 
@@ -563,7 +571,7 @@ class TestConfirmBracketGroup:
         return conn
 
     @pytest.fixture()
-    def client(self):
+    def client(self, single_user_mode):
         from fastapi.testclient import TestClient
         from api import create_app
         from api.auth import get_optional_user, require_edition, CurrentUser
@@ -577,11 +585,7 @@ class TestConfirmBracketGroup:
 
     @staticmethod
     def _confirm(client, conn, body):
-        with (
-            mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-            mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
-        ):
+        with mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)):
             return client.post("/api/culling-groups/confirm", json={
                 "group_id": 1, "type": "bracket", **body,
             })
@@ -674,11 +678,7 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
 
     @staticmethod
     def _confirm(client, conn, body):
-        with (
-            mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-            mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
-        ):
+        with mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)):
             return client.post("/api/culling-groups/confirm", json={
                 "group_id": 7, "type": "burst", **body,
             })
@@ -1422,7 +1422,7 @@ class TestCullingGroupsMemoAcrossConfirm:
     confirm just changed: every later GET would be served it until the TTL ran out.
     """
 
-    def test_a_confirm_during_a_get_is_not_undone_by_the_memo(self, tmp_path):
+    def test_a_confirm_during_a_get_is_not_undone_by_the_memo(self, tmp_path, single_user_mode):
         import threading
         from fastapi.testclient import TestClient
         from api import create_app
@@ -1472,10 +1472,6 @@ class TestCullingGroupsMemoAcrossConfirm:
         try:
             with (
                 mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-                mock.patch("api.routers.burst_culling.get_visibility_clause",
-                           return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
                 mock.patch("api.routers.burst_culling._fetch_unreviewed_burst_groups",
                            side_effect=fetch_bursts),
                 mock.patch("api.routers.burst_culling.attach_keeper_probs"),
