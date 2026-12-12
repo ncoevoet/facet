@@ -1,19 +1,21 @@
 """
 Face extraction and thumbnail processing for Facet.
 
-Producer-consumer processor for parallel face operations.
+Bounded thread pool for parallel face operations; results are committed in
+batches on the calling thread.
 """
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from itertools import islice
 import logging
+import threading
+import time
+
 from db import get_connection
 import licensing
 from db.embedding_space import active_embedding_model
 from db.schema import FACES_UPSERT_SQL, face_upsert_row
-import threading
-import time
 
 logger = logging.getLogger("facet.face_processor")
 
@@ -31,7 +33,10 @@ except ImportError:
 
 class FaceProcessor:
     """
-    Producer-consumer processor for face operations with auto-tuning.
+    Bounded thread-pool processor for face operations with auto-tuning.
+
+    Worker threads decode and analyze; results are committed in batches on the
+    calling thread. The resource monitor adjusts batch_size while it runs.
 
     Used by:
     - extract_faces_from_existing() - GPU face detection
@@ -80,6 +85,7 @@ class FaceProcessor:
         self.resource_monitor = FaceResourceMonitor(self, config)
 
     def _extract_one(self, photo_path):
+        """Raise OSError when the photo cannot be decoded; return None when no face is found."""
         pil_img, img_cv = load_image_from_path(photo_path)
         if pil_img is None or img_cv is None:
             raise OSError(f"Could not decode {photo_path}")
@@ -90,6 +96,8 @@ class FaceProcessor:
         return None
 
     def _refill_one(self, item):
+        """Regenerate one face thumbnail with the shared crop_face_with_padding() from
+        image_utils, for consistency with FaceAnalyzer._crop_face_thumbnail()."""
         face_id, photo_path, x1, y1, x2, y2 = item
         img_cv = load_image_for_face_crop(photo_path)
         if img_cv is None:
@@ -119,6 +127,7 @@ class FaceProcessor:
             pool.shutdown(wait=True, cancel_futures=True)
 
     def _commit_batch(self, batch, progress):
+        """Write and count one batch; on failure count it as errors and re-raise."""
         try:
             processed, thumbnail_bytes = self._write_batch(batch)
         except Exception:

@@ -132,7 +132,20 @@ def test_extract_saves_detections_and_counts_unreadable_photos(tmp_path):
         assert conn.execute("SELECT embedding FROM faces WHERE face_index=7").fetchone()[0] == b"new embedding"
 
 
+def test_extract_counts_a_photo_with_no_saved_face_as_skipped(tmp_path):
+    refill, items = _refill_job(tmp_path, 1, batch_size=2)
+    analyzer = Mock()
+    analyzer.analyze_faces.return_value = {"face_details": [{"index": 7, "bbox": [8, 8, 60, 60]}]}
+    job = FaceProcessor(refill.db_path, refill.config, num_workers=2, batch_size=2,
+                        mode="extract", face_analyzer=analyzer)
+    job.run([items[0][1]])
+    assert (job.metrics["processed"], job.metrics["skipped"], job.metrics["errors"]) == (0, 1, 0)
+    with get_connection(job.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM faces WHERE face_index=7").fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("error", [KeyboardInterrupt, LicenceError])
+@pytest.mark.timeout(30)
 def test_fatal_worker_error_stops_the_job(tmp_path, monkeypatch, error):
     job, items = _refill_job(tmp_path, 12, batch_size=2)
 
