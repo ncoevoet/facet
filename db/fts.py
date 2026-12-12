@@ -10,6 +10,7 @@ import os
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 from db.connection import get_connection, DEFAULT_DB_PATH
 from db.schema import (
@@ -92,6 +93,15 @@ def _resolved_default_path():
     return resolved
 
 
+def _read_only_uri(path):
+    uri = path.as_uri()
+    if path.drive.startswith('\\\\'):
+        # SQLite rejects remote URI authorities by default. Keep the UNC
+        # server in the filename, including its two leading separators.
+        uri = 'file:%2F%2F' + uri.removeprefix('file://')
+    return uri + '?mode=ro'
+
+
 def has_fts_table(conn=None):
     """Check if the photos_fts virtual table exists.
 
@@ -139,7 +149,17 @@ def has_fts_table(conn=None):
     # gallery calls this from the event loop with an aiosqlite connection.
     close_conn = False
     if probe_conn is None:
-        probe_conn = sqlite3.connect(probe_path)
+        try:
+            probe_conn = sqlite3.connect(_read_only_uri(Path(probe_path)), uri=True)
+        except sqlite3.OperationalError:
+            try:
+                os.stat(probe_path)
+            except FileNotFoundError:
+                # The library may appear before the schema cache expires.
+                return False
+            except OSError:
+                pass  # Preserve SQLite's open error when the path is inaccessible.
+            raise
         close_conn = True
         logger.debug("FTS availability probed against the import-time DB_PATH: "
                      "the caller passed a non-sqlite3 connection whose file is unknown")

@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Checking whether full-text search is available no longer creates an empty database at a missing library path.
+
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 
 ### Added
