@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Single-pass scans limit how many scored photos wait for a database write.** If saving slows down, scoring pauses before thumbnails and embeddings can pile up in memory.
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
