@@ -4,14 +4,16 @@ Script to add tags to existing photos using stored CLIP embeddings.
 This is much faster than rescanning as it doesn't require GPU inference.
 """
 
+import argparse
+from contextlib import closing
 import logging
 import sqlite3
-import argparse
 
 logger = logging.getLogger("facet.tag_existing")
 
 from models.tagger import CLIPTagger
 from utils import tags_to_string, get_tag_params
+from db.connection import get_connection
 from db.tags import migrate_tags_to_lookup, write_photo_tags
 
 # The ONE definition of "a photo the auto-tag step would tag": it has a stored
@@ -19,17 +21,15 @@ from db.tags import migrate_tags_to_lookup, write_photo_tags
 # scan's pre-flight `count_untagged` all interpolate this constant, so the scan
 # can never skip a photo the query would have tagged.
 UNTAGGED_PREDICATE = "clip_embedding IS NOT NULL AND (tags IS NULL OR tags = '')"
+_TAG_BATCH_SIZE = 500
 
 
 def count_untagged(db_path):
     """Number of photos `tag_untagged_photos` (non-force) would consider."""
-    conn = sqlite3.connect(db_path)
-    try:
+    with closing(sqlite3.connect(db_path)) as conn:
         return conn.execute(
             f"SELECT COUNT(*) FROM photos WHERE {UNTAGGED_PREDICATE}"
         ).fetchone()[0]
-    finally:
-        conn.close()
 
 
 def tagging_enabled(config):
@@ -52,44 +52,48 @@ def tag_untagged_photos(db_path, tagger, threshold=0.22, max_tags=5, verbose=Fal
     Returns:
         Number of photos tagged
     """
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-        if force:
-            rows = conn.execute('''
-                SELECT path, filename, clip_embedding
-                FROM photos
-                WHERE clip_embedding IS NOT NULL
-            ''').fetchall()
-        else:
-            rows = conn.execute(f'''
-                SELECT path, filename, clip_embedding
-                FROM photos
-                WHERE {UNTAGGED_PREDICATE}
-            ''').fetchall()
+    predicate = "clip_embedding IS NOT NULL" if force else UNTAGGED_PREDICATE
+    tagged_count = 0
+    with get_connection(db_path) as conn:
+        # The eligible set shrinks as we commit. Advance by the last row read,
+        # even if no embedding in the page cleared the threshold.
+        start, end = conn.execute(
+            "SELECT (SELECT MIN(rowid) FROM photos), (SELECT MAX(rowid) FROM photos)"
+        ).fetchone()
+        while start is not None and start <= end:
+            rows = conn.execute(
+                "SELECT rowid, path, filename, clip_embedding FROM photos "
+                f"WHERE rowid BETWEEN ? AND ? AND {predicate} ORDER BY rowid LIMIT ?",
+                (start, end, _TAG_BATCH_SIZE),
+            ).fetchall()
+            if not rows:
+                break
+            start = rows[-1]['rowid'] + 1
 
-        if not rows:
-            return 0
+            tagged = []
+            for row in rows:
+                tag_list = tagger.get_tags_from_embedding(
+                    row['clip_embedding'], threshold=threshold, max_tags=max_tags
+                )
+                if tag_list:
+                    tags_str = tags_to_string(tag_list)
+                    tagged.append((row['path'], tags_str))
+                    if verbose:
+                        logger.info("  %s: %s", row['filename'], tags_str)
+            del rows
 
-        tagged = []
-        for row in rows:
-            tag_list = tagger.get_tags_from_embedding(
-                row['clip_embedding'], threshold=threshold, max_tags=max_tags
-            )
-            if tag_list:
-                tags_str = tags_to_string(tag_list)
-                tagged.append((row['path'], tags_str))
-                if verbose:
-                    logger.info("  %s: %s", row['filename'], tags_str)
+            # Inference runs outside the write transaction. Commit the tags and
+            # their lookup entries together before reading the next page.
+            write_photo_tags(conn, tagged)
+            conn.commit()
+            tagged_count += len(tagged)
 
-        write_photo_tags(conn, tagged)
-        tagged_count = len(tagged)
-        conn.commit()
-        skipped = getattr(tagger, 'skipped_dim_mismatch', 0)
-        if skipped:
-            logger.warning(
-                "%d photo(s) skipped: their stored embedding does not match this "
-                "tagger's text tower. They stay untagged until re-embedded.", skipped)
-        return tagged_count
+    skipped = getattr(tagger, 'skipped_dim_mismatch', 0)
+    if skipped:
+        logger.warning(
+            "%d photo(s) skipped: their stored embedding does not match this "
+            "tagger's text tower. They stay untagged until re-embedded.", skipped)
+    return tagged_count
 
 
 def run_tagging(db_path, tagger, config):
@@ -190,16 +194,9 @@ def main():
     logger.info("Tagger initialized with %d tag categories", len(tagger.tag_vocabulary))
 
     # Count photos to tag
-    conn = sqlite3.connect(args.db)
-    if args.force:
-        count = conn.execute('''
-            SELECT COUNT(*) FROM photos WHERE clip_embedding IS NOT NULL
-        ''').fetchone()[0]
-    else:
-        count = conn.execute(f'''
-            SELECT COUNT(*) FROM photos WHERE {UNTAGGED_PREDICATE}
-        ''').fetchone()[0]
-    conn.close()
+    predicate = "clip_embedding IS NOT NULL" if args.force else UNTAGGED_PREDICATE
+    with closing(sqlite3.connect(args.db)) as conn:
+        count = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {predicate}").fetchone()[0]
 
     mode = "[FORCE] Re-tagging all" if args.force else "Found"
     logger.info("%s %d photos to tag", mode, count)

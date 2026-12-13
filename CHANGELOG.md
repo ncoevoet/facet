@@ -7,6 +7,7 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
+- **Tagging existing photos no longer loads every embedding at once.** Completed batches stay saved if tagging stops. Use `--tag-untagged` to fill gaps or repeat `tag_existing.py --force` to replace existing tags.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 
