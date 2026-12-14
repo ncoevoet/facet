@@ -1232,16 +1232,32 @@ class TestUpgradeDbIqaStep:
 
 
 class TestRefusedPassExit:
-    def test_a_pass_that_processed_nothing_exits_nonzero(self):
-        tree = ast.parse((ROOT / 'facet.py').read_text(encoding='utf-8'))
-        run_scan = next(n for n in ast.walk(tree)
-                        if isinstance(n, ast.FunctionDef) and n.name == '_run_scan_pipeline')
-        guards = [n for n in ast.walk(run_scan)
-                  if isinstance(n, ast.If) and ast.unparse(n.test) == 'processed == 0']
-        assert guards, "no `processed == 0` guard after run_single_pass"
-        assert any(isinstance(c, ast.Call) and getattr(c.func, 'id', '') == 'exit'
-                   and ast.unparse(c.args[0]) == '1'
-                   for g in guards for c in ast.walk(g))
+    def test_a_pass_that_processed_nothing_exits_nonzero(self, tmp_path, monkeypatch):
+        from PIL import Image
+
+        import facet
+        from db.connection import get_connection
+        from db.schema import init_database
+        from tests.test_still_image_formats import _FakeFacet
+
+        db = str(tmp_path / 'scan.db')
+        init_database(db)
+        photo = tmp_path / 'one.jpg'
+        Image.new('RGB', (8, 8)).save(photo)
+        # Keep the real pass dispatcher: commercial mode refuses TOPIQ before loading it.
+        monkeypatch.setenv('FACET_LICENSING_MODE', 'commercial')
+        monkeypatch.setattr('processing.scorer.Facet', _FakeFacet)
+        monkeypatch.setattr('models.model_manager.ModelManager', lambda config: object())
+        monkeypatch.setattr('plugins.init_global_plugin_manager', lambda **kwargs: None)
+        monkeypatch.setattr(sys, 'argv', ['facet.py', str(photo), '--db', db, '--pass', 'quality-iaa'])
+
+        with pytest.raises(SystemExit) as result:
+            facet.main()
+        assert result.value.code == 1
+        with get_connection(db, row_factory=False) as conn:
+            assert conn.execute('SELECT mode, status, job_status FROM scan_runs').fetchall() == [
+                ('pass:quality-iaa', 'failed', 'failed'),
+            ]
 
 
 # ---------------------------------------------------------------------------
