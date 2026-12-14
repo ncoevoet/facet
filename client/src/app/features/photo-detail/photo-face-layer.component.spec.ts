@@ -3,7 +3,7 @@ import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { Router } from '@angular/router';
-import { of, Subject, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { GalleryStore } from '../gallery/gallery.store';
@@ -28,7 +28,7 @@ describe('PhotoFaceLayerComponent', () => {
   let mockStore: { assignFace: Mock; createPerson: Mock; unassignPerson: Mock; reloadPersonOptions: Mock };
   let mockSnackBar: { open: Mock };
   let openSpy: MockInstance;
-  let mockRouter: { navigate: Mock; url: string };
+  let mockRouter: { navigate: Mock; url: string; events: typeof NEVER };
 
   async function render(rows: PhotoFaceRow[] = ROWS, width: number | null = 1000, height: number | null = 500) {
     mockApi.get.mockReturnValue(of({ faces: rows }));
@@ -78,7 +78,7 @@ describe('PhotoFaceLayerComponent', () => {
       reloadPersonOptions: vi.fn(async () => undefined),
     };
     mockSnackBar = { open: vi.fn() };
-    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/photo?path=x' };
+    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/photo?path=x', events: NEVER };
     TestBed.configureTestingModule({
       imports: [PhotoFaceLayerComponent],
       providers: [

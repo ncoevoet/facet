@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { FaceOutlinePreferences } from '../../core/services/face-outline-preferences.service';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
@@ -1121,6 +1122,7 @@ export class GalleryFilterSidebarComponent {
   readonly store = inject(GalleryStore);
   readonly auth = inject(AuthService);
   private dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private albumService = inject(AlbumService);
   private readonly filterPins = inject(FilterPinsService);
   private readonly injector = inject(Injector);
@@ -1748,7 +1750,8 @@ export class GalleryFilterSidebarComponent {
   }
 
   openGpsFilterMap(): void {
-    import('./gps-filter-map-dialog.component').then(m => {
+    this.loadAction(() => import('./gps-filter-map-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.GpsFilterMapDialogComponent, {
         width: '95vw',
         maxWidth: '600px',
@@ -1776,7 +1779,8 @@ export class GalleryFilterSidebarComponent {
   }
 
   openFolderPicker(): void {
-    import('./folder-picker-dialog.component').then(m => {
+    this.loadAction(() => import('./folder-picker-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.FolderPickerDialogComponent, {
         width: '95vw',
         maxWidth: '600px',

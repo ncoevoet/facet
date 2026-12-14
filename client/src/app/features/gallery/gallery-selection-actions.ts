@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { DestroyRef, Injector, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -53,6 +54,7 @@ export class GallerySelectionActions {
   private readonly downloadProgress = inject(DownloadProgressService);
   private readonly albumService = inject(AlbumService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly journal = inject(UserActivityJournal);
@@ -259,7 +261,9 @@ export class GallerySelectionActions {
         loaded++;
         observed.set(value, (observed.get(value) ?? 0) + 1);
       }
-      const { BatchRatingDialogComponent } = await import('./batch-rating-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./batch-rating-dialog.component'), guard.current);
+      if (!loadedAction) return;
+      const { BatchRatingDialogComponent } = loadedAction;
       if (!guard.current() || !target.current() || this.auth.token !== token) return;
       const ref = this.dialog.open(BatchRatingDialogComponent, { width: '95vw', maxWidth: '540px', data: {
         paths, rating, loaded, wholeView: target.viewScoped, observed: [...observed].map(([rating, count]) => ({ rating, count })),
@@ -430,7 +434,9 @@ export class GallerySelectionActions {
     if (!viewScoped && !data.paths.length) return;
     const liveness = this.staleness.create(this.destroyRef, { track: 'status' });
     try {
-      const { CaptureDateDialogComponent } = await import('../photo-detail/capture-date-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
+      if (!loadedAction) return;
+      const { CaptureDateDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       this.dialog.open(CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
     } finally { liveness.dispose(); }
@@ -451,7 +457,9 @@ export class GallerySelectionActions {
       if (current() && selectionIdentity() === originalSelection) this.store.clearSelection();
     };
     try {
-      const { GpsEditDialogComponent } = await import('../photo-detail/gps-edit-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
+      if (!loadedAction) return;
+      const { GpsEditDialogComponent } = loadedAction;
       if (!current()) return;
       this.dialog.open(GpsEditDialogComponent, {
         width: '95vw', maxWidth: '640px',
@@ -490,7 +498,9 @@ export class GallerySelectionActions {
         observation: observeManualTags(this.store.photos().filter(photo => selected.has(photo.path))),
         onSettled: result => { void repair(result); },
       };
-      const { ManualTagsDialogComponent } = await import('./manual-tags-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
+      if (!loadedAction) return;
+      const { ManualTagsDialogComponent } = loadedAction;
       if (!liveness.current() || !target.current() || this.auth.token !== token) return;
       const ref = this.dialog.open<InstanceType<typeof ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(ManualTagsDialogComponent, {
         width: '95vw', maxWidth: '600px', closeOnNavigation: false, data,
@@ -520,7 +530,9 @@ export class GallerySelectionActions {
     try {
       // Taken before the dialog: the reload after a cull may drop these rows.
       const culled = explicit ? this.store.photos().filter(p => paths.includes(p.path)) : [];
-      const { CullDialogComponent, CULL_DIALOG_SIZE } = await import('./cull-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'), current);
+      if (!loadedAction) return;
+      const { CullDialogComponent, CULL_DIALOG_SIZE } = loadedAction;
       if (!current()) return;
       const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
@@ -605,7 +617,9 @@ export class GallerySelectionActions {
     if (lone && !loaded.length) return;
     const hasSiblings = loaded.some(p =>
       !!p.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(p.sequence_kind));
-    const { PhotoDeleteDialogComponent } = await import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
+    if (!loadedAction) return;
+    const { PhotoDeleteDialogComponent } = loadedAction;
     const ref = this.dialog.open(PhotoDeleteDialogComponent, {
       ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
       data: {

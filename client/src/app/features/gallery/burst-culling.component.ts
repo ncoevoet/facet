@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { localSettings } from '../../shared/utils/local-settings';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
 import { RecomputePoller } from '../../shared/utils/recompute-poller';
@@ -1695,6 +1696,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly pageContext = inject(PageContextService);
   private readonly destroyRef = inject(DestroyRef);
   private trashOpening = false;
@@ -1849,7 +1851,9 @@ export class BurstCullingComponent implements OnDestroy {
       && this.visibleGroups().some(item => this.cull.groupKey(item) === this.cull.groupKey(captured)
         && item.sequence_kind === captured.sequence_kind
         && photoSignature(item) === photoSignature(captured));
-    const { ConfirmDialogComponent } = await import('../../shared/components/confirm-dialog/confirm-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'), current);
+    if (!loadedAction) return;
+    const { ConfirmDialogComponent } = loadedAction;
     if (!current()) return;
     const wholeKind = wholeKindOf(captured);
     const memberKinds = captured.photos.flatMap(photo => photo.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(photo.sequence_kind) ? [photo.sequence_kind] : []);
@@ -2727,7 +2731,9 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = await import('./cull-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'));
+      if (!loadedAction) return;
+      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = loadedAction;
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
@@ -3352,8 +3358,11 @@ export class BurstCullingComponent implements OnDestroy {
   protected async editSuggestion(group: CullingGroup): Promise<void> {
     if (!this.stacksMode() || this.cull.stackBusy() || !this.auth.isEdition() || this.secondaryEditor || !this.cull.groups().includes(group)) return;
     const current = this.pageSession();
-    const { StackDialogComponent } = await import('./stack-dialog.component');
-    const { SKIP_SUGGESTION } = await import('./stack-editor-host');
+    const loadedAction = await this.loadAction(() => Promise.all([
+      import('./stack-dialog.component'), import('./stack-editor-host'),
+    ]), current);
+    if (!loadedAction) return;
+    const [{ StackDialogComponent }, { SKIP_SUGGESTION }] = loadedAction;
     if (!current() || this.dialog.openDialogs.length || !this.cull.groups().includes(group)) return;
     const focused = this.lightboxGroupId() === this.cull.groupKey(group)
       ? group.photos[this.effectiveLightboxIndex()]?.path : group.photos[this.selectedPhotoIndex()]?.path;

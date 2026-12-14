@@ -595,6 +595,7 @@
     "access_denied": "Accès refusé",
     "edition_expired": "Le mode édition n'est plus actif - déverrouillez Édition et réessayez",
     "server_error": "Erreur serveur — veuillez réessayer",
+    "action_load_failed": "Impossible de charger cette action. Réessayez ou rechargez la page.",
     "action_failed": "Échec de l'action — modification annulée",
     "library_busy": "La bibliothèque est occupée, sans doute par une mise à niveau ponctuelle — les modifications ne peuvent pas être enregistrées pour l'instant ; réessayez dans un moment",
     "server_detail": "Message du serveur :"

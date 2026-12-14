@@ -11,8 +11,10 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **Long scans on a Mac stop growing into swap** ([#596](https://github.com/ncoevoet/facet/issues/596)). On macOS the memory reading leaves out what the kernel has swapped out, so the chunk auto-tuner could keep growing the number of photos decoded at once, up to 128, while swap climbed. A chunk during which swap use grows by more than 256 MB now shrinks the next one by 25%, and the chunk size does not grow again in that scan. Other platforms are unchanged.
+- If a dialog or the mobile actions sheet fails to load, the viewer now suggests trying again or reloading the page.
 - **Single-pass scans limit how many scored photos wait for a database write.** If saving slows down, scoring pauses before thumbnails and embeddings can pile up in memory.
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
+- **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
 - **Tagging existing photos no longer loads every embedding at once.** Completed batches stay saved if tagging stops. Use `--tag-untagged` to fill gaps or repeat `tag_existing.py --force` to replace existing tags.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09

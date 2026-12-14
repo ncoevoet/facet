@@ -53,6 +53,7 @@ for _path in (str(TESTDB_DIR), str(REPO_ROOT)):
         sys.path.insert(0, _path)
 
 import reference_common as rc  # noqa: E402
+from db.connection import read_only_uri  # noqa: E402
 from db.schema import PHOTOS_COLUMNS  # noqa: E402
 
 GOLDEN_VERSION = 1
@@ -165,7 +166,7 @@ def path_to_id(manifest):
 def connect_readonly(db):
     if not Path(db).exists():
         raise SetupError(f"database {db} does not exist")
-    return sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)
+    return sqlite3.connect(read_only_uri(db), uri=True)
 
 
 def assert_db_in_set(db, set_dir):

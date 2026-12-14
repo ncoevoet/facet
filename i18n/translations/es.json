@@ -595,6 +595,7 @@
     "access_denied": "Acceso denegado",
     "edition_expired": "El modo edición ya no está activo - desbloquea Edición e inténtalo de nuevo",
     "server_error": "Error del servidor — por favor inténtelo de nuevo",
+    "action_load_failed": "No se pudo cargar esta acción. Vuelve a intentarlo o recarga la página.",
     "action_failed": "Error en la acción — cambio revertido",
     "library_busy": "La biblioteca está ocupada, probablemente terminando una actualización única — ahora no se pueden guardar cambios; inténtelo de nuevo en un momento",
     "server_detail": "Mensaje del servidor:"

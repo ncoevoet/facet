@@ -284,6 +284,8 @@ Usa **Stato revisione → Da esaminare** nella galleria per smaltire le foto non
 
 ## Funzionalità della galleria
 
+Se una finestra di dialogo o il pannello Azioni mobile non si carica, riprova l’azione. Se la galleria è stata aggiornata mentre la scheda era aperta, salva le modifiche in sospeso e ricarica la pagina per ottenere la versione corrente.
+
 ### Pile di foto manuali
 
 Seleziona **2–1000 foto esplicite**, poi **Impila foto** nella barra di selezione o premi **S** per aprire l’editor a pagina intera in `/stacks/edit`. La selezione dell’intera vista non crea pile. S apre un’anteprima, senza salvare direttamente. Menu utente → **Personalizza le scorciatoie** cambia il tasto della galleria; il suggerimento, Aiuto e il riferimento `?` mostrano quello attuale. Se una configurazione precedente usa già S, viene mantenuta e Impila rimane **Non assegnato** finché non scegli un tasto libero. Servono permessi di modifica. Una foto appartiene a una sola pila per proprietario. La pagina centra un’anteprima con zoom sopra una striscia di miniature permanente. Fai clic su una miniatura o usa `←`/`→` per selezionare una foto, poi i suoi comandi di copertina, ordine o rimozione dalla pila. Pulsante zoom, rotellina o doppio clic mostrano i dettagli.

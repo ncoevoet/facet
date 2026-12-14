@@ -190,7 +190,8 @@ def _warn_face_model_mismatch(db_path, active_model):
     if not os.path.exists(db_path):
         return
     try:
-        uri = pathlib.Path(db_path).resolve().as_uri() + "?mode=ro"
+        from db.connection import read_only_uri
+        uri = read_only_uri(db_path)
         conn = sqlite3.connect(uri, uri=True)
         try:
             rows = mismatched_face_models(conn, active_model)
@@ -589,14 +590,14 @@ def verify_onnx_runtime():
 
 def _stored_embedding_dim(db_path):
     """Width of the library's stored embeddings (one row read, never a scan), or None."""
-    import pathlib
     import sqlite3
 
     from db.schema import detect_embedding_dim
     if not db_path or not os.path.exists(db_path):
         return None
     try:
-        conn = sqlite3.connect(pathlib.Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        from db.connection import read_only_uri
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         try:
             return detect_embedding_dim(conn)
         finally:

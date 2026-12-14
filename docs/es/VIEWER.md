@@ -284,6 +284,8 @@ Usa **Estado de revisión → Por revisar** en la galería para recorrer las fot
 
 ## Funciones de la galería
 
+Si un cuadro de diálogo o la hoja de Acciones móvil no se carga, vuelve a intentar la acción. Si el visor se actualizó mientras la pestaña estaba abierta, guarda las ediciones pendientes y recarga la página para obtener la versión actual.
+
 ### Pilas de fotos manuales
 
 Selecciona **2–1000 fotos explícitas** y elige **Apilar fotos** en la barra o pulsa **S** para abrir el editor de página completa en `/stacks/edit`. Una selección de toda la vista no crea pilas. S abre una vista previa; nunca guarda directamente. Menú de usuario → **Personalizar atajos** cambia la tecla de la galería; la ayuda emergente, Ayuda y la referencia `?` muestran la tecla actual. Si una configuración anterior ya usa S, se conserva y Apilar queda **Sin asignar** hasta elegir una tecla libre. Se requieren permisos de edición. Cada foto pertenece a una pila por propietario. La página centra una vista previa con zoom sobre una tira de miniaturas permanente. Pulsa una miniatura o usa `←`/`→` para enfocar una foto y sus controles de portada, orden o eliminación de la pila. El botón de zoom, la rueda o un doble clic permiten examinar los detalles.

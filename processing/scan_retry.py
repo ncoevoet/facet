@@ -63,11 +63,12 @@ def capture_retry_plan(db_path, config_path, run_id):
         raise RetryPlanError('Choose a positive scan run ID')
     # Import the same runtime-supported formats used by the normal scan walk.
     from utils.image_loading import HEIF_EXTENSIONS, JPEG_EXTENSIONS, RAW_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS
+    from db.connection import read_only_uri
 
     try:
         database = Path(db_path).resolve(strict=True)
         identity = _database_identity(database)
-        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as conn:
+        with closing(sqlite3.connect(read_only_uri(database), uri=True)) as conn:
             conn.execute('BEGIN')
             run = conn.execute(
                 'SELECT id, started_at, finished_at, status, mode, args_json '

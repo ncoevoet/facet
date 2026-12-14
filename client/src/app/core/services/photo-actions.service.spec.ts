@@ -1,3 +1,4 @@
+import { ErrorHandler } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
@@ -91,6 +92,28 @@ describe('PhotoActionsService', () => {
   });
 
   describe('refreshPhotos', () => {
+    it('reports a failed import once and lets the next click open the dialog', async () => {
+      const failure = new TypeError('lazy chunk missing');
+      const report = vi.spyOn(TestBed.inject(ErrorHandler), 'handleError').mockImplementation(() => {});
+      const loaded = await import('../../features/photo-detail/photo-refresh-dialog.component');
+      vi.spyOn(service as unknown as { loadRefreshDialog(): Promise<typeof loaded> }, 'loadRefreshDialog')
+        .mockRejectedValueOnce(failure).mockResolvedValueOnce(loaded);
+      expect(await service.refreshPhotos(['/a.jpg'])).toEqual([]);
+      expect(mockDialog.open).not.toHaveBeenCalled();
+      expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
+      expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+      mockDialog.open.mockReturnValue({ afterClosed: () => of(['/a.jpg']), componentInstance: {} });
+      expect(await service.refreshPhotos(['/a.jpg'])).toEqual(['/a.jpg']);
+      expect(mockDialog.open).toHaveBeenCalledExactlyOnceWith(loaded.PhotoRefreshDialogComponent, expect.anything());
+      expect(mockStore.refreshPaths).toHaveBeenCalledExactlyOnceWith(['/a.jpg']);
+    });
+
+    it('does not describe a dialog error as a loading failure', async () => {
+      mockDialog.open.mockImplementationOnce(() => { throw new Error('dialog failed'); });
+      await expect(service.refreshPhotos(['/a.jpg'])).rejects.toThrow('dialog failed');
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+    });
+
     it('suppresses a lazy launch after real router navigation', async () => {
       const loaded = await import('../../features/photo-detail/photo-refresh-dialog.component');
       let finish!: (module: typeof loaded) => void;
@@ -142,6 +165,20 @@ describe('PhotoActionsService', () => {
   });
 
   describe('openAddPerson', () => {
+    it('reports a missing second chunk without creating or assigning anyone', async () => {
+      const failure = new TypeError('person selector unavailable');
+      const report = vi.spyOn(TestBed.inject(ErrorHandler), 'handleError').mockImplementation(() => {});
+      vi.spyOn(service as unknown as { loadPersonSelector(): Promise<unknown> }, 'loadPersonSelector')
+        .mockRejectedValueOnce(failure);
+      mockDialog.open.mockReturnValueOnce({ afterClosed: () => of({ id: 10 }) });
+      service.openAddPerson(mockPhoto);
+      await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(failure));
+      expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
+      expect(mockDialog.open).toHaveBeenCalledTimes(1);
+      expect(mockStore.createPerson).not.toHaveBeenCalled();
+      expect(mockStore.assignFace).not.toHaveBeenCalled();
+    });
+
     it('does not submit a selection captured before switching accounts', async () => {
       const selected = new Subject<unknown>();
       mockDialog.open
