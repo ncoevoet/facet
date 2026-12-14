@@ -495,6 +495,8 @@ Auf CUDA kodieren die SigLIP-Profile (`12gb`, `16gb`, `24gb`) das Tag-Vokabular 
 
 Der Verschlagwortungsschritt am Ende eines Scans wird übersprungen, wenn `tagging.enabled` auf `false` steht oder kein Foto auf Tags wartet.
 
+Dieser Schritt, `python facet.py --tag-untagged` und `python tag_existing.py` lesen gespeicherte Embeddings und speichern Tags stapelweise. Bei einer Unterbrechung bleiben abgeschlossene Stapel gespeichert. Führen Sie `python facet.py --tag-untagged` aus, um Fotos zu verarbeiten, denen noch Tags fehlen. Wenn Sie vorhandene Tags mit `python tag_existing.py --force` ersetzt haben, wiederholen Sie diesen Befehl, um alle Fotos mit Embeddings neu zu verschlagworten.
+
 ## Datenbankvalidierung
 
 | Befehl | Beschreibung |

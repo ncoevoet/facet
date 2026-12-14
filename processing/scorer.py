@@ -3,6 +3,7 @@ Facet scoring engine.
 
 Facet class and supporting functions extracted from facet.py.
 """
+from collections.abc import Iterable, Iterator
 from typing import Any
 import array
 import os
@@ -354,6 +355,44 @@ def _sanitize_exif_numeric(exif_data):
     return exif_data
 
 
+_MAINTENANCE_PAGE_SIZE = 64
+
+
+def _maintenance_rows(
+    conn: sqlite3.Connection, columns: str, table: str, where: str,
+) -> tuple[int, Iterator[sqlite3.Row]]:
+    """Page the ``where`` rows of ``table`` by rowid. Finish each SELECT before
+    the caller updates the same table or commits a batch. Stop at the original
+    upper bound even if photos are added during the pass. All SQL fragments are
+    internal.
+    """
+    total, first, last = conn.execute(
+        f"SELECT COUNT(*), MIN(rowid), MAX(rowid) FROM {table} WHERE {where}"
+    ).fetchone()
+
+    def pages() -> Iterator[sqlite3.Row]:
+        start = first
+        while start is not None and start <= last:
+            rows = conn.execute(
+                f"SELECT rowid AS page_id, {columns} FROM {table} "
+                f"WHERE ({where}) AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
+                (start, last, _MAINTENANCE_PAGE_SIZE),
+            ).fetchall()
+            if not rows:
+                break
+            start = rows[-1]['page_id'] + 1
+            yield from rows
+            del rows
+
+    return total, pages()
+
+
+def _thumbnail_rows(conn: sqlite3.Connection, desc: str) -> Iterable[sqlite3.Row]:
+    total, rows = _maintenance_rows(conn, "path, thumbnail", "photos", "thumbnail IS NOT NULL")
+    logger.info("Found %s photos with thumbnails", total)
+    return tqdm(rows, total=total, desc=desc)
+
+
 def fix_thumbnail_rotation(db_path):
     """
     Fix thumbnail rotation by reading EXIF orientation from original files
@@ -371,21 +410,13 @@ def fix_thumbnail_rotation(db_path):
     logger.info("Fixing thumbnail rotation using EXIF orientation data...")
 
     with get_connection(db_path) as conn:
-        # Get all photos with thumbnails
-        cursor = conn.execute(
-            "SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL"
-        )
-        photos = cursor.fetchall()
-
-        logger.info("Found %d photos with thumbnails", len(photos))
-
         updated = 0
         skipped = 0
         missing = 0
         errors = 0
 
         try:
-            for row in tqdm(photos, desc="Fixing rotations"):
+            for row in _thumbnail_rows(conn, "Fixing rotations"):
                 photo_path = row['path']
                 thumbnail_bytes = row['thumbnail']
 
@@ -2165,17 +2196,11 @@ class Facet:
         logger.info("Recomputing composition scores from stored thumbnails...")
 
         with get_connection(self.db_path) as conn:
-            cursor = conn.execute("SELECT path, thumbnail, face_count FROM photos WHERE thumbnail IS NOT NULL")
-            rows = list(cursor.fetchall())
-
-            logger.info("Found %s photos with thumbnails", len(rows))
-
             updated = 0
             decode_failed = 0
-            for row in tqdm(rows, desc="Recomputing composition"):
+            for row in _thumbnail_rows(conn, "Recomputing composition"):
                 path = row['path']
                 thumbnail_blob = row['thumbnail']
-                row['face_count'] or 0
 
                 if not thumbnail_blob:
                     continue
@@ -2237,29 +2262,23 @@ class Facet:
         ``compute(row, landmarks)`` per face. Returns
         ``(results, total_faces, no_landmark_count, decode_errors)``.
         """
-        import numpy as np
-        from tqdm import tqdm
-
+        results = []
+        decode_errors = 0
         with get_connection(db_path) as conn:
-            rows = conn.execute(
-                f"SELECT {select_cols} FROM faces "
-                f"WHERE landmark_2d_106 IS NOT NULL{where_extra}"
-            ).fetchall()
+            total, rows = _maintenance_rows(
+                conn, select_cols, "faces", f"landmark_2d_106 IS NOT NULL{where_extra}")
             no_landmark_count = conn.execute(
                 "SELECT COUNT(*) FROM faces WHERE landmark_2d_106 IS NULL"
             ).fetchone()[0]
-
-        results = []
-        decode_errors = 0
-        for row in tqdm(rows, desc=desc):
-            try:
-                landmarks = np.frombuffer(
-                    row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
-            except (ValueError, TypeError):
-                decode_errors += 1
-                continue
-            results.append(compute(row, landmarks))
-        return results, len(rows), no_landmark_count, decode_errors
+            for row in tqdm(rows, total=total, desc=desc):
+                try:
+                    landmarks = np.frombuffer(
+                        row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
+                except (ValueError, TypeError):
+                    decode_errors += 1
+                    continue
+                results.append(compute(row, landmarks))
+        return results, len(results) + decode_errors, no_landmark_count, decode_errors
 
     def recompute_blink_detection(self):
         """
@@ -2444,29 +2463,13 @@ class Facet:
         scorer = SAMPNetScorer()
 
         with get_connection(self.db_path) as conn:
-            cursor = conn.execute("SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL")
-            rows = list(cursor.fetchall())
-
-            logger.info("Found %s photos with thumbnails", len(rows))
-
-            # Check thumbnail sizes for a sample to warn user
-            if rows:
-                sample_blob = rows[0]['thumbnail']
-                img_array = np.frombuffer(sample_blob, dtype=np.uint8)
-                img_cv = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-                if img_cv is not None:
-                    h, w = img_cv.shape[:2]
-                    if min(h, w) < 384:
-                        logger.warning("WARNING: Thumbnails are %sx%s, but SAMP-Net requires 384x384 minimum.", w, h)
-                        logger.info("         Run a full rescan with --force to generate larger thumbnails.")
-                        logger.info("         Proceeding with upscaling (results may be less accurate)...")
-
+            checked_size = False
             updated = 0
             decode_failed = 0
             batched_paths = []
             batched_images = []
 
-            for row in tqdm(rows, desc="Processing SAMP-Net"):
+            for row in _thumbnail_rows(conn, "Processing SAMP-Net"):
                 path = row['path']
                 thumbnail_blob = row['thumbnail']
 
@@ -2483,6 +2486,15 @@ class Facet:
                 except Exception:
                     decode_failed += 1
                     continue
+
+                # Sample the first decodable thumbnail without decoding it twice.
+                if not checked_size:
+                    checked_size = True
+                    h, w = img_cv.shape[:2]
+                    if min(h, w) < 384:
+                        logger.warning("WARNING: Thumbnails are %sx%s, but SAMP-Net requires 384x384 minimum.", w, h)
+                        logger.info("         Run a full rescan with --force to generate larger thumbnails.")
+                        logger.info("         Proceeding with upscaling (results may be less accurate)...")
 
                 # Convert BGR to RGB for PIL
                 img_rgb = cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB)

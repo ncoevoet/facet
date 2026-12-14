@@ -495,6 +495,8 @@ Sur CUDA, les profils SigLIP (`12gb`, `16gb`, `24gb`) encodent désormais le voc
 
 L'étape d'étiquetage en fin d'analyse est ignorée quand `tagging.enabled` vaut `false` ou qu'aucune photo n'attend d'étiquettes.
 
+Cette étape, `python facet.py --tag-untagged` et `python tag_existing.py` lisent les embeddings enregistrés et sauvegardent les étiquettes par lots. En cas d'interruption, les lots terminés restent enregistrés. Lancez `python facet.py --tag-untagged` pour traiter les photos encore sans étiquettes. Si vous remplaciez les étiquettes existantes avec `python tag_existing.py --force`, relancez cette commande pour réétiqueter toutes les photos ayant un embedding.
+
 ## Validation de la base de données
 
 | Commande | Description |
