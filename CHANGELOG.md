@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Thumbnail rotation, composition rescoring and face landmark calculations use less memory on large libraries.** They read the stored thumbnails or landmarks in small batches.
+
 ### Fixed
 
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
