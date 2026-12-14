@@ -18,6 +18,7 @@ from db.ignored_faces import filter_detected_faces
 from db.schema import FACES_INSERT_SQL, face_upsert_row
 from processing.progress import emit_progress
 from faces.redetection import face_snapshot, apply_redetection, RedetectionRefused
+from utils.exit_codes import ERROR_EXIT_CODE, SUCCESS_EXIT_CODE
 
 logger = logging.getLogger(__name__)
 TERMINAL = frozenset({'completed', 'partial', 'cancelled', 'failed'})
@@ -117,7 +118,7 @@ def run_face_update(db_path, config, job_id, *, analyzer_factory=None, loader=No
         if row[2]:
             conn.execute("UPDATE face_update_jobs SET state='cancelled',finished_at=CURRENT_TIMESTAMP WHERE job_id=?", (job_id,))
             conn.commit()
-            return 0
+            return SUCCESS_EXIT_CODE
         conn.execute("UPDATE face_update_jobs SET state='running',started_at=CURRENT_TIMESTAMP WHERE job_id=?", (job_id,))
         conn.commit()
     try:
@@ -125,14 +126,14 @@ def run_face_update(db_path, config, job_id, *, analyzer_factory=None, loader=No
             stop_now = _stop_requested(conn, job_id)
         if stop_now:
             _finish(db_path, job_id, 'cancelled')
-            return 0
+            return SUCCESS_EXIT_CODE
         if active_embedding_model(config) != model:
             _finish(db_path, job_id, 'failed', 'model_changed')
-            return 1
+            return ERROR_EXIT_CODE
         if row[3] == 0:
             repair_person_matches(db_path, model, job_id)
             _finish(db_path, job_id, 'completed')
-            return 0
+            return SUCCESS_EXIT_CODE
         if analyzer_factory is None:
             from models.model_manager import build_face_analyzer, build_permissive_face_analyzer
             from utils.device import get_device
@@ -143,7 +144,7 @@ def run_face_update(db_path, config, job_id, *, analyzer_factory=None, loader=No
         ensure = getattr(analyzer, 'ensure_models', None)
         if not analyzer.available or (ensure is not None and not ensure()):
             _finish(db_path, job_id, 'failed', 'model_unavailable')
-            return 1
+            return ERROR_EXIT_CODE
         if loader is None:
             from utils import load_image_from_path
             loader = load_image_from_path
@@ -162,7 +163,7 @@ def run_face_update(db_path, config, job_id, *, analyzer_factory=None, loader=No
                     conn.commit()
                     repair_person_matches(db_path, model, job_id)
                     _finish(db_path, job_id, 'partial' if failed else 'completed')
-                    return 1 if failed else 0
+                    return ERROR_EXIT_CODE if failed else SUCCESS_EXIT_CODE
                 path = pending[0]
                 try:
                     stamp = _stamp(path)
@@ -225,7 +226,7 @@ def run_face_update(db_path, config, job_id, *, analyzer_factory=None, loader=No
                 emit_progress('faces', current=processed, total=total)
         repair_person_matches(db_path, model, job_id)
         _finish(db_path, job_id, 'cancelled')
-        return 0
+        return SUCCESS_EXIT_CODE
     except BaseException as exc:
         try:
             repair_person_matches(db_path, model, job_id)

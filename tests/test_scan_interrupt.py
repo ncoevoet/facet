@@ -78,7 +78,7 @@ def test_keyboard_interrupt_skips_post_processing(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit) as exc_info:
         facet.main()
-    assert exc_info.value.code == facet.INTERRUPTED_EXIT_CODE
+    assert exc_info.value.code == 130  # Status observed by the supervising process.
 
     assert calls["process_bursts"] == 0
     assert calls["run_tagging"] == 0

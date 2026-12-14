@@ -2,9 +2,24 @@
 
 > 🌐 [English](../COMMANDS.md) · **Français** · [Deutsch](../de/COMMANDS.md) · [Italiano](../it/COMMANDS.md) · [Español](../es/COMMANDS.md) · [Português](../pt/COMMANDS.md) · [简体中文](../zh/COMMANDS.md)
 
-[Analyse](#analyse) · [Aperçu et export](#aperçu-et-export) · [Opérations de recalcul](#opérations-de-recalcul) · [Reconnaissance faciale](#reconnaissance-faciale) · [Gestion des miniatures](#gestion-des-miniatures) · [Diagnostics](#diagnostics) · [Informations sur les modèles](#informations-sur-les-modèles) · [Optimisation des poids](#optimisation-des-poids-comparaison-par-paires) · [Configuration](#configuration) · [Étiquetage](#étiquetage) · [Validation de la base de données](#validation-de-la-base-de-données) · [Maintenance de la base de données](#maintenance-de-la-base-de-données) · [Visionneuse web](#visionneuse-web) · [Flux de travail courants](#flux-de-travail-courants)
+[Codes de sortie](#codes-de-sortie) · [Analyse](#analyse) · [Aperçu et export](#aperçu-et-export) · [Opérations de recalcul](#opérations-de-recalcul) · [Reconnaissance faciale](#reconnaissance-faciale) · [Gestion des miniatures](#gestion-des-miniatures) · [Diagnostics](#diagnostics) · [Informations sur les modèles](#informations-sur-les-modèles) · [Optimisation des poids](#optimisation-des-poids-comparaison-par-paires) · [Configuration](#configuration) · [Étiquetage](#étiquetage) · [Validation de la base de données](#validation-de-la-base-de-données) · [Maintenance de la base de données](#maintenance-de-la-base-de-données) · [Visionneuse web](#visionneuse-web) · [Flux de travail courants](#flux-de-travail-courants)
 
 > Étiquettes d'exigence utilisées ci-dessous : `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (profil VRAM). Voir la [matrice des fonctionnalités](INSTALLATION.md#exigences-par-fonctionnalité).
+
+## Codes de sortie
+
+Les superviseurs doivent interpréter le statut en tenant compte de la commande exécutée.
+
+| Code | Signification |
+|------|---------|
+| `0` | Succès, y compris une analyse sans rien de nouveau à traiter. |
+| `1` | Échec d'une condition préalable ou à l'exécution, y compris un fichier de verrou inutilisable. |
+| `2` | Arguments invalides rejetés par l'analyseur de ligne de commande, ou plan de relance invalide. Pour `validate_db.py --auto-fix`, une réparation a échoué. |
+| `3` | Avec `--copy-keepers`, une copie a échoué ou toutes les photos conservées ont été ignorées, y compris en aperçu. Avec `validate_db.py`, des problèmes subsistent. |
+| `4` | L'analyse avait des photos à traiter mais n'en a enregistré aucune : chaque fichier a échoué ou un modèle requis ne s'est jamais chargé. Une analyse dont le thread GPU est mort, ou un `--pass` que la licence commerciale refuse, se termine plutôt avec `1`. |
+| `5` | L'analyse n'a pu lire aucune des racines fournies. |
+| `75` | Un autre travail détient le verrou de la bibliothèque. Réessayez plus tard. |
+| `130` | Une analyse, un rafraîchissement des miniatures ou un échange de piles Immich a été interrompu. |
 
 ## Analyse
 

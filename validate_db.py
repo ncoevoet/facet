@@ -14,7 +14,7 @@ import sys
 
 from db import DEFAULT_DB_PATH, get_connection
 from validation import DatabaseValidator
-from utils.exit_codes import VALIDATION_ISSUES_EXIT_CODE
+from utils.exit_codes import AUTO_FIX_FAILED_EXIT_CODE, SUCCESS_EXIT_CODE, VALIDATION_ISSUES_EXIT_CODE
 
 logger = logging.getLogger("facet.validate_db")
 
@@ -79,7 +79,7 @@ def main():
             fixable_results = [r for r in results if r.has_issues and r.fixable]
             if not fixable_results:
                 logger.info("No fixable issues remain.")
-                return VALIDATION_ISSUES_EXIT_CODE if _issues_remain(results) else 0
+                return VALIDATION_ISSUES_EXIT_CODE if _issues_remain(results) else SUCCESS_EXIT_CODE
             if args.auto_fix:
                 logger.info("Auto-fixing all issues...")
                 fix_failures = 0
@@ -101,7 +101,7 @@ def main():
                 if fix_failures:
                     logger.error("%d of %d auto-fix(es) failed. Re-run validation to see what remains.",
                                  fix_failures, len(fixable_results))
-                    return 2
+                    return AUTO_FIX_FAILED_EXIT_CODE
                 logger.info("All auto-fixes applied.")
             else:
                 with get_connection(args.db, row_factory=False) as conn:
@@ -119,7 +119,7 @@ def main():
             validator = DatabaseValidator(args.db)
             results = validator.run_all_checks()
             logger.info(validator.generate_report())
-            return VALIDATION_ISSUES_EXIT_CODE if _issues_remain(results) else 0
+            return VALIDATION_ISSUES_EXIT_CODE if _issues_remain(results) else SUCCESS_EXIT_CODE
         finally:
             lock.release()
     else:
@@ -138,7 +138,7 @@ def main():
     if _issues_remain(results):
         logger.error("Issues remain after this run; see the report above.")
         return VALIDATION_ISSUES_EXIT_CODE
-    return 0
+    return SUCCESS_EXIT_CODE
 
 
 if __name__ == '__main__':
