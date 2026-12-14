@@ -2,12 +2,12 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import time
 from contextlib import closing
 from uuid import uuid4
 
+from db.connection import read_only_uri
 from db.embedding_space import ARCFACE_MODEL, tag_matches
 from utils.path_mapping import mapped_disk_path
 from db.person_carry_over import box_iou, refresh_person_counts
@@ -123,11 +123,11 @@ def filter_detected_faces(conn, path, records, review_states=None):
 
 def preflight_viewer_corrections(source_database, database, path_mapping):
     """An offline refresh must not resurrect a viewer's ignored detections."""
-    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+    with closing(sqlite3.connect(read_only_uri(database), uri=True)) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='ignored_face_detections'").fetchone():
             return
         conn.execute('ATTACH DATABASE ? AS src',
-                     (Path(source_database).resolve().as_uri() + '?mode=ro',))
+                     (read_only_uri(source_database),))
         source_has = conn.execute("SELECT 1 FROM src.sqlite_master WHERE name='ignored_face_detections'").fetchone()
         if source_has and conn.execute(
                 'SELECT 1 FROM main.ignored_face_detections d JOIN src.ignored_face_detections s '

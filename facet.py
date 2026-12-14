@@ -86,6 +86,7 @@ from contextlib import closing
 from pathlib import Path
 from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
+from db.connection import read_only_uri
 from db.render_version import raw_path_predicate
 
 try:
@@ -2628,7 +2629,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
             connection = get_connection(args.db)
         else:
             # A preview must not switch journal mode or migrate a released schema.
-            connection = closing(sqlite3.connect(Path(args.db).resolve().as_uri() + '?mode=ro', uri=True))
+            connection = closing(sqlite3.connect(read_only_uri(args.db), uri=True))
         with connection as conn:
             if not apply:
                 from db.connection import load_sqlite_vec
@@ -4372,7 +4373,7 @@ def main():
         try:
             if args.dry_run:
                 # A preview must not migrate the DB, stamp edit clocks, or commit the caller's writes.
-                connection = closing(sqlite3.connect(Path(args.db).resolve().as_uri() + '?mode=ro', uri=True))
+                connection = closing(sqlite3.connect(read_only_uri(args.db), uri=True))
             else:
                 init_database(args.db)
                 connection = get_connection(args.db)
