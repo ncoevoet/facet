@@ -359,22 +359,23 @@ _MAINTENANCE_PAGE_SIZE = 64
 
 
 def _maintenance_rows(
-    conn: sqlite3.Connection, columns: str, source: str,
+    conn: sqlite3.Connection, columns: str, table: str, where: str,
 ) -> tuple[int, Iterator[sqlite3.Row]]:
-    """Page stored BLOBs by rowid. Finish each SELECT before the caller updates
-    the same table or commits a batch. Stop at the original upper bound even
-    if photos are added during the pass. Both SQL fragments are internal.
+    """Page the ``where`` rows of ``table`` by rowid. Finish each SELECT before
+    the caller updates the same table or commits a batch. Stop at the original
+    upper bound even if photos are added during the pass. All SQL fragments are
+    internal.
     """
     total, first, last = conn.execute(
-        f"SELECT COUNT(*), MIN(rowid), MAX(rowid) FROM {source}"
+        f"SELECT COUNT(*), MIN(rowid), MAX(rowid) FROM {table} WHERE {where}"
     ).fetchone()
 
     def pages() -> Iterator[sqlite3.Row]:
         start = first
         while start is not None and start <= last:
             rows = conn.execute(
-                f"SELECT rowid AS page_id, {columns} FROM {source} "
-                "AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
+                f"SELECT rowid AS page_id, {columns} FROM {table} "
+                f"WHERE ({where}) AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
                 (start, last, _MAINTENANCE_PAGE_SIZE),
             ).fetchall()
             if not rows:
@@ -387,7 +388,7 @@ def _maintenance_rows(
 
 
 def _thumbnail_rows(conn: sqlite3.Connection, desc: str) -> Iterable[sqlite3.Row]:
-    total, rows = _maintenance_rows(conn, "path, thumbnail", "photos WHERE thumbnail IS NOT NULL")
+    total, rows = _maintenance_rows(conn, "path, thumbnail", "photos", "thumbnail IS NOT NULL")
     logger.info("Found %s photos with thumbnails", total)
     return tqdm(rows, total=total, desc=desc)
 
@@ -2265,7 +2266,7 @@ class Facet:
         decode_errors = 0
         with get_connection(db_path) as conn:
             total, rows = _maintenance_rows(
-                conn, select_cols, f"faces WHERE landmark_2d_106 IS NOT NULL{where_extra}")
+                conn, select_cols, "faces", f"landmark_2d_106 IS NOT NULL{where_extra}")
             no_landmark_count = conn.execute(
                 "SELECT COUNT(*) FROM faces WHERE landmark_2d_106 IS NULL"
             ).fetchone()[0]
