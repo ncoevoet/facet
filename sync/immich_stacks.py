@@ -21,6 +21,7 @@ from db.immich_stacks import init_schema
 from db.maintenance import evict_derived_stats_cache
 from db.schema import table_exists
 from sync.immich import ImmichClient, PUSH_ERRORS, map_facet_path, map_immich_path
+from utils.exit_codes import ERROR_EXIT_CODE, INTERRUPTED_EXIT_CODE, SUCCESS_EXIT_CODE
 
 logger = logging.getLogger(__name__)
 MAX_GROUPS = 1000
@@ -571,15 +572,15 @@ def run_cli(args, config):
             if args.stack_plan_out:
                 write_plan(args.stack_plan_out, plan, db_path=args.db)
             print(json.dumps(plan, ensure_ascii=False, indent=2))
-            return 0
+            return SUCCESS_EXIT_CODE
         result = apply_stacks(args.db, config, read_plan(args.immich_stacks_apply),
                               ack_plan=args.ack_stack_plan, user_id=args.user)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1 if any(i['status'] in ('conflict', 'uncertain') for i in result['items']) else 0
+        return ERROR_EXIT_CODE if any(i['status'] in ('conflict', 'uncertain') for i in result['items']) else SUCCESS_EXIT_CODE
     except KeyboardInterrupt:
         print('Stack exchange cancelled; reconcile the same plan before retrying an unconfirmed write.', file=sys.stderr)
-        return 130
+        return INTERRUPTED_EXIT_CODE
     except PUSH_ERRORS:
         logger.exception('Stack exchange failed')
         print('Stack exchange failed. Check the database, plan, mapping and API permissions; no automatic retry was attempted.', file=sys.stderr)
-        return 1
+        return ERROR_EXIT_CODE

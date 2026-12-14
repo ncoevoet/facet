@@ -107,7 +107,11 @@ from metric_columns import JSON_LEGACY_SCORE_COLUMNS, JSON_SCORE_COLUMNS
 from utils.image_loading import (
     RAW_EXTENSIONS, HEIF_EXTENSIONS, JPEG_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS,
 )
-from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE
+from utils.exit_codes import (
+    SUCCESS_EXIT_CODE, ERROR_EXIT_CODE, USAGE_EXIT_CODE, COPY_KEEPERS_FAILED_EXIT_CODE,
+    LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE,
+    INTERRUPTED_EXIT_CODE,
+)
 
 
 
@@ -161,7 +165,7 @@ def _resolve_trainer_cli_context(args):
                 "Unknown --user '%s': not a configured user. Add them with "
                 "'python database.py --add-user %s --role user' first.",
                 args.user, args.user)
-            exit(1)
+            exit(ERROR_EXIT_CODE)
     return config_path, user_id
 
 
@@ -532,11 +536,11 @@ def _report_dry_run(results, sample_count):
         logger.info("Summary: %d photos scored", len(results))
         logger.info("  Average aggregate: %.2f", avg_agg)
         logger.info("  Average aesthetic: %s", avg_aes)
-        return 0
+        return SUCCESS_EXIT_CODE
     logger.error("=" * 80)
     logger.error("DRY RUN FAILED: all %d sample photos failed to score (0 succeeded).", sample_count)
     logger.error("=" * 80)
-    return 1
+    return ERROR_EXIT_CODE
 
 
 def _top2_margin(probs):
@@ -1033,10 +1037,6 @@ def detect_all_sequences(db_path, config_path, incremental=False, contain_failur
 REFRESH_THUMBNAILS_WATERMARK_KEY = 'refresh_thumbnails_watermark'
 REFRESH_THUMBNAILS_CHUNK = 200
 
-# An interrupted refresh has left work undone, and a wrapper script must be able
-# to tell that from a finished one.
-INTERRUPTED_EXIT_CODE = 130
-
 
 def _raw_rows_after(conn, watermark):
     """``(path, sequence_kind)`` for every RAW row past the watermark.
@@ -1228,7 +1228,7 @@ def check_raw_rendering(db_path, config, sample_size):
 
     if not os.path.exists(db_path):
         logger.error("Database not found: %s", db_path)
-        return 1
+        return ERROR_EXIT_CODE
     bright = configure_raw_decode_profile(config.get_raw_decode_settings())['bright']
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -1238,7 +1238,7 @@ def check_raw_rendering(db_path, config, sample_size):
     sample = [(path, kind) for path, kind in sample if os.path.exists(path)]
     if not sample:
         logger.error("No readable RAW photos found in %s", db_path)
-        return 1
+        return ERROR_EXIT_CODE
 
     logger.info("raw_decode.bright = %.2f — mean luminance per rendering (0-255)", bright)
     logger.info("%-40s %10s %10s %10s %10s %8s",
@@ -1258,7 +1258,7 @@ def check_raw_rendering(db_path, config, sample_size):
     logger.info("A bracket rendered under 'auto-bright' converges to one exposure; under "
                 "'fixed' and 'display' it keeps its ladder — 'profile' shows which display "
                 "rendering ('preview' or 'faithful') that row actually gets.")
-    return 0
+    return SUCCESS_EXIT_CODE
 
 
 class LibraryLockError(RuntimeError):
@@ -1692,7 +1692,7 @@ class LibraryLock:
 
 def _library_lock_exit_code(ex):
     """``LIBRARY_LOCK_HELD_EXIT_CODE`` when another job holds the lock, 1 when it is unusable."""
-    return 1 if isinstance(ex, LibraryLockUnusableError) else LIBRARY_LOCK_HELD_EXIT_CODE
+    return ERROR_EXIT_CODE if isinstance(ex, LibraryLockUnusableError) else LIBRARY_LOCK_HELD_EXIT_CODE
 
 
 def _acquire_library_lock(args, kind):
@@ -1826,7 +1826,7 @@ def _run_scan(args, resumed_run):
         raise
     if not lifecycle.finish('completed' if completed else 'interrupted'):
         logger.error('Scan job outcome could not be reliably recorded')
-        raise SystemExit(1)
+        raise SystemExit(ERROR_EXIT_CODE)
     return completed
 
 
@@ -1879,7 +1879,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             )
         except RetryPlanError as exc:
             logger.error('%s', exc)
-            raise SystemExit(2) from exc
+            raise SystemExit(USAGE_EXIT_CODE) from exc
 
     from processing.scorer import Facet, process_bursts, process_single_photo
     from processing.stage_timing import PhaseLedger
@@ -2101,7 +2101,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             os.path.dirname(os.path.abspath(scorer.db_path)) or '.',
         )
         logger.error("Free up space or re-run with --force-low-space to override.")
-        exit(1)
+        exit(ERROR_EXIT_CODE)
 
     # 2. Main Processing Loop
     from utils import (
@@ -2131,7 +2131,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         if args.resume:
             logger.error("A scan appears to be running (fresh heartbeat). Resume after it "
                          "finishes, or wait %ds for its heartbeat to go stale.", stale_seconds)
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         logger.warning("A scan appears to be running concurrently; starting a separate run.")
 
     route, scan_mode = _scan_route(args, single_pass)
@@ -2190,7 +2190,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 if licensing.is_commercial():
                     logger.error("Pass '%s' processed no photos.", args.single_pass_name)
                     scan_run.finish('failed')
-                    exit(1)
+                    exit(ERROR_EXIT_CODE)
             logger.info("Processed %d photos with %s pass", processed, args.single_pass_name)
 
         elif route == 'single-tuned':
@@ -2334,7 +2334,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             scorer.commit()
             logger.error('Scan bookkeeping could not be saved. Existing failure records '
                          'were retained; inspect the library before creating a new preview.')
-            raise SystemExit(1)
+            raise SystemExit(ERROR_EXIT_CODE)
         if saved_nothing and not gpu_died:
             logger.error("Scan failed: saved 0 of %d photos (see the model load and pass "
                          "errors above, or `--retry-failed` after fixing them).", len(todo_list))
@@ -2365,7 +2365,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 "Scan failed: the GPU thread exited before %d of %d photos were scored; "
                 "the run is recorded as failed -- re-run with `--retry-failed` to finish them.",
                 len(unprocessed), len(todo_list))
-            exit(1)
+            exit(ERROR_EXIT_CODE)
     finally:
         fast_load.prefer_local_hub = False
         ledger.end('scoring')
@@ -2545,13 +2545,13 @@ def _refuse_overlapping_copy_target(target, roots):
     """
     if os.path.exists(target) and not os.path.isdir(target):
         logger.error("--copy-keepers target exists and is not a directory: %s", target)
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     for root in roots:
         if _paths_overlap(target, os.path.realpath(root)):
             logger.error(
                 "--copy-keepers target %s overlaps the library path %s; choose a folder "
                 "outside every scanned directory.", target, root)
-            exit(1)
+            exit(ERROR_EXIT_CODE)
 
 
 def _run_auto_cull_cli(args, scope_paths, lock_held):
@@ -2570,12 +2570,12 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
     apply = args.apply
     if not os.path.exists(args.db):
         logger.error("Database not found: %s", args.db)
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     multi_user = _is_multi_user(ScoringConfig(args.config, validate=False).config)
     if multi_user and not args.user:
         logger.error("Multi-user install: --auto-cull requires --user NAME to know whose "
                      "rejections to write.")
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     cli_user = None
     if multi_user:
         _config_path, cli_user = _resolve_trainer_cli_context(args)
@@ -2595,13 +2595,13 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
         api_multi_user = api_config.is_multi_user_enabled()
     except (RuntimeError, ImportError) as ex:
         logger.error("Cannot load the API layer that --auto-cull shares with the viewer: %s", ex)
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     if api_multi_user != multi_user:
         logger.error(
             "--config and the server config disagree about multi-user mode; --auto-cull "
             "reads its cull rules and users from the server config (FACET_CONFIG or the "
             "install-root scoring_config.json). Point both at the same file.")
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     # A single-user install has no user ids, so use the viewer's own sentinels for
     # a logged-in session: with a truthy id the visibility clause is '1=1'. None
     # would resolve to "see nothing" behind a viewer password.
@@ -2613,7 +2613,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
         scope = build_path_scope(scope_paths)
     except ValueError as ex:
         logger.error("%s", ex)
-        exit(1)
+        exit(ERROR_EXIT_CODE)
     scope_label = 'all' if scope is None else ','.join(scope.roots)
     strictness = args.cull_strictness
     if strictness is None:
@@ -2696,7 +2696,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                     print(f"keepers={len(keepers)}  would_copy={len(files)}  skipped={len(skipped)}")
                     if skipped and not items:
                         logger.error(_NOTHING_COPIED_HINT, len(skipped))
-                        exit(3)
+                        exit(COPY_KEEPERS_FAILED_EXIT_CODE)
                     return
                 copied, errors, already_present = _copy_files_into(
                     files, target, skip_identical=True)
@@ -2704,9 +2704,9 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                       f"already_present={already_present}  skipped={len(skipped)}  errors={errors}")
                 if copied == 0 and skipped and already_present == 0:
                     logger.error(_NOTHING_COPIED_HINT, len(skipped))
-                    exit(3)
+                    exit(COPY_KEEPERS_FAILED_EXIT_CODE)
                 if errors:
-                    exit(3)
+                    exit(COPY_KEEPERS_FAILED_EXIT_CODE)
             except sqlite3.OperationalError as ex:
                 conn.rollback()
                 if apply:
@@ -2714,14 +2714,14 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                 else:
                     logger.error("Auto-cull failed: %s (if the schema is out of date, run "
                                  "'python database.py')", ex)
-                exit(1)
+                exit(ERROR_EXIT_CODE)
             except sqlite3.Error as ex:
                 conn.rollback()
                 logger.error("Auto-cull failed: %s", ex)
-                exit(1)
+                exit(ERROR_EXIT_CODE)
             except HTTPException as ex:
                 logger.error("Auto-cull failed: %s", ex.detail)
-                exit(1)
+                exit(ERROR_EXIT_CODE)
     finally:
         if lock is not None:
             lock.release()
@@ -2929,7 +2929,7 @@ def main():
             logger.error(
                 "--auto-tune-categories is superadmin-only: pass --user <name> for a superadmin "
                 "(it retunes the SHARED global weights from every user's comparisons)")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         min_labels = cfg.get_comparison_mode_settings().get('min_comparisons_for_optimization', 50)
         init_database(args.db)
         with get_connection(args.db or DEFAULT_DB_PATH, row_factory=False) as conn:
@@ -3071,7 +3071,7 @@ def main():
             args.db, ScoringConfig(args.config), args.refresh_thumbnails_workers)
         logger.info("Thumbnail refresh %s: %d updated, %d unreadable.",
                     "stopped early" if interrupted else "complete", updated, failed)
-        exit(INTERRUPTED_EXIT_CODE if interrupted else 0)
+        exit(INTERRUPTED_EXIT_CODE if interrupted else SUCCESS_EXIT_CODE)
 
     # Detect duplicate photos (lightweight - no GPU needed)
     if args.detect_duplicates:
@@ -3174,7 +3174,7 @@ def main():
         import shutil
         if shutil.which('exiftool') is None:
             logger.error("--backfill-exif-meta needs exiftool on PATH; install it and re-run.")
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         from exiftool.exiftool_batch import EXIF_META_COLUMNS, get_exif_batch
         init_database(args.db)
         set_clause = ', '.join(f'{column} = ?' for column in EXIF_META_COLUMNS)
@@ -3400,7 +3400,7 @@ def main():
             logger.info("Upgrade complete — all %d steps succeeded.", len(steps))
         logger.info("Captions and VLM tags are NOT part of --upgrade-db (heavy).")
         logger.info("Run them explicitly with --generate-captions / --recompute-tags-vlm if desired.")
-        sys.exit(1 if failures else 0)
+        sys.exit(ERROR_EXIT_CODE if failures else SUCCESS_EXIT_CODE)
 
     # Extract faces mode (needs GPU for face analysis)
     if args.extract_faces_gpu_incremental or args.extract_faces_gpu_force:
@@ -3636,14 +3636,14 @@ def main():
                 "OCR is disabled in scoring_config.json — set ocr.enabled to true, "
                 "then install easyocr (pip install easyocr) or the tesseract binary plus pytesseract."
             )
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         configure_ocr(ocr_config)
         if not is_ocr_available():
             logger.error(
                 "No OCR engine installed — install easyocr (pip install easyocr), "
                 "or the tesseract binary plus pytesseract."
             )
-            exit(1)
+            exit(ERROR_EXIT_CODE)
 
         full_resolution = bool(ocr_config.get('full_resolution', False))
         if full_resolution:
@@ -3715,13 +3715,13 @@ def main():
         config = ScoringConfig(args.config)
         if not config.config.get('distortion_attributes', {}).get('enabled', True):
             logger.error("distortion_attributes is disabled in scoring_config.json; nothing to do.")
-            exit(0)
+            exit(SUCCESS_EXIT_CODE)
         config.check_vram_profile_compatibility(verbose=True)
         model_manager = ModelManager(config)
         clip = model_manager.load_model_only('clip')
         if not clip:
             logger.error("Could not load the embedding model; aborting.")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         classifier = DistortionClassifier(
             clip_model=clip['model'], device=model_manager.device, config=config,
             model_name=clip['model_name'], backend=clip['backend'],
@@ -3857,14 +3857,14 @@ def main():
             if not config_key or config_key not in models_config:
                 logger.error("VLM tagger not available for profile %s (tagging_model=%s)",
                              models_config.get('vram_profile', 'legacy'), tag_model)
-                sys.exit(1)
+                sys.exit(ERROR_EXIT_CODE)
             vlm = VLMTagger(models_config[config_key], config)
 
         with get_connection(args.db) as conn:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(photos)").fetchall()}
             if 'caption' not in cols:
                 print("Error: 'caption' column not found. Run 'python database.py' to migrate the schema first.")
-                sys.exit(1)
+                sys.exit(ERROR_EXIT_CODE)
 
             # F5 quality gate: when narrative_moments.caption_min_confidence > 0,
             # only auto-caption photos with a confident, non-'other' moment so the
@@ -3915,18 +3915,18 @@ def main():
         target_lang = config.config.get('translation', {}).get('target_language', '')
         if not target_lang:
             logger.error("No target_language configured in scoring_config.json → translation section.")
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         if target_lang not in LANG_MODELS:
             logger.error("Unsupported target language: %r. Supported: %s",
                          target_lang, ', '.join(sorted(LANG_MODELS)))
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
 
         with get_connection(args.db) as conn:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(photos)").fetchall()}
             if 'caption' not in cols or 'caption_translated' not in cols:
                 print("Error: caption/caption_translated columns not found. "
                       "Run 'python database.py' to migrate the schema first.")
-                sys.exit(1)
+                sys.exit(ERROR_EXIT_CODE)
 
             total = conn.execute(
                 "SELECT COUNT(*) FROM photos WHERE caption IS NOT NULL "
@@ -3970,7 +3970,7 @@ def main():
             cols = {row[1] for row in conn.execute("PRAGMA table_info(photos)").fetchall()}
             if not {'gps_latitude', 'gps_longitude', 'gps_manually_set'}.issubset(cols):
                 print("Error: GPS columns not found. Run 'python database.py' to migrate the schema first.")
-                sys.exit(1)
+                sys.exit(ERROR_EXIT_CODE)
 
             # Not a covering-index read on purpose: the per-photo exiftool call below dwarfs the overflow-page cost.
             if args.rescan_gps:
@@ -4053,7 +4053,7 @@ def main():
             tagger = model_manager.load_model_only(model_key)
             if not tagger:
                 logger.error("Failed to load VLM tagger")
-                exit(1)
+                exit(ERROR_EXIT_CODE)
 
         from utils import load_image_from_path, tags_to_string
         tagging_settings = config.get_tagging_settings()
@@ -4175,7 +4175,7 @@ def main():
             tagger = model_manager.load_model_only(model_key)
             if not tagger:
                 logger.error("Failed to load %s", tag_model)
-                exit(1)
+                exit(ERROR_EXIT_CODE)
 
             from utils import tags_to_string
             tagging_settings = config.get_tagging_settings()
@@ -4251,7 +4251,7 @@ def main():
         config = ScoringConfig(args.config, validate=not args.dry_run)
         if not config.get_narrative_moments_config().get('enabled', False):
             logger.error("narrative_moments is disabled in scoring_config.json; nothing to do.")
-            exit(0)
+            exit(SUCCESS_EXIT_CODE)
         logger.info("Detecting narrative moments (event type: %s)",
                     config.get_active_event_type())
         # --recompute-moments re-smooths the whole library; --detect-moments only
@@ -4265,7 +4265,7 @@ def main():
         )
         if result.get('skipped'):
             logger.error("Moment detection skipped: %s", result['skipped'])
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         spread = ", ".join(f"{m}={n}" for m, n in result.get('spread', {}).items())
         logger.info("Moment spread: %s", spread or "(none)")
         if args.dry_run:
@@ -4281,7 +4281,7 @@ def main():
         config = ScoringConfig(args.config, validate=not args.dry_run)
         if not config.get_junk_sweep_config().get('enabled', False):
             logger.error("junk_sweep is disabled in scoring_config.json; nothing to do.")
-            exit(0)
+            exit(SUCCESS_EXIT_CODE)
         logger.info("Detecting junk photos (screenshots, documents, receipts, memes, slides)")
         result = run_junk_detection(
             args.db, config,
@@ -4292,7 +4292,7 @@ def main():
         )
         if result.get('skipped'):
             logger.error("Junk detection skipped: %s", result['skipped'])
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         spread = ", ".join(f"{k}={n}" for k, n in result.get('spread', {}).items())
         logger.info("Junk spread: %s", spread or "(none)")
         if args.dry_run:
@@ -4310,7 +4310,7 @@ def main():
                                min_cluster_size=args.discover_min_cluster_size)
         if result.get('skipped') == 'no_caption_embeddings':
             logger.error("No caption embeddings found; run --detect-moments first to populate them.")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         logger.info("Analyzed %d captions, found %d candidate moments",
                     result.get('analyzed', 0), result.get('clusters', 0))
         for c in result.get('summary', []):
@@ -4332,7 +4332,7 @@ def main():
         stale_seconds = scan_stale_seconds(ScoringConfig(args.config, validate=False).config)
         if scan_in_progress(args.db, stale_seconds):
             logger.error("A scan appears to be running; wait for it to finish before recomputing.")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
         normalizer = None
         norm_settings = scorer.config.get_normalization_settings()
@@ -4393,7 +4393,7 @@ def main():
                 "Sidecar import preview failed: %s. Check --db points to an existing, "
                 "readable Facet database; preview does not create or upgrade it.", exc,
             )
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         if args.dry_run:
             print(json.dumps(stats, ensure_ascii=False, indent=2))
         logger.info(
@@ -4421,7 +4421,7 @@ def main():
             "Sidecar export: %d written, %d embedded, %d missing, %d errors",
             stats['written'], stats['embedded'], stats['missing'], stats['errors'],
         )
-        sys.exit(1 if stats['errors'] else 0)
+        sys.exit(ERROR_EXIT_CODE if stats['errors'] else SUCCESS_EXIT_CODE)
 
     # Headless auto-cull of photos already in the DB (no GPU needed). With
     # positional photo paths it is scan-then-cull instead, dispatched below.
@@ -4442,7 +4442,7 @@ def main():
                         client.base_url, about.get('version', 'unknown'))
         except Exception as e:
             logger.error("Immich test failed: %s", e)
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         exit()
 
     # Immich one-way push (lightweight - no GPU needed)
@@ -4454,7 +4454,7 @@ def main():
             stats = sync_to_immich(args.db, _immich_config, user_id=args.user, dry_run=args.dry_run)
         except ValueError as e:
             logger.error("Immich sync aborted: %s", e)
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         except (urllib.error.URLError, TimeoutError) as e:
             endpoint = getattr(e, 'url', None) or getattr(e, 'reason', e)
             status = getattr(e, 'code', None)
@@ -4463,7 +4463,7 @@ def main():
                 endpoint, f" (HTTP {status})" if status else "", e,
                 getattr(e, 'partial_summary', {}),
             )
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         logger.info(
             "Immich sync%s: %d matched, %d unmatched, %d updated, "
             "%d skipped (unrated), %d identity conflict(s), %d album(s) created, "
@@ -4488,7 +4488,7 @@ def main():
         # so a database-path typo here would destroy the library mid-export.
         if _refuse_db_alias(output_file, args.db):
             logger.error("CSV output %s must not overwrite the source database %s", output_file, args.db)
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         with get_connection(args.db) as conn:
             cursor = conn.execute(
                 'SELECT ' + ', '.join(_CSV_COLUMNS) + ' FROM photos ORDER BY aggregate DESC')
@@ -4513,7 +4513,7 @@ def main():
 
         if _refuse_db_alias(output_file, args.db):
             logger.error("JSON output %s must not overwrite the source database %s", output_file, args.db)
-            sys.exit(1)
+            sys.exit(ERROR_EXIT_CODE)
         with get_connection(args.db) as conn, open(output_file, 'w', encoding='utf-8') as stream:
             count = write_json_export(conn, stream)
         logger.info("Exported %d photos to %s", count, output_file)
@@ -4574,7 +4574,7 @@ def main():
             logger.error(
                 "Multi-user install: --import-lightroom requires --user NAME "
                 "to know whose ratings to write.")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         _config_path, user_id = _resolve_trainer_cli_context(args)
 
         try:
@@ -4583,7 +4583,7 @@ def main():
             records = validate_lightroom_state(data)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, InvalidLightroomStateFile) as e:
             logger.error("Invalid Lightroom state file: %s", e)
-            exit(1)
+            exit(ERROR_EXIT_CODE)
 
         # per_user is resolved HERE, from the config that just validated
         # `user_id`, and passed explicitly rather than letting
@@ -4611,7 +4611,7 @@ def main():
                                  "Supply paths explicitly, or use --retry-failed to retry individual failed files.")
                 else:
                     logger.error("No interrupted or failed scan run found to resume")
-                exit(1)
+                exit(ERROR_EXIT_CODE)
             args.photo_paths = recorded_scan_directories(resumed_run['args_json'])
             if resumed_run.get('status') == 'running':
                 logger.info("Resuming hard-crashed scan run #%d (last heartbeat %s)",
@@ -4622,7 +4622,7 @@ def main():
     if not args.photo_paths and not args.retry_failed and not args.retry_plan:
         logger.error("photo_paths is required unless using --recompute-average or --compute-recommendations")
         parser.print_help()
-        exit(1)
+        exit(ERROR_EXIT_CODE)
 
     # Watch mode: long-running daemon spawning incremental scans on changes
     if args.watch:
@@ -4631,11 +4631,11 @@ def main():
         if args.retry_failed or args.retry_plan:
             logger.error("--watch scans are incremental; --retry-failed and "
                          "--retry-plan are one-shot worklists and cannot be combined with --watch")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         # An empty path list would watch nothing and never fire.
         if not args.photo_paths:
             logger.error("--watch needs at least one photo path to watch")
-            exit(1)
+            exit(ERROR_EXIT_CODE)
         from processing.watcher import run_watch_loop
         # Giving up after consecutive failures is a fault, not a clean stop:
         # supervisors (and --watch's own restart story) need a non-zero exit.
@@ -4649,7 +4649,7 @@ def main():
             # once at startup; each later change scan stays incremental.
             initial_scan_args=['--force'] if args.force else None,
         )
-        exit(0 if watch_ok else 1)
+        exit(SUCCESS_EXIT_CODE if watch_ok else ERROR_EXIT_CODE)
 
     lock = _acquire_library_lock(args, LIBRARY_JOB_SCAN) if _scan_writes_to_library(args) else None
     try:

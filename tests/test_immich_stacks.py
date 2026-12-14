@@ -499,6 +499,19 @@ def test_completed_send_between_preflight_and_admission_cannot_send_again(exchan
     assert exchange.conn.execute("SELECT status FROM immich_stack_receipts").fetchall()[0][0] == 'completed'
 
 
+def test_interrupting_stack_plan_exits_130(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from sync import immich_stacks
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(immich_stacks, 'plan_stacks', interrupt)
+    args = SimpleNamespace(immich_stacks_plan='push', db='unused', user=None, immich_stack_ids=None)
+    assert immich_stacks.run_cli(args, {}) == 130
+    assert 'Stack exchange cancelled' in capsys.readouterr().err
+
+
 def test_excessively_nested_plan_refuses_cleanly_before_any_database_write(tmp_path, capsys):
     from types import SimpleNamespace
     from sync.immich_stacks import run_cli

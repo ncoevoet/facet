@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- The [command reference](docs/COMMANDS.md#exit-codes) lists CLI exit codes in one place, including the two meanings of code `3`. Existing scripts receive the same codes.
 - **Thumbnail rotation, composition rescoring and face landmark calculations use less memory on large libraries.** They read the stored thumbnails or landmarks in small batches.
 
 ### Fixed
