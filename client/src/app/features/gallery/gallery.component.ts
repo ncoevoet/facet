@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
@@ -1096,6 +1097,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly i18n = inject(I18nService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly comparisonSession = inject(ComparisonSessionService);
   private readonly albumService = inject(AlbumService);
   private readonly photoActions = inject(PhotoActionsService);
@@ -2862,7 +2864,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** Open the mobile bulk-actions bottom sheet and dispatch the chosen action. */
   protected async openActionsSheet(): Promise<void> {
-    const { GalleryActionsSheetComponent } = await import('./gallery-actions-sheet.component');
+    const loadedAction = await this.loadAction(() => import('./gallery-actions-sheet.component'));
+    if (!loadedAction) return;
+    const { GalleryActionsSheetComponent } = loadedAction;
     const ref = this.bottomSheet.open(GalleryActionsSheetComponent, {
       data: {
         count: this.selectionCount(),

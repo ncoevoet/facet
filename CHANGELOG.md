@@ -10,6 +10,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- If a dialog or the mobile actions sheet fails to load, the viewer now suggests trying again or reloading the page.
 - **Single-pass scans limit how many scored photos wait for a database write.** If saving slows down, scoring pauses before thumbnails and embeddings can pile up in memory.
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
 - **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
