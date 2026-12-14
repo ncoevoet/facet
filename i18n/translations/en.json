@@ -620,6 +620,7 @@
     "access_denied": "Access denied",
     "edition_expired": "Edition mode is no longer active - unlock Edition and try again",
     "server_error": "Server error — please try again",
+    "action_load_failed": "Could not load this action. Try again or reload the page.",
     "action_failed": "Action failed — change reverted",
     "library_busy": "The library is busy, most likely finishing a one-time upgrade — changes cannot be saved right now; try again in a moment",
     "server_detail": "Server message:"

@@ -634,6 +634,7 @@ export const I18N = {
     access_denied: "errors.access_denied",
     edition_expired: "errors.edition_expired",
     server_error: "errors.server_error",
+    action_load_failed: "errors.action_load_failed",
     action_failed: "errors.action_failed",
     library_busy: "errors.library_busy",
     server_detail: "errors.server_detail",

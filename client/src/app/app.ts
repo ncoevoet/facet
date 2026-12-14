@@ -1,3 +1,4 @@
+import { injectLazyAction } from './core/services/lazy-action';
 import { localSettings } from './shared/utils/local-settings';
 import { pathOf } from './shared/utils/url-path';
 import { Component, inject, computed, signal, effect, untracked, OnInit, ChangeDetectionStrategy, DestroyRef, ElementRef, viewChild, afterRenderEffect } from '@angular/core';
@@ -156,6 +157,7 @@ export class App implements OnInit {
   protected readonly featureMark = FEATURE_MARK;
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly destroyRef = inject(DestroyRef);
   private readonly staleness = inject(StalenessGuardFactory);
   protected readonly scan = inject(ScanService);
@@ -174,7 +176,9 @@ export class App implements OnInit {
       valid: () => this.auth.isInstallAdmin(),
     });
     try {
-      const { ImmichDiagnosticsDialogComponent } = await import('./features/immich/immich-diagnostics-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./features/immich/immich-diagnostics-dialog.component'), current);
+      if (!loadedAction) return;
+      const { ImmichDiagnosticsDialogComponent } = loadedAction;
       if (current()) this.dialog.open(ImmichDiagnosticsDialogComponent, { width: '34rem', autoFocus: false });
     } finally { dispose(); }
   }
@@ -344,7 +348,8 @@ export class App implements OnInit {
   }
 
   protected openShortcutsDialog(): void {
-    import('./shared/components/shortcuts-dialog/shortcuts-dialog.component').then(m => {
+    this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component')).then(m => {
+      if (!m) return;
       this.dialog.open(m.ShortcutsDialogComponent, { autoFocus: false });
     });
   }
@@ -531,7 +536,9 @@ export class App implements OnInit {
   }
 
   protected async showConnectAssistantDialog(): Promise<void> {
-    const { ConnectAssistantDialogComponent } = await import('./features/agent/connect-assistant-dialog.component');
+    const loadedAction = await this.loadAction(() => import('./features/agent/connect-assistant-dialog.component'));
+    if (!loadedAction) return;
+    const { ConnectAssistantDialogComponent } = loadedAction;
     this.dialog.open(ConnectAssistantDialogComponent, { id: CONNECT_ASSISTANT_DIALOG_ID, width: '95vw', maxWidth: '640px' });
   }
 
@@ -562,7 +569,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const { ExportEditorDialogComponent } = await this.loadProcessingDialog();
+      const loadedAction = await this.loadAction(() => this.loadProcessingDialog(), liveness.current);
+      if (!loadedAction) return;
+      const { ExportEditorDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       this.dialog.open(ExportEditorDialogComponent, {
         width: '95vw', maxWidth: '780px', data: { receiptsOnly: true },
@@ -575,7 +584,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const { OrganizationHistoryDialogComponent } = await this.loadOrganizationHistoryDialog();
+      const loadedAction = await this.loadAction(() => this.loadOrganizationHistoryDialog(), liveness.current);
+      if (!loadedAction) return;
+      const { OrganizationHistoryDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       const ref = this.dialog.open(OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px' });
       const history = ref.componentInstance;

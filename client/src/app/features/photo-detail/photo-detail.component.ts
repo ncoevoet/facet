@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { I18nService } from '../../core/services/i18n.service';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
@@ -754,6 +755,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected readonly auth = inject(AuthService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
   private readonly staleness = inject(StalenessGuardFactory);
@@ -1428,7 +1430,9 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
    */
   protected async openManualFaces(p: Photo): Promise<void> {
     const path = p.path;
-    const { ManualFaceDialogComponent } = await import('./manual-face-dialog.component');
+    const loadedAction = await this.loadAction(() => import('./manual-face-dialog.component'));
+    if (!loadedAction) return;
+    const { ManualFaceDialogComponent } = loadedAction;
     if (this.destroyRef.destroyed || this.photo()?.path !== path) return;
     this.dialog.open(ManualFaceDialogComponent, {
       width: '800px', maxWidth: '96vw',
@@ -1738,7 +1742,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   protected editCaption(p: Photo): void {
-    import('./caption-edit-dialog.component').then(m => {
+    this.loadAction(() => import('./caption-edit-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.CaptionEditDialogComponent, {
         width: '95vw',
         maxWidth: '500px',
@@ -1786,7 +1791,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       && (set.members.find(m => m.path === p.path)?.is_lead ?? false);
     const current = () => this.isCurrentViewer()
       && this.photo()?.path === p.path && !!this.photo()?.is_rejected && !this.photo()?.is_kept;
-    import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component').then(m => {
+    this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'), current).then(m => {
+      if (!m) return;
       if (!current()) return;
       const ref = this.dialog.open(m.PhotoDeleteDialogComponent, {
         width: '95vw',
@@ -1824,7 +1830,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   protected openCategoryOverride(p: Photo): void {
-    import('./category-override-dialog.component').then(m => {
+    this.loadAction(() => import('./category-override-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.CategoryOverrideDialogComponent, {
         width: '95vw',
         maxWidth: '24rem',
@@ -1885,7 +1892,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     let opened = false;
     const { current, dispose } = this.staleness.create(this.destroyRef, { valid: () => this.photo()?.path === p.path });
     try {
-      const m = await this.loadCaptureDateDialog();
+      const m = await this.loadAction(() => this.loadCaptureDateDialog(), current);
+      if (!m) return;
       if (!current()) return;
       const data = { paths: [p.path], count: 1, manuallySet: p.date_manually_set === 1, reference: p.date_taken ? { path: p.path, date: p.date_taken } : null };
       const ref = this.dialog.open(m.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
@@ -1904,7 +1912,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     let opened = false;
     const { current, dispose } = this.staleness.create(this.destroyRef, { valid: () => this.photo()?.path === p.path });
     try {
-      const m = await this.loadGpsDialog();
+      const m = await this.loadAction(() => this.loadGpsDialog(), current);
+      if (!m) return;
       if (!current()) return;
       const ref = this.dialog.open(m.GpsEditDialogComponent, {
         width: '95vw',

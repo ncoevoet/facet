@@ -284,6 +284,8 @@ Utilisez **Décision de tri → À examiner** dans la galerie pour parcourir les
 
 ## Fonctionnalités de la galerie
 
+Si une boîte de dialogue ou la feuille Actions mobile ne se charge pas, relancez l’action. Si la visionneuse a été mise à jour alors que l’onglet était ouvert, enregistrez vos modifications en attente, puis rechargez la page pour obtenir la version actuelle.
+
 ### Piles de photos manuelles
 
 Sélectionnez **2 à 1000 photos explicites**, puis **Empiler les photos** dans la barre de sélection ou appuyez sur **S** pour ouvrir l’éditeur pleine page à `/stacks/edit`. Une sélection de toute la vue ne crée pas de pile. S ouvre un aperçu sans enregistrer. Le menu utilisateur → **Personnaliser les raccourcis** permet de modifier cette touche ; l’infobulle, l’Aide et la référence `?` affichent la touche actuelle. Si un ancien réglage utilise déjà S, il est conservé et l’action Empiler reste **Non attribuée** jusqu’au choix d’une touche libre. Les droits d’édition sont nécessaires. Une photo appartient à une seule pile par propriétaire. La page centre un aperçu avec zoom au-dessus d’une bande de vignettes permanente. Cliquez sur une vignette ou utilisez `←`/`→` pour cibler une photo, puis ses commandes de couverture, d’ordre ou de retrait. Le bouton de zoom, la molette ou un double-clic permettent d’examiner les détails.
