@@ -2,9 +2,24 @@
 
 > 🌐 [English](../COMMANDS.md) · [Français](../fr/COMMANDS.md) · [Deutsch](../de/COMMANDS.md) · **Italiano** · [Español](../es/COMMANDS.md) · [Português](../pt/COMMANDS.md) · [简体中文](../zh/COMMANDS.md)
 
-[Scansione](#scansione) · [Anteprima ed esportazione](#anteprima-ed-esportazione) · [Operazioni di ricalcolo](#operazioni-di-ricalcolo) · [Riconoscimento facciale](#riconoscimento-facciale) · [Gestione delle miniature](#gestione-delle-miniature) · [Diagnostica](#diagnostica) · [Informazioni sui modelli](#informazioni-sui-modelli) · [Ottimizzazione dei pesi](#ottimizzazione-dei-pesi-confronto-a-coppie) · [Configurazione](#configurazione) · [Tagging](#tagging) · [Validazione del database](#validazione-del-database) · [Manutenzione del database](#manutenzione-del-database) · [Visualizzatore web](#visualizzatore-web) · [Flussi di lavoro comuni](#flussi-di-lavoro-comuni)
+[Codici di uscita](#codici-di-uscita) · [Scansione](#scansione) · [Anteprima ed esportazione](#anteprima-ed-esportazione) · [Operazioni di ricalcolo](#operazioni-di-ricalcolo) · [Riconoscimento facciale](#riconoscimento-facciale) · [Gestione delle miniature](#gestione-delle-miniature) · [Diagnostica](#diagnostica) · [Informazioni sui modelli](#informazioni-sui-modelli) · [Ottimizzazione dei pesi](#ottimizzazione-dei-pesi-confronto-a-coppie) · [Configurazione](#configurazione) · [Tagging](#tagging) · [Validazione del database](#validazione-del-database) · [Manutenzione del database](#manutenzione-del-database) · [Visualizzatore web](#visualizzatore-web) · [Flussi di lavoro comuni](#flussi-di-lavoro-comuni)
 
 > Tag dei requisiti usati di seguito: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (profilo VRAM). Vedi la [matrice delle funzionalità](INSTALLATION.md#requisiti-delle-funzionalità).
+
+## Codici di uscita
+
+I supervisori devono interpretare lo stato insieme al comando eseguito.
+
+| Codice | Significato |
+|------|---------|
+| `0` | Successo, inclusa una scansione senza nulla di nuovo da elaborare. |
+| `1` | Un errore di prerequisito o di esecuzione, incluso un file di blocco inutilizzabile. |
+| `2` | Argomenti non validi rifiutati dal parser della riga di comando, oppure un piano di ripetizione non valido. Per `validate_db.py --auto-fix`, una riparazione è fallita. |
+| `3` | Con `--copy-keepers`, una copia è fallita o ogni foto da conservare è stata saltata, anche in anteprima. Con `validate_db.py`, restano dei problemi. |
+| `4` | La scansione aveva foto da elaborare ma non ne ha salvata nessuna: ogni file è fallito o un modello richiesto non è mai stato caricato. Una scansione il cui thread GPU è morto, o un `--pass` che la licenza commerciale rifiuta, termina invece con `1`. |
+| `5` | La scansione non ha potuto leggere nessuna delle radici indicate. |
+| `75` | Un altro lavoro tiene il blocco della libreria. Riprova più tardi. |
+| `130` | Una scansione, un aggiornamento delle miniature o uno scambio di stack Immich è stato interrotto. |
 
 ## Scansione
 

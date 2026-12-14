@@ -2,9 +2,24 @@
 
 > 🌐 [English](../COMMANDS.md) · [Français](../fr/COMMANDS.md) · **Deutsch** · [Italiano](../it/COMMANDS.md) · [Español](../es/COMMANDS.md) · [Português](../pt/COMMANDS.md) · [简体中文](../zh/COMMANDS.md)
 
-[Scannen](#scannen) · [Vorschau & Export](#vorschau--export) · [Neuberechnungen](#neuberechnungen) · [Gesichtserkennung](#gesichtserkennung) · [Thumbnail-Verwaltung](#thumbnail-verwaltung) · [Diagnose](#diagnose) · [Modellinformationen](#modellinformationen) · [Gewichtungsoptimierung](#gewichtungsoptimierung-paarweiser-vergleich) · [Konfiguration](#konfiguration) · [Verschlagwortung](#verschlagwortung) · [Datenbankvalidierung](#datenbankvalidierung) · [Datenbankpflege](#datenbankpflege) · [Web-Viewer](#web-viewer) · [Häufige Arbeitsabläufe](#häufige-arbeitsabläufe)
+[Exit-Codes](#exit-codes) · [Scannen](#scannen) · [Vorschau & Export](#vorschau--export) · [Neuberechnungen](#neuberechnungen) · [Gesichtserkennung](#gesichtserkennung) · [Thumbnail-Verwaltung](#thumbnail-verwaltung) · [Diagnose](#diagnose) · [Modellinformationen](#modellinformationen) · [Gewichtungsoptimierung](#gewichtungsoptimierung-paarweiser-vergleich) · [Konfiguration](#konfiguration) · [Verschlagwortung](#verschlagwortung) · [Datenbankvalidierung](#datenbankvalidierung) · [Datenbankpflege](#datenbankpflege) · [Web-Viewer](#web-viewer) · [Häufige Arbeitsabläufe](#häufige-arbeitsabläufe)
 
 > Anforderungs-Tags, die nachstehend verwendet werden: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (VRAM-Profil). Siehe die [Funktionsmatrix](INSTALLATION.md#funktionsanforderungen).
+
+## Exit-Codes
+
+Supervisoren sollten den Status zusammen mit dem ausgeführten Befehl interpretieren.
+
+| Code | Bedeutung |
+|------|---------|
+| `0` | Erfolg, einschließlich eines Scans, bei dem nichts Neues zu verarbeiten war. |
+| `1` | Ein Fehler bei einer Voraussetzung oder zur Laufzeit, einschließlich einer unbrauchbaren Sperrdatei. |
+| `2` | Ungültige Argumente, vom Kommandozeilen-Parser abgelehnt, oder ein ungültiger Wiederholungsplan. Bei `validate_db.py --auto-fix` ist eine Reparatur fehlgeschlagen. |
+| `3` | Mit `--copy-keepers` ist ein Kopiervorgang fehlgeschlagen oder jedes behaltene Foto wurde übersprungen, auch in der Vorschau. Bei `validate_db.py` bleiben Probleme bestehen. |
+| `4` | Der Scan hatte Fotos zu verarbeiten, hat aber keines gespeichert: Jede Datei ist fehlgeschlagen oder ein erforderliches Modell wurde nie geladen. Ein Scan, dessen GPU-Thread abgestürzt ist, oder ein `--pass`, den die kommerzielle Lizenz verweigert, endet stattdessen mit `1`. |
+| `5` | Der Scan konnte keine der angegebenen Wurzeln lesen. |
+| `75` | Ein anderer Auftrag hält die Bibliothekssperre. Versuchen Sie es später erneut. |
+| `130` | Ein Scan, eine Thumbnail-Aktualisierung oder ein Immich-Stapelabgleich wurde unterbrochen. |
 
 ## Scannen
 

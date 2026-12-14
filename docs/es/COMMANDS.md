@@ -2,9 +2,24 @@
 
 > 🌐 [English](../COMMANDS.md) · [Français](../fr/COMMANDS.md) · [Deutsch](../de/COMMANDS.md) · [Italiano](../it/COMMANDS.md) · **Español** · [Português](../pt/COMMANDS.md) · [简体中文](../zh/COMMANDS.md)
 
-[Escaneo](#escaneo) · [Vista previa y exportación](#vista-previa-y-exportación) · [Operaciones de recálculo](#operaciones-de-recálculo) · [Reconocimiento facial](#reconocimiento-facial) · [Gestión de miniaturas](#gestión-de-miniaturas) · [Diagnóstico](#diagnóstico) · [Información de modelos](#información-de-modelos) · [Optimización de pesos](#optimización-de-pesos-comparación-por-pares) · [Configuración](#configuración) · [Etiquetado](#etiquetado) · [Validación de la base de datos](#validación-de-la-base-de-datos) · [Mantenimiento de la base de datos](#mantenimiento-de-la-base-de-datos) · [Galería web](#galería-web) · [Flujos de trabajo habituales](#flujos-de-trabajo-habituales)
+[Códigos de salida](#códigos-de-salida) · [Escaneo](#escaneo) · [Vista previa y exportación](#vista-previa-y-exportación) · [Operaciones de recálculo](#operaciones-de-recálculo) · [Reconocimiento facial](#reconocimiento-facial) · [Gestión de miniaturas](#gestión-de-miniaturas) · [Diagnóstico](#diagnóstico) · [Información de modelos](#información-de-modelos) · [Optimización de pesos](#optimización-de-pesos-comparación-por-pares) · [Configuración](#configuración) · [Etiquetado](#etiquetado) · [Validación de la base de datos](#validación-de-la-base-de-datos) · [Mantenimiento de la base de datos](#mantenimiento-de-la-base-de-datos) · [Galería web](#galería-web) · [Flujos de trabajo habituales](#flujos-de-trabajo-habituales)
 
 > Etiquetas de requisitos usadas a continuación: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (perfil de VRAM). Consulta la [matriz de funciones](INSTALLATION.md#requisitos-por-función).
+
+## Códigos de salida
+
+Los supervisores deben interpretar el estado junto con el comando que se ejecutó.
+
+| Código | Significado |
+|------|---------|
+| `0` | Éxito, incluido un escaneo sin nada nuevo que procesar. |
+| `1` | Un fallo de requisito previo o de ejecución, incluido un archivo de bloqueo inutilizable. |
+| `2` | Argumentos no válidos rechazados por el analizador de la línea de comandos, o un plan de reintento no válido. En `validate_db.py --auto-fix`, falló una reparación. |
+| `3` | Con `--copy-keepers`, falló una copia o se omitieron todas las fotos conservadas, también en la vista previa. Con `validate_db.py`, quedan problemas. |
+| `4` | El escaneo tenía fotos que procesar pero no guardó ninguna: todos los archivos fallaron o un modelo necesario nunca se cargó. Un escaneo cuyo hilo de GPU murió, o un `--pass` que la licencia comercial rechaza, termina en cambio con `1`. |
+| `5` | El escaneo no pudo leer ninguna de las raíces indicadas. |
+| `75` | Otro trabajo tiene el bloqueo de la biblioteca. Inténtalo de nuevo más tarde. |
+| `130` | Se interrumpió un escaneo, una actualización de miniaturas o un intercambio de pilas de Immich. |
 
 ## Escaneo
 

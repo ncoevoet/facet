@@ -2,9 +2,24 @@
 
 > 🌐 [English](../COMMANDS.md) · [Français](../fr/COMMANDS.md) · [Deutsch](../de/COMMANDS.md) · [Italiano](../it/COMMANDS.md) · [Español](../es/COMMANDS.md) · **Português** · [简体中文](../zh/COMMANDS.md)
 
-[Escaneamento](#scanning) · [Pré-visualização e Exportação](#preview--export) · [Operações de Recálculo](#recompute-operations) · [Reconhecimento Facial](#face-recognition) · [Gerenciamento de Miniaturas](#thumbnail-management) · [Diagnósticos](#diagnostics) · [Informações dos Modelos](#model-information) · [Otimização de Pesos](#weight-optimization-pairwise-comparison) · [Configuração](#configuration) · [Marcação](#tagging) · [Validação do Banco de Dados](#database-validation) · [Manutenção do Banco de Dados](#database-maintenance) · [Visualizador Web](#web-viewer) · [Fluxos de Trabalho Comuns](#common-workflows)
+[Códigos de saída](#exit-codes) · [Escaneamento](#scanning) · [Pré-visualização e Exportação](#preview--export) · [Operações de Recálculo](#recompute-operations) · [Reconhecimento Facial](#face-recognition) · [Gerenciamento de Miniaturas](#thumbnail-management) · [Diagnósticos](#diagnostics) · [Informações dos Modelos](#model-information) · [Otimização de Pesos](#weight-optimization-pairwise-comparison) · [Configuração](#configuration) · [Marcação](#tagging) · [Validação do Banco de Dados](#database-validation) · [Manutenção do Banco de Dados](#database-maintenance) · [Visualizador Web](#web-viewer) · [Fluxos de Trabalho Comuns](#common-workflows)
 
 > Tags de requisito usadas abaixo: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (perfil de VRAM). Veja a [matriz de recursos](INSTALLATION.md#requisitos-por-recurso).
+
+## Exit codes
+
+Os supervisores devem interpretar o status em conjunto com o comando que foi executado.
+
+| Código | Significado |
+|------|---------|
+| `0` | Sucesso, inclusive um escaneamento sem nada novo para processar. |
+| `1` | Uma falha de pré-condição ou de execução, inclusive um arquivo de bloqueio inutilizável. |
+| `2` | Argumentos inválidos rejeitados pelo analisador da linha de comando, ou um plano de nova tentativa inválido. Em `validate_db.py --auto-fix`, um reparo falhou. |
+| `3` | Com `--copy-keepers`, uma cópia falhou ou toda foto mantida foi ignorada, inclusive na prévia. Com `validate_db.py`, restam problemas. |
+| `4` | O escaneamento tinha fotos para processar, mas não salvou nenhuma: todos os arquivos falharam ou um modelo necessário nunca carregou. Um escaneamento cuja thread de GPU morreu, ou um `--pass` que a licença comercial recusa, sai com `1`. |
+| `5` | O escaneamento não conseguiu ler nenhuma das raízes informadas. |
+| `75` | Outro trabalho detém o bloqueio da biblioteca. Tente novamente mais tarde. |
+| `130` | Um escaneamento, uma atualização de miniaturas ou uma troca de pilhas do Immich foi interrompido. |
 
 ## Scanning
 

@@ -14,9 +14,9 @@ Supervisors should interpret the status together with the command that ran.
 |------|---------|
 | `0` | Success, including a scan with nothing new to process. |
 | `1` | A precondition or runtime failure, including an unusable lock file. |
-| `2` | Invalid usage or retry plan. For `validate_db.py --auto-fix`, a repair failed. |
+| `2` | Invalid arguments rejected by the command-line parser, or an invalid retry plan. For `validate_db.py --auto-fix`, a repair failed. |
 | `3` | With `--copy-keepers`, a copy failed or every keeper was skipped, including in preview. With `validate_db.py`, issues remain. |
-| `4` | The scan had photos to process but saved none. |
+| `4` | The scan had photos to process but saved none: every file failed or a required model never loaded. A scan whose GPU thread died, or a `--pass` the commercial licence refuses, exits `1` instead. |
 | `5` | The scan could not read any of the supplied roots. |
 | `75` | Another job holds the library lock. Retry later. |
 | `130` | A scan, thumbnail refresh or Immich stack exchange was interrupted. |
