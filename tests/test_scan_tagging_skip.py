@@ -7,6 +7,7 @@ uses (``tag_existing.UNTAGGED_PREDICATE``), so skipping can never skip a photo t
 query would have tagged.
 """
 
+import contextlib
 import inspect
 import sqlite3
 import struct
@@ -123,6 +124,40 @@ def test_tagging_advances_past_an_empty_page_and_keeps_the_tail(tmp_path, monkey
     assert tag_existing.tag_untagged_photos(db, Tagger(), force=force) == (2 if force else 1)
     assert seen == ([0, 1, 42, 3] if force else [0, 1, 42])
     assert [tags for _, tags, _ in _snapshot(db)] == ["", "", "sky", "sky" if force else "old"]
+
+
+def test_untagged_pages_do_not_rescan_the_remaining_rows(tmp_path, monkeypatch):
+    """An embedding that never clears the threshold stays untagged. Each page must
+    still cost the same, or the post-scan step grows quadratically with the library."""
+    monkeypatch.setattr(tag_existing, "_TAG_BATCH_SIZE", 10)
+    real_connection = tag_existing.get_connection
+    steps = []
+
+    @contextlib.contextmanager
+    def counted(path):
+        with real_connection(path) as conn:
+            conn.set_progress_handler(lambda: steps.append(1) and 0, 1)
+            yield conn
+
+    monkeypatch.setattr(tag_existing, "get_connection", counted)
+
+    class NeverTags:
+        def get_tags_from_embedding(self, embedding, threshold, max_tags):
+            return []
+
+    def vm_steps(n):
+        db = str(tmp_path / f"{n}.db")
+        init_database(db)
+        with get_connection(db) as conn:
+            for i in range(n):
+                _insert(conn, f"/lib/{i}.jpg", "", _EMB)
+            conn.commit()
+        steps.clear()
+        assert tag_existing.tag_untagged_photos(db, NeverTags()) == 0
+        return len(steps)
+
+    # Linear paging doubles the work; re-reading the untagged tail quadruples it.
+    assert vm_steps(800) < 2.5 * vm_steps(400)
 
 
 class TestSharedPredicate:

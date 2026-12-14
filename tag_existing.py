@@ -55,20 +55,20 @@ def tag_untagged_photos(db_path, tagger, threshold=0.22, max_tags=5, verbose=Fal
     predicate = "clip_embedding IS NOT NULL" if force else UNTAGGED_PREDICATE
     tagged_count = 0
     with get_connection(db_path) as conn:
-        # The eligible set shrinks as we commit. Advance by the last row read,
-        # even if no embedding in the page cleared the threshold.
-        start, end = conn.execute(
-            "SELECT (SELECT MIN(rowid) FROM photos), (SELECT MAX(rowid) FROM photos)"
-        ).fetchone()
-        while start is not None and start <= end:
+        # List the candidate rowids once, then fetch them in pages. A rowid
+        # range plus this predicate is planned on idx_tags with a sort, so each
+        # page would re-read every remaining untagged row: quadratic overall.
+        # Force mode lists every rowid from the smallest index, since
+        # clip_embedding has none. Each page re-checks the predicate.
+        id_filter = "" if force else f" WHERE {UNTAGGED_PREDICATE}"
+        rowids = sorted(r[0] for r in conn.execute(f"SELECT rowid FROM photos{id_filter}"))
+        for offset in range(0, len(rowids), _TAG_BATCH_SIZE):
+            page = rowids[offset:offset + _TAG_BATCH_SIZE]
             rows = conn.execute(
-                "SELECT rowid, path, filename, clip_embedding FROM photos "
-                f"WHERE rowid BETWEEN ? AND ? AND {predicate} ORDER BY rowid LIMIT ?",
-                (start, end, _TAG_BATCH_SIZE),
+                "SELECT path, filename, clip_embedding FROM photos "
+                f"WHERE rowid IN ({','.join('?' * len(page))}) AND {predicate} ORDER BY rowid",
+                page,
             ).fetchall()
-            if not rows:
-                break
-            start = rows[-1]['rowid'] + 1
 
             tagged = []
             for row in rows:
