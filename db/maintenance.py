@@ -20,7 +20,7 @@ from io import BytesIO
 from pathlib import Path
 
 from int_affinity import storable_int
-from db.connection import apply_pragmas
+from db.connection import apply_pragmas, read_only_uri
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
@@ -433,7 +433,7 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
     timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     backup_base = os.path.join(base_dir, f"{db_name}.backup-{timestamp}")
 
-    src = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+    src = sqlite3.connect(read_only_uri(db_path), uri=True)
     try:
         with _private_database_path(backup_base, 'pending') as staging_path:
             with closing(sqlite3.connect(staging_path)) as dst:
@@ -878,7 +878,7 @@ def _incremental_update_viewer_db(source_db, output_path, thumbnail_size, verbos
     with closing(sqlite3.connect(destination_uri, uri=True)) as dest_conn:
         dest_conn.execute("PRAGMA foreign_keys = ON")
         load_sqlite_vec(dest_conn)
-        source_uri = Path(source_db).resolve().as_uri() + '?mode=ro'
+        source_uri = read_only_uri(source_db)
         dest_conn.execute("ATTACH DATABASE ? AS src", (source_uri,))
         # Viewer writes wait at most busy_timeout for the writer reserved
         # below, so the slow read-only work runs before it is taken.
@@ -1462,7 +1462,7 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
     output_disk_size = _database_disk_size(output_path) if os.path.exists(output_path) else 0
     _check_export_space(output_path, 3 * source_disk_size + output_disk_size)
     with _private_database_path(output_path, 'export') as staging_path:
-        with closing(sqlite3.connect(Path(source_db).resolve().as_uri() + '?mode=ro', uri=True)) as src_conn:
+        with closing(sqlite3.connect(read_only_uri(source_db), uri=True)) as src_conn:
             with closing(sqlite3.connect(staging_path)) as dst_conn:
                 if verbose:
                     logger.info("  Copying database...")

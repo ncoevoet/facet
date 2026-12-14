@@ -16,7 +16,6 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 import aiosqlite
@@ -35,7 +34,7 @@ from api.db_helpers import (
 )
 from api.model_cache import AcceleratorBusy, accelerator_lock
 from api.models.discovery import PhotoSearchResponse
-from db.connection import HAS_SQLITE_VEC
+from db.connection import HAS_SQLITE_VEC, read_only_uri
 from db.embedding_revision import TRIGGER_NAMES, is_valid_revision
 from db.file_state import path_on_disk_sql
 from db.manual_tags import ManualTagError, normalize_manual_tag
@@ -488,7 +487,7 @@ async def _embedding_snapshot(conn):
         return
     # database_list names the current pathname, not necessarily the file held by
     # an older request connection. BEGIN keeps both subsequent reads on this inode.
-    async with aiosqlite.connect(Path(path).as_uri() + '?mode=ro', uri=True) as reader:
+    async with aiosqlite.connect(read_only_uri(path), uri=True) as reader:
         reader.row_factory = aiosqlite.Row
         await reader.execute('BEGIN')
         try:

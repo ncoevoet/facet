@@ -8,7 +8,6 @@ import logging
 import math
 import sqlite3
 import threading
-from pathlib import Path
 from urllib import error, request
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -68,6 +67,7 @@ def _read_remote(client, path):
 
 def _local_status(config, user_id=None):
     from db import DEFAULT_DB_PATH
+    from db.connection import read_only_uri
     from api.config import is_multi_user_enabled
     from api.db_helpers import get_visibility_clause
 
@@ -83,7 +83,7 @@ def _local_status(config, user_id=None):
         invalid_mapping = True
     else:
         invalid_mapping = False
-    with closing(sqlite3.connect(Path(DEFAULT_DB_PATH).resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+    with closing(sqlite3.connect(read_only_uri(DEFAULT_DB_PATH), uri=True)) as conn:
         conn.execute('BEGIN')
         vis, params = get_visibility_clause(user_id) if is_multi_user_enabled() else ('1=1', [])
         # A random sample: the first paths in sort order all sit under one root,

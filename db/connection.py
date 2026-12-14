@@ -150,6 +150,21 @@ def apply_pragmas(conn, mmap_size_mb=None, cache_size_mb=None):
     load_sqlite_vec(conn)
 
 
+def _uri_for(path):
+    """Read-only SQLite URI for an absolute path, UNC shares included."""
+    uri = path.as_uri()
+    if path.drive.startswith('\\\\'):
+        # SQLite rejects remote URI authorities by default. Keep the UNC
+        # server in the filename, including its two leading separators.
+        uri = 'file:%2F%2F' + uri.removeprefix('file://')
+    return uri + '?mode=ro'
+
+
+def read_only_uri(db_path):
+    """Resolve ``db_path`` (str or Path) to a ``mode=ro`` SQLite URI."""
+    return _uri_for(Path(db_path).resolve())
+
+
 @contextmanager
 def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False):
     """
@@ -164,7 +179,7 @@ def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False
         sqlite3.Connection with a busy timeout and optional sqlite-vec support
     """
     if read_only:
-        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         conn.execute("PRAGMA busy_timeout = 5000")
         load_sqlite_vec(conn)
     else:

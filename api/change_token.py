@@ -36,7 +36,6 @@ import os
 import sqlite3
 import threading
 from dataclasses import dataclass
-from pathlib import Path
 
 logger = logging.getLogger("facet.api.change_token")
 
@@ -81,8 +80,8 @@ def _read_data_version(conn: sqlite3.Connection) -> int:
 
 
 def _open_sentinel(key: str, st: os.stat_result) -> _Sentinel:
-    uri = Path(key).resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, isolation_level=None,
+    from db.connection import read_only_uri
+    conn = sqlite3.connect(read_only_uri(key), uri=True, isolation_level=None,
                            check_same_thread=False, timeout=_BUSY_TIMEOUT_SECONDS)
     return _Sentinel(conn, next(_generation), st.st_dev, st.st_ino)
 
