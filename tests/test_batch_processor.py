@@ -249,6 +249,51 @@ def test_save_backpressure(tmp_path, monkeypatch, stream, failure):
     proc.scorer.commit.assert_called_once()
 
 
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("room", [True, False])
+def test_batch_inference_failures_respect_the_result_bound(monkeypatch, room):
+    """A failed batch reports every photo through the bounded queue, and gives
+    up mid-batch once the scan stops instead of waiting for space forever."""
+    proc = _make_processor(batch_size=3, batch_save_size=1)
+    monkeypatch.setattr(proc, "_get_batch_exif", mock.Mock(side_effect=RuntimeError("CUDA OOM")))
+    if not room:
+        for i in range(proc.result_queue.maxsize - 1):
+            proc.result_queue.put({"path": f"queued{i}"})
+        threading.Timer(0.5, proc.stop_event.set).start()
+    batch = [{"path": f"{i}.jpg"} for i in range(3)]
+
+    assert proc._process_batch(batch) is room
+    delivered = [proc.result_queue.get_nowait() for _ in range(proc.result_queue.qsize())]
+    failures = [item for item in delivered if "error" in item]
+    assert [item["path"] for item in failures] == (["0.jpg", "1.jpg", "2.jpg"] if room else ["0.jpg"])
+    assert all("batch inference failed: CUDA OOM" in item["error"] for item in failures)
+
+
+@pytest.mark.parametrize("outcomes, counted", [
+    ([True, True], [2, 1]),   # the short tail is scored and counted
+    ([True, False], [2]),     # the tail could not be delivered: not counted
+    ([False], []),            # the saver stopped: leave the rest unread
+])
+def test_gpu_thread_counts_only_delivered_batches(outcomes, counted):
+    proc = _make_processor(batch_size=2, num_workers=1)
+    for i in range(3):
+        proc.image_queue.put({"path": f"{i}.jpg"})
+    proc.image_queue.put(None)
+    results = iter(outcomes)
+    sizes = []
+
+    def process(batch):
+        sizes.append(len(batch))
+        return next(results)
+
+    proc._process_batch = process
+    pbar = mock.Mock()
+    proc._gpu_thread(3, pbar, 1)
+    assert sizes == [2, 1][:len(outcomes)]
+    assert [c.args[0] for c in pbar.update.call_args_list] == counted
+    assert proc.metrics["images_processed"] == sum(counted)
+
+
 def test_gpu_start_failure_still_joins_workers(monkeypatch):
     proc = _make_processor(num_workers=1, batch_size=1, prefetch_multiplier=1,
                            config={"exif_prefetch": False})
