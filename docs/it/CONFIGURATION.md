@@ -721,7 +721,7 @@ Impostazioni di batching GPU e multi-passaggio.
 ### Concetti chiave
 
 - **`gpu_batch_size`**: immagini elaborate insieme in un singolo forward pass sulla GPU. Limitato dalla VRAM; la regolazione automatica lo riduce quando la memoria GPU supera il limite.
-- **`ram_chunk_size`**: immagini mantenute in RAM tra i passaggi del modello (solo multi-passaggio), così ogni immagine viene letta dal disco una volta per blocco. Limitato da `memory_limit_percent`. La regolazione automatica lo riduce subito quando la memoria supera il limite, e lo aumenta solo dopo un blocco il cui utilizzo di *picco* è rimasto sotto il limite.
+- **`ram_chunk_size`**: immagini mantenute in RAM tra i passaggi del modello (solo multi-passaggio), così ogni immagine viene letta dal disco una volta per blocco. Limitato da `memory_limit_percent`. La regolazione automatica lo riduce subito quando la memoria supera il limite, e lo aumenta solo dopo un blocco il cui utilizzo di *picco* è rimasto sotto il limite. Su macOS lo riduce anche un blocco durante il quale lo swap in uso è cresciuto di oltre 256 MB, e da quel momento non viene più aumentato fino alla fine della scansione.
 
 ### Riferimento delle impostazioni
 
@@ -788,6 +788,7 @@ Facet monitora l'utilizzo delle risorse e si regola come segue. `memory_limit_pe
 | Memoria GPU > limite | Riduce `gpu_batch_size` del 25% |
 | Utilizzo memoria > limite | Riduce `ram_chunk_size` del 25% (immediatamente) |
 | Un blocco terminato il cui utilizzo massimo è rimasto < (limite - 20%) | Aumenta `ram_chunk_size` del 25% |
+| macOS: swap in uso cresciuto di oltre 256 MB durante un blocco | Riduce `ram_chunk_size` del 25%, senza ulteriori aumenti fino alla fine della scansione |
 | CPU > obiettivo | Suggerisce meno worker |
 | Timeout della coda > 5% | Suggerisce più worker |
 

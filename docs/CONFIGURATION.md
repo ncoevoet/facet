@@ -719,7 +719,7 @@ GPU batching and multi-pass settings.
 ### Key Concepts
 
 - **`gpu_batch_size`**: images processed together in one GPU forward pass. Limited by VRAM; auto-tuning lowers it when GPU memory runs over the limit.
-- **`ram_chunk_size`**: images held in RAM between model passes (multi-pass only), so each image is read from disk once per chunk. Limited by `memory_limit_percent`. Auto-tuning lowers it at once when memory runs over the limit, and raises it only after a chunk whose *peak* usage stayed below the limit.
+- **`ram_chunk_size`**: images held in RAM between model passes (multi-pass only), so each image is read from disk once per chunk. Limited by `memory_limit_percent`. Auto-tuning lowers it at once when memory runs over the limit, and raises it only after a chunk whose *peak* usage stayed below the limit. On macOS, a chunk during which swap use grew by more than 256 MB also lowers it, and it is not raised again for the rest of the scan.
 
 ### Settings Reference
 
@@ -786,6 +786,7 @@ Facet monitors resource usage and adjusts as follows. `memory_limit_percent` is 
 | GPU memory > limit | Reduce `gpu_batch_size` by 25% |
 | Memory usage > limit | Reduce `ram_chunk_size` by 25% (immediately) |
 | A finished chunk whose peak usage stayed < (limit - 20%) | Increase `ram_chunk_size` by 25% |
+| macOS: swap use grew by more than 256 MB during a chunk | Reduce `ram_chunk_size` by 25%, with no further increase for the rest of the scan |
 | CPU > target | Suggest fewer workers |
 | Queue timeouts > 5% | Suggest more workers |
 

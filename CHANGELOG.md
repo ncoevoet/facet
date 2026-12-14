@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Long scans on a Mac stop growing into swap** ([#596](https://github.com/ncoevoet/facet/issues/596)). On macOS the memory reading leaves out what the kernel has swapped out, so the chunk auto-tuner could keep growing the number of photos decoded at once, up to 128, while swap climbed. A chunk during which swap use grows by more than 256 MB now shrinks the next one by 25%, and the chunk size does not grow again in that scan. Other platforms are unchanged.
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09

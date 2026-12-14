@@ -484,6 +484,25 @@ _UNRESOLVED = object()
 _MALLOC_TRIM = _UNRESOLVED
 
 
+def swap_used_bytes() -> int | None:
+    """macOS swap in use (``psutil.swap_memory().used``), else None.
+
+    psutil counts macOS's inactive pages as available, and the kernel keeps
+    free + inactive topped up by compressing and swapping out live memory, so
+    a scan that has outgrown RAM can read as half used while gigabytes move to
+    swap (issue #596). There, swap is the reading that shows the pressure.
+    Every other platform is None: inside a Linux container ``swap_memory``
+    reports the HOST's swap, which other processes move. A failed read is None
+    too, so no caller can take the absence of an answer for a change.
+    """
+    if sys.platform != 'darwin' or not HAS_PSUTIL:
+        return None
+    try:
+        return int(psutil.swap_memory().used)
+    except (OSError, RuntimeError):
+        return None
+
+
 def commit_headroom_bytes() -> int | None:
     """Windows commit headroom (``ullAvailPageFile`` of ``GlobalMemoryStatusEx``), else None.
 

@@ -720,7 +720,7 @@ Ajustes de procesamiento por lotes en GPU y del modo multipase.
 ### Conceptos clave
 
 - **`gpu_batch_size`**: imágenes procesadas juntas en un único paso hacia delante de la GPU. Limitado por la VRAM; el autoajuste lo reduce cuando la memoria de la GPU supera el límite.
-- **`ram_chunk_size`**: imágenes mantenidas en RAM entre los pases del modelo (solo multipase), de modo que cada imagen se lee del disco una vez por fragmento. Limitado por `memory_limit_percent`. El autoajuste lo reduce de inmediato cuando la memoria supera el límite, y lo aumenta solo tras un fragmento cuyo uso *máximo* se mantuvo por debajo del límite.
+- **`ram_chunk_size`**: imágenes mantenidas en RAM entre los pases del modelo (solo multipase), de modo que cada imagen se lee del disco una vez por fragmento. Limitado por `memory_limit_percent`. El autoajuste lo reduce de inmediato cuando la memoria supera el límite, y lo aumenta solo tras un fragmento cuyo uso *máximo* se mantuvo por debajo del límite. En macOS también lo reduce un fragmento durante el cual el swap en uso creció más de 256 MB, y ya no vuelve a aumentar hasta el final del escaneo.
 
 ### Referencia de ajustes
 
@@ -787,6 +787,7 @@ Facet monitoriza el uso de recursos y ajusta de la siguiente manera. `memory_lim
 | Memoria de GPU > límite | Reduce `gpu_batch_size` en un 25 % |
 | Uso de memoria > límite | Reduce `ram_chunk_size` en un 25 % (de inmediato) |
 | Un fragmento terminado cuyo uso máximo se mantuvo < (límite - 20 %) | Aumenta `ram_chunk_size` en un 25 % |
+| macOS: el swap en uso creció más de 256 MB durante un fragmento | Reduce `ram_chunk_size` en un 25 %, sin más aumentos hasta el final del escaneo |
 | CPU > objetivo | Sugiere menos workers |
 | Tiempos de espera de cola > 5 % | Sugiere más workers |
 
