@@ -8,6 +8,6 @@ insightface==1.0.1
 onnx==1.23.2
 onnxruntime==1.27.0
 openai-clip==1.0.1
-pyiqa==0.1.16
+pyiqa==0.1.17
 setuptools==81.0.0
 yapf==0.43.0

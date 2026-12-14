@@ -495,6 +495,8 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 
 当 `tagging.enabled` 为 `false`，或没有任何照片在等待标签时，扫描结束时的标注步骤会被跳过。
 
+此步骤、`python facet.py --tag-untagged` 和 `python tag_existing.py` 会读取已存储的嵌入向量，并分批保存标签。若中途中断，已完成的批次会保留。运行 `python facet.py --tag-untagged` 可处理仍缺少标签的照片。如果你当时在用 `python tag_existing.py --force` 替换现有标签，请重新运行该命令，为所有带嵌入向量的照片重新打标签。
+
 ## 数据库校验
 
 | 命令 | 说明 |

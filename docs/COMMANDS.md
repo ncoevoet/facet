@@ -495,6 +495,8 @@ On CUDA, the SigLIP profiles (`12gb`, `16gb`, `24gb`) now encode the tag vocabul
 
 The tagging step at the end of a scan is skipped when `tagging.enabled` is `false` or no photo is waiting for tags.
 
+This step, `python facet.py --tag-untagged` and `python tag_existing.py` read stored embeddings and save tags in batches. If interrupted, completed batches stay saved. Run `python facet.py --tag-untagged` to process photos still missing tags. If you were replacing existing tags with `python tag_existing.py --force`, repeat that command to re-tag all photos with embeddings.
+
 ## Database Validation
 
 | Command | Description |

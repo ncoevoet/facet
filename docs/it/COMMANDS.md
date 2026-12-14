@@ -495,6 +495,8 @@ Su CUDA, i profili SigLIP (`12gb`, `16gb`, `24gb`) ora codificano il vocabolario
 
 Il passaggio di tagging al termine di una scansione viene saltato quando `tagging.enabled` è `false` o nessuna foto è in attesa di tag.
 
+Questo passaggio, `python facet.py --tag-untagged` e `python tag_existing.py` leggono gli embedding salvati e salvano i tag a blocchi. In caso di interruzione, i blocchi completati restano salvati. Esegui `python facet.py --tag-untagged` per elaborare le foto ancora senza tag. Se stavi sostituendo i tag esistenti con `python tag_existing.py --force`, ripeti quel comando per rietichettare tutte le foto con embedding.
+
 ## Validazione del database
 
 | Comando | Descrizione |
