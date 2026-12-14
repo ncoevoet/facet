@@ -284,6 +284,8 @@ Use **Estado de revisão → Precisa de revisão** na galeria para percorrer fot
 
 ## Recursos da Galeria
 
+Se uma caixa de diálogo ou a folha de Ações móvel não carregar, tente a ação novamente. Se o visualizador foi atualizado enquanto a aba estava aberta, salve as edições pendentes e recarregue a página para obter a versão atual.
+
 ### Pilhas de fotos manuais
 
 Selecione **2–1000 fotos explícitas** e escolha **Empilhar fotos** na barra ou prima **S** para abrir o editor de página inteira em `/stacks/edit`. Selecionar toda a visualização não cria pilhas. S abre uma pré-visualização, sem guardar diretamente. Menu do utilizador → **Personalizar atalhos** muda a tecla da galeria; a dica, a Ajuda e a referência `?` mostram a tecla atual. Se uma configuração anterior já usa S, é preservada e Empilhar fica **Não atribuído** até escolher uma tecla livre. São necessárias permissões de edição. Cada foto pertence a uma pilha por proprietário. A página centra uma pré-visualização com zoom sobre uma faixa de miniaturas permanente. Clique numa miniatura ou use `←`/`→` para focar uma foto e os seus controlos de capa, ordem ou remoção da pilha. O botão de zoom, a roda ou um duplo clique permitem examinar detalhes.

@@ -595,7 +595,7 @@
     "access_denied": "Zugriff verweigert",
     "edition_expired": "Bearbeitungsmodus nicht mehr aktiv - Bearbeitung entsperren und erneut versuchen",
     "server_error": "Serverfehler — bitte versuchen Sie es erneut",
-    "action_load_failed": "Die Aktion konnte nicht geladen werden. Versuche es erneut oder lade die Seite neu.",
+    "action_load_failed": "Die Aktion konnte nicht geladen werden. Bitte versuchen Sie es erneut oder laden Sie die Seite neu.",
     "action_failed": "Aktion fehlgeschlagen — Änderung rückgängig gemacht",
     "library_busy": "Die Bibliothek ist beschäftigt, vermutlich mit einer einmaligen Aktualisierung — Änderungen können gerade nicht gespeichert werden; bitte gleich erneut versuchen",
     "server_detail": "Servermeldung:"

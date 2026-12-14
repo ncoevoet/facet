@@ -1,7 +1,7 @@
 import type { Photo } from '../../shared/models/photo.model';
 import type { Mock } from 'vitest';
 import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
-import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, signal, WritableSignal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, ErrorHandler, signal, WritableSignal } from '@angular/core';
 import { Location } from '@angular/common';
 import { provideLocationMocks } from '@angular/common/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -24,6 +24,7 @@ import { MATERIAL_ANIMATIONS, provideNativeDateAdapter } from '@angular/material
 import { ScrollDispatcher } from '@angular/cdk/scrolling';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
@@ -4866,6 +4867,23 @@ describe('GalleryComponent', () => {
       expect(mockStore.selectAll).toHaveBeenCalledTimes(1);
       await open();
       expect(remove).toHaveBeenCalledTimes(1);
+    });
+
+    it('reports a failed sheet chunk once, opens no sheet and does not throw', async () => {
+      const failure = new TypeError('Failed to fetch dynamically imported module');
+      const report = vi.spyOn(TestBed.inject(ErrorHandler), 'handleError').mockImplementation(() => {});
+      const bottomSheet = TestBed.inject(MatBottomSheet);
+      const snackBar = TestBed.inject(MatSnackBar);
+      // The chunk is an inline import(), which the Angular test runner cannot mock: keep the real
+      // loader (its report, snack bar and staleness guard) and make only the import reject.
+      const host = component as unknown as { loadAction: ReturnType<typeof injectLazyAction>; openActionsSheet(): Promise<void> };
+      const realLoad = host.loadAction;
+      host.loadAction = ((_load: () => Promise<unknown>, valid?: () => boolean) =>
+        realLoad(() => Promise.reject(failure), valid)) as typeof host.loadAction;
+      await expect(host.openActionsSheet()).resolves.toBeUndefined();
+      expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(snackBar.open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
+      expect(bottomSheet.open).not.toHaveBeenCalled();
     });
 
     it('dispatches to deleteSelected() when the sheet resolves { kind: "delete" }', async () => {
