@@ -75,7 +75,9 @@ class BatchProcessor:
 
         # Queues for producer-consumer pattern
         self.image_queue = queue.Queue(maxsize=batch_size * prefetch_multiplier)
-        self.result_queue = queue.Queue()
+        # Results retain thumbnails and embeddings. Let scoring run a few
+        # saves ahead, then slow the pipeline down if database writes stall.
+        self.result_queue = queue.Queue(maxsize=max(1, batch_save_size * 4))
         self.stop_event = threading.Event()
 
         # EXIF prefetch: a background thread batch-fetches EXIF ahead of the
@@ -267,28 +269,34 @@ class BatchProcessor:
         except Exception as e:
             return {'path': str(photo_path), 'stage': 'load', 'error': str(e)}
 
-    def _put_with_stop(self, item):
-        """Bounded put that rechecks stop_event on each timeout.
-
-        A plain blocking put() on the bounded queue never releases once the
-        consumer (GPU thread) dies; the timeout+recheck lets a producer observe
-        stop_event and exit instead of deadlocking the join.
-        """
+    def _put_with_stop(self, target: queue.Queue, item: dict | None) -> bool:
+        """Stop waiting for space if the GPU thread or the saver exits."""
         while not self.stop_event.is_set():
             try:
-                self.image_queue.put(item, timeout=QUEUE_PUT_TIMEOUT_SECONDS)
+                target.put(item, timeout=QUEUE_PUT_TIMEOUT_SECONDS)
                 return True
             except queue.Full:
                 continue
         return False
 
-    def _drain_image_queue(self):
-        """Empty the image queue so any producer blocked on a full put releases."""
-        while True:
-            try:
-                self.image_queue.get_nowait()
-            except queue.Empty:
-                return
+    def _stop_workers(self, gpu_thread: threading.Thread | None, workers: list[threading.Thread]) -> None:
+        self.stop_event.set()
+        # A failed start must not be masked by joining an unstarted thread.
+        if gpu_thread is not None and gpu_thread.ident is not None:
+            gpu_thread.join()
+        for worker in workers:
+            worker.join()
+        # Drain only after the last put so an aborted run cannot leak stale
+        # images, worker sentinels or results into a later run.
+        for pending in (self.image_queue, self.result_queue):
+            while True:
+                try:
+                    pending.get_nowait()
+                except queue.Empty:
+                    break
+        self.resource_monitor.stop()
+        self._stop_exif_prefetch()
+        flush_centroids_safely(self.scorer)
 
     def _worker_thread(self, photo_paths):
         """Worker thread that loads images and puts them in the queue."""
@@ -296,11 +304,11 @@ class BatchProcessor:
             if self.stop_event.is_set():
                 break
             result = self._load_image(path)
-            if not self._put_with_stop(result):
+            if not self._put_with_stop(self.image_queue, result):
                 return
 
         # Signal end of this worker's contribution
-        self._put_with_stop(None)
+        self._put_with_stop(self.image_queue, None)
 
     def _gpu_thread(self, total_images, pbar, num_workers=None):
         """GPU thread that processes batches of images.
@@ -329,7 +337,8 @@ class BatchProcessor:
 
             if 'error' in item:
                 self._drop_exif_cache([item['path']])
-                self.result_queue.put(item)
+                if not self._put_with_stop(self.result_queue, item):
+                    return
                 pbar.update(1)
                 continue
 
@@ -337,7 +346,8 @@ class BatchProcessor:
 
             # Process batch when full or at end
             if len(batch) >= self.batch_size:
-                self._process_batch(batch)
+                if not self._process_batch(batch):
+                    return
                 pbar.update(len(batch))
                 # Track images processed
                 with self._metrics_lock:
@@ -345,16 +355,15 @@ class BatchProcessor:
                 batch = []
 
         # Process remaining images
-        if batch and not self.stop_event.is_set():
-            self._process_batch(batch)
+        if batch and not self.stop_event.is_set() and self._process_batch(batch):
             pbar.update(len(batch))
             with self._metrics_lock:
                 self.metrics['images_processed'] += len(batch)
 
-    def _process_batch(self, batch):
-        """Process a batch of images through shared batch methods and other analyzers."""
+    def _process_batch(self, batch: list[dict]) -> bool:
+        """Return false if the saver stopped before all results were delivered."""
         if not batch:
-            return
+            return True
 
         # Batch-level setup and GPU inference. A failure here (e.g. CUDA OOM) must
         # fail every item in the batch rather than escape and kill the GPU thread,
@@ -383,9 +392,10 @@ class BatchProcessor:
             logger.exception("Batch inference failed for %d images", len(batch))
             for item in batch:
                 self._drop_exif_cache([item['path']])
-                self.result_queue.put({'path': item['path'], 'stage': 'score',
-                                       'error': f'batch inference failed: {e}'})
-            return
+                failure = {'path': item['path'], 'stage': 'score', 'error': f'batch inference failed: {e}'}
+                if not self._put_with_stop(self.result_queue, failure):
+                    return False
+            return True
 
         # Process each image with other analyzers
         for i, item in enumerate(batch):
@@ -582,12 +592,15 @@ class BatchProcessor:
 
                 # The input path, as error items carry it: the collector keys what
                 # it handled by it (res['path'] is the resolved form).
-                self.result_queue.put({'path': item['path'], 'result': res})
+                output = {'path': item['path'], 'result': res}
 
             except Exception as e:
                 licensing.reraise_if_refused()
                 self._drop_exif_cache([item['path']])
-                self.result_queue.put({'path': item['path'], 'stage': 'score', 'error': str(e)})
+                output = {'path': item['path'], 'stage': 'score', 'error': str(e)}
+            if not self._put_with_stop(self.result_queue, output):
+                return False
+        return True
 
     def process_files(self, photo_paths, show_metrics=True):
         """Process a list of photo paths using batch GPU inference.
@@ -723,16 +736,7 @@ class BatchProcessor:
                 )
 
         finally:
-            self.stop_event.set()
-            self._drain_image_queue()
-            if gpu_thread is not None:
-                gpu_thread.join()
-            for w in workers:
-                w.join()
-            self.resource_monitor.stop()
-            self._stop_exif_prefetch()
-            # After the joins: the GPU thread is the only saver, and it is done.
-            flush_centroids_safely(self.scorer)
+            self._stop_workers(gpu_thread, workers)
 
         self.scorer.commit()
 
@@ -903,16 +907,7 @@ class BatchProcessor:
                 )
 
         finally:
-            self.stop_event.set()
-            self._drain_image_queue()
-            if gpu_thread is not None:
-                gpu_thread.join()
-            for w in workers:
-                w.join()
-            self.resource_monitor.stop()
-            self._stop_exif_prefetch()
-            # After the joins: the GPU thread is the only saver, and it is done.
-            flush_centroids_safely(self.scorer)
+            self._stop_workers(gpu_thread, workers)
 
         self.scorer.commit()
         return None
@@ -951,7 +946,8 @@ class BatchProcessor:
                 continue
 
             if 'error' in item:
-                self.result_queue.put(item)
+                if not self._put_with_stop(self.result_queue, item):
+                    return
                 pbar.update(1)
                 continue
 
@@ -959,7 +955,8 @@ class BatchProcessor:
 
             # Process batch when full
             if len(batch) >= self.batch_size:
-                self._process_batch(batch)
+                if not self._process_batch(batch):
+                    return
                 pbar.update(len(batch))
 
                 # Track images processed
@@ -976,8 +973,7 @@ class BatchProcessor:
                 batch = []
 
         # Process remaining images
-        if batch and not self.stop_event.is_set():
-            self._process_batch(batch)
+        if batch and not self.stop_event.is_set() and self._process_batch(batch):
             pbar.update(len(batch))
             with self._metrics_lock:
                 self.metrics['images_processed'] += len(batch)

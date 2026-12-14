@@ -1,16 +1,19 @@
-"""Tests for processing.batch_processor.BatchProcessor constructor invariants.
+"""Tests for BatchProcessor queues and scan workers.
 
 The module imports torch/imagehash at top level; these are stubbed only when
 absent (e.g. the CI test job that has no GPU stack) so the import succeeds,
-leaving a real local install untouched. The thread/GPU processing paths are
-integration-level and not covered here.
+leaving a real local install untouched.
 """
 
 import importlib.util
+import queue
 import sys
 import threading
 import time
+from pathlib import Path
 from unittest import mock
+
+import pytest
 
 # Stub heavy GPU-only imports when absent (e.g. the CI test job has no GPU
 # stack) so this module imports. The stubs are removed from sys.modules the
@@ -53,6 +56,10 @@ class TestQueueSizing:
     def test_default_prefetch_multiplier_is_two(self):
         bp = _make_processor(batch_size=16)
         assert bp.image_queue.maxsize == 32
+
+    def test_result_queue_holds_four_save_batches(self):
+        bp = _make_processor(batch_save_size=3)
+        assert bp.result_queue.maxsize == 12
 
 
 class TestInitialMetrics:
@@ -121,7 +128,6 @@ def _configure_scorer_mock(scorer):
 
 def test_process_batch_result_covers_supplementary_db_columns():
     import numpy as np
-    from pathlib import Path
     from unittest import mock
 
     bp = _make_processor(batch_size=1)
@@ -168,6 +174,141 @@ def test_process_batch_result_covers_supplementary_db_columns():
     for key in SUPPLEMENTARY_RESULT_KEYS:
         assert key in res, f"missing DB column {key} required by save_photos_batch INSERT"
         assert res[key] is None
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("failure", [None, OSError, KeyboardInterrupt])
+def test_save_backpressure(tmp_path, monkeypatch, stream, failure):
+    from PIL import Image
+    from db.schema import init_database
+
+    proc = _make_processor(num_workers=1, batch_size=1, batch_save_size=2,
+                           prefetch_multiplier=1, config={"exif_prefetch": False})
+    _configure_scorer_mock(proc.scorer)
+    proc.scorer.uses_transformers_backend = True
+    proc.scorer.db_path = str(tmp_path / "scan.db")
+    init_database(proc.scorer.db_path)
+    proc.scorer.get_exif_data.return_value = {}
+    monkeypatch.setattr(proc, "_get_batch_exif", lambda paths: {})
+
+    paths = [str(tmp_path / f"{i}.jpg") for i in range(13)]
+    for i, path in enumerate(paths):
+        # Two in the save and eight queued. Exercise the blocked load-error
+        # delivery too, by leaving the next input missing in the OSError case.
+        if i != 10 or failure is not OSError:
+            Image.new("RGB", (64, 64), (i * 16, 40, 80)).save(path)
+
+    # Hold the first save until a real result put times out. The GPU thread
+    # must retry on success and be able to stop even if nobody reads again.
+    saving = threading.Event()
+    blocked = threading.Event()
+    put = proc.result_queue.put
+
+    def observe_put(item, **kwargs):
+        during_save = saving.is_set()
+        try:
+            put(item, **kwargs)
+        except queue.Full:
+            if during_save:
+                blocked.set()
+            raise
+
+    saved = []
+
+    def slow_save(batch):
+        if not saving.is_set():
+            saving.set()
+            assert blocked.wait(10)
+            assert proc.result_queue.qsize() == 8
+            if failure:
+                raise failure()
+        saved.extend(batch)
+
+    monkeypatch.setattr(proc.result_queue, "put", observe_put)
+    proc.scorer.save_photos_batch.side_effect = slow_save
+
+    def run(work):
+        if stream:
+            proc.process_stream(iter(work), len(work), show_metrics=False)
+        else:
+            proc.process_files(work, show_metrics=False)
+
+    if failure:
+        with pytest.raises(failure):
+            run(paths)
+        proc.scorer.commit.assert_not_called()
+        assert proc.metrics["photos_saved"] == 0
+        assert proc.result_queue.empty() and proc.image_queue.empty()
+        # A retry must never consume the abandoned scan's queued results.
+        paths = paths[-2:]
+    run(paths)
+    assert [row["filename"] for row in saved] == [Path(path).name for path in paths]
+    assert len({row["thumbnail"] for row in saved}) == len(paths)
+    assert proc.metrics["photos_saved"] == len(paths)
+    proc.scorer.commit.assert_called_once()
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("room", [True, False])
+def test_batch_inference_failures_respect_the_result_bound(monkeypatch, room):
+    """A failed batch reports every photo through the bounded queue, and gives
+    up mid-batch once the scan stops instead of waiting for space forever."""
+    proc = _make_processor(batch_size=3, batch_save_size=1)
+    monkeypatch.setattr(proc, "_get_batch_exif", mock.Mock(side_effect=RuntimeError("CUDA OOM")))
+    if not room:
+        for i in range(proc.result_queue.maxsize - 1):
+            proc.result_queue.put({"path": f"queued{i}"})
+        threading.Timer(0.5, proc.stop_event.set).start()
+    batch = [{"path": f"{i}.jpg"} for i in range(3)]
+
+    assert proc._process_batch(batch) is room
+    delivered = [proc.result_queue.get_nowait() for _ in range(proc.result_queue.qsize())]
+    failures = [item for item in delivered if "error" in item]
+    assert [item["path"] for item in failures] == (["0.jpg", "1.jpg", "2.jpg"] if room else ["0.jpg"])
+    assert all("batch inference failed: CUDA OOM" in item["error"] for item in failures)
+
+
+@pytest.mark.parametrize("outcomes, counted", [
+    ([True, True], [2, 1]),   # the short tail is scored and counted
+    ([True, False], [2]),     # the tail could not be delivered: not counted
+    ([False], []),            # the saver stopped: leave the rest unread
+])
+def test_gpu_thread_counts_only_delivered_batches(outcomes, counted):
+    proc = _make_processor(batch_size=2, num_workers=1)
+    for i in range(3):
+        proc.image_queue.put({"path": f"{i}.jpg"})
+    proc.image_queue.put(None)
+    results = iter(outcomes)
+    sizes = []
+
+    def process(batch):
+        sizes.append(len(batch))
+        return next(results)
+
+    proc._process_batch = process
+    pbar = mock.Mock()
+    proc._gpu_thread(3, pbar, 1)
+    assert sizes == [2, 1][:len(outcomes)]
+    assert [c.args[0] for c in pbar.update.call_args_list] == counted
+    assert proc.metrics["images_processed"] == sum(counted)
+
+
+def test_gpu_start_failure_still_joins_workers(monkeypatch):
+    proc = _make_processor(num_workers=1, batch_size=1, prefetch_multiplier=1,
+                           config={"exif_prefetch": False})
+    monkeypatch.setattr(proc, "_load_image", lambda path: {"path": path})
+    paths = ["first.jpg", "second.jpg"]
+    worker = threading.Thread(target=proc._worker_thread, args=(paths,))
+    gpu = threading.Thread()
+    monkeypatch.setattr(gpu, "start", mock.Mock(side_effect=RuntimeError("GPU start failed")))
+    with mock.patch("processing.batch_processor.threading") as threads:
+        threads.Thread.side_effect = [worker, gpu]
+        with pytest.raises(RuntimeError, match="GPU start failed"):
+            proc.process_files(paths, show_metrics=False)
+    assert worker.ident is not None and not worker.is_alive()
+    assert proc.image_queue.empty()
+    proc.resource_monitor.stop.assert_called_once()
 
 
 class TestProcessFilesGpuThreadDeath:
