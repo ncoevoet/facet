@@ -427,6 +427,31 @@ class TestSwapGrowthIsMemoryPressureOnMacOS:
             f"64 MiB of swap churn blocked growth -- adjustments: {monitor.adjustments}"
         )
 
+    def test_growth_up_to_256_mib_is_tolerated_and_beyond_it_is_not(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        self._chunk(monitor, swap, grown_by=256 * 1024 ** 2)
+        assert processor.chunk_size == 40, (
+            f"exactly 256 MiB of swap growth blocked growth -- adjustments: {monitor.adjustments}"
+        )
+
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        self._chunk(monitor, swap, grown_by=256 * 1024 ** 2 + 1)
+        assert processor.chunk_size == 24, (
+            f"swap growth past 256 MiB did not shrink the chunk -- adjustments: {monitor.adjustments}"
+        )
+
+    def test_swap_read_failing_at_chunk_end_leaves_the_tuning_as_it_was(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        monitor._tick()
+        monkeypatch.setattr(system_memory.psutil, 'swap_memory', _failing_swap_read)
+
+        monitor.note_chunk_complete()
+
+        assert processor.chunk_size == 40
+
     def test_swap_is_not_read_off_macos(self, monkeypatch):
         swap = _SwapInUse(2 * GIB)
         processor, monitor = self._monitor(monkeypatch, swap, platform='linux')
