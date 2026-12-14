@@ -22,6 +22,7 @@ pytest.importorskip("psutil")
 
 from faces.resource_monitor import FaceResourceMonitor  # noqa: E402
 from processing.resource_monitor import MultiPassResourceMonitor, ResourceMonitor  # noqa: E402
+from utils import system_memory  # noqa: E402
 from utils.system_memory import EffectiveMemory  # noqa: E402
 
 GIB = 1024 ** 3
@@ -321,3 +322,151 @@ class TestGrowthFollowsTheChunkPeakNotTheTroughBetweenPasses:
             "a high peak in an earlier chunk kept blocking growth, so the "
             "monitor can never recover from one heavy chunk"
         )
+
+
+class _SwapInUse:
+    """A ``psutil.swap_memory`` whose ``used`` the test moves between readings."""
+
+    def __init__(self, used):
+        self.used = used
+
+    def __call__(self):
+        total = 16 * GIB
+        return SimpleNamespace(total=total, used=self.used, free=total - self.used,
+                               percent=100.0 * self.used / total, sin=0, sout=0)
+
+
+def _failing_swap_read():
+    raise OSError("sysctl vm.swapusage failed")
+
+
+class TestSwapGrowthIsMemoryPressureOnMacOS:
+    """Issue #596: on macOS the memory reading cannot see what has been swapped out.
+
+    psutil counts macOS's inactive pages as available, and the kernel keeps
+    free + inactive topped up by compressing and swapping out live memory, so
+    a scan that has outgrown RAM can still read well under the 65% growth bar.
+    Replaying that formula through this monitor, a scan whose readings sat at
+    51% grew its chunk 10 -> 128 in 13 chunks and never shrank it -- 13.6 GiB
+    of decoded 24 MP photos on a 24 GB Mac, beside the pass's models. The
+    reporter's swap climbed to 11.7 GB. Swap is the one reading there that
+    shows the pressure, so a chunk during which it grew must not be followed
+    by a larger one.
+
+    Readings are taken by calling the thread's per-interval body directly, so
+    each test decides exactly what every reading sees.
+    """
+
+    LOW_PERCENT = 50.0
+
+    def _monitor(self, monkeypatch, swap, platform='darwin', chunk_size=32):
+        monkeypatch.setattr(system_memory.sys, 'platform', platform)
+        monkeypatch.setattr(system_memory.psutil, 'swap_memory', swap)
+        monkeypatch.setattr("processing.resource_monitor.effective_memory",
+                            _PhasedMemory(self.LOW_PERCENT))
+        processor = _FakeChunkProcessor(
+            chunk_size=chunk_size, min_chunk_size=10, max_chunk_size=128)
+        config = {"processing": {"auto_tuning": {
+            "monitor_interval_seconds": 0.1, "memory_limit_percent": 85}}}
+        return processor, MultiPassResourceMonitor(processor, config)
+
+    def _chunk(self, monitor, swap, grown_by, released=False):
+        """One chunk read at 50% throughout, during which swap grows by ``grown_by``."""
+        monitor._tick()
+        swap.used += grown_by
+        monitor._tick()
+        if released:
+            swap.used -= grown_by
+        monitor._tick()
+        monitor.note_chunk_complete()
+
+    def test_a_chunk_that_swapped_shrinks_the_next_although_memory_read_low(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+
+        self._chunk(monitor, swap, grown_by=1 * GIB)
+
+        assert processor.chunk_size == 24, (
+            f"a chunk that pushed 1 GiB into swap was followed by a chunk of "
+            f"{processor.chunk_size} -- adjustments: {monitor.adjustments}"
+        )
+        assert monitor.adjustments == [("reduce", 32, 24)]
+
+    def test_the_chunk_never_grows_again_once_the_scan_swapped(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+
+        self._chunk(monitor, swap, grown_by=1 * GIB)
+        for _ in range(5):
+            self._chunk(monitor, swap, grown_by=0)
+
+        assert processor.chunk_size == 24, (
+            "the chunk grew back after a chunk had swapped, so the scan walks "
+            f"straight back into swap -- adjustments: {monitor.adjustments}"
+        )
+        assert not any(d == "increase" for d, _, _ in monitor.adjustments)
+
+    def test_swap_released_before_the_chunk_ends_still_counts(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+
+        self._chunk(monitor, swap, grown_by=1 * GIB, released=True)
+
+        assert processor.chunk_size == 24, (
+            "only the end-of-chunk swap reading was compared, so swap the chunk "
+            f"used and then freed went unseen -- adjustments: {monitor.adjustments}"
+        )
+
+    def test_a_little_swap_activity_does_not_stop_growth(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+
+        self._chunk(monitor, swap, grown_by=64 * 1024 ** 2)
+
+        assert processor.chunk_size == 40, (
+            f"64 MiB of swap churn blocked growth -- adjustments: {monitor.adjustments}"
+        )
+
+    def test_growth_up_to_256_mib_is_tolerated_and_beyond_it_is_not(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        self._chunk(monitor, swap, grown_by=256 * 1024 ** 2)
+        assert processor.chunk_size == 40, (
+            f"exactly 256 MiB of swap growth blocked growth -- adjustments: {monitor.adjustments}"
+        )
+
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        self._chunk(monitor, swap, grown_by=256 * 1024 ** 2 + 1)
+        assert processor.chunk_size == 24, (
+            f"swap growth past 256 MiB did not shrink the chunk -- adjustments: {monitor.adjustments}"
+        )
+
+    def test_swap_read_failing_at_chunk_end_leaves_the_tuning_as_it_was(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap)
+        monitor._tick()
+        monkeypatch.setattr(system_memory.psutil, 'swap_memory', _failing_swap_read)
+
+        monitor.note_chunk_complete()
+
+        assert processor.chunk_size == 40
+
+    def test_swap_is_not_read_off_macos(self, monkeypatch):
+        swap = _SwapInUse(2 * GIB)
+        processor, monitor = self._monitor(monkeypatch, swap, platform='linux')
+
+        self._chunk(monitor, swap, grown_by=4 * GIB)
+
+        assert processor.chunk_size == 40, (
+            "host swap shrank the chunk off macOS, where a container reads the "
+            f"HOST's swap -- adjustments: {monitor.adjustments}"
+        )
+
+    def test_a_failing_swap_read_leaves_the_tuning_as_it_was(self, monkeypatch):
+        processor, monitor = self._monitor(monkeypatch, _failing_swap_read)
+
+        monitor._tick()
+        monitor.note_chunk_complete()
+
+        assert processor.chunk_size == 40

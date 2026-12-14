@@ -718,7 +718,7 @@ Réglages du traitement par lots GPU et du multi-pass.
 ### Concepts clés
 
 - **`gpu_batch_size`** : nombre d'images traitées ensemble dans une passe avant du GPU. Limité par la VRAM ; le réglage automatique le réduit lorsque la mémoire GPU dépasse la limite.
-- **`ram_chunk_size`** : nombre d'images gardées en RAM entre les passes de modèles (multi-pass uniquement), pour que chaque image soit lue sur disque une fois par bloc. Limité par `memory_limit_percent`. Le réglage automatique le réduit aussitôt que la mémoire dépasse la limite, et ne l'augmente qu'après un bloc dont l'utilisation *de pointe* est restée sous la limite.
+- **`ram_chunk_size`** : nombre d'images gardées en RAM entre les passes de modèles (multi-pass uniquement), pour que chaque image soit lue sur disque une fois par bloc. Limité par `memory_limit_percent`. Le réglage automatique le réduit aussitôt que la mémoire dépasse la limite, et ne l'augmente qu'après un bloc dont l'utilisation *de pointe* est restée sous la limite. Sous macOS, un bloc pendant lequel le swap a augmenté de plus de 256 Mo le réduit aussi, et il n'est plus augmenté jusqu'à la fin du scan.
 
 ### Référence des réglages
 
@@ -785,6 +785,7 @@ Facet surveille l'utilisation des ressources et s'ajuste comme suit. `memory_lim
 | Mémoire GPU > limite | Réduire `gpu_batch_size` de 25 % |
 | Utilisation mémoire > limite | Réduire `ram_chunk_size` de 25 % (immédiatement) |
 | Bloc terminé dont l'utilisation maximale est restée < (limite - 20 %) | Augmenter `ram_chunk_size` de 25 % |
+| macOS : le swap a augmenté de plus de 256 Mo pendant un bloc | Réduire `ram_chunk_size` de 25 %, sans nouvelle augmentation jusqu'à la fin du scan |
 | CPU > cible | Suggérer moins de workers |
 | Délais de file d'attente > 5 % | Suggérer plus de workers |
 

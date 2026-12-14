@@ -718,7 +718,7 @@ Einstellungen für die GPU-Batch-Verarbeitung und den Multi-Pass-Modus.
 ### Schlüsselkonzepte
 
 - **`gpu_batch_size`**: Bilder, die zusammen in einem GPU-Forward-Pass verarbeitet werden. Durch den VRAM begrenzt; die automatische Optimierung reduziert den Wert, wenn der GPU-Speicher das Limit überschreitet.
-- **`ram_chunk_size`**: Bilder, die zwischen Modelldurchläufen im RAM gehalten werden (nur Multi-Pass), sodass jedes Bild pro Chunk einmal von der Platte gelesen wird. Durch `memory_limit_percent` begrenzt. Die automatische Optimierung senkt den Wert sofort, wenn der Speicher das Limit überschreitet, und erhöht ihn erst nach einem Chunk, dessen *Spitzenauslastung* unter dem Limit blieb.
+- **`ram_chunk_size`**: Bilder, die zwischen Modelldurchläufen im RAM gehalten werden (nur Multi-Pass), sodass jedes Bild pro Chunk einmal von der Platte gelesen wird. Durch `memory_limit_percent` begrenzt. Die automatische Optimierung senkt den Wert sofort, wenn der Speicher das Limit überschreitet, und erhöht ihn erst nach einem Chunk, dessen *Spitzenauslastung* unter dem Limit blieb. Unter macOS senkt ihn auch ein Chunk, während dessen der belegte Swap-Speicher um mehr als 256 MB wuchs; danach wird er bis zum Ende des Scans nicht mehr erhöht.
 
 ### Einstellungsreferenz
 
@@ -785,6 +785,7 @@ Facet überwacht die Ressourcennutzung und passt wie folgt an. `memory_limit_per
 | GPU-Speicher > Limit | `gpu_batch_size` um 25 % reduzieren |
 | Speicherauslastung > Limit | `ram_chunk_size` um 25 % reduzieren (sofort) |
 | Ein abgeschlossener Chunk, dessen Spitzenauslastung < (Limit − 20 %) blieb | `ram_chunk_size` um 25 % erhöhen |
+| macOS: Swap-Belegung wuchs während eines Chunks um mehr als 256 MB | `ram_chunk_size` um 25 % reduzieren, bis zum Ende des Scans keine Erhöhung mehr |
 | CPU > Ziel | Weniger Worker vorschlagen |
 | Queue-Timeouts > 5 % | Mehr Worker vorschlagen |
 

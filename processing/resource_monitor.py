@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 
-from utils.system_memory import BYTES_PER_GB, effective_memory
+from utils.system_memory import BYTES_PER_GB, effective_memory, swap_used_bytes
 
 logger = logging.getLogger("facet.resources")
 
@@ -29,6 +29,9 @@ class MultiPassResourceMonitor(threading.Thread):
       models, in the order the next chunk will NOT need them first, until that
       reserve is available again (not the whole cache)
     - A chunk whose HIGH-WATER mark stayed under 65%: grows the next chunk
+    - On macOS, a chunk during which swap in use grew by more than
+      ``SWAP_GROWTH_LIMIT_BYTES``: shrinks the next chunk, and growth stops for
+      the rest of the scan (see ``utils.system_memory.swap_used_bytes``)
     - Tracks adjustments for summary reporting
 
     Growth is decided per chunk rather than per reading because a chunk is not
@@ -40,6 +43,12 @@ class MultiPassResourceMonitor(threading.Thread):
     """
 
     ADJUSTMENT_VERBS = {'reduce': 'reduced', 'increase': 'increased'}
+    MEMORY_CAUSE = "memory %.1f%% of the effective limit"
+    SWAP_CAUSE = "swap grew %.2f GB during the chunk; it will not grow again this scan"
+    # Swap a chunk may add before it counts as having outgrown RAM: room for
+    # other processes' churn, yet under a quarter of what the smallest default
+    # chunk holds decoded (ten 24 MP photos, ~1.1 GB).
+    SWAP_GROWTH_LIMIT_BYTES = 256 * 1024 ** 2
 
     def __init__(self, multi_pass_processor, config=None):
         super().__init__(daemon=True)
@@ -63,6 +72,12 @@ class MultiPassResourceMonitor(threading.Thread):
         # push a reading past ``low_threshold``. Read-only for the tuning decisions.
         self.last_chunk_peak_percent = 0.0
         self.adjustments = []  # list of (direction, old_size, new_size)
+        # Swap in use when the current chunk started and the most seen since --
+        # None where it is not read (everywhere but macOS). Once a chunk has
+        # pushed memory into swap, growing the chunk again would push it back.
+        self._chunk_swap_start = swap_used_bytes()
+        self._chunk_swap_peak = self._chunk_swap_start
+        self._swapped = False
         # A failing tick is logged once; a persistently failing one stays quiet
         # after that so it cannot flood the log every interval.
         self._warned_failure = False
@@ -96,11 +111,14 @@ class MultiPassResourceMonitor(threading.Thread):
             held = self._ahead_bytes()
             mem_percent = reading.percent - (100.0 * held / reading.total if held and reading.total else 0.0)
             self._peak_percent = max(self._peak_percent, mem_percent)
+            swap = swap_used_bytes()
+            if swap is not None and self._chunk_swap_peak is not None:
+                self._chunk_swap_peak = max(self._chunk_swap_peak, swap)
 
             if mem_percent > self.high_threshold:
                 old = self.processor.chunk_size
                 if self.processor.reduce_chunk_size():
-                    self._record('reduce', old, mem_percent)
+                    self._record('reduce', old, self.MEMORY_CAUSE % mem_percent)
                 self._evict_below_reserve(reading.available + held)
 
         except Exception as e:
@@ -158,16 +176,40 @@ class MultiPassResourceMonitor(threading.Thread):
         A peak of zero means no reading was taken -- a chunk shorter than the
         monitor's interval -- and the absence of a measurement is not a
         measurement of headroom, so it grows nothing.
+
+        On macOS the peak alone cannot be trusted (issue #596): memory the
+        kernel swapped out is not in the reading, so a chunk that pushed RAM
+        into swap shrinks the next one whatever its peak, and none grows after.
         """
         peak, self._peak_percent = self._peak_percent, 0.0
         self.last_chunk_peak_percent = peak
-        if not peak or peak >= self.low_threshold:
+        swap_growth = self._take_chunk_swap_growth()
+        if swap_growth > self.SWAP_GROWTH_LIMIT_BYTES:
+            self._swapped = True
+            old = self.processor.chunk_size
+            if self.processor.reduce_chunk_size():
+                self._record('reduce', old, self.SWAP_CAUSE % (swap_growth / BYTES_PER_GB))
+            return
+        if self._swapped or not peak or peak >= self.low_threshold:
             return
         old = self.processor.chunk_size
         if self.processor.increase_chunk_size():
-            self._record('increase', old, peak)
+            self._record('increase', old, self.MEMORY_CAUSE % peak)
 
-    def _record(self, direction, old_size, percent):
+    def _take_chunk_swap_growth(self):
+        """The most swap the finished chunk added (0 where unread); restarts the count.
+
+        Measured against the chunk's swap peak, not only its last reading, so
+        swap the chunk filled and released again before it ended still counts.
+        """
+        now = swap_used_bytes()
+        start, peak = self._chunk_swap_start, self._chunk_swap_peak
+        self._chunk_swap_start = self._chunk_swap_peak = now
+        if start is None or now is None:
+            return 0
+        return max(peak, now) - start
+
+    def _record(self, direction, old_size, cause):
         """Log an adjustment and keep it for the run summary.
 
         These used to be recorded silently and printed only by
@@ -176,8 +218,8 @@ class MultiPassResourceMonitor(threading.Thread):
         """
         new_size = self.processor.chunk_size
         self.adjustments.append((direction, old_size, new_size))
-        logger.info("  Chunk size %s: %d -> %d (memory %.1f%% of the effective limit)",
-                    self.ADJUSTMENT_VERBS[direction], old_size, new_size, percent)
+        logger.info("  Chunk size %s: %d -> %d (%s)",
+                    self.ADJUSTMENT_VERBS[direction], old_size, new_size, cause)
 
     def stop(self):
         self.stop_event.set()
