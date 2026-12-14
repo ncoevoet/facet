@@ -4,6 +4,7 @@ import os
 import sqlite3
 import sys
 from pathlib import PureWindowsPath
+from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -62,13 +63,21 @@ def test_an_inaccessible_library_preserves_the_open_error(tmp_path, monkeypatch)
             raise PermissionError(name)
         return real_stat(name, *args, **kwargs)
 
-    def refuse_open(*args, **kwargs):
+    opened = []
+
+    def refuse_open(name, **kwargs):
+        opened.append((name, kwargs))
         raise sqlite3.OperationalError("cannot open fixture database")
 
-    monkeypatch.setattr(fts.os, "stat", inaccessible)
-    monkeypatch.setattr(fts.sqlite3, "connect", refuse_open)
+    # Replace only db.fts's references, not the os and sqlite3 modules themselves.
+    monkeypatch.setattr(fts, "os", SimpleNamespace(stat=inaccessible, path=os.path))
+    monkeypatch.setattr(fts, "sqlite3", SimpleNamespace(
+        connect=refuse_open, Connection=sqlite3.Connection,
+        Error=sqlite3.Error, OperationalError=sqlite3.OperationalError))
     with pytest.raises(sqlite3.OperationalError, match="cannot open fixture database"):
         fts.has_fts_table()
+    # The probe opens read-only, so it can never create the library it checks.
+    assert opened == [(connection.read_only_uri(path), {"uri": True})]
 
 
 def test_unc_share_is_part_of_the_filename_in_the_read_only_uri():
