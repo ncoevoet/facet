@@ -45,12 +45,16 @@ import os
 import sqlite3
 import time
 from collections import defaultdict
+from collections.abc import Generator, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timedelta
+from itertools import islice
+from tempfile import SpooledTemporaryFile
 
 import numpy as np
 
-from db.connection import apply_pragmas
+from db.connection import apply_pragmas, get_connection, read_only_uri
 from db.sequence_overrides import get_sequence_overrides
 from utils.date_utils import parse_date
 from utils.sequence import BRACKET, exposure_value
@@ -331,50 +335,34 @@ def find_segments(paths, steps, settings):
 # index's column list IS the contract: a column added here without being added
 # there turns this back into a multi-minute table scan. `render_version` and the
 # thumbnail's byte length are not read for their own sake but as the two staleness
-# witnesses of `run_signature`. Without an ORDER BY on purpose: the rows are
-# sorted below on a total key, so the result does not depend on the plan.
+# witnesses of `run_signature`. Order on parsed time, exactly as the Python
+# sort did: ISO and EXIF date strings can both occur in one sweep.
 _LOAD_CANDIDATES_SQL = (
     "SELECT path, date_taken, camera_model, focal_length, f_stop, shutter_speed, iso, "
-    "scanned_at, render_version, length(thumbnail) AS thumbnail_bytes "
-    "FROM photos WHERE date_taken IS NOT NULL AND focal_length IS NOT NULL")
+    "scanned_at, render_version, length(thumbnail) AS thumbnail_bytes, "
+    "capture_second(date_taken) AS captured_at "
+    "FROM photos WHERE date_taken IS NOT NULL AND focal_length IS NOT NULL "
+    "ORDER BY COALESCE(camera_model, ''), captured_at, path")
 
 
-def _load_candidates(conn, settings):
-    """Runs of consecutive frames that could hold a sweep.
+def _capture_second(date_taken: str) -> int | None:
+    """A timezone-independent SQLite sort key with parse_date's precision."""
+    captured = parse_date(date_taken)
+    return None if captured is None else (captured - datetime.min) // timedelta(seconds=1)
 
-    Same camera and same focal length -- nobody zooms mid-pan -- within
-    `max_gap_seconds`. Cheap, EXIF only, and it is what keeps the geometry off
-    the vast majority of the library.
-    """
-    rows = conn.execute(_LOAD_CANDIDATES_SQL).fetchall()
-    photos = []
-    for row in rows:
-        captured_at = parse_date(row['date_taken'])
-        if captured_at is None:
+
+def _load_candidates(conn: sqlite3.Connection, settings: dict) -> Iterator[list[dict]]:
+    """Yield one bounded run at a time in camera, capture time and path order."""
+    conn.create_function('capture_second', 1, _capture_second)
+    current: list[dict] = []
+    for row in conn.execute(_LOAD_CANDIDATES_SQL):
+        if row['captured_at'] is None:
             continue
-        photos.append({
-            'path': row['path'],
-            'captured_at': captured_at,
-            'camera_model': row['camera_model'],
-            'focal_length': row['focal_length'],
-            'ev': exposure_value(row['f_stop'], row['shutter_speed'], row['iso']),
-            'scanned_at': row['scanned_at'],
-            # Raw columns, kept only so `run_signature` can hash exactly what
-            # the candidate query read.
-            'date_taken': row['date_taken'],
-            'f_stop': row['f_stop'],
-            'shutter_speed': row['shutter_speed'],
-            'iso': row['iso'],
-            'render_version': row['render_version'],
-            'thumbnail_bytes': row['thumbnail_bytes'],
-        })
-    photos.sort(key=lambda p: (p['camera_model'] or '', p['captured_at'], p['path']))
-
-    runs, current = [], []
-    for photo in photos:
+        photo = dict(row)
+        photo['ev'] = exposure_value(row['f_stop'], row['shutter_speed'], row['iso'])
         if current:
             previous = current[-1]
-            gap = (photo['captured_at'] - previous['captured_at']).total_seconds()
+            gap = photo['captured_at'] - previous['captured_at']
             continues = (photo['camera_model'] == previous['camera_model']
                          and photo['focal_length'] == previous['focal_length']
                          and 0 <= gap <= settings['max_gap_seconds'])
@@ -382,11 +370,10 @@ def _load_candidates(conn, settings):
                 current.append(photo)
                 continue
         if len(current) >= settings['min_frames']:
-            runs.append(current)
+            yield current
         current = [photo]
     if len(current) >= settings['min_frames']:
-        runs.append(current)
-    return runs
+        yield current
 
 
 def _settings_fingerprint(settings):
@@ -507,25 +494,15 @@ def prune_run_cache(conn, signatures):
     return len(stale)
 
 
-def split_runs(runs, cached):
-    """Candidate runs split into the ones to re-measure and the ones to reuse.
+def split_runs(runs: Iterable[list[dict]], cached: dict | None) -> Iterator[tuple[str, list[dict] | None]]:
+    """Yield every signature and only the frames that still need measuring.
 
-    A run's geometry depends on nothing outside its own frames, so a run whose
-    content signature already has a cached raw result cannot have changed its
-    answer. That is what keeps a ten-photo import off a whole-library CV pass:
-    the candidate gate is EXIF arithmetic over stored columns and costs about a
-    second, while measuring every run costs minutes.
-
-    `cached` is `None` when the caller wants everything re-measured. A NULL
-    `scanned_at` is just another signature component: it does not mean "unknown,
-    measure it".
+    A cached raw result, even an empty one, settles the run. A NULL scanned_at
+    is just another signature component. A full pass supplies no cache.
     """
-    if cached is None:
-        return list(runs), []
-    fresh, settled = [], []
     for run in runs:
-        (settled if run_signature(run) in cached else fresh).append(run)
-    return fresh, settled
+        signature = run_signature(run)
+        yield signature, None if cached is not None and signature in cached else run
 
 
 def classify_kind(evs, settings):
@@ -627,7 +604,7 @@ _WORKER: dict[str, Any] = {}
 def _init_worker(db_path, settings):
     """Give each worker its own read-only connection, matcher and thread budget."""
     import cv2
-    _WORKER['conn'] = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    _WORKER['conn'] = sqlite3.connect(read_only_uri(db_path), uri=True)
     apply_pragmas(_WORKER['conn'])
     _WORKER['conn'].row_factory = sqlite3.Row
     _WORKER['sift'], _WORKER['matcher'] = _sift_and_matcher(settings)
@@ -642,10 +619,11 @@ def _analyse_in_worker(run):
                     _WORKER['settings'])
 
 
-def _analyse_runs(db_path, runs, sift, matcher, settings):
+def _analyse_runs(db_path: str, runs: Iterator[list[dict]], sift: Any, matcher: Any,
+                  settings: dict, run_count: int) -> Generator[list[dict], None, None]:
     """Geometry over every given run, in parallel when it is worth it.
 
-    Returns one segment list per run, aligned with `runs` (`pool.map` preserves
+    Yields one segment list per run, aligned with `runs` (`pool.map` preserves
     order), so each run's raw answer can be cached under its own signature.
 
     Each run is independent, so this is embarrassingly parallel. It scales well
@@ -656,16 +634,12 @@ def _analyse_runs(db_path, runs, sift, matcher, settings):
     workers = settings.get('workers') or 0
     if workers <= 0:
         workers = min(8, os.cpu_count() or 1)
-    if workers < 2 or len(runs) < 2:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-        apply_pragmas(conn)
-        conn.row_factory = sqlite3.Row
-        try:
-            return [_analyse(conn, run, sift, matcher, settings) for run in runs]
-        finally:
-            conn.close()
+    if workers < 2 or run_count < 2:
+        with get_connection(db_path, read_only=True) as conn:
+            for run in runs:
+                yield _analyse(conn, run, sift, matcher, settings)
+        return
 
-    found = []
     # 'spawn', never the default 'fork'. This runs inside the scan pipeline,
     # which is multi-threaded, and forking a process that already holds OpenCV
     # and SQLite state deadlocks the children -- the pool simply never returns.
@@ -674,8 +648,10 @@ def _analyse_runs(db_path, runs, sift, matcher, settings):
     context = multiprocessing.get_context('spawn')
     with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
                              initargs=(db_path, settings), mp_context=context) as pool:
-        found.extend(pool.map(_analyse_in_worker, runs, chunksize=8))
-    return found
+        # Executor.map consumes its input eagerly on supported Pythons. Reuse
+        # one pool but limit how many complete runs are in flight at once.
+        while batch := list(islice(runs, workers * 4)):
+            yield from pool.map(_analyse_in_worker, batch)
 
 
 def _canonical_order(found):
@@ -777,22 +753,34 @@ def detect_panoramas(db_path, config_path=None, incremental=False):
     with sqlite3.connect(db_path) as conn:
         apply_pragmas(conn)
         conn.row_factory = sqlite3.Row
-        runs = _load_candidates(conn, settings)
-        signatures = [run_signature(run) for run in runs]
-        cached = read_run_cache(conn, settings) if incremental else None
-        fresh, settled = split_runs(runs, cached)
-        logger.info(
-            "Panorama detection over %d candidate runs (%d reused, gap<=%ss, "
-            ">=%d frames, drift>=%.2f frame widths)...",
-            len(runs), len(settled), settings['max_gap_seconds'],
-            settings['min_frames'], settings['min_drift'])
-
-        signature_of = {id(run): signature for run, signature in zip(runs, signatures)}
+        # Let SQLite spill the camera/time sort on this private connection.
+        # Exhaust that read before launching minutes of geometry: keeping its
+        # cursor open would pin the library's WAL. Only misses need a work list,
+        # and the workers need just the paths and EVs, not the signature inputs.
+        conn.execute("PRAGMA temp_store = FILE")
+        cached = read_run_cache(conn, settings) if incremental else {}
+        signatures, fresh = [], []
         measured = {}
+        with SpooledTemporaryFile(max_size=1024 * 1024) as pending:
+            for signature, run in split_runs(_load_candidates(conn, settings), cached):
+                signatures.append(signature)
+                if run is not None:
+                    fresh.append(signature)
+                    frames = [{'path': p['path'], 'ev': p['ev']} for p in run]
+                    pending.write(json.dumps(frames).encode() + b'\n')
+            logger.info(
+                "Panorama detection over %d candidate runs (%d reused, gap<=%ss, "
+                ">=%d frames, drift>=%.2f frame widths)...",
+                len(signatures), len(signatures) - len(fresh), settings['max_gap_seconds'],
+                settings['min_frames'], settings['min_drift'])
+
+            if fresh:
+                pending.seek(0)
+                runs = (json.loads(line) for line in pending)
+                with closing(_analyse_runs(db_path, runs, sift, matcher, settings, len(fresh))) as results:
+                    for signature, segments in zip(fresh, results, strict=True):
+                        measured[signature] = [_segment_record(s) for s in segments]
         if fresh:
-            for run, segments in zip(
-                    fresh, _analyse_runs(db_path, fresh, sift, matcher, settings)):
-                measured[signature_of[id(run)]] = [_segment_record(s) for s in segments]
             # Its own short transaction, committed before any label is touched: a
             # kill while labelling then loses no measuring work, and a kill before
             # this commit changes nothing.
@@ -804,6 +792,9 @@ def detect_panoramas(db_path, config_path=None, incremental=False):
             found.extend(measured[signature] if signature in measured
                          else cached[signature])
 
+        # Read corrections and stamp them in the same transaction. A new
+        # correction arriving after resolution must remain pending.
+        conn.execute("BEGIN IMMEDIATE")
         suppressed, forced = load_overrides(conn)
         found = _canonical_order(resolve_segments(found, suppressed, forced))
 

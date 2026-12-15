@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **Bracket and panorama detection use less memory on large libraries.** They process candidate frames one run at a time. Bracket detection also updates burst leads in batches and skips unchanged leads.
 - The [command reference](docs/COMMANDS.md#exit-codes) lists CLI exit codes in one place, including the two meanings of code `3`. Existing scripts receive the same codes.
 - **Thumbnail rotation, composition rescoring and face landmark calculations use less memory on large libraries.** They read the stored thumbnails or landmarks in small batches.
 
