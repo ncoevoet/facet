@@ -211,16 +211,23 @@ def test_a_process_that_died_while_idle_is_restarted_before_the_next_command(mon
 
 
 def test_an_idle_session_is_stopped_and_restarted_on_next_use(monkeypatch):
-    reap_idle = exiftool_process._reap_idle
-    # The background reaper's tick briefly holds the session lock, which makes this reap skip the session.
-    monkeypatch.setattr(exiftool_process, '_reap_idle', lambda now: None)
     started = exiftool_fake.install(monkeypatch, _ok(stdout='ok\n'))
-    run_exiftool_process(['exiftool', 'a.jpg'], timeout=1)
-    reap_idle(time.monotonic())
+    # Never registered: the process-wide reaper thread outlives every monkeypatch,
+    # and a reap it already started could hold this session's lock and make the
+    # reap below skip it (close_if_idle never waits on a busy lock).
+    session = exiftool_process._Session('exiftool', [], os.getcwd())
+
+    def run(name):
+        return session.run(['exiftool', name], [*_PREFIX, name], 1, time.monotonic() + 1)
+
+    run('a.jpg')
+    session.close_if_idle(time.monotonic())
     assert started[0].returncode is None  # used just now
-    reap_idle(time.monotonic() + exiftool_process.IDLE_SECONDS)
-    assert started[0].returncode == 0 and not started[0].killed
-    assert run_exiftool_process(['exiftool', 'b.jpg'], timeout=1).stdout == 'ok\n'
+    now = time.monotonic() + exiftool_process.IDLE_SECONDS
+    locked, idle = session._lock.locked(), now - session._last_used
+    session.close_if_idle(now)
+    assert started[0].returncode == 0 and not started[0].killed, f'lock held: {locked}, idle for {idle!r} s'
+    assert run('b.jpg').stdout == 'ok\n'
     assert len(started) == 2
 
 
