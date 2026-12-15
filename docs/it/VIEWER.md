@@ -663,6 +663,8 @@ Crea album e aggiungi foto dalla galleria con la selezione multipla. Gli album s
 - Ordinamento personalizzato
 - Sfoglia il contenuto dell'album su `/album/:albumId`
 
+I menu degli album in Scene e Selezione elencano tutti i tuoi album manuali, dal più recentemente aggiornato. Gli album smart restano fuori da questi menu.
+
 ### Album intelligenti
 
 Salva una combinazione di filtri (fotocamera, tag, persona, date, soglie di punteggio…) come album intelligente. Si aggiorna man mano che nuove foto corrispondono. I filtri sono memorizzati come JSON in `smart_filter_json`.

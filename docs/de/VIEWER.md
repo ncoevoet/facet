@@ -664,6 +664,8 @@ Erstellen Sie Alben und fügen Sie Fotos aus der Galerie per Mehrfachauswahl hin
 - Eigene Reihenfolge
 - Albuminhalt unter `/album/:albumId` durchsuchen
 
+Die Albummenüs in Szenen und Auswahl listen alle Ihre manuellen Alben auf, die zuletzt geänderten zuerst. Intelligente Alben erscheinen in diesen Menüs nicht.
+
 ### Intelligente Alben
 
 Speichern Sie eine Filterkombination (Kamera, Tag, Person, Daten, Wertungsschwellen…) als intelligentes Album. Es aktualisiert sich, sobald neue Fotos passen. Die Filter werden als JSON in `smart_filter_json` gespeichert.

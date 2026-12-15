@@ -664,6 +664,8 @@ Crea álbumes y añade fotos desde la galería con la selección múltiple. Los 
 - Orden personalizado
 - Explorar el contenido del álbum en `/album/:albumId`
 
+Los menús de álbumes de Escenas y Selección muestran todos tus álbumes manuales, empezando por el actualizado más recientemente. Los álbumes inteligentes no aparecen en estos menús.
+
 ### Álbumes inteligentes
 
 Guarda una combinación de filtros (cámara, etiqueta, persona, fechas, umbrales de puntuación…) como álbum inteligente. Se actualiza a medida que coinciden fotos nuevas. Los filtros se guardan como JSON en `smart_filter_json`.

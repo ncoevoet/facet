@@ -661,6 +661,8 @@ Crie álbuns e adicione fotos da galeria com a seleção múltipla. Os álbuns s
 - Ordenação personalizada
 - Navegar pelo conteúdo do álbum em `/album/:albumId`
 
+Os menus de álbuns de Cenas e Seleção listam todos os seus álbuns manuais, do atualizado mais recentemente ao mais antigo. Os álbuns inteligentes ficam fora desses menus.
+
 ### Álbuns Inteligentes
 
 Salve uma combinação de filtros (câmera, tag, pessoa, datas, limiares de pontuação…) como álbum inteligente. Ele se atualiza à medida que novas fotos correspondem. Os filtros são armazenados como JSON em `smart_filter_json`.
