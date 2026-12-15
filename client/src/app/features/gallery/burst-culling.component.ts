@@ -23,7 +23,7 @@ import { MatSliderModule } from '@angular/material/slider';
 import { MatDialog } from '@angular/material/dialog';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { AlbumService, Album } from '../../core/services/album.service';
+import { bindScopeAlbums, Album } from '../../core/services/album.service';
 import { GalleryStore } from './gallery.store';
 import { SceneDatePipe, MomentLabelPipe, MomentUncertainPipe } from '../scenes/scenes.pipes';
 import { sceneCullParams } from '../scenes/scene-cull-link';
@@ -1686,7 +1686,6 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly locale = this.i18n.locale;
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
-  private readonly albumService = inject(AlbumService);
   private readonly compareFilters = inject(CompareFiltersService);
   private readonly sequenceOverrides = inject(SequenceOverrideService);
   private readonly panoramaSettings = inject(PanoramaSettingsService);
@@ -2254,7 +2253,6 @@ export class BurstCullingComponent implements OnDestroy {
   }
 
   private loadCullingAuxiliaryState(): void {
-    void this.loadAlbums();
     void this.cull.loadCullProfiles();
     void this.cull.refreshComparisonStats();
     void this.cull.refreshRankerStatus();
@@ -2325,6 +2323,7 @@ export class BurstCullingComponent implements OnDestroy {
   });
 
   constructor() {
+    bindScopeAlbums(this.cull.albums, () => !this.stacksMode());
     const qp = this.route.snapshot.queryParamMap;
     if (qp.get('mode') === 'stacks') {
       try {
@@ -2547,15 +2546,6 @@ export class BurstCullingComponent implements OnDestroy {
     this.cull.scopeScene.set(null);
     void this.router.navigate(['/culling']);
     this.cull.resetForReload();
-  }
-
-  /** Non-smart albums for the scope cascade's first level (best-effort). */
-  private async loadAlbums(): Promise<void> {
-    try {
-      this.cull.albums.set(await firstValueFrom(this.albumService.listNonSmart()));
-    } catch {
-      // Scope menu keeps the "Whole library" entry only.
-    }
   }
 
   /** Lazily load an album's scenes when its submenu opens (summary = no photos[]). */

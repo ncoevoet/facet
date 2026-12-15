@@ -17,6 +17,7 @@ All notable changes to Facet are documented in this file.
 - **Face extraction and thumbnail regeneration stop when a database write fails.** The failing batch is rolled back, earlier batches stay saved, and the summary counts only saved results. Re-run the incremental command to resume.
 - **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
 - **Tagging existing photos no longer loads every embedding at once.** Completed batches stay saved if tagging stops. Use `--tag-untagged` to fill gaps or repeat `tag_existing.py --force` to replace existing tags.
+- **Scenes and Culling list every manual album in the scope menu.** Previously, these menus only checked the 48 most recently updated albums, including smart albums. The viewer also batches cover lookups for each page.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 

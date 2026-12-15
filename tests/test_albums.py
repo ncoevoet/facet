@@ -5,6 +5,7 @@ that file for why dependency_overrides is the only pattern that works for
 FastAPI Depends() chains.
 """
 
+import sqlite3
 from contextlib import nullcontext
 from unittest import mock
 
@@ -54,6 +55,94 @@ _ALBUMS_MODULE = "api.routers.albums"
 class TestListAlbums:
     """Tests for GET /api/albums."""
 
+    def test_manual_pages_have_stable_ties_and_exclude_other_owners(self, client, album_factory):
+        from tests.conftest import _TEST_DB_FILE
+
+        name = "Picker pagination"
+        make = album_factory("/picker-pages/", None, name)
+        manual = [make() for _ in range(5)]
+        other = make()
+        make(smart_filter={"min_score": 9})
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("UPDATE albums SET updated_at = '2026-01-01' WHERE name = ?", (name,))
+            conn.execute("UPDATE albums SET user_id = 'another-owner' WHERE id = ?", (other,))
+        found = []
+        for page in (1, 2, 3):
+            response = client.get("/api/albums", params={
+                "type": "manual", "search": name, "page": page, "per_page": 2,
+            })
+            assert response.status_code == 200
+            body = response.json()
+            assert body["total"] == len(manual)
+            assert body["has_more"] == (page < 3)
+            found.extend(a["id"] for a in body["albums"])
+        assert found == manual[::-1]
+
+    def test_page_batches_member_and_smart_covers(self, client, album_factory, seed_photos_prefix, monkeypatch):
+        from api import database
+        from api.routers import albums
+        from tests.conftest import _TEST_DB_FILE
+
+        prefix = "/list-covers/"
+        seed_photos_prefix(prefix, [
+            {"path": prefix + "a.jpg", "aggregate": 9.0, "preview_revision": "cover-a"},
+            {"path": prefix + "b.jpg", "aggregate": 5.0, "preview_revision": "cover-b"},
+        ])
+        name = "Batch covers"
+        make = album_factory(prefix, None, name)
+        first = make(member_names=("a.jpg", "b.jpg"))
+        second = make(member_names=("b.jpg",))
+        empty = make()
+        explicit = make(member_names=("a.jpg",))
+        smart = make(smart_filter={"path_prefix": prefix})
+        no_match = make(smart_filter={"path_prefix": prefix + "empty/"})
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("UPDATE album_photos SET position = 2 WHERE album_id = ? AND position = 0", (first,))
+            conn.execute("UPDATE albums SET cover_photo_path = ? WHERE id = ?", (prefix + "b.jpg", explicit))
+
+        queries = []
+        connect = database.get_db_connection
+
+        def traced():
+            conn = connect()
+            conn.set_trace_callback(queries.append)
+            return conn
+
+        monkeypatch.setattr(database, "get_db_connection", traced)
+
+        def page():
+            response = client.get("/api/albums", params={"search": name})
+            assert response.status_code == 200, response.text
+            return {a["id"]: a for a in response.json()["albums"]}
+
+        try:
+            cold = page()
+            assert cold[first]["photo_count"] == 2
+            assert cold[empty]["photo_count"] == 0
+            assert cold[empty]["first_photo_path"] is None
+            for album_id in (first, second, explicit):
+                assert cold[album_id]["first_photo_path"] == prefix + "b.jpg"
+                assert cold[album_id]["preview_revision"] == "cover-b"
+            assert cold[smart]["photo_count"] is None
+            assert cold[smart]["first_photo_path"] == prefix + "a.jpg"
+            assert cold[no_match]["first_photo_path"] is None
+
+            queries.clear()
+            with mock.patch.object(albums, "_compute_smart_album_cover", wraps=albums._compute_smart_album_cover) as compute:
+                assert page() == cold
+                compute.assert_not_called()
+            assert len([q for q in queries if "FROM album_photos" in q]) == 1
+            assert len([q for q in queries if "FROM stats_cache" in q]) == 1
+
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                conn.execute("UPDATE stats_cache SET updated_at = 0, value = '' WHERE key GLOB ?",
+                             (f"album_cover_{smart}_*",))
+            assert page() == cold
+        finally:
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                conn.executemany("DELETE FROM stats_cache WHERE key GLOB ?",
+                                 [(f"album_cover_{i}_*",) for i in (smart, no_match)])
+
     def test_list_albums_empty(self, client):
         """No albums returns empty list."""
         mock_conn = mock.MagicMock()
@@ -74,17 +163,10 @@ class TestListAlbums:
     def test_list_albums_with_results(self, client):
         """Returns album dicts with expected fields."""
         album_row = _make_album_row(id=1, name="Vacation")
-        count_row = {"album_id": 1, "cnt": 5}
+        count_row = {"album_id": 1, "cnt": 5, "first_photo_path": "/a.jpg"}
 
         mock_conn = mock.MagicMock()
-        # First execute: COUNT(*) for total
-        # Second execute: album rows
-        # Third execute: photo counts
-        # Fourth execute: first photo path (from _get_first_photo_path)
-        mock_conn.execute.return_value.fetchone.side_effect = [
-            (1,),         # total count
-            None,         # _get_first_photo_path: manual album first photo
-        ]
+        mock_conn.execute.return_value.fetchone.return_value = (1,)
         mock_conn.execute.return_value.fetchall.side_effect = [
             [album_row],  # album rows
             [count_row],  # photo count batch
@@ -102,7 +184,8 @@ class TestListAlbums:
         assert album["description"] == "A test album"
         assert "is_smart" in album
         assert "created_at" in album
-        assert "photo_count" in album
+        assert album["photo_count"] == 5
+        assert album["first_photo_path"] == "/a.jpg"
 
 
 

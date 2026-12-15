@@ -345,20 +345,6 @@ async def _get_album_filter_options(conn, album_id, owner_id):
 _COVER_CACHE_TTL = 86400  # 24h — a smart album cover is just a thumbnail; staleness is fine
 
 
-def _get_first_photo_path(conn, album_row):
-    """Get the first photo path for an album (for cover display)."""
-    if album_row['cover_photo_path']:
-        return album_row['cover_photo_path']
-    if album_row['is_smart'] and album_row['smart_filter_json']:
-        return _smart_album_cover(conn, album_row)
-    # Manual album: get first photo from album_photos
-    row = conn.execute(
-        "SELECT photo_path FROM album_photos WHERE album_id = ? ORDER BY position ASC LIMIT 1",
-        (album_row['id'],)
-    ).fetchone()
-    return row['photo_path'] if row else None
-
-
 def _cover_cache_key(album_row):
     """stats_cache key for a smart album's cover (id + filter/owner hash)."""
     digest = hashlib.md5(
@@ -366,29 +352,72 @@ def _cover_cache_key(album_row):
     return f"album_cover_{album_row['id']}_{digest}"
 
 
-def _smart_album_cover(conn, album_row):
-    """Resolve a smart album's cover, caching the result in stats_cache.
+def _smart_album_covers(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[int, str | None]:
+    """Batch the page's cache hits, including cached empty albums.
 
-    Picking a smart album's cover means running its full gallery filter + sort
-    over the whole library — cheap once, but the albums list does it for every
-    smart album on every page load. The cover is picked with the album OWNER's
-    visibility (matching how ``_fetch_album_photos`` evaluates the album body),
-    so it is stable across viewers and the ``--refresh-stats`` pre-warm actually
-    hits. Cache the chosen path keyed by the album id plus a hash of its filter
-    and owner, so a filter edit recomputes while an unchanged album is a single
-    key lookup for ``_COVER_CACHE_TTL`` — turning the list from N full-library
-    sorts into N key reads (see ``warm_smart_album_covers``).
+    A miss still needs the album's full filter and sort, using the owner's
+    visibility just like warm_smart_album_covers. Write all misses together
+    after the reads so no expensive filter runs under a cache write lock.
     """
-    owner_id = album_row['user_id']
-    cache_key = _cover_cache_key(album_row)
-    cached = conn.execute(
-        "SELECT value, updated_at FROM stats_cache WHERE key = ?", (cache_key,)
-    ).fetchone()
-    if cached and (time.time() - cached['updated_at']) < _COVER_CACHE_TTL:
-        return cached['value'] or None
-    path = _compute_smart_album_cover(conn, album_row, owner_id)
-    cache_stats_best_effort(conn, [(cache_key, path or '')])
-    return path
+    by_key = {_cover_cache_key(row): row for row in rows}
+    if not by_key:
+        return {}
+    placeholders = ",".join("?" for _ in by_key)
+    cached = dict(conn.execute(
+        f"SELECT key, value FROM stats_cache WHERE key IN ({placeholders}) AND updated_at > ?",
+        [*by_key, time.time() - _COVER_CACHE_TTL],
+    ))
+    covers = {}
+    updates = []
+    for key, row in by_key.items():
+        if key in cached:
+            path = cached[key] or None
+        else:
+            path = _compute_smart_album_cover(conn, row, row['user_id'])
+            updates.append((key, path or ''))
+        covers[row['id']] = path
+    if updates:
+        cache_stats_best_effort(conn, updates)
+    return covers
+
+
+def _album_summaries(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]:
+    """Fetch member counts and first paths together, bounded by the 200-row page."""
+    smart = []
+    member_ids = []
+    for row in rows:
+        if row['is_smart'] and row['smart_filter_json']:
+            if not row['cover_photo_path']:
+                smart.append(row)
+        else:
+            member_ids.append(row['id'])
+
+    counts = {}
+    covers = _smart_album_covers(conn, smart)
+    if member_ids:
+        # The scalar lookup uses idx_album_photos_position once per group.
+        # Keep position ties in insertion order, including legacy NULL positions.
+        placeholders = ",".join("?" for _ in member_ids)
+        members = conn.execute(
+            f"""SELECT m.album_id, COUNT(*) AS cnt,
+                       (SELECT p.photo_path FROM album_photos p WHERE p.album_id = m.album_id
+                        ORDER BY p.position, p.id LIMIT 1) AS first_photo_path
+                  FROM album_photos m WHERE m.album_id IN ({placeholders})
+                 GROUP BY m.album_id""",
+            member_ids,
+        ).fetchall()
+        for member in members:
+            counts[member['album_id']] = member['cnt']
+            covers[member['album_id']] = member['first_photo_path']
+
+    albums = []
+    for row in rows:
+        album = _album_to_dict(row)
+        # _stored_photo_count explains why smart albums have no stored count.
+        album['photo_count'] = None if album['is_smart'] else counts.get(row['id'], 0)
+        album['first_photo_path'] = row['cover_photo_path'] or covers.get(row['id'])
+        albums.append(album)
+    return albums
 
 
 def warm_smart_album_covers(db_path):
@@ -540,28 +569,11 @@ def list_albums(
             order_by = '(SELECT COUNT(*) FROM album_photos WHERE album_id = albums.id) DESC'
         total_pages, offset = paginate(total, page, per_page)
         rows = conn.execute(
-            f"SELECT * FROM albums{where_str} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            f"SELECT * FROM albums{where_str} ORDER BY {order_by}, id DESC LIMIT ? OFFSET ?",
             params + [per_page, offset]
         ).fetchall()
 
-        # Batch-fetch photo counts for this page's albums (avoids N+1 queries)
-        album_ids = [row['id'] for row in rows]
-        count_map = {}
-        if album_ids:
-            placeholders = ','.join(['?'] * len(album_ids))
-            count_rows = conn.execute(
-                f"SELECT album_id, COUNT(*) as cnt FROM album_photos WHERE album_id IN ({placeholders}) GROUP BY album_id",
-                album_ids
-            ).fetchall()
-            count_map = {r['album_id']: r['cnt'] for r in count_rows}
-
-        albums = []
-        for row in rows:
-            album = _album_to_dict(row)
-            # Counted in one query for the page; _stored_photo_count says why a smart album has none.
-            album['photo_count'] = None if album.get('is_smart') else count_map.get(row['id'], 0)
-            album['first_photo_path'] = _get_first_photo_path(conn, row)
-            albums.append(album)
+        albums = _album_summaries(conn, rows)
         attach_preview_versions(conn, albums, 'first_photo_path')
         return {
             'albums': albums,
