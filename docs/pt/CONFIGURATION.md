@@ -1089,6 +1089,7 @@ Dá nome aos quadros de origem de uma panorâmica, que a detecção de rajadas e
 Notas:
 - `sift_features` custa cerca de 2,3 ms por par de quadros com 400 e cerca de 0,12 s com 3000.
 - Alterar uma definição não faz nada até a detecção rodar de novo: use `--detect-panoramas` (ou a ação de nova execução do visualizador), que volta a medir toda a biblioteca.
+- Em bibliotecas grandes, ordenar os candidatos e enfileirar as sequências ainda não medidas pode usar espaço temporário em disco. A fila contém apenas caminhos e valores de exposição e é removida quando a detecção termina ou falha.
 - A etapa de panoramas depois de uma varredura, de `--recompute-average` ou de `--recompute-burst` volta a medir apenas as séries alteradas. Editar qualquer definição além de `enabled` e `workers` faz com que volte a medir tudo.
 - As suas correções se aplicam na passagem seguinte. Duas passagens sobre uma biblioteca inalterada encontram os mesmos conjuntos, com os mesmos números de grupo.
 

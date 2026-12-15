@@ -1092,6 +1092,7 @@ Labels panorama source frames, which burst detection would otherwise hide as com
 Notes:
 - `sift_features` takes about 2.3 ms per frame pair at 400, and about 0.12 s at 3000.
 - Changing a setting does nothing until detection re-runs: use `--detect-panoramas` (or the viewer's re-run action), which re-measures the whole library.
+- On large libraries, sorting candidates and queuing unmeasured runs can use temporary disk space. The queue holds paths and exposure values only and is removed when detection finishes or fails.
 - The panorama step after a scan, `--recompute-average` or `--recompute-burst` re-measures only changed runs. Editing any setting other than `enabled` and `workers` makes it re-measure everything.
 - Your corrections apply on the next pass. Two passes over an unchanged library find the same sets with the same group numbers.
 

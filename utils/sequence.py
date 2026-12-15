@@ -42,7 +42,9 @@ import logging
 import math
 import sqlite3
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Set
 from datetime import datetime
+from itertools import chain, groupby
 
 from db.connection import apply_pragmas
 from db.sequence_overrides import get_sequence_overrides
@@ -185,20 +187,37 @@ def _is_bracket(run, settings):
     return max(steps) - min(steps) <= settings['step_tolerance_stops']
 
 
-def _find_bracket_runs(photos, settings):
-    """Split a chronological photo list into the runs that qualify as brackets."""
-    runs = []
-    current = []
+def _find_bracket_runs(photos: Iterable[dict], settings: dict) -> Iterator[list[dict]]:
+    """Yield qualifying runs without keeping the rest of the library."""
+    current: list[dict] | None = []
+    previous = None
+    exposures: set[float] = set()
     for photo in photos:
-        if current and _extends_run(current[-1], photo, settings):
-            current.append(photo)
+        if previous is not None and not _extends_run(previous, photo, settings):
+            if current and _is_bracket(current, settings):
+                yield current
+            current = []
+            exposures.clear()
+        previous = photo
+        if current is None:
             continue
-        if _is_bracket(current, settings):
-            runs.append(current)
-        current = [photo]
-    if _is_bracket(current, settings):
-        runs.append(current)
-    return runs
+        if photo['ev'] in exposures and settings['min_step_stops'] > 0:
+            # A repeated exposure makes this entire ladder impossible. Keep
+            # checking adjacent frames until its real boundary; its tail is
+            # not a new bracket, even if the last few exposures are distinct.
+            current = None
+            exposures.clear()
+            continue
+        exposures.add(photo['ev'])
+        current.append(photo)
+    if current and _is_bracket(current, settings):
+        yield current
+
+
+def _offsets(run: list[dict]) -> dict[str, float]:
+    """Keep only the labels to write once a ladder has been resolved."""
+    base_ev = _base_frame(run)['ev']
+    return {p['path']: _compensation_offset(base_ev, p['ev']) for p in run}
 
 
 def _clipped_ends(photo):
@@ -262,17 +281,25 @@ def _base_frame(run):
 # `idx_date_asc_cover` (db/schema.py), whose leading pair is `(date_taken, path)`, so the
 # read is index-only and the ORDER BY needs no sorter. The ORDER BY is a total order
 # (`path` is unique), so the result never depends on which plan SQLite picks.
-_LOAD_PHOTOS_SQL = (
+_PHOTO_COLUMNS_SQL = (
     "SELECT path, date_taken, camera_model, f_stop, shutter_speed, iso, phash, "
     "shadow_clipped, highlight_clipped "
-    "FROM photos WHERE date_taken IS NOT NULL ORDER BY date_taken, path"
+    "FROM photos"
 )
+_LOAD_PHOTOS_SQL = _PHOTO_COLUMNS_SQL + " WHERE date_taken IS NOT NULL ORDER BY date_taken, path"
 
 
-def _load_photos(conn):
-    """Every photo that can carry an EV, in capture order."""
-    rows = conn.execute(_LOAD_PHOTOS_SQL).fetchall()
-    photos = []
+def _load_photos(conn: sqlite3.Connection, *, forced_only: bool = False) -> Iterator[dict]:
+    """Photos with usable EV and time. Only the detector needs capture order."""
+    # Corrections are read after detection. Revisit only those paths by key,
+    # including forced sets the chronological detector missed entirely.
+    if forced_only:
+        rows = conn.execute(
+            _PHOTO_COLUMNS_SQL + " WHERE path IN "
+            "(SELECT photo_path FROM photo_sequence_overrides WHERE sequence_kind = ?)",
+            (BRACKET,))
+    else:
+        rows = conn.execute(_LOAD_PHOTOS_SQL)
     for row in rows:
         ev = exposure_value(row['f_stop'], row['shutter_speed'], row['iso'])
         if ev is None:
@@ -280,7 +307,7 @@ def _load_photos(conn):
         captured_at = parse_date(row['date_taken'])
         if captured_at is None:
             continue
-        photos.append({
+        yield {
             'path': row['path'],
             'camera_model': row['camera_model'],
             'phash': row['phash'],
@@ -288,8 +315,7 @@ def _load_photos(conn):
             'ev': ev,
             'shadow_clipped': row['shadow_clipped'],
             'highlight_clipped': row['highlight_clipped'],
-        })
-    return photos
+        }
 
 
 def _wholly_bracketed_groups(conn):
@@ -309,29 +335,49 @@ def _wholly_bracketed_groups(conn):
             "FROM photos WHERE burst_group_id IS NOT NULL "
             "GROUP BY burst_group_id HAVING sequences = 1 AND bracketed = members",
             (BRACKET,),
-        ).fetchall()
+        )
     }
 
 
-def _restore_scored_lead(conn, burst_group_id):
-    """Give a burst group back the lead scoring would have chosen for it.
+# One id and two copies of the lead path per group, below SQLite's 999-variable floor.
+_LEAD_BATCH = 300
 
-    Candidates are read in capture order, the order `process_bursts` builds its
-    own list in, so a group whose frames tie on every scored term resolves to
-    the same frame a rescan would have picked rather than to whatever the table
-    happened to return first.
+
+def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: bool) -> None:
+    """Choose and write one lead per group, without a query per burst.
+
+    Order by the same offset/path pair as the old single-burst lookup. For
+    lapsed brackets, capture order breaks ties in pick_lead as in process_bursts.
+    The IN predicates use idx_burst_members even when few groups have changed.
     """
-    members = [dict(row) for row in conn.execute(
-        "SELECT path, aggregate, face_count, eyes_open_score, expression_score, "
-        "       tech_sharpness, learned_score "
-        "FROM photos WHERE burst_group_id = ? ORDER BY date_taken, path",
-        (burst_group_id,),
-    ).fetchall()]
-    conn.execute(
-        "UPDATE photos SET is_burst_lead = CASE WHEN path = ? THEN 1 ELSE 0 END "
-        "WHERE burst_group_id = ?",
-        (pick_lead(members)['path'], burst_group_id),
-    )
+    ordered = sorted(groups)
+    for start in range(0, len(ordered), _LEAD_BATCH):
+        batch = ordered[start:start + _LEAD_BATCH]
+        marks = ','.join('?' * len(batch))
+        if promote:
+            columns = 'burst_group_id, path'
+            order = 'ABS(COALESCE(sequence_ev_offset, 0)), path'
+        else:
+            columns = ('burst_group_id, path, aggregate, face_count, eyes_open_score, '
+                       'expression_score, tech_sharpness, learned_score')
+            order = 'date_taken, path'
+        members = conn.execute(
+            f"SELECT {columns} FROM photos WHERE burst_group_id IN ({marks}) "
+            f"ORDER BY burst_group_id, {order}", batch)
+        leads = []
+        for _, rows in groupby(members, key=lambda row: row['burst_group_id']):
+            lead = next(rows) if promote else pick_lead(dict(row) for row in rows)
+            leads.append(lead['path'])
+        # Paths are unique across bursts. Read the whole batch before changing
+        # photos so the SELECT never sees its own writes.
+        # A no-op UPDATE still rewrites a photo's inline thumbnail. Usually
+        # all leads are already correct when detection runs again.
+        if leads:
+            wanted = "path IN (" + ','.join('?' * len(leads)) + ")"
+            conn.execute(
+                f"UPDATE photos SET is_burst_lead = ({wanted}) "
+                f"WHERE burst_group_id IN ({marks}) AND is_burst_lead IS NOT ({wanted})",
+                leads + batch + leads)
 
 
 def _promote_bracket_leads(conn, previously_promoted=frozenset()):
@@ -348,25 +394,10 @@ def _promote_bracket_leads(conn, previously_promoted=frozenset()):
     now says is the base, and only a full rescan would ever correct it.
     """
     still_bracketed = _wholly_bracketed_groups(conn)
-    promoted = 0
-    for group_id in sorted(still_bracketed):
-        base = conn.execute(
-            "SELECT path FROM photos WHERE burst_group_id = ? "
-            "ORDER BY ABS(COALESCE(sequence_ev_offset, 0)), path LIMIT 1",
-            (group_id,),
-        ).fetchone()
-        if base is None:
-            continue
-        conn.execute(
-            "UPDATE photos SET is_burst_lead = CASE WHEN path = ? THEN 1 ELSE 0 END "
-            "WHERE burst_group_id = ?",
-            (base['path'], group_id),
-        )
-        promoted += 1
-    lapsed = sorted(previously_promoted - still_bracketed)
-    for group_id in lapsed:
-        _restore_scored_lead(conn, group_id)
-    return promoted, len(lapsed)
+    lapsed = previously_promoted - still_bracketed
+    _set_burst_leads(conn, still_bracketed, promote=True)
+    _set_burst_leads(conn, lapsed, promote=False)
+    return len(still_bracketed), len(lapsed)
 
 
 def load_overrides(conn):
@@ -388,8 +419,8 @@ def load_overrides(conn):
     return forced
 
 
-def resolve_runs(runs, photos_by_path, forced):
-    """Detected runs reconciled with sticky bracket overrides.
+def resolve_runs(runs: list[dict[str, float]], photos_by_path: dict, forced: dict) -> tuple[list[dict[str, float]], set[str]]:
+    """Detected path-to-offset maps reconciled with sticky bracket overrides.
 
     The choke point where the two meet, mirroring `utils.panorama.resolve_segments`:
     a forced set displaces any detected run it overlaps. Unlike that pass,
@@ -407,8 +438,8 @@ def resolve_runs(runs, photos_by_path, forced):
     pending forever waiting for a member that no longer exists.
     """
     forced_runs = []
-    applied_paths = set()
-    evaluated_paths = set()
+    applied_paths: set[str] = set()
+    evaluated_paths: set[str] = set()
     for key in sorted(forced):
         member_paths = forced[key]
         missing = [p for p in member_paths if p not in photos_by_path]
@@ -424,14 +455,10 @@ def resolve_runs(runs, photos_by_path, forced):
             logger.info("Forced bracket %s skipped: %s", key, error)
             continue
         run = sorted(run, key=lambda p: p['path'])
-        forced_runs.append(run)
+        forced_runs.append(_offsets(run))
         applied_paths.update(p['path'] for p in run)
 
-    resolved = []
-    for run in runs:
-        if any(p['path'] in applied_paths for p in run):
-            continue
-        resolved.append(run)
+    resolved = [offsets for offsets in runs if applied_paths.isdisjoint(offsets)]
     return resolved + forced_runs, applied_paths | evaluated_paths
 
 
@@ -459,29 +486,36 @@ def detect_sequences(db_path, config_path=None):
         apply_pragmas(conn)
         conn.row_factory = sqlite3.Row
         photos = _load_photos(conn)
-        if not photos:
+        first = next(photos, None)
+        if first is None:
             logger.info("No photos with a usable exposure triplet found.")
             return
 
         logger.info(
-            "Sequence detection over %d photos (gap<=%ss, phash<=%d, >=%d frames, "
+            "Sequence detection (gap<=%ss, phash<=%d, >=%d frames, "
             "step>=%.2f stops, span>=%.2f, step spread<=%.2f)...",
-            len(photos), settings['max_gap_seconds'], settings['max_hamming'],
+            settings['max_gap_seconds'], settings['max_hamming'],
             settings['min_frames'], settings['min_step_stops'],
             settings['min_span_stops'], settings['step_tolerance_stops'],
         )
 
-        runs = _find_bracket_runs(photos, settings)
+        runs = [_offsets(run) for run in _find_bracket_runs(chain((first,), photos), settings)]
 
         # A forced set (#162 "mark as bracket") displaces any detected run it
         # overlaps, the same "manual wins" rule `utils.panorama.resolve_segments`
         # applies to its own two kinds. Re-validated here rather than trusted:
         # see `resolve_runs`.
-        forced = load_overrides(conn)
-        runs, applied_paths = resolve_runs(
-            runs, {p['path']: p for p in photos}, forced)
-
+        # Read before the write lock too, as it was before the lock moved: it scans
+        # every burst member, which on a cold cache outlasts the viewer's 5 s busy
+        # timeout, and the bracket labels it reads are written only by this pass.
         previously_promoted = _wholly_bracketed_groups(conn)
+        # Only take the write lock after the library read. A correction must
+        # not be replaced between looking up its members and stamping them.
+        conn.execute("BEGIN IMMEDIATE")
+        forced = load_overrides(conn)
+        forced_photos = {p['path']: p for p in _load_photos(conn, forced_only=True)} if forced else {}
+        runs, applied_paths = resolve_runs(runs, forced_photos, forced)
+
         # Scoped to this pass's own kind. Clearing every labelled row would wipe
         # the panorama pass's labels on each bracket run, and vice versa: the two
         # passes share these columns but own disjoint sets of rows.
@@ -493,11 +527,10 @@ def detect_sequences(db_path, config_path=None):
         # Numbered from 1 within this kind; see the module docstring on why the
         # set identity is (sequence_kind, sequence_group_id) and not the id alone.
         for group_id, run in enumerate(runs, start=1):
-            base_ev = _base_frame(run)['ev']
             conn.executemany(
                 "UPDATE photos SET sequence_group_id = ?, sequence_kind = ?, "
                 "sequence_ev_offset = ?, is_sequence_lead = 0 WHERE path = ?",
-                [(group_id, BRACKET, _compensation_offset(base_ev, p['ev']), p['path']) for p in run],
+                [(group_id, BRACKET, offset, path) for path, offset in run.items()],
             )
 
         promoted, demoted = _promote_bracket_leads(conn, previously_promoted)

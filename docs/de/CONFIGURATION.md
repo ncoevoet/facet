@@ -1098,6 +1098,7 @@ Hinweise:
 
 - `sift_features` braucht etwa 2,3 ms pro Bildpaar bei 400 und etwa 0,12 s bei 3000.
 - Eine geänderte Einstellung bewirkt nichts, bis die Erkennung erneut läuft: Verwenden Sie `--detect-panoramas` (oder die Neustart-Aktion im Viewer), was die gesamte Bibliothek neu vermisst.
+- Bei großen Bibliotheken können das Sortieren der Kandidaten und die Warteschlange noch nicht vermessener Serien temporären Speicherplatz auf der Festplatte belegen. Die Warteschlange enthält nur Pfade und Belichtungswerte und wird entfernt, wenn die Erkennung abgeschlossen ist oder fehlschlägt.
 - Der Panorama-Schritt nach einem Scan, `--recompute-average` oder `--recompute-burst` vermisst nur geänderte Folgen neu. Wer eine Einstellung außer `enabled` und `workers` ändert, bewirkt, dass er alles neu vermisst.
 - Ihre Korrekturen gelten ab dem nächsten Durchlauf. Zwei Durchläufe über eine unveränderte Bibliothek finden dieselben Sets mit denselben Gruppennummern.
 

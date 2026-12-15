@@ -1093,6 +1093,7 @@ regroupement des rafales.
 Remarques :
 - `sift_features` prend environ 2,3 ms par paire de vues à 400, et environ 0,12 s à 3000.
 - Changer un réglage ne fait rien tant que la détection n'est pas relancée : utilisez `--detect-panoramas` (ou l'action de relance de la visionneuse), qui re-mesure toute la bibliothèque.
+- Sur les grandes bibliothèques, le tri des candidats et la file des séquences non mesurées peuvent utiliser de l'espace disque temporaire. La file ne contient que des chemins et des valeurs d'exposition, et elle est supprimée quand la détection se termine ou échoue.
 - L'étape panorama après un scan, `--recompute-average` ou `--recompute-burst` ne re-mesure que les suites modifiées. Modifier tout réglage autre que `enabled` et `workers` la fait tout re-mesurer.
 - Vos corrections s'appliquent à la passe suivante. Deux passes sur une bibliothèque inchangée trouvent les mêmes ensembles avec les mêmes numéros de groupe.
 
