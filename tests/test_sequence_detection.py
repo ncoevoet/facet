@@ -1126,8 +1126,10 @@ def test_bracket_leads_are_chosen_and_updated_in_batches(tmp_path):
     db = tmp_path / 'leads.db'
     # Cross a batch boundary for both promoted and lapsed groups. Reverse the
     # path order relative to capture order to make a scored tie observable.
+    # Every group starts led by a frame it must not end on, so both the promote
+    # and the lapse write are observed.
     groups = 1006
-    rows = [(f'/{g}/{2 - i}.jpg', *row[1:8], 6.0, g, int(i == 2))
+    rows = [(f'/{g}/{2 - i}.jpg', *row[1:8], 6.0, g, int(i == (2 if g % 2 else 0)))
             for g in range(groups) for i, row in enumerate(_bracket_rows(g))]
     _seed(db, rows)
     with sqlite3.connect(db) as conn:
