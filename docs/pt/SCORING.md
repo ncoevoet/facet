@@ -230,6 +230,8 @@ Quatro dimensões derivadas da segmentação de sujeito do BiRefNet:
 
 Use `subject_sharpness_percent` e `bg_separation_percent` para retrato/vida selvagem; `subject_prominence_percent` para macro.
 
+**Posicionamento pela regra dos terços.** Em fotos sem rosto, as varreduras de passagem única e de várias passagens procuram um sujeito a partir das bordas da imagem. Se nenhum contorno se qualificar, a pontuação de composição baseada em regras fica em 7 por padrão e `power_point_score` permanece NULL. Essa verificação é independente do BiRefNet.
+
 **Sem sujeito, sem número.** Quando nenhum sujeito é encontrado, `subject_sharpness`, `subject_placement` e `bg_separation` são armazenados como NULL (assim como `power_point_score` quando não há caixa de sujeito), `subject_prominence` é 0.0 e `subject_bbox` é NULL.
 
 - Os filtros de intervalo da galeria ignoram um NULL (`min_subject_sharpness=0` não devolve uma foto sem sujeito). As estatísticas o deixam de fora das médias e a interface o mostra como ausente.

@@ -230,6 +230,8 @@ Quattro dimensioni derivate dalla segmentazione del soggetto di BiRefNet:
 
 Usa `subject_sharpness_percent` e `bg_separation_percent` per ritratti/fauna selvatica; `subject_prominence_percent` per la macro.
 
+**Posizionamento secondo la regola dei terzi.** Sulle foto senza volto, sia le scansioni a passaggio singolo sia quelle a più passaggi cercano un soggetto a partire dai bordi dell'immagine. Se nessun contorno è idoneo, il punteggio di composizione basato su regole vale 7 per impostazione predefinita e `power_point_score` resta NULL. Questo controllo è indipendente da BiRefNet.
+
 **Nessun soggetto, nessun numero.** Quando non si trova alcun soggetto, `subject_sharpness`, `subject_placement` e `bg_separation` vengono memorizzati come NULL (come `power_point_score` quando non c'è un riquadro del soggetto), `subject_prominence` è 0.0 e `subject_bbox` è NULL.
 
 - I filtri di intervallo della galleria saltano un NULL (`min_subject_sharpness=0` non restituisce una foto senza soggetto). Le statistiche lo escludono dalle medie e l'interfaccia lo mostra come assente.

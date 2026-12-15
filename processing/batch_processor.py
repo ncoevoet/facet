@@ -449,7 +449,7 @@ class BatchProcessor:
                 # Composition with power points and leading lines
                 face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
                 comp_data = CompositionAnalyzer.get_placement_data(
-                    face_res.get('bbox'), img_w, img_h, self.scorer.config
+                    face_res.get('bbox'), img_w, img_h, self.scorer.config, img_cv, cache=cache
                 )
 
                 # Leading lines detection (for landscapes) - with cache

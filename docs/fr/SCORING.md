@@ -230,6 +230,8 @@ Quatre dimensions dérivées de la segmentation du sujet par BiRefNet :
 
 Utilisez `subject_sharpness_percent` et `bg_separation_percent` pour le portrait/la faune ; `subject_prominence_percent` pour la macro.
 
+**Placement selon la règle des tiers.** Sur les photos sans visage, les scans en une passe comme en plusieurs passes cherchent un sujet à partir des contours de l'image. Si aucun contour ne convient, le score de composition par règles vaut 7 par défaut et `power_point_score` reste NULL. Ce contrôle est indépendant de BiRefNet.
+
 **Pas de sujet, pas de nombre.** Quand aucun sujet n'est trouvé, `subject_sharpness`, `subject_placement` et `bg_separation` sont stockés NULL (tout comme `power_point_score` quand il n'y a pas de cadre de sujet), `subject_prominence` vaut 0.0 et `subject_bbox` est NULL.
 
 - Les filtres de plage de la galerie ignorent un NULL (`min_subject_sharpness=0` ne renvoie pas une photo sans sujet). Les statistiques l'excluent des moyennes, et l'interface l'affiche comme absent.

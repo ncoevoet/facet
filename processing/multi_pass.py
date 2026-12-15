@@ -1663,7 +1663,7 @@ class ChunkedMultiPassProcessor:
             if need_composition:
                 try:
                     comp_data = CompositionAnalyzer.get_placement_data(
-                        None, img_w, img_h, self.scorer.config, img_cv
+                        None, img_w, img_h, self.scorer.config, img_cv, cache=cache
                     )
                     leading_lines_data = CompositionAnalyzer.detect_leading_lines(img_cv, cache=cache)
                     composition = {

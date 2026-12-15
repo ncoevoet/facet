@@ -230,6 +230,8 @@ Vier aus der BiRefNet-Motivsegmentierung abgeleitete Dimensionen:
 
 Verwenden Sie `subject_sharpness_percent` und `bg_separation_percent` für Porträts/Wildtiere; `subject_prominence_percent` für Makro.
 
+**Drittel-Platzierung.** Bei Fotos ohne Gesicht suchen sowohl Scans mit einem Durchlauf als auch mit mehreren Durchläufen anhand der Bildkanten nach einem Motiv. Erfüllt keine Kontur die Kriterien, liegt der regelbasierte Kompositionswert standardmäßig bei 7 und `power_point_score` bleibt NULL. Diese Prüfung läuft unabhängig von BiRefNet.
+
 **Kein Motiv, keine Zahl.** Wird kein Motiv gefunden, werden `subject_sharpness`, `subject_placement` und `bg_separation` als NULL gespeichert (ebenso `power_point_score`, wenn es keinen Motivrahmen gibt), `subject_prominence` ist 0.0 und `subject_bbox` NULL.
 
 - Die Bereichsfilter der Galerie überspringen ein NULL (`min_subject_sharpness=0` liefert kein Foto ohne Motiv). Statistiken lassen es bei Mittelwerten weg, und die Oberfläche zeigt es als fehlend.
