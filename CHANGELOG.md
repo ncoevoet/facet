@@ -11,7 +11,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
-- Single-pass scans now measure subject placement on photos without faces when image edges reveal a subject, just as multi-pass scans do.
+- Single-pass scans now measure subject placement on photos without faces when image edges reveal a subject, just as multi-pass scans do. Photos scanned earlier keep their neutral placement score until a `--force` (or `--force-since`) rescan.
 - **Long scans on a Mac stop growing into swap** ([#596](https://github.com/ncoevoet/facet/issues/596)). On macOS the memory reading leaves out what the kernel has swapped out, so the chunk auto-tuner could keep growing the number of photos decoded at once, up to 128, while swap climbed. A chunk during which swap use grows by more than 256 MB now shrinks the next one by 25%, and the chunk size does not grow again in that scan. Other platforms are unchanged.
 - If a dialog or the mobile actions sheet fails to load, the viewer now suggests trying again or reloading the page.
 - **Single-pass scans limit how many scored photos wait for a database write.** If saving slows down, scoring pauses before thumbnails and embeddings can pile up in memory.

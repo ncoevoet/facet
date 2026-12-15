@@ -229,6 +229,8 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 人像／野生动物题材可使用 `subject_sharpness_percent` 和 `bg_separation_percent`；微距题材可使用 `subject_prominence_percent`。
 
+**三分法位置。** 对没有人脸的照片，单遍扫描和多遍扫描都会根据图像边缘寻找主体。没有合格的轮廓时，基于规则的构图分默认为 7，`power_point_score` 保持 NULL。此检查独立于 BiRefNet。
+
 **没有主体就没有数值。** 找不到主体时，`subject_sharpness`、`subject_placement` 和 `bg_separation` 存为 NULL（没有主体框时 `power_point_score` 也一样），`subject_prominence` 为 0.0，`subject_bbox` 为 NULL。
 
 - 图库的范围筛选会跳过 NULL（`min_subject_sharpness=0` 不会返回没有主体的照片）。统计数据在计算平均值时不计入它，界面显示为缺失。
