@@ -665,6 +665,8 @@ Create albums and add photos from the gallery with multi-select. Albums support:
 - Custom ordering
 - Browse album contents at `/album/:albumId`
 
+The album menus in Scenes and Culling list all your manual albums, most recently updated first. Smart albums stay out of these menus.
+
 ### Smart Albums
 
 Save a filter combination (camera, tag, person, dates, score thresholds…) as a smart album. It updates as new photos match. The filters are stored as JSON in `smart_filter_json`.

@@ -16,7 +16,7 @@ import { ApiService } from '../../core/services/api.service';
 import { HANDLE_SERVER_ERROR_LOCALLY } from '../../core/utils/http-error-context';
 import { LatestRequest } from '../../shared/utils/latest-request';
 import { registerPageContext } from '../../core/agent/page-context.service';
-import { AlbumService, Album } from '../../core/services/album.service';
+import { AlbumService, Album, bindScopeAlbums } from '../../core/services/album.service';
 import { AuthService } from '../../core/services/auth.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { I18nService } from '../../core/services/i18n.service';
@@ -181,7 +181,6 @@ export class ScenesComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
   private readonly loads = new LatestRequest(this.destroyRef);
   private readonly router = inject(Router);
-  private readonly albumService = inject(AlbumService);
   protected readonly auth = inject(AuthService);
   private readonly store = inject(GalleryStore);
 
@@ -209,6 +208,7 @@ export class ScenesComponent implements OnInit {
   private readonly perPage = 20;
 
   constructor() {
+    bindScopeAlbums(this.albums);
     registerPageContext('scenes', () => ({ album_id: this.albumId(), total: this.total() }));
   }
 
@@ -225,16 +225,7 @@ export class ScenesComponent implements OnInit {
       this.hasMore.set(false);
       void this.load();
     });
-    void this.loadAlbums();
     await this.load();
-  }
-
-  private async loadAlbums(): Promise<void> {
-    try {
-      this.albums.set(await firstValueFrom(this.albumService.listNonSmart()));
-    } catch {
-      // Picker stays at "Whole library" if albums fail to load.
-    }
   }
 
   /** Re-scope the scenes feed to an album (or the whole library when null). */

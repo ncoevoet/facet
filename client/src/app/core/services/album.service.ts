@@ -1,8 +1,9 @@
 import { sharedAssetPhoto, type SharedAsset } from '../../shared/utils/shared-album-media';
 import { HttpContext } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { Observable, map } from 'rxjs';
+import { Injectable, WritableSignal, computed, effect, inject, untracked } from '@angular/core';
+import { EMPTY, Observable, defer, expand, filter, last, map, of, switchMap } from 'rxjs';
 import { ApiService } from './api.service';
+import { AuthService } from './auth.service';
 import { Photo, normalisePhotoFlagsAll } from '../../shared/models/photo.model';
 
 export interface Album {
@@ -58,9 +59,29 @@ export class AlbumService {
     return this.api.get('/albums', params, context);
   }
 
-  /** Manual (non-smart) albums only — the set used by the scope pickers. */
-  listNonSmart(): Observable<Album[]> {
-    return this.list().pipe(map(res => res.albums.filter(a => !a.is_smart)));
+  /** Emit one complete list so a failed page never leaves a partial scope menu. */
+  listNonSmart(isCurrent: () => boolean): Observable<Album[]> {
+    const page = (number: number) => this.list({ type: 'manual', page: number, per_page: 200 });
+    const read = defer(() => {
+      let total: number;
+      const byId = new Map<number, Album>();
+      return page(1).pipe(
+        expand((result, index) => {
+          if (index === 0) total = result.total;
+          for (const album of result.albums) byId.set(album.id, album);
+          return result.has_more && result.total === total && isCurrent() ? page(index + 2) : EMPTY;
+        }),
+        last(),
+        filter(isCurrent),
+        map(result => result.total === total && byId.size === total ? [...byId.values()] : null),
+      );
+    });
+    // An edit can move an unseen album ahead of the current offset. Retry
+    // once on a changed total or missing ID, never loop on a busy library.
+    return read.pipe(
+      switchMap(albums => albums === null ? read : of(albums)),
+      filter(albums => albums !== null),
+    );
   }
 
   /** Resolve an album name from a string id (as carried in query params). */
@@ -127,4 +148,28 @@ export class AlbumService {
     return this.api.get(`/albums/${albumId}/suggested_context`);
   }
 
+}
+
+/** Bind a scope picker to the active account. Skip stack review and unconfirmed sessions. */
+export function bindScopeAlbums(target: WritableSignal<Album[]>, enabled = () => true): void {
+  const service = inject(AlbumService);
+  const auth = inject(AuthService);
+  // `status` is null while a login, an edition unlock or another tab's sign-in
+  // settles, even when the account does not change. Keep the last confirmed
+  // owner through that window rather than empty and re-page the picker.
+  let confirmed: string | null = null;
+  const owner = computed(() => {
+    if (auth.status() !== null) confirmed = auth.isAuthenticated() ? auth.identity() : null;
+    return enabled() ? confirmed : null;
+  });
+  effect(onCleanup => {
+    const current = owner();
+    target.set([]);
+    if (current === null) return;
+    const subscription = untracked(() => service.listNonSmart(() => current === owner()).subscribe({
+      next: albums => target.set(albums),
+      error: () => { /* Optional picker. The feed still works without it. */ },
+    }));
+    onCleanup(() => subscription.unsubscribe());
+  });
 }

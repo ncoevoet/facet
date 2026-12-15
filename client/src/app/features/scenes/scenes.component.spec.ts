@@ -1,4 +1,5 @@
 import type { Mock } from 'vitest';
+import { Signal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Location } from '@angular/common';
 import { HttpContext, provideHttpClient, withInterceptors } from '@angular/common/http';
@@ -33,7 +34,7 @@ describe('ScenesComponent page context', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap }, queryParamMap: of(queryParamMap) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -73,7 +74,7 @@ describe('ScenesComponent load more', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) }, queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -106,7 +107,7 @@ describe('ScenesComponent layout', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) }, queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -161,7 +162,7 @@ describe('ScenesComponent album query navigation', () => {
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: vi.fn((key: string) => key), translations: () => ({}) } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -221,7 +222,7 @@ describe('ScenesComponent first-page recovery', () => {
     total: withScene ? 1 : 0, page: 1, per_page: 20, total_pages: 1,
   });
 
-  function setup(get?: Mock) {
+  function setup(get?: Mock, owner?: Signal<string>) {
     const queryParamMap = new BehaviorSubject(convertToParamMap({ album: '42' }));
     TestBed.configureTestingModule({
       providers: [
@@ -231,8 +232,8 @@ describe('ScenesComponent first-page recovery', () => {
           : [provideHttpClient(withInterceptors([errorInterceptor])), provideHttpClientTesting()]),
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
-        { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false) } },
+        ...(owner ? [] : [{ provide: AlbumService, useValue: { listNonSmart: () => of([]) } }]),
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: owner ?? (() => 'test') } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -245,6 +246,26 @@ describe('ScenesComponent first-page recovery', () => {
     };
     return { host, render, queryParamMap, fixture };
   }
+
+  it('discards a late picker page and renders the current owner’s album name', async () => {
+    const owner = signal('first');
+    const { render, host, fixture } = setup(undefined, owner);
+    const http = TestBed.inject(HttpTestingController);
+    const albums = () => http.expectOne(req => req.url === '/api/albums');
+    await render();
+    http.expectOne(req => req.url === '/api/scenes').flush(response());
+    albums().flush({ albums: [{ id: 42, name: 'Old album' }], total: 2, has_more: true });
+    const late = albums();
+    owner.set('second');
+    late.flush({ albums: [{ id: 43, name: 'Late' }], total: 2, has_more: false });
+    expect(fixture.componentInstance['albums']()).toEqual([]);
+    await render();
+    expect(host.textContent).not.toContain('Old album');
+    albums().flush({ albums: [{ id: 42, name: 'Current album' }], total: 1, has_more: false });
+    await render();
+    expect(host.textContent).toContain('Current album');
+    http.verify();
+  });
 
   it('keeps failure distinct from an empty album and retries the same first page once', async () => {
     const pending = new Subject<ReturnType<typeof response>>();

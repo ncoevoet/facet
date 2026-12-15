@@ -29,6 +29,8 @@ describe('Suggested stacks routed darkroom', () => {
   let commands: UndoableCommand[];
   let changes: Subject<AssistantChangeBatch>;
   const identity = signal('owner');
+  const authenticated = signal(true);
+  const status = signal<object | null>({});
   const edition = signal(true);
   const filters = { album_id: '42', camera: 'Camera & Lens', hide_blinks: 'false' };
   const origin = '/album/42?sort=date&tag=a%20b#focused';
@@ -68,14 +70,14 @@ describe('Suggested stacks routed darkroom', () => {
   }
   beforeEach(async () => {
     Element.prototype.scrollIntoView = vi.fn();
-    localStorage.clear(); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
+    localStorage.clear(); authenticated.set(true); status.set({}); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(), provideNativeDateAdapter(),
       provideRouter([{ path: 'culling', component: BurstCullingComponent },
         { path: 'blocked', component: GalleryDestination, canActivate: [() => false] },
         { path: 'load-failed', loadComponent: async () => { throw new Error('Chunk download failed'); } },
         { path: '', component: GalleryDestination }, { path: 'album/:id', component: GalleryDestination }]),
-      { provide: AuthService, useValue: { identity, isEdition: edition } },
+      { provide: AuthService, useValue: { identity, status, isEdition: edition, isAuthenticated: authenticated } },
       { provide: GalleryStore, useValue: { config: () => null, refreshPaths: async () => undefined } },
       { provide: AssistantChangesService, useValue: { batch$: changes } },
       { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command) } },
@@ -84,6 +86,55 @@ describe('Suggested stacks routed darkroom', () => {
     harness = await RouterTestingHarness.create();
   });
   afterEach(() => { try { http.verify(); } finally { TestBed.resetTestingModule(); } });
+
+  it('cancels unfinished scope pages on account changes and reloads on returning to the first account', async () => {
+    const albums = (page: number) => http.expectOne(req =>
+      req.url === '/api/albums' && req.params.get('page') === String(page));
+    await enter('/culling');
+    albums(1).flush({ albums: [{ id: 1, name: 'Old' }], total: 2, has_more: true });
+    const pending = albums(2);
+    flushCullFeed();
+    await settle();
+    expect(cull.albums()).toEqual([]);
+
+    authenticated.set(false);
+    identity.set('0|');
+    await settle();
+    expect(pending.cancelled).toBe(true);
+    expect(cull.albums()).toEqual([]);
+    http.expectNone(req => req.url === '/api/albums');
+    identity.set('other');
+    authenticated.set(true);
+    await settle();
+    albums(1).flush({ albums: [{ id: 2, name: 'Private' }], total: 1, has_more: false });
+    expect(cull.albums().map(album => album.id)).toEqual([2]);
+
+    identity.set('owner');
+    await settle();
+    expect(cull.albums()).toEqual([]);
+    albums(1).flush({ albums: [{ id: 3, name: 'Current' }], total: 1, has_more: false });
+    expect(cull.albums().map(album => album.id)).toEqual([3]);
+  });
+
+  it('keeps the scope albums through an auth refresh that confirms the same account', async () => {
+    await enter('/culling');
+    http.expectOne(req => req.url === '/api/albums').flush({ albums: [{ id: 1, name: 'Kept' }], total: 1, has_more: false });
+    flushCullFeed();
+    await settle();
+    // An edition unlock: the status is pending (signed out as far as the
+    // signals say), then the same account is confirmed again.
+    status.set(null);
+    authenticated.set(false);
+    identity.set('0|');
+    await settle();
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
+    status.set({});
+    authenticated.set(true);
+    identity.set('owner');
+    await settle();
+    http.expectNone(req => req.url === '/api/albums');
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
+  });
 
   it('renders the shipped translated exclusion count as Reject adds and Undo restores frames', async () => {
     const i18n = TestBed.inject(I18nService);
@@ -809,6 +860,7 @@ describe('Suggested stacks routed darkroom', () => {
     await enter(); batch(); await settle();
     const router = TestBed.inject(Router);
     await router.navigateByUrl('/culling');
+    await settle();
     flushCullFeed();
     await settle(); expect(cull.mode()).toBe('cull');
     await router.navigateByUrl(url()); await settle();

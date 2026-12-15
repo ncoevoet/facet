@@ -663,6 +663,8 @@ Créez des albums et ajoutez-y des photos depuis la galerie par sélection multi
 - Ordre personnalisé
 - Parcourir le contenu de l'album sur `/album/:albumId`
 
+Les menus d'album de Scènes et de Tri listent tous vos albums manuels, du plus récemment modifié au plus ancien. Les albums intelligents restent hors de ces menus.
+
 ### Albums intelligents
 
 Enregistrez une combinaison de filtres (appareil, tag, personne, dates, seuils de score…) comme album intelligent. Il se met à jour quand de nouvelles photos correspondent. Les filtres sont stockés en JSON dans `smart_filter_json`.
