@@ -505,6 +505,10 @@ def detect_sequences(db_path, config_path=None):
         # overlaps, the same "manual wins" rule `utils.panorama.resolve_segments`
         # applies to its own two kinds. Re-validated here rather than trusted:
         # see `resolve_runs`.
+        # Read before the write lock too, as it was before the lock moved: it scans
+        # every burst member, which on a cold cache outlasts the viewer's 5 s busy
+        # timeout, and the bracket labels it reads are written only by this pass.
+        previously_promoted = _wholly_bracketed_groups(conn)
         # Only take the write lock after the library read. A correction must
         # not be replaced between looking up its members and stamping them.
         conn.execute("BEGIN IMMEDIATE")
@@ -512,7 +516,6 @@ def detect_sequences(db_path, config_path=None):
         forced_photos = {p['path']: p for p in _load_photos(conn, forced_only=True)} if forced else {}
         runs, applied_paths = resolve_runs(runs, forced_photos, forced)
 
-        previously_promoted = _wholly_bracketed_groups(conn)
         # Scoped to this pass's own kind. Clearing every labelled row would wipe
         # the panorama pass's labels on each bracket run, and vice versa: the two
         # passes share these columns but own disjoint sets of rows.

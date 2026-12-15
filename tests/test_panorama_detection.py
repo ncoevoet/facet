@@ -1556,9 +1556,13 @@ def test_parallel_analysis_does_not_submit_the_library_at_once(monkeypatch):
     import utils.panorama as module
     from contextlib import nullcontext
 
+    from concurrent.futures import Future
+
     class Pool:
-        def map(self, fn, runs):
-            return list(runs)  # Echo the submitted runs in order, like Executor.map.
+        def submit(self, fn, run):
+            future = Future()
+            future.set_result(run)  # Echo the submitted run.
+            return future
 
     monkeypatch.setattr(module, 'ProcessPoolExecutor', lambda **kwargs: nullcontext(Pool()))
     runs = [[{'path': f'/{i}.jpg'}] for i in range(25)]
@@ -1571,7 +1575,8 @@ def test_parallel_analysis_does_not_submit_the_library_at_once(monkeypatch):
 
     results = module._analyse_runs('unused', pending(), None, None, _settings(workers=2), len(runs))
     assert next(results) == runs[0]
-    assert len(submitted) < len(runs)
+    # The window (2 workers x 4) plus the one run refilled behind the first result.
+    assert len(submitted) == 9
     assert list(results) == runs[1:]
 
 

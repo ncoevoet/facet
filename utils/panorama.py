@@ -44,7 +44,7 @@ import multiprocessing
 import os
 import sqlite3
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Generator, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
@@ -352,7 +352,13 @@ def _capture_second(date_taken: str) -> int | None:
 
 
 def _load_candidates(conn: sqlite3.Connection, settings: dict) -> Iterator[list[dict]]:
-    """Yield one bounded run at a time in camera, capture time and path order."""
+    """Yield one bounded run at a time in camera, capture time and path order.
+
+    A run is consecutive frames that could hold a sweep: same camera and same
+    focal length -- nobody zooms mid-pan -- within `max_gap_seconds`. Cheap,
+    EXIF only, and it is what keeps the geometry off the vast majority of the
+    library.
+    """
     conn.create_function('capture_second', 1, _capture_second)
     current: list[dict] = []
     for row in conn.execute(_LOAD_CANDIDATES_SQL):
@@ -497,8 +503,14 @@ def prune_run_cache(conn, signatures):
 def split_runs(runs: Iterable[list[dict]], cached: dict | None) -> Iterator[tuple[str, list[dict] | None]]:
     """Yield every signature and only the frames that still need measuring.
 
-    A cached raw result, even an empty one, settles the run. A NULL scanned_at
-    is just another signature component. A full pass supplies no cache.
+    A run's geometry depends on nothing outside its own frames, so a run whose
+    content signature already has a cached raw result, even an empty one, cannot
+    have changed its answer. That is what keeps a ten-photo import off a
+    whole-library CV pass: the candidate gate is EXIF arithmetic over stored
+    columns and costs about a second, while measuring every run costs minutes.
+
+    A NULL scanned_at is just another signature component: it does not mean
+    "unknown, measure it". A full pass supplies no cache.
     """
     for run in runs:
         signature = run_signature(run)
@@ -623,8 +635,9 @@ def _analyse_runs(db_path: str, runs: Iterator[list[dict]], sift: Any, matcher: 
                   settings: dict, run_count: int) -> Generator[list[dict], None, None]:
     """Geometry over every given run, in parallel when it is worth it.
 
-    Yields one segment list per run, aligned with `runs` (`pool.map` preserves
-    order), so each run's raw answer can be cached under its own signature.
+    Yields one segment list per run, aligned with `runs` (results are yielded in
+    submission order), so each run's raw answer can be cached under its own
+    signature.
 
     Each run is independent, so this is embarrassingly parallel. It scales well
     short of the core count rather than with it: the cost is dominated by
@@ -648,10 +661,15 @@ def _analyse_runs(db_path: str, runs: Iterator[list[dict]], sift: Any, matcher: 
     context = multiprocessing.get_context('spawn')
     with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker,
                              initargs=(db_path, settings), mp_context=context) as pool:
-        # Executor.map consumes its input eagerly on supported Pythons. Reuse
-        # one pool but limit how many complete runs are in flight at once.
-        while batch := list(islice(runs, workers * 4)):
-            yield from pool.map(_analyse_in_worker, batch)
+        # Executor.map consumes its input eagerly on supported Pythons, so keep a
+        # bounded window of runs in flight instead, refilled as each result is
+        # yielded in order: no barrier idles the workers behind one slow run.
+        pending = deque(pool.submit(_analyse_in_worker, run) for run in islice(runs, workers * 4))
+        while pending:
+            result = pending.popleft().result()
+            for run in islice(runs, 1):
+                pending.append(pool.submit(_analyse_in_worker, run))
+            yield result
 
 
 def _canonical_order(found):
