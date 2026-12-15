@@ -1,6 +1,6 @@
 import { sharedAssetPhoto, type SharedAsset } from '../../shared/utils/shared-album-media';
 import { HttpContext } from '@angular/common/http';
-import { Injectable, WritableSignal, effect, inject, untracked } from '@angular/core';
+import { Injectable, WritableSignal, computed, effect, inject, untracked } from '@angular/core';
 import { EMPTY, Observable, defer, expand, filter, last, map, of, switchMap } from 'rxjs';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
@@ -154,7 +154,14 @@ export class AlbumService {
 export function bindScopeAlbums(target: WritableSignal<Album[]>, enabled = () => true): void {
   const service = inject(AlbumService);
   const auth = inject(AuthService);
-  const owner = () => enabled() && auth.isAuthenticated() ? auth.identity() : null;
+  // `status` is null while a login, an edition unlock or another tab's sign-in
+  // settles, even when the account does not change. Keep the last confirmed
+  // owner through that window rather than empty and re-page the picker.
+  let confirmed: string | null = null;
+  const owner = computed(() => {
+    if (auth.status() !== null) confirmed = auth.isAuthenticated() ? auth.identity() : null;
+    return enabled() ? confirmed : null;
+  });
   effect(onCleanup => {
     const current = owner();
     target.set([]);

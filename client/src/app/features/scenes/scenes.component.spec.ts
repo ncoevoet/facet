@@ -34,7 +34,7 @@ describe('ScenesComponent page context', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap }, queryParamMap: of(queryParamMap) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), isAuthenticated: () => true, identity: () => 'test' } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -74,7 +74,7 @@ describe('ScenesComponent load more', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) }, queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), isAuthenticated: () => true, identity: () => 'test' } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -107,7 +107,7 @@ describe('ScenesComponent layout', () => {
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) }, queryParamMap: of(convertToParamMap({})) } },
         { provide: Router, useValue: { navigate: vi.fn() } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), isAuthenticated: () => true, identity: () => 'test' } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -162,7 +162,7 @@ describe('ScenesComponent album query navigation', () => {
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: vi.fn((key: string) => key), translations: () => ({}) } },
         { provide: AlbumService, useValue: { listNonSmart: () => of([]) } },
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), isAuthenticated: () => true, identity: () => 'test' } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: () => 'test' } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });
@@ -233,7 +233,7 @@ describe('ScenesComponent first-page recovery', () => {
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
         ...(owner ? [] : [{ provide: AlbumService, useValue: { listNonSmart: () => of([]) } }]),
-        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), isAuthenticated: () => true, identity: owner ?? (() => 'test') } },
+        { provide: AuthService, useValue: { isEdition: vi.fn(() => false), status: () => ({}), isAuthenticated: () => true, identity: owner ?? (() => 'test') } },
         { provide: GalleryStore, useValue: { config: () => null } },
       ],
     });

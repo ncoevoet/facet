@@ -30,6 +30,7 @@ describe('Suggested stacks routed darkroom', () => {
   let changes: Subject<AssistantChangeBatch>;
   const identity = signal('owner');
   const authenticated = signal(true);
+  const status = signal<object | null>({});
   const edition = signal(true);
   const filters = { album_id: '42', camera: 'Camera & Lens', hide_blinks: 'false' };
   const origin = '/album/42?sort=date&tag=a%20b#focused';
@@ -69,14 +70,14 @@ describe('Suggested stacks routed darkroom', () => {
   }
   beforeEach(async () => {
     Element.prototype.scrollIntoView = vi.fn();
-    localStorage.clear(); authenticated.set(true); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
+    localStorage.clear(); authenticated.set(true); status.set({}); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(), provideNativeDateAdapter(),
       provideRouter([{ path: 'culling', component: BurstCullingComponent },
         { path: 'blocked', component: GalleryDestination, canActivate: [() => false] },
         { path: 'load-failed', loadComponent: async () => { throw new Error('Chunk download failed'); } },
         { path: '', component: GalleryDestination }, { path: 'album/:id', component: GalleryDestination }]),
-      { provide: AuthService, useValue: { identity, isEdition: edition, isAuthenticated: authenticated } },
+      { provide: AuthService, useValue: { identity, status, isEdition: edition, isAuthenticated: authenticated } },
       { provide: GalleryStore, useValue: { config: () => null, refreshPaths: async () => undefined } },
       { provide: AssistantChangesService, useValue: { batch$: changes } },
       { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command) } },
@@ -113,6 +114,26 @@ describe('Suggested stacks routed darkroom', () => {
     expect(cull.albums()).toEqual([]);
     albums(1).flush({ albums: [{ id: 3, name: 'Current' }], total: 1, has_more: false });
     expect(cull.albums().map(album => album.id)).toEqual([3]);
+  });
+
+  it('keeps the scope albums through an auth refresh that confirms the same account', async () => {
+    await enter('/culling');
+    http.expectOne(req => req.url === '/api/albums').flush({ albums: [{ id: 1, name: 'Kept' }], total: 1, has_more: false });
+    flushCullFeed();
+    await settle();
+    // An edition unlock: the status is pending (signed out as far as the
+    // signals say), then the same account is confirmed again.
+    status.set(null);
+    authenticated.set(false);
+    identity.set('0|');
+    await settle();
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
+    status.set({});
+    authenticated.set(true);
+    identity.set('owner');
+    await settle();
+    http.expectNone(req => req.url === '/api/albums');
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
   });
 
   it('renders the shipped translated exclusion count as Reject adds and Undo restores frames', async () => {
