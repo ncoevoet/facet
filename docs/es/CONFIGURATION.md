@@ -1095,6 +1095,7 @@ Etiqueta los fotogramas de origen de una panorámica, que la detección de ráfa
 Notas:
 - `sift_features` tarda unos 2,3 ms por pareja de fotogramas con 400, y unos 0,12 s con 3000.
 - Cambiar un ajuste no hace nada hasta que la detección se vuelve a ejecutar: usa `--detect-panoramas` (o la acción de nueva ejecución del visor), que vuelve a medir toda la biblioteca.
+- En bibliotecas grandes, ordenar los candidatos y encolar las secuencias sin medir puede usar espacio temporal en disco. La cola solo contiene rutas y valores de exposición, y se elimina cuando la detección termina o falla.
 - El paso de panorámicas tras un escaneo, `--recompute-average` o `--recompute-burst` solo vuelve a medir las series que cambiaron. Editar cualquier ajuste salvo `enabled` y `workers` hace que lo vuelva a medir todo.
 - Tus correcciones se aplican en la siguiente pasada. Dos pasadas sobre una biblioteca sin cambios encuentran los mismos conjuntos con los mismos números de grupo.
 

@@ -1097,6 +1097,7 @@ Etichetta i fotogrammi sorgente dei panorami, che il rilevamento delle raffiche 
 Note:
 - `sift_features` richiede circa 2,3 ms per coppia di fotogrammi a 400, e circa 0,12 s a 3000.
 - Modificare un'impostazione non fa nulla finché il rilevamento non viene rieseguito: usa `--detect-panoramas` (o l'azione di riesecuzione del viewer), che rimisura l'intera libreria.
+- Sulle librerie grandi, l'ordinamento dei candidati e la coda delle sequenze non ancora misurate possono usare spazio temporaneo su disco. La coda contiene solo percorsi e valori di esposizione e viene rimossa quando il rilevamento termina o fallisce.
 - Il passaggio panorama dopo una scansione, `--recompute-average` o `--recompute-burst` rimisura solo le serie modificate. Modificare qualsiasi impostazione diversa da `enabled` e `workers` lo fa rimisurare tutto.
 - Le tue correzioni si applicano al passaggio successivo. Due passaggi su una libreria invariata trovano gli stessi insiemi con gli stessi numeri di gruppo.
 
