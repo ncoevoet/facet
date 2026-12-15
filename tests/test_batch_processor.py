@@ -126,6 +126,28 @@ def _configure_scorer_mock(scorer):
     scorer.calculate_aggregate_logic.return_value = (7.0, "landscape")
 
 
+def test_faceless_batch_scores_the_subject_using_one_gray_conversion(tmp_path):
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    bp = _make_processor(batch_size=1)
+    _configure_scorer_mock(bp.scorer)
+    bp.scorer.config.get_composition_weights.return_value = {}
+    path = str((tmp_path / "square.png").resolve())
+    bp._exif_cache[path] = {"iso": 100}
+    # A bright square centred on the top-left rule-of-thirds intersection.
+    image = np.zeros((180, 240, 3), dtype=np.uint8)
+    image[40:81, 60:101] = 255
+    item = {"path": path, "pil_img": Image.fromarray(image), "img_cv": image, "thumbnail": b"thumb"}
+    with mock.patch.object(cv2, "cvtColor", wraps=cv2.cvtColor) as convert:
+        bp._process_batch([item])
+    result = bp.result_queue.get_nowait()["result"]
+    assert result["comp_score"] > 9
+    assert result["power_point_score"] > 9
+    assert sum(call.args[1] == cv2.COLOR_BGR2GRAY for call in convert.call_args_list) == 1
+
+
 def test_process_batch_result_covers_supplementary_db_columns():
     import numpy as np
     from unittest import mock

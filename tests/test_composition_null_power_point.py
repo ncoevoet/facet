@@ -64,17 +64,18 @@ class TestAnalyzer:
 
 
 class TestBatchProcessorSite:
-    """The batch path hands ``get_placement_data`` no pixels, so a faceless photo has no box."""
-
     @pytest.mark.timeout(30)
-    def test_a_faceless_photo_saves_null(self, tmp_path):
+    def test_faceless_photos_match_multi_pass_placement(self, tmp_path):
         from tests.test_batch_processor_e2e import FakeScorer, _make_processor
         flat = _flat_path(tmp_path)
         structured = _structured_path(tmp_path)
         scorer = FakeScorer(tmp_path)      # its face analyzer reports no face
         _make_processor(scorer).process_files([flat, structured], show_metrics=False)
-        saved = {r['filename']: r['power_point_score'] for r in scorer.saved}
-        assert saved == {'flat.png': None, 'structured.jpg': None}
+        saved = {r['filename']: (r['comp_score'], r['power_point_score']) for r in scorer.saved}
+        assert saved['flat.png'] == (7.0, None)
+        placement = _load(_hoist_processor(scorer), [structured])[structured]['composition']
+        assert placement['power_point_score'] is not None
+        assert saved['structured.jpg'] == (placement['score'], placement['power_point_score'])
 
     @pytest.mark.timeout(30)
     def test_a_photo_with_a_face_box_saves_a_measured_float(self, tmp_path):
@@ -101,7 +102,10 @@ class TestSingleImageSite:
         return scorer.score_photo_from_pil(pil, cv, str(tmp_path / 'single.png'))
 
     def test_a_flat_faceless_photo_returns_null(self, tmp_path):
-        assert self._score(tmp_path, with_face=False)['power_point_score'] is None
+        import cv2
+        with mock.patch.object(cv2, "cvtColor", wraps=cv2.cvtColor) as convert:
+            assert self._score(tmp_path, with_face=False)['power_point_score'] is None
+        assert sum(call.args[1] == cv2.COLOR_BGR2GRAY for call in convert.call_args_list) == 1
 
     def test_a_photo_with_a_face_box_returns_a_measured_float(self, tmp_path):
         assert isinstance(self._score(tmp_path, with_face=True)['power_point_score'], float)
@@ -109,6 +113,7 @@ class TestSingleImageSite:
 
 class TestMultiPassSite:
     def test_load_and_compute_aggregates_carry_the_none_through(self, tmp_path):
+        import cv2
         scorer = _SpyScorer(str(tmp_path / 'chunk.db'), mock.MagicMock())
         from config.scoring_config import ScoringConfig
         from config_resolve import defaults_path
@@ -117,7 +122,9 @@ class TestMultiPassSite:
         scorer.config = ScoringConfig(defaults_path(), validate=False)
         proc = _hoist_processor(scorer)
         path = _flat_path(tmp_path)
-        images = _load(proc, [path])
+        with mock.patch.object(cv2, "cvtColor", wraps=cv2.cvtColor) as convert:
+            images = _load(proc, [path])
+        assert sum(call.args[1] == cv2.COLOR_BGR2GRAY for call in convert.call_args_list) == 1
         assert images[path]['composition']['power_point_score'] is None
         results = {path: {'aesthetic': 5.0}}
         proc._compute_aggregates(results, images)

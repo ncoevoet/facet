@@ -230,6 +230,8 @@ Four dimensions derived from BiRefNet subject segmentation:
 
 Use `subject_sharpness_percent` and `bg_separation_percent` for portrait/wildlife; `subject_prominence_percent` for macro.
 
+**Rule-of-thirds placement.** On photos without a face, both single-pass and multi-pass scans look for a subject using image edges. If no contour qualifies, the rule-based composition score defaults to 7 and `power_point_score` stays NULL. This check runs independently of BiRefNet.
+
 **No subject, no number.** When no subject is found, `subject_sharpness`, `subject_placement` and `bg_separation` are stored as NULL (as is `power_point_score` when there is no subject box), `subject_prominence` is 0.0 and `subject_bbox` is NULL.
 
 - Gallery range filters skip a NULL (`min_subject_sharpness=0` does not return a photo without a subject). Statistics leave it out of averages, and the UI shows it as absent.

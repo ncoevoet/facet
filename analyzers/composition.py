@@ -7,12 +7,14 @@ Rule-of-thirds, golden ratio, leading lines detection.
 import cv2
 import numpy as np
 
+from analyzers.image_cache import ImageCache
+
 
 class CompositionAnalyzer:
     """Evaluates the mathematical placement of subjects within the frame."""
 
     @staticmethod
-    def detect_subject_region(img_cv):
+    def detect_subject_region(img_cv: np.ndarray | None, *, cache: ImageCache | None = None) -> list[int] | None:
         """Detect the main subject region with adaptive Canny edge detection.
 
         Contours above a relaxed minimum area are scored by area and proximity
@@ -27,7 +29,7 @@ class CompositionAnalyzer:
             return None
 
         h, w = img_cv.shape[:2]
-        gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
+        gray = cache.gray if cache is not None else cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
 
         # Adaptive Canny with relaxed thresholds
         median_val = np.median(gray)
@@ -96,7 +98,7 @@ class CompositionAnalyzer:
         return max(thirds_score, center_score)
 
     @staticmethod
-    def get_placement_data(bbox, img_w, img_h, config=None, img_cv=None):
+    def get_placement_data(bbox, img_w, img_h, config=None, img_cv=None, *, cache: ImageCache | None = None):
         """Returns detailed composition data including power point scores.
 
         Power points are the four intersections of rule-of-thirds lines.
@@ -107,7 +109,7 @@ class CompositionAnalyzer:
         """
         # Edge-based fallback for photos without faces
         if bbox is None and img_cv is not None:
-            bbox = CompositionAnalyzer.detect_subject_region(img_cv)
+            bbox = CompositionAnalyzer.detect_subject_region(img_cv, cache=cache)
 
         if bbox is None:
             # No subject detected - use center region as assumed subject
