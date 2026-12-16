@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.33.1] "Longtang" — 2026-12-16
+
 ### Changed
 
 - **Bracket and panorama detection use less memory on large libraries.** They process candidate frames one run at a time. Bracket detection also updates burst leads in batches and skips unchanged leads.
