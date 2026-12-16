@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.33.1] "Longtang" — 2026-12-16
+
 ### Changed
 
 - **Bracket and panorama detection use less memory on large libraries.** They process candidate frames one run at a time. Bracket detection also updates burst leads in batches and skips unchanged leads.
@@ -20,6 +22,8 @@ All notable changes to Facet are documented in this file.
 - **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
 - **Tagging existing photos no longer loads every embedding at once.** Completed batches stay saved if tagging stops. Use `--tag-untagged` to fill gaps or repeat `tag_existing.py --force` to replace existing tags.
 - **Scenes and Culling list every manual album in the scope menu.** Previously, these menus only checked the 48 most recently updated albums, including smart albums. The viewer also batches cover lookups for each page.
+- **The Windows installer installs ExifTool again.** SourceForge no longer serves the pinned 13.55 Windows build, so a fresh install stopped at the ExifTool step. Every pin (Windows installer, Docker images, macOS app, CI) moves to 13.69, checked against exiftool.org's published checksums.
+- **Dependency bump closing the open Dependabot alert, not reachable in a running install.** `css-what` 8.1.0 under `beasties`, the build-time CSS inliner (GHSA-4x64-245j-54h4, raw CSS delimiters re-emitted from parsed selectors). It runs only while the client is built and ships in no install or image.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 

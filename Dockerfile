@@ -94,8 +94,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # first release after the 13.23-13.27 corruption); processing/xmp_export.py
 # refuses to write sidecars with an affected version and the CI smoke test
 # checks the version. ADD --checksum needs BuildKit (the default builder).
-ARG EXIFTOOL_VERSION=13.55
-ARG EXIFTOOL_SHA256=5c9d422ad128fab728aacc5cc0aa77095d14cde74931389dd961d3d720e6b316
+ARG EXIFTOOL_VERSION=13.69
+ARG EXIFTOOL_SHA256=f22f980406a36d4bcdc3ff851d62678d784d2d5406ff12a12c1f675aae926b33
 ADD --checksum=sha256:${EXIFTOOL_SHA256} \
     https://github.com/exiftool/exiftool/archive/refs/tags/${EXIFTOOL_VERSION}.tar.gz /tmp/exiftool.tar.gz
 RUN mkdir -p /opt/exiftool \

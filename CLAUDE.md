@@ -119,7 +119,7 @@ For appearance-based per-face eyes/smile (optional, `scoring_config.json` `face_
 
 JPEG XL stills use the existing core `imagecodecs` dependency, including in Docker; no extra package is needed. `utils/jpegxl.py` registers a Pillow opener when `imagecodecs.JPEGXL.available`, checking dimensions before decoding. If that codec is unavailable, `.jxl` drops out of `SCANNABLE_IMAGE_EXTENSIONS` but stays in `WATCHABLE_IMAGE_EXTENSIONS`. Native JXL array decoding does not expose embedded ICC profiles or color encoding; only reconstructed JPEGs currently retain ICC color management for generated previews.
 
-External tool: `exiftool` >= 13.28 (command-line, optional — `exifread` fallback handles all RAW formats; 13.23–13.27 corrupt darktable XMP sidecars so Facet refuses to write with them; the Docker image pins 13.55)
+External tool: `exiftool` >= 13.28 (command-line, optional — `exifread` fallback handles all RAW formats; 13.23–13.27 corrupt darktable XMP sidecars so Facet refuses to write with them; the Docker image pins 13.69)
 
 ## Architecture
 

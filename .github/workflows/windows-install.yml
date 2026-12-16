@@ -143,7 +143,7 @@ jobs:
           & $FacetPython -c "import torch; assert not torch.cuda.is_available(); assert '+cpu' in torch.__version__, torch.__version__; print(torch.__version__)"
           if ($LASTEXITCODE) { throw 'torch check failed' }
           $ver = & (Join-Path $FacetExifTool 'exiftool.exe') -ver
-          if ($ver -ne '13.55') { throw "exiftool is $ver, expected 13.55" }
+          if ($ver -ne '13.69') { throw "exiftool is $ver, expected 13.69" }
           $out = & "$env:FACET_APP\installer\Setup-Facet.ps1" *>&1 | Out-String
           if ($out -notmatch 'already set up') { throw "second setup did work:`n$out" }
       - name: A changed lock file makes the setup stale
