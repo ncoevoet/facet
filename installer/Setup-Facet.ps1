@@ -82,10 +82,10 @@ if ($variant -ne 'cpu' -and $ortGpu) {
 }
 
 # ExifTool for Windows, the version the Docker image pins (must stay >= 13.28: 13.23-13.27
-# corrupt darktable XMP sidecars). exiftool.org keeps only the latest release, so take the
-# SourceForge archive and pin its hash (MD5 matches SourceForge's published 1ebe3c5b...).
-$exifVersion = '13.55'
-$exifSha256  = '9FADAF5221DCB07A5D018E21C8529E257917D2FAD1FDFC8E64855C4FB73293DF'
+# corrupt darktable XMP sidecars). exiftool.org keeps only the latest release and SourceForge only the
+# last ten or so, so bump this pin before SourceForge drops it (SHA-256 from exiftool.org's checksums.txt).
+$exifVersion = '13.69'
+$exifSha256  = '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04'
 $exifExe = Join-Path $FacetExifTool 'exiftool.exe'
 if (-not (Test-Path $exifExe) -or ((& $exifExe -ver) -ne $exifVersion)) {
     Step "ExifTool $exifVersion"

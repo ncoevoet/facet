@@ -215,11 +215,11 @@ jobs:
       - name: Install ExifTool for real metadata round trips
         # Pinned: the floor check below only refuses the 13.23-13.27 corruption
         # window, so an unpinned install could ship a future defective 13.x and
-        # pass. 13.55 is the version the metadata suites are verified against;
+        # pass. 13.69 is the version the metadata suites are verified against;
         # bump the pin deliberately alongside them.
         run: |
-          # choco matches package versions exactly: the feed lists 13.55.0, not 13.55.
-          choco install exiftool --yes --no-progress --version 13.55.0
+          # choco matches package versions exactly: the feed lists 13.69.0, not 13.69.
+          choco install exiftool --yes --no-progress --version 13.69.0
           exiftool -ver
       - name: ExifTool is new enough
         # 13.23 to 13.27 corrupt darktable XMP sidecars and Facet refuses to write with them.
