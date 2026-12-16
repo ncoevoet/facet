@@ -217,10 +217,17 @@ jobs:
         # window, so an unpinned install could ship a future defective 13.x and
         # pass. 13.69 is the version the metadata suites are verified against;
         # bump the pin deliberately alongside them.
+        # The same checksummed SourceForge zip installer/Setup-Facet.ps1 fetches:
+        # the Chocolatey 13.69.0 package fails its own install script.
         run: |
-          # choco matches package versions exactly: the feed lists 13.69.0, not 13.69.
-          choco install exiftool --yes --no-progress --version 13.69.0
-          exiftool -ver
+          $zip = Join-Path $env:RUNNER_TEMP 'exiftool.zip'
+          Invoke-WebRequest 'https://sourceforge.net/projects/exiftool/files/exiftool-13.69_64.zip/download' -OutFile $zip -UseBasicParsing -UserAgent 'Wget'
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04') { throw 'ExifTool download failed its checksum' }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          $dir = Join-Path $env:RUNNER_TEMP 'exiftool-13.69_64'
+          Rename-Item (Join-Path $dir 'exiftool(-k).exe') 'exiftool.exe'
+          Add-Content $env:GITHUB_PATH $dir
+          & (Join-Path $dir 'exiftool.exe') -ver
       - name: ExifTool is new enough
         # 13.23 to 13.27 corrupt darktable XMP sidecars and Facet refuses to write with them.
         shell: bash
