@@ -20,6 +20,7 @@ All notable changes to Facet are documented in this file.
 - **Read-only library checks open libraries on Windows network shares, and the full-text-search probe no longer creates an empty database at a missing path.**
 - **Tagging existing photos no longer loads every embedding at once.** Completed batches stay saved if tagging stops. Use `--tag-untagged` to fill gaps or repeat `tag_existing.py --force` to replace existing tags.
 - **Scenes and Culling list every manual album in the scope menu.** Previously, these menus only checked the 48 most recently updated albums, including smart albums. The viewer also batches cover lookups for each page.
+- **Dependency bump closing the open Dependabot alert, not reachable in a running install.** `css-what` 8.1.0 under `beasties`, the build-time CSS inliner (GHSA-4x64-245j-54h4, raw CSS delimiters re-emitted from parsed selectors). It runs only while the client is built and ships in no install or image.
 
 ## [1.33.0] "Clair-obscur" — 2026-12-09
 
