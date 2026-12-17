@@ -51,6 +51,15 @@
 
 `scoring_config.json` 里**只保存你改动过的内容**。Facet 会把它叠加在 `config/scoring_config.default.json` 之上解析，因此凡是你没有写出来的键，都保持随附的值。全新安装没有 `scoring_config.json`，完全依靠默认值运行。
 
+### 文件位于何处
+
+- **Docker：**宿主机上是 `./facet-config/scoring_config.json`，容器内是 `/config/scoring_config.json`（`FACET_CONFIG`）。入口脚本会在第一次 `docker compose up` 时创建它。参见[可修改的 Docker 设置](INSTALLATION.md#可修改的-docker-设置)。
+- **原生安装：**查看器读取 `$FACET_CONFIG`，或安装根目录下的 `scoring_config.json`。命令行依次查找 `--config`、`$FACET_CONFIG`、工作目录下的 `scoring_config.json`，最后是安装根目录。
+- 在第一次写入配置之前，这个文件并不存在。你可以自己创建它，只写入你要改的键，例如只写 `immich` 块（[Immich 设置](IMMICH.md#配置位于何处)）。
+- 切勿编辑 `config/scoring_config.default.json`。升级会替换它，你在那里的改动会丢失。
+
+查看器只在启动时读取该文件，之后仅在它自己保存之后再读一次。手动编辑后请重启查看器（Docker：`docker compose restart facet`）。每条命令行命令在运行时读取该文件，因此无需重启。
+
 若只想提高人像的美学权重并设置一个编辑密码，整个文件就是：
 
 ```json

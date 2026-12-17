@@ -256,11 +256,16 @@ pip install python-ofiq
    （`eyeBlink*`、`mouthSmile*`、`mouthFrown*`）映射到同样的标度。
    它对闭眼、细微微笑和侧脸的判断更好，因此其分数会**取代**
    几何值。如果缺少 MediaPipe 或其模型，或者裁剪图太小，
-   则保留几何值，并且扫描日志会提示一次 MediaPipe 未安装。
+   则保留几何值。扫描日志会提示一次：MediaPipe 未安装时是一条信息，
+   已安装但加载失败时是一条警告。
 
 ### 安装 MediaPipe
 
-MediaPipe 是可选的（macOS 应用不包含它），并且**必须**在不安装其捆绑的
+MediaPipe 是可选的（macOS 应用不包含它）。
+
+**Docker。**每个发布的 x86_64 镜像都自带 MediaPipe 0.10.35，以及它所需的 GLES/EGL 库，无需安装。ARM 本地构建（`docker compose build`）会跳过它，因为 MediaPipe 没有 aarch64 wheel；这类构建使用关键点几何。
+
+**原生安装。**请在不安装其捆绑的
 `opencv-contrib-python` 的前提下安装，否则会在 Facet 的 `opencv-python`
 之外再装入一个 `cv2` 命名空间：
 
@@ -271,12 +276,28 @@ pip install absl-py flatbuffers
 
 切勿直接运行 `pip install mediapipe`。
 
+在 Linux 上，MediaPipe 还需要 GLES 和 EGL 系统库。在 Debian 或 Ubuntu 上：
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+缺少它们时，导入虽能成功，但人脸关键点检测器会失败并报 `libGLESv2.so.2: cannot open shared object file`，Facet 随后回退到几何方式。
+
+**检查。**运行 `python facet.py --doctor`（Docker：`docker compose exec -u facet facet python facet.py --doctor`），查看 `MediaPipe runtime` 这一行：
+
+- `[OK]`：人脸关键点检测器可以加载。如果模型包尚未下载，这一行会说明原生库可以加载，模型包会在第一次人脸处理时下载。
+- `[!!]`：MediaPipe 已安装但无法运行。这一行会给出错误和修复方法。
+- 信息：MediaPipe 未安装，或 `face_detection.blendshapes.enabled` 为 `false`。
+
+模型许可证旁边的 `MediaPipe face_landmarker` 这一行只检查许可证，不加载任何东西。
+
 ### 模型包
 
 `face_landmarker.task` 模型包（约 3.6 MiB，Apache-2.0）会在首次使用时
 自动下载到 `pretrained_models/face_landmarker.task`。如果机器处于
 离线状态，请手动从
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 下载并放到该路径。下载失败时只会记录一次警告，并回退
 到几何分数。
 

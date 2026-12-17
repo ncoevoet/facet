@@ -49,6 +49,15 @@ brauchen Sie außerdem das
 Unter Windows bedeutet das, Facet innerhalb von WSL2 auszuführen
 ([Schritt-für-Schritt-Anleitung](DEPLOYMENT.md#windows-wsl2-mit-einer-nvidia-gpu)).
 
+Unter Linux registrieren Sie das Container Toolkit nach der Installation bei Docker und starten den Daemon neu:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi
+```
+
+Der zweite Befehl muss Ihre Karte ausgeben. Schlägt er fehl, funktionieren auch die GPU-Blöcke unten nicht.
+
 Jeder Block beginnt bei null. Wählen Sie **einen**.
 
 ### Meine Hardware automatisch erkennen
@@ -123,13 +132,21 @@ Die Galerie ist leer, bis Sie Ihre Fotos bewerten. Innerhalb von Docker heißt I
 Fotoordner immer `/data/photos`:
 
 ```bash
-docker compose exec facet python facet.py /data/photos   # Ihre Fotos bewerten
-docker compose logs -f                                   # beobachten, was gerade passiert
-docker compose down                                      # stoppen
+docker compose exec -u facet facet python facet.py /data/photos   # Ihre Fotos bewerten
+docker compose logs -f                                            # beobachten, was gerade passiert
+docker compose down                                               # stoppen
 ```
 
+Fügen Sie `docker compose exec` immer `-u facet` hinzu. Ein einfaches `exec` läuft als root
+und kann Dateien im Besitz von root hinterlassen (zum Beispiel einen Modell-Download), die der
+Viewer danach nicht lesen kann. Jeder Befehl `python facet.py …` oder `python database.py …`
+in dieser Dokumentation bekommt unter Docker dasselbe Präfix, und jeder Pfad darin ist ein Pfad
+im Container.
+
 Um erneut zu starten, führen Sie die oben verwendete Zeile `docker compose … up -d` noch
-einmal aus.
+einmal aus. Wenn Sie die GPU-Blöcke verwenden, [legen Sie die `-f`-Liste in `.env`
+ab](#weitere-fotoordner-und-lokale-überschreibungen), dann genügt ein einfaches
+`docker compose up -d`.
 
 Um stattdessen im Browser zu scannen, tragen Sie den Ordner in
 `./facet-config/scoring_config.json` ein. Fügen Sie diese Schlüssel dem `viewer`-Block
@@ -147,7 +164,7 @@ hinzu, neben dem bereits vorhandenen `edition_password`:
 ```
 
 Verwenden Sie den Pfad im Container (`/data/photos`), nicht den Pfad auf dem Host. Führen
-Sie `docker compose restart facet` aus und schalten Sie dann die Bearbeitung im Benutzermenü
+Sie `docker compose restart facet` aus (der Viewer liest die Datei nur beim Start) und schalten Sie dann die Bearbeitung im Benutzermenü
 mit dem Bearbeitungspasswort frei. In der leeren Galerie erscheint dann **Fotos scannen, um
 zu starten**. Siehe [Scan auslösen](VIEWER.md#scan-auslösen).
 
@@ -330,7 +347,7 @@ Docker läuft auch unter Windows; für eine NVIDIA-Karte folgen Sie der [WSL2-An
 
 ```bash
 python facet.py --doctor                             # ohne Docker
-docker compose exec facet python facet.py --doctor   # mit Docker
+docker compose exec -u facet facet python facet.py --doctor   # mit Docker
 ```
 
 Dies gibt Ihre Grafikkarte, das gewählte Profil und alles Fehlende aus. Wenn die Galerie
@@ -371,6 +388,10 @@ Bereitstellungs-Einstellungen liegen in `.env` (kopieren Sie `.env.example`):
 | `FACET_VRAM_PROFILE` | `auto` | `auto`, `legacy`, `8gb`, `12gb`, `16gb`, `24gb`; überschreibt `models.vram_profile` |
 | `DB_PATH` | `/app/data/photo_scores_pro.db` | Datenbankpfad im Container, auf dem `./data`-Bind-Mount |
 | `FACET_RETRAIN_THRESHOLD` / `FACET_RETRAIN_IDLE_S` | `auto_retrain` der Konfiguration | Auslöser für das Neutrainieren des persönlichen Rankers, für Nutzer mit vielen Bewertungen |
+| `HF_TOKEN` | nicht gesetzt | Optionales Hugging-Face-Token, an den Container durchgereicht. Ohne es sind Modell-Downloads anonym und geben einen Hinweis auf „unauthenticated requests“ aus |
+| `COMPOSE_FILE` | nicht gesetzt | Compose-Dateien, die für jeden `docker compose`-Befehl geladen werden; siehe [Weitere Fotoordner und lokale Überschreibungen](#weitere-fotoordner-und-lokale-überschreibungen) |
+
+Eine Änderung an `.env` oder an einer Compose-Datei wird mit `docker compose up -d` wirksam. `docker compose restart` wendet sie nicht an.
 
 `scoring_config.json` ist Ihre **Überschreibung**. Die ausgelieferten Werte liegen in
 `config/scoring_config.default.json` innerhalb des Images. Ihre Datei enthält nur, was Sie
@@ -388,6 +409,55 @@ Beim ersten Start legt `docker-entrypoint.sh` `./facet-config/scoring_config.jso
   eine leere Überschreibung und kein Passwort.
 - Eine bestehende Datei wird nie überschrieben, und ihr Eigentümer und ihre Rechte bleiben
   unangetastet.
+
+### Weitere Fotoordner und lokale Überschreibungen
+
+`PHOTOS_DIR` hängt einen Ordner ein. Für weitere Ordner oder jede andere lokale Änderung legen
+Sie `docker-compose.override.yml` neben `docker-compose.yml` an. Compose führt sie
+automatisch zusammen, aber nur, wenn Sie ein einfaches `docker compose` ohne `-f` ausführen:
+
+```yaml
+services:
+  facet:
+    volumes:
+      # Same path as the Immich container sees, so the Immich path map needs no rewriting.
+      - type: bind
+        source: /mnt/photos
+        target: /usr/src/app/external
+        read_only: true
+      - type: bind
+        source: /mnt/archive
+        target: /data/archive
+        read_only: true
+```
+
+- Verwenden Sie `read_only: true` für einen Ordner, den ein anderes Werkzeug synchronisiert
+  (Syncthing, icloudpd, Lightroom). Facet kann XMP-Sidecars neben die Fotos schreiben, und ein
+  dort geschriebener Sidecar verbreitet sich auf jede Maschine, die den Ordner synchronisiert.
+  In einen schreibgeschützten Ordner kann Facet keine Sidecars schreiben.
+- Sobald `viewer.scan_directories` gesetzt ist (siehe [Befehle für den Alltag](#befehle-für-den-alltag)),
+  antwortet der Viewer für jedes Foto außerhalb davon mit 404. Fügen Sie jeden zusätzlichen
+  Mount dieser Liste hinzu, mit den Container-Pfaden:
+  `["/data/photos", "/usr/src/app/external", "/data/archive"]`.
+  Im Mehrbenutzermodus ist die Liste `users.<name>.directories`.
+- Scannen Sie jeden Ordner mit seinem Container-Pfad:
+  `docker compose exec -u facet facet python facet.py /data/archive`.
+- Zu Immich siehe [Wie beide dieselbe Datei sehen](IMMICH.md#wie-beide-dieselbe-datei-sehen).
+
+Die Zeilen `-f docker-compose.yml -f docker-compose.8gb.yml` oben schalten das automatische
+Laden ab, die Override-Datei wird also ohne Warnung übersprungen. Um das zu vermeiden, legen Sie
+die Dateiliste einmal in `.env` fest und verwenden danach ein einfaches `docker compose`:
+
+```bash
+# .env — pick the GPU file you use; use ; instead of : on Windows
+COMPOSE_FILE=docker-compose.yml:docker-compose.8gb.yml
+```
+
+Hängen Sie `:docker-compose.override.yml` ans Ende dieser Zeile an, sobald die Override-Datei
+existiert. Compose bricht mit einem Fehler ab, wenn eine aufgeführte Datei fehlt.
+
+Dann verwenden `docker compose up -d`, `docker compose exec -u facet facet …` und
+`docker compose logs -f` alle denselben Stack.
 
 ### Dateibesitz im Container
 
@@ -431,7 +501,7 @@ Sie selbst ist.
 > Eine mitgenommene Konfiguration ist eine vollständige Kopie der alten Standardwerte. Sie
 > funktioniert weiter, aber Ihre Änderungen sind schwer zu erkennen. Führen Sie
 > `python database.py --compact-config` aus (unter Docker:
-> `docker compose exec facet python database.py --compact-config`), um sie auf das zu
+> `docker compose exec -u facet facet python database.py --compact-config`), um sie auf das zu
 > reduzieren, was Sie geändert haben. Es legt zuerst eine Sicherung mit `0600` an und löst
 > sich auf dieselbe Konfiguration auf.
 
@@ -847,7 +917,7 @@ Optionale Modelle, nicht in den Summen enthalten:
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16,41 GB | standardmäßig aus |
 | SigLIP-so400m-patch14-384-Backbone (`iqa_extended.aesthetic_v25`) | 3,515 GB | standardmäßig aus, **veraltet** (`qrealign` vorziehen) |
 | Helsinki-NLP OPUS-MT, pro Zielsprache (Untertitel-Übersetzung) | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | nur für die Sprachen, die Sie aktivieren |
-| MediaPipe `face_landmarker.task` | 3,76 MB | nur wenn `mediapipe` installiert ist |
+| MediaPipe `face_landmarker.task` | 3,76 MB | beim ersten Gesichtsdurchlauf, wenn `mediapipe` installiert ist (die x86_64-Docker-Images enthalten es) |
 
 `reverse_geocoder` braucht keinen Download; seine Daten sind im Wheel enthalten.
 

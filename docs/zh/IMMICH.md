@@ -15,6 +15,8 @@
 
 ## 目录
 
+- [配置位于何处](#配置位于何处)
+- [在 Docker 中运行](#在-docker-中运行)
 - [两者如何看待同一个文件](#两者如何看待同一个文件)
 - [第 1 步 —— 与 Immich 共享照片库](#第-1-步--与-immich-共享照片库)
 - [第 2 步 —— 创建 API 密钥](#第-2-步--创建-api-密钥)
@@ -29,11 +31,31 @@
 
 ---
 
+## 配置位于何处
+
+本页中的每一项 `immich` 设置都写在你的 `scoring_config.json` 里，它是叠加在随附默认值之上的覆盖配置。
+
+- **Docker：**宿主机上是 `./facet-config/scoring_config.json`，容器内是 `/config/scoring_config.json`。第一次 `docker compose up` 之后它就存在了。
+- **原生安装：**安装根目录下的 `scoring_config.json`，或 `$FACET_CONFIG` 指向的文件。在第一次写入配置之前它并不存在。创建它时只写入 `immich` 块。
+- **切勿**编辑 `config/scoring_config.default.json`。
+
+查看器在启动时读取该文件，所以手动编辑之后需要重启查看器（Docker：`docker compose restart facet`）。这对 webhook 和诊断面板很重要。每条命令行命令在运行时读取该文件，因此 `--immich-test` 和 `--immich-sync` 会立刻看到你的改动。参见[默认值与你的覆盖配置](CONFIGURATION.md#默认值与你的覆盖配置)。
+
+## 在 Docker 中运行
+
+本页中每条 `python facet.py …` 命令都要加上 `docker compose exec -u facet facet` 前缀，路径则写容器内看到的路径：
+
+```bash
+docker compose exec -u facet facet python facet.py --immich-test
+```
+
+请使用 `-u facet`：直接 `exec` 会以 root 运行，并可能留下查看器读不了的 root 所有的文件。对 `.env` 或 compose 文件的更改需要 `docker compose up -d`；`docker compose restart facet` 不会应用它们。更多内容见[日常命令](INSTALLATION.md#日常命令)。
+
 ## 两者如何看待同一个文件
 
 Facet 和 Immich 在磁盘上看到的是同一个文件，只是路径不同：
 
-- **Facet** 使用执行扫描的那台机器上的绝对路径，例如 `/mnt/photos/2026/07/IMG_1234.jpg`。
+- **Facet** 使用执行扫描的那台机器上的绝对路径，例如 `/mnt/photos/2026/07/IMG_1234.jpg`。在 Docker 中，这是 Facet 容器内的路径，而不是宿主机路径。
 - **Immich** 使用它自己的 `originalPath`：即*从 Immich 容器内部*看到的路径。上传的资产通常是 `/usr/src/app/upload/…`，外部库则是它的挂载点。
 
 你只需把前缀改写规则告诉 Facet 一次（`immich.path_map`），每一次查找都会经过它。如果写错了，所有内容都会报告为“unmatched”——见[故障排查](#故障排查)。
@@ -45,6 +67,18 @@ Facet path                              Immich originalPath
 ```
 
 这个映射双向都用得上。`--immich-sync` 用它为 Facet 路径找到对应的 Immich 资产；webhook 用它为 Immich 的 `originalPath` 找到对应的 Facet 照片。
+
+使用 Docker 时有三层。同一个文件是这样的：
+
+```
+host                   /mnt/photos/2026/IMG_1.jpg
+Facet container        /data/photos/2026/IMG_1.jpg              <- facet_prefix  "/data/photos/"
+Immich container       /usr/src/app/external/2026/IMG_1.jpg     <- immich_prefix "/usr/src/app/external/"
+```
+
+宿主机路径从不出现在映射里。请把 Facet 容器内的路径用作 `facet_prefix`。
+
+最简单的方案不需要改写：把照片库挂载进 Facet 容器，路径与 Immich 使用的相同（例如 `/usr/src/app/external`）。这样两边看到的路径完全一致，默认的原样通过的 `path_map` 就能工作。如果设置了 `viewer.scan_directories`，请把这个路径加进去，并保留 `/data/photos`。参见[更多照片文件夹与本地覆盖](INSTALLATION.md#更多照片文件夹与本地覆盖)。
 
 ## 第 1 步 —— 与 Immich 共享照片库
 
@@ -68,6 +102,12 @@ Facet path                              Immich originalPath
 
 磁盘上没有任何文件被复制。
 
+**Facet 与 Immich 不在同一台机器上。**在 Facet 主机上挂载同一份存储（NFS 或 SMB），然后按上文所述，映射 Facet 容器所看到的路径。`--immich-sync` 和 webhook 只通过 HTTP 与 Immich 通信，所以两台机器不共享其他任何东西。
+
+**多个库。**把每个文件夹作为另一个挂载加进 `docker-compose.override.yml`，做法见[更多照片文件夹与本地覆盖](INSTALLATION.md#更多照片文件夹与本地覆盖)，并为每个文件夹写一对 `path_map`。
+
+> **注意：**由其他工具同步的文件夹（Syncthing、icloudpd、Lightroom），在 Facet 容器中要以只读方式挂载。Facet 可能会在照片旁边写入 XMP 附属文件，写在那里的附属文件会扩散到每一台同步该文件夹的机器。
+
 你也可以照常上传到 Immich（手机自动备份、网页上传器），并把 Facet 指向 Immich 的上传目录。只是前缀不同。上传之后请重新运行 Facet 扫描，或者使用 `--watch`。
 
 ## 第 2 步 —— 创建 API 密钥
@@ -88,7 +128,7 @@ Immich ≥ 3.0 允许把密钥限定在某些权限范围内。星级和收藏�
 
 如果 `push.top_picks_album` 为空，就可以省略四个相册范围。只有设置了这个名称，Facet 才会碰相册。 缺少 `albumAsset.delete` 时同步仍会继续：被拒绝的移除会跳过并计入同步摘要，试运行也会预览它们。
 
-Facet 以 `x-api-key` 请求头发送密钥。把它放进 `scoring_config.json`：
+Facet 以 `x-api-key` 请求头发送密钥。把它放进你的 `scoring_config.json`（见[配置位于何处](#配置位于何处)）：
 
 ```json
 "immich": {
@@ -101,7 +141,7 @@ Facet 以 `x-api-key` 请求头发送密钥。把它放进 `scoring_config.json`
 
 ## 第 3 步 —— 映射路径
 
-你共享的每个根目录添加一对。规则：
+你共享的每个根目录添加一对，写在你的 `scoring_config.json` 里（见[配置位于何处](#配置位于何处)）。规则：
 
 - 第一个匹配的前缀胜出。这是纯字符串匹配，不是目录匹配。
 - 目录前缀请以 `/` 结尾。
@@ -124,11 +164,13 @@ Facet 以 `x-api-key` 请求头发送密钥。把它放进 `scoring_config.json`
 ]
 ```
 
-随附的占位配置（`{"facet_prefix": "", "immich_prefix": ""}`）会让路径原样通过。只有当 Facet 和 Immich 看到完全相同的绝对路径时这才有效，除非 Facet 就在 Immich 容器内运行，否则这很少见。
+随附的占位配置（`{"facet_prefix": "", "immich_prefix": ""}`）会让路径原样通过。只有当 Facet 和 Immich 看到完全相同的绝对路径时这才有效。在 Docker 中，把照片库挂载到两个容器里的同一路径就能做到。
 
 要找到真实的值，在 Immich 中打开一张照片并按 `i` 调出信息面板。把那里的文件路径与 Facet 为同一张照片显示的路径作比较。
 
 ## 第 4 步 —— 先测试，再推送
+
+**先给一张照片评分。**同步只考虑评了 1–5 星或已收藏的照片（`push.rejected` 打开时还包括被淘汰的照片）。在没有任何评分的照片库上，试运行打印出来的全是零，什么也测不出来。先在 Facet 里给一张照片评星或收藏，然后运行：
 
 ```bash
 # 仅连通性 + 认证。不做任何写入。
@@ -141,7 +183,11 @@ python facet.py --immich-sync --dry-run
 python facet.py --immich-sync
 ```
 
-同步会报告 `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` 以及创建的相册数。试运行中，`updated` 统计的是将会改变的资产数，不会写入任何内容。首次运行时 `unmatched` 数量很大，几乎总是意味着路径映射有误——见[故障排查](#故障排查)。
+同步会报告 `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` 以及创建的相册数。试运行中，`updated` 统计的是将会改变的资产数，不会写入任何内容。有一张已评分的照片时，预期结果是 `1 matched, 0 unmatched`。首次运行时 `unmatched` 数量很大，几乎总是意味着路径映射有误——见[故障排查](#故障排查)。
+
+在多用户模式下，星级是按用户的，所以试运行和同步都要加上 `--user <name>`。不加的话，同步读取的是全局星级，那里可能是空的。
+
+查看器的 [Immich 诊断](#查看器中的诊断)中的路径覆盖率不需要评分，但它只检查映射中 Facet 这一侧。它无法证明 `immich_prefix` 是对的。只有试运行中出现匹配的照片才能证明。
 
 会被推送的内容：
 
@@ -230,11 +276,28 @@ webhook 是反向的：Immich 告诉 Facet 某个资产发生了变化，而 Fac
 
 令牌是一个密钥，所以它存放在环境变量里，而不是 `scoring_config.json`（在大多数安装中，该文件人人可读）。配置里写的是变量名，变量里存的是值。
 
-1. 生成一个令牌，并在启动查看器的地方导出它——systemd 单元、`docker-compose.yml` 或 shell 配置文件：
+1. 生成一个令牌，并在启动查看器的地方导出它——systemd 单元或 shell 配置文件：
 
    ```bash
    export FACET_IMMICH_WEBHOOK_TOKEN="$(openssl rand -hex 32)"
    ```
+
+   **在 Docker 中**，容器必须收到这个变量。把值写进 `.env`：
+
+   ```
+   FACET_IMMICH_WEBHOOK_TOKEN=<the generated token>
+   ```
+
+   并在 `docker-compose.override.yml` 中把它传进去：
+
+   ```yaml
+   services:
+     facet:
+       environment:
+         - FACET_IMMICH_WEBHOOK_TOKEN=${FACET_IMMICH_WEBHOOK_TOKEN:-}
+   ```
+
+   然后运行 `docker compose up -d` 使其生效。override 文件的说明见[更多照片文件夹与本地覆盖](INSTALLATION.md#更多照片文件夹与本地覆盖)。
 
 2. 在 `scoring_config.json` 中写明该变量名：
 
@@ -248,7 +311,7 @@ webhook 是反向的：Immich 告诉 Facet 某个资产发生了变化，而 Fac
    }
    ```
 
-3. 重启查看器（`python viewer.py`）。
+3. 重启查看器（`python viewer.py`）。在 Docker 中，修改 `.env` 或 override 文件之后运行 `docker compose up -d`；只编辑了 `scoring_config.json` 时运行 `docker compose restart facet`。
 
 如果 `token_env` 为空，或者该变量未设置或为空，端点就会被禁用并返回 **404**（与 `frame.tokens` 和 `upload.username` 一样）。
 
@@ -281,7 +344,7 @@ Facet 从载荷中读取 `originalPath`，无论它在哪里：单个资产、`{
 WARNING  Immich webhook saw an asset Facet has not scored: /mnt/photos/2026/08/IMG_9999.jpg
 ```
 
-扫描这些照片（`python facet.py /mnt/photos`），它们就会在随后的一次同步中从列表里消失。该列表最多保留 `max_pending` 条，最旧的先被丢弃。
+扫描这些照片（`python facet.py /mnt/photos`；在 Docker 中是 `docker compose exec -u facet facet python facet.py /data/photos`），它们就会在随后的一次同步中从列表里消失。该列表最多保留 `max_pending` 条，最旧的先被丢弃。
 
 ### 安全提示
 
@@ -359,7 +422,7 @@ WARNING  Immich webhook saw an asset Facet has not scored: /mnt/photos/2026/08/I
 常见陷阱：
 
 - **缺少末尾斜杠。** `"/mnt/photos"` → `"/usr/src/app/external"` 也会改写 `/mnt/photosXYZ/a.jpg`。两个前缀都要以 `/` 结尾。
-- **主机路径与容器路径。** Immich 的路径是*容器*看到的那个。用 `docker compose exec immich-server ls /usr/src/app/external` 检查。
+- **主机路径与容器路径。** Immich 的路径是*容器*看到的那个。用 `docker compose exec immich-server ls /usr/src/app/external` 检查。Facet 这一侧同样如此：使用 Docker 时，`facet_prefix` 是 Facet 容器内的路径（`/data/photos/…`），而不是宿主机路径（`/mnt/photos/…`）。照片库显示的路径就是容器内的路径，所以请从那里复制 `facet_prefix`。
 - **符号链接与绑定挂载。** Immich 存的是它实际走过的路径。某一侧的符号链接会让两个字符串不同。
 - **大小写与 Unicode。** 比较是精确匹配。在大小写不敏感的共享盘上，`/Photos/` 和 `/photos/` 互不匹配。
 - **Immich 还没有索引这个文件。** 运行 **Scan All Libraries**，并确认资产确实存在于 Immich 中。

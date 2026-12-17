@@ -256,11 +256,16 @@ Two backends produce them on the same scale:
    (`eyeBlink*`, `mouthSmile*`, `mouthFrown*`) map to the same scales. It reads
    closed eyes, subtle smiles and turned heads better, so its value **replaces**
    the geometric one. If MediaPipe or its model is missing, or the crop is too
-   small, the geometric value is kept, and the scan log notes once that MediaPipe is not installed.
+   small, the geometric value is kept. The scan log says so once: an info line when MediaPipe
+   is not installed, a warning when it is installed but fails to load.
 
 ### Installing MediaPipe
 
-MediaPipe is optional, and the macOS app does not include it. Install it **without** its bundled `opencv-contrib-python`,
+MediaPipe is optional, and the macOS app does not include it.
+
+**Docker.** Every published x86_64 image ships MediaPipe 0.10.35 with the GLES/EGL libraries it needs. Nothing to install. An ARM local build (`docker compose build`) skips it, because MediaPipe has no aarch64 wheel; those builds use landmark geometry.
+
+**Native install.** Install it **without** its bundled `opencv-contrib-python`,
 which would clash with Facet's `opencv-python` (both provide `cv2`):
 
 ```bash
@@ -270,11 +275,27 @@ pip install absl-py flatbuffers
 
 Never run a plain `pip install mediapipe`.
 
+On Linux, MediaPipe also needs the GLES and EGL system libraries. On Debian or Ubuntu:
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+Without them the import works but the face landmarker fails with `libGLESv2.so.2: cannot open shared object file`, and Facet falls back to geometry.
+
+**Check it.** Run `python facet.py --doctor` (Docker: `docker compose exec -u facet facet python facet.py --doctor`) and read the `MediaPipe runtime` line:
+
+- `[OK]`: the face landmarker loads. If the model bundle is not downloaded yet, the line says the native library loads and the bundle follows on the first face pass.
+- `[!!]`: MediaPipe is installed but cannot run. The line gives the error and the fix.
+- info: MediaPipe is not installed, or `face_detection.blendshapes.enabled` is `false`.
+
+The `MediaPipe face_landmarker` line next to the model licences only checks the licence. It does not load anything.
+
 ### Model bundle
 
 The `face_landmarker.task` bundle (~3.6 MiB, Apache-2.0) downloads on first use
 to `pretrained_models/face_landmarker.task`. Offline, download it from
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 and place it there. If the download fails, Facet warns once and uses geometry.
 
 ### Configuration

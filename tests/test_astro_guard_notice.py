@@ -14,6 +14,7 @@ import pytest
 
 from config.scoring_config import ScoringConfig
 from config_resolve import defaults_path, load_defaults
+from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 
 FRAGMENT = "categories.astro has no luminance_max"
 

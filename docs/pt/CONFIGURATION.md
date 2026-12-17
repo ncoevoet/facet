@@ -51,6 +51,15 @@ Cada configuração é distribuída em `config/scoring_config.default.json`. O s
 
 `scoring_config.json` salva **apenas o que você mudou**. O Facet o resolve por cima de `config/scoring_config.default.json`, então tudo o que você deixar de fora mantém o valor distribuído. Uma instalação nova não tem nenhum `scoring_config.json` e roda com os padrões.
 
+### Onde o arquivo fica
+
+- **Docker:** `./facet-config/scoring_config.json` no host, `/config/scoring_config.json` no container (`FACET_CONFIG`). O entrypoint o cria no primeiro `docker compose up`. Veja [Configurações do Docker que você pode alterar](INSTALLATION.md#configurações-do-docker-que-você-pode-alterar).
+- **Nativo:** o visualizador lê `$FACET_CONFIG`, ou `scoring_config.json` na raiz da instalação. A CLI procura `--config`, depois `$FACET_CONFIG`, depois `scoring_config.json` no diretório de trabalho, depois a raiz da instalação.
+- O arquivo não existe até a primeira gravação de configuração. Você mesmo pode criá-lo apenas com as chaves que mudar, por exemplo só o bloco `immich` ([Integração com o Immich](IMMICH.md#onde-a-configuração-fica)).
+- Nunca edite `config/scoring_config.default.json`. As atualizações o substituem, e as suas edições ali se perderiam.
+
+O visualizador lê o arquivo quando inicia e depois só após os seus próprios salvamentos. Após uma edição manual, reinicie-o (Docker: `docker compose restart facet`). Cada comando da CLI lê o arquivo quando é executado, então não precisa de reinício.
+
 Para aumentar o peso estético dos retratos e definir uma senha de edição, o arquivo inteiro fica:
 
 ```json

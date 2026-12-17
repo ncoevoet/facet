@@ -113,6 +113,49 @@ def crop_face_region(img_cv, bbox, padding=CROP_PADDING):
     return crop if crop.size else None
 
 
+def _landmarker_options(vision, base_options_cls, model_path):
+    """FaceLandmarker options shared by the scorer and :func:`probe_runtime`, so they cannot drift."""
+    return vision.FaceLandmarkerOptions(
+        base_options=base_options_cls(model_asset_path=model_path),
+        running_mode=vision.RunningMode.IMAGE,
+        num_faces=1,
+        output_face_blendshapes=True,
+        output_facial_transformation_matrixes=True,
+    )
+
+
+def probe_runtime(model_path=MODEL_PATH):
+    """``(status, detail)`` for whether MediaPipe can run here; never downloads, never warns.
+
+    ``status`` is ``'missing'`` (package absent), ``'ok'`` or ``'error'`` (installed but
+    unusable: a native library such as ``libGLESv2.so.2`` the loader cannot find, a missing
+    ``absl-py``...). With the model bundle on disk a real FaceLandmarker is built and
+    closed; without it only the native library is loaded, since the bundle downloads on
+    the first face pass.
+    """
+    try:
+        import mediapipe  # noqa: F401
+    except ModuleNotFoundError as e:
+        if e.name == 'mediapipe':
+            return 'missing', 'MediaPipe is not installed'
+        return 'error', str(e)
+    except Exception as e:
+        return 'error', str(e)
+    try:
+        if os.path.exists(model_path):
+            from mediapipe.tasks.python import vision
+            from mediapipe.tasks.python.core.base_options import BaseOptions
+            landmarker = vision.FaceLandmarker.create_from_options(
+                _landmarker_options(vision, BaseOptions, model_path))
+            landmarker.close()
+            return 'ok', f"FaceLandmarker loads ({model_path})"
+        from mediapipe.tasks.python.core import mediapipe_c_bindings
+        mediapipe_c_bindings.load_raw_library()
+        return 'ok', "native library loads; the model bundle downloads on the first face pass"
+    except Exception as e:
+        return 'error', str(e)
+
+
 class BlendshapeScorer:
     """Lazy MediaPipe FaceLandmarker (IMAGE mode) mapping one face crop to scores."""
 
@@ -146,13 +189,7 @@ class BlendshapeScorer:
                 from mediapipe.tasks.python import vision
                 from mediapipe.tasks.python.core.base_options import BaseOptions
                 self._ensure_model_file()
-                options = vision.FaceLandmarkerOptions(
-                    base_options=BaseOptions(model_asset_path=self.model_path),
-                    running_mode=vision.RunningMode.IMAGE,
-                    num_faces=1,
-                    output_face_blendshapes=True,
-                    output_facial_transformation_matrixes=True,
-                )
+                options = _landmarker_options(vision, BaseOptions, self.model_path)
                 self._mp = mp
                 self._landmarker = vision.FaceLandmarker.create_from_options(options)
                 return True

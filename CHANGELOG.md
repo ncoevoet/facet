@@ -4,6 +4,21 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Docker passes `HF_TOKEN` to the container** ([#611](https://github.com/ncoevoet/facet/issues/611), thanks @barbergeek). Set it in `.env` to stop the "unauthenticated requests" notice on model downloads and to get Hugging Face's higher rate limits. Unset, downloads stay anonymous.
+- **The Docker and Immich setup is documented end to end** ([#611](https://github.com/ncoevoet/facet/issues/611)). [Immich](docs/IMMICH.md) says which `scoring_config.json` to edit and when the viewer must restart, shows the host, Facet-container and Immich-container paths side by side, covers a Facet on another machine than Immich, and explains why a dry run reports zeros until a photo is rated. [Installation](docs/INSTALLATION.md#more-photo-folders-and-local-overrides) adds read-only extra photo folders in `docker-compose.override.yml`, the `COMPOSE_FILE` recipe that keeps that file loaded with the GPU compose files, and the Linux `nvidia-ctk runtime configure` step. Docker commands now take `docker compose exec -u facet facet`, so files the command creates are not owned by root.
+
+### Changed
+
+- **The x86_64 Docker images now include MediaPipe 0.10.35** ([#611](https://github.com/ncoevoet/facet/issues/611)). The next face pass (a scan or `--extract-faces-gpu-force`) replaces the landmark-geometry eyes-open and smile scores with blendshape scores. That moves the culling face badges. Stored scores do not change until that pass runs. In commercial licensing mode (`FACET_LICENSING_MODE=commercial` or `licensing.mode`), on any image, the face pass also gains face-mesh eye sharpness, which feeds the aggregate (run `--recompute-average` after the face pass), blink flags (NULL becomes 0 or 1, so the blink penalty, the hide-blinks filter and the burst lead choice start to apply) and the pose gate. Set `face_detection.blendshapes.enabled` to `false` to keep landmark geometry. An ARM local build skips MediaPipe, which has no aarch64 wheel.
+
+### Fixed
+
+- **`--doctor` checks that MediaPipe loads.** A new `MediaPipe runtime` line shows `[OK]` when the face landmarker loads, and `[!!]` with the error and the fix (`apt-get install libgles2 libegl1`) when it cannot. The `MediaPipe face_landmarker` line only checks the licence, as before. Before, an installed MediaPipe that could not load `libGLESv2.so.2` left every face on landmark geometry while `--doctor` reported nothing wrong ([#611](https://github.com/ncoevoet/facet/issues/611)).
+- **The Docker images carry the GLES and EGL libraries MediaPipe needs** (`libgles2`, `libegl1`). Adding MediaPipe by hand to an earlier image installed but never ran.
+- The [MediaPipe install notes](docs/FACE_RECOGNITION.md#installing-mediapipe) list the system libraries a native Linux install needs, and the offline model URL now matches the one Facet downloads (`float16/1`, not `latest`).
+
 ## [1.33.1] "Longtang" — 2026-12-16
 
 ### Changed

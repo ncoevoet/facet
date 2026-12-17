@@ -46,6 +46,15 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 在 Windows 上，这意味着要在 WSL2 里运行 Facet
 （[分步指南](DEPLOYMENT.md#windowswsl2搭配-nvidia-gpu)）。
 
+在 Linux 上，装好 Container Toolkit 之后，要把它注册到 Docker 并重启守护进程：
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi
+```
+
+第二条命令必须打印出你的显卡。如果失败，下面的 GPU 命令块同样无法工作。
+
 下面每个命令块都从零开始。只挑**一个**。
 
 ### 自动检测我的硬件
@@ -120,12 +129,19 @@ docker compose -f docker-compose.yml -f docker-compose.24gb.yml up -d
 `/data/photos`：
 
 ```bash
-docker compose exec facet python facet.py /data/photos   # 给照片评分
-docker compose logs -f                                   # 查看它正在做什么
-docker compose down                                      # 停止运行
+docker compose exec -u facet facet python facet.py /data/photos   # 给照片评分
+docker compose logs -f                                            # 查看它正在做什么
+docker compose down                                               # 停止运行
 ```
 
-想再次启动，重新执行你上面用过的那一行 `docker compose … up -d` 即可。
+`docker compose exec` 一律要加 `-u facet`。直接 `exec` 会以 root 运行，可能留下
+root 所有的文件（例如下载的模型），之后查看器就读不了。
+这些文档里每条 `python facet.py …` 或 `python database.py …` 命令在 Docker 中都要加同样的
+前缀，其中的每个路径都是容器内的路径。
+
+想再次启动，重新执行你上面用过的那一行 `docker compose … up -d` 即可。如果你用的是
+GPU 命令块，请[把 `-f` 列表写进 `.env`](#更多照片文件夹与本地覆盖)，这样直接
+`docker compose up -d` 就够了。
 
 若想改为在浏览器中扫描，请在 `./facet-config/scoring_config.json` 中声明该文件夹。
 把这些键加到它的 `viewer` 块里，放在已有的 `edition_password` 旁边：
@@ -142,7 +158,7 @@ docker compose down                                      # 停止运行
 ```
 
 请使用容器内的路径（`/data/photos`），而不是宿主机路径。运行
-`docker compose restart facet`，然后在用户菜单中用编辑密码解锁编辑。空照片库中随即会出现
+`docker compose restart facet`（查看器只在启动时读取该文件），然后在用户菜单中用编辑密码解锁编辑。空照片库中随即会出现
 **扫描照片以开始使用**。参见 [触发扫描](VIEWER.md#触发扫描)。
 
 ## 不使用 Docker 安装
@@ -306,7 +322,7 @@ Docker 同样可以在 Windows 上使用；如需使用 NVIDIA 显卡，请按 [
 
 ```bash
 python facet.py --doctor                             # 不使用 Docker 时
-docker compose exec facet python facet.py --doctor   # 使用 Docker 时
+docker compose exec -u facet facet python facet.py --doctor   # 使用 Docker 时
 ```
 
 这会打印你的显卡、选定的配置档以及任何缺失项。照片库
@@ -347,6 +363,10 @@ docker compose exec facet python facet.py --doctor   # 使用 Docker 时
 | `FACET_VRAM_PROFILE` | `auto` | `auto`、`legacy`、`8gb`、`12gb`、`16gb`、`24gb`；覆盖 `models.vram_profile` |
 | `DB_PATH` | `/app/data/photo_scores_pro.db` | 容器内的数据库路径，保存在 `./data` 绑定挂载上 |
 | `FACET_RETRAIN_THRESHOLD` / `FACET_RETRAIN_IDLE_S` | 配置中的 `auto_retrain` | 个人排序模型的重训练触发条件，面向高频评分的用户 |
+| `HF_TOKEN` | 未设置 | 可选的 Hugging Face 令牌，会传给容器。没有它时，模型下载是匿名的，并会打印“unauthenticated requests”提示 |
+| `COMPOSE_FILE` | 未设置 | 每条 `docker compose` 命令要加载的 compose 文件；参见[更多照片文件夹与本地覆盖](#更多照片文件夹与本地覆盖) |
+
+对 `.env` 或 compose 文件的更改要用 `docker compose up -d` 才会生效。`docker compose restart` 不会应用它。
 
 `scoring_config.json` 是你的**覆盖文件**。Facet 出厂的取值
 在镜像内的 `config/scoring_config.default.json` 里。你的文件只保存
@@ -362,6 +382,53 @@ docker compose exec facet python facet.py --doctor   # 使用 Docker 时
   `docker compose logs facet` 中只打印一次。不带 `FACET_CONFIG` 的普通 `docker run` 会创建一个空的
   覆盖文件，且不生成密码。
 - 已存在的文件绝不会被覆盖，它的属主和权限模式也不会被改动。
+
+### 更多照片文件夹与本地覆盖
+
+`PHOTOS_DIR` 只挂载一个文件夹。要挂载更多文件夹，或做任何其他本地改动，请在
+`docker-compose.yml` 旁边创建 `docker-compose.override.yml`。Compose 会自动合并它，
+但前提是你运行的是不带 `-f` 的普通 `docker compose`：
+
+```yaml
+services:
+  facet:
+    volumes:
+      # Same path as the Immich container sees, so the Immich path map needs no rewriting.
+      - type: bind
+        source: /mnt/photos
+        target: /usr/src/app/external
+        read_only: true
+      - type: bind
+        source: /mnt/archive
+        target: /data/archive
+        read_only: true
+```
+
+- 对由其他工具同步的文件夹（Syncthing、icloudpd、Lightroom）使用 `read_only: true`。
+  Facet 可能会在照片旁边写入 XMP 附属文件，写在那里的附属文件会扩散到
+  每一台同步该文件夹的机器。Facet 无法向只读文件夹写入附属文件。
+- 一旦设置了 `viewer.scan_directories`（见[日常命令](#日常命令)），
+  查看器对该范围之外的任何照片都返回 404。请把每个额外的挂载都加进这个列表，
+  并使用容器内的路径：`["/data/photos", "/usr/src/app/external", "/data/archive"]`。
+  在多用户模式下，这个列表是 `users.<name>.directories`。
+- 用容器内的路径扫描每个文件夹：
+  `docker compose exec -u facet facet python facet.py /data/archive`。
+- 关于 Immich，参见[两者如何看待同一个文件](IMMICH.md#两者如何看待同一个文件)。
+
+上面的 `-f docker-compose.yml -f docker-compose.8gb.yml` 这几行会关闭自动加载，
+因此 override 文件会被跳过，而且没有任何警告。为避免这一点，请在 `.env` 里一次性设好文件列表，
+此后一律使用普通的 `docker compose`：
+
+```bash
+# .env — pick the GPU file you use; use ; instead of : on Windows
+COMPOSE_FILE=docker-compose.yml:docker-compose.8gb.yml
+```
+
+override 文件创建好之后，在这一行末尾加上 `:docker-compose.override.yml`。
+列出的文件缺失时，Compose 会报错并停止。
+
+之后 `docker compose up -d`、`docker compose exec -u facet facet …` 和 `docker compose logs -f`
+都使用同一套配置。
 
 ### 容器内的文件归属
 
@@ -400,7 +467,7 @@ chmod 664 facet-config/scoring_config.json
 >
 > 搬过去的配置是旧默认值的完整副本。它照样能用，但你自己的
 > 改动很难辨认。运行 `python database.py --compact-config`（在 Docker 中则是
-> `docker compose exec facet python database.py --compact-config`），把它精简为
+> `docker compose exec -u facet facet python database.py --compact-config`），把它精简为
 > 只剩你改过的部分。该命令会先做一份 `0600` 权限的备份，并且解析出的配置与之前完全一致。
 
 模型缓存放在具名卷里（`facet-hf-cache`、`facet-torch-cache`、
@@ -782,7 +849,7 @@ Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.3
 | DeQA-Score-Mix3（`iqa_extended.deqa`） | 16.41 GB | 默认关闭 |
 | SigLIP so400m-patch14-384 骨干网络（`iqa_extended.aesthetic_v25`） | 3.515 GB | 默认关闭，且**已弃用**（建议改用 `qrealign`） |
 | Helsinki-NLP OPUS-MT，按目标语言各一份（照片描述翻译） | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | 仅限你启用的语言 |
-| MediaPipe `face_landmarker.task` | 3.76 MB | 仅当安装了 `mediapipe` 时 |
+| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（x86_64 Docker 镜像已包含它） |
 
 `reverse_geocoder` 无需下载；它的数据随 wheel 一起分发。
 

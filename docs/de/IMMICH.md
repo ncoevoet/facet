@@ -15,6 +15,8 @@ Beide Richtungen verwenden ausschließlich Immichs REST-API. Keines der Werkzeug
 
 ## Inhaltsverzeichnis
 
+- [Wo die Konfiguration liegt](#wo-die-konfiguration-liegt)
+- [Unter Docker](#unter-docker)
 - [Wie beide dieselbe Datei sehen](#wie-beide-dieselbe-datei-sehen)
 - [Schritt 1 — die Bibliothek mit Immich teilen](#schritt-1--die-bibliothek-mit-immich-teilen)
 - [Schritt 2 — einen API-Schlüssel erstellen](#schritt-2--einen-api-schlüssel-erstellen)
@@ -29,11 +31,31 @@ Beide Richtungen verwenden ausschließlich Immichs REST-API. Keines der Werkzeug
 
 ---
 
+## Wo die Konfiguration liegt
+
+Jede `immich`-Einstellung auf dieser Seite gehört in Ihre `scoring_config.json`, eine Überschreibung der mitgelieferten Standardwerte.
+
+- **Docker:** `./facet-config/scoring_config.json` auf dem Host, `/config/scoring_config.json` im Container. Die Datei existiert nach dem ersten `docker compose up`.
+- **Nativ:** `scoring_config.json` im Installationsstamm oder die Datei, die `$FACET_CONFIG` benennt. Sie existiert erst nach dem ersten Schreiben der Konfiguration. Legen Sie sie nur mit dem `immich`-Block an.
+- **Bearbeiten Sie niemals** `config/scoring_config.default.json`.
+
+Der Viewer liest die Datei beim Start, eine manuelle Änderung braucht also einen Neustart des Viewers (Docker: `docker compose restart facet`). Das betrifft den Webhook und das Diagnose-Panel. Jeder CLI-Befehl liest die Datei, wenn er läuft, daher sehen `--immich-test` und `--immich-sync` Ihre Änderung sofort. Siehe [Standardwerte und Ihre Überschreibung](CONFIGURATION.md#standardwerte-und-ihre-überschreibung).
+
+## Unter Docker
+
+Setzen Sie vor jeden Befehl `python facet.py …` auf dieser Seite `docker compose exec -u facet facet` und geben Sie Pfade so an, wie der Container sie sieht:
+
+```bash
+docker compose exec -u facet facet python facet.py --immich-test
+```
+
+Verwenden Sie `-u facet`: Ein einfaches `exec` läuft als root und kann Dateien im Besitz von root hinterlassen, die der Viewer nicht lesen kann. Änderungen an `.env` oder an den Compose-Dateien brauchen `docker compose up -d`; `docker compose restart facet` wendet sie nicht an. Mehr unter [Befehle für den Alltag](INSTALLATION.md#befehle-für-den-alltag).
+
 ## Wie beide dieselbe Datei sehen
 
 Facet und Immich sehen dieselbe Datei auf der Festplatte unter unterschiedlichen Pfaden:
 
-- **Facet** verwendet den absoluten Pfad auf der Maschine, die den Scan ausführt, z. B. `/mnt/photos/2026/07/IMG_1234.jpg`.
+- **Facet** verwendet den absoluten Pfad auf der Maschine, die den Scan ausführt, z. B. `/mnt/photos/2026/07/IMG_1234.jpg`. Unter Docker ist das der Pfad im Facet-Container, nicht der Host-Pfad.
 - **Immich** verwendet seinen `originalPath`: den Pfad, wie er *von innerhalb des Immich-Containers* aussieht. Das ist bei Uploads oft `/usr/src/app/upload/…` oder der Einhängepunkt einer externen Bibliothek.
 
 Die Präfix-Umschreibung teilen Sie Facet einmal in `immich.path_map` mit. Jede Nachschlage-Operation läuft darüber. Ist sie falsch, meldet alles „unmatched“ — siehe [Fehlerbehebung](#fehlerbehebung).
@@ -45,6 +67,18 @@ Facet path                              Immich originalPath
 ```
 
 Die Zuordnung funktioniert in beide Richtungen. `--immich-sync` findet damit das Immich-Asset zu einem Facet-Pfad. Der Webhook findet damit das Facet-Foto zu einem Immich-`originalPath`.
+
+Mit Docker gibt es drei Ebenen. Dieselbe Datei sieht so aus:
+
+```
+host                   /mnt/photos/2026/IMG_1.jpg
+Facet container        /data/photos/2026/IMG_1.jpg              <- facet_prefix  "/data/photos/"
+Immich container       /usr/src/app/external/2026/IMG_1.jpg     <- immich_prefix "/usr/src/app/external/"
+```
+
+Der Host-Pfad erscheint nie in der Zuordnung. Verwenden Sie den Pfad des Facet-Containers als `facet_prefix`.
+
+Die einfachste Anordnung braucht keine Umschreibung: Hängen Sie die Bibliothek im Facet-Container unter demselben Pfad ein, den Immich verwendet (zum Beispiel `/usr/src/app/external`). Beide Seiten sehen dann identische Pfade, und die standardmäßige durchreichende `path_map` funktioniert. Wenn `viewer.scan_directories` gesetzt ist, fügen Sie diesen Pfad dort hinzu und behalten Sie `/data/photos` bei. Siehe [Weitere Fotoordner und lokale Überschreibungen](INSTALLATION.md#weitere-fotoordner-und-lokale-überschreibungen).
 
 ## Schritt 1 — die Bibliothek mit Immich teilen
 
@@ -68,6 +102,12 @@ Die einfachste Anordnung ist eine **externe Bibliothek** in Immich: Immich liest
 
 Es wird keine Datei auf der Festplatte dupliziert.
 
+**Facet auf einer anderen Maschine als Immich.** Hängen Sie denselben Speicher auf dem Facet-Host ein (NFS oder SMB) und ordnen Sie dann die Pfade so zu, wie der Facet-Container sie sieht, wie oben. `--immich-sync` und der Webhook sprechen nur per HTTP mit Immich, die beiden Maschinen teilen also sonst nichts.
+
+**Mehrere Bibliotheken.** Fügen Sie jeden Ordner als weiteren Mount in `docker-compose.override.yml` hinzu, wie in [Weitere Fotoordner und lokale Überschreibungen](INSTALLATION.md#weitere-fotoordner-und-lokale-überschreibungen), und ein `path_map`-Paar pro Ordner.
+
+> **Warnung:** Hängen Sie einen Ordner, den ein anderes Werkzeug synchronisiert (Syncthing, icloudpd, Lightroom), im Facet-Container schreibgeschützt ein. Facet kann XMP-Sidecars neben die Fotos schreiben, und ein dort geschriebener Sidecar verbreitet sich auf jede Maschine, die den Ordner synchronisiert.
+
 Sie können auch wie gewohnt nach Immich hochladen (mobiles Backup, Web-Uploader) und Facet auf Immichs Upload-Verzeichnis richten. Nur die Präfixe ändern sich. Führen Sie den Facet-Scan nach Uploads erneut aus oder verwenden Sie `--watch`.
 
 ## Schritt 2 — einen API-Schlüssel erstellen
@@ -88,7 +128,7 @@ Immich ≥ 3.0 erlaubt es, einen Schlüssel auf einzelne Scopes zu beschränken.
 
 Die vier Album-Scopes können Sie weglassen, wenn `push.top_picks_album` leer ist. Facet rührt Alben nur an, wenn dieser Name gesetzt ist. Ohne `albumAsset.delete` synchronisiert sie weiterhin: verweigerte Entfernungen werden übersprungen und in der Sync-Zusammenfassung gezählt, die Trockenlauf zeigt sie vor.
 
-Facet sendet den Schlüssel im Header `x-api-key`. Tragen Sie ihn in `scoring_config.json` ein:
+Facet sendet den Schlüssel im Header `x-api-key`. Tragen Sie ihn in Ihre `scoring_config.json` ein (siehe [Wo die Konfiguration liegt](#wo-die-konfiguration-liegt)):
 
 ```json
 "immich": {
@@ -101,7 +141,7 @@ Facet sendet den Schlüssel im Header `x-api-key`. Tragen Sie ihn in `scoring_co
 
 ## Schritt 3 — die Pfade zuordnen
 
-Fügen Sie ein Paar pro geteilter Wurzel hinzu. Regeln:
+Fügen Sie ein Paar pro geteilter Wurzel hinzu, in Ihrer `scoring_config.json` (siehe [Wo die Konfiguration liegt](#wo-die-konfiguration-liegt)). Regeln:
 
 - Das erste passende Präfix gewinnt. Es ist ein reiner Zeichenkettenvergleich, kein Verzeichnisvergleich.
 - Beenden Sie Verzeichnis-Präfixe mit `/`.
@@ -124,11 +164,13 @@ Zwei Wurzeln, zwei Paare:
 ]
 ```
 
-Der mitgelieferte Platzhalter (`{"facet_prefix": "", "immich_prefix": ""}`) reicht Pfade unverändert durch. Das funktioniert nur, wenn Facet und Immich identische absolute Pfade sehen, was selten der Fall ist, außer Facet läuft im Immich-Container.
+Der mitgelieferte Platzhalter (`{"facet_prefix": "", "immich_prefix": ""}`) reicht Pfade unverändert durch. Das funktioniert nur, wenn Facet und Immich identische absolute Pfade sehen. Unter Docker erreichen Sie das, indem Sie die Bibliothek in beiden Containern unter demselben Pfad einhängen.
 
 Um den echten Wert zu finden, öffnen Sie ein Foto in Immich und drücken Sie `i` für das Info-Panel. Vergleichen Sie den dortigen Dateipfad mit dem Pfad, den Facet für dasselbe Foto zeigt.
 
 ## Schritt 4 — testen, dann übertragen
+
+**Bewerten Sie zuerst ein Foto.** Die Synchronisierung berücksichtigt nur Fotos mit 1–5 Sternen oder Favoriten (und abgelehnte, wenn `push.rejected` aktiv ist). Bei einer Bibliothek ohne Bewertungen gibt der Probelauf lauter Nullen aus, was nichts testet. Bewerten Sie in Facet ein Foto oder markieren Sie es als Favorit und führen Sie dann aus:
 
 ```bash
 # Connectivity + authentication only. No writes.
@@ -141,7 +183,11 @@ python facet.py --immich-sync --dry-run
 python facet.py --immich-sync
 ```
 
-Die Synchronisierung meldet `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / erstellte Alben. Im Probelauf zählt `updated` die Assets, die sich ändern würden, und es wird nichts geschrieben. Eine hohe `unmatched`-Zahl im ersten Lauf bedeutet fast immer, dass die Pfadzuordnung falsch ist — siehe [Fehlerbehebung](#fehlerbehebung).
+Die Synchronisierung meldet `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / erstellte Alben. Im Probelauf zählt `updated` die Assets, die sich ändern würden, und es wird nichts geschrieben. Mit einem bewerteten Foto erwarten Sie `1 matched, 0 unmatched`. Eine hohe `unmatched`-Zahl im ersten Lauf bedeutet fast immer, dass die Pfadzuordnung falsch ist — siehe [Fehlerbehebung](#fehlerbehebung).
+
+Im Mehrbenutzermodus gelten Bewertungen pro Benutzer, fügen Sie also `--user <name>` zum Probelauf und zur Synchronisierung hinzu. Ohne es liest die Synchronisierung die globalen Bewertungen, die leer sein können.
+
+Die Pfadabdeckung der [Immich-Diagnose](#diagnose-im-viewer) im Viewer braucht keine Bewertungen, prüft aber nur Facets Seite der Zuordnung. Sie kann nicht beweisen, dass `immich_prefix` stimmt. Das beweist nur ein zugeordnetes Foto im Probelauf.
 
 Was übertragen wird:
 
@@ -230,11 +276,28 @@ Der Webhook arbeitet in die andere Richtung: Immich teilt Facet mit, dass sich e
 
 Das Token ist ein Geheimnis und lebt daher in einer Umgebungsvariable, nicht in `scoring_config.json` (diese Datei ist auf den meisten Installationen für jeden lesbar). Die Konfiguration benennt die Variable; die Variable hält den Wert.
 
-1. Erzeugen Sie ein Token und exportieren Sie es dort, wo der Viewer startet — systemd-Unit, `docker-compose.yml` oder Shell-Profil:
+1. Erzeugen Sie ein Token und exportieren Sie es dort, wo der Viewer startet — systemd-Unit oder Shell-Profil:
 
    ```bash
    export FACET_IMMICH_WEBHOOK_TOKEN="$(openssl rand -hex 32)"
    ```
+
+   **Unter Docker** muss der Container die Variable erhalten. Tragen Sie den Wert in `.env` ein:
+
+   ```
+   FACET_IMMICH_WEBHOOK_TOKEN=<the generated token>
+   ```
+
+   und reichen Sie ihn in `docker-compose.override.yml` durch:
+
+   ```yaml
+   services:
+     facet:
+       environment:
+         - FACET_IMMICH_WEBHOOK_TOKEN=${FACET_IMMICH_WEBHOOK_TOKEN:-}
+   ```
+
+   Führen Sie dann `docker compose up -d` aus, um ihn anzuwenden. Zur Override-Datei siehe [Weitere Fotoordner und lokale Überschreibungen](INSTALLATION.md#weitere-fotoordner-und-lokale-überschreibungen).
 
 2. Benennen Sie diese Variable in `scoring_config.json`:
 
@@ -248,7 +311,7 @@ Das Token ist ein Geheimnis und lebt daher in einer Umgebungsvariable, nicht in 
    }
    ```
 
-3. Starten Sie den Viewer neu (`python viewer.py`).
+3. Starten Sie den Viewer neu (`python viewer.py`). Unter Docker führen Sie nach einer Änderung an `.env` oder der Override-Datei `docker compose up -d` aus und nach einer Änderung nur an `scoring_config.json` `docker compose restart facet`.
 
 Ist `token_env` leer oder die Variable nicht gesetzt oder leer, ist der Endpunkt deaktiviert und liefert **404** (wie `frame.tokens` und `upload.username`).
 
@@ -281,7 +344,7 @@ Die nächste Synchronisierung protokolliert ausstehende Pfade:
 WARNING  Immich webhook saw an asset Facet has not scored: /mnt/photos/2026/08/IMG_9999.jpg
 ```
 
-Scannen Sie diese Fotos (`python facet.py /mnt/photos`), und sie verlassen die Liste bei der folgenden Synchronisierung. Die Liste hält höchstens `max_pending` Einträge und verwirft die ältesten zuerst.
+Scannen Sie diese Fotos (`python facet.py /mnt/photos`; unter Docker `docker compose exec -u facet facet python facet.py /data/photos`), und sie verlassen die Liste bei der folgenden Synchronisierung. Die Liste hält höchstens `max_pending` Einträge und verwirft die ältesten zuerst.
 
 ### Sicherheitshinweise
 
@@ -359,7 +422,7 @@ Die Pfadzuordnung ist falsch. Das ist mit Abstand die häufigste Ursache.
 Häufige Fallstricke:
 
 - **Ein fehlender abschließender Schrägstrich.** `"/mnt/photos"` → `"/usr/src/app/external"` schreibt auch `/mnt/photosXYZ/a.jpg` um. Beenden Sie beide Präfixe mit `/`.
-- **Host-Pfad vs. Container-Pfad.** Der Immich-Pfad ist das, was der *Container* sieht. Prüfen Sie mit `docker compose exec immich-server ls /usr/src/app/external`.
+- **Host-Pfad vs. Container-Pfad.** Der Immich-Pfad ist das, was der *Container* sieht. Prüfen Sie mit `docker compose exec immich-server ls /usr/src/app/external`. Dasselbe gilt für Facets Seite: Unter Docker ist `facet_prefix` der Pfad im Facet-Container (`/data/photos/…`), nicht der Host-Pfad (`/mnt/photos/…`). Der Pfad, den die Galerie zeigt, ist der Container-Pfad, kopieren Sie `facet_prefix` also von dort.
 - **Symlinks und Bind-Mounts.** Immich speichert den Pfad, den es durchlaufen hat. Ein Symlink auf einer Seite lässt die Zeichenketten abweichen.
 - **Groß-/Kleinschreibung und Unicode.** Der Vergleich ist exakt. Auf einer Freigabe ohne Beachtung der Groß-/Kleinschreibung passen `/Photos/` und `/photos/` nicht zueinander.
 - **Immich hat die Datei noch nicht indiziert.** Führen Sie **Scan All Libraries** aus und prüfen Sie, ob das Asset in Immich existiert.

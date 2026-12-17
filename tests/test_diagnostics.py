@@ -15,6 +15,7 @@ import pytest
 
 from config.scoring_config import ScoringConfig
 from diagnostics import _info, _ok, _section, _warn, run_doctor
+from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 from utils import system_memory
 
 
@@ -63,6 +64,20 @@ def _configure_diagnostics_logger():
     logger.setLevel(logging.DEBUG)
     yield
     logger.removeHandler(handler)
+
+
+@pytest.fixture(autouse=True)
+def _import_optional_deps_under_the_real_torch():
+    """Import what the doctor imports before a test swaps in a fake ``torch``.
+
+    ``accelerate`` reads ``torch.nn`` at import time, so the first import of it inside a worker
+    that already carries a fake ``torch`` fails; which tests share a worker depends on the split.
+    """
+    for name in ("transformers", "accelerate"):
+        try:
+            importlib.import_module(name)
+        except Exception:
+            pass
 
 
 class TestOutputHelpers:
@@ -1688,3 +1703,67 @@ class TestDoctorEmbeddingWidthOnAuto:
         folder.mkdir()
         out = self._doctor(capsys, tmp_path, self._library(folder, 768))
         assert "Embedding width" in out and "768-dim" in out
+
+
+class TestMediapipeRuntimeLine:
+    """The doctor reports whether MediaPipe actually loads, not only that it is licensed."""
+
+    def _doctor(self, tmp_path, config=None):
+        path = str(tmp_path / "scoring_config.json")
+        with open(path, "w") as f:
+            json.dump(config or {}, f)
+        run_doctor(config_path=path, db_path=str(tmp_path / "no.db"))
+
+    def test_ok(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: ("ok", "FaceLandmarker loads (/m/face_landmarker.task)"))
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[OK] MediaPipe runtime: FaceLandmarker loads (/m/face_landmarker.task)" in out
+
+    def test_missing(self, capsys, tmp_path):
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: not installed" in out
+        assert "[OK] MediaPipe runtime:" not in out
+
+    def test_error_warns_with_the_apt_hint(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "analyzers.face_blendshapes.probe_runtime",
+            lambda *a, **k: ("error", "libGLESv2.so.2: cannot open shared object file"))
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[!!] MediaPipe runtime: libGLESv2.so.2: cannot open shared object file" in out
+        assert "apt-get install libgles2 libegl1" in out
+        assert "[OK] MediaPipe runtime:" not in out
+
+    def test_an_unimportable_analyzers_package_does_not_kill_the_doctor(self, capsys, tmp_path, monkeypatch):
+        """``analyzers/__init__`` imports cv2, so the probe's own import can raise: it must not end the doctor."""
+        # Dropping the package from sys.modules sends the doctor's `from analyzers.face_blendshapes
+        # import probe_runtime` through a fresh import, which the stubbed attribute never intercepts.
+        for name in [m for m in sys.modules if m == "analyzers" or m.startswith("analyzers.")]:
+            monkeypatch.delitem(sys.modules, name)
+        monkeypatch.setitem(sys.modules, "cv2", None)
+        with pytest.raises(ImportError):
+            from analyzers.face_blendshapes import probe_runtime  # noqa: F401
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[!!] MediaPipe runtime: check failed unexpectedly" in out
+        assert "Config notices" in out
+
+    @pytest.mark.parametrize("face_detection", [
+        {"blendshapes": None}, {"blendshapes": "yes"}, {"blendshapes": []}, None, "x", []])
+    def test_a_non_dict_blendshapes_value_does_not_kill_the_doctor(self, capsys, tmp_path, face_detection):
+        self._doctor(tmp_path, {"face_detection": face_detection})
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: not installed" in out
+        assert "Config notices" in out
+
+    def test_disabled_skips_the_probe(self, capsys, tmp_path, monkeypatch):
+        def _boom(*a, **k):
+            raise AssertionError("a disabled blendshape stage must not be probed")
+
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime", _boom)
+        self._doctor(tmp_path, {"face_detection": {"blendshapes": {"enabled": False}}})
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: disabled by face_detection.blendshapes.enabled" in out

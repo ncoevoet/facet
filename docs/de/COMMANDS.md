@@ -6,6 +6,8 @@
 
 > Anforderungs-Tags, die nachstehend verwendet werden: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (VRAM-Profil). Siehe die [Funktionsmatrix](INSTALLATION.md#funktionsanforderungen).
 
+> **Unter Docker?** Jeder Befehl `python facet.py …` und `python database.py …` unten wird zu `docker compose exec -u facet facet python facet.py …`. Geben Sie Pfade so an, wie der Container sie sieht (`/data/photos/...`), nicht den Host-Pfad. Siehe [Befehle für den Alltag](INSTALLATION.md#befehle-für-den-alltag).
+
 ## Exit-Codes
 
 Supervisoren sollten den Status zusammen mit dem ausgeführten Befehl interpretieren.

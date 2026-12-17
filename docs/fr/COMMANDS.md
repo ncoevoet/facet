@@ -6,6 +6,8 @@
 
 > Étiquettes d'exigence utilisées ci-dessous : `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (profil VRAM). Voir la [matrice des fonctionnalités](INSTALLATION.md#exigences-par-fonctionnalité).
 
+> **Vous utilisez Docker ?** Chaque commande `python facet.py …` et `python database.py …` ci-dessous devient `docker compose exec -u facet facet python facet.py …`. Indiquez les chemins tels que le conteneur les voit (`/data/photos/...`), pas le chemin de l'hôte. Voir [Commandes du quotidien](INSTALLATION.md#commandes-du-quotidien).
+
 ## Codes de sortie
 
 Les superviseurs doivent interpréter le statut en tenant compte de la commande exécutée.

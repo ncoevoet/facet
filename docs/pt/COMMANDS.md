@@ -6,6 +6,8 @@
 
 > Tags de requisito usadas abaixo: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (perfil de VRAM). Veja a [matriz de recursos](INSTALLATION.md#requisitos-por-recurso).
 
+> **Executando no Docker?** Todo comando `python facet.py …` e `python database.py …` abaixo vira `docker compose exec -u facet facet python facet.py …`. Informe os caminhos como o container os vê (`/data/photos/...`), não o caminho do host. Veja [Comandos do dia a dia](INSTALLATION.md#comandos-do-dia-a-dia).
+
 ## Exit codes
 
 Os supervisores devem interpretar o status em conjunto com o comando que foi executado.
