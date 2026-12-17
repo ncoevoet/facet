@@ -6,6 +6,8 @@
 
 > 下文使用的需求标签：`[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]`（VRAM 档位）。参见[功能需求对照表](INSTALLATION.md#各功能的要求)。
 
+> **在 Docker 中运行？** 下文每条 `python facet.py …` 和 `python database.py …` 命令都要改成 `docker compose exec -u facet facet python facet.py …`。路径请写容器内看到的路径（`/data/photos/...`），不要写宿主机路径。参见[日常命令](INSTALLATION.md#日常命令)。
+
 ## 退出码
 
 监控程序应结合所运行的命令来解读退出状态。

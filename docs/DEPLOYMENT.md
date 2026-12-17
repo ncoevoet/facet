@@ -337,7 +337,7 @@ no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
 
 **Budget the disk:** the image plus the models each profile downloads on first run.
 
-- Images, unpacked: CPU ~3.34 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
+- Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13.8 GB ([Image size](#image-size)).
   `docker pull` transfers less, compressed.
 - Models: `legacy` 4.69 GB, `8gb` 6.93 GB, `12gb`/`16gb` 14.55 GB, `24gb` 19.32 GB
@@ -564,7 +564,7 @@ No image contains model weights; those download on first run into the named volu
 
 | Image | On disk (measured) | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.34 GB | `python:3.12-slim` + CPU-wheel PyTorch |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.42 GB | `python:3.12-slim` + CPU-wheel PyTorch |
 | `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13.1 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) + RAPIDS cuML |
 | `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13.8 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) + RAPIDS cuML |
 

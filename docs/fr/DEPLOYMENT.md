@@ -337,7 +337,7 @@ pas d'image `arm64`. Sur un NAS ARM ou un Raspberry Pi, compilez localement avec
 
 **Prévoyez l'espace disque :** l'image plus les modèles que chaque profil télécharge au premier lancement.
 
-- Images, décompressées : CPU ~3,34 Go, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 Go,
+- Images, décompressées : CPU ~3,42 Go, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 Go,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 Go ([Taille de l'image](#taille-de-limage)).
   `docker pull` transfère moins, compressé.
 - Modèles : `legacy` 4,69 Go, `8gb` 6,93 Go, `12gb`/`16gb` 14,55 Go, `24gb` 19,32 Go
@@ -564,7 +564,7 @@ Aucune image ne contient les poids des modèles ; ils se téléchargent au prem
 
 | Image | Sur disque (mesuré) | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,34 Go | `python:3.12-slim` + PyTorch en wheels CPU |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 Go | `python:3.12-slim` + PyTorch en wheels CPU |
 | `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13,1 Go | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, de Turing à Blackwell) + RAPIDS cuML |
 | `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13,8 Go | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, de Maxwell à Hopper) + RAPIDS cuML |
 

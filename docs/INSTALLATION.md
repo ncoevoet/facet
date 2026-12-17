@@ -47,6 +47,15 @@ also need the
 On Windows that means running Facet inside WSL2
 ([step-by-step guide](DEPLOYMENT.md#windows-wsl2-with-an-nvidia-gpu)).
 
+On Linux, after installing the Container Toolkit, register it with Docker and restart the daemon:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi
+```
+
+The second command must print your card. If it fails, the GPU blocks below will not work either.
+
 Each block starts from scratch. Pick **one**.
 
 ### Auto-detect my hardware
@@ -121,12 +130,19 @@ The gallery is empty until you score your photos. Inside Docker your photo folde
 always `/data/photos`:
 
 ```bash
-docker compose exec facet python facet.py /data/photos   # score your photos
-docker compose logs -f                                   # watch what it is doing
-docker compose down                                      # stop it
+docker compose exec -u facet facet python facet.py /data/photos   # score your photos
+docker compose logs -f                                            # watch what it is doing
+docker compose down                                               # stop it
 ```
 
-To start again, re-run the `docker compose … up -d` line you used above.
+Always add `-u facet` to `docker compose exec`. A plain `exec` runs as root and can leave
+root-owned files (a model download, for example) that the viewer cannot read afterwards.
+Every `python facet.py …` or `python database.py …` command in these docs takes the same
+prefix in Docker, and every path in it is a path inside the container.
+
+To start again, re-run the `docker compose … up -d` line you used above. If you use the
+GPU blocks, [put the `-f` list in `.env`](#more-photo-folders-and-local-overrides) so a
+plain `docker compose up -d` is enough.
 
 To scan from the browser instead, declare the folder in `./facet-config/scoring_config.json`.
 Add these keys to its `viewer` block, beside the `edition_password` already there:
@@ -143,7 +159,7 @@ Add these keys to its `viewer` block, beside the `edition_password` already ther
 ```
 
 Use the path inside the container (`/data/photos`), not the host path. Run
-`docker compose restart facet`, then unlock editing in the user menu with the edition
+`docker compose restart facet` (the viewer reads the file only when it starts), then unlock editing in the user menu with the edition
 password. **Scan photos to get started** then appears on the empty gallery. See
 [Scan Trigger](VIEWER.md#scan-trigger).
 
@@ -318,7 +334,7 @@ Docker works on Windows too; for an NVIDIA card, follow the [WSL2 guide](DEPLOYM
 
 ```bash
 python facet.py --doctor                             # without Docker
-docker compose exec facet python facet.py --doctor   # with Docker
+docker compose exec -u facet facet python facet.py --doctor   # with Docker
 ```
 
 This prints your graphics card, the chosen profile and anything missing. While the gallery
@@ -359,6 +375,10 @@ Deploy settings live in `.env` (copy `.env.example`):
 | `FACET_VRAM_PROFILE` | `auto` | `auto`, `legacy`, `8gb`, `12gb`, `16gb`, `24gb`; overrides `models.vram_profile` |
 | `DB_PATH` | `/app/data/photo_scores_pro.db` | Database path in the container, on the `./data` bind mount |
 | `FACET_RETRAIN_THRESHOLD` / `FACET_RETRAIN_IDLE_S` | config's `auto_retrain` | Personal-ranker retrain trigger, for heavy raters |
+| `HF_TOKEN` | unset | Optional Hugging Face token, passed to the container. Without it, model downloads are anonymous and print an "unauthenticated requests" notice |
+| `COMPOSE_FILE` | unset | Compose files to load for every `docker compose` command; see [More photo folders and local overrides](#more-photo-folders-and-local-overrides) |
+
+A change to `.env` or a compose file takes effect with `docker compose up -d`. `docker compose restart` does not apply it.
 
 `scoring_config.json` is your **override**. The shipped values live in
 `config/scoring_config.default.json` inside the image. Your file only holds what you
@@ -374,6 +394,53 @@ On first run, `docker-entrypoint.sh` creates `./facet-config/scoring_config.json
   `docker compose logs facet`. A plain `docker run` without `FACET_CONFIG` creates an empty
   override and no password.
 - An existing file is never overwritten, and its owner and mode are left alone.
+
+### More photo folders and local overrides
+
+`PHOTOS_DIR` mounts one folder. For more folders, or any other local change, create
+`docker-compose.override.yml` next to `docker-compose.yml`. Compose merges it in
+automatically, but only when you run plain `docker compose` with no `-f`:
+
+```yaml
+services:
+  facet:
+    volumes:
+      # Same path as the Immich container sees, so the Immich path map needs no rewriting.
+      - type: bind
+        source: /mnt/photos
+        target: /usr/src/app/external
+        read_only: true
+      - type: bind
+        source: /mnt/archive
+        target: /data/archive
+        read_only: true
+```
+
+- Use `read_only: true` for a folder that another tool syncs (Syncthing, icloudpd, Lightroom).
+  Facet can write XMP sidecars next to the photos, and a sidecar written there spreads to
+  every machine that syncs the folder. Facet cannot write sidecars to a read-only folder.
+- Once `viewer.scan_directories` is set (see [Everyday commands](#everyday-commands)), the
+  viewer answers 404 for any photo outside it. Add every extra mount to that list, with the
+  container paths: `["/data/photos", "/usr/src/app/external", "/data/archive"]`.
+  In multi-user mode the list is `users.<name>.directories`.
+- Scan each folder with its container path:
+  `docker compose exec -u facet facet python facet.py /data/archive`.
+- For Immich, see [How the two see the same file](IMMICH.md#how-the-two-see-the-same-file).
+
+The `-f docker-compose.yml -f docker-compose.8gb.yml` lines above turn automatic loading
+off, so the override file is skipped without any warning. To avoid that, set the file list once in `.env`
+and use plain `docker compose` from then on:
+
+```bash
+# .env — pick the GPU file you use; use ; instead of : on Windows
+COMPOSE_FILE=docker-compose.yml:docker-compose.8gb.yml
+```
+
+Add `:docker-compose.override.yml` to the end of that line once the override file exists.
+Compose stops with an error when a listed file is missing.
+
+Then `docker compose up -d`, `docker compose exec -u facet facet …` and `docker compose logs -f`
+all use the same stack.
 
 ### Container file ownership
 
@@ -412,7 +479,7 @@ The file stays yours and editable, and Facet's writes keep it that way. Alternat
 >
 > A carried-across config is a full copy of the old defaults. It still works, but your
 > edits are hard to spot. Run `python database.py --compact-config` (Docker:
-> `docker compose exec facet python database.py --compact-config`) to reduce it to what you
+> `docker compose exec -u facet facet python database.py --compact-config`) to reduce it to what you
 > changed. It makes a `0600` backup first and resolves to the same configuration.
 
 Model caches live in named volumes (`facet-hf-cache`, `facet-torch-cache`,
@@ -807,7 +874,7 @@ Opt-in models, not in the totals:
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16.41 GB | off by default |
 | SigLIP so400m-patch14-384 backbone (`iqa_extended.aesthetic_v25`) | 3.515 GB | off by default, **deprecated** (prefer `qrealign`) |
 | Helsinki-NLP OPUS-MT, per target language (caption translation) | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | only for the languages you enable |
-| MediaPipe `face_landmarker.task` | 3.76 MB | only when `mediapipe` is installed |
+| MediaPipe `face_landmarker.task` | 3.76 MB | on the first face pass, when `mediapipe` is installed (the x86_64 Docker images include it) |
 
 `reverse_geocoder` needs no download; its data ships in the wheel.
 

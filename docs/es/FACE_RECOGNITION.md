@@ -257,11 +257,16 @@ Dos backends las producen en la misma escala:
    (`eyeBlink*`, `mouthSmile*`, `mouthFrown*`) se asignan a las mismas escalas.
    Lee mejor los ojos cerrados, las sonrisas sutiles y las cabezas giradas, así que su valor
    **reemplaza** al geométrico. Si falta MediaPipe o su modelo, o el recorte es demasiado
-   pequeño, se conserva el valor geométrico, y el registro del escaneo indica una vez que MediaPipe no está instalado.
+   pequeño, se conserva el valor geométrico. El registro del escaneo lo indica una vez: una línea de información cuando MediaPipe
+   no está instalado, un aviso cuando está instalado pero no se carga.
 
 ### Instalar MediaPipe
 
-MediaPipe es opcional, y la app para macOS no lo incluye. Instálalo **sin** su `opencv-contrib-python` incluido,
+MediaPipe es opcional, y la app para macOS no lo incluye.
+
+**Docker.** Toda imagen x86_64 publicada incluye MediaPipe 0.10.35 con las bibliotecas GLES/EGL que necesita. No hay nada que instalar. Una compilación local en ARM (`docker compose build`) lo omite, porque MediaPipe no tiene wheel para aarch64; esas compilaciones usan la geometría de los puntos de referencia.
+
+**Instalación nativa.** Instálalo **sin** su `opencv-contrib-python` incluido,
 que chocaría con el `opencv-python` de Facet (ambos proporcionan `cv2`):
 
 ```bash
@@ -271,11 +276,27 @@ pip install absl-py flatbuffers
 
 No ejecutes nunca un simple `pip install mediapipe`.
 
+En Linux, MediaPipe necesita además las bibliotecas del sistema GLES y EGL. En Debian o Ubuntu:
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+Sin ellas la importación funciona pero el face landmarker falla con `libGLESv2.so.2: cannot open shared object file`, y Facet recurre a la geometría.
+
+**Compruébalo.** Ejecuta `python facet.py --doctor` (Docker: `docker compose exec -u facet facet python facet.py --doctor`) y lee la línea `MediaPipe runtime`:
+
+- `[OK]`: el face landmarker se carga. Si el paquete de modelo aún no se ha descargado, la línea dice que la biblioteca nativa se carga y que el paquete llega en la primera pasada de rostros.
+- `[!!]`: MediaPipe está instalado pero no puede ejecutarse. La línea da el error y la solución.
+- info: MediaPipe no está instalado, o `face_detection.blendshapes.enabled` es `false`.
+
+La línea `MediaPipe face_landmarker` junto a las licencias de los modelos solo comprueba la licencia. No carga nada.
+
 ### Paquete de modelo
 
 El paquete `face_landmarker.task` (~3.6 MiB, Apache-2.0) se descarga en el primer uso
 a `pretrained_models/face_landmarker.task`. Sin conexión, descárgalo desde
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 y colócalo allí. Si la descarga falla, Facet avisa una vez y usa la geometría.
 
 ### Configuración
