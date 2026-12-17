@@ -75,6 +75,10 @@ ARG FACET_LICENSING=default
 # with BASE_IMAGE; tests/test_onnx_runtime_install_consistency.py checks it against
 # utils/onnx_runtime.py. Unused on the CPU variant and in the commercial image.
 ARG ORT_GPU_VERSION=1.26.0
+# MEDIAPIPE_VERSION is the MediaPipe the face-landmarker blendshapes (eyes, smile) run on
+# (issue #611). Keep it equal to install.sh and analyzers/face_blendshapes.py;
+# tests/test_mediapipe_pin_consistency.py checks that.
+ARG MEDIAPIPE_VERSION=0.10.35
 
 WORKDIR /app
 
@@ -83,10 +87,14 @@ WORKDIR /app
 # (issue #176) and Debian trixie ships 13.25, so the slim CPU image would
 # corrupt sidecars. It is pure Perl, so only `perl` is needed here (the full
 # package, for the core modules exiftool loads, e.g. Time::Local, Compress::Zlib).
+# libgles2 + libegl1: libmediapipe.so (mediapipe/tasks/c) has NEEDED libGLESv2.so.2
+# and libEGL.so.1, and without them the face landmarker dies at load (issue #611).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     perl \
     libgl1 \
     libglib2.0-0 \
+    libgles2 \
+    libegl1 \
     gosu \
     && rm -rf /var/lib/apt/lists/*
 
@@ -168,6 +176,17 @@ RUN case "$(printf %s "$FACET_LICENSING" | tr '[:upper:]' '[:lower:]')" in \
         else \
             echo "Keeping CPU onnxruntime: onnxruntime-gpu needs a CUDA build of torch and an x86_64 host (machine: $(uname -m))" ; \
         fi ; \
+    fi
+# MediaPipe (Apache-2.0, so both licensing modes), still BEFORE the torch guard below.
+# --no-deps: its declared opencv-contrib-python would double-install the cv2 namespace
+# against opencv-python; its real runtime deps absl-py and flatbuffers are in the locks.
+# PyPI ships only a manylinux_2_28_x86_64 wheel and no sdist, so other architectures skip
+# it (the doctor then reports it missing and faces fall back to landmark-geometry scores).
+# The shell has no `set -e`: the install is inside the if, so a failure fails the build.
+RUN if [ "$(uname -m)" = x86_64 ]; then \
+        pip install --no-cache-dir --break-system-packages --no-deps "mediapipe==${MEDIAPIPE_VERSION}" ; \
+    else \
+        echo "Skipping mediapipe: PyPI has only an x86_64 wheel (machine: $(uname -m))" ; \
     fi
 # Nothing else makes BASE_IMAGE and REQUIREMENTS_LOCK move together, and a
 # mismatched pair does not fail the install above — it silently swaps the torch

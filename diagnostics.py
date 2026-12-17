@@ -91,6 +91,13 @@ def _registry_id(name):
     return None
 
 
+def _blendshapes_settings(cfg):
+    """``face_detection.blendshapes`` as a dict; ``{}`` when either level is absent or not a dict."""
+    face_detection = cfg.get('face_detection', {})
+    blendshapes = face_detection.get('blendshapes', {}) if isinstance(face_detection, dict) else {}
+    return blendshapes if isinstance(blendshapes, dict) else {}
+
+
 def _components_in_use(cfg, profile_name, pol):
     """Registry ids a scan under ``pol`` would load for the profile, in a stable order.
 
@@ -120,7 +127,7 @@ def _components_in_use(cfg, profile_name, pol):
     routed = set()
     # The primary quality model is not itself a queue entry when it is the CLIP head.
     routed.add(licensing.component_for_loader(resolve_selected_quality(cfg, profile, pol)))
-    blendshapes = cfg.get('face_detection', {}).get('blendshapes', {}).get('enabled', True)
+    blendshapes = _blendshapes_settings(cfg).get('enabled', True)
     for loader in loaders:
         if loader == 'clip':
             routed.add('siglip2' if profile.get('clip_config') == 'clip' else 'clip')
@@ -182,6 +189,34 @@ def _report_model_licences(config_path, db_path, profile_name):
         else:
             _info(label, f"commercial use: no ({comp.weights_licence})")
     _warn_face_model_mismatch(db_path, embedding_model_for_policy(pol))
+
+
+def _report_mediapipe_runtime(config_path, cfg=None):
+    """Say whether MediaPipe actually loads; the licence registry line only says it is licensed.
+
+    ``cfg`` is the resolved configuration when the caller already has it; otherwise it is loaded here.
+    """
+    if cfg is None:
+        try:
+            from config_resolve import load_resolved
+            cfg = load_resolved(config_path)
+        except Exception:
+            cfg = {}
+    if not _blendshapes_settings(cfg).get('enabled', True):
+        _info("MediaPipe runtime",
+              "disabled by face_detection.blendshapes.enabled — landmark-geometry face scores")
+        return
+    from analyzers.face_blendshapes import probe_runtime
+    status, detail = probe_runtime()
+    if status == 'ok':
+        _ok("MediaPipe runtime", detail)
+    elif status == 'missing':
+        _info("MediaPipe runtime",
+              "not installed — landmark-geometry face scores (docs/FACE_RECOGNITION.md)")
+    else:
+        _warn("MediaPipe runtime",
+              f"{detail} — face scores fall back to landmark geometry. "
+              "Docker/Debian/Ubuntu: apt-get install libgles2 libegl1; see docs/FACE_RECOGNITION.md")
 
 
 def _warn_face_model_mismatch(db_path, active_model):
@@ -856,6 +891,17 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
         except ImportError:
             _info(module, f"not installed — {purpose}")
 
+    try:
+        from config_resolve import load_resolved
+        resolved_cfg = load_resolved(config_path)
+    except Exception:
+        resolved_cfg = {}
+
+    try:
+        _report_mediapipe_runtime(config_path, resolved_cfg)
+    except Exception as e:
+        _warn("MediaPipe runtime", f"check failed unexpectedly: {e}")
+
     # exiftool
     exiftool_path = shutil.which('exiftool')
     if exiftool_path:
@@ -871,8 +917,7 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
 
     # darktable-cli (only checked when configured as RAW processor)
     try:
-        from config_resolve import load_resolved
-        raw_proc = load_resolved(config_path).get('viewer', {}).get('raw_processor', {})
+        raw_proc = resolved_cfg.get('viewer', {}).get('raw_processor', {})
     except Exception:
         raw_proc = {}
 

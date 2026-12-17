@@ -242,6 +242,14 @@ jobs:
             tail -40 doctor.log
             fail=1
           fi
+          # MediaPipe must load inside the image, not just be installed: libmediapipe.so needs
+          # libGLESv2/libEGL, and the licence line the doctor printed before never loaded it
+          # (issue #611). Every published variant is linux/amd64, which ships the wheel.
+          if ! grep -Fq '[OK] MediaPipe runtime:' doctor.log; then
+            echo "::error::facet.py --doctor has no '[OK] MediaPipe runtime:' line in the $VARIANT image: MediaPipe is missing or cannot load its native library (issue #611)."
+            grep -F 'MediaPipe' doctor.log || true
+            fail=1
+          fi
           # The doctor's ONNX Runtime section (issue #229). A GPU-less runner selects the
           # CPU device, so the section never reaches its CUDA session probe here and a grep
           # for its warnings could not fail; assert instead that it exists and that its

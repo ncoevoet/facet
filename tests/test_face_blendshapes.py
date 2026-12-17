@@ -8,6 +8,7 @@ when mediapipe or the model bundle is absent.
 
 import os
 import sys
+import types
 
 import numpy as np
 import pytest
@@ -16,9 +17,11 @@ from analyzers.face import FaceAnalyzer
 from analyzers.face_blendshapes import (
     BlendshapeScorer,
     MODEL_PATH,
+    _landmarker_options,
     blendshapes_to_scores,
     crop_face_region,
     get_blendshape_scorer,
+    probe_runtime,
 )
 
 ALL_ZERO = {
@@ -282,3 +285,175 @@ class TestRealMediapipeSmoke:
         result = scorer.score_face_crop(noise)
         assert result is None or (
             0.0 <= result[0] <= 10.0 and 0.0 <= result[1] <= 10.0)
+
+
+class _ProbeStubs:
+    """Fake ``mediapipe`` modules for ``probe_runtime`` plus a download tripwire."""
+
+    def __init__(self, monkeypatch, tmp_path, *, bundle=True, create_error=None, native_error=None):
+        self.closed = 0
+        self.native_calls = 0
+        outer = self
+
+        class _Landmarker:
+            def close(self):
+                outer.closed += 1
+
+        class _Vision:
+            class RunningMode:
+                IMAGE = 'image'
+
+            class FaceLandmarkerOptions:
+                def __init__(self, **kwargs):
+                    self.kwargs = kwargs
+
+            class FaceLandmarker:
+                @staticmethod
+                def create_from_options(options):
+                    if create_error is not None:
+                        raise create_error
+                    return _Landmarker()
+
+        class _BaseOptions:
+            def __init__(self, model_asset_path):
+                self.model_asset_path = model_asset_path
+
+        class _Bindings:
+            @staticmethod
+            def load_raw_library(*args, **kwargs):
+                outer.native_calls += 1
+                if native_error is not None:
+                    raise native_error
+
+        def _mod(name, **attrs):
+            mod = types.ModuleType(name)
+            for key, value in attrs.items():
+                setattr(mod, key, value)
+            return mod
+
+        mp = _mod('mediapipe')
+        tasks = _mod('mediapipe.tasks')
+        python = _mod('mediapipe.tasks.python', vision=_Vision)
+        core = _mod('mediapipe.tasks.python.core', mediapipe_c_bindings=_Bindings)
+        base_options = _mod('mediapipe.tasks.python.core.base_options', BaseOptions=_BaseOptions)
+        mp.tasks, tasks.python = tasks, python
+        python.core, core.base_options = core, base_options
+        for mod in (mp, tasks, python, core, base_options):
+            monkeypatch.setitem(sys.modules, mod.__name__, mod)
+        monkeypatch.setitem(sys.modules, 'mediapipe.tasks.python.core.mediapipe_c_bindings', _Bindings)
+        monkeypatch.setitem(sys.modules, 'mediapipe.tasks.python.vision', _Vision)
+
+        def _no_download(*args, **kwargs):
+            raise AssertionError("probe_runtime must never download")
+
+        monkeypatch.setattr('analyzers.face_blendshapes.download_weights', _no_download)
+        self.model_path = str(tmp_path / 'face_landmarker.task')
+        if bundle:
+            open(self.model_path, 'wb').close()
+
+
+class TestLandmarkerOptions:
+    def test_the_shared_options_are_single_face_image_mode_with_blendshapes(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path)
+        vision = sys.modules['mediapipe.tasks.python.vision']
+        base_options_cls = sys.modules['mediapipe.tasks.python.core.base_options'].BaseOptions
+        options = _landmarker_options(vision, base_options_cls, stubs.model_path)
+        assert options.kwargs['base_options'].model_asset_path == stubs.model_path
+        assert options.kwargs['running_mode'] == vision.RunningMode.IMAGE
+        assert options.kwargs['num_faces'] == 1
+        assert options.kwargs['output_face_blendshapes'] is True
+        assert options.kwargs['output_facial_transformation_matrixes'] is True
+        assert set(options.kwargs) == {
+            'base_options', 'running_mode', 'num_faces', 'output_face_blendshapes',
+            'output_facial_transformation_matrixes'}
+
+
+class TestProbeRuntime:
+    def test_an_absent_package_is_missing(self, monkeypatch, tmp_path):
+        monkeypatch.setitem(sys.modules, 'mediapipe', None)
+        with pytest.raises(ModuleNotFoundError) as info:
+            import mediapipe  # noqa: F401
+        assert info.value.name == 'mediapipe'
+        monkeypatch.setattr('analyzers.face_blendshapes.download_weights',
+                            lambda *a, **k: pytest.fail("probe_runtime must never download"))
+        status, detail = probe_runtime(str(tmp_path / 'face_landmarker.task'))
+        assert status == 'missing'
+        assert detail
+
+    def test_an_import_that_fails_on_a_missing_dependency_is_an_error_not_missing(self, monkeypatch, tmp_path):
+        """``import mediapipe`` itself raising ``ModuleNotFoundError(name='absl')`` is a broken install."""
+        import builtins
+        real_import = builtins.__import__
+
+        def _import(name, *args, **kwargs):
+            if name == 'mediapipe':
+                raise ModuleNotFoundError("No module named 'absl'", name='absl')
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, '__import__', _import)
+        status, detail = probe_runtime(str(tmp_path / 'face_landmarker.task'))
+        assert status == 'error'
+        assert 'absl' in detail
+
+    @pytest.mark.parametrize("error", [
+        ImportError('libGLESv2.so.2: cannot open shared object file'),
+        OSError('libEGL.so.1: cannot open shared object file')])
+    def test_an_import_that_fails_with_a_loader_error_is_an_error_carrying_its_message(
+            self, monkeypatch, tmp_path, error):
+        """``import mediapipe`` raising a plain ImportError/OSError takes the generic ``except Exception`` arm."""
+        import builtins
+        real_import = builtins.__import__
+
+        def _import(name, *args, **kwargs):
+            if name == 'mediapipe':
+                raise error
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, '__import__', _import)
+        status, detail = probe_runtime(str(tmp_path / 'face_landmarker.task'))
+        assert status == 'error'
+        assert str(error) in detail
+
+    def test_a_native_load_failure_is_an_error_carrying_the_loader_message(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path, bundle=False,
+                            native_error=OSError('libGLESv2.so.2: cannot open shared object file'))
+        status, detail = probe_runtime(stubs.model_path)
+        assert status == 'error'
+        assert 'libGLESv2.so.2' in detail
+
+    def test_a_landmarker_failure_with_the_bundle_present_is_an_error(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path,
+                            create_error=OSError('libEGL.so.1: cannot open shared object file'))
+        status, detail = probe_runtime(stubs.model_path)
+        assert status == 'error'
+        assert 'libEGL.so.1' in detail
+
+    def test_a_missing_dependency_of_an_installed_package_is_an_error(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path, bundle=False,
+                            native_error=ModuleNotFoundError("No module named 'absl'", name='absl'))
+        status, detail = probe_runtime(stubs.model_path)
+        assert status == 'error'
+        assert 'absl' in detail
+
+    def test_the_bundle_present_builds_and_closes_a_real_landmarker(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path)
+        status, detail = probe_runtime(stubs.model_path)
+        assert status == 'ok'
+        assert stubs.model_path in detail
+        assert stubs.closed == 1
+        assert stubs.native_calls == 0
+
+    def test_the_bundle_absent_only_loads_the_native_library(self, monkeypatch, tmp_path):
+        stubs = _ProbeStubs(monkeypatch, tmp_path, bundle=False)
+        status, detail = probe_runtime(stubs.model_path)
+        assert status == 'ok'
+        assert 'downloads' in detail
+        assert stubs.native_calls == 1
+        assert not os.path.exists(stubs.model_path)
+
+    def test_the_probe_does_not_use_the_scorers_warning_path(self, monkeypatch, tmp_path, caplog):
+        stubs = _ProbeStubs(monkeypatch, tmp_path, bundle=False,
+                            native_error=OSError('libGLESv2.so.2: cannot open shared object file'))
+        with caplog.at_level('DEBUG', logger='facet.face_blendshapes'):
+            probe_runtime(stubs.model_path)
+        assert not caplog.records

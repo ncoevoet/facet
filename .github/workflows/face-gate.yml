@@ -181,6 +181,15 @@ jobs:
           run() { docker exec -u facet facet "$@"; }
           if [ "$DEPTH" = faces ]; then run python facet.py /data/photos --pass faces; else run python facet.py /data/photos; fi
           run python facet.py --cluster-faces-incremental
+          # The face pass has cached the landmarker bundle (it downloads on the first face crop of
+          # at least 192 px), so the doctor builds the real FaceLandmarker here: EGL/GLES and
+          # libmediapipe.so initialise, not only dlopen (issue #611).
+          run python facet.py --doctor > "$RUNNER_TEMP/doctor.log" 2>&1 || { cat "$RUNNER_TEMP/doctor.log"; exit 1; }
+          if ! grep -Fq '[OK] MediaPipe runtime: FaceLandmarker loads' "$RUNNER_TEMP/doctor.log"; then
+            echo "::error::facet.py --doctor has no '[OK] MediaPipe runtime: FaceLandmarker loads' line in the CPU image (issue #611)."
+            grep -F 'MediaPipe' "$RUNNER_TEMP/doctor.log" || true
+            exit 1
+          fi
           run python /tool/seed_names.py --db /app/data/photo_scores_pro.db --people /data/photos/people.csv --apply
           run python /tool/ci_report.py --db /app/data/photo_scores_pro.db --people /data/photos/people.csv \
             --refs /refs > reports/docker.txt

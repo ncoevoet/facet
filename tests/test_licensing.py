@@ -13,6 +13,7 @@ import pytest
 import licensing
 from db.schema import init_database
 from diagnostics import run_doctor
+from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
 pytestmark = pytest.mark.cross_file

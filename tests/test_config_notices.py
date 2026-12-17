@@ -11,6 +11,8 @@ import logging
 
 import pytest
 
+from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
+
 MESSAGE_FRAGMENT = "similarity_threshold_percent is no longer read"
 
 
