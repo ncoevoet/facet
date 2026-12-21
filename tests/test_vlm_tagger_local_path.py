@@ -5,6 +5,7 @@ turn per model family (Qwen3/3.5: tokenizing chat template; Qwen2.5: rendered
 text then processor call) and decode only the newly generated tokens.
 """
 
+import math
 import types
 
 import PIL.Image
@@ -15,6 +16,9 @@ from models.vlm_tagger import VLMTagger
 
 PROMPT_IDS = [7, 8, 9]
 GENERATED = ["sunset", ",", " beach"]
+# Probability the fake model gives each generated token: the comma ends the
+# "sunset" segment, so each tag's confidence is its own token's probability.
+TOKEN_PROBS = {100: 0.5, 101: 0.9, 102: 0.25}
 
 
 class _FakeProcessor:
@@ -56,9 +60,10 @@ class _FakeModel:
         if not kwargs.get("return_dict_in_generate"):
             return sequences
         scores = []
-        for tok in (100, 101, 102):
-            logits = torch.full((1, 110), -50.0)
-            logits[0, tok] = 0.0
+        for tok, prob in TOKEN_PROBS.items():
+            logits = torch.full((1, 110), -1e9)
+            logits[0, tok] = math.log(prob)
+            logits[0, 0] = math.log(1.0 - prob)
             scores.append(logits)
         return types.SimpleNamespace(sequences=sequences, scores=scores)
 
@@ -99,9 +104,10 @@ def test_tag_image_parses_generated_text(family):
 
 
 @pytest.mark.parametrize("family", ["qwen3", "qwen2_5"])
-def test_tag_image_with_scores_reads_token_logprobs(family):
+def test_tag_image_with_scores_averages_logprobs_per_comma_segment(family):
     tagger = _tagger(family)
     scores = tagger.tag_image_with_scores(_image(), max_tags=5)
     assert list(scores) == ["sunset", "beach"]
-    assert all(s == pytest.approx(1.0, abs=1e-6) for s in scores.values())
+    assert scores["sunset"] == pytest.approx(0.5)
+    assert scores["beach"] == pytest.approx(0.25)
     assert tagger.model.kwargs["output_scores"] is True
