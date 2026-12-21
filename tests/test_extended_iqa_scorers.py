@@ -192,3 +192,31 @@ def test_deqa_score_batch_substitutes_none_for_failures():
     out = scorer.score_batch([Image.new("RGB", (8, 8)), Image.new("RGB", (8, 8))])
     assert out[0] == pytest.approx(5.0)  # MOS 3.0 -> 0-10 midpoint
     assert out[1] is None
+
+
+# ---------------------------------------------------------------------------
+# unload releases the model once and logs under the scorer's own logger
+# ---------------------------------------------------------------------------
+
+class _CpuOnlyModel:
+    def __init__(self):
+        self.moved_to_cpu = False
+
+    def cpu(self):
+        self.moved_to_cpu = True
+
+
+@pytest.mark.parametrize("cls, logger_name, label", [
+    (AestheticV25Scorer, "facet.aesthetic_v25", "Aesthetic Predictor V2.5"),
+    (DeQAScorer, "facet.deqa", "DeQA-Score"),
+])
+def test_unload_releases_model_once(cls, logger_name, label, caplog):
+    scorer = cls(device="cpu")
+    model = _CpuOnlyModel()
+    scorer.model, scorer.processor, scorer._loaded = model, object(), True
+    with caplog.at_level("INFO", logger=logger_name):
+        scorer.unload()
+        scorer.unload()
+    assert model.moved_to_cpu
+    assert scorer.model is None and scorer.processor is None and not scorer._loaded
+    assert [r.getMessage() for r in caplog.records if r.name == logger_name] == [f"{label} unloaded"]
