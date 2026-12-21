@@ -19,6 +19,10 @@ All notable changes to Facet are documented in this file.
 - **The Docker images carry the GLES and EGL libraries MediaPipe needs** (`libgles2`, `libegl1`). Adding MediaPipe by hand to an earlier image installed but never ran.
 - The [MediaPipe install notes](docs/FACE_RECOGNITION.md#installing-mediapipe) list the system libraries a native Linux install needs, and the offline model URL now matches the one Facet downloads (`float16/1`, not `latest`).
 
+### Security
+
+- **Dependency bump closing the open Dependabot alert, not reachable in a running install.** `vite` 8.3.8, the client dev server and test runner (GHSA-p4f5-76q4-ffq7, code execution through a dev server exposed with `--host`). It runs only while the client is built, tested or served by `ng serve`, and ships in no install or image.
+
 ## [1.33.1] "Longtang" — 2026-12-16
 
 ### Changed
