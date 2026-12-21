@@ -375,6 +375,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The jscpd step compares against HEAD^1, the base this PR was merged into.
+          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -620,11 +623,11 @@ jobs:
         # .jscpd.json, so the duplication already on master is accepted and only
         # a clone this PR adds fails. Clones are matched by fingerprint, not
         # line number, so unrelated edits never trip it, and no baseline file is
-        # committed. A depth-1 fetch is enough: jscpd reads the ref's tree only.
+        # committed. The base is HEAD^1 of the merge checkout, as in the filter
+        # job: a freshly fetched origin/<base> can be newer than the merged
+        # tree, and a clone master removed since would then count as added.
         if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-          client/node_modules/.bin/jscpd --config .jscpd.json --baseline-from-ref "origin/${{ github.base_ref }}" --fail-on-new-clones --new-only .
+        run: client/node_modules/.bin/jscpd --config .jscpd.json --baseline-from-ref HEAD^1 --fail-on-new-clones --new-only .
       - name: Typecheck the client
         # The two leaf projects, never the root tsconfig.json: that one is
         # solution-style ("files": [] plus references), so -p tsconfig.json
