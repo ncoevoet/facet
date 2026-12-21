@@ -10,9 +10,10 @@ import types
 
 import PIL.Image
 import pytest
-import torch
 
 from models.vlm_tagger import VLMTagger
+
+torch = pytest.importorskip("torch")
 
 PROMPT_IDS = [7, 8, 9]
 GENERATED = ["sunset", ",", " beach"]

@@ -211,6 +211,7 @@ class _CpuOnlyModel:
     (DeQAScorer, "facet.deqa", "DeQA-Score"),
 ])
 def test_unload_releases_model_once(cls, logger_name, label, caplog):
+    pytest.importorskip("torch")
     scorer = cls(device="cpu")
     model = _CpuOnlyModel()
     scorer.model, scorer.processor, scorer._loaded = model, object(), True
