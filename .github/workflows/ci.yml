@@ -615,6 +615,16 @@ jobs:
         working-directory: client
       - run: npx ng lint
         working-directory: client
+      - name: No new copy-pasted code (jscpd)
+        # Compares against the PR's base tree, built on the fly from the same
+        # .jscpd.json, so the duplication already on master is accepted and only
+        # a clone this PR adds fails. Clones are matched by fingerprint, not
+        # line number, so unrelated edits never trip it, and no baseline file is
+        # committed. A depth-1 fetch is enough: jscpd reads the ref's tree only.
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          client/node_modules/.bin/jscpd --config .jscpd.json --baseline-from-ref "origin/${{ github.base_ref }}" --fail-on-new-clones --new-only .
       - name: Typecheck the client
         # The two leaf projects, never the root tsconfig.json: that one is
         # solution-style ("files": [] plus references), so -p tsconfig.json
