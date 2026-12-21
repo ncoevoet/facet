@@ -656,89 +656,96 @@ class BatchProcessor:
                 gpu_thread = threading.Thread(target=self._gpu_thread, args=(total, pbar, actual_workers))
                 gpu_thread.start()
 
-                # Collect results and batch save
-                processed = 0
-                pending_saves = []
-                handled_paths = set()
-                gpu_dead_seen = False
-                while processed < total:
-                    try:
-                        item = self.result_queue.get(timeout=1.0)
-                        handled_paths.add(item.get('path'))
-                        if 'error' in item:
-                            logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
-                            if self.on_error:
-                                self.on_error(item.get('path', 'unknown'),
-                                              item.get('stage', 'load'), item['error'])
-                        else:
-                            pending_saves.append(item['result'])
+                self._collect_results(gpu_thread, total, photo_paths, show_metrics)
 
-                            # Batch save every batch_save_size items
-                            if len(pending_saves) >= self.batch_save_size:
-                                self.scorer.save_photos_batch(pending_saves)
-                                self.metrics['photos_saved'] += len(pending_saves)
-                                pending_saves = []
-
-                                # Update metrics reporter
-                                if show_metrics:
-                                    self.metrics_reporter.update(
-                                        self.get_metrics(),
-                                        self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
-                                        self.num_workers,
-                                        self.batch_size
-                                    )
-
-                        processed += 1
-                        if self.on_progress:
-                            self.on_progress(processed, total)
-                    except queue.Empty:
-                        # If the GPU thread died, no more results will arrive — abort
-                        # the wait instead of spinning forever.
-                        if not gpu_thread.is_alive():
-                            if not gpu_dead_seen:
-                                # The thread may have posted its last results
-                                # between the timeout and this check: one more
-                                # round drains them (a dead thread adds none),
-                                # so a scored photo is not recorded as unreached.
-                                gpu_dead_seen = True
-                                continue
-                            logger.error(
-                                "GPU thread exited before all results (%d/%d processed); aborting wait",
-                                processed, total,
-                            )
-                            # The caller must not read this as a completed scan:
-                            # everything not handled here was neither scored nor
-                            # recorded as a failure.
-                            self.metrics['gpu_thread_died'] = True
-                            # Extend, never replace: a calibration batch that died
-                            # before the main phase keeps its own unreached tail.
-                            self.metrics.setdefault('unprocessed_paths', []).extend(
-                                str(p) for p in photo_paths
-                                if str(p) not in handled_paths
-                            )
-                            self.stop_event.set()
-                            break
-                        continue
-
-                # Save any remaining items
-                if pending_saves:
-                    self.scorer.save_photos_batch(pending_saves)
-                    self.metrics['photos_saved'] += len(pending_saves)
-
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
             self._stop_workers(gpu_thread, workers)
 
         self.scorer.commit()
+
+    def _collect_results(self, gpu_thread, total, photo_paths, show_metrics):
+        """Drain result_queue until every photo is handled, saving in batches.
+
+        Stops early, recording the unreached paths, when the GPU thread dies.
+        """
+        processed = 0
+        pending_saves = []
+        handled_paths = set()
+        gpu_dead_seen = False
+        while processed < total:
+            try:
+                item = self.result_queue.get(timeout=1.0)
+                handled_paths.add(item.get('path'))
+                if 'error' in item:
+                    logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
+                    if self.on_error:
+                        self.on_error(item.get('path', 'unknown'),
+                                      item.get('stage', 'load'), item['error'])
+                else:
+                    pending_saves.append(item['result'])
+
+                    # Batch save every batch_save_size items
+                    if len(pending_saves) >= self.batch_save_size:
+                        self.scorer.save_photos_batch(pending_saves)
+                        self.metrics['photos_saved'] += len(pending_saves)
+                        pending_saves = []
+
+                        # Update metrics reporter
+                        if show_metrics:
+                            self.metrics_reporter.update(
+                                self.get_metrics(),
+                                self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
+                                self.num_workers,
+                                self.batch_size
+                            )
+
+                processed += 1
+                if self.on_progress:
+                    self.on_progress(processed, total)
+            except queue.Empty:
+                # If the GPU thread died, no more results will arrive — abort
+                # the wait instead of spinning forever.
+                if not gpu_thread.is_alive():
+                    if not gpu_dead_seen:
+                        # The thread may have posted its last results
+                        # between the timeout and this check: one more
+                        # round drains them (a dead thread adds none),
+                        # so a scored photo is not recorded as unreached.
+                        gpu_dead_seen = True
+                        continue
+                    logger.error(
+                        "GPU thread exited before all results (%d/%d processed); aborting wait",
+                        processed, total,
+                    )
+                    # The caller must not read this as a completed scan:
+                    # everything not handled here was neither scored nor
+                    # recorded as a failure.
+                    self.metrics['gpu_thread_died'] = True
+                    # Extend, never replace: a calibration batch that died
+                    # before the main phase keeps its own unreached tail.
+                    self.metrics.setdefault('unprocessed_paths', []).extend(
+                        str(p) for p in photo_paths
+                        if str(p) not in handled_paths
+                    )
+                    self.stop_event.set()
+                    break
+                continue
+
+        # Save any remaining items
+        if pending_saves:
+            self.scorer.save_photos_batch(pending_saves)
+            self.metrics['photos_saved'] += len(pending_saves)
+
+    def _finish_run(self, start_time, show_metrics):
+        """Record the run's elapsed time and print the final summary."""
+        self.metrics['elapsed_time'] = time.time() - start_time
+        if show_metrics:
+            self.metrics_reporter.print_summary(
+                self.get_metrics(),
+                self.resource_monitor.get_metrics() if HAS_PSUTIL else None
+            )
 
     def process_stream(self, path_iterator, total_count, tuning_callback=None, tuning_interval=50,
                         calibration_callback=None, calibration_size=20, show_metrics=True):
@@ -832,79 +839,9 @@ class BatchProcessor:
                 )
                 gpu_thread.start()
 
-                # Collect results and batch save
-                processed = 0
-                pending_saves = []
-                handled_paths = set()
-                gpu_dead_seen = False
-                while processed < total_count:
-                    try:
-                        item = self.result_queue.get(timeout=1.0)
-                        handled_paths.add(item.get('path'))
-                        if 'error' in item:
-                            logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
-                            if self.on_error:
-                                self.on_error(item.get('path', 'unknown'),
-                                              item.get('stage', 'load'), item['error'])
-                        else:
-                            pending_saves.append(item['result'])
+                self._collect_results(gpu_thread, total_count, all_paths, show_metrics)
 
-                            # Batch save every batch_save_size items
-                            if len(pending_saves) >= self.batch_save_size:
-                                self.scorer.save_photos_batch(pending_saves)
-                                self.metrics['photos_saved'] += len(pending_saves)
-                                pending_saves = []
-
-                                # Update metrics reporter
-                                if show_metrics:
-                                    self.metrics_reporter.update(
-                                        self.get_metrics(),
-                                        self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
-                                        self.num_workers,
-                                        self.batch_size
-                                    )
-
-                        processed += 1
-                        if self.on_progress:
-                            self.on_progress(processed, total_count)
-                    except queue.Empty:
-                        # If the GPU thread died, no more results will arrive — abort
-                        # the wait instead of spinning forever.
-                        if not gpu_thread.is_alive():
-                            if not gpu_dead_seen:
-                                # The thread may have posted its last results
-                                # between the timeout and this check: one more
-                                # round drains them (a dead thread adds none),
-                                # so a scored photo is not recorded as unreached.
-                                gpu_dead_seen = True
-                                continue
-                            logger.error(
-                                "GPU thread exited before all results (%d/%d processed); aborting wait",
-                                processed, total_count,
-                            )
-                            self.metrics['gpu_thread_died'] = True
-                            self.metrics.setdefault('unprocessed_paths', []).extend(
-                                str(p) for p in all_paths
-                                if str(p) not in handled_paths
-                            )
-                            self.stop_event.set()
-                            break
-                        continue
-
-                # Save any remaining items
-                if pending_saves:
-                    self.scorer.save_photos_batch(pending_saves)
-                    self.metrics['photos_saved'] += len(pending_saves)
-
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
             self._stop_workers(gpu_thread, workers)

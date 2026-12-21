@@ -1,0 +1,23 @@
+{
+  "format": ["python", "typescript", "javascript", "markup", "css"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/venv/**",
+    "**/dist/**",
+    "**/.angular/**",
+    "**/__pycache__/**",
+    "**/*.egg-info/**",
+    "**/.claude/**",
+    "docs/**",
+    "pretrained_models/**",
+    "exiftool/**",
+    "client/src/app/core/api/schema.d.ts",
+    "client/src/app/core/i18n/keys.ts",
+    "models/samp_net.py",
+    "tests/**",
+    "client/e2e/**",
+    "**/*.spec.ts"
+  ],
+  "reporters": ["console"],
+  "noTips": true
+}

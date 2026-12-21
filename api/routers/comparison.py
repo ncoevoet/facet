@@ -1259,6 +1259,23 @@ def _recompute_category_and_aggregate(row, *, category_override=None, scoring_co
     return category, round(new_score, 2)
 
 
+def _save_recomputed_category(conn, path, vis_sql, vis_params, old_category, new_category, aggregate):
+    """Write a recomputed category and aggregate, and build the override response."""
+    conn.execute(
+        f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
+        [new_category, aggregate, path] + vis_params,
+    )
+    conn.commit()
+    invalidate_stats_cache()
+    return {
+        'success': True,
+        'path': path,
+        'old_category': old_category,
+        'new_category': new_category,
+        'aggregate': aggregate,
+    }
+
+
 @router.post("/api/comparison/override_category", response_model=CategoryOverrideResponse, response_model_exclude_unset=True)
 def api_comparison_override_category(
     body: OverrideCategoryBody,
@@ -1302,21 +1319,8 @@ def api_comparison_override_category(
 
         new_category, aggregate = _recompute_category_and_aggregate(row, category_override=body.category)
 
-        conn.execute(
-            f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
-            [new_category, aggregate, body.path] + vis_params,
-        )
-        conn.commit()
-
-    invalidate_stats_cache()
-
-    return {
-        'success': True,
-        'path': body.path,
-        'old_category': old_category,
-        'new_category': new_category,
-        'aggregate': aggregate,
-    }
+        return _save_recomputed_category(conn, body.path, vis_sql, vis_params,
+                                         old_category, new_category, aggregate)
 
 
 @router.post("/api/comparison/clear_category_override", response_model=CategoryOverrideResponse, response_model_exclude_unset=True)
@@ -1354,21 +1358,8 @@ def api_comparison_clear_category_override(
 
         new_category, aggregate = _recompute_category_and_aggregate(row, scoring_context=scoring_context)
 
-        conn.execute(
-            f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
-            [new_category, aggregate, body.path] + vis_params,
-        )
-        conn.commit()
-
-    invalidate_stats_cache()
-
-    return {
-        'success': True,
-        'path': body.path,
-        'old_category': old_category,
-        'new_category': new_category,
-        'aggregate': aggregate,
-    }
+        return _save_recomputed_category(conn, body.path, vis_sql, vis_params,
+                                         old_category, new_category, aggregate)
 
 
 @router.get("/api/comparison/history")

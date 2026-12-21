@@ -10,7 +10,8 @@
     "lint": "ng lint",
     "gen:i18n": "node scripts/gen-i18n-keys.mjs",
     "gen:api": "node scripts/gen-api-types.mjs",
-    "e2e": "playwright test -c e2e/playwright.config.ts"
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "cpd": "cd .. && jscpd --config .jscpd.json ."
   },
   "prettier": {
     "printWidth": 100,
@@ -54,6 +55,7 @@
     "@tailwindcss/postcss": "4.3.5",
     "angular-eslint": "22.8.0",
     "eslint": "9.39.5",
+    "jscpd": "5.4.4",
     "jsdom": "29.1.1",
     "openapi-typescript": "7.13.0",
     "postcss": "8.5.34",

@@ -95,6 +95,9 @@ npm test
 npx ng lint
 npx tsc --noEmit -p tsconfig.app.json && npx tsc --noEmit -p tsconfig.spec.json
 npm run gen:api && npm run gen:i18n      # commit any change these produce
+npm run cpd -- --baseline-from-ref master --fail-on-new-clones --new-only
+                                         # no new copy-pasted code (jscpd; tests excluded;
+                                         # commit first: untracked files count as new)
 ```
 
 Typecheck the two projects above, not the root `tsconfig.json`: it compiles nothing and always passes.

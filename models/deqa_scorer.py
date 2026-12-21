@@ -23,10 +23,12 @@ from typing import Optional, Any
 
 from PIL import Image
 
+from models.transformers_iqa import TransformersIQAScorer
+
 logger = logging.getLogger("facet.deqa")
 
 
-class DeQAScorer:
+class DeQAScorer(TransformersIQAScorer):
     """Wrapper around DeQA-Score (large VLM image-quality MOS predictor).
 
     Mirrors the :class:`models.pyiqa_scorer.PyIQAScorer` interface for uniform
@@ -185,53 +187,8 @@ class DeQAScorer:
 
     def unload(self):
         """Free the model/processor and release VRAM."""
-        if not self._loaded:
-            return
-
-        import torch
-
-        if self.model is not None:
-            if hasattr(self.model, "cpu"):
-                try:
-                    self.model.cpu()
-                except NotImplementedError:
-                    pass
-            del self.model
-            self.model = None
-        self.processor = None
-        self._loaded = False
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        logger.info("DeQA-Score unloaded")
-
-    def _normalize_score(self, raw_score) -> float:
-        """Normalize a raw MOS to the 0-10 range.
-
-        Maps ``score_range`` (1, 5) linearly onto (0, 10) so endpoints land at
-        0.0 and 10.0 — identical in style to PyIQAScorer so all IQA scorers
-        share one downstream convention.
-
-        Args:
-            raw_score: Raw score (tensor, numpy scalar, or Python number).
-
-        Returns:
-            Normalized score in 0-10 as a Python float.
-        """
-        if hasattr(raw_score, "item"):
-            raw_score = raw_score.item()
-        raw_score = float(raw_score)
-
-        min_val, max_val = self.score_range
-
-        raw_score = max(float(min_val), min(float(max_val), raw_score))
-
-        if max_val > min_val:
-            normalized = (raw_score - min_val) / (max_val - min_val)
-        else:
-            normalized = raw_score
-
-        result = float(normalized * 10.0)
-        return max(0.0, min(10.0, result))
+        if self._release_model():
+            logger.info("DeQA-Score unloaded")
 
     def _predict_mos(self, image: Image.Image) -> Optional[float]:
         """Run the VLM and return a raw MOS in the model's ``score_range``.

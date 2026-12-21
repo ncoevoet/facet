@@ -259,66 +259,7 @@ Tags:"""
         prompt = self._build_prompt()
         max_new_tokens = self.model_config.get('max_new_tokens', 100)
 
-        if self.backend is not None:
-            return self._parse_tags(
-                self.backend.generate(image, prompt, max_new_tokens), max_tags
-            )
-
-        if self.model is None:
-            self.load()
-
-        _ensure_imports()
-
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": image},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-
-        if self.family in ('qwen3', 'qwen3_5'):
-            inputs = self.processor.apply_chat_template(
-                messages,
-                tokenize=True,
-                add_generation_prompt=True,
-                return_dict=True,
-                return_tensors="pt",
-                **self._template_kwargs,
-            )
-            inputs.pop("token_type_ids", None)
-        else:
-            text = self.processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
-            inputs = self.processor(
-                text=[text],
-                images=[image],
-                return_tensors="pt",
-                padding=True,
-            )
-
-        inputs = {k: v.to(self.model.device) if hasattr(v, 'to') else v
-                  for k, v in inputs.items()}
-
-        with torch.no_grad():
-            output_ids = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-            )
-
-        generated_ids = [
-            out[len(inp):]
-            for inp, out in zip(inputs["input_ids"], output_ids)
-        ]
-        output_text = self.processor.batch_decode(
-            generated_ids, skip_special_tokens=True
-        )[0]
-
-        return self._parse_tags(output_text, max_tags)
+        return self._parse_tags(self.generate(image, prompt, max_new_tokens), max_tags)
 
     def generate(self, image: 'PIL.Image.Image', prompt: str, max_new_tokens: int = 200) -> str:
         """Generate free-form text response for an image with a custom prompt."""
@@ -330,39 +271,7 @@ Tags:"""
 
         _ensure_imports()
 
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": image},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-
-        if self.family in ('qwen3', 'qwen3_5'):
-            inputs = self.processor.apply_chat_template(
-                messages,
-                tokenize=True,
-                add_generation_prompt=True,
-                return_dict=True,
-                return_tensors="pt",
-                **self._template_kwargs,
-            )
-            inputs.pop("token_type_ids", None)
-        else:
-            text = self.processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
-            inputs = self.processor(
-                text=[text],
-                images=[image],
-                return_tensors="pt",
-                padding=True,
-            )
-
-        inputs = {k: v.to(self.model.device) if hasattr(v, 'to') else v
-                  for k, v in inputs.items()}
+        inputs = self._single_image_inputs(image, prompt)
 
         with torch.no_grad():
             output_ids = self.model.generate(
@@ -378,6 +287,42 @@ Tags:"""
         return self.processor.batch_decode(
             generated_ids, skip_special_tokens=True
         )[0]
+
+    def _single_image_inputs(self, image: 'PIL.Image.Image', prompt: str) -> Dict[str, Any]:
+        """Build one image + prompt chat turn as model inputs on the model's device."""
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image", "image": image},
+                    {"type": "text", "text": prompt},
+                ],
+            }
+        ]
+
+        if self.family in ('qwen3', 'qwen3_5'):
+            inputs = self.processor.apply_chat_template(
+                messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_dict=True,
+                return_tensors="pt",
+                **self._template_kwargs,
+            )
+            inputs.pop("token_type_ids", None)
+        else:
+            text = self.processor.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+            inputs = self.processor(
+                text=[text],
+                images=[image],
+                return_tensors="pt",
+                padding=True,
+            )
+
+        return {k: v.to(self.model.device) if hasattr(v, 'to') else v
+                for k, v in inputs.items()}
 
     def tag_batch(self, images: List[PIL.Image.Image], max_tags: int = 5) -> List[List[str]]:
         """
@@ -673,39 +618,7 @@ Tags:"""
         prompt = self._build_prompt()
         max_new_tokens = self.model_config.get('max_new_tokens', 100)
 
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image", "image": image},
-                    {"type": "text", "text": prompt},
-                ],
-            }
-        ]
-
-        if self.family in ('qwen3', 'qwen3_5'):
-            inputs = self.processor.apply_chat_template(
-                messages,
-                tokenize=True,
-                add_generation_prompt=True,
-                return_dict=True,
-                return_tensors="pt",
-                **self._template_kwargs,
-            )
-            inputs.pop("token_type_ids", None)
-        else:
-            text = self.processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True
-            )
-            inputs = self.processor(
-                text=[text],
-                images=[image],
-                return_tensors="pt",
-                padding=True,
-            )
-
-        inputs = {k: v.to(self.model.device) if hasattr(v, 'to') else v
-                  for k, v in inputs.items()}
+        inputs = self._single_image_inputs(image, prompt)
 
         with torch.no_grad():
             outputs = self.model.generate(
