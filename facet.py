@@ -2727,6 +2727,36 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
             lock.release()
 
 
+def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc):
+    """Re-tag photo rows in batches from their full-resolution files.
+
+    A file that fails to load is skipped with a warning. Each batch's tags are
+    written and committed before the next one loads, so an interrupted run keeps
+    what it finished. Returns the number of photos whose tags were written.
+    """
+    from utils import load_image_from_path, tags_to_string
+    updated = 0
+    for i in tqdm(range(0, len(photos), batch_size), desc=desc):
+        images = []
+        paths = []
+        for row in photos[i:i + batch_size]:
+            try:
+                pil_img, _ = load_image_from_path(row['path'])
+                if pil_img:
+                    images.append(pil_img)
+                    paths.append(row['path'])
+            except Exception as e:
+                logger.warning("Failed to load %s: %s", row['path'], e)
+        if images:
+            tags_batch = tagger.tag_batch(images, max_tags=max_tags)
+            tag_rows = [(path, tags_to_string(tag_list) if tag_list else None)
+                        for path, tag_list in zip(paths, tags_batch)]
+            write_photo_tags(conn, tag_rows)
+            updated += len(tag_rows)
+        conn.commit()
+    return updated
+
+
 def main():
     import cli_args
 
@@ -4055,34 +4085,12 @@ def main():
                 logger.error("Failed to load VLM tagger")
                 exit(ERROR_EXIT_CODE)
 
-        from utils import load_image_from_path, tags_to_string
         tagging_settings = config.get_tagging_settings()
         max_tags = tagging_settings.get('max_tags', 5)
-        batch_size = tagger.batch_size
-        updated = 0
 
         with get_connection(args.db) as conn:
-            for i in tqdm(range(0, len(photos), batch_size), desc="VLM tagging"):
-                batch = photos[i:i + batch_size]
-                images = []
-                paths = []
-
-                for row in batch:
-                    try:
-                        pil_img, _ = load_image_from_path(row['path'])
-                        if pil_img:
-                            images.append(pil_img)
-                            paths.append(row['path'])
-                    except Exception as e:
-                        logger.warning("Failed to load %s: %s", row['path'], e)
-
-                if images:
-                    tags_batch = tagger.tag_batch(images, max_tags=max_tags)
-                    tag_rows = [(path, tags_to_string(tag_list) if tag_list else None)
-                                for path, tag_list in zip(paths, tags_batch)]
-                    write_photo_tags(conn, tag_rows)
-                    updated += len(tag_rows)
-                conn.commit()
+            updated = _retag_photos_from_disk(conn, tagger, photos, tagger.batch_size,
+                                              max_tags, "VLM tagging")
 
         if model_manager is not None:
             model_manager.unload_all()
@@ -4210,35 +4218,12 @@ def main():
                     conn.commit()
             else:
                 # VLM taggers load full images from disk
-                from utils import load_image_from_path
-                batch_size = 16
-
                 with get_connection(args.db) as conn:
                     photos = conn.execute(
                         "SELECT path FROM photos WHERE clip_embedding IS NOT NULL"
                     ).fetchall()
-                    for i in tqdm(range(0, len(photos), batch_size), desc="Tagging batches"):
-                        batch = photos[i:i + batch_size]
-                        images = []
-                        paths = []
-
-                        for row in batch:
-                            try:
-                                pil_img, _ = load_image_from_path(row['path'])
-                                if pil_img:
-                                    images.append(pil_img)
-                                    paths.append(row['path'])
-                            except Exception as e:
-                                logger.warning("Failed to load %s: %s", row['path'], e)
-
-                        if images:
-                            tags_batch = tagger.tag_batch(images, max_tags=max_tags)
-                            tag_rows = [(path, tags_to_string(tag_list) if tag_list else None)
-                                        for path, tag_list in zip(paths, tags_batch)]
-                            write_photo_tags(conn, tag_rows)
-                            updated += len(tag_rows)
-
-                    conn.commit()
+                    updated = _retag_photos_from_disk(conn, tagger, photos, 16,
+                                                      max_tags, "Tagging batches")
 
             model_manager.unload_all()
             logger.info("Updated tags for %d photos", updated)
