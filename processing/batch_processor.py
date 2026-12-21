@@ -658,15 +658,7 @@ class BatchProcessor:
 
                 self._collect_results(gpu_thread, total, photo_paths, show_metrics)
 
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
             self._stop_workers(gpu_thread, workers)
@@ -745,6 +737,15 @@ class BatchProcessor:
         if pending_saves:
             self.scorer.save_photos_batch(pending_saves)
             self.metrics['photos_saved'] += len(pending_saves)
+
+    def _finish_run(self, start_time, show_metrics):
+        """Record the run's elapsed time and print the final summary."""
+        self.metrics['elapsed_time'] = time.time() - start_time
+        if show_metrics:
+            self.metrics_reporter.print_summary(
+                self.get_metrics(),
+                self.resource_monitor.get_metrics() if HAS_PSUTIL else None
+            )
 
     def process_stream(self, path_iterator, total_count, tuning_callback=None, tuning_interval=50,
                         calibration_callback=None, calibration_size=20, show_metrics=True):
@@ -840,15 +841,7 @@ class BatchProcessor:
 
                 self._collect_results(gpu_thread, total_count, all_paths, show_metrics)
 
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
             self._stop_workers(gpu_thread, workers)
