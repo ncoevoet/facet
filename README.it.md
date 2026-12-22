@@ -4,7 +4,7 @@
 
 Facet è un motore locale di analisi e selezione delle foto. Assegna a ogni immagine un punteggio su 9 dimensioni — dalla qualità estetica alla nitidezza dei volti — e ti permette poi di sfogliare, selezionare e organizzare attraverso una galleria web. Tutto viene eseguito sulla tua macchina; nessun cloud, account o chiave API.
 
-Facet disattiva le statistiche di utilizzo delle librerie Hugging Face, di ONNX Runtime e di Angular CLI (usata per compilare il client web). Su Windows, ONNX Runtime consente a Facet solo di sopprimere gli eventi non essenziali: un evento di avvio può ancora essere scritto, ed è l'impostazione dei dati di diagnostica di Windows a decidere se viene inviato. Facet si collega comunque a Hugging Face, GitHub, Google e altri host per scaricare i modelli, e può contattare di nuovo Hugging Face quando ne carica uno.
+Facet disattiva le statistiche di utilizzo delle librerie Hugging Face, di ONNX Runtime e di Angular CLI (usata per compilare il client web). Un valore già impostato per `HF_HUB_DISABLE_TELEMETRY` o `ORT_DISABLE_TELEMETRY` viene mantenuto. Su Windows, ONNX Runtime consente a Facet solo di sopprimere gli eventi non essenziali: un evento di avvio può ancora essere scritto, ed è l'impostazione dei dati di diagnostica di Windows a decidere se viene inviato. Facet si collega comunque a Hugging Face, GitHub, Google e altri host per scaricare i modelli, e può contattare di nuovo Hugging Face quando ne carica uno.
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)

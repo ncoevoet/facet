@@ -4,7 +4,7 @@
 
 Facet is a local photo-analysis and culling engine. It scores each image across 9 dimensions — from aesthetic quality to face sharpness — then lets you browse, cull, and organize through a web gallery. Everything runs on your machine; no cloud, accounts, or API keys.
 
-Facet switches off the usage statistics of the Hugging Face libraries, of ONNX Runtime and of the Angular CLI (used to build the web client). On Windows, ONNX Runtime only lets Facet suppress its non-essential events: a start-up event may still be written, and your Windows diagnostic data setting decides whether it is sent. Facet still connects to Hugging Face, GitHub, Google and other hosts to download models, and may contact Hugging Face again when loading one.
+Facet switches off the usage statistics of the Hugging Face libraries, of ONNX Runtime and of the Angular CLI (used to build the web client). A value you already set for `HF_HUB_DISABLE_TELEMETRY` or `ORT_DISABLE_TELEMETRY` is kept. On Windows, ONNX Runtime only lets Facet suppress its non-essential events: a start-up event may still be written, and your Windows diagnostic data setting decides whether it is sent. Facet still connects to Hugging Face, GitHub, Google and other hosts to download models, and may contact Hugging Face again when loading one.
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)
