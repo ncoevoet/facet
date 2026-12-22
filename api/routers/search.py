@@ -35,7 +35,7 @@ from api.db_helpers import (
 from api.model_cache import AcceleratorBusy, accelerator_lock
 from api.models.discovery import PhotoSearchResponse
 from db.connection import HAS_SQLITE_VEC, read_only_uri
-from db.embedding_revision import TRIGGER_NAMES, is_valid_revision
+from db.embedding_revision import GENERATION_SQL, TRIGGER_NAMES, generation
 from db.file_state import path_on_disk_sql
 from db.manual_tags import ManualTagError, normalize_manual_tag
 
@@ -491,31 +491,21 @@ async def _embedding_snapshot(conn):
         reader.row_factory = aiosqlite.Row
         await reader.execute('BEGIN')
         try:
-            revision = None
+            row = None
             try:
-                async with reader.execute('SELECT revision FROM embedding_cache_revision WHERE id=1') as cursor:
-                    rows = await cursor.fetchall()
-                if len(rows) == 1:
-                    value = rows[0][0]
-                    if is_valid_revision(value):
-                        revision = value
+                async with reader.execute(GENERATION_SQL, TRIGGER_NAMES) as cursor:
+                    row = await cursor.fetchone()
             except sqlite3.OperationalError as error:
                 # Older read-only databases have no revision schema. Read them
                 # uncached; never migrate or seed state while serving a search.
                 if 'no such table' not in str(error).lower() and 'no such column' not in str(error).lower():
                     raise
             async with reader.execute('PRAGMA schema_version') as cursor:
-                schema_version = (await cursor.fetchone())[0]
+                current = generation(row, (await cursor.fetchone())[0])
             # A legacy/rebuilt photos table may have lost one tracking trigger.
             # Without the complete tracking set, later writes cannot invalidate.
-            async with reader.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='photos' "
-                f"AND name IN ({','.join('?' * len(TRIGGER_NAMES))})", TRIGGER_NAMES
-            ) as cursor:
-                tracked = len(await cursor.fetchall()) == len(TRIGGER_NAMES)
-            cacheable = revision is not None and tracked
-            key = (path, revision, schema_version) if cacheable else None
-            yield reader, key, cacheable
+            cacheable = current is not None
+            yield reader, (path, current) if cacheable else None, cacheable
         finally:
             await reader.rollback()
 

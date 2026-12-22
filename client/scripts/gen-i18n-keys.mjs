@@ -21,20 +21,39 @@ function emit(obj, prefix, indent) {
     const dot = prefix ? `${prefix}.${k}` : k;
     const key = isIdent(k) ? k : JSON.stringify(k);
     if (v && typeof v === 'object' && !Array.isArray(v)) {
-      lines.push(`${pad}${key}: {`);
+      lines.push(`${pad}readonly ${key}: {`);
       lines.push(emit(v, dot, indent + 1));
-      lines.push(`${pad}},`);
+      lines.push(`${pad}};`);
     } else {
-      lines.push(`${pad}${key}: ${JSON.stringify(dot)},`);
+      lines.push(`${pad}readonly ${key}: ${JSON.stringify(dot)};`);
     }
   }
   return lines.join('\n');
+}
+
+/** The same tree without the repeated paths, one key per source line so two branches adding keys conflict no more than they do in en.json:
+ *  `group{leaf leaf nested{leaf}}`. */
+function compact(obj) {
+  const leaves = [], groups = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (/[\s{}`$\\]/.test(k)) throw new Error(`Key cannot be packed: ${k}`);
+    if (v && typeof v === 'object' && !Array.isArray(v)) groups.push([k, v]);
+    else leaves.push(k);
+  }
+  const lines = [...leaves];
+  for (const [k, v] of groups) {
+    const inner = compact(v);
+    lines.push(`${k}{${inner[0] ?? ''}`, ...inner.slice(1));
+    lines[lines.length - 1] += '}';
+  }
+  return lines;
 }
 
 const header =
   '// AUTO-GENERATED from i18n/translations/en.json by scripts/gen-i18n-keys.mjs.\n' +
   '// Do not edit by hand -- run `node scripts/gen-i18n-keys.mjs` to regenerate.\n' +
   '// Leaf values are the dot-path translation keys used by the `translate` pipe and I18nService.t().\n' +
+  '// The interface is types only. The bundle carries TREE, which names each key once, and expands it on load.\n' +
   '//\n' +
   '// i18nKeys() returns the same table, for class-field initializers: always write\n' +
   '// `protected readonly I18N = i18nKeys();`, never `= I18N` or any other bare imported binding.\n' +
@@ -46,9 +65,28 @@ const header =
   '// is taken before the table exists and every template binding dereferences `undefined`.\n' +
   '// A call is rewritten to a live namespace access and runs at construction, after init.\n\n';
 const body =
-  `export const I18N = {\n${emit(en, '', 1)}\n} as const;\n\n` +
+  `export interface I18nKeys {\n${emit(en, '', 1)}\n}\n\n` +
+  `const TREE = \`\n${compact(en).join('\n')}\`;\n\n` +
+  'function expand(tree: string): I18nKeys {\n' +
+  '  const root: Record<string, unknown> = {};\n' +
+  '  const open = [{ node: root, prefix: \'\' }];\n' +
+  '  for (const [token] of tree.matchAll(/[^\\s{}]+\\{?|\\}/g)) {\n' +
+  '    const { node, prefix } = open[open.length - 1];\n' +
+  "    if (token === '}') {\n" +
+  '      open.pop();\n' +
+  "    } else if (token.endsWith('{')) {\n" +
+  '      const name = token.slice(0, -1), child: Record<string, unknown> = {};\n' +
+  '      node[name] = child;\n' +
+  '      open.push({ node: child, prefix: `${prefix}${name}.` });\n' +
+  '    } else {\n' +
+  '      node[token] = prefix + token;\n' +
+  '    }\n' +
+  '  }\n' +
+  '  return root as unknown as I18nKeys;\n' +
+  '}\n\n' +
+  'export const I18N = expand(TREE);\n\n' +
   '/** Returns {@link I18N}; use it to initialize class fields -- see the header comment above. */\n' +
-  'export function i18nKeys(): typeof I18N {\n  return I18N;\n}\n';
+  'export function i18nKeys(): I18nKeys {\n  return I18N;\n}\n';
 
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, header + body);
