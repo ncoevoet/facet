@@ -338,7 +338,7 @@ describe('App', () => {
         const onAction = vi.fn(() => new Subject<void>());
         const open = vi.fn(() => ({ onAction }));
         const get = vi.fn((path: string) => of(path === '/updates/check' ? payload : {}));
-        const { app } = createApp('/', [
+        const { app, mockStore } = createApp('/', [
           {
             provide: AuthService,
             useValue: {
@@ -351,7 +351,7 @@ describe('App', () => {
           { provide: ApiService, useValue: { get, post: vi.fn(() => NEVER) } },
           { provide: MatSnackBar, useValue: { open } },
         ]);
-        return { app, get, open };
+        return { app, mockStore, get, open };
       }
 
       it('checks for a release when the app loads already in edition mode', async () => {
@@ -359,6 +359,15 @@ describe('App', () => {
         await app.ngOnInit();
         expect(get).toHaveBeenCalledWith('/updates/check');
         expect(open).toHaveBeenCalled();
+      });
+
+      it('reads the shared config and leaves the type counts to the pages that show them', async () => {
+        const { app, mockStore } = withStartup(AVAILABLE);
+        mockStore.loadConfig.mockClear();
+        mockStore.loadTypeCounts.mockClear();
+        await app.ngOnInit();
+        expect(mockStore.loadConfig).toHaveBeenCalledWith(expect.any(Function), { startup: true });
+        expect(mockStore.loadTypeCounts).not.toHaveBeenCalled();
       });
 
       it('never reaches the endpoint when the app loads outside edition mode', async () => {

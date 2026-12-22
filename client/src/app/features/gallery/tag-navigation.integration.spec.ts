@@ -58,7 +58,7 @@ describe('tag pivots through actual gallery, photo, menus, Router and HTTP', () 
   };
   const flushPage = async (status = 200, hasMore = false) => {
     const request = http.expectOne(request => request.url === '/api/photos');
-    const ready = requested('/api/type_counts');
+    const ready = requested('/api/filter_options/cameras');
     if (status === 200) request.flush({ photos: [photo], total: hasMore ? 2 : 1, page: 1, per_page: 64, total_pages: hasMore ? 2 : 1, has_more: hasMore });
     else request.flush({}, { status, statusText: status === 403 ? 'Forbidden' : 'Not Found' });
     await ready;
