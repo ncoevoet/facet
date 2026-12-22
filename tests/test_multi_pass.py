@@ -727,7 +727,7 @@ class TestLoadImagesFreesHsv:
         assert proc.metrics['analyze_worker_time'] == 0.0
         assert len(images) == 1  # a silent per-photo load failure must not pass
         for entry in images.values():
-            assert entry['cache'].hsv is None
+            assert entry['cache'].hsv is None and entry['cache'].hue_sat_histogram is None
             # Neither plane is retained for the chunk (the passes rebuild them from 'pil').
             assert entry['cache'].gray is None
             assert 'cv' not in entry

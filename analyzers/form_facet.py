@@ -25,6 +25,7 @@ is None for monochrome images (mirroring the ``is_monochrome`` neutral guard
 in ``processing.scorer.build_metric_vector``).
 """
 
+import functools
 import logging
 import threading
 
@@ -38,7 +39,9 @@ logger = logging.getLogger("facet.form_facet")
 # libgomp) on its first fit. Doing that init concurrently from several worker
 # threads deadlocks in the native thread-pool synchronization (issue #55). The
 # lock serializes the fit_predict step, and warmup() forces the one-time init to
-# happen single-threaded before any worker pool starts.
+# happen single-threaded before any worker pool starts. It is still needed now that
+# each fit uses one thread: fit() also lowers the process-wide BLAS thread count, and
+# overlapping fits restore it out of order, leaving numpy on one thread.
 _KM_LOCK = threading.Lock()
 _WARMED = False
 
@@ -80,7 +83,8 @@ def _working_image(pil_image):
     """Resize to the fixed working size and return (rgb, hsv) float32 0-1 arrays."""
     from PIL import Image
 
-    img = pil_image.convert('RGB')
+    # convert() copies an image that is already RGB; the resize below never writes to its source.
+    img = pil_image if pil_image.mode == 'RGB' else pil_image.convert('RGB')
     w, h = img.size
     scale = WORKING_LONG_SIDE / max(w, h)
     img = img.resize(
@@ -184,6 +188,31 @@ def _template_fit_distance(cluster_hues, cluster_weights):
     return best
 
 
+def _distinct_rows(points, limit):
+    """``min(limit, np.unique(points, axis=0).shape[0])`` without sorting: stops at ``limit``."""
+    found = 0
+    while found < limit and points.shape[0]:
+        points = points[(points != points[0]).any(axis=1)]
+        found += 1
+    return found
+
+
+@functools.cache
+def _one_thread_kmeans():
+    """KMeans that fits on the calling thread: waking a pool costs more than these small fits.
+
+    Not done with threadpoolctl: on Windows its OpenMP limit holds for the whole process, and
+    the RAW decodes running in the other workers (LibRaw) use OpenMP too.
+    """
+    from sklearn.cluster import KMeans
+
+    class OneThreadKMeans(KMeans):
+        # fit() stores the OpenMP thread count here and passes it to each of its loops.
+        _n_threads = property(lambda self: 1, lambda self, value: None)
+
+    return OneThreadKMeans
+
+
 def _color_harmony(hsv):
     """Matsuda hue-harmony score of the saturation*value-weighted palette.
 
@@ -206,13 +235,12 @@ def _color_harmony(hsv):
     angles = np.deg2rad(hue[idx])
     points = np.column_stack([np.cos(angles), np.sin(angles)])
     sample_weights = weights[idx]
-    from sklearn.cluster import KMeans
 
     # A palette of two hues cannot yield five clusters; asking anyway makes
     # sklearn warn and return empty clusters that the weight filter below
     # discards, so cap the request at what the image can actually support.
-    n_clusters = min(_KMEANS_CLUSTERS, np.unique(points, axis=0).shape[0])
-    km = KMeans(n_clusters=n_clusters, n_init=4, random_state=0)
+    n_clusters = _distinct_rows(points, _KMEANS_CLUSTERS)
+    km = _one_thread_kmeans()(n_clusters=n_clusters, n_init=4, random_state=0)
     with _KM_LOCK:
         labels = km.fit_predict(points, sample_weight=sample_weights)
     centers = km.cluster_centers_

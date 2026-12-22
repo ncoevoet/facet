@@ -23,6 +23,11 @@ def gray_histogram(gray):
     return hist
 
 
+def hue_sat_histogram(hsv):
+    """180x256 float32 count of each (hue, saturation) pair of a uint8 HSV image."""
+    return cv2.calcHist([hsv], [0, 1], None, [180, 256], [0, 180, 0, 256])
+
+
 def laplacian_variance(gray):
     """Population variance of the 3x3 Laplacian of a uint8 grey image.
 
@@ -48,7 +53,8 @@ class ImageCache:
         sharpness_data = tech_analyzer.get_sharpness_data(img_cv, cache=cache)
         color_data = tech_analyzer.get_color_harmony_data(img_cv, cache=cache)
     """
-    __slots__ = ['gray', 'gray_histogram', 'hsv', 'laplacian_variance', 'height', 'width']
+    __slots__ = ['gray', 'gray_histogram', 'hsv', 'hue_sat_histogram', 'laplacian_variance',
+                 'height', 'width']
 
     def __init__(self, img_cv):
         """
@@ -63,5 +69,7 @@ class ImageCache:
         # contrast analyzers each used to walk the same 20 MP frame again.
         self.gray_histogram = gray_histogram(self.gray)
         self.hsv = cv2.cvtColor(img_cv, cv2.COLOR_BGR2HSV)
+        # Shared by the colour-harmony and monochrome analyzers.
+        self.hue_sat_histogram = hue_sat_histogram(self.hsv)
         self.laplacian_variance = laplacian_variance(self.gray)
 

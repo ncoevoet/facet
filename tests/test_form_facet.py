@@ -7,13 +7,17 @@ complementary palette over a clashing one, and every metric is stable across
 input resolutions (fixed 512px working size).
 """
 
+import threading
+
 import numpy as np
 import pytest
 from PIL import Image
 
 from concurrent.futures import ThreadPoolExecutor
 
-from analyzers.form_facet import FORM_METRIC_COLUMNS, compute_form_metrics, warmup
+from analyzers.form_facet import (
+    FORM_METRIC_COLUMNS, _distinct_rows, _working_image, compute_form_metrics, warmup,
+)
 
 
 def _to_image(arr):
@@ -176,3 +180,115 @@ def test_concurrent_color_harmony_does_not_deadlock():
         results = [f.result(timeout=60) for f in futures]
     for metrics in results:
         assert metrics["color_harmony"] is not None
+
+
+def test_overlapping_color_harmony_calls_keep_the_blas_threads(monkeypatch):
+    """scikit-learn lowers the process-wide BLAS limit to one thread during a fit.
+
+    Without _KM_LOCK a second fit can save that lowered limit and restore it last. The events
+    below force that order. With the lock the second fit waits its turn, so no timing can fail.
+    """
+    from sklearn.cluster import _kmeans
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    def blas():
+        return [lib for lib in threadpool_info() if lib["user_api"] == "blas"]
+
+    def set_blas(limits):
+        # From a thread that ends: threadpoolctl ignores the others while the setter is alive.
+        setter = threading.Thread(target=threadpool_limits, args=(limits,))
+        setter.start()
+        setter.join()
+
+    first_inside, second_inside, first_done = (threading.Event() for _ in range(3))
+    real_iteration = _kmeans.lloyd_iter_chunked_dense
+
+    def held_iteration(*args, **kwargs):
+        if threading.current_thread() is second:
+            second_inside.set()
+            first_done.wait(60)
+        elif not first_inside.is_set():
+            first_inside.set()
+            second_inside.wait(2)  # runs out when the lock holds the second fit back
+        return real_iteration(*args, **kwargs)
+
+    warmup()
+    monkeypatch.setattr(_kmeans, "lloyd_iter_chunked_dense", held_iteration)
+    image = _hue_stripes([0, 72, 144])
+    first, second = (threading.Thread(target=compute_form_metrics, args=(image,), daemon=True)
+                     for _ in range(2))
+    original = blas()
+    if not original:
+        pytest.skip("no BLAS library with a thread limit")
+    try:
+        # Three threads, so that a limit of one shows even on a single-core machine.
+        set_blas([{**lib, "num_threads": 3} for lib in original])
+        assert {lib["num_threads"] for lib in blas()} == {3}
+        first.start()
+        assert first_inside.wait(60)
+        second.start()
+        first.join(60)
+        first_done.set()
+        second.join(60)
+        assert second_inside.is_set() and not first.is_alive() and not second.is_alive()
+        assert {lib["num_threads"] for lib in blas()} == {3}
+    finally:
+        set_blas(original)
+
+
+def test_color_harmony_fits_on_one_thread_and_limits_nobody_else(monkeypatch):
+    """sklearn's loops get one thread; every OpenMP runtime, seen from any thread, keeps its own."""
+    from sklearn.cluster import KMeans, _kmeans
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    def limits():
+        return [(lib["filepath"], lib["num_threads"]) for lib in threadpool_info()
+                if lib["user_api"] == "openmp"]
+
+    def limits_here_and_elsewhere():
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return limits(), pool.submit(limits).result()
+
+    fits = []
+    real_fit = _kmeans._kmeans_single_lloyd
+
+    def spy(*args, **kwargs):
+        fits.append((kwargs["n_threads"], limits_here_and_elsewhere()))
+        return real_fit(*args, **kwargs)
+
+    warmup()
+    monkeypatch.setattr(_kmeans, "_kmeans_single_lloyd", spy)
+    monkeypatch.setattr(_kmeans, "_openmp_effective_n_threads", lambda: 4)
+    # Three threads, so that a limit of one shows even on a single-core machine.
+    with threadpool_limits(3, user_api="openmp"):
+        before = limits_here_and_elsewhere()
+        assert 3 in [threads for _, threads in before[0]]
+        assert compute_form_metrics(_hue_stripes([0, 72, 144]))["color_harmony"] is not None
+        assert fits and all(fit == (1, before) for fit in fits)
+        assert limits_here_and_elsewhere() == before
+        fits.clear()
+        KMeans(n_clusters=2, n_init=1).fit(np.eye(4))
+        assert [threads for threads, _ in fits] == [4]
+
+
+@pytest.mark.parametrize("rows", [
+    [(1, 0)] * 6,
+    [(1, 0), (1, 1), (1, 0)],                          # differ in the second column only
+    [(0, 1), (1, 1), (0, 1)],                          # differ in the first column only
+    [(0, 0), (1, 1), (2, 2), (3, 3), (0, 0)],
+    [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)],
+    [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (0, 0)],
+])
+def test_distinct_rows_equals_the_capped_np_unique_count(rows):
+    points = np.array(rows, dtype=np.float32)
+    assert _distinct_rows(points, 5) == min(5, np.unique(points, axis=0).shape[0])
+
+
+@pytest.mark.parametrize("size", [512, 300])
+@pytest.mark.parametrize("mode", ["RGB", "L", "RGBA", "CMYK"])
+def test_working_image_equals_the_one_of_an_rgb_copy(mode, size):
+    source = _noise(size).convert(mode)
+    before = source.tobytes()
+    for got, expected in zip(_working_image(source), _working_image(source.convert("RGB"))):
+        assert got.dtype == expected.dtype and np.array_equal(got, expected)
+    assert source.mode == mode and source.tobytes() == before
