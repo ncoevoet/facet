@@ -61,6 +61,14 @@ def test_face_smaller_than_the_minimum_crop_stays_on_the_face(face_crop):
     assert _red_share(response.content) > 0.2
 
 
+def test_narrow_face_keeps_its_height(face_crop):
+    # 11 x 26 px of the thumbnail, 15 x 36 with padding: only the width is under min_crop_size_px (20).
+    response = face_crop((2000, 1000, 2100, 1240))
+
+    assert response.status_code == 200
+    assert Image.open(BytesIO(response.content)).size == (20, 36)
+
+
 def test_box_partly_outside_the_image_is_clipped(face_crop):
     response = face_crop((-90, -90, 510, 510))
 

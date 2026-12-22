@@ -375,10 +375,10 @@ def _render_face_crop(thumbnail, bbox, frame_size, padding_ratio, min_size, outp
             (thumb_h, thumb_w), (box[0] * thumb_w, box[1] * thumb_h, box[2] * thumb_w, box[3] * thumb_h),
             padding_ratio)
 
-        if x2 - x1 < min_size or y2 - y1 < min_size:
-            cx, cy, half = (x1 + x2) // 2, (y1 + y2) // 2, min_size // 2
-            x1, y1 = max(0, cx - half), max(0, cy - half)
-            x2, y2 = min(thumb_w, cx + half), min(thumb_h, cy + half)
+        # Each side grows on its own, around the face: a narrow one keeps its full height.
+        crop_w, crop_h = max(x2 - x1, min_size), max(y2 - y1, min_size)
+        x1, y1 = (x1 + x2 - crop_w) // 2, (y1 + y2 - crop_h) // 2
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(thumb_w, x1 + crop_w), min(thumb_h, y1 + crop_h)
 
         face_crop = thumb_img.crop((x1, y1, x2, y2))
         face_crop.thumbnail((output_size, output_size), Image.Resampling.LANCZOS)

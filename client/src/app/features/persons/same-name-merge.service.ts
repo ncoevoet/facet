@@ -9,10 +9,10 @@ import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
-import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 import type { components } from '../../core/api/schema';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 
 /** Another person whose name matches a rename, ignoring case (``POST /api/persons/{id}/rename``). */
 export type SameNamePerson = components['schemas']['SameNamePerson'];
