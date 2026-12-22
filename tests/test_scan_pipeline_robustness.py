@@ -31,7 +31,7 @@ class TestExifPrefetchWindow:
 
         processor._start_exif_prefetch(paths)
         deadline = time.time() + 5
-        while len(calls) < 1 and time.time() < deadline:
+        while len(processor._exif_cache) < 500 and time.time() < deadline:
             time.sleep(0.02)
         assert len(calls) == 1
         # Chunk 1 filled the window (500 entries >= cap 2): the prefetcher must
