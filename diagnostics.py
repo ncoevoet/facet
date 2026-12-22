@@ -15,6 +15,8 @@ import sys
 import tempfile
 import warnings
 
+from library_telemetry import disable_onnxruntime_telemetry
+
 logger = logging.getLogger("facet.diagnostics")
 
 
@@ -442,6 +444,7 @@ def _import_onnxruntime():
     missing = [name for name in ("__version__", "InferenceSession") if not hasattr(ort, name)]
     if missing:
         return None, f"module 'onnxruntime' has no attribute '{missing[-1]}' (an empty namespace package)"
+    disable_onnxruntime_telemetry()
     return ort, None
 
 
