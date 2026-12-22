@@ -203,7 +203,7 @@ Ces commandes mettent à jour des métriques ou dérivent de nouvelles données 
 | `python facet.py --recompute-saliency [chemins]` | `[GPU]` Recalcule la saillance du sujet à partir des miniatures stockées ; `--force` refait tout. Des chemins (fichiers ou dossiers) limitent le recalcul aux photos stockées dessous |
 | `python facet.py --recompute-composition-cpu` | Recalcule la composition, basé sur des règles (CPU, tout profil) |
 | `python facet.py --recompute-composition-gpu` | `[GPU]` Recalcule la composition avec SAMP-Net |
-| `python facet.py --recompute-iqa` | `[GPU]` Remplit les scores TOPIQ IAA, NR-Face et LIQE manquants à partir des miniatures stockées. Fonctionne sur tous les profils ; sur CPU (`legacy`), c'est bien plus lent. Traite par lots, donc la mémoire reste stable sur les grandes bibliothèques ; on peut l'interrompre et le relancer sans risque. |
+| `python facet.py --recompute-iqa` | `[GPU]` Remplit les scores TOPIQ IAA, NR-Face et LIQE manquants à partir des miniatures stockées. Fonctionne sur tous les profils ; sur CPU (`legacy`), c'est bien plus lent. Traite par lots, donc la mémoire reste stable sur les grandes bibliothèques ; on peut l'interrompre et le relancer sans risque. Remplit aussi Q-ReAlign quand [`iqa_extended.qrealign` est activé](CONFIGURATION.md#niveau-iqa-étendu-optionnel). |
 | `python facet.py --detect-text` | Lit le texte présent dans l'image vers `ocr_text` pour que la recherche le trouve (optionnel, voir la note) |
 | `python facet.py --recompute-text` | Relance l'OCR sur toute la bibliothèque |
 | `python facet.py --recompute-colors` | Extrait la teinte dominante et la température chaude/froide vers `dominant_hue` / `color_temp` (CPU, rapide) |

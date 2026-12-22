@@ -219,7 +219,7 @@ class Candidate:
 # Estimates are planner figures (MODEL_VRAM_REQUIREMENTS / QREALIGN_LITE_*), a test pins
 # the Lite and Mini ones; 0.8B, HR and the CPU 0.8B figure are spec estimates.
 CANDIDATES = (
-    Candidate("qrealign_mini", ("cpu",), 3.0, 5.0),
+    Candidate("qrealign_mini", ("cpu", "8gb", "12gb", "16gb"), 3.0, 5.0),
     Candidate("qrealign_lite", ("cpu", "8gb", "12gb", "16gb"), 10.0, 18.0),
     Candidate("qwen3_5_0_8b", ("cpu", "8gb"), 2.0, 3.5),
     Candidate("qwen3_5_0_8b", ("12gb", "16gb"), 2.0, 3.5, role="faster"),
@@ -230,11 +230,11 @@ CANDIDATES = (
 BASELINES = {
     "cpu": {"quality": ("clip_mlp", "topiq_iaa", "liqe"), "tagging": ("clip_sim",),
             "saliency": ("birefnet_dynamic",)},
-    "8gb": {"quality": ("clip_mlp", "topiq_iaa", "liqe", "qrealign_mini"), "tagging": ("clip_sim",),
+    "8gb": {"quality": ("clip_mlp", "topiq_iaa", "liqe"), "tagging": ("clip_sim",),
             "saliency": ("birefnet_dynamic",)},
-    "12gb": {"quality": ("topiq", "topiq_iaa", "liqe", "qrealign_mini"), "tagging": ("qwen3_5_2b",),
+    "12gb": {"quality": ("topiq", "topiq_iaa", "liqe"), "tagging": ("qwen3_5_2b",),
              "saliency": ("birefnet_dynamic",)},
-    "16gb": {"quality": ("topiq", "topiq_iaa", "liqe", "qrealign_mini"), "tagging": ("qwen3_5_2b",),
+    "16gb": {"quality": ("topiq", "topiq_iaa", "liqe"), "tagging": ("qwen3_5_2b",),
              "saliency": ("birefnet_dynamic",)},
 }
 # Quality signals a unit fills (labels only: the harness calls the scorers, not columns).
@@ -895,9 +895,9 @@ def build_tier_config(profile, tagging_model=None, qrealign_size=None, config_pa
 
 EXPECTED_TIER = {   # profile -> (clip model_name, extended Q-ReAlign on)
     "legacy": ("ViT-L-14", False),
-    "8gb": ("ViT-L-14", True),
-    "12gb": ("google/siglip2-so400m-patch16-naflex", True),
-    "16gb": ("google/siglip2-so400m-patch16-naflex", True),
+    "8gb": ("ViT-L-14", False),
+    "12gb": ("google/siglip2-so400m-patch16-naflex", False),
+    "16gb": ("google/siglip2-so400m-patch16-naflex", False),
 }
 
 
@@ -1528,7 +1528,8 @@ def quality_metrics(cand_signals, base_signals, all_signals, names):
         base_label = cand_sig if has_mini else "aesthetic"
         if base_sig is None:
             base_sig = all_signals.get("aesthetic")
-        anchors = [a for a in TASK_ANCHORS[task] if a in all_signals and not (a == "aesthetic" and not has_mini)]
+        # Without Mini the baseline is the primary model: its own signals cannot anchor it.
+        anchors = [a for a in TASK_ANCHORS[task] if a in all_signals and (has_mini or a not in base_signals)]
         if base_sig is None or not anchors:
             tasks[task] = {"n": 0, "diff": None, "ci": [None, None], "baseline_signal": base_label, "anchors": anchors}
             continue
@@ -1598,12 +1599,6 @@ def saliency_metrics(run_dir, base_records, cand_records, min_subject_pixels=50)
     return {"per_photo": dict(zip(names, ious)), "iou_mean": float(np.mean(ious)) if ious else None,
             "iou_median": float(np.median(ious)) if ious else None, "iou_ci": [lo, hi],
             "bbox": bbox_agreement(base_boxes, cand_boxes), "score_srcc": columns}
-
-
-def _primary_baseline(tier_name, slot):
-    if slot == "quality":
-        return "qrealign_mini" if "qrealign_mini" in BASELINES[tier_name]["quality"] else "clip_mlp"
-    return BASELINES[tier_name][slot][0]
 
 
 def case_rows(slot, manifest, ids, photos, per_photo):
@@ -1785,7 +1780,7 @@ def analyze_run(run_dir, manifest, vocab=None, golden_dir=GOLDEN_DIR, tolerance_
         slots = {}
         for slot in SLOT_ORDER:
             base_units = BASELINES[tier.name][slot]
-            primary = _primary_baseline(tier.name, slot)
+            primary = base_units[0]
             primary_key = composite_key(tier.name, slot, primary)
             baseline = {}
             for u in base_units:

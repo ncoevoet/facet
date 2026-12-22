@@ -8,6 +8,8 @@ re-save must leave all user/derived data intact and only refresh scored columns
 and faces.
 """
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -22,9 +24,11 @@ pytest.importorskip("cv2")
 from db import init_database, get_connection
 from db.scoring_overrides import get_photo_scoring_overrides, set_photo_scoring_override
 from processing.scorer import Facet, _load_image_modules
+from tests import test_single_pass_preserves as _sp
 
 _load_image_modules()  # scorer.py lazily binds PIL Image, cv2, BytesIO, …
 _IMG = Image.new('RGB', (64, 64), (120, 120, 120))
+seeded = _sp.seeded  # the fixture, shared rather than copied
 
 
 def _base_result(path, aggregate):
@@ -273,9 +277,10 @@ def test_scan_validates_manual_review_without_write_lock(scored_db, tmp_path, mo
         meta.add_text('Description', 'metadata rewrite')
         _IMG.save(path, pnginfo=meta)
     elif change == 'replacement':
+        written = Path(path).stat().st_mtime_ns
         Image.new('RGB', (64, 64), 'green').save(path)
+        os.utime(path, ns=(written + 10**9, written + 10**9))
     elif change == 'unavailable':
-        from pathlib import Path
         Path(path).unlink()
     original = manual_faces.is_current
     visited = []
@@ -296,3 +301,30 @@ def test_scan_validates_manual_review_without_write_lock(scored_db, tmp_path, mo
     with get_connection(db, row_factory=False) as conn:
         assert conn.execute('SELECT manual_review_required FROM faces WHERE id=?', (fid,)).fetchone() == (
             int(change in ('replacement', 'unavailable')),)
+
+
+@pytest.mark.parametrize('new, kept', [
+    ({}, 7.5),                                                    # not planned, unchanged
+    ({'phash': 'other'}, None),                                   # not planned, another picture
+    ({'file_size': 2000}, None),                                  # not planned, another file
+    ({'qrealign_planned': True}, None),                           # planned and failed
+    ({'qrealign_planned': True, 'qrealign_score': 3.0}, 3.0),     # planned and scored
+])
+def test_full_rescan_keeps_the_qrealign_score_only_for_an_unscored_unchanged_file(scored_db, new, kept):
+    db, facet = scored_db
+    path = '/p/a.jpg'
+    facet.save_photos_batch([{**_base_result(path, 5.0), 'file_size': 1000, 'qrealign_score': 7.5}])
+    facet.save_photos_batch([{**_base_result(path, 9.9), 'file_size': 1000, **new}])
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT qrealign_score FROM photos WHERE path=?", (path,)).fetchone()[0] == kept
+
+
+@pytest.mark.parametrize('groups, kept', [([['saliency']], 7.5), ([['saliency'], ['qrealign']], None)])
+def test_multi_pass_save_says_whether_qrealign_was_planned(seeded, groups, kept):
+    path, facet, db = seeded
+    with get_connection(db, row_factory=False) as conn:
+        conn.execute("UPDATE photos SET qrealign_score=7.5 WHERE path=?", (path,))
+        conn.commit()
+    _sp._processor(facet, groups, restricted=False)._save_results({path: {'aesthetic': 5.0}}, _sp._images(path))
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT qrealign_score FROM photos WHERE path=?", (path,)).fetchone()[0] == kept

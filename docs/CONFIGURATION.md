@@ -514,7 +514,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -627,7 +627,7 @@ When `vram_profile` is `"auto"` (default), Facet detects GPU VRAM at startup and
 
 A CUDA GPU counts only when PyTorch can see it. With no visible device (for example `CUDA_VISIBLE_DEVICES=''`), the scan runs on the CPU, reports 0 GB of VRAM and selects `legacy`. `FACET_DEVICE=cuda` with no visible device stops with "FACET_DEVICE=cuda was requested, but that device is not available".
 
-**A 12GB card is picked automatically.** From 11.5GB up to (not including) 14GB, auto-detect selects `12gb`, which runs the same models as `16gb` (SigLIP 2, TOPIQ, Qwen3.5-2B tagging, Q-ReAlign and saliency), so a library stays interchangeable between a 12GB and a 16GB machine. Cards below 11.5GB, such as an 11.0GB GTX 1080 Ti or a 10GB card, stay on `8gb`. The models run in four passes, or three on a card that reports 11.8 GiB or more (see [Dynamic Pass Grouping](#dynamic-pass-grouping)). A photo saliency still cannot score stores NULL and logs an ERROR.
+**A 12GB card is picked automatically.** From 11.5GB up to (not including) 14GB, auto-detect selects `12gb`, which runs the same models as `16gb` (SigLIP 2, TOPIQ, Qwen3.5-2B tagging and saliency), so a library stays interchangeable between a 12GB and a 16GB machine. Cards below 11.5GB, such as an 11.0GB GTX 1080 Ti or a 10GB card, stay on `8gb`. The models run in three passes (see [Dynamic Pass Grouping](#dynamic-pass-grouping)). A photo saliency still cannot score stores NULL and logs an ERROR.
 
 > **Warning:** Switching an existing `8gb` library to `12gb` / `16gb` changes the embedding model (CLIP ViT-L-14 768-dim → SigLIP 2 1152-dim). Rescan or run `--recompute-embeddings`, or the library mixes two embedding sizes. Until then, search behaves as described under *Semantic search and a library embedded under a different profile* in [Models](#models).
 
@@ -805,15 +805,13 @@ When VRAM allows, several models run in the same pass:
 
 | VRAM | Pass 1 | Pass 2 | Pass 3 | Pass 4 |
 |---|---|---|---|---|
-| 8GB (`8gb` profile) | CLIP | Q-ReAlign + saliency | TOPIQ IAA + TOPIQ NR-Face + LIQE | SAMP-Net + InsightFace |
-| 12GB\* (`12gb` profile; peak 9.4 GiB, simulated) | Qwen3.5 tagger + Q-ReAlign | SigLIP + saliency + TOPIQ IAA | TOPIQ + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 16GB (`16gb` profile) | Qwen3.5 tagger + SigLIP + TOPIQ | Q-ReAlign + saliency + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace | - |
-| 24GB (`24gb` profile) | Qwen3.5 4B tagger + SigLIP + Q-ReAlign + saliency | TOPIQ + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 35GB+ (`24gb` profile) | All models together (single pass) | - | - | - |
+| 8GB (`8gb` profile) | CLIP | saliency + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
+| 12GB (`12gb` profile) | Qwen3.5 tagger + saliency | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
+| 16GB (`16gb` profile) | Qwen3.5 tagger + SigLIP + TOPIQ | saliency + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 24GB (`24gb` profile) | Qwen3.5 4B tagger + SigLIP + saliency + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 32GB+ (`24gb` profile) | All models together (single pass) | - | - | - |
 
-The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM; 34.8 GiB or more plans a single pass. The planner keeps 1.3 GiB free for CUDA, ONNX Runtime and the desktop. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)).
-
-\* The 12GB row is for a card reporting 11.7 GiB. One that reports 11.8 GiB or more (for example 11.99 GiB) plans three passes instead: Qwen3.5 tagger + Q-ReAlign; SigLIP + saliency + TOPIQ; TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace.
+The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM; 31.8 GiB or more plans a single pass. The planner keeps 1.3 GiB free for CUDA, ONNX Runtime and the desktop. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)). The rows leave Q-ReAlign out, as by default; [switched on](#extended-iqa-tier-optional) it adds a model to the plan.
 
 ### CLI Options
 
@@ -1181,7 +1179,8 @@ Finds duplicate photos across the whole library: loose pHash candidates, confirm
 
 Extra quality scorers that write their own columns; they never replace TOPIQ. They run during a normal scan. A load or VRAM failure is logged and leaves the column `NULL`; the scan carries on.
 
-- `qrealign` defaults to `"auto"`: **on** for the `8gb`/`12gb`/`16gb`/`24gb` profiles, **off** for `legacy`/CPU.
+- `qrealign` defaults to `"auto"`: on the `8gb`/`12gb`/`16gb`/`24gb` profiles it is **on only where something needs the score** (`licensing.mode: "commercial"`, or a category with `qrealign_percent` above 0) and **off** otherwise; `auto` is always off on `legacy`. `true` / `false` override it.
+- **Photos scanned without it:** switch it on with `"iqa_extended": {"qrealign": true}` (or weight it), then run `python facet.py --recompute-iqa`, and `--recompute-average` if weighted. Until then a weighted photo without a score counts as a neutral 5.0. A rescan with Q-ReAlign off keeps the stored score of an unchanged file; a file whose picture or size changed loses it, and so does a photo whose Q-ReAlign run failed.
 - `aesthetic_v25` and `deqa` are **OFF by default**.
 
 ```json

@@ -340,7 +340,7 @@ pas d'image `arm64`. Sur un NAS ARM ou un Raspberry Pi, compilez localement avec
 - Images, décompressées : CPU ~3,42 Go, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 Go,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 Go ([Taille de l'image](#taille-de-limage)).
   `docker pull` transfère moins, compressé.
-- Modèles : `legacy` 4,69 Go, `8gb` 6,93 Go, `12gb`/`16gb` 14,55 Go, `24gb` 19,32 Go
+- Modèles : `legacy` 4,69 Go, `8gb` 4,69 Go, `12gb`/`16gb` 12,31 Go, `24gb` 17,09 Go
   ([Tailles de téléchargement](INSTALLATION.md#tailles-de-téléchargement)).
 - `docker compose down -v` supprime les volumes de modèles et force un nouveau téléchargement.
 
@@ -438,17 +438,16 @@ les activations s'y ajoutent. Considérez ces chiffres comme des planchers.
   `8gb` (7,56 Go), à moins d'un demi-gigaoctet du plafond sur des JPEG 18-20 MP. Des images plus grandes, un décodage RAW
   ou un hôte chargé demandent davantage, d'où la recommandation de 12 Go.
 - **`12gb`, `16gb` et `24gb` ne sont pas mesurés.** 18 Go est une valeur provisoire.
-- **Pic de VRAM de `12gb` : 9,4–11,3 GiB (simulé).** Pic de la carte entière sous des plafonds de 11,7 et 12,0 GiB, dont environ 2 GiB utilisés par le bureau ; le pic PyTorch était de 6,3 GiB alloués, 8,8 GiB réservés (passe du tagger Qwen3.5). Mesuré sous un plafond simulé de 12 GiB sur une carte de 16 Go ; les modèles ONNX Runtime (InsightFace) ignorent ce plafond ; non mesuré sur une vraie carte de 12 Go.
+- **Pic de VRAM de `12gb` : 9,4–11,3 GiB (simulé).** Pic de la carte entière sous des plafonds de 11,7 et 12,0 GiB, dont environ 2 GiB utilisés par le bureau ; le pic PyTorch était de 6,3 GiB alloués, 8,8 GiB réservés (passe du tagger Qwen3.5, mesurée avec Q-ReAlign activé). Mesuré sous un plafond simulé de 12 GiB sur une carte de 16 Go ; les modèles ONNX Runtime (InsightFace) ignorent ce plafond ; non mesuré sur une vraie carte de 12 Go.
 - **Surveillez la mémoire anonyme.** Le MemUsage de `docker stats` et le `memory.current` du cgroup
   comptent tous deux le cache de pages récupérable, et sont donc trompeurs.
 - **Mise en cache des modèles.** Avec `models.keep_in_ram` à `"auto"`, un modèle reste en RAM entre
   deux blocs seulement tant que sa taille plus `models.ram_cache_reserve_gb` (4 Go par défaut) est libre. Une
   réserve plus petite met davantage de modèles en cache ([Configuration](CONFIGURATION.md#modèles)).
 
-Sur CPU, le profil `8gb` planifie toujours les mêmes 5 passes, quelle que soit la limite :
-`Pass 1: qrealign [~5.0GB RAM]`, `Pass 2: clip + topiq_iaa [~5.0GB RAM]`,
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`, `Pass 4: saliency + samp_net [~4.0GB RAM]`,
-`Pass 5: insightface [~2.0GB RAM]`.
+Sur CPU, le profil `8gb` planifie toujours les mêmes 4 passes, quelle que soit la limite :
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
+`Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
 
 Définissez la limite dans `docker-compose.yml` (ou un fichier de surcharge) :
 

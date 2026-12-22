@@ -800,16 +800,15 @@ memory" em vez de recorrer ao swap, o que é preferível a travar o Mac.
 padrão, porque o carregamento concorrente pode travar uma varredura no MPS. Não há nada a configurar; defina
 `HF_DEACTIVATE_ASYNC_LOAD=0` você mesmo para recuperar o carregamento concorrente.
 
-**2. Desative os dois modelos opcionais mais pesados.** Adicione ao `scoring_config.json` apenas estas chaves:
+**2. Desative o modelo opcional mais pesado.** Adicione ao `scoring_config.json` apenas esta chave:
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` desativa a detecção de assunto; `qrealign` desativa um modelo extra de qualidade.
+`saliency_enabled` desativa a detecção de assunto.
 Estética, composição, rostos e qualidade técnica continuam sendo avaliados. Use a chave de perfil do
 seu Mac: `"16gb"` em 32-47GB, `"24gb"` a partir de 48GB.
 
@@ -858,15 +857,15 @@ Os tamanhos são decimais (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | TOPIQ NR-Face (qualidade facial complementar) | 376 MB | todos |
 | LIQE (qualidade/distorção complementar) | 708 MB | todos |
 | timm resnet50.a1_in1k (backbone PyIQA compartilhado) | 102 MB | todos |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **ativado por padrão** (`"auto"`) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **somente quando necessário** (`true`, um peso de categoria ou o modo comercial) |
 
 1. O Qwen2-VL-2B só é carregado se você definir `composition_model: "qwen2-vl-2b"` **e**
    `processing.mode: "single-pass"`, substituindo SAMP-Net/U2-Net-P. Fora do modo comercial
    isso só funciona em `legacy`/`8gb`: em `12gb`/`16gb`/`24gb` o passo único recorre ao multi-passo,
    que não tem passo do Qwen2-VL.
 
-Totais por perfil (download): `legacy` 4,69 GB · `8gb` 6,93 GB · `12gb`/`16gb` 14,55 GB ·
-`24gb` 19,32 GB · `24gb` com composição Qwen2-VL 23,56 GB (somente no modo comercial, veja a nota 1).
+Totais por perfil (download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
+`24gb` 17,09 GB · `24gb` com composição Qwen2-VL 23,56 GB (somente no modo comercial, veja a nota 1). O Q-ReAlign, quando ligado, acrescenta 2,24 GB.
 
 As próprias imagens Docker, antes de qualquer download de modelo: `latest` 3,34 GB descompactada,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
