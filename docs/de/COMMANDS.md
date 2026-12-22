@@ -307,7 +307,7 @@ Wenn ein Modell ein Foto nicht bewerten kann:
 - **Motivplatzierung**: Drittelregel-Score für den Schwerpunkt des Motivs.
 - **Hintergrundtrennung**: Kantenkontrast zwischen Motiv und Hintergrund (Bokeh-Qualität).
 
-Die Salienz läuft auf allen Profilen; `legacy` führt sie langsamer auf der CPU aus. `--recompute-saliency` arbeitet auch bei offline befindlichem Bibliotheksvolume und ist fortsetzbar. Auf CUDA richtet sich die Batchgröße nach dem freien VRAM (etwa 2,4 GiB pro Bild bei 1024 px, 1 bis 8 Bilder) und wird nach einem Out-of-Memory-Fehler halbiert.
+Die Salienz läuft auf allen Profilen; `legacy` führt sie langsamer auf der CPU aus. `--recompute-saliency` arbeitet auch bei offline befindlichem Bibliotheksvolume und ist fortsetzbar. Auf CUDA richtet sich die Batchgröße nach dem freien VRAM (etwa 2,4 GiB pro Bild bei 1024 px, 1 bis 8 Bilder) und wird nach einem Out-of-Memory-Fehler halbiert. Auf der CPU wird ein Foto nach dem anderen verarbeitet.
 
 - **Ein fehlgeschlagenes Foto** wird als ERROR protokolliert, und es wird nichts geschrieben. Ein nie bewertetes Foto bleibt NULL und wird vom nächsten `--recompute-saliency` erneut aufgegriffen; eines, das bereits Salienz hatte, behält seine Werte, auch unter `--recompute-saliency --force`. Ein vollständiger Neuscan (etwa `python facet.py --force`) speichert dafür NULL.
 - **Ein Foto ohne Motiv** speichert NULL für Schärfe, Platzierung und Trennung, Prominenz 0.0 und ein NULL-`subject_bbox` (sowie ein NULL-`power_point_score` aus dem Kompositionsschritt). Das ist endgültig; es wird nicht erneut gemessen.

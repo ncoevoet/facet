@@ -307,7 +307,7 @@ Quando un modello non riesce a valutare una foto:
 - **Posizionamento del soggetto**: punteggio della regola dei terzi per il centroide del soggetto.
 - **Separazione dallo sfondo**: contrasto dei bordi tra soggetto e sfondo (qualità del bokeh).
 
-La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Su CUDA la dimensione del batch segue la VRAM libera (circa 2,4 GiB per immagine a 1024 px, da 1 a 8 immagini) e si dimezza dopo un errore di memoria esaurita.
+La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Su CUDA la dimensione del batch segue la VRAM libera (circa 2,4 GiB per immagine a 1024 px, da 1 a 8 immagini) e si dimezza dopo un errore di memoria esaurita. Su CPU elabora una foto alla volta.
 
 - **Una foto fallita** viene registrata come ERROR e non viene scritto nulla. Una foto mai valutata resta NULL e viene ripresa dal successivo `--recompute-saliency`; una che aveva già la salienza mantiene i suoi valori, anche con `--recompute-saliency --force`. Una nuova scansione completa (ad esempio `python facet.py --force`) memorizza NULL per essa.
 - **Una foto senza soggetto** memorizza NULL per nitidezza, posizionamento e separazione, prominenza 0.0 e un `subject_bbox` NULL (e `power_point_score` NULL dal passaggio di composizione). È un risultato definitivo; non viene misurata di nuovo.

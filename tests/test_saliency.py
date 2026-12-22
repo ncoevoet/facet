@@ -331,29 +331,21 @@ class TestCudaBatchSizing:
 
 
 class TestBatchSizing:
-    """Issue #111: the batch must be sized against the memory it lands in.
+    """One photo per pass on CPU; on unified memory the batch is sized against the memory it lands in.
 
-    BiRefNet's weights are 0.36 GB, but one image at the default 1024x1024
-    costs about 2.4 GB of activations on CPU, so the hardcoded batch of 8 asked
-    for roughly 18 GB whatever the container had -- and an 8 GiB one was
-    OOM-killed in this pass however carefully the planner, which prices
-    declared model weight, had sized it.
+    BiRefNet's weights are 0.36 GB, but each image in a 1024x1024 pass costs
+    gigabytes of activations (issue #111), and a batch saves no time on CPU.
     """
 
-    def test_cpu_batch_shrinks_to_the_container_budget(self, monkeypatch):
-        """6.7 GB free is an 8 GiB container with a chunk already decoded."""
+    @pytest.mark.parametrize("memory", [
+        _memory(6.7), _memory(1000.0, total_gb=1024.0), system_memory.UNKNOWN_MEMORY,
+    ], ids=["little", "much", "unknown"])
+    @pytest.mark.parametrize("requested", [None, 3, 8])
+    def test_cpu_runs_one_photo_per_pass(self, monkeypatch, memory, requested):
         scorer = _stub_scorer()
-        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(6.7))
-        scorer.get_saliency_masks(_images(6))
-        assert scorer.model.batch_sizes == [2, 2, 2]
-
-    def test_roomy_host_keeps_the_default_batch(self, monkeypatch):
-        """The bound only ever narrows: 32 GB free affords more than 8, so 8 it is."""
-        scorer = _stub_scorer()
-        monkeypatch.setattr(system_memory, "effective_memory",
-                            lambda: _memory(32.0, total_gb=48.0))
-        scorer.get_saliency_masks(_images(10))
-        assert scorer.model.batch_sizes == [8, 2]
+        monkeypatch.setattr(system_memory, "effective_memory", lambda: memory)
+        scorer.get_saliency_masks(_images(3), batch_size=requested)
+        assert scorer.model.batch_sizes == [1, 1, 1]
 
     def test_explicit_batch_size_is_a_ceiling_not_a_floor(self, monkeypatch):
         """A caller may narrow the batch; it may not widen it past the budget.
@@ -361,24 +353,21 @@ class TestBatchSizing:
         The defect was a number that ignored memory, so letting an argument
         reinstate one would leave the same hole open through every call site.
         """
-        starved = _stub_scorer()
-        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(6.7))
-        starved.get_saliency_masks(_images(4), batch_size=8)
-        assert starved.model.batch_sizes == [2, 2]
+        starved = _stub_scorer(device="mps")
+        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(2.0))
+        assert starved._affordable_batch_size(8) == 1
 
-        roomy = _stub_scorer()
+        roomy = _stub_scorer(device="mps")
         monkeypatch.setattr(system_memory, "effective_memory",
                             lambda: _memory(32.0, total_gb=48.0))
-        roomy.get_saliency_masks(_images(4), batch_size=3)
-        assert roomy.model.batch_sizes == [3, 1]
+        assert roomy._affordable_batch_size(1) == 1
 
     def test_unreadable_memory_is_not_headroom(self, monkeypatch):
         """UNKNOWN_MEMORY reports nothing available, so the batch is the minimum."""
-        scorer = _stub_scorer()
+        scorer = _stub_scorer(device="mps")
         monkeypatch.setattr(system_memory, "effective_memory",
                             lambda: system_memory.UNKNOWN_MEMORY)
-        scorer.get_saliency_masks(_images(2))
-        assert scorer.model.batch_sizes == [1, 1]
+        assert scorer._affordable_batch_size(None) == SaliencyScorer.MIN_BATCH_SIZE
 
     def test_cuda_batch_ignores_host_memory(self, monkeypatch):
         """Activations live in VRAM there, which no cgroup limit governs: host RAM is not read.
@@ -393,24 +382,20 @@ class TestBatchSizing:
         assert scorer._affordable_batch_size(None) == SaliencyScorer.DEFAULT_BATCH_SIZE
 
     def test_usable_memory_fraction_narrows_the_affordable_batch(self, monkeypatch):
-        """12.0 GB available straddles the 80% margin: claiming all of it
-        would afford a batch of 5 (12 // 2.4), claiming the fifth-held-back
-        fraction affords 4 (12 * 0.8 // 2.4 == 9.6 // 2.4 == 4). The two
-        disagree, which is what proves USABLE_MEMORY_FRACTION is read at all
-        -- every other value in this class floors to the same batch either
-        way and would stay green with the margin deleted.
+        """5.5 GB available straddles the 80% margin: claiming all of it would
+        afford a batch of 2 (5.5 // 2.4), claiming four fifths affords 1
+        (4.4 // 2.4). The two disagree, which is what proves
+        USABLE_MEMORY_FRACTION is read at all.
         """
-        scorer = _stub_scorer()
-        monkeypatch.setattr(system_memory, "effective_memory",
-                            lambda: _memory(12.0, total_gb=16.0))
-        scorer.get_saliency_masks(_images(5))
-        assert scorer.model.batch_sizes == [4, 1]
+        scorer = _stub_scorer(device="mps")
+        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(5.5))
+        assert scorer._affordable_batch_size(None) == 1
 
     def test_mps_batch_is_capped_regardless_of_available_memory(self, monkeypatch):
         """Discussion #159: psutil's "available" reading cannot see the MPS
         allocator pool, so a Mac reporting plenty of free RAM must not be
-        trusted the way a CPU container is -- the ceiling is a small fixed
-        constant instead of a memory-derived one.
+        trusted -- the ceiling is a small fixed constant instead of a
+        memory-derived one.
 
         Asserted on the sizing decision rather than through a forward pass:
         this CPU-only torch build cannot allocate a real 'mps' tensor, which
@@ -435,14 +420,8 @@ class TestBatchSizing:
                             lambda: _memory(2.0, total_gb=8.0))
         assert scorer._affordable_batch_size(None) == SaliencyScorer.MIN_BATCH_SIZE
 
-    def test_cpu_and_cuda_batch_sizing_unaffected_by_mps_cap(self, monkeypatch):
-        """The MPS cap must not leak into CPU or CUDA sizing."""
-        cpu_scorer = _stub_scorer(device="cpu")
-        monkeypatch.setattr(system_memory, "effective_memory",
-                            lambda: _memory(32.0, total_gb=48.0))
-        cpu_scorer.get_saliency_masks(_images(10))
-        assert cpu_scorer.model.batch_sizes == [8, 2]
-
+    def test_cuda_batch_sizing_unaffected_by_mps_cap(self, monkeypatch):
+        """The MPS cap must not leak into CUDA sizing."""
         cuda_scorer = _stub_scorer(device="cuda")
         _fake_cuda_memory(monkeypatch, free_gb=24.0)
         monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(0.1))
