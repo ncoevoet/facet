@@ -12,6 +12,7 @@ from typing import Dict, List
 
 import licensing
 from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
+from utils.pil_preprocessing import keep_channels_last
 from utils.system_memory import BYTES_PER_GB
 
 logger = logging.getLogger("facet.models")
@@ -366,7 +367,7 @@ class ModelManager:
             model_name = clip_config.get('model_name', SIGLIP_DEFAULT_MODEL)
 
             model = load_siglip_image_encoder(model_name, self.device)
-            processor = AutoProcessor.from_pretrained(model_name, trust_remote_code=True)
+            processor = keep_channels_last(AutoProcessor.from_pretrained(model_name, trust_remote_code=True))
 
             self.models['clip'] = {
                 'model': model,

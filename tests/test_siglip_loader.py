@@ -178,6 +178,8 @@ def test_only_a_fault_in_its_own_tower_is_reported(checkpoint, tmp_path, monkeyp
     """The other tower's keys are left out on purpose; one missing here is a random weight."""
     from safetensors.torch import load_file, save_file
     monkeypatch.setattr(logging.getLogger('transformers'), 'propagate', True)
+    # facet.py silences transformers when it is imported after it.
+    caplog.set_level(logging.WARNING, logger='transformers')
     load(checkpoint[0], 'cpu')
     assert caplog.text == ''
 

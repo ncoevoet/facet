@@ -42,6 +42,7 @@ from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean
 from processing.progress import emit_progress
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
+from utils.pil_preprocessing import keep_channels_last
 from utils.selection import LEAD_SCORE_COLUMNS_SQL
 
 
@@ -1267,9 +1268,7 @@ class Facet:
                         logger.info("SigLIP 2 NaFlex loaded (FP16): %s", self._clip_model_name)
                     else:
                         logger.info("SigLIP 2 NaFlex loaded: %s", self._clip_model_name)
-                    self.preprocess = AutoProcessor.from_pretrained(
-                        self._clip_model_name, trust_remote_code=True
-                    )
+                    self.preprocess = keep_channels_last(AutoProcessor.from_pretrained(self._clip_model_name, trust_remote_code=True))
                 else:
                     clip_pretrained = clip_config.get('pretrained', 'laion2b_s32b_b82k')
                     self.model, _, self.preprocess = open_clip.create_model_and_transforms(
