@@ -18,7 +18,9 @@ for (const [name, viewport] of [
     const canvas = page.getByRole('group', { name: 'Photo inspection', exact: true });
     const openSetting = async () => {
       await page.getByRole('button', { name: 'User menu', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Display', exact: true }).click();
+      // Hover, not click: the pointer move alone opens the submenu, which on a 320px screen covers this item,
+      // so a click whose press lands after the submenu appears is intercepted and retries until the timeout.
+      await page.getByRole('menuitem', { name: 'Display', exact: true }).hover();
       return page.getByRole('menuitemcheckbox', { name: setting, exact: true });
     };
 
