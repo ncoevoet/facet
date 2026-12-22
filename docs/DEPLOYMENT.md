@@ -340,7 +340,7 @@ no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
 - Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13.8 GB ([Image size](#image-size)).
   `docker pull` transfers less, compressed.
-- Models: `legacy` 4.69 GB, `8gb` 6.93 GB, `12gb`/`16gb` 14.55 GB, `24gb` 19.32 GB
+- Models: `legacy` 4.69 GB, `8gb` 4.69 GB, `12gb`/`16gb` 12.31 GB, `24gb` 17.09 GB
   ([Download sizes](INSTALLATION.md#download-sizes)).
 - `docker compose down -v` deletes the model volumes and forces a re-download.
 
@@ -438,17 +438,17 @@ activations add to it. Treat these as floors.
   `8gb` (7.56 GB), within about half a gigabyte of the cap on 18-20 MP JPEGs. Larger frames, RAW
   decoding or a busy host need more, hence 12 GB recommended.
 - **`12gb`, `16gb` and `24gb` are unmeasured.** 18 GB is a provisional placeholder.
-- **`12gb` VRAM peak: 9.4–11.3 GiB (simulated).** Whole-card peak under 11.7 and 12.0 GiB caps, including about 2 GiB of desktop use; the PyTorch peak was 6.3 GiB allocated, 8.8 GiB reserved (the Qwen3.5 tagger pass). Measured under a simulated 12 GiB cap on a 16 GB card; ONNX Runtime models (InsightFace) ignore the cap; not measured on a real 12 GB card.
+- **`12gb` VRAM peak: 9.4–11.3 GiB (simulated).** Whole-card peak under 11.7 and 12.0 GiB caps, including about 2 GiB of desktop use; the PyTorch peak was 6.3 GiB allocated, 8.8 GiB reserved (the Qwen3.5 tagger pass, measured with Q-ReAlign on). Measured under a simulated 12 GiB cap on a 16 GB card; ONNX Runtime models (InsightFace) ignore the cap; not measured on a real 12 GB card.
 - **Watch anonymous memory.** `docker stats` MemUsage and the cgroup's `memory.current`
   both count reclaimable page cache, so they mislead.
 - **Model caching.** With `models.keep_in_ram` at `"auto"`, a model stays in RAM between
   chunks only while its size plus `models.ram_cache_reserve_gb` (default 4 GB) is free. A
   smaller reserve caches more ([Configuration](CONFIGURATION.md#models)).
 
-On CPU the `8gb` profile always plans the same 5 passes, whatever the limit:
-`Pass 1: qrealign [~5.0GB RAM]`, `Pass 2: clip + topiq_iaa [~5.0GB RAM]`,
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`, `Pass 4: saliency + samp_net [~4.0GB RAM]`,
-`Pass 5: insightface [~2.0GB RAM]`.
+On CPU with the default settings, the `8gb` profile plans the same 4 passes at any limit of `7g` or more:
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
+`Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
+A lower limit splits these groups. Q-ReAlign, when on, adds a pass of its own.
 
 Set the limit in `docker-compose.yml` (or an override file):
 

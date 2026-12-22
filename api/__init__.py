@@ -19,6 +19,8 @@ _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
+import library_telemetry  # noqa: E402,F401  (before any library that reads these variables)
+
 # scikit-image 0.26 deprecated SimilarityTransform.estimate() but InsightFace
 # 0.7.3 still calls it. Drop once upstream ships a fix.
 warnings.filterwarnings(

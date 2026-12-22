@@ -43,6 +43,7 @@ import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
 import { RenditionReadoutComponent } from '../../shared/components/rendition-readout/rendition-readout.component';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { CategoryLabelPipe } from '../../shared/pipes/category-label.pipe';
@@ -130,7 +131,7 @@ function inDetectedSet(photo: Photo): boolean {
     CaptureDatePipe, RenditionReadoutComponent,
     TranslatePipe,
     ThumbnailUrlPipe,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     CategoryLabelPipe, FilenamePipe,
     DownloadIconPipe,
     PhotoSetKindIconPipe,
@@ -622,7 +623,7 @@ function inDetectedSet(photo: Photo): boolean {
                     <button class="flex min-w-0 max-w-full flex-col items-center gap-1 cursor-pointer hover:opacity-80 transition-opacity"
                             data-person-avatar aria-haspopup="menu"
                             (click)="openPersonMenu(person, $event)">
-                      <img
+                      <img appFaceFallback
                         [src]="person.id | personThumbnailUrl"
                         [alt]="person.name"
                         class="w-10 h-10 rounded-full object-cover bg-[var(--mat-sys-surface-container)]"

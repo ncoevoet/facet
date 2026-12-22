@@ -1,0 +1,137 @@
+"""The usage statistics of Facet's libraries are switched off before they can be sent.
+
+CI has neither torch nor onnxruntime, so the libraries are stubbed.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+
+# Runs in a clean interpreter: reports the variables as they are when the entry
+# point first imports one of these libraries, or once it is imported if it never does.
+PROBE = """
+import importlib, json, os, sys
+
+WATCHED = {"torch", "transformers", "huggingface_hub", "onnxruntime", "insightface", "open_clip", "pyiqa"}
+
+
+def report():
+    print(json.dumps([os.environ.get("HF_HUB_DISABLE_TELEMETRY"), os.environ.get("ORT_DISABLE_TELEMETRY")]))
+    sys.stdout.flush()
+
+
+class Probe:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in WATCHED:
+            report()
+            os._exit(0)
+
+
+sys.meta_path.insert(0, Probe())
+importlib.import_module(sys.argv[1])
+report()
+"""
+
+ENTRY_POINTS = [
+    "facet", "viewer", "database", "calibrate", "tag_existing", "validate_db", "diagnostics",
+    "api", "db", "config", "utils", "models",
+]
+
+
+def _probe(module, **operator):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HF_HUB_DISABLE_TELEMETRY", "ORT_DISABLE_TELEMETRY")}
+    env.update(operator)
+    done = subprocess.run([sys.executable, "-c", PROBE, module], cwd=REPO, env=env,
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.parametrize("module", ENTRY_POINTS)
+def test_entry_point_sets_both_variables_before_the_libraries(module):
+    assert _probe(module) == ["1", "1"]
+
+
+def test_an_operators_own_value_is_kept():
+    assert _probe("facet", HF_HUB_DISABLE_TELEMETRY="0", ORT_DISABLE_TELEMETRY="0") == ["0", "0"]
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """Stub onnxruntime and insightface; record the switch and session creation in order."""
+    log = []
+    ort = types.ModuleType("onnxruntime")
+    ort.__version__ = "0"
+    ort.disable_telemetry_events = lambda: log.append("switch")
+    ort.InferenceSession = object
+
+    class FaceAnalysis:
+        def __init__(self, **kwargs):
+            log.append("session")
+            self.models = {}
+
+        def prepare(self, **kwargs):
+            pass
+
+    app = types.ModuleType("insightface.app")
+    app.FaceAnalysis = FaceAnalysis
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setitem(sys.modules, "insightface", types.ModuleType("insightface"))
+    monkeypatch.setitem(sys.modules, "insightface.app", app)
+    return log
+
+
+def test_face_analyzer_switches_off_before_its_sessions(calls):
+    from analyzers.face import FaceAnalyzer
+
+    FaceAnalyzer(device="cpu", enable_blendshapes=False)
+
+    assert calls == ["switch", "session"]
+
+
+def test_doctor_switches_off_as_it_imports_onnxruntime(calls):
+    import diagnostics
+
+    assert diagnostics._import_onnxruntime()[1] is None
+    assert calls == ["switch"]
+
+
+@pytest.mark.parametrize("broken", [None, types.ModuleType("onnxruntime")], ids=["absent", "empty package"])
+def test_the_switch_tolerates_a_missing_onnxruntime(monkeypatch, broken):
+    from library_telemetry import disable_onnxruntime_telemetry
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", broken)
+
+    disable_onnxruntime_telemetry()
+
+
+def test_every_session_creator_calls_the_switch_first():
+    # testdb/ and tests/ are not shipped entry points.
+    files = [p for d in ("analyzers", "api", "faces", "models", "optimization", "processing", "utils", "scripts")
+             for p in (REPO / d).rglob("*.py")] + list(REPO.glob("*.py"))
+    creators = {}
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        positions = [source.find(c) for c in ("= FaceAnalysis(", "ort.InferenceSession(", "= InferenceSession(")]
+        if any(p >= 0 for p in positions):
+            creators[path.relative_to(REPO).as_posix()] = (source, min(p for p in positions if p >= 0))
+
+    assert set(creators) == {"analyzers/face.py", "diagnostics.py", "optimization/model_eval.py"}
+    # diagnostics.py gets its module from _import_onnxruntime, which the test above covers.
+    del creators["diagnostics.py"]
+    for name, (source, position) in creators.items():
+        assert "    disable_onnxruntime_telemetry()\n" in source[:position], name
+
+
+def test_angular_cli_analytics_is_off():
+    config = json.loads((REPO / "client" / "angular.json").read_text(encoding="utf-8"))
+
+    assert config["cli"]["analytics"] is False

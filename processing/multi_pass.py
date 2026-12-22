@@ -2445,6 +2445,8 @@ class ChunkedMultiPassProcessor:
 
                 # Extended IQA tier (config-gated; None unless enabled)
                 'qrealign_score': data.get('qrealign_score'),
+                # Planned and no score means it failed: NULL, not the stored value.
+                'qrealign_planned': any('qrealign' in group for group in self.pass_groups or ()),
                 'aesthetic_v25': data.get('aesthetic_v25'),
                 'deqa_score': data.get('deqa_score'),
 

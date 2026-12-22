@@ -967,10 +967,15 @@ def api_comparison_preview_score(
         build_metric_vector, fold_quality_weight, weights_for_row, unavailable_for_config,
         weighted_metric_contribution,
     )
+    # A previewed Q-ReAlign weight counts as it would once saved.
+    weighted_qrealign = weights.get('qrealign', 0) > 0
     weights = fold_quality_weight(weights)
     unavailable = unavailable_for_config(config)
     weights = weights_for_row(weights, metrics, unavailable)
     vector = build_metric_vector(metrics, config, category, unavailable=unavailable)
+    if weighted_qrealign and config.get_extended_iqa_settings(qrealign_weighted=True)['qrealign']:
+        stored = metrics.get('qrealign_score')
+        vector['qrealign'] = 5.0 if stored is None else float(stored)
     preview_score = 0.0
     for weight_key, value in vector.items():
         weight = weights.get(weight_key, 0)

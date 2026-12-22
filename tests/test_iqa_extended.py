@@ -90,4 +90,8 @@ def test_iqa_models_property_gated(tmp_path):
     f.config.config['models'] = {'vram_profile': 'legacy'}
     assert 'qrealign' not in [m for m, _ in f._IQA_MODELS]
     f.config.config['models'] = {'vram_profile': '8gb'}
+    for category in f.config.config['categories']:
+        category['weights']['qrealign_percent'] = 0
+    assert 'qrealign' not in [m for m, _ in f._IQA_MODELS]      # nothing needs the score
+    f.config.config['categories'][0]['weights']['qrealign_percent'] = 5
     assert dict(f._IQA_MODELS).get('qrealign') == 'qrealign_score'
