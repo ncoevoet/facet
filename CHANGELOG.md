@@ -34,6 +34,7 @@ All notable changes to Facet are documented in this file.
 - **`--doctor` checks that MediaPipe loads.** A new `MediaPipe runtime` line shows `[OK]` when the face landmarker loads, and `[!!]` with the error and the fix (`apt-get install libgles2 libegl1`) when it cannot. The `MediaPipe face_landmarker` line only checks the licence, as before. Before, an installed MediaPipe that could not load `libGLESv2.so.2` left every face on landmark geometry while `--doctor` reported nothing wrong ([#611](https://github.com/ncoevoet/facet/issues/611)).
 - **The Docker images carry the GLES and EGL libraries MediaPipe needs** (`libgles2`, `libegl1`). Adding MediaPipe by hand to an earlier image installed but never ran.
 - The [MediaPipe install notes](docs/FACE_RECOGNITION.md#installing-mediapipe) list the system libraries a native Linux install needs, and the offline model URL now matches the one Facet downloads (`float16/1`, not `latest`).
+- **Subject detection without a graphics card uses much less memory.** Scans on the CPU worked on up to 8 photos at once, far more memory than needed (17 GiB for 4 photos in our test), and now take one at a time. Scores are the same, and so was the measured speed.
 
 ### Security
 
