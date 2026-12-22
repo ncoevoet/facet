@@ -1365,7 +1365,7 @@ Contrôle l'extraction des visages et la génération de vignettes.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1384,8 +1384,8 @@ Contrôle l'extraction des visages et la génération de vignettes.
 |---------|--------|-------------|
 | `crop_padding` | `0.3` | Ratio de marge pour les recadrages de visage |
 | `use_db_thumbnails` | `true` | Utiliser les vignettes stockées |
-| `face_thumbnail_size` | `640` | Taille de la vignette en pixels |
-| `face_thumbnail_quality` | `90` | Qualité JPEG |
+| `face_thumbnail_size` | `640` | Côté maximal d'une vignette de visage en pixels ; un visage plus petit n'est pas agrandi |
+| `face_thumbnail_quality` | `80` | Qualité JPEG |
 | `extract_workers` | `2` | Workers d'extraction parallèles |
 | `extract_batch_size` | `16` | Taille de lot d'extraction |
 | `refill_workers` | `4` | Workers de regénération de vignettes |

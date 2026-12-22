@@ -1362,7 +1362,7 @@ InsightFace 人脸检测设置。
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1381,8 +1381,8 @@ InsightFace 人脸检测设置。
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | 人脸裁切的留白比例 |
 | `use_db_thumbnails` | `true` | 使用已存储的缩略图 |
-| `face_thumbnail_size` | `640` | 缩略图尺寸（像素） |
-| `face_thumbnail_quality` | `90` | JPEG 质量 |
+| `face_thumbnail_size` | `640` | 人脸缩略图的最大边长（像素）；较小的人脸不会放大 |
+| `face_thumbnail_quality` | `80` | JPEG 质量 |
 | `extract_workers` | `2` | 并行提取的工作线程数 |
 | `extract_batch_size` | `16` | 提取批大小 |
 | `refill_workers` | `4` | 缩略图回填的工作线程数 |

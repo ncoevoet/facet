@@ -44,7 +44,7 @@ class FaceProcessor:
     """
 
     def __init__(self, db_path, config, num_workers, batch_size, mode='extract',
-                 face_analyzer=None, thumbnail_size=128, thumbnail_quality=85,
+                 face_analyzer=None, thumbnail_size=128, thumbnail_quality=80,
                  crop_padding=0.3):
         """
         Initialize the face processor.

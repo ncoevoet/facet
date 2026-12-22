@@ -1364,7 +1364,7 @@ Controls face extraction and thumbnail generation.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1383,8 +1383,8 @@ Controls face extraction and thumbnail generation.
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | Padding ratio for face crops |
 | `use_db_thumbnails` | `true` | Use stored thumbnails |
-| `face_thumbnail_size` | `640` | Thumbnail size in pixels |
-| `face_thumbnail_quality` | `90` | JPEG quality |
+| `face_thumbnail_size` | `640` | Maximum side of a face thumbnail in pixels; a smaller face is not enlarged |
+| `face_thumbnail_quality` | `80` | JPEG quality |
 | `extract_workers` | `2` | Parallel extraction workers |
 | `extract_batch_size` | `16` | Extraction batch size |
 | `refill_workers` | `4` | Thumbnail refill workers |

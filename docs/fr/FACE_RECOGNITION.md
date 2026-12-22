@@ -119,7 +119,7 @@ En mode commercial, le détecteur YuNet utilise des valeurs fixes (confiance 0,7
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,

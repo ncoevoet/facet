@@ -1123,7 +1123,7 @@ class TestBuildFaceAnalyzerMapsEverySetting:
         assert face_analyzer.call_args.kwargs['enable_blendshapes'] is True
         assert face_analyzer.call_args.kwargs['blendshape_min_crop'] == 192
         assert face_analyzer.call_args.kwargs['thumbnail_size'] == 128
-        assert face_analyzer.call_args.kwargs['thumbnail_quality'] == 85
+        assert face_analyzer.call_args.kwargs['thumbnail_quality'] == 80
 
 
 class TestEveryUnfittablePassIsNamed:

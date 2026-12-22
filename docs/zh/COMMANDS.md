@@ -545,6 +545,7 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python database.py --backup` | 写入带时间戳、WAL 安全的快照（保留 `--keep N` 份，默认 3） |
 | `python database.py --export-viewer-db` | 导出轻量的查看器数据库（无 BLOB、缩略图更小；增量） |
 | `python database.py --export-viewer-db --force-export` | 强制完整重新导出 |
+| `python database.py --shrink-face-thumbnails` | 缩小旧版扫描放大过的人脸裁剪图（可先用 `--dry-run` 统计） |
 | `python database.py --cleanup-orphaned-persons` | 删除没有关联人脸的人物 |
 | `python database.py --cleanup-missing-photos` | 将磁盘上已不存在的照片标记为已消失：它们不再出现在图库和计数中，但其记录和决定会保留给 My Taste |
 | `python database.py --cleanup-missing-photos --purge` | 改为删除这些照片，连同其标签、人脸、决定和相册条目 |
@@ -562,6 +563,8 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 **`--backup`** 会先以唯一的带时间戳名称发布一份完整的快照，再轮换旧快照。同一秒内的多次运行各自保留独立快照；复制失败不会影响之前的备份。目标文件系统必须支持硬链接。新快照始终占用一个保留名额。写入时间重叠时，可能暂时多保留几份副本，直到下一次备份。
 
 **`--export-viewer-db`** 在增量同步时保留目标端的编辑和私有地点。在任一端被标记为已移到废纸篓、已移动或已消失的照片，在查看器中仍保持隐藏。完整导出会省略源端已保存/最近使用的地点。有关发布、架构升级以及出错后的恢复，请参见[导出完成与重试](DEPLOYMENT.md#导出轻量数据库)。 导出会复制文件状态及其时间戳。移动目的地和操作人只保留在源端，增量导出会保留查看器自己记录的状态。 源端标记随扫描数据库同步。扫描或重新链接在源端找回文件后，下次增量导出会清除查看器中的源端标记。查看器自己设置的标记会保留。
+
+**`--shrink-face-thumbnails`** 在不需要原始照片的情况下转换数据库中已有的人脸裁剪图。被放大过的裁剪图会根据保存的人脸框恢复到原始尺寸，并以 `face_thumbnail_quality` 重新编码，人物缩略图同样处理。手动标注的人脸，或形状与人脸框不符的裁剪图，保持原像素尺寸。裁剪图绝不会被更大的数据替换，人脸框、关键点和识别数据不会改动。裁剪图不记录其留白比例，因此按 0.3 计算，若 `crop_padding` 更大则按它计算：如果有裁剪图是用比当前更大的 `crop_padding`（例如 0.5）生成的，请在运行前把该值改回去，否则它们会比原始尺寸小（0.5 对 0.3 时只有 80%）。`--dry-run` 报告将改变多少裁剪图以及节省的空间。处理按批次提交，可以中断后重新运行，第二次运行不做任何改动。查看器可以保持打开。之后运行 `--vacuum` 将空间归还磁盘；数据库所在磁盘需要约为数据大小 2.2 倍的可用空间。
 
 **`--migrate-tags`** 只需运行一次。此后，扫描、`--recompute-tags`、`--recompute-tags-vlm` 和 `tag_existing.py` 会使该表保持最新。在它被填充之前，标签筛选使用较慢的 `LIKE` 搜索。
 
