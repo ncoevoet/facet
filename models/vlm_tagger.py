@@ -15,6 +15,7 @@ import unicodedata
 import PIL.Image
 
 from utils.device import clear_device_cache, is_out_of_memory_error
+from utils.pil_preprocessing import keep_channels_last
 
 logger = logging.getLogger("facet.vlm_tagger")
 
@@ -297,7 +298,7 @@ Tags:"""
             max_pixels = self.model_config.get('max_pixels', 512 * 28 * 28)
             processor_kwargs['max_pixels'] = max_pixels
 
-        self.processor = AutoProcessor.from_pretrained(model_path, **processor_kwargs)
+        self.processor = keep_channels_last(AutoProcessor.from_pretrained(model_path, **processor_kwargs))
 
         logger.info("%s loaded successfully", family_label)
 
