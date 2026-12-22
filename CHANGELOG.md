@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 ### Changed
 
 - **The x86_64 Docker images now include MediaPipe 0.10.35** ([#611](https://github.com/ncoevoet/facet/issues/611)). The next face pass (a scan or `--extract-faces-gpu-force`) replaces the landmark-geometry eyes-open and smile scores with blendshape scores. That moves the culling face badges. Stored scores do not change until that pass runs. In commercial licensing mode (`FACET_LICENSING_MODE=commercial` or `licensing.mode`), on any image, the face pass also gains face-mesh eye sharpness, which feeds the aggregate (run `--recompute-average` after the face pass), blink flags (NULL becomes 0 or 1, so the blink penalty, the hide-blinks filter and the burst lead choice start to apply) and the pose gate. Set `face_detection.blendshapes.enabled` to `false` to keep landmark geometry. An ARM local build skips MediaPipe, which has no aarch64 wheel.
+- **The macOS app no longer installs 11 packages it never uses.** pyiqa 0.1.17 dropped its dependency on `openai-clip`, `pre-commit`, `ruff` and `yapf`, so the lock leaves them out, along with what only they needed.
 
 ### Fixed
 
