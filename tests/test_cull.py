@@ -272,7 +272,7 @@ class TestCullApply:
             conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (blob, stored))
         with (
             mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
-            mock.patch('api.routers.thumbnails.get_db', _db_cm(db)),
+            mock.patch('api.routers.thumbnails.get_read_db', _db_cm(db)),
             mock.patch.dict(config.VIEWER_CONFIG, {'path_mapping': {'/remote/library': str(tmp_path)},
                                                  'scan_directories': [str(tmp_path)]}),
             mock.patch(f'{_EXPORT_MODULE}._allowed_export_roots', return_value=[str(tmp_path)]),

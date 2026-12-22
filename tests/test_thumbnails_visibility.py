@@ -111,8 +111,7 @@ def _env(db_path, user, *, multi_user, password="", dirs_map=None):
     app.dependency_overrides[get_optional_user] = lambda: user
     dirs_map = dirs_map or {}
     patches = [
-        mock.patch(f"{_ROUTER}.get_db", _db_cm(db_path)),
-        mock.patch(f"{_ROUTER}.get_db_connection", lambda: _connect(db_path)),
+        mock.patch(f"{_ROUTER}.get_read_db", _db_cm(db_path)),
         mock.patch(f"{_ROUTER}.resolve_photo_disk_path",
                    side_effect=HTTPException(status_code=404, detail="x")),
         mock.patch(f"{_HELPERS}.is_multi_user_enabled", return_value=multi_user),

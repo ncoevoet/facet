@@ -22,9 +22,9 @@ from fastapi.responses import FileResponse
 
 from api.auth import CurrentUser, get_optional_user
 from api.config import VIEWER_CONFIG
-from api.database import get_db, get_db_connection
 from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.path_validation import resolve_photo_disk_path
+from api.read_pool import get_read_db
 from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
 from utils.image_transforms import padded_face_bbox
 
@@ -326,7 +326,7 @@ def get_thumbnail(
     ``_private_image_headers``) with an ETag, so a client revalidates each time.
     """
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
-    with get_db() as conn:
+    with get_read_db() as conn:
         row = conn.execute(
             f"SELECT thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
@@ -398,8 +398,7 @@ _cached_face_crop = lru_cache(maxsize=64)(_render_face_crop)
 def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
     """Read the current crop only from a photo visible to this caller."""
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None, table_alias='p')
-    conn = get_db_connection()
-    try:
+    with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2,
                    f.face_thumbnail, p.thumbnail,
@@ -409,8 +408,6 @@ def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
             JOIN photos p ON p.path = f.photo_path
             WHERE f.id = ? AND {vis_sql}
         """, [face_id, *vis_params]).fetchone()
-    finally:
-        conn.close()
 
     if not face:
         return None
@@ -457,7 +454,7 @@ def person_thumbnail(
 ):
     """Return a current visible face, preferring the person's chosen representative."""
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None, table_alias='p')
-    with get_db() as conn:
+    with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.id FROM persons pe
             JOIN faces f ON f.id=pe.representative_face_id AND f.person_id=pe.id
@@ -468,7 +465,7 @@ def person_thumbnail(
         face_bytes = _get_face_thumbnail_data(face['id'], user)
         if face_bytes:
             return _cached_image_response(face_bytes, request)
-    with get_db() as conn:
+    with get_read_db() as conn:
         others = conn.execute(f"""
             SELECT f.id FROM faces f
             JOIN photos p ON p.path=f.photo_path
@@ -488,7 +485,7 @@ def person_thumbnail(
 
 def _stored_thumbnail_response(path, request, vary_accept=False):
     """Serve the stored thumbnail as a stand-in for an unavailable original."""
-    with get_db() as conn:
+    with get_read_db() as conn:
         row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
     if row and row['thumbnail']:
         return _cached_image_response(row['thumbnail'], request, vary_accept=vary_accept)
@@ -528,7 +525,7 @@ def image(
     ``utils.image_loading.renders_faithfully``).
     """
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
-    with get_db() as conn:
+    with get_read_db() as conn:
         row = conn.execute(
             f"SELECT path, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],

@@ -1959,7 +1959,6 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1970,10 +1969,9 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
 |---------|---------|-------------|
 | `mmap_size_mb` | *(globale)* | Override della dimensione mmap di SQLite per le connessioni del viewer. `0` disabilita mmap. |
 | `cache_size_mb` | *(globale)* | Override della dimensione della cache di SQLite per le connessioni del viewer |
-| `pool_size` | `5` | Dimensione del pool di connessioni (riduci per sistemi con poca memoria) |
 | `thumbnail_cache_size` | `2000` | Numero massimo di voci nella cache in memoria del ridimensionamento delle miniature |
 
-Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate.
+Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate. Le miniature vengono sempre lette senza mmap e con la cache SQLite predefinita di 2 MB.
 
 ---
 
