@@ -7,6 +7,8 @@ delegation, and the resolve_vlm_config un-gate on low-VRAM profiles.
 
 import base64
 import json
+import random
+import re
 from unittest import mock
 
 import pytest
@@ -496,3 +498,192 @@ class TestParseTagsRejectsProse:
     def test_existing_prefix_and_bullet_cleanups_still_apply(self):
         assert self._parse("Tags: 1. sunset, 2. beach") == ["sunset", "beach"]
         assert self._parse("Art: painting, Mood: moody") == ["painting", "moody"]
+
+
+# --- Tag generation stops once the tags are final ---------------------------
+
+_VOCABULARY = ("sunset", "beach", "sky", "city_lights", "bridge", "night", "urban",
+               "long_exposure", "black_and_white", "portrait", "water", "tree")
+
+
+class _Vocabulary:
+    def get_tag_vocabulary(self):
+        return {tag: [] for tag in _VOCABULARY}
+
+    def get_categories(self):
+        return []
+
+    config: dict = {}
+
+
+class _ScriptedProcessor:
+    """A tokenizer over arbitrary text chunks, plus the processor calls the tag paths make."""
+
+    PAD, EOS = 0, 1
+
+    def __init__(self, prompt="ask", prompt_lens=None):
+        self.tokenizer = _FakeTokenizer()
+        self.texts = ["<|endoftext|>", "<|im_end|>"]
+        self.prompt = prompt
+        self._prompt_lens = list(prompt_lens or [])
+
+    def token(self, text):
+        if text not in self.texts:
+            self.texts.append(text)
+        return self.texts.index(text)
+
+    def encode(self, answer, rng):
+        """Cut an answer into random tokens, keeping the think tags whole as Qwen does."""
+        ids = []
+        for part in re.split(r"(</?think>)", answer):
+            start = 0
+            while start < len(part):
+                size = len(part) if part.endswith("think>") else rng.randint(1, 5)
+                ids.append(self.token(part[start:start + size]))
+                start += size
+        return ids + [self.EOS]
+
+    def decode(self, ids, skip_special_tokens=True):
+        return "".join(self.texts[int(i)] for i in ids
+                       if not (skip_special_tokens and int(i) in (self.PAD, self.EOS)))
+
+    def batch_decode(self, ids, skip_special_tokens=True):
+        return [self.decode(row, skip_special_tokens) for row in ids]
+
+    def _inputs(self, rows):
+        import torch
+
+        length = self._prompt_lens.pop(0) if self._prompt_lens else 1
+        # Filler that reads as a tag, so a wrong prompt length changes the result.
+        ids = [self.token("tree,")] * (length - 1) + [self.token(self.prompt)]
+        return {"input_ids": torch.tensor([ids] * rows),
+                "attention_mask": torch.ones((rows, length), dtype=torch.long)}
+
+    def apply_chat_template(self, messages, tokenize=True, **kwargs):
+        return self._inputs(1) if tokenize else "text"
+
+    def __call__(self, text, images, return_tensors, padding):
+        return self._inputs(len(text))
+
+
+class _ScriptedModel:
+    """Greedy decoding of scripted answers, stopping rows the way generate() does."""
+
+    device = "cpu"
+
+    def __init__(self, *scripts):
+        self.scripts = list(scripts)
+        self.kwargs = None
+        self.lengths = None
+
+    def generate(self, **kwargs):
+        import torch
+
+        self.kwargs = kwargs
+        ids = kwargs["input_ids"]
+        rows, start = ids.shape
+        scripts, self.scripts = self.scripts[:rows], self.scripts[rows:]
+        unfinished = [True] * rows
+        self.lengths = [0] * rows
+        for step in range(kwargs["max_new_tokens"]):
+            if not any(unfinished):
+                break
+            new = [scripts[r][step] if unfinished[r] else _ScriptedProcessor.PAD for r in range(rows)]
+            self.lengths = [n + u for n, u in zip(self.lengths, unfinished)]
+            ids = torch.cat([ids, torch.tensor(new)[:, None]], dim=1)
+            done = [t == _ScriptedProcessor.EOS for t in new]
+            for criteria in kwargs.get("stopping_criteria", []):
+                done = [a or b for a, b in zip(done, criteria(ids, None).tolist())]
+            unfinished = [u and not d for u, d in zip(unfinished, done)]
+        return ids
+
+
+def _scripted_tagger(processor, family="qwen3_5"):
+    pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from models.vlm_tagger import VLMTagger, _ensure_imports
+
+    _ensure_imports()
+    tagger = VLMTagger({"family": family}, _Vocabulary())
+    tagger.processor = processor
+    return tagger
+
+
+def _random_answer(rng):
+    words = ["sunset", "Beach", "sky", "sky", "city lights", "citylight", "bridg", "Night", "urban",
+             "long exposure", "black and white", "portrait.", "water", "tree", "dog", "a", "",
+             "1. sunset", "- beach", "**bridge**", '"night"', "Art: water", "Mood: moody",
+             "a wide sweeping view of the valley", "it shows", "\n", "tree\nsky"]
+    items = [rng.choice(words) for _ in range(rng.randint(0, 16))]
+    text = rng.choice([",", ", ", " ,", ",\n"]).join(items)
+    return rng.choice(["", "", "Tags: ", "tags:\n", "Here are the tags: ", "The tags are:", "\n"]) + text
+
+
+def _random_case(rng):
+    """(prompt tail, answer) pairs covering each way a reasoning block can appear."""
+    kind = rng.choice(["closed", "none", "repeated", "prompt_open", "answer_open", "truncated"])
+    reasoning = "I see, a, sunset, over, the, beach, sky, water, tree, bridge, night,\n"
+    answer = _random_answer(rng)
+    if kind == "closed":
+        return "<think>\n\n</think>\n\n", answer
+    if kind == "none":
+        return "assistant\n", answer
+    if kind == "repeated":  # seen from Qwen3.5-2B: a stray close, then the list again
+        return "<think>\n\n</think>\n\n", answer + "\n</think>\n\n" + answer
+    if kind == "prompt_open":
+        return "<think>\n", reasoning + "</think>\n\n" + answer
+    if kind == "answer_open":
+        return "assistant\n", "<think>\n" + reasoning + "</think>\n\n" + answer
+    return "<think>\n", reasoning + answer
+
+
+class TestTagsFinalStopping:
+    def test_stopping_early_never_changes_the_tags(self):
+        rng = random.Random(20261222)
+        stopped_early = 0
+        for _ in range(4000):
+            prompt, answer = _random_case(rng)
+            max_tags = rng.choice([1, 3, 5])
+            processor = _ScriptedProcessor(prompt=prompt)
+            tagger = _scripted_tagger(processor)
+            script = processor.encode(answer, rng)
+            tagger.model = _ScriptedModel(script)
+
+            tags = tagger.generate(_image(), "p", max_new_tokens=len(script), stop_after_tags=max_tags)
+
+            assert tagger._parse_tags(tags, max_tags) == tagger._parse_tags(
+                processor.decode(script), max_tags), (prompt, answer, max_tags)
+            stopped_early += tagger.model.lengths[0] < len(script)
+        assert stopped_early > 500
+
+    def test_stops_at_the_comma_that_completes_max_tags(self):
+        processor = _ScriptedProcessor()
+        tagger = _scripted_tagger(processor)
+        answer = ["sunset", ",", "beach", ",", "sky", ",", "water", ",", "tree"]
+        tagger.model = _ScriptedModel([processor.token(t) for t in answer] + [processor.EOS])
+
+        assert tagger.tag_image(_image(), max_tags=3) == ["sunset", "beach", "sky"]
+        assert tagger.model.lengths == [6]
+
+    @pytest.mark.parametrize("family", ["qwen3_5", "qwen3", "qwen2_5"])
+    def test_rows_of_a_batch_stop_independently(self, family):
+        processor = _ScriptedProcessor(prompt_lens=[2, 4] if family != "qwen2_5" else [4])
+        tagger = _scripted_tagger(processor, family)
+        early = ["sunset", ",", "beach", ",", "sky", ",", "water", ",", "tree"]
+        late = ["bridge", " and", " more", ",", "night", ",", "urban"]
+        tagger.model = _ScriptedModel(*([processor.token(t) for t in row] + [processor.EOS]
+                                        for row in (early, late)))
+
+        results = tagger.tag_batch([_image(), _image()], max_tags=2)
+
+        assert results == [["sunset", "beach"], ["bridge_and_more", "night"]]
+        assert tagger.model.lengths == [4, 6]
+
+    def test_only_tag_requests_get_the_criterion(self):
+        processor = _ScriptedProcessor()
+        tagger = _scripted_tagger(processor)
+        script = [processor.token(t) for t in ["a", ",", "b", ",", "c"]] + [processor.EOS]
+        tagger.model = _ScriptedModel(script)
+
+        assert tagger.generate(_image(), "Caption it.", max_new_tokens=20) == "a,b,c"
+        assert "stopping_criteria" not in tagger.model.kwargs
