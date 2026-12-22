@@ -246,6 +246,60 @@ class TestLoaderLayer:
         assert a is b
         assert built == [('mini', 'cpu')]
 
+    @pytest.mark.parametrize('device', ['cuda', 'cpu', 'mps'])
+    @pytest.mark.parametrize('commercial_mode', [False, True])
+    def test_both_qrealign_names_are_one_entry_in_the_ram_cache(self, manager, device, commercial_mode):
+        built, unloaded, ram_gb = [], [], [64]
+
+        class Stub:
+            def __init__(self, size, device):
+                built.append(self)
+
+            def load(self):
+                return self
+
+            def unload(self):
+                unloaded.append(self)
+
+        manager.device, manager.keep_in_ram, manager.ram_cache_reserve_gb = device, 'auto', 4.0
+        manager._parked_gb, manager._cpu_plan = {}, None
+        manager._memory_provider = lambda: SimpleNamespace(available=ram_gb[0] * 1024 ** 3)
+        names = ('qrealign', 'qrealign_quality')
+        with mock.patch.object(licensing, 'is_commercial', lambda *a, **k: commercial_mode), \
+                mock.patch.object(licensing, 'require', lambda *a, **k: None), \
+                mock.patch('models.qrealign_native.QReAlignNativeScorer', Stub):
+            parked = manager.is_cacheable_model('qrealign')
+            # A pass each: the second name finds what the first one left.
+            for name in names:
+                manager.load_model_only(name)
+                manager.unload_model(name, reclaim=False)
+            assert len(built) == (1 if parked else 2)
+            assert list(manager._cpu_cache) == (['qrealign'] if parked else [])
+            assert manager.ram_cache_claim_gb(names) == (
+                0 if parked else manager.get_model_ram('qrealign'))
+
+            # One pass, and no room left once the model is parked.
+            unloaded.clear()
+            for name in names:
+                manager.load_model_only(name)
+            manager.unload_model('qrealign', reclaim=False)
+            ram_gb[0] = 6
+            manager.unload_model('qrealign_quality', reclaim=False)
+            assert len(unloaded) == (0 if parked else 1)
+            assert list(manager._cpu_cache) == (['qrealign'] if parked else [])
+
+    def test_qrealign_quality_is_resident_when_qrealign_is_parked(self, manager):
+        manager._cpu_cache = {'qrealign': object()}
+        assert manager.is_resident_or_cached('qrealign_quality')
+
+    def test_a_cpu_pass_with_both_qrealign_names_is_charged_one_model(self, manager):
+        manager._cpu_plan = [['qrealign', 'qrealign_quality']]
+        assert manager._cpu_cache_peak_gb({'qrealign'}) == manager.get_model_ram('qrealign')
+
+    def test_a_next_use_of_qrealign_quality_keeps_qrealign_cached(self, manager):
+        order = manager._eviction_order(['qrealign', 'liqe'], ['qrealign_quality', 'liqe'])
+        assert order == ['liqe', 'qrealign']
+
     def test_build_face_analyzer_refuses(self, commercial, poison):
         from models.model_manager import build_face_analyzer
         with pytest.raises(LicenceError):
