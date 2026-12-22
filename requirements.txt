@@ -3,9 +3,14 @@
 # Note: Also requires 'exiftool' command-line tool (install via system package manager)
 
 # Deep Learning / GPU
-# PyTorch is installed separately with the correct CUDA index URL.
+# PyTorch is installed separately, first, with the correct CUDA index URL. The limit below only
+# keeps releases out that Facet's quality models cannot load: PyTorch 2.16 removed torch.jit.load
+# and refuses the old weight file format, so LIQE, TOPIQ NR-Face and SAMP-Net fail. A range, not a
+# pin, because the cu124 and cu118 indexes stop at older releases.
 # Run: bash install.sh (auto-detects GPU)
-# Or manually: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# Or manually: pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch.org/whl/cu128
+torch<2.16
+torchvision<0.30
 open-clip-torch>=2.20.0
 
 # HuggingFace Transformers - required for BiRefNet saliency, SigLIP 2 NaFlex embeddings,

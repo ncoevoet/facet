@@ -238,12 +238,13 @@ if [[ "$ONNX_PACKAGE" == onnxruntime-gpu* && "$HOST_ARCH" != "x86_64" ]]; then
 fi
 
 # --- Step 5: Install PyTorch ---
+# The upper limit is explained in requirements.txt. An installed 2.16 or newer is replaced here.
 info "Installing PyTorch..."
 if [[ -n "$TORCH_INDEX" ]]; then
-    "${INSTALLER[@]}" torch torchvision --index-url "$TORCH_INDEX"
+    "${INSTALLER[@]}" "torch<2.16" "torchvision<0.30" --index-url "$TORCH_INDEX"
 else
     # PyPI supplies the native macOS wheel with its MPS backend.
-    "${INSTALLER[@]}" torch torchvision
+    "${INSTALLER[@]}" "torch<2.16" "torchvision<0.30"
 fi
 ok "PyTorch installed"
 # Record the explicit choice for --doctor within this environment.
