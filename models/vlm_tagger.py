@@ -3,14 +3,15 @@ VLM Tagger Module for Facet
 
 Unified vision-language model tagger supporting Qwen2.5-VL, Qwen3-VL, and Qwen3.5
 model families. Generates semantic tags from images using the config-driven tag
-vocabulary, with true batched inference, edit-distance tag matching, and logprob
-confidence scores.
+vocabulary, with true batched inference, spelling-tolerant tag matching, and
+logprob confidence scores.
 """
 
-import functools
 import logging
 from typing import List, Dict, Any, Optional
 import math
+import re
+import unicodedata
 import PIL.Image
 
 from utils.device import clear_device_cache, is_out_of_memory_error
@@ -20,6 +21,15 @@ logger = logging.getLogger("facet.vlm_tagger")
 # Every tag in the config vocabulary is one or two words. A candidate longer than
 # this is a sentence, not a tag, so it is dropped rather than snake-cased whole.
 MAX_TAG_WORDS = 4
+
+# Prompt headings the model repeats as tags. They say nothing about a photo.
+_HEADINGS_NOT_TAGS = frozenset({'weather', 'other'})
+
+# Plurals that name something else than their singular (marines are soldiers).
+_OTHER_MEANING_PLURALS = frozenset({'glasses', 'marines'})
+
+# A list number ("1.", "2)", "3 ", "4- "), not the digits of "35mm", "3d" or "3.5mm".
+_LIST_NUMBER = re.compile(r'^\d+(?:[.)\]](?!\d)|-?(?=\s))\s*')
 
 # Lazy imports
 torch: Any = None
@@ -37,21 +47,48 @@ def _ensure_imports():
         AutoProcessor = _Processor
 
 
-@functools.lru_cache(maxsize=65536)     # the same words come back for every photo
-def _levenshtein(a: str, b: str) -> int:
-    """Compute Levenshtein edit distance between two strings."""
-    if len(a) < len(b):
-        return _levenshtein(b, a)
-    if len(b) == 0:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a):
-        curr = [i + 1]
-        for j, cb in enumerate(b):
-            cost = 0 if ca == cb else 1
-            curr.append(min(curr[j] + 1, prev[j + 1] + 1, prev[j] + cost))
-        prev = curr
-    return prev[-1]
+def _is_word_char(ch: str) -> bool:
+    """Letters, digits and the marks that belong to them, in any script."""
+    return ch.isalnum() or unicodedata.category(ch).startswith('M')
+
+
+def _trim(item: str) -> str:
+    """Drop quotes, bullets and other punctuation around a word, but not "():"."""
+    start, end = 0, len(item)
+    while start < end and not (item[start].isalnum() or item[start] in '(:'):
+        start += 1
+    while end > start and not (_is_word_char(item[end - 1]) or item[end - 1] in '):'):
+        end -= 1
+    return item[start:end]
+
+
+def _word_key(word: str) -> str:
+    """A word without separators or punctuation: "milky_way" and "milky way" are one."""
+    return ''.join(filter(_is_word_char, word.lower()))
+
+
+def _plural(key: str) -> str:
+    """The plural of a key, or the key itself when the plural means something else."""
+    if key.endswith(('s', 'x', 'z', 'ch', 'sh')):
+        plural = key + 'es'
+    elif key.endswith('y') and key[-2:-1] not in 'aeiou':
+        plural = key[:-1] + 'ies'
+    else:
+        plural = key + 's'
+    return key if plural in _OTHER_MEANING_PLURALS else plural
+
+
+def _tag_spellings(tags) -> Dict[str, str]:
+    """Map each tag's key, then its plural's, to the tag."""
+    spellings: Dict[str, str] = {}
+    for tag in sorted(tags):
+        kept = spellings.setdefault(_word_key(tag), tag)
+        if kept != tag:
+            logger.warning("Tags %r and %r differ only in writing; other spellings map to %r",
+                           kept, tag, kept)
+    for key, tag in list(spellings.items()):
+        spellings.setdefault(_plural(key), tag)
+    return spellings
 
 
 class _TagsFinal:
@@ -153,6 +190,7 @@ class VLMTagger:
         if scoring_config:
             vocab = scoring_config.get_tag_vocabulary()
             self.valid_tags = set(vocab.keys())
+        self._spellings = _tag_spellings(self.valid_tags)
 
         # Build prompt from config vocabulary (cached after first build)
         self._prompt: str | None = None
@@ -581,10 +619,11 @@ Tags:"""
 
     def _parse_tags(self, text: str, max_tags: int) -> List[str]:
         """
-        Parse and validate tags from model output using edit-distance matching.
+        Parse tags from model output.
 
-        Uses Levenshtein distance (threshold <= 2) to match model output tags
-        to the valid vocabulary, replacing the fragile substring matching.
+        A word outside the vocabulary becomes a tag only when it is that tag
+        written differently (separators, singular/plural). Repeated prompt
+        headings are dropped; other unknown words stay as the model wrote them.
 
         Prose answers are rejected rather than repaired: a reasoning preamble is
         dropped, and any candidate longer than MAX_TAG_WORDS is discarded instead
@@ -609,35 +648,31 @@ Tags:"""
         for tag in raw_tags:
             # Collapse newlines and runs of spaces — prose answers wrap lines
             tag = ' '.join(tag.split())
-            # Remove markdown emphasis, then numbering or bullets
-            tag = tag.strip('*#`').lstrip('0123456789.-) ')
-            # Remove quotes and trailing sentence punctuation
-            tag = tag.strip('"\'').rstrip('.!?;')
+            tag = _trim(tag)
+            if _word_key(tag) not in self._spellings:  # a tag may start with a number
+                tag = _trim(_LIST_NUMBER.sub('', tag))
             # Strip category prefixes the model may echo (e.g. "Art: painting")
             if ':' in tag:
-                tag = tag.split(':', 1)[1].strip()
+                tag = _trim(tag.split(':', 1)[1])
+            key = _word_key(tag)
             # Replace spaces with underscores for consistency
-            tag = tag.replace(' ', '_')
+            underscored = tag.replace(' ', '_')
 
-            if not tag or len(tag) <= 1:
+            if not key or len(underscored) <= 1:
                 continue
             # More words than any real tag has means the model answered in prose
-            if tag.count('_') + 1 > MAX_TAG_WORDS:
+            if underscored.count('_') + 1 > MAX_TAG_WORDS:
                 continue
 
-            # Match to valid vocabulary using edit distance
-            if self.valid_tags:
-                if tag not in self.valid_tags:
-                    best_match = None
-                    best_dist = 3  # threshold + 1
-                    for valid_tag in self.valid_tags:
-                        dist = _levenshtein(tag, valid_tag)
-                        if dist < best_dist:
-                            best_dist = dist
-                            best_match = valid_tag
-                    if best_match is not None:
-                        tag = best_match
-                    # If no close match, keep the tag as-is
+            if tag not in self.valid_tags:  # a tag with spaces stays as it is
+                tag = underscored
+            if tag not in self.valid_tags:
+                # The plural lookup finds a plural tag from its singular
+                match = self._spellings.get(key) or self._spellings.get(_plural(key))
+                if match:
+                    tag = match
+                elif key in _HEADINGS_NOT_TAGS:
+                    continue
 
             if tag not in tags:  # Avoid duplicates
                 tags.append(tag)

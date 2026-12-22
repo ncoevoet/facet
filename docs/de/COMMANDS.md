@@ -326,7 +326,7 @@ Das Verschlagwortungsmodell hängt vom VRAM-Profil ab:
 | `16gb` | Qwen3.5-2B | Multimodales Modell für die Szenenverschlagwortung. |
 | `24gb` | Qwen3.5-4B | Größeres multimodales Modell. |
 
-Alle Tagger ordnen ihre Ausgabe dem konfigurierten Tag-Vokabular zu. Mit `--recompute-tags` verschlagworten Sie mit dem Modell des Profils neu, mit `--recompute-tags-vlm` mit dem VLM.
+Alle Tagger ordnen ihre Ausgabe dem konfigurierten Tag-Vokabular zu. Ein VLM-Wort außerhalb davon wird nur dann zu einem Tag, wenn es derselbe Tag in anderer Schreibweise ist (Trennzeichen, Singular/Plural); sonst bleibt es wie geschrieben oder wird verworfen, wenn es die Prompt-Überschrift „weather“ oder „other“ ist. Mit `--recompute-tags` verschlagworten Sie mit dem Modell des Profils neu, mit `--recompute-tags-vlm` mit dem VLM.
 
 **Wann Tags geschrieben werden.** Auf den CLIP-Ähnlichkeitsprofilen (`legacy`/`8gb` sowie `12gb`/`16gb`/`24gb`, wenn der VLM-Durchgang nicht eingeplant ist) vergibt ein Multi-Pass-Scan die Tags im Embedding-Durchgang; Kategorie und Gesamtwert des Scans nutzen sie also bereits. Ein einzelner `--pass`-Lauf (etwa `--pass embeddings`) schreibt keine Tags. `--pass tags` auf einem CLIP-Profil bricht ab und verweist auf `--recompute-tags`. Bestehende Zeilen behalten ihre Kategorie bis `--recompute-average`.
 

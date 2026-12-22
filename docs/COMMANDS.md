@@ -326,7 +326,7 @@ The tagging model depends on the VRAM profile:
 | `16gb` | Qwen3.5-2B | Multimodal model for scene tagging. |
 | `24gb` | Qwen3.5-4B | Larger multimodal model. |
 
-All taggers map their output to the configured tag vocabulary. Use `--recompute-tags` to re-tag with the profile's model, or `--recompute-tags-vlm` for the VLM.
+All taggers map their output to the configured tag vocabulary. A VLM word outside it becomes a tag only when it is that tag written differently (separators, singular/plural); otherwise it is kept as written, or dropped when it is the prompt heading "weather" or "other". Use `--recompute-tags` to re-tag with the profile's model, or `--recompute-tags-vlm` for the VLM.
 
 **When tags are written.** On CLIP-similarity profiles (`legacy`/`8gb`, and `12gb`/`16gb`/`24gb` when the VLM pass is not scheduled), a multi-pass scan tags during the embeddings pass, so the scan's category and aggregate already use them. A single `--pass` run (for example `--pass embeddings`) writes no tags. `--pass tags` on a CLIP profile stops and points to `--recompute-tags`. Existing rows keep their category until `--recompute-average`.
 
