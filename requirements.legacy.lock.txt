@@ -54,7 +54,7 @@ frozenlist==1.8.0
 fsspec==2026.6.0
 ftfy==6.3.1
 future==1.0.0
-grpcio==1.86.0
+grpcio==1.86.1
 h11==0.16.0
 hdbscan==0.8.44
 hf-xet==1.8.2
@@ -80,7 +80,7 @@ lazy-loader==0.6
 lintrunner==0.13.1
 llvmlite==0.50.0
 lmdb==2.3.0
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 Markdown==3.10.3
 matplotlib==3.11.0
 mcp==2.3.0
@@ -98,14 +98,14 @@ numba==0.68.1
 opencv-python-headless==4.14.0.94
 opencv-python==4.14.0.94
 open_clip_torch==3.3.0
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
 optree==0.20.0
 pandas==3.0.3
 pillow==13.0.0
 pillow_heif==1.8.1
 pre_commit==4.6.2
 propcache==0.5.4
-protobuf==7.37.0
+protobuf==7.37.1
 # Windows skips pyarrow 24.0.0, which crashed every scan of a native install on one machine in
 # 2026-10 (0xc0000005 in arrow.dll, loaded through pandas). 27.0.0 scans clean, but 24.0.0 no longer
 # crashed either when both were tried on 2026-12-22, so it is not a proven fix. If the crash comes
@@ -117,13 +117,13 @@ pycparser==3.11
 pydantic==2.14.4
 pydantic_core==2.50.5
 PyJWT==2.15.1
-pyparsing==3.3.3
+pyparsing==3.3.4
 pytest-asyncio==1.5.0
 pytest-timeout==2.4.0
 pytest-xdist==3.9.0
 pytest==9.2.0
 python-dateutil==2.9.0.post0
-python-discovery==1.9.12
+python-discovery==1.9.15
 python-etcd==0.4.5
 python-multipart==0.0.32
 PyWavelets==1.9.0
@@ -133,7 +133,7 @@ regex==2026.9.29
 reverse_geocoder==1.5.1
 rich==15.0.0
 rpds-py==2026.9.1
-ruff==0.17.7
+ruff==0.17.8
 safetensors==0.8.0
 scikit-image==0.26.0
 scikit-learn==1.9.0
@@ -164,7 +164,7 @@ types-dataclasses==0.6.6
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.54.0
-virtualenv==21.17.5
+virtualenv==21.19.0
 websockets==16.1.1
 Werkzeug==3.1.9
 xxhash==3.8.2
