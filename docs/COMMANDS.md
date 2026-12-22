@@ -203,7 +203,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --recompute-saliency [paths]` | `[GPU]` Recompute subject saliency from stored thumbnails; `--force` redoes all. Paths (files or folders) limit the recompute to the photos stored under them |
 | `python facet.py --recompute-composition-cpu` | Recompute composition, rule-based (CPU, any profile) |
 | `python facet.py --recompute-composition-gpu` | `[GPU]` Recompute composition with SAMP-Net |
-| `python facet.py --recompute-iqa` | `[GPU]` Fill missing TOPIQ IAA, NR-Face and LIQE scores from stored thumbnails. Runs on every profile; on CPU (`legacy`) it is much slower. Streams in batches, so memory stays flat on large libraries; safe to interrupt and re-run. |
+| `python facet.py --recompute-iqa` | `[GPU]` Fill missing TOPIQ IAA, NR-Face and LIQE scores from stored thumbnails. Runs on every profile; on CPU (`legacy`) it is much slower. Streams in batches, so memory stays flat on large libraries; safe to interrupt and re-run. Also fills Q-ReAlign when [`iqa_extended.qrealign` resolves on](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Read in-image text into `ocr_text` so search finds it (opt-in, see note) |
 | `python facet.py --recompute-text` | Re-run OCR over the whole library |
 | `python facet.py --recompute-colors` | Extract dominant hue and warm/cool temperature into `dominant_hue` / `color_temp` (CPU, fast) |
@@ -307,7 +307,7 @@ When a model cannot score a photo:
 - **Subject Placement**: rule-of-thirds score for the subject centroid.
 - **Background Separation**: edge contrast between subject and background (bokeh quality).
 
-Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-saliency` works with the library volume offline and is resumable. Graphics cards (CUDA) and the CPU take one photo at a time: on a 16 GB card, over 96 photos, one at a time took 0.21 s per photo with a 2.32 GiB reserved VRAM peak, and four at a time 0.20 s with 8.06 GiB. Apple computers take at most two, and drop to one after an out-of-memory error.
+Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-saliency` works with the library volume offline and is resumable. Graphics cards (CUDA) and the CPU take one photo at a time: on a 16 GB card, over 96 photos, one at a time took 0.21 s per photo with a 2.32 GiB reserved VRAM peak, and four at a time 0.20 s with 8.06 GiB. Apple computers take at most two; a pair that runs out of memory is redone one photo at a time.
 
 - **A failed photo** is logged as an ERROR and nothing is written. A never-scored photo stays NULL and is picked up by the next `--recompute-saliency`; one that already had saliency keeps its values, even under `--recompute-saliency --force`. A full rescan (for example `python facet.py --force`) stores NULL for it.
 - **A photo with no subject** stores NULL sharpness, placement and separation, prominence 0.0, and a NULL `subject_bbox` (and NULL `power_point_score` from the composition step). This is final; it is not measured again.

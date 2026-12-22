@@ -512,7 +512,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -625,7 +625,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 
 只有当 PyTorch 能看到 CUDA GPU 时它才算数。没有可见设备时（例如 `CUDA_VISIBLE_DEVICES=''`），扫描改用 CPU，报告 0 GB 显存并选择 `legacy`。没有可见设备时设置 `FACET_DEVICE=cuda`，会以 “FACET_DEVICE=cuda was requested, but that device is not available” 中止。
 
-**12GB 显卡会被自动选中。** 从 11.5GB 起、不到 14GB 时，自动检测会选择 `12gb`，它运行与 `16gb` 相同的模型（SigLIP 2、TOPIQ、Qwen3.5-2B 标签、Q-ReAlign 和显著性），因此 12GB 与 16GB 的机器之间照片库可以互换使用。低于 11.5GB 的显卡，例如 11.0GB 的 GTX 1080 Ti 或 10GB 显卡，仍使用 `8gb`。此时各模型分四个遍次运行，显卡报告 11.8 GiB 或更多时为三个（见[动态遍次分组](#动态遍次分组)）。显著性仍无法评分的照片会存入 NULL 并记录一条 ERROR。
+**12GB 显卡会被自动选中。** 从 11.5GB 起、不到 14GB 时，自动检测会选择 `12gb`，它运行与 `16gb` 相同的模型（SigLIP 2、TOPIQ、Qwen3.5-2B 标签和显著性），因此 12GB 与 16GB 的机器之间照片库可以互换使用。低于 11.5GB 的显卡，例如 11.0GB 的 GTX 1080 Ti 或 10GB 显卡，仍使用 `8gb`。默认情况下各模型分三个遍次运行（见[动态遍次分组](#动态遍次分组)）。显著性仍无法评分的照片会存入 NULL 并记录一条 ERROR。
 
 > **警告：** 把已有的 `8gb` 照片库切换到 `12gb` / `16gb` 会更换嵌入模型（CLIP ViT-L-14 的 768 维 → SigLIP 2 的 1152 维）。请重新扫描或运行 `--recompute-embeddings`，否则照片库里会混入两种嵌入维度。在此之前搜索的行为见[模型](#模型)一节中的*语义搜索与在不同配置档下建立索引的照片库*。
 
@@ -803,15 +803,13 @@ Facet 会监控资源占用并据此调整。`memory_limit_percent` 是相对*�
 
 | 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 | 第 4 遍 |
 |---|---|---|---|---|
-| 8GB（`8gb` 配置档） | CLIP | Q-ReAlign + 显著性 | TOPIQ IAA + TOPIQ NR-Face + LIQE | SAMP-Net + InsightFace |
-| 12GB\*（`12gb` 配置档；峰值 9.4 GiB，模拟） | Qwen3.5 标签 VLM + Q-ReAlign | SigLIP + 显著性 + TOPIQ IAA | TOPIQ + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | Q-ReAlign + 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace | - |
-| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + Q-ReAlign + 显著性 | TOPIQ + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 35GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
+| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
+| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM + 显著性 | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
+| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + 显著性 + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 32GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
 
-这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 34.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。
-
-\* 12GB 一行是报告 11.7 GiB 的显卡的分组。报告 11.8 GiB 或更多（例如 11.99 GiB）的显卡则规划三遍：Qwen3.5 标签 VLM + Q-ReAlign；SigLIP + 显著性 + TOPIQ；TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace。
+这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 31.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型。
 
 ### 命令行选项
 
@@ -1179,7 +1177,8 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 额外的画质评分器，它们会写入各自的列；它们绝不会取代 TOPIQ。它们在普通扫描过程中运行。加载或显存失败会被记入日志，对应的列留作 `NULL`；扫描会继续。
 
-- `qrealign` 默认为 `"auto"`：在 `8gb`/`12gb`/`16gb`/`24gb` 配置档下**开启**，在 `legacy`/CPU 下**关闭**。
+- `qrealign` 默认为 `"auto"`：在 `8gb`/`12gb`/`16gb`/`24gb` 配置档下，**仅当有功能需要该分数时开启**（`licensing.mode: "commercial"`，或某个类别的 `qrealign_percent` 大于 0），否则**关闭**；在 `legacy` 下 `auto` 始终关闭。`true` / `false` 优先。未启用 `allow_unclear` 的商业模式即使设为 `false`，也会用 Q-ReAlign 计算美学分数。
+- **扫描时未用它评分的照片：** 用 `"iqa_extended": {"qrealign": true}` 开启（或在 `legacy` 以外的配置档使用 `"auto"` 并给它权重），运行 `python facet.py --recompute-iqa`，若设了权重再运行 `--recompute-average`。在此之前，参与加权但没有分数的照片按中性的 5.0 计。关闭 Q-ReAlign 重新扫描时，未改动文件的已存分数会保留；画面或文件大小发生变化的文件会清除该分数，Q-ReAlign 运行失败的照片也一样。Q-ReAlign 开启时，或由它给出美学分数时（商业模式），single-pass 重新扫描会清除该分数。
 - `aesthetic_v25` 和 `deqa` **默认关闭**。
 
 ```json

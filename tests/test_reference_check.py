@@ -676,6 +676,8 @@ def test_shipped_override_configs_pin_the_profile():
         data = json.loads((cr.CONFIG_DIR / f"{profile}.json").read_text("utf8"))
         assert data["models"] == {"vram_profile": profile}
         assert data["processing"]["mode"] == "multi-pass"
+        # The goldens record qrealign_score, which "auto" no longer computes without a weight.
+        assert data.get("iqa_extended") == (None if profile == "legacy" else {"qrealign": True})
 
 
 def test_hf_commits_reads_snapshot_dirs(tmp_path):

@@ -203,7 +203,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --recompute-saliency [percorsi]` | `[GPU]` Ricalcola la salienza del soggetto dalle miniature memorizzate; `--force` rifà tutto. I percorsi (file o cartelle) limitano il ricalcolo alle foto memorizzate al loro interno |
 | `python facet.py --recompute-composition-cpu` | Ricalcola la composizione, basata su regole (CPU, qualsiasi profilo) |
 | `python facet.py --recompute-composition-gpu` | `[GPU]` Ricalcola la composizione con SAMP-Net |
-| `python facet.py --recompute-iqa` | `[GPU]` Riempie i punteggi mancanti di TOPIQ IAA, NR-Face e LIQE dalle miniature memorizzate. Attivo su ogni profilo; su CPU (`legacy`) è molto più lento. Elabora per lotti, quindi la memoria resta stabile sulle librerie grandi; si può interrompere e rieseguire in sicurezza. |
+| `python facet.py --recompute-iqa` | `[GPU]` Riempie i punteggi mancanti di TOPIQ IAA, NR-Face e LIQE dalle miniature memorizzate. Attivo su ogni profilo; su CPU (`legacy`) è molto più lento. Elabora per lotti, quindi la memoria resta stabile sulle librerie grandi; si può interrompere e rieseguire in sicurezza. Riempie anche Q-ReAlign quando [`iqa_extended.qrealign` è attivo](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Legge il testo presente nell'immagine in `ocr_text` perché la ricerca lo trovi (opzionale, vedi nota) |
 | `python facet.py --recompute-text` | Riesegue l'OCR sull'intera libreria |
 | `python facet.py --recompute-colors` | Estrae tonalità dominante e temperatura caldo/freddo in `dominant_hue` / `color_temp` (CPU, veloce) |
@@ -307,7 +307,7 @@ Quando un modello non riesce a valutare una foto:
 - **Posizionamento del soggetto**: punteggio della regola dei terzi per il centroide del soggetto.
 - **Separazione dallo sfondo**: contrasto dei bordi tra soggetto e sfondo (qualità del bokeh).
 
-La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Le schede grafiche (CUDA) e la CPU elaborano una foto alla volta: su una scheda da 16 GB, su 96 foto, una alla volta ha richiesto 0,21 s per foto con un picco di 2,32 GiB di VRAM riservata, quattro alla volta 0,20 s con 8,06 GiB. I computer Apple ne elaborano al massimo due e scendono a una dopo un errore di memoria esaurita.
+La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Le schede grafiche (CUDA) e la CPU elaborano una foto alla volta: su una scheda da 16 GB, su 96 foto, una alla volta ha richiesto 0,21 s per foto con un picco di 2,32 GiB di VRAM riservata, quattro alla volta 0,20 s con 8,06 GiB. I computer Apple ne elaborano al massimo due; se la memoria non basta per una coppia, le sue foto vengono rielaborate una alla volta.
 
 - **Una foto fallita** viene registrata come ERROR e non viene scritto nulla. Una foto mai valutata resta NULL e viene ripresa dal successivo `--recompute-saliency`; una che aveva già la salienza mantiene i suoi valori, anche con `--recompute-saliency --force`. Una nuova scansione completa (ad esempio `python facet.py --force`) memorizza NULL per essa.
 - **Una foto senza soggetto** memorizza NULL per nitidezza, posizionamento e separazione, prominenza 0.0 e un `subject_bbox` NULL (e `power_point_score` NULL dal passaggio di composizione). È un risultato definitivo; non viene misurata di nuovo.

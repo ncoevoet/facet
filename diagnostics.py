@@ -113,15 +113,13 @@ def _components_in_use(cfg, profile_name, pol):
     import importlib.util
 
     import licensing
+    from config.scoring_config import resolve_qrealign
     from processing.routing import resolve_selected_quality, route_models
 
     profile_name = profile_name or 'legacy'
     profile = cfg.get('models', {}).get('profiles', {}).get(profile_name, {})
     extended_cfg = cfg.get('iqa_extended', {})
-    qrealign = extended_cfg.get('qrealign', 'auto')
-    if isinstance(qrealign, str) and qrealign.strip().lower() == 'auto':
-        qrealign = profile_name != 'legacy'
-    extended = {'qrealign': bool(qrealign),
+    extended = {'qrealign': resolve_qrealign(cfg, profile_name, pol),
                 'aesthetic_v25': bool(extended_cfg.get('aesthetic_v25', False)),
                 'deqa': bool(extended_cfg.get('deqa', False))}
 

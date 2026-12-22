@@ -797,19 +797,18 @@ memory» en lugar de recurrir al swap, lo cual es preferible a que el Mac se ata
 porque la carga concurrente puede hacer fallar un escaneo en MPS. No hay nada que configurar; define
 `HF_DEACTIVATE_ASYNC_LOAD=0` tú mismo para recuperar la carga concurrente.
 
-**2. Desactiva los dos modelos opcionales más pesados.** Añade solo estas claves a
+**2. Desactiva el modelo opcional más pesado.** Añade solo esta clave a
 `scoring_config.json`:
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` desactiva la detección del sujeto; `qrealign` desactiva un modelo de calidad
-adicional. La estética, la composición, los rostros y la calidad técnica se siguen puntuando. Usa la clave de perfil de
+`saliency_enabled` desactiva la detección del sujeto. La estética, la composición, los rostros y la calidad técnica se siguen puntuando. Usa la clave de perfil de
 tu Mac: `"16gb"` con 32-47 GB, `"24gb"` con 48 GB o más.
+Si activaste Q-ReAlign o le diste un peso, `"iqa_extended": {"qrealign": false}` también lo desactiva; quita además el peso, o su parte se pierde en esas puntuaciones.
 
 **3. Procesa menos fotos a la vez:**
 
@@ -856,15 +855,15 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | TOPIQ NR-Face (calidad facial complementaria) | 376 MB | todos |
 | LIQE (calidad/distorsión complementaria) | 708 MB | todos |
 | timm resnet50.a1_in1k (backbone PyIQA compartido) | 102 MB | todos |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **activado por defecto** (`"auto"`) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo si hace falta** (`true`, un peso de categoría o el modo comercial); con `true` o en modo comercial también `legacy` |
 
 1. Qwen2-VL-2B solo se carga si defines `composition_model: "qwen2-vl-2b"` **y**
    `processing.mode: "single-pass"`, en sustitución de SAMP-Net/U2-Net-P. Fuera del modo comercial
    esto solo funciona en `legacy`/`8gb`: en `12gb`/`16gb`/`24gb` el modo de un solo paso recurre a multipaso,
    que no tiene paso de Qwen2-VL.
 
-Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 6,93 GB · `12gb`/`16gb` 14,55 GB ·
-`24gb` 19,32 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1).
+Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
+`24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1; incluye Q-ReAlign). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
 Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
