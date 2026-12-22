@@ -1,10 +1,13 @@
 """Capsules router — curated photo diaporamas grouped by theme."""
 
 import asyncio
+import itertools
+import json
 import logging
 import re
 import sqlite3
 import time
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -31,7 +34,14 @@ router = APIRouter(tags=["capsules"])
 
 # Per-(user, date_from, date_to) cache for full capsule list
 _capsule_cache: dict[tuple, dict] = {}
-_CACHE_TTL = _FULL_CONFIG.get("capsules", {}).get("freshness_hours", 24) * 3600
+_CACHE_TTL = _FULL_CONFIG.get("capsules", {}).get("freshness_hours", 168) * 3600
+# An empty list is what a library not scanned yet gives, so it is soon tried again. Not at once:
+# a build that finds nothing can still take seconds on a large library.
+_EMPTY_CACHE_TTL = 300
+# Date ranges and users multiply entries (~1.6 MB each on a large library) kept for a week
+_CACHE_MAX_ENTRIES = 32
+# Orders reads for eviction: a reader must not move dict keys, the sync endpoints share the cache across threads
+_use_counter = itertools.count()
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -58,9 +68,9 @@ def _current_paths_clause(paths: list[str], user_id) -> tuple[str, list]:
     """
     vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
     rejected_sql, rejected_params = hide_rejected_sql(user_id)
-    placeholders = ",".join(["?"] * len(paths))
-    return (f"path IN ({placeholders}) AND {vis_sql} AND {rejected_sql}",
-            [*paths, *vis_params, *rejected_params])
+    # One JSON parameter: a page's paths together pass SQLite's 999-variable floor.
+    return (f"path IN (SELECT value FROM json_each(?)) AND {vis_sql} AND {rejected_sql}",
+            [json.dumps(paths), *vis_params, *rejected_params])
 
 
 def _current_paths(conn, paths: list[str], user_id) -> list[str]:
@@ -69,30 +79,46 @@ def _current_paths(conn, paths: list[str], user_id) -> list[str]:
     return [p for p in paths if p in found]
 
 
-def _current_cover(capsule: dict, current: list[str]) -> Optional[str]:
+def _current_summary(capsule: dict, current: list[str]) -> dict:
+    """The capsule's metadata as it stands for the paths that still open."""
     cover = capsule.get("cover_photo_path")
-    return cover if cover in current else (current[0] if current else None)
+    summary = {**_capsule_summary(capsule), "photo_count": len(current),
+               "cover_photo_path": cover if cover in current else (current[0] if current else None)}
+    if capsule["subtitle"] == f"{capsule['photo_count']} photos":
+        summary["subtitle"] = f"{len(current)} photos"
+    return summary
 
 
-def _replace_stale_covers(conn, capsules: list[dict], summaries: list[dict], user_id) -> None:
-    """Swap a cover rejected since caching for the capsule's first current photo.
+def _current_summaries(conn, capsules: list[dict], user_id) -> list[dict]:
+    """Summaries of one page of cached capsules, checked with a single query.
 
-    Only the covers are checked up front: a page's every path could pass
-    SQLite's 999-variable floor.
+    A capsule that lost photos since the build and fell below its generator's
+    minimum is left out.
     """
-    covers = [c["cover_photo_path"] for c in capsules if c.get("cover_photo_path")]
-    if not covers:
-        return
-    current = set(_current_paths(conn, covers, user_id))
-    for capsule, summary in zip(capsules, summaries):
-        if capsule.get("cover_photo_path") and capsule["cover_photo_path"] not in current:
-            summary["cover_photo_path"] = _current_cover(
-                capsule, _current_paths(conn, capsule["params"].get("paths", []) or [capsule["cover_photo_path"]], user_id))
+    every_path = list(dict.fromkeys(p for c in capsules for p in c["params"].get("paths", [])))
+    if not every_path:
+        return []
+    openable = set(_current_paths(conn, every_path, user_id))
+    summaries = []
+    for capsule in capsules:
+        paths = capsule["params"].get("paths", [])
+        current = [p for p in paths if p in openable]
+        floor = max(1, min(capsule.get("min_photos", 1), len(paths)))
+        if len(current) >= floor:
+            summaries.append(_current_summary(capsule, current))
+    return summaries
 
 
 def _cache_key(user_id, date_from="", date_to=""):
     """Build a cache key tuple from user_id and optional date range."""
     return (user_id, date_from or "", date_to or "")
+
+
+def _is_fresh(entry, now):
+    """Within the TTL and built in the current ISO week, which dates "This Week, Years Ago"."""
+    ttl = _CACHE_TTL if entry["data"] else min(_CACHE_TTL, _EMPTY_CACHE_TTL)
+    return ((now - entry["ts"]) < ttl
+            and date.fromtimestamp(entry["ts"]).isocalendar()[:2] == date.fromtimestamp(now).isocalendar()[:2])
 
 
 def _get_cached_capsules(user_id, refresh=False, date_from="", date_to=""):
@@ -101,7 +127,8 @@ def _get_cached_capsules(user_id, refresh=False, date_from="", date_to=""):
     key = _cache_key(user_id, date_from, date_to)
     entry = _capsule_cache.get(key)
 
-    if not refresh and entry and (now - entry["ts"]) < _CACHE_TTL:
+    if not refresh and entry and _is_fresh(entry, now):
+        entry["used"] = next(_use_counter)
         return entry["data"], True
 
     # Fall back to the startup precomputed cache (user_id=None, no date filters)
@@ -109,21 +136,40 @@ def _get_cached_capsules(user_id, refresh=False, date_from="", date_to=""):
     # install the anonymous pass sees no photos, and would hand every login an empty page.
     if not refresh and user_id is not None and not date_from and not date_to:
         fallback = _capsule_cache.get(_cache_key(None))
-        if fallback and fallback["data"] and (now - fallback["ts"]) < _CACHE_TTL:
+        if fallback and fallback["data"] and _is_fresh(fallback, now):
             return fallback["data"], True
 
     return None, False
 
 
-def _set_cached_capsules(user_id, capsules, date_from="", date_to=""):
-    """Store full capsule list in per-user cache, evicting expired entries."""
+def _set_cached_capsules(user_id, capsules, built_at, date_from="", date_to=""):
+    """Store full capsule list in per-user cache, evicting expired entries.
+
+    ``built_at`` is the moment generation started, never when it ended: a list
+    built across Monday 00:00 belongs to the old week.
+    """
     now = time.time()
     # Evict expired entries to prevent unbounded growth
-    expired = [k for k, v in _capsule_cache.items() if (now - v["ts"]) >= _CACHE_TTL]
+    expired = [k for k, v in list(_capsule_cache.items()) if not _is_fresh(v, now)]
     for k in expired:
-        del _capsule_cache[k]
+        _capsule_cache.pop(k, None)
     key = _cache_key(user_id, date_from, date_to)
-    _capsule_cache[key] = {"data": capsules, "ts": now}
+    _capsule_cache[key] = {"data": capsules, "ts": built_at, "used": next(_use_counter)}
+    while len(_capsule_cache) > _CACHE_MAX_ENTRIES:
+        evictable = [item for item in list(_capsule_cache.items()) if item[0] != _cache_key(None)]
+        _capsule_cache.pop(min(evictable, key=lambda item: item[1]["used"])[0], None)
+
+
+def _build_capsules(conn, user_id, date_from="", date_to="", shuffle=False) -> list[dict]:
+    """Generate the capsule list and cache it, dated by one moment read up front."""
+    from analyzers.capsule_generator import generate_all_capsules
+
+    built_at = time.time()
+    capsules = generate_all_capsules(conn, config=_FULL_CONFIG, user_id=user_id,
+                                     date_from=date_from, date_to=date_to,
+                                     shuffle=shuffle, now=built_at)
+    _set_cached_capsules(user_id, capsules, built_at, date_from=date_from, date_to=date_to)
+    return capsules
 
 
 def _validate_date(value: str) -> str:
@@ -138,10 +184,7 @@ def _resolve_capsule(capsule_id: str, user_id, date_from="", date_to="") -> dict
     cached, hit = _get_cached_capsules(user_id, date_from=date_from, date_to=date_to)
     if not hit:
         with get_db() as conn:
-            from analyzers.capsule_generator import generate_all_capsules
-            cached = generate_all_capsules(conn, config=_FULL_CONFIG, user_id=user_id,
-                                           date_from=date_from, date_to=date_to)
-            _set_cached_capsules(user_id, cached, date_from=date_from, date_to=date_to)
+            cached = _build_capsules(conn, user_id, date_from, date_to)
 
     for c in cached:
         if c["id"] == capsule_id:
@@ -162,7 +205,7 @@ def get_capsules(
     date_from: str = Query(""),
     date_to: str = Query(""),
 ):
-    """Return available capsules (cached 1h, paginated)."""
+    """Return available capsules (cached for capsules.freshness_hours, paginated)."""
     user_id = user.user_id if user else None
     date_from = _validate_date(date_from)
     date_to = _validate_date(date_to)
@@ -171,12 +214,7 @@ def get_capsules(
     if not hit:
         with get_db() as conn:
             try:
-                from analyzers.capsule_generator import generate_all_capsules
-
-                cached = generate_all_capsules(conn, config=_FULL_CONFIG, user_id=user_id,
-                                               date_from=date_from, date_to=date_to,
-                                               shuffle=refresh)
-                _set_cached_capsules(user_id, cached, date_from=date_from, date_to=date_to)
+                cached = _build_capsules(conn, user_id, date_from, date_to, shuffle=refresh)
             except (sqlite3.Error, ValueError, TypeError, KeyError):
                 logger.exception("Failed to generate capsules")
                 raise HTTPException(status_code=500, detail="Failed to generate capsules")
@@ -184,10 +222,10 @@ def get_capsules(
     total = len(cached)
     start = (page - 1) * per_page
     end = start + per_page
-    page_capsules = cached[start:end]
-    summaries = [_capsule_summary(c) for c in page_capsules]
+    # Pages are windows over the cached list, so a left-out capsule shortens its page
+    # (possibly to nothing) without shifting the others; total still counts it.
     with get_db() as conn:
-        _replace_stale_covers(conn, page_capsules, summaries, user_id)
+        summaries = _current_summaries(conn, cached[start:end], user_id)
         attach_preview_versions(conn, summaries, 'cover_photo_path')
 
     return {
@@ -253,9 +291,7 @@ async def get_capsule_photos(
             photos.sort(key=lambda p: path_order.get(p.get("path"), 999999))
 
             current = [p["path"] for p in photos]
-            summary = {**_capsule_summary(capsule), "photo_count": len(current),
-                       "cover_photo_path": _current_cover(capsule, current)}
-            return {"photos": photos, "capsule": summary}
+            return {"photos": photos, "capsule": _current_summary(capsule, current)}
 
     except HTTPException:
         raise
@@ -278,7 +314,6 @@ def save_capsule_as_album(
     capsule = _resolve_capsule(capsule_id, user_id, date_from=date_from, date_to=date_to)
 
     name = capsule["title"]
-    description = capsule.get("subtitle", "")
 
     with get_db() as conn:
         try:
@@ -287,7 +322,8 @@ def save_capsule_as_album(
                 paths = _current_paths(conn, paths, user_id)
             if not paths:
                 raise HTTPException(status_code=400, detail="Capsule has no photos")
-            cover_path = _current_cover(capsule, paths)
+            summary = _current_summary(capsule, paths)
+            description, cover_path = summary["subtitle"], summary["cover_photo_path"]
             cursor = conn.execute(
                 """INSERT INTO albums (user_id, name, description, is_smart, cover_photo_path)
                    VALUES (?, ?, ?, 0, ?)""",

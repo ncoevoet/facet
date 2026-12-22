@@ -866,7 +866,7 @@ Facet genera cápsulas a partir de tu biblioteca:
 - **Seasonal Palette**: fotos agrupadas por estación + año
 - **Golden Collection**: el 1 % superior por puntuación agregada
 - **Color Story**: grupos visualmente similares mediante agrupación de embeddings CLIP
-- **This Week, Years Ago**: "En este día" ampliado a ±3 días
+- **This Week, Years Ago**: "En este día" ampliado a la semana natural, de lunes a domingo
 - **Location**: grupos de fotos geoetiquetadas con nombres de lugar
 - **Favorites**: fotos favoritas agrupadas por año y estación
 - **Basadas en dimensiones**: por cámara, objetivo, categoría, patrón de composición, rango de distancia focal, hora del día, valoración por estrellas y combinaciones
@@ -885,7 +885,7 @@ Haz clic en la tarjeta de una cápsula para iniciar una presentación:
 
 ### Frescura
 
-Las cápsulas rotan según un horario (por defecto: 24 horas). **Regenerar** en la cabecera las actualiza ahora. Vuelve a abrir una cápsula para reproducir su selección de fotos actualizada.
+Las cápsulas se reconstruyen según un horario (por defecto: una vez por semana, 168 horas, con cambio el lunes) y al arrancar el visor. **Regenerar** en la cabecera las actualiza ahora. Vuelve a abrir una cápsula para reproducir su selección de fotos actualizada. Las fotos enviadas a la papelera, movidas o marcadas como desaparecidas nunca llenan una cápsula. Entre dos reconstrucciones, los recuentos y las portadas de la lista siguen lo que aún se puede abrir, y una cápsula que se queda con menos fotos de las que necesita no aparece.
 
 ### Geocodificación inversa
 

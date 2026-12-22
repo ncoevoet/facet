@@ -866,7 +866,7 @@ Facet erzeugt Kapseln aus Ihrer Bibliothek:
 - **Saisonale Palette** — nach Jahreszeit + Jahr gruppierte Fotos
 - **Goldene Sammlung** — die besten 1 % nach Gesamtwertung
 - **Farbgeschichte** — visuell ähnliche Gruppen per CLIP-Embedding-Clustering
-- **Diese Woche, vor Jahren** — erweitertes „Heute vor Jahren“ über ±3 Tage
+- **Diese Woche, vor Jahren** — „Heute vor Jahren“, erweitert auf die Kalenderwoche von Montag bis Sonntag
 - **Ort** — mit Geodaten versehene Fotocluster mit Ortsnamen
 - **Favoriten** — Favoriten, nach Jahr und Jahreszeit gruppiert
 - **Dimensionsbasiert** — nach Kamera, Objektiv, Kategorie, Kompositionsmuster, Brennweitenbereich, Tageszeit, Sternebewertung und Kombinationen
@@ -885,7 +885,7 @@ Klicken Sie auf eine Kapselkarte, um eine Diashow zu starten:
 
 ### Aktualität
 
-Kapseln rotieren nach einem Zeitplan (Standard: 24 Stunden). **Neu erzeugen** in der Kopfzeile aktualisiert sie sofort. Öffnen Sie eine Kapsel erneut, um die aktualisierte Fotoauswahl abzuspielen.
+Kapseln werden nach einem Zeitplan neu erzeugt (Standard: einmal pro Woche, 168 Stunden, Wechsel am Montag) sowie beim Start des Viewers. **Neu erzeugen** in der Kopfzeile aktualisiert sie sofort. Öffnen Sie eine Kapsel erneut, um die aktualisierte Fotoauswahl abzuspielen. Fotos, die in den Papierkorb gelegt, verschoben oder als fehlend markiert wurden, füllen nie eine Kapsel. Zwischen zwei Neuerzeugungen richten sich Anzahl und Titelbild in der Liste nach dem, was sich noch öffnen lässt, und eine Kapsel, der dadurch zu wenige Fotos bleiben, wird nicht aufgeführt.
 
 ### Umgekehrte Geocodierung
 

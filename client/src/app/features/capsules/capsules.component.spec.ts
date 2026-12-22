@@ -66,6 +66,14 @@ describe('CapsulesComponent', () => {
     expect(internals().hasMore()).toBe(true);
   });
 
+  it('rechecks the scroll sentinel after a page, which may come back empty', async () => {
+    const recheck = vi.fn();
+    internals().scrollSentinel = () => ({ recheck });
+    mockApi.get.mockReturnValueOnce(of({ ...mockCapsulesResponse, capsules: [] }));
+    await internals().loadCapsules();
+    await vi.waitFor(() => expect(recheck).toHaveBeenCalled());
+  });
+
   it('loadMore advances the page and reloads when more are available', () => {
     internals().hasMore.set(true);
     internals().loading.set(false);
@@ -159,6 +167,49 @@ describe('CapsulesComponent', () => {
       fixture.detectChanges();
       return fixture;
     };
+
+    const regenerate = async (fixture: Awaited<ReturnType<typeof mount>>) => {
+      TestBed.inject(CapsuleFiltersService).regenerate.update(value => value + 1);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    it('regenerates an empty grid', async () => {
+      mockApi.get.mockReturnValueOnce(of({ ...mockCapsulesResponse, capsules: [], total: 0, has_more: false }));
+      const fixture = await mount('');
+      expect(fixture.nativeElement.textContent).toContain(I18N.capsules.empty);
+
+      await regenerate(fixture);
+
+      expect(mockApi.get).toHaveBeenLastCalledWith('/capsules', expect.objectContaining({ refresh: true }));
+      expect(internals().capsules().length).toBe(1);
+    });
+
+    it('sends no second request while the first load is in flight', async () => {
+      mockApi.get.mockReturnValueOnce(new Subject());
+      const fixture = await mount('');
+
+      await regenerate(fixture);
+
+      expect(mockApi.get).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the empty message back while more pages may come, and regenerates when they fail', async () => {
+      vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
+      mockApi.get.mockReturnValueOnce(of({ ...mockCapsulesResponse, capsules: [] }));
+      const fixture = await mount('');
+      expect(fixture.nativeElement.textContent).not.toContain(I18N.capsules.empty);
+
+      mockApi.get.mockReturnValueOnce(throwError(() => new Error('boom')));
+      internals().loadMore();
+      await fixture.whenStable();
+      mockApi.get.mockClear();
+      await regenerate(fixture);
+
+      expect(mockApi.get).toHaveBeenCalledWith('/capsules', expect.objectContaining({ page: 1, refresh: true }));
+      vi.unstubAllGlobals();
+    });
 
     it.each(['', '2026-01-01'])('loads an initial date range once: %s', async from => {
       await mount(from);

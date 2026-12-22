@@ -2134,8 +2134,9 @@ Diaporamas de fotos curados agrupados por tema, generados a partir de tu bibliot
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2153,7 +2154,6 @@ Diaporamas de fotos curados agrupados por tema, generados a partir de tu bibliot
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2174,8 +2174,9 @@ Diaporamas de fotos curados agrupados por tema, generados a partir de tu bibliot
 | `max_photo_overlap` | `0.2` | Fracción máxima de fotos compartidas entre dos cápsulas antes de que la deduplicación elimine una |
 | `mmr_lambda` | `0.5` | Peso de diversidad MMR: 0=maximizar diversidad, 1=maximizar calidad |
 | `mmr_moment_weight` | `0.0` | Peso opcional que combina el `narrative_moment_confidence` de cada foto en la selección MMR de la cápsula. `0.0` = comportamiento sin cambios |
-| `freshness_hours` | `24` | TTL de la caché y periodo de rotación de las fotos de portada y las cápsulas semilladas |
+| `freshness_hours` | `168` | TTL de la caché y periodo de rotación de las fotos de portada y las cápsulas semilladas. La lista terminada se guarda en memoria, así que también se reconstruye al arrancar el visor; las fotos nuevas entran en la siguiente reconstrucción o con el botón de actualizar de la página. Las rotaciones semanales cambian el lunes a las 00:00, hora del servidor, y la lista nunca pasa a una semana nueva. Una lista vacía solo se conserva 5 minutos |
 | `reverse_geocoding` | `true` | Activar la geocodificación inversa sin conexión para los títulos de las cápsulas de ubicación/viaje (requiere el paquete `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Número máximo de cápsulas creadas a partir de columnas de la base de datos (año, cámara, objetivo, etiqueta, ... y sus combinaciones) |
 
 ### Tipos de cápsula
 
@@ -2186,7 +2187,7 @@ Diaporamas de fotos curados agrupados por tema, generados a partir de tu bibliot
 | `seasonal` | Fotos agrupadas por estación + año |
 | `golden` | El 1 % superior por puntuación agregada |
 | `color_story` | Grupos visualmente similares mediante agrupación de embeddings CLIP |
-| `this_week` | "Esta semana, hace años": un "Un día como hoy" ampliado a ±3 días |
+| `this_week` | "Esta semana, hace años": un "Un día como hoy" ampliado a la semana natural, de lunes a domingo |
 | `location` | Grupos de fotos geoetiquetadas con nombres de lugar geocodificados inversamente |
 | `person_pair` | Parejas de personas con nombre que aparecen juntas |
 | `seeded` | Descubrimiento basado en semillas por tiempo, similitud, persona, etiqueta, ubicación, ambiente |
