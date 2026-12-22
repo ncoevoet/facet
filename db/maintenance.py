@@ -9,13 +9,14 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import shlex
 import shutil
 import sqlite3
-import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 
@@ -102,8 +103,89 @@ def is_path_deleted(path):
     return _classify_missing_path(path) == _PATH_DELETED
 
 
+def _make_private_directory(parent, prefix):
+    """Create a fresh 0700 directory in ``parent``.
+
+    Not ``tempfile.mkdtemp``: on Windows it takes a refused create for a name
+    collision and retries billions of times.
+    """
+    while True:
+        directory = str(parent / f'{prefix}{secrets.token_hex(4)}')
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            continue
+        return directory
+
+
+def _remove_private_directory(directory, remove):
+    """Remove a directory from _make_private_directory, warning when it stays."""
+    # A cleanup failure must neither hide the body's error nor turn completed
+    # work into one.
+    with suppress(OSError):
+        remove(directory)
+    if os.path.lexists(directory):
+        logger.warning("Could not remove temporary directory %s; remove it once no database command runs",
+                       directory)
+
+
+@contextmanager
+def _temp_files_beside(conn):
+    """Make SQLite write its temporary files into a private folder beside the database.
+
+    VACUUM builds a second copy of the library in a temporary file, which by
+    default lands on the system drive. ``temp_store_directory`` is the one
+    setting that works on every platform: SQLite reads ``SQLITE_TMPDIR`` once,
+    when it initialises, so setting it from Python is too late on Linux and
+    macOS. The pragma is deprecated and process-wide, so it is restored on exit
+    and only single-threaded commands may use this. It refuses a folder with the
+    Windows read-only flag (common on Pictures and Documents), hence a new
+    subfolder rather than the database's own folder.
+
+    Yields ``(database_file, moved)``. ``database_file`` is the path SQLite has
+    open, with symlinks resolved where the write-ahead log follows them; ``moved``
+    is False when this SQLite build ignores the pragma.
+
+    Raises:
+        RuntimeError: the folder beside the database cannot be written.
+    """
+    database_file = next(row[2] for row in conn.execute('PRAGMA database_list') if row[1] == 'main')
+
+    def current():
+        row = conn.execute('PRAGMA temp_store_directory').fetchone()
+        return row[0] if row else ''
+
+    def assign(value):
+        quoted = value.replace("'", "''")
+        conn.execute(f"PRAGMA temp_store_directory = '{quoted}'")
+
+    try:
+        # A short name: the export vacuums inside its own private folder, and Windows
+        # limits the whole path to 260 characters.
+        directory = _make_private_directory(Path(database_file).absolute().parent, '.vacuum-')
+    except OSError as ex:
+        raise RuntimeError(
+            f'Cannot vacuum {database_file}: no temporary folder can be created beside it '
+            f'({ex.strerror or ex}). Make its folder writable and retry.') from ex
+    try:
+        previous = current()
+        assign(directory)
+        try:
+            yield database_file, current() == directory
+        finally:
+            assign(previous)
+    finally:
+        # rmdir: only ever our own, empty folder.
+        _remove_private_directory(directory, os.rmdir)
+
+
 def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
     """Run VACUUM to reclaim space and defragment the database.
+
+    The working copy goes to a temporary file beside the database, not to
+    memory. Refuses to start unless that volume has room for the copy and the
+    write-ahead log, each as large as the data; when its free space cannot be
+    read, warns and goes on, since a VACUUM that fills the disk rolls back.
 
     Args:
         db_path: Path to SQLite database
@@ -111,6 +193,10 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
 
     Returns:
         Tuple of (old_size, new_size) in bytes
+
+    Raises:
+        RuntimeError: not enough free disk space, or the database's folder cannot
+            be written; the database is not touched.
     """
     old_size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
 
@@ -118,14 +204,9 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
         logger.info("Running VACUUM on %s...", db_path)
         logger.info("  Before: %.2f MB", old_size / 1024 / 1024)
 
-    conn = sqlite3.connect(db_path)
-    # busy_timeout lets VACUUM wait for a concurrent viewer reader instead of
-    # failing instantly with "database is locked"; isolation_level=None keeps
-    # VACUUM out of an implicit transaction (it cannot run inside one).
-    conn.isolation_level = None
-    apply_pragmas(conn)
-    conn.execute("VACUUM")
-    conn.close()
+    # closing(): a failed or refused VACUUM must not leave the connection open.
+    with closing(sqlite3.connect(db_path)) as conn:
+        _vacuum_in_place(conn)
 
     new_size = os.path.getsize(db_path)
 
@@ -138,6 +219,39 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
             logger.info("  No space reclaimed (database was already compacted)")
 
     return old_size, new_size
+
+
+def _vacuum_in_place(conn):
+    # busy_timeout lets VACUUM wait for a concurrent viewer reader instead of
+    # failing instantly with "database is locked"; isolation_level=None keeps
+    # VACUUM out of an implicit transaction (it cannot run inside one).
+    conn.isolation_level = None
+
+    def pragma(name):
+        return conn.execute(f"PRAGMA {name}").fetchone()[0]
+
+    # First, so that an unwritable folder is refused before anything writes to it.
+    with _temp_files_beside(conn) as (database_file, moved):
+        apply_pragmas(conn)
+        # apply_pragmas asks for in-memory temp storage, under which VACUUM holds
+        # its whole copy of the database in RAM.
+        conn.execute("PRAGMA temp_store = FILE")
+        live_bytes = (pragma('page_count') - pragma('freelist_count')) * pragma('page_size')
+        if not moved:
+            logger.warning("  This SQLite build cannot move its temporary files; VACUUM also needs "
+                           "~%.1f GB free in the system temp folder", live_bytes / 1e9)
+        # The temporary copy and the write-ahead log that carries it back.
+        try:
+            ok, free, required = check_disk_space(database_file, 2 * live_bytes, margin=1.1)
+        except OSError as ex:
+            logger.warning("  Cannot read the free space for %s (%s); VACUUM needs ~%.1f GB there",
+                           database_file, ex, 2.2 * live_bytes / 1e9)
+        else:
+            if not ok:
+                raise RuntimeError(
+                    f'Not enough free space to vacuum {database_file}: need ~{required / 1e9:.1f} GB '
+                    f'on its drive, only {free / 1e9:.1f} GB free')
+        conn.execute("VACUUM")
 
 
 def analyze_database(db_path='photo_scores_pro.db', verbose=True):
@@ -206,15 +320,11 @@ def _private_database_path(target_path, purpose):
     readable as any other new database. Everything is removed on every exit.
     """
     target = Path(target_path).absolute()
-    directory = tempfile.mkdtemp(prefix=f'.{target.name}.{purpose}-', dir=target.parent)
+    directory = _make_private_directory(target.parent, f'.{target.name}.{purpose}-')
     try:
         yield os.path.join(directory, target.name)
     finally:
-        # A cleanup failure must neither hide the body's error nor turn a
-        # completed publication into one.
-        shutil.rmtree(directory, ignore_errors=True)
-        if os.path.lexists(directory):
-            logger.warning("Could not remove temporary directory %s; remove it once no export runs", directory)
+        _remove_private_directory(directory, partial(shutil.rmtree, ignore_errors=True))
 
 
 def _sqlite_backup(source, destination, pages):
@@ -1675,7 +1785,9 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
     # VACUUM + ANALYZE
     if verbose:
         logger.info("  Running VACUUM...")
-    dst_conn.execute("VACUUM")
+    # The export's space check counts VACUUM's temporary file on the output volume.
+    with _temp_files_beside(dst_conn):
+        dst_conn.execute("VACUUM")
     if verbose:
         logger.info("  Running ANALYZE...")
     dst_conn.execute("ANALYZE")

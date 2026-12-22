@@ -539,9 +539,9 @@ Both interactive repairs and `--auto-fix` take the library lock and check the is
 | `python database.py --refresh-stats` | Refresh the statistics cache |
 | `python database.py --compact-config` | Drop every value equal to the shipped default from `scoring_config.json` (takes a `0600` backup first) |
 | `python database.py --stats-info` | Show cache status and age |
-| `python database.py --vacuum` | Reclaim space, defragment |
+| `python database.py --vacuum` | Reclaim space, defragment. Needs free space on the database’s drive: about 2.2 times the data’s size |
 | `python database.py --analyze` | Update query planner statistics |
-| `python database.py --optimize` | Run VACUUM and ANALYZE |
+| `python database.py --optimize` | Run VACUUM and ANALYZE (same free space as `--vacuum`) |
 | `python database.py --backup` | Write a timestamped, WAL-safe snapshot (keeps `--keep N`, default 3) |
 | `python database.py --export-viewer-db` | Export a lightweight viewer database (no BLOBs, smaller thumbnails; incremental) |
 | `python database.py --export-viewer-db --force-export` | Force a full re-export |

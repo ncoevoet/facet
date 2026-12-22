@@ -539,9 +539,9 @@ Tanto las reparaciones interactivas como `--auto-fix` toman el bloqueo de la bib
 | `python database.py --refresh-stats` | Actualiza la caché de estadísticas |
 | `python database.py --compact-config` | Elimina de `scoring_config.json` todo valor igual al predeterminado distribuido (toma antes una copia de seguridad en `0600`) |
 | `python database.py --stats-info` | Muestra el estado y la antigüedad de la caché |
-| `python database.py --vacuum` | Recupera espacio y desfragmenta |
+| `python database.py --vacuum` | Recupera espacio y desfragmenta. Necesita espacio libre en la unidad de la base de datos: unas 2,2 veces el tamaño de los datos |
 | `python database.py --analyze` | Actualiza las estadísticas del planificador de consultas |
-| `python database.py --optimize` | Ejecuta VACUUM y ANALYZE |
+| `python database.py --optimize` | Ejecuta VACUUM y ANALYZE (mismo espacio libre que `--vacuum`) |
 | `python database.py --backup` | Escribe una instantánea con marca de tiempo y segura para WAL (conserva `--keep N`, 3 por defecto) |
 | `python database.py --export-viewer-db` | Exporta una base de datos ligera para el visor (sin BLOB, miniaturas más pequeñas; incremental) |
 | `python database.py --export-viewer-db --force-export` | Fuerza una reexportación completa |
