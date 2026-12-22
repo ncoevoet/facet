@@ -562,10 +562,13 @@ def main():
         rebuild_fts(args.db)
     elif args.populate_vec:
         populate_vec_table(args.db)
-    elif args.optimize:
-        optimize_database(args.db, verbose=True)
-    elif args.vacuum:
-        vacuum_database(args.db, verbose=True)
+    elif args.optimize or args.vacuum:
+        compact = optimize_database if args.optimize else vacuum_database
+        try:
+            compact(args.db, verbose=True)
+        except RuntimeError as ex:
+            logger.error("%s", ex)
+            sys.exit(1)
     elif args.analyze:
         analyze_database(args.db, verbose=True)
     elif args.backup:

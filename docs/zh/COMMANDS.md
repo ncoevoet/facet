@@ -539,9 +539,9 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python database.py --refresh-stats` | 刷新统计缓存 |
 | `python database.py --compact-config` | 从 `scoring_config.json` 中删除所有等于随程序分发的默认值的值（先做一份 `0600` 备份） |
 | `python database.py --stats-info` | 显示缓存状态和时效 |
-| `python database.py --vacuum` | 回收空间、整理碎片 |
+| `python database.py --vacuum` | 回收空间、整理碎片。数据库所在磁盘需要有约为数据大小 2.2 倍的可用空间 |
 | `python database.py --analyze` | 更新查询规划器统计信息 |
-| `python database.py --optimize` | 运行 VACUUM 和 ANALYZE |
+| `python database.py --optimize` | 运行 VACUUM 和 ANALYZE（所需可用空间与 `--vacuum` 相同） |
 | `python database.py --backup` | 写入带时间戳、WAL 安全的快照（保留 `--keep N` 份，默认 3） |
 | `python database.py --export-viewer-db` | 导出轻量的查看器数据库（无 BLOB、缩略图更小；增量） |
 | `python database.py --export-viewer-db --force-export` | 强制完整重新导出 |
