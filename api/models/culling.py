@@ -71,7 +71,9 @@ class CullingGroupsResponse(BaseModel):
     core. A field-by-field union model would either 500 on whichever shape it
     was not built from, or duplicate every fetcher's dict-building logic here
     just to keep it in sync -- exactly the "tidy the handler to fit the model"
-    the phase rules out. The outer pagination envelope is still fully typed.
+    the phase rules out. The outer envelope is still fully typed:
+    ``total_groups`` counts the feed the page was read from, and ``next_cursor``
+    is null on its last page.
 
     Every photo in a page also carries the caller's ``is_rejected``, ``is_favorite`` and ``is_kept`` (0/1
     ints, SQLite has no boolean) and ``star_rating`` (0-5), from ``user_preferences`` in multi-user mode and the
@@ -80,9 +82,8 @@ class CullingGroupsResponse(BaseModel):
 
     groups: list[dict[str, Any]]
     total_groups: int
-    page: int
     per_page: int
-    total_pages: int
+    next_cursor: Optional[str]
 
 
 class CullPlanRequest(BaseModel):

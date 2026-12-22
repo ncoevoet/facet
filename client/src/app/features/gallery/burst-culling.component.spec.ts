@@ -62,9 +62,8 @@ describe('BurstCullingComponent', () => {
       },
     ],
     total_groups: 2,
-    page: 1,
     per_page: 20,
-    total_pages: 1,
+    next_cursor: null,
   };
 
   beforeEach(() => {
@@ -243,6 +242,43 @@ describe('BurstCullingComponent', () => {
       expect(thumbs()[0].getAttribute('aria-label')).toBe(nextGroup.photos[0].filename);
       expect(nextGroup.photos[rendered['effectiveLightboxIndex']()].path).toBe(chosenPath);
       fixture.destroy();
+    });
+  });
+
+  describe('second read from the start', () => {
+    it('shows the loading spinner, not the finished message, while every shown group is closed', async () => {
+      const fixture = TestBed.createComponent(BurstCullingComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const cull = fixture.debugElement.injector.get(CullingStore);
+      await cull.loadGroups();
+      cull.hiddenGroups.set(new Set(cull.groups().map(g => cull.groupKey(g))));
+      cull.loadingMore.set(true);
+      fixture.detectChanges();
+      const page: HTMLElement = fixture.nativeElement;
+      expect(page.querySelector('[data-culling-loading]')).not.toBeNull();
+      expect(page.textContent).not.toContain('culling.no_bursts');
+      cull.loadingMore.set(false);
+      fixture.detectChanges();
+      expect(page.querySelector('[data-culling-loading]')).toBeNull();
+      expect(page.textContent).toContain('culling.no_bursts');
+    });
+
+    it('offers the next page, not the finished message, when it failed to load with nothing left to show', async () => {
+      const fixture = TestBed.createComponent(BurstCullingComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const cull = fixture.debugElement.injector.get(CullingStore);
+      await cull.loadGroups();
+      const loadMore = vi.spyOn(cull, 'loadMore').mockResolvedValue();
+      cull.nextCursor.set('c1');
+      cull.hiddenGroups.set(new Set(cull.groups().map(g => cull.groupKey(g))));
+      fixture.detectChanges();
+      loadMore.mockClear();
+      const page: HTMLElement = fixture.nativeElement;
+      expect(page.textContent).not.toContain('culling.no_bursts');
+      page.querySelector<HTMLButtonElement>('[data-culling-load-more]')!.click();
+      expect(loadMore).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -431,7 +467,7 @@ describe('BurstCullingComponent', () => {
     it('should load culling groups from API', async () => {
       await store.loadGroups();
 
-      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ page: 1, per_page: 20, exclude_rejected: true }));
+      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ per_page: 20, exclude_rejected: true }));
       expect(store.groups()).toHaveLength(2);
       expect(store.totalGroups()).toBe(2);
       expect(store.loading()).toBe(false);
@@ -442,7 +478,7 @@ describe('BurstCullingComponent', () => {
       (component as any).onExcludeRejectedChange(false);
 
       expect(store.excludeRejected()).toBe(false);
-      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ page: 1, per_page: 20, exclude_rejected: false }));
+      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ per_page: 20, exclude_rejected: false }));
     });
 
     it('should auto-select best photo in each group', async () => {
@@ -456,7 +492,7 @@ describe('BurstCullingComponent', () => {
     it('should not create selection entry for groups without best_path', async () => {
       mockApi.get.mockReturnValue(of({
         groups: [{ group_id: 10, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }],
-        total_groups: 1, page: 1, per_page: 20, total_pages: 1,
+        total_groups: 1, per_page: 20, next_cursor: null,
       }));
 
       await store.loadGroups();
@@ -492,7 +528,7 @@ describe('BurstCullingComponent', () => {
 
     it('stops paging when a page fails instead of re-requesting it', async () => {
       await store.loadGroups();
-      store.totalPages.set(3);
+      store.nextCursor.set('c1');
       mockApi.get.mockClear();
       mockApi.get.mockReturnValue(throwError(() => new Error('down')));
       await expect(show('burst', 99)).rejects.toMatchObject({ code: 'not_found' });
@@ -501,14 +537,14 @@ describe('BurstCullingComponent', () => {
 
     it('waits for a load already in flight rather than racing it', async () => {
       await store.loadGroups();
-      store.totalPages.set(2);
+      store.nextCursor.set('c1');
       const pending = new Subject<unknown>();
       TestBed.tick(); // Settle the scope picker before counting the paging requests.
       mockApi.get.mockClear();
       mockApi.get.mockReturnValue(pending);
       const scrolled = store.loadMore() as Promise<void>;
       const asked = show('burst', 3);
-      pending.next({ groups: [{ group_id: 3, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }], total_groups: 3, page: 2, per_page: 20, total_pages: 2 });
+      pending.next({ groups: [{ group_id: 3, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }], total_groups: 3, per_page: 20, next_cursor: null });
       pending.complete();
       await scrolled;
       await expect(asked).resolves.toMatchObject({ group_id: 3 });
@@ -628,7 +664,7 @@ describe('BurstCullingComponent', () => {
           { path: '/s2.jpg', filename: 's2.jpg', aggregate: 6, aesthetic: 5, tech_sharpness: 5, is_blink: 0, is_burst_lead: 0, date_taken: culled.end, burst_score: 5 },
         ],
       }],
-      total_groups: 1, page: 1, per_page: 20, total_pages: 1,
+      total_groups: 1, per_page: 20, next_cursor: null,
     };
     let navigate: Mock;
     /** GET /scenes answers `pages` in order, one page per request. */
@@ -721,7 +757,7 @@ describe('BurstCullingComponent', () => {
     it('does not skip onwards from a scene that arrived with nothing left to review', async () => {
       mockApi.get.mockImplementation((url: string) => of(url === '/scenes'
         ? { scenes: [following], total: 1, page: 1, per_page: 100, total_pages: 1 }
-        : { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 }));
+        : { groups: [], total_groups: 0, per_page: 20, next_cursor: null }));
       await store.loadGroups();
       await settle();
 
@@ -1189,14 +1225,14 @@ describe('BurstCullingComponent', () => {
   describe('sort', () => {
     it('defaults to easiest and passes the sort mode in request params', () => {
       expect(store.sortMode()).toBe('easiest');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ sort: 'easiest' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ sort: 'easiest' }));
     });
 
     it('onSortChange updates the mode and reloads from page 1', () => {
       const spy = vi.spyOn(store, 'loadGroups');
       component['onSortChange']('recent');
       expect(store.sortMode()).toBe('recent');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ sort: 'recent' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ sort: 'recent' }));
       expect(spy).toHaveBeenCalled();
     });
 
@@ -1209,14 +1245,14 @@ describe('BurstCullingComponent', () => {
   describe('group_by granularity', () => {
     it('defaults to "all" and passes group_by in request params', () => {
       expect(store.groupBy()).toBe('all');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ group_by: 'all' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ group_by: 'all' }));
     });
 
     it('onGroupByChange updates the granularity, persists it, and reloads from page 1', () => {
       const spy = vi.spyOn(store, 'loadGroups');
       component['onGroupByChange']('scene');
       expect(store.groupBy()).toBe('scene');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ group_by: 'scene' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ group_by: 'scene' }));
       expect(localStorage.getItem('facet_culling_group_by')).toBe('scene');
       expect(spy).toHaveBeenCalled();
     });
@@ -4011,7 +4047,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
   const scrollIntoView = Element.prototype.scrollIntoView;
 
   const emptyFeed = {
-    groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1,
+    groups: [], total_groups: 0, per_page: 20, next_cursor: null,
   };
   const preview = {
     groups_processed: 3, kept: 4, rejected: 5, highlights_added: 0,
@@ -4760,7 +4796,7 @@ describe('BurstCullingComponent swipe-to-decide (rendered, touch)', () => {
     group_id: 1, type: 'burst' as const, reason: '', best_path: '/s1.jpg', count: 3,
     photos: [photo('/s1.jpg'), photo('/s2.jpg'), photo('/s3.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   /** jsdom lays nothing out, so the gesture is given a width to measure against. */
   const PANE_WIDTH = 400;
@@ -5013,7 +5049,7 @@ describe('BurstCullingComponent compare panes (rendered)', () => {
     group_id: 1, type: 'burst' as const, reason: '', best_path: '/c1.jpg', count: 2,
     photos: [photo('/c1.jpg'), photo('/c2.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   beforeEach(() => {
     localStorage.clear();
@@ -5166,7 +5202,7 @@ describe('BurstCullingComponent progressive darkroom frames (rendered)', () => {
     group_id: 1, type: 'burst', reason: '', best_path: '/p0.jpg', count: 3,
     photos: [photo('/p0.jpg'), photo('/p1.jpg'), photo('/p2.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
   const srcs = () => FakeImage.instances.map(i => i.src).filter(Boolean);
 
   beforeEach(() => {
@@ -5514,7 +5550,7 @@ describe('BurstCullingComponent date range', () => {
   let navigate: Mock;
   let urlGetter: { mockReturnValue: (v: string) => void };
   const scrollIntoView = Element.prototype.scrollIntoView;
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   const mount = (query: Record<string, string> = {}, url = '/culling'): void => {
     TestBed.configureTestingModule({

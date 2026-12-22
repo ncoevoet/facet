@@ -17,10 +17,8 @@ from unittest import mock
 
 import pytest
 
-from api.routers.burst_culling import (
-    _auto_keep_split,
-    _culling_groups_cache,
-)
+from api.routers import burst_culling
+from api.routers.burst_culling import _auto_keep_split
 
 
 # Burst group 1: burst_score 9.15 / 8.30 / 4.05 (weights .4/.25/.2/.15, no blink).
@@ -332,7 +330,7 @@ class TestSceneGroups:
 
 
 class TestCacheInvalidation:
-    def test_apply_clears_memo_and_stats_cache_rows(self, edition_client):
+    def test_apply_outdates_computed_feeds_and_clears_stats_cache_rows(self, edition_client):
         conn = _db()
         conn.execute(
             "INSERT INTO stats_cache (key, value, updated_at) VALUES ('scenes_x', '[]', ?)",
@@ -341,18 +339,15 @@ class TestCacheInvalidation:
             "INSERT INTO stats_cache (key, value, updated_at) VALUES ('similarity_groups_x', '[]', ?)",
             (time.time(),))
         conn.commit()
-        _culling_groups_cache['sentinel'] = (time.time(), [])
-        try:
-            resp, _ = _post(edition_client, conn, {
-                "group_by": "burst", "strictness": 50, "dry_run": False,
-            })
-            assert resp.status_code == 200
-            assert _culling_groups_cache == {}
-            keys = {r["key"] for r in conn.execute("SELECT key FROM stats_cache").fetchall()}
-            assert not any(k.startswith("scenes_") for k in keys)
-            assert not any(k.startswith("similarity_groups_") for k in keys)
-        finally:
-            _culling_groups_cache.clear()
+        generation = burst_culling._culling_groups_generation
+        resp, _ = _post(edition_client, conn, {
+            "group_by": "burst", "strictness": 50, "dry_run": False,
+        })
+        assert resp.status_code == 200
+        assert burst_culling._culling_groups_generation > generation
+        keys = {r["key"] for r in conn.execute("SELECT key FROM stats_cache").fetchall()}
+        assert not any(k.startswith("scenes_") for k in keys)
+        assert not any(k.startswith("similarity_groups_") for k in keys)
 
     def test_dry_run_leaves_caches_alone(self, edition_client):
         conn = _db()

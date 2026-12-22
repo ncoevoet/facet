@@ -167,13 +167,13 @@ def _reset_place_search():
 
 @pytest.fixture(autouse=True)
 def _reset_culling_groups_cache():
-    """The culling-groups memo is process-global with a 45 s TTL: a result one test
-    computed (an empty feed, say) would otherwise be served to the next test that
-    asks with the same parameters."""
-    from api.routers.burst_culling import _invalidate_culling_groups_cache
-    _invalidate_culling_groups_cache()
+    """The computed culling feeds are process-global: a result one test computed (an
+    empty feed, say) would otherwise be served to the next test that asks with the
+    same parameters."""
+    from api.routers.burst_culling import reset_culling_groups_cache
+    reset_culling_groups_cache()
     yield
-    _invalidate_culling_groups_cache()
+    reset_culling_groups_cache()
 
 
 @pytest.fixture(autouse=True)
