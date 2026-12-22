@@ -52,9 +52,19 @@ DATE_ADDED_KEEP_SET = ("date_added=COALESCE(photos.date_added, "
                        "replace(photos.scanned_at, ' ', 'T') || 'Z', excluded.date_added)")
 
 
+# A full save keeps the stored Q-ReAlign score only when the model was not planned for this run
+# (``:qrealign_planned``) and the picture is the one that was scored: same perceptual hash and same
+# file size (a row from before file_size existed has none to compare).
+QREALIGN_KEEP_SET = (
+    "qrealign_score=COALESCE(excluded.qrealign_score, CASE WHEN NOT :qrealign_planned"
+    " AND photos.phash = excluded.phash"
+    " AND COALESCE(photos.file_size, excluded.file_size) IS excluded.file_size"
+    " THEN photos.qrealign_score END)")
+
+
 def _manual_override_set(c):
-    """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan,
-    and ``date_added`` is only ever filled."""
+    """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan, and
+    ``date_added`` is only ever filled."""
     if c == 'date_added':
         return DATE_ADDED_KEEP_SET
     if c in ('gps_latitude', 'gps_longitude'):
@@ -82,7 +92,8 @@ def _photos_upsert(insert_sql):
     """
     cols_match = _re.search(r'INTO\s+photos\s*\((.*?)\)\s*VALUES', insert_sql, _re.S | _re.I)
     columns = [c.strip() for c in cols_match.group(1).split(',')]
-    updates = ', '.join(_manual_override_set(c) for c in columns if c != 'path')
+    updates = ', '.join(QREALIGN_KEEP_SET if c == 'qrealign_score' else _manual_override_set(c)
+                        for c in columns if c != 'path')
     base = _re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO\s+photos', 'INSERT INTO photos', insert_sql, flags=_re.I)
     return f"{base}\nON CONFLICT(path) DO UPDATE SET {updates}"
 
@@ -2559,9 +2570,8 @@ class Facet:
         Q-ReAlign is a native ``transformers`` scorer (no pyiqa); when
         ``iqa_extended.qrealign`` resolves to enabled it slots into the same
         VRAM-aware multi-pass scoring as the base models (writing the
-        qrealign_score column). Its default is ``"auto"``,
-        which is on for every profile but legacy — at ~3GB it fits from the 8gb
-        profile up. Non-pyiqa extended scorers (Aesthetic V2.5, DeQA) have their
+        qrealign_score column). ``"auto"``, the default, resolves as
+        ``config.scoring_config.resolve_qrealign`` states. Non-pyiqa extended scorers (Aesthetic V2.5, DeQA) have their
         own loaders and are not part of this list.
         """
         # Commercial mode keeps only the models the registry allows (none of the
@@ -3016,6 +3026,7 @@ class Facet:
                 # Optional extended-IQA columns default to NULL for callers/passes
                 # that did not compute them (named-param INSERT needs every key).
                 res.setdefault('qrealign_score', None)
+                res.setdefault('qrealign_planned', False)
                 res.setdefault('aesthetic_v25', None)
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)

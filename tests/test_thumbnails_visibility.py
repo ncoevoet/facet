@@ -59,12 +59,13 @@ def _expect_image(resp, expected: bytes, what: str) -> None:
 
 _SCHEMA = """
     CREATE TABLE photos (path TEXT PRIMARY KEY, thumbnail BLOB, sequence_kind TEXT,
-                         preview_revision TEXT);
+                         preview_revision TEXT, image_width INTEGER, image_height INTEGER);
     CREATE TABLE persons (id INTEGER PRIMARY KEY, face_thumbnail BLOB,
                           representative_face_id INTEGER);
     CREATE TABLE faces (id INTEGER PRIMARY KEY, photo_path TEXT, person_id INTEGER,
                         face_thumbnail BLOB, bbox_x1 REAL, bbox_y1 REAL,
-                        bbox_x2 REAL, bbox_y2 REAL, confidence REAL);
+                        bbox_x2 REAL, bbox_y2 REAL, confidence REAL,
+                        manual_width INTEGER, manual_height INTEGER);
 """
 
 

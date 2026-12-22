@@ -7,11 +7,18 @@ fixture from the importing module's namespace, so ``autouse`` applies to that mo
 A test that wants another outcome re-patches ``analyzers.face_blendshapes.probe_runtime`` itself.
 """
 
+from importlib.metadata import PackageNotFoundError
+
 import pytest
 
 STUB_RESULT = ("missing", "stubbed")
 
 
+def _not_installed(name):
+    raise PackageNotFoundError(name)
+
+
 @pytest.fixture(autouse=True)
 def stub_mediapipe_probe(monkeypatch):
     monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime", lambda *a, **k: STUB_RESULT)
+    monkeypatch.setattr("analyzers.face_blendshapes.version", _not_installed)

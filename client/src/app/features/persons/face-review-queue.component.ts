@@ -20,6 +20,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
 import { FaceThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
@@ -40,7 +41,7 @@ interface FocusTarget { focus(): void }
 
 @Component({
   selector: 'app-face-review-queue',
-  imports: [MatButtonModule, MatDividerModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, RouterLink, TranslatePipe, FixedPipe, PluralKeyPipe, FaceThumbnailUrlPipe, PersonThumbnailUrlPipe, ContextHelpComponent, InfiniteScrollDirective],
+  imports: [MatButtonModule, MatDividerModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, RouterLink, TranslatePipe, FixedPipe, PluralKeyPipe, FaceThumbnailUrlPipe, FaceFallbackDirective, PersonThumbnailUrlPipe, ContextHelpComponent, InfiniteScrollDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block min-w-0', tabindex: '-1', '[class.pb-24]': 'selected().size > 0 || !!pending()' },
   template: `
@@ -75,7 +76,7 @@ interface FocusTarget { focus(): void }
       <section class="mb-4 rounded-xl bg-[var(--mat-sys-surface-container)] p-3 sm:p-4" [attr.data-review-group]="group.id" [attr.aria-labelledby]="group.id || mode() === 'matches' ? headingId : null">
         @if (group.id) {
           <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--mat-sys-surface-container-high)]"><img [src]="group.id | personThumbnailUrl" alt="" class="h-full w-full object-cover" /></span>
+            <span class="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--mat-sys-surface-container-high)]"><img appFaceFallback [src]="group.id | personThumbnailUrl" alt="" class="h-full w-full object-cover" /></span>
             <h3 [id]="headingId" class="m-0 min-w-0 flex-1 break-words text-sm font-medium">{{ group.name }} <span class="font-normal text-[var(--mat-sys-on-surface-variant)]">· {{ faceCount }}</span></h3>
             <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" data-select-group [checked]="group.selectedCount === group.ids.length" [indeterminate]="group.selectedCount > 0 && group.selectedCount < group.ids.length"
@@ -101,7 +102,7 @@ interface FocusTarget { focus(): void }
                         + (choice && similarity !== undefined ? '. ' + (I18N.persons.review_queue.similarity_label | translate:{ name: choice.name, value: similarity }) : '')
                         + (warning ? '. ' + (warning | translate) : '')"
                       (click)="activate(face, tile)">
-                <img [src]="face.face_id | faceThumbnailUrl" alt="" loading="lazy" class="block aspect-square w-full object-cover" />
+                <img appFaceFallback [src]="face.face_id | faceThumbnailUrl" alt="" loading="lazy" class="block aspect-square w-full object-cover" />
                 @if (!choice) {
                   <span aria-hidden="true" class="absolute left-1 top-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white"><mat-icon class="!h-4 !w-4 !text-base !leading-4">person_search</mat-icon></span>
                 } @else if (isSelected) {

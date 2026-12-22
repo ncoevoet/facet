@@ -9,11 +9,13 @@ when mediapipe or the model bundle is absent.
 import os
 import sys
 import types
+from importlib.metadata import PackageNotFoundError
 
 import numpy as np
 import pytest
 
 from analyzers.face import FaceAnalyzer
+from analyzers import face_blendshapes
 from analyzers.face_blendshapes import (
     BlendshapeScorer,
     MODEL_PATH,
@@ -457,3 +459,24 @@ class TestProbeRuntime:
         with caplog.at_level('DEBUG', logger='facet.face_blendshapes'):
             probe_runtime(stubs.model_path)
         assert not caplog.records
+
+
+class TestNewerVersionWarning:
+    """A scan says once per process that a newer MediaPipe may send usage statistics."""
+
+    @pytest.mark.parametrize("installed, expected", [
+        ("0.10.35", 1), ("0.10.33", 0), ("0.10.31", 0), (None, 0)])
+    def test_warned_once_only_when_newer(self, monkeypatch, caplog, installed, expected):
+        def _version(name):
+            if installed is None:
+                raise PackageNotFoundError(name)
+            return installed
+
+        monkeypatch.setattr(face_blendshapes, "version", _version)
+        monkeypatch.setitem(sys.modules, "mediapipe", None)  # the load itself is not under test
+        face_blendshapes.warn_once_if_newer.cache_clear()
+        for _ in range(2):
+            assert face_blendshapes.BlendshapeScorer()._ensure_loaded() is False
+        face_blendshapes.warn_once_if_newer.cache_clear()
+        warned = [r.getMessage() for r in caplog.records if "usage-statistics" in r.getMessage()]
+        assert len(warned) == expected
