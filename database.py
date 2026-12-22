@@ -276,7 +276,7 @@ def _exit_on_face_crop_error(db_path, ex):
                      "Finished batches are kept; run the same command again to continue.", db_path, reason)
     elif 'no such' in reason:
         logger.error("Cannot use %s: %s. A database from an older version is upgraded with "
-                     "'python database.py --db %s'.", db_path, reason, db_path)
+                     "'python database.py --db \"%s\"'.", db_path, reason, db_path)
     else:
         logger.error("Stopped on %s: %s. Finished batches are kept.", db_path, reason)
     sys.exit(1)
@@ -314,7 +314,7 @@ def _shrink_face_thumbnails(db_path, dry_run):
                 "%d unreadable (not a whole JPEG).",
                 stats['already'], stats['not_smaller'], stats['unreadable'])
     if not dry_run and stats['bytes_saved']:
-        logger.info("Run 'python database.py --vacuum' to return the space to the disk.")
+        logger.info("Run 'python database.py --db \"%s\" --vacuum' to return the space to the disk.", db_path)
 
 
 LIBRARY_REWRITING_ARGS = (

@@ -381,6 +381,16 @@ def test_cli_waits_for_no_other_library_job_unless_it_only_counts(library):
     assert _crop(conn, face) == old
 
 
+def test_cli_names_the_converted_library_in_the_vacuum_hint(library):
+    db, conn = library
+    _add_face(conn, _enlarged())
+
+    proc = _cli(db)
+
+    assert proc.returncode == 0, proc.stderr
+    assert f'python database.py --db "{db}" --vacuum' in proc.stdout + proc.stderr
+
+
 def test_cli_counts_unreadable_crops_in_its_summary(library):
     db, conn = library
     _add_face(conn, _png())
@@ -438,5 +448,5 @@ def test_cli_explains_an_older_database(library, args):
     proc = _cli(db, *args)
 
     assert proc.returncode == 1, proc.stderr
-    assert 'no such column' in proc.stderr and 'older version' in proc.stderr
+    assert 'no such column' in proc.stderr and f'python database.py --db "{db}"' in proc.stderr
     assert 'Traceback' not in proc.stderr
