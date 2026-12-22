@@ -11,6 +11,7 @@ import { TagNavigation } from '../../models/tag-navigation';
 import { Photo } from '../../models/photo.model';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ThumbnailUrlPipe, PersonThumbnailUrlPipe, STORED_THUMBNAIL_EDGE } from '../../pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../directives/face-fallback.directive';
 import { SharedAlbumMediaScope } from '../../utils/shared-album-media';
 import { SequenceOverrideBadgeKeyPipe } from '../../pipes/sequence-kind.pipe';
 import { PhotoSetKindIconPipe, PhotoSetKindBestLabelPipe } from '../../pipes/photo-set-kind.pipe';
@@ -126,7 +127,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
     SequenceOverrideBadgeKeyPipe,
     PhotoSetKindIconPipe,
     PhotoSetKindBestLabelPipe,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     FixedPipe,
     CaptureDatePipe,
     TimestampPipe,
@@ -601,7 +602,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
                     <mat-icon class="!text-base !w-4 !h-4 !leading-4 text-red-300">close</mat-icon>
                   </button>
                 } @else {
-                  <img [src]="person.id | personThumbnailUrl"
+                  <img appFaceFallback [src]="person.id | personThumbnailUrl"
                        class="w-8 h-8 rounded-full border border-neutral-700 object-cover cursor-pointer"
                        [alt]="person.name"
                        [matTooltip]="person.name"
