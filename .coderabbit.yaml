@@ -36,6 +36,10 @@ reviews:
       instructions: >-
         Translations of the English pages in docs/. Only report a fact, command, config key or
         default that differs from the English page. Do not comment on wording or style.
+    - path: "README.{de,es,fr,it,pt,zh}.md"
+      instructions: >-
+        Translations of README.md. Only report a fact, command, config key or default that differs
+        from README.md. Do not comment on wording or style.
 
   # These push commits or open pull requests. Fixes stay with the author.
   finishing_touches:
