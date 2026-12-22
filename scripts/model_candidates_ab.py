@@ -1,15 +1,14 @@
 #!/usr/bin/env python
-"""Model-candidate A/B harness for the CPU / 8 GB / 12 GB / 16 GB tiers (wave 1).
+"""Model-candidate A/B harness for the CPU / 8 GB / 12 GB / 16 GB tiers (wave 1, issue #394).
 
-Spec: ``.claude/specs/model-candidates-ab.md``. Runs the PRODUCTION code path of each
-tier's current models (baseline) and of the wave-1 candidates over the top-level
-``*.jpg`` files of a photo folder, then writes ``results.json``, ``report.md`` and one
-side-by-side ``review_<tier>.html`` per tier into the run directory (``--out``).
+Runs the PRODUCTION code path of each tier's current models (baseline) and of the wave-1
+candidates over the reference photo set of ``testdb/`` (``--set-dir``), then writes
+``results.json``, ``report.md`` and one ``review_<tier>.html`` per tier into ``--out``.
+The review pages hold resized copies of the photos: keep them local, share ``report.md``.
 
-Nothing ships from here: no profile, threshold, registry, doc or schema is changed, and
-the library DB is never opened (``refuse_prod_db``). A verdict is ``ADVANCE`` / ``HOLD`` /
-``REJECT`` and means "no large regression found + fits + cost OK" -- n = 49 cannot detect
-small differences, and agreement is sameness, not quality. The HTML review is the judge.
+Nothing ships from here: no profile, threshold, registry or schema is changed, and no
+library database is opened. A verdict is ``ADVANCE`` / ``HOLD`` / ``REJECT`` and means
+"no large regression found + fits + cost OK": agreement is sameness, not quality.
 
 Each (tier, unit) runs in a fresh worker subprocess so a crash, an OOM or unload residue
 costs one candidate, never the run. Every scored photo is appended to
@@ -18,38 +17,55 @@ missing (failed rows are retried unless ``--no-retry-failed``).
 
 Examples::
 
+    python testdb/make_reference_set.py --out <set_dir>
     # List the tier x slot x candidate matrix (no model, no writes)
     python scripts/model_candidates_ab.py --dry-run
-
-    # Non-downloading environment checks
-    python scripts/model_candidates_ab.py --preflight --no-network --out D:\\facet-scratch\\model_ab\\w1
-
-    # Full run, resumable
-    python scripts/model_candidates_ab.py --out D:\\facet-scratch\\model_ab\\w1 --resume
+    # Smoke run, then the full run with timing repeats
+    python scripts/model_candidates_ab.py --set-dir <set_dir> --out <smoke_dir> --limit 12
+    python scripts/model_candidates_ab.py --set-dir <set_dir> --out <run_dir> --timing-repeats 3
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import hashlib
 import html
+import importlib.metadata
 import json
 import logging
-import ntpath
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
 import threading
 import time
 import types
+from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _ROOT)
+sys.path.insert(0, os.path.join(_ROOT, "testdb"))
 
+import reference_common as rc  # noqa: E402
+from check_reference import (  # noqa: E402
+    GOLDEN_DIR,
+    LIB_NAMES,
+    NONDETERMINISTIC_FORMATS,
+    TOLERANCES_DIR,
+    SetupError,
+    Tolerances,
+    hf_cache_dir,
+    iou as bbox_iou,
+    photo_root,
+    require_lock,
+)
 from optimization.eval_common import (  # noqa: E402
     append_partial,
     bootstrap_ci,
@@ -64,33 +80,42 @@ from optimization.eval_common import (  # noqa: E402
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S", level=logging.INFO)
 log = logging.getLogger("model-candidates-ab")
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_PHOTOS = r"D:\photo-llm\photos"
-DEFAULT_CONFIG = os.path.join(REPO_ROOT, "config", "scoring_config.default.json")
-CONDA_ROOT = r"D:\photo-llm\conda"
+DEFAULT_CONFIG = os.path.join(_ROOT, "config", "scoring_config.default.json")
+PYPROJECT = os.path.join(_ROOT, "pyproject.toml")
 PROD_DB_NAME = "photo_scores_pro.db"
 
 GIB = 1024 ** 3
 SEED = 42
 N_BOOT = 2000
-MAX_FAILED = 2                    # winner rule 1: >= 47 usable of 49
+MIN_SCORED_PCT = 96               # winner rule 1
 CUDA_PASS_MARGIN_GB = 1.3         # == ModelManager._CUDA_PASS_MARGIN_GB (a test pins it)
 ATTEMPT_MARGIN_GB = 0.5           # matrix rule: run when estimate <= capacity + margin
 CPU_RAM_BUDGET_GIB = 8.0
 CONTEXT_ALLOWANCE_GIB = 0.6       # NVML peak bound beyond the cap; calibrate on the first smoke
 WARMUP_IMAGES = 2
 FULL_CARD_GIB = 16.0               # the physical card: a tier at this size is uncapped
-MAX_MINUTES_PER_CANDIDATE = 45
-TRANSFORMERS_RANGE = ((5, 3), (5, 16))   # [5.3, 5.16)
+MAX_MINUTES_PER_CANDIDATE = 720    # a guard against a hang, not a budget
+TIMING_SUBSET = 32
+# Above any of these, another program was busy and the timing is not trusted.
+LOAD_LIMITS = {"gpu_util_pct": 10, "vram_over_first_gib": 0.5, "cpu_pct": 15}
 
 JACCARD_MIN = 0.30
-EMPTY_TAGS_MAX = 2
-TAG_COUNT_TOLERANCE = 0.5
+EMPTY_TAGS_MAX_PCT = 2
 BBOX_AGREE_MIN = 0.90
 MASK_IOU_MIN = 0.85
 BBOX_IOU_MATCH = 0.5
 COST_LIMITS = {"quality": 3.0, "tagging": 2.0, "saliency": 4.0}
 COMMON_GRID = 1024
+# Per-case flags: they ask for a look and never change a verdict.
+CASE_MIN_PHOTOS = 3
+CASE_SHIFT_POINTS = 20.0
+FASTER_VERDICT = "for a human decision"
+
+RAW_FORMATS = ("cr2", "cr3", "nef", "arw", "raf", "rw2", "orf", "pef", "dng")
+HEIC_FORMATS = ("heic", "hif", "HIF")
+GOLDEN_FOR_TIER = {"cpu": "legacy", "8gb": "8gb", "12gb": "16gb", "16gb": "16gb"}
+PARITY_SIGNALS = {"aesthetic": "aesthetic", "aesthetic_iaa": "aesthetic_iaa", "liqe_score": "liqe_score",
+                  "qrealign_aesthetic": "qrealign_score"}
 
 CAPTION_PROMPT = "Describe this photograph in one sentence."   # harness-defined, NOT a production path
 CAPTION_MAX_TOKENS = 60
@@ -98,18 +123,6 @@ CAPTION_MAX_TOKENS = 60
 STATES_RETRIED = ("failed", "oom", "timeout")
 OOM_PATTERNS = ("oom on batch of", "oom on single image", "saliency batch reduced to",
                 "out of memory", "out-of-memory", "tried to allocate", "cuda error")
-
-# The 12 GB tier exists only here (spec "Tier definitions"); nothing is written to config.
-CANDIDATE_PROFILE_12GB = {
-    "aesthetic_model": "topiq",
-    "clip_config": "clip",
-    "composition_model": "samp-net",
-    "tagging_model": "qwen3.5-2b",
-    "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
-    "saliency_enabled": True,
-    "description": "candidate only",
-}
-
 
 # --------------------------------------------------------------------------
 # Pure core: tiers, units, licences, matrix. No torch / transformers import.
@@ -142,7 +155,7 @@ SLOT_ORDER = ("quality", "saliency", "tagging")
 class Unit:
     """One loader / worker: the smallest thing that is loaded, timed and measured."""
     id: str
-    slot: str               # quality | tagging | saliency | embedding
+    slot: str               # quality | tagging | saliency
     label: str
     licence_id: str
 
@@ -161,8 +174,6 @@ UNITS = {u.id: u for u in (
     Unit("qwen3_5_4b", "tagging", "Qwen3.5-4B", "qwen3_5_4b"),
     Unit("birefnet_dynamic", "saliency", "BiRefNet_dynamic 1024", "birefnet"),
     Unit("birefnet_hr", "saliency", "BiRefNet_HR 2048", "birefnet_hr"),
-    Unit("clip_vit_l14", "embedding", "CLIP ViT-L-14 (768-d)", "clip"),
-    Unit("siglip2", "embedding", "SigLIP 2 NaFlex (1152-d)", "siglip2"),
 )}
 
 # Harness-local licence entries for components the registry does not know (assumed from
@@ -173,8 +184,10 @@ LOCAL_LICENCES = {
     "birefnet_hr": {"commercial": "yes", "code": "MIT", "weights": "MIT"},
 }
 
-# Hub repos a worker downloads on first use: preflight must have printed their licence.
-DOWNLOAD_REPOS = {"qwen3_5_0_8b": "Qwen/Qwen3.5-0.8B", "birefnet_hr": "ZhengPeng7/BiRefNet_HR"}
+# The two new checkpoints: the worker loads exactly this revision from the local cache.
+PINNED_REVISIONS = {"qwen3_5_0_8b": ("Qwen/Qwen3.5-0.8B", "2fc06364"),
+                    "birefnet_hr": ("ZhengPeng7/BiRefNet_HR", "076862d2")}
+CLIP_L14_REPO = "laion/CLIP-ViT-L-14-laion2B-s32B-b82K"
 
 
 def licence_for(component_id):
@@ -202,7 +215,7 @@ class Candidate:
     tiers: tuple
     vram_gb: float          # planner estimate on a CUDA tier
     ram_gb: float           # estimate on the CPU tier
-    role: str = "candidate"  # 'reference' rows can never win
+    role: str = "candidate"  # 'reference' rows never win; 'faster' is decided by a human
     variant: str | None = None   # planner variant: '4b' | 'lite'
 
 
@@ -214,6 +227,7 @@ CANDIDATES = (
     Candidate("deqa", ("12gb", "16gb"), 16.0, 32.0, role="reference"),
     Candidate("qwen3_5_0_8b", ("cpu", "8gb"), 2.0, 3.5),
     Candidate("qwen3_5_2b", ("8gb",), 7.0, 5.0, role="reference"),
+    Candidate("qwen3_5_0_8b", ("12gb", "16gb"), 2.0, 3.5, role="faster"),
     Candidate("qwen3_5_4b", ("12gb", "16gb"), 10.0, 8.0, variant="4b"),
     Candidate("birefnet_hr", ("cpu", "8gb", "12gb", "16gb"), 10.5, 11.6),
 )
@@ -228,10 +242,6 @@ BASELINES = {
     "16gb": {"quality": ("topiq", "topiq_iaa", "liqe", "qrealign_mini"), "tagging": ("qwen3_5_2b",),
              "saliency": ("birefnet_dynamic",)},
 }
-# Slot D reference (wave 1 only): the two embedding towers on the same photos, on the 16 GB tier.
-EMBEDDING_REFERENCE = {"16gb": ("clip_vit_l14", "siglip2")}
-EMBEDDING_PROFILE = {"clip_vit_l14": "legacy", "siglip2": "16gb"}
-
 # Quality signals a unit fills (labels only: the harness calls the scorers, not columns).
 UNIT_SIGNALS = {
     "clip_mlp": ("aesthetic",),
@@ -257,7 +267,7 @@ class MatrixRow:
     tier: str
     slot: str
     unit: str
-    role: str               # baseline | candidate | reference
+    role: str               # baseline | candidate | reference | faster
     outcome: str            # run | skip:over-capacity
     estimate_gb: float | None
     capacity_gib: float
@@ -292,48 +302,102 @@ def composite_key(tier, slot, unit):
 # Pure core: safety / preflight checks
 # --------------------------------------------------------------------------
 
-def _drive(path):
-    return ntpath.splitdrive(os.path.abspath(str(path)))[0].upper()
-
-
-def check_paths_on_d(env, out=None):
-    """Names of the variables that do not resolve to ``D:`` (an unset one defaults to ``C:``)."""
-    bad = []
-    for name in ("HF_HOME", "TORCH_HOME", "TMP", "TEMP"):
-        value = env.get(name)
-        if not value:
-            bad.append(f"{name} (unset: defaults to C:)")
-        elif _drive(value) != "D:":
-            bad.append(f"{name}={value}")
-    if out is not None and _drive(out) != "D:":
-        bad.append(f"--out={out}")
-    return bad
-
-
-def check_transformers_version(version):
-    """True when ``version`` is in ``[5.3, 5.16)`` (the repository pin)."""
-    major_minor = tuple(int(p) for p in re.findall(r"\d+", version)[:2])
-    return TRANSFORMERS_RANGE[0] <= major_minor < TRANSFORMERS_RANGE[1]
-
-
-def is_conda_python(executable, root=CONDA_ROOT):
-    return os.path.normcase(os.path.abspath(executable)).startswith(os.path.normcase(os.path.abspath(root)))
+def check_transformers_version(version, pyproject=PYPROJECT):
+    """True when ``version`` is inside the range pyproject.toml declares."""
+    from packaging.specifiers import SpecifierSet
+    with open(pyproject, encoding="utf-8") as f:
+        spec = re.search(r'"transformers([<>=!~][^"]*)"', f.read()).group(1)
+    return version in SpecifierSet(spec)
 
 
 def refuse_prod_db(path):
-    """Raise for the production library DB under any spelling (relative, other case)."""
-    if os.path.basename(os.path.normcase(os.path.abspath(str(path)))) == PROD_DB_NAME.lower():
+    """Raise for the production library DB under any spelling (either separator, any case)."""
+    if str(path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() == PROD_DB_NAME:
         raise ValueError(f"refusing to open the production DB {PROD_DB_NAME!r} (read-only harness)")
     return path
 
 
-def parse_card_license(card_text):
-    """The ``license:`` value of a model card's YAML front matter, or None."""
-    match = re.match(r"\A---\s*\n(.*?)\n---", card_text, re.S)
-    if not match:
+def lib_versions():
+    out = {}
+    for name in LIB_NAMES:
+        try:
+            out[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            out[name] = None
+    return out
+
+
+def version_key(unit_rec):
+    """The versions that make two units comparable, or None for a record without them."""
+    libs = (unit_rec or {}).get("libs")
+    return None if libs is None else (libs.get("torch"), libs.get("transformers"))
+
+
+def snapshot_dir(repo, revision=None):
+    """The cached snapshot of ``repo`` at ``revision`` (a prefix; default: main), or None."""
+    root = hf_cache_dir() / ("models--" + repo.replace("/", "--"))
+    if revision is None:
+        ref = root / "refs" / "main"
+        if not ref.is_file():
+            return None
+        revision = ref.read_text().strip()
+    hits = sorted((root / "snapshots").glob(revision + "*"))
+    return str(hits[0]) if hits else None
+
+
+def pinned_path(unit_id):
+    repo, revision = PINNED_REVISIONS[unit_id]
+    path = snapshot_dir(repo, revision)
+    if path is None:
+        raise RuntimeError(f"{repo} at revision {revision} is not in the local cache")
+    return path
+
+
+@functools.lru_cache(maxsize=1)
+def _model_settings():
+    return build_tier_config("16gb").get_model_config()
+
+
+def weight_bytes(unit_id):
+    """Size on disk of a unit's weight files; None when one is missing (never 0)."""
+    from models.weights import pretrained_model_path
+    torch_hub = Path(os.environ.get("TORCH_HOME") or Path.home() / ".cache" / "torch") / "hub"
+
+    def repo_files(repo, revision=None):
+        snap = snapshot_dir(repo, revision)
+        if snap is None:
+            return []
+        return [p for p in Path(snap).iterdir() if p.suffix in (".safetensors", ".bin", ".pt", ".pth")]
+
+    def files(*paths):
+        return list(paths) if all(p.is_file() for p in paths) else []
+
+    if unit_id in PINNED_REVISIONS:
+        groups = [repo_files(*PINNED_REVISIONS[unit_id])]
+    elif unit_id == "clip_sim":            # reuses the scan's embedding model
+        groups = [repo_files(CLIP_L14_REPO)]
+    elif unit_id == "clip_mlp":
+        groups = [repo_files(CLIP_L14_REPO),
+                  files(Path(pretrained_model_path("aesthetic_predictor_weights.pth")))]
+    elif unit_id == "topiq":
+        groups = [files(torch_hub / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth")]
+    elif unit_id == "topiq_iaa":
+        groups = [files(torch_hub / "pyiqa" / "cfanet_iaa_ava_swin-393b41b4.pth")]
+    elif unit_id == "liqe":
+        groups = [files(torch_hub / "pyiqa" / "liqe_koniq.pt", torch_hub / "pyiqa" / "liqe_text_feat.pt",
+                        torch_hub / "clip" / "ViT-B-32.pt")]
+    elif unit_id in ("qrealign_mini", "qrealign_lite"):
+        from models.qrealign_native import MODELS
+        groups = [repo_files(MODELS[unit_id.rsplit("_", 1)[1]])]
+    elif unit_id in ("qwen3_5_2b", "qwen3_5_4b"):
+        groups = [repo_files(_model_settings()[unit_id]["model_path"])]
+    elif unit_id == "birefnet_dynamic":
+        groups = [repo_files(_model_settings()["saliency"]["model"])]
+    else:
         return None
-    found = re.search(r"^license:\s*(.+?)\s*$", match.group(1), re.M)
-    return found.group(1).strip("'\"") if found else None
+    if not all(groups):
+        return None
+    return sum(p.stat().st_size for group in groups for p in group)
 
 
 def cap_free_bytes(cap_bytes, nvml_used, baseline):
@@ -419,6 +483,7 @@ def merge_unit_records(prev, new):
     if not prev:
         return dict(new)
     out = {**prev, **new}
+    out["load_before"] = (prev.get("load_before") or []) + (new.get("load_before") or [])
     for key in ("nvml_peak_gib", "rss_peak_gib", "max_reserved_gib"):
         vals = [r[key] for r in (prev, new) if r.get(key) is not None]
         out[key] = max(vals) if vals else None
@@ -511,15 +576,6 @@ def mask_iou(a, b, grid=COMMON_GRID):
     return int((ma & mb).sum()) / union
 
 
-def bbox_iou(a, b):
-    """IoU of two ``[x0, y0, x1, y1]`` boxes (normalised coordinates)."""
-    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
-    ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    inter = iw * ih
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / union if union > 0 else 0.0
-
-
 def bbox_agreement(base_boxes, cand_boxes, match=BBOX_IOU_MATCH):
     """Subject-box agreement. A box missing on one side is a disagreement, never dropped."""
     agree, both, one, neither, ious = [], 0, 0, 0, []
@@ -539,22 +595,6 @@ def bbox_agreement(base_boxes, cand_boxes, match=BBOX_IOU_MATCH):
     return {"n": len(agree), "fraction": float(np.mean(agree)) if agree else None, "ci": [lo, hi],
             "both_found": both, "one_found": one, "neither_found": neither,
             "mean_iou_both": float(np.mean(ious)) if ious else None}
-
-
-def topk_overlap(embeddings_a, embeddings_b, k=5):
-    """Mean overlap@k of each photo's cosine nearest neighbours (self excluded) in two spaces."""
-    def neighbours(emb):
-        x = np.asarray(emb, dtype=np.float64)
-        x = x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12)
-        sim = x @ x.T
-        np.fill_diagonal(sim, -np.inf)
-        kk = min(k, len(x) - 1)
-        return [set(np.argsort(-row, kind="stable")[:kk].tolist()) for row in sim], kk
-    na, ka = neighbours(embeddings_a)
-    nb, _ = neighbours(embeddings_b)
-    if ka <= 0:
-        return None
-    return float(np.mean([len(a & b) / ka for a, b in zip(na, nb)]))
 
 
 def tier_floor(signals):
@@ -650,9 +690,8 @@ def _not_worse(slot, facts):
         hi = facts.get("jaccard_ci_hi")
         if hi is None:
             return ["no-metric"]
-        ratio = facts.get("tag_count_ratio")
-        bad = hi < JACCARD_MIN or facts.get("empty_tag_photos", 0) > EMPTY_TAGS_MAX \
-            or ratio is None or abs(ratio - 1.0) > TAG_COUNT_TOLERANCE
+        bad = hi < JACCARD_MIN \
+            or facts.get("empty_tag_photos", 0) * 100 > EMPTY_TAGS_MAX_PCT * facts.get("n_compared", 0)
         return ["low-overlap"] if bad else []
     if slot == "saliency":
         bbox_hi, iou_hi = facts.get("bbox_ci_hi"), facts.get("mask_iou_ci_hi")
@@ -669,6 +708,8 @@ def verdict(slot, facts):
         return {"verdict": "REFERENCE", "reasons": []}
     if state.startswith("skipped") or state == "not-preflighted":
         return {"verdict": "SKIPPED", "reasons": [state]}
+    if facts.get("faster"):
+        return {"verdict": FASTER_VERDICT, "reasons": []}
     # Rule 1: it ran, enough photos are usable, no offload, no time-guard stop.
     if state.startswith("failed"):
         return {"verdict": "REJECT", "reasons": [state]}
@@ -676,7 +717,7 @@ def verdict(slot, facts):
         return {"verdict": "REJECT", "reasons": [f"timeout ({state})"]}
     if facts.get("offload"):
         return {"verdict": "REJECT", "reasons": ["offload"]}
-    if facts.get("n_failed", 0) > MAX_FAILED:
+    if facts.get("n_failed", 0) * 100 > (100 - MIN_SCORED_PCT) * facts.get("n_total", 0):
         return {"verdict": "REJECT", "reasons": [f"too-many-failed ({facts['n_failed']})"]}
     # Rule 2: fits.
     if not facts.get("fits", False):
@@ -738,31 +779,83 @@ def last_records(records, names):
     return out
 
 
-def build_manifest(photos_dir, limit=None):
-    """Top-level ``*.jpg`` files, sorted, with the sha256 of each first MiB."""
-    names = sorted(n for n in os.listdir(photos_dir)
-                   if n.lower().endswith(".jpg") and os.path.isfile(os.path.join(photos_dir, n)))
+def sample_ids(photos, n, groups):
+    """``n`` ids spread over case groups then formats; with n >= 12, at least one RAW and one HEIC."""
+    pool = sorted(photos, key=lambda p: p["id"])
+    if n >= len(pool):
+        return [p["id"] for p in photos]
+    chosen, group_n, format_n = set(), Counter(), Counter()
+
+    def rank(p):
+        return (min((group_n[groups[c]] for c in p["cases"]), default=len(pool)), format_n[p["format"]],
+                p["format"] in NONDETERMINISTIC_FORMATS, p["id"])
+
+    def take(p):
+        chosen.add(p["id"])
+        pool.remove(p)
+        group_n.update({groups[c] for c in p["cases"]})
+        format_n[p["format"]] += 1
+
+    if n >= 12:
+        for formats in (RAW_FORMATS, HEIC_FORMATS):
+            hits = [p for p in pool if p["format"] in formats]
+            if hits:
+                take(min(hits, key=rank))
+    while len(chosen) < n:
+        take(min(pool, key=rank))
+    return [p["id"] for p in photos if p["id"] in chosen]
+
+
+def one_per_case(photos):
+    """Ids covering every filled case with one photo each (photos shared between cases count once)."""
+    picked = set()
+    for case in sorted({c for p in photos for c in p["cases"]}):
+        members = [p for p in photos if case in p["cases"]]
+        if not any(p["id"] in picked for p in members):
+            picked.add(min(members, key=lambda p: (p["format"] in NONDETERMINISTIC_FORMATS, p["id"]))["id"])
+    return [p["id"] for p in photos if p["id"] in picked]
+
+
+def load_reference_set(set_dir, limit=None, manifest_path=rc.MANIFEST_PATH):
+    """The run manifest: the scored photos of a built reference set (``SetupError`` on a wrong lock)."""
+    reference = rc.load_manifest(manifest_path)
+    require_lock(set_dir, reference)
+    groups = {case_id: case["group"] for case_id, case in reference["cases"].items()}
+    photos = [{k: p.get(k) for k in ("id", "path", "format", "cases", "attribution", "licence")}
+              for p in reference["photos"] if p.get("scored") is not False]
     if limit:
-        names = names[:limit]
-    files = []
-    for name in names:
-        with open(os.path.join(photos_dir, name), "rb") as f:
-            files.append({"name": name, "sha256_1mib": hashlib.sha256(f.read(1024 * 1024)).hexdigest()})
-    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    return {"photos_dir": photos_dir, "limit": limit, "files": files, "hash": digest}
+        keep = set(sample_ids(photos, limit, groups))
+        photos = [p for p in photos if p["id"] in keep]
+    missing = [p["path"] for p in photos if not (photo_root(set_dir) / p["path"]).is_file()]
+    if missing:
+        raise SetupError(f"{len(missing)} photo(s) missing under {photo_root(set_dir)}, e.g. {missing[0]}")
+    return {"set_dir": str(set_dir), "limit": limit, "photos": photos, "cases": groups,
+            "cpu_ids": one_per_case(photos), "hash": rc.file_level_digest(reference)}
+
+
+def tier_ids(manifest, tier_name):
+    """The photos a tier scores: the CPU tier takes one per filled case."""
+    return manifest["cpu_ids"] if tier_name == "cpu" else [p["id"] for p in manifest["photos"]]
 
 
 def check_manifest(run_dir, manifest, resume):
     """Persist the manifest; on ``--resume`` a different photo set aborts with a clear error."""
     path = os.path.join(run_dir, "manifest.json")
     if resume and os.path.exists(path):
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             old = json.load(f)
-        if old.get("hash") != manifest["hash"]:
-            raise SystemExit(f"--resume refused: the photo set in {manifest['photos_dir']} differs from the "
-                             f"one this run directory was started with ({path}). Use a new --out.")
-    with open(path, "w") as f:
+        same = old.get("hash") == manifest["hash"] \
+            and [p["id"] for p in old.get("photos", [])] == [p["id"] for p in manifest["photos"]]
+        if not same:
+            raise SystemExit(f"--resume refused: the photo set differs from the one this run directory "
+                             f"was started with ({path}). Use a new --out.")
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
+
+
+def read_manifest(run_dir):
+    with open(os.path.join(run_dir, "manifest.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
 def parse_only(text):
@@ -795,10 +888,8 @@ def build_jobs(only=None):
             for unit in BASELINES[tier_name][slot]:
                 jobs.append(Job(tier_name, slot, unit, "baseline"))
             for (s, unit), row in runnable.items():
-                if s == slot and row.role == "candidate":
-                    jobs.append(Job(tier_name, slot, unit, "candidate"))
-        for unit in EMBEDDING_REFERENCE.get(tier_name, ()):
-            jobs.append(Job(tier_name, "embedding", unit, "reference"))
+                if s == slot and row.role in ("candidate", "faster"):
+                    jobs.append(Job(tier_name, slot, unit, row.role))
     return [j for j in jobs if (not only["tier"] or j.tier in only["tier"])
             and (not only["slot"] or j.slot in only["slot"])
             and (not only["unit"] or j.unit in only["unit"])]
@@ -818,15 +909,13 @@ def build_tier_config(profile, tagging_model=None, qrealign_size=None, config_pa
     """A ``ScoringConfig`` over the TRACKED defaults with ``profile`` selected in the in-memory dict.
 
     ``validate=False`` and an explicit path: the operator's local override must not leak into the
-    baseline and a validating build can write the file. ``FACET_VRAM_PROFILE`` is not consulted
-    (it cannot name ``12gb``): the profile is written into ``models.vram_profile`` instead.
+    baseline and a validating build can write the file. ``FACET_VRAM_PROFILE`` is not consulted:
+    the profile is written into ``models.vram_profile`` instead.
     """
     from config.scoring_config import ScoringConfig
     config = ScoringConfig(config_path, validate=False)
     models = config.config.setdefault("models", {})
     profiles = models.setdefault("profiles", {})
-    if profile == "12gb":
-        profiles["12gb"] = dict(CANDIDATE_PROFILE_12GB)
     if profile not in profiles:
         raise KeyError(f"profile {profile!r} not in models.profiles")
     if tagging_model is not None:
@@ -926,7 +1015,7 @@ class ResourceSampler(threading.Thread):
         self._stop_event = threading.Event()
         self.baseline_bytes = self.read_used()
         self.peak_used = self.baseline_bytes or 0
-        self.peak_rss = self._proc.memory_info().rss
+        self.peak_rss = self.start_rss = self._proc.memory_info().rss
 
     def read_used(self):
         if self._nvml_dev is None:
@@ -950,7 +1039,34 @@ class ResourceSampler(threading.Thread):
         if self.is_alive():
             self.join(timeout=2.0)
         nvml_gib = None if self.baseline_bytes is None else (self.peak_used - self.baseline_bytes) / GIB
-        return {"nvml_peak_gib": nvml_gib, "rss_peak_gib": self.peak_rss / GIB}
+        return {"nvml_peak_gib": nvml_gib, "rss_peak_gib": self.peak_rss / GIB,
+                "rss_start_gib": self.start_rss / GIB}
+
+
+def read_load(interval=5.0):
+    """What else is running, read before a unit loads anything."""
+    import psutil
+    out = {"cpu_pct": psutil.cpu_percent(interval=interval), "gpu_util_pct": None, "vram_gib": None}
+    nvml, device = _nvml_handle()
+    if device is not None:
+        out["gpu_util_pct"] = nvml.nvmlDeviceGetUtilizationRates(device).gpu
+        out["vram_gib"] = nvml.nvmlDeviceGetMemoryInfo(device).used / GIB
+    return out
+
+
+def load_reasons(reading, first_vram_gib, device):
+    """Why a timing taken after ``reading`` is not trusted ([] when it is). GPU limits on CUDA only."""
+    reasons = []
+    if reading["cpu_pct"] > LOAD_LIMITS["cpu_pct"]:
+        reasons.append(f"cpu {reading['cpu_pct']:.0f}%")
+    if device == "cuda":
+        util, vram = reading["gpu_util_pct"], reading["vram_gib"]
+        if util is not None and util > LOAD_LIMITS["gpu_util_pct"]:
+            reasons.append(f"gpu {util}%")
+        if vram is not None and first_vram_gib is not None \
+                and vram > first_vram_gib + LOAD_LIMITS["vram_over_first_gib"]:
+            reasons.append(f"vram {vram:.1f} GiB")
+    return reasons
 
 
 def apply_cap(cap_gib, sampler):
@@ -1053,13 +1169,12 @@ class PyiqaRunner(Runner):
 
 
 class ClipRunner(Runner):
-    """CLIP / SigLIP features for tags (clip_sim), the MLP aesthetic (clip_mlp) or embeddings."""
+    """CLIP features for tags (clip_sim) or the MLP aesthetic (clip_mlp)."""
     batch_size = 8
 
     def load(self):
         from utils.tags import get_tag_params
-        profile = EMBEDDING_PROFILE.get(self.unit)
-        self.clip = self.manager_for(profile).load_model_only("clip")
+        self.clip = self.manager_for().load_model_only("clip")
         if self.clip is None:
             raise RuntimeError("ModelManager returned no CLIP model")
         if self.unit == "clip_mlp":
@@ -1099,15 +1214,12 @@ class ClipRunner(Runner):
             from models.aesthetic_head import score_aesthetic
             return [{"ok": True, "values": {"signals": {"aesthetic": float(s)}}}
                     for s in score_aesthetic(self.head, feats)]
-        emb = feats.cpu().numpy()
-        if self.unit == "clip_sim":
-            out = []
-            for row in emb:
-                tags = self.tagger.get_tags_from_embedding(row.astype(np.float32).tobytes(),
-                                                           self.threshold, self.max_tags)
-                out.append({"ok": True, "values": {"tags": list(tags), "caption": None}})
-            return out
-        return [{"ok": True, "values": {"embedding": [float(v) for v in row]}} for row in emb]
+        out = []
+        for row in feats.cpu().numpy():
+            tags = self.tagger.get_tags_from_embedding(row.astype(np.float32).tobytes(),
+                                                       self.threshold, self.max_tags)
+            out.append({"ok": True, "values": {"tags": list(tags), "caption": None}})
+        return out
 
 
 class QRealignRunner(Runner):
@@ -1163,7 +1275,8 @@ class VlmRunner(Runner):
             config = build_tier_config(self.tier.profile)
             self.manager = types.SimpleNamespace(config=config, unload_all=lambda: None)
             from models.vlm_tagger import VLMTagger
-            self.tagger = VLMTagger(vlm_settings(config, self.unit, self.device), config)
+            settings = {**vlm_settings(config, self.unit, self.device), "model_path": pinned_path(self.unit)}
+            self.tagger = VLMTagger(settings, config)
             self.tagger.load()
         if self.tagger is None:
             raise RuntimeError("VLM tagger failed to load")
@@ -1173,8 +1286,23 @@ class VlmRunner(Runner):
             device_map = getattr(getattr(self.tagger, "model", None), "hf_device_map", None)
             self.extra["offload"] = offload_detected(device_map)
 
+    def _tag_one(self, pil):
+        import licensing
+        try:
+            return self.tagger.tag_batch([pil], max_tags=self.max_tags)[0]
+        except Exception as e:
+            licensing.reraise_if_refused()
+            log.error("VLM tagging failed for one photo: %s", e)
+            return None
+
     def run(self, pils, bounded):
-        tags = self.tagger.tag_batch(pils, max_tags=self.max_tags)
+        import licensing
+        try:
+            tags = self.tagger.tag_batch(pils, max_tags=self.max_tags)
+        except Exception as e:      # as multi_pass._pass_vlm_tagger: one rejected photo fails the batch
+            licensing.reraise_if_refused()
+            log.error("VLM tagging failed for a batch, retrying photo by photo: %s", e)
+            tags = [self._tag_one(p) for p in pils]
         if len(tags) != len(pils):
             tags = [None] * len(pils)
         # an empty list is a valid output with zero tags (see output_failed)
@@ -1199,7 +1327,7 @@ class SaliencyRunner(Runner):
         else:
             from models.saliency_scorer import SaliencyScorer
             base = build_tier_config(self.tier.profile).get_model_config()["saliency"]
-            self.scorer = SaliencyScorer(device=self.device, model_name="ZhengPeng7/BiRefNet_HR", resolution=2048,
+            self.scorer = SaliencyScorer(device=self.device, model_name=pinned_path(self.unit), resolution=2048,
                                          mask_threshold=base["mask_threshold"],
                                          min_subject_pixels=base["min_subject_pixels"])
             self.scorer.load()
@@ -1207,7 +1335,6 @@ class SaliencyRunner(Runner):
             raise RuntimeError("saliency scorer failed to load")
 
     def run(self, pils, bounded):
-        import functools
         from utils.image_loading import bgr_to_gray, pil_to_bgr
         # ONE inference: score_batch is the production call, a tee keeps the masks it generates
         captured, original = [], self.scorer.iter_mask_batches
@@ -1236,7 +1363,7 @@ def make_runner(tier, unit, device):
     slot = UNITS[unit].slot
     if unit in ("topiq", "topiq_iaa", "liqe"):
         return PyiqaRunner(tier, unit, device)
-    if unit in ("clip_mlp", "clip_sim", "clip_vit_l14", "siglip2"):
+    if unit in ("clip_mlp", "clip_sim"):
         return ClipRunner(tier, unit, device)
     if unit in ("qrealign_mini", "qrealign_lite"):
         return QRealignRunner(tier, unit, device)
@@ -1247,13 +1374,13 @@ def make_runner(tier, unit, device):
     raise ValueError(f"no runner for unit {unit!r} (reference-only rows are never run)")
 
 
-def load_batch(photos_dir, names):
+def load_batch(files):
     """Production loader + inference bound; ``None`` for an unreadable file."""
     from utils.image_bounds import bound_to_inference_size
     from utils.image_loading import load_image_from_path
     pils, bounded = [], []
-    for name in names:
-        pil, _ = load_image_from_path(os.path.join(photos_dir, name))
+    for path in files:
+        pil, _ = load_image_from_path(path)
         pils.append(pil)
         bounded.append(None if pil is None else bound_to_inference_size(pil))
     return pils, bounded
@@ -1263,7 +1390,7 @@ def save_mask(run_dir, tier, unit, name, mask):
     from PIL import Image
     folder = os.path.join(run_dir, "masks", tier, unit)
     os.makedirs(folder, exist_ok=True)
-    rel = os.path.join("masks", tier, unit, os.path.splitext(name)[0] + ".png")
+    rel = os.path.join("masks", tier, unit, name + ".png")
     Image.fromarray(np.asarray(mask, dtype=np.uint8)).save(os.path.join(run_dir, rel))
     return rel.replace("\\", "/")
 
@@ -1295,8 +1422,9 @@ def run_worker(args):
     pin_licensing()
     tier, unit = TIERS[args.tier], UNITS[args.model]
     run_dir = args.out
-    with open(os.path.join(run_dir, "manifest.json")) as f:
-        names = [x["name"] for x in json.load(f)["files"]]
+    manifest = read_manifest(run_dir)
+    names = tier_ids(manifest, tier.name)
+    files = {p["id"]: str(photo_root(manifest["set_dir"]) / p["path"]) for p in manifest["photos"]}
     key = composite_key(tier.name, unit.slot, unit.id)
     partial = partial_path(os.path.join(run_dir, "results"))
     done = resume_done_keys(load_partial_records(partial), not args.no_retry_failed) if args.resume else set()
@@ -1306,12 +1434,14 @@ def run_worker(args):
         return 0
     prev = load_units(run_dir).get(key) if args.resume else None
 
+    load_before = read_load()
     oom = OomLogHandler()
     logging.getLogger().addHandler(oom)
     sampler = ResourceSampler(use_nvml=tier.device == "cuda")
     sampler.start()
     unit_rec = {"model": key, "tier": tier.name, "slot": unit.slot, "unit": unit.id, "state": "scored",
-                "device": tier.device, "cap_gib": tier.cap_gib if tier.capped else None}
+                "device": tier.device, "cap_gib": tier.cap_gib if tier.capped else None,
+                "libs": lib_versions(), "load_before": [load_before]}
     runner, timed_out, n_done = None, False, 0
     try:
         if tier.device == "cuda":
@@ -1324,6 +1454,7 @@ def run_worker(args):
         runner.load()
         unit_rec["load_s"] = time.monotonic() - t0
         unit_rec.update(runner.extra)
+        unit_rec["batch_size"] = runner.batch_size
         if tier.device == "cuda" and not tier.capped:      # Step 4: stand-in vs the real reading
             unit_rec["mem_get_info"] = uncapped_mem_check(sampler, torch)
         if runner.extra.get("offload"):
@@ -1334,7 +1465,7 @@ def run_worker(args):
             if time.monotonic() > deadline:
                 timed_out = True
                 break
-            pils, bounded = load_batch(args.photos, chunk)
+            pils, bounded = load_batch([files[n] for n in chunk])
             usable = [i for i, p in enumerate(pils) if p is not None]
             events_before = oom.events
             _sync(tier.device)
@@ -1430,10 +1561,11 @@ def _aligned(maps, names):
     return common, [[m[n] for n in common] for m in maps]
 
 
-def quality_metrics(tier_name, cand_signals, base_signals, all_signals, names):
+def quality_metrics(cand_signals, base_signals, all_signals, names):
     """Slot A for one candidate. ``*_signals``: {signal: {name: value}} of that unit / the tier."""
     has_mini = "qrealign_aesthetic" in base_signals
-    tasks = {}
+    from scipy.stats import rankdata
+    tasks, shifts = {}, {}
     for task in QREALIGN_TASKS:
         cand_sig = f"qrealign_{task}"
         if cand_sig not in cand_signals:
@@ -1449,13 +1581,17 @@ def quality_metrics(tier_name, cand_signals, base_signals, all_signals, names):
         common, cols = _aligned([cand_signals[cand_sig], base_sig] + [all_signals[a] for a in anchors], names)
         cand, base, refs = cols[0], cols[1], cols[2:]
         lo, hi = bootstrap_srcc_diff_ci(cand, base, refs)
+        if len(common) > 1:     # rank shift in percentile points
+            moved = np.abs(rankdata(cand) - rankdata(base)) * 100.0 / (len(common) - 1)
+            for name, value in zip(common, moved):
+                shifts.setdefault(name, []).append(float(value))
         tasks[task] = {
             "n": len(common), "baseline_signal": base_label, "anchors": anchors,
             "diff": srcc_diff(cand, base, refs), "ci": [lo, hi],
             "srcc_vs_anchor": {a: {"candidate": correlate(cand, r)[0], "baseline": correlate(base, r)[0]}
                                for a, r in zip(anchors, refs)},
         }
-    return {"tasks": tasks}
+    return {"tasks": tasks, "per_photo": {n: float(np.mean(v)) for n, v in shifts.items()}}
 
 
 def tagging_metrics(base_records, cand_records, vocab):
@@ -1465,7 +1601,7 @@ def tagging_metrics(base_records, cand_records, vocab):
                    and base_records.get(n, {}).get("state") == "ok")
     stats = tag_set_stats([base_records[n]["values"]["tags"] for n in names],
                           [cand_records[n]["values"]["tags"] for n in names], vocab)
-    stats["names"] = names
+    stats["per_photo"] = dict(zip(names, stats.pop("jaccard_per_photo")))
     return stats
 
 
@@ -1485,14 +1621,14 @@ def saliency_metrics(run_dir, base_records, cand_records, min_subject_pixels=50)
         ious.append(mask_iou(bm, cm))
         base_boxes.append(bbox_from_mask(bm, min_subject_pixels))
         cand_boxes.append(bbox_from_mask(cm, min_subject_pixels))
-    lo, hi = bootstrap_ci(ious, n=N_BOOT, seed=SEED)
+    lo, hi = bootstrap_ci(ious, n=N_BOOT, seed=SEED, stat=np.median)
     columns = {}
     for col in ("subject_sharpness", "subject_prominence", "subject_placement", "bg_separation"):
         pairs = [(base_records[n]["values"]["scores"].get(col), cand_records[n]["values"]["scores"].get(col))
                  for n in names]
         pairs = [(b, c) for b, c in pairs if b is not None and c is not None]
         columns[col] = correlate([b for b, _ in pairs], [c for _, c in pairs])[0]
-    return {"names": names, "iou_per_photo": ious, "iou_mean": float(np.mean(ious)) if ious else None,
+    return {"per_photo": dict(zip(names, ious)), "iou_mean": float(np.mean(ious)) if ious else None,
             "iou_median": float(np.median(ious)) if ious else None, "iou_ci": [lo, hi],
             "bbox": bbox_agreement(base_boxes, cand_boxes), "score_srcc": columns}
 
@@ -1503,6 +1639,119 @@ def _primary_baseline(tier_name, slot):
     return BASELINES[tier_name][slot][0]
 
 
+def case_rows(slot, manifest, ids, photos, per_photo):
+    """One row per case the tier scored: failures, the slot's movement value and what moved most."""
+    info = {p["id"]: p for p in manifest["photos"]}
+    members = {}
+    for pid in ids:
+        for case in info[pid]["cases"]:
+            members.setdefault(case, []).append(pid)
+    rows = []
+    for case, pids in sorted(members.items(), key=lambda kv: (manifest["cases"][kv[0]], kv[0])):
+        failed = sum(1 for i in pids if photos.get(i, {}).get("state") in ("failed", "oom", "timeout"))
+        moved = {i: per_photo[i] for i in pids
+                 if i in per_photo and info[i]["format"] not in NONDETERMINISTIC_FORMATS}
+        value, most = None, None
+        if moved:
+            middle = np.median if slot == "quality" else np.mean
+            value = float(middle(list(moved.values())))
+            most = (max if slot == "quality" else min)(sorted(moved), key=moved.get)
+        flags = []
+        if len(pids) >= CASE_MIN_PHOTOS:
+            if failed:
+                flags.append("failed-photo")
+            if value is not None:
+                if slot == "quality" and value > CASE_SHIFT_POINTS:
+                    flags.append("rank-shift")
+                if slot == "tagging" and value < JACCARD_MIN:
+                    flags.append("low-overlap")
+                if slot == "saliency" and value < MASK_IOU_MIN:
+                    flags.append("mask-differs")
+        rows.append({"case": case, "group": manifest["cases"][case], "n": len(pids), "failed": failed,
+                     "value": value, "most_moved": most, "flags": flags})
+    return rows
+
+
+def golden_parity(slot, records, golden_photos, tolerances, formats):
+    """Does a baseline unit reproduce its golden? ``records``: {id: record} of that unit."""
+    compared, off, overlaps = 0, [], []
+    for pid, rec in sorted(records.items()):
+        gold = golden_photos.get(pid)
+        if gold is None or rec.get("state") != "ok" or formats.get(pid) in NONDETERMINISTIC_FORMATS:
+            continue
+        values = rec["values"]
+        if slot == "quality":
+            pairs = [(values["signals"][s], gold["scores"].get(c), c) for s, c in PARITY_SIGNALS.items()
+                     if values["signals"].get(s) is not None]
+            pairs = [(v, g, c) for v, g, c in pairs if g is not None]
+            if not pairs:
+                continue
+            if any(abs(v - g) > tolerances.score(c) for v, g, c in pairs):
+                off.append(pid)
+        elif slot == "tagging":
+            if gold.get("tags") is None:
+                continue
+            a, b = set(gold["tags"]), set(values["tags"])
+            overlaps.append(jaccard(a, b))
+        else:
+            box, want = values.get("bbox"), gold.get("subject_bbox")
+            if (box is None) != (want is None) or (box and bbox_iou(box, want) < tolerances.get("bbox_iou_min")):
+                off.append(pid)
+        compared += 1
+    if not compared:
+        return {"status": "n/a", "compared": 0, "detail": "nothing to compare"}
+    if slot == "tagging":       # VLM tags depend on the batch, so only the mean is held
+        mean, floor = float(np.mean(overlaps)), tolerances.get("tag_jaccard_min")
+        return {"status": "PASS" if mean >= floor else "FAIL", "compared": compared,
+                "detail": f"mean tag Jaccard {mean:.3f}, needs {floor}"}
+    return {"status": "FAIL" if off else "PASS", "compared": compared,
+            "detail": f"{len(off)} beyond tolerance" + (f", e.g. {off[0]}" if off else "")}
+
+
+def load_golden(tier_name, manifest, golden_dir, tolerance_dir):
+    """``(golden, tolerances)`` of a tier, or ``(None, why)``."""
+    name = f"{GOLDEN_FOR_TIER[tier_name]}.json"
+    try:
+        with open(os.path.join(golden_dir, name), encoding="utf-8") as f:
+            golden = json.load(f)
+        with open(os.path.join(tolerance_dir, name), encoding="utf-8") as f:
+            tolerances = Tolerances(json.load(f))
+    except OSError:
+        return None, f"no golden {name}"
+    if golden.get("manifest_sha256") != manifest["hash"]:
+        return None, f"{name} was recorded on another set"
+    return golden, tolerances
+
+
+def timing_runs(run_dir):
+    """{composite: [median s/photo of each timing repeat]} and {composite: [unit records]}."""
+    medians, recs = {}, {}
+    root = os.path.join(run_dir, "timing")
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
+        folder = os.path.join(root, name)
+        by_unit = {}
+        for rec in load_partial_records(partial_path(os.path.join(folder, "results"))):
+            by_unit.setdefault(rec["model"], {})[rec["path"]] = rec
+        for key, photos in by_unit.items():
+            median = latency_stats(list(photos.values()))["median_s"]
+            if median is not None:
+                medians.setdefault(key, []).append(median)
+        for key, rec in load_units(folder).items():
+            recs.setdefault(key, []).append(rec)
+    return medians, recs
+
+
+def timing_claim(base, cand):
+    """'faster' / 'slower' only when the two ranges of run medians do not overlap."""
+    if len(base) < 2 or len(cand) < 2:
+        return None
+    if max(cand) < min(base):
+        return "faster"
+    if min(cand) > max(base):
+        return "slower"
+    return "no measurable difference"
+
+
 def unit_summary(run_dir, key, records, units, n_total):
     rec_map = records.get(key, {})
     urec = units.get(key)
@@ -1511,7 +1760,10 @@ def unit_summary(run_dir, key, records, units, n_total):
                      "load_s": (urec or {}).get("load_s"),
                      "max_reserved_gib": (urec or {}).get("max_reserved_gib"),
                      "nvml_peak_gib": (urec or {}).get("nvml_peak_gib"),
-                     "rss_peak_gib": (urec or {}).get("rss_peak_gib")},
+                     "rss_peak_gib": (urec or {}).get("rss_peak_gib"),
+                     "rss_start_gib": (urec or {}).get("rss_start_gib"),
+                     "batch_size": (urec or {}).get("batch_size"),
+                     "weights_bytes": weight_bytes(key.rsplit("|", 1)[1])},
             "n_failed": sum(1 for r in rec_map.values() if r.get("state") in ("failed", "oom", "timeout")),
             "oom_events": (urec or {}).get("oom_events", 0),
             "offload": bool((urec or {}).get("offload")),
@@ -1520,22 +1772,42 @@ def unit_summary(run_dir, key, records, units, n_total):
             "photos": {n: r.get("values", {}) | {"state": r.get("state")} for n, r in sorted(rec_map.items())}}
 
 
-def analyze_run(run_dir, manifest, vocab=None, planner=None):
+def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_DIR,
+                tolerance_dir=TOLERANCES_DIR):
     """Everything the report shows, from the partial/unit files alone (no model, no GPU)."""
-    names = [f["name"] for f in manifest["files"]]
-    records = last_records(load_partial_records(partial_path(os.path.join(run_dir, "results"))), names)
     units = load_units(run_dir)
+    all_records = load_partial_records(partial_path(os.path.join(run_dir, "results")))
+    formats = {p["id"]: p["format"] for p in manifest["photos"]}
+    medians, timing_recs = timing_runs(run_dir)
+    first_vram = next((r["vram_gib"] for u in units.values() for r in u.get("load_before") or []
+                       if r.get("vram_gib") is not None), None)
+
+    def speed(tier, key, base_key):
+        readings = [r for rec in [units.get(key)] + timing_recs.get(key, []) if rec
+                    for r in rec.get("load_before") or []]
+        return {"runs": medians.get(key, []),
+                "claim": timing_claim(medians.get(base_key, []), medians.get(key, [])),
+                "untrusted": sorted({w for r in readings for w in load_reasons(r, first_vram, tier.device)})}
+
     tiers = {}
     for tier in TIERS.values():
-        capacity = tier_capacity(tier)
+        names = tier_ids(manifest, tier.name)
+        records = last_records(all_records, names)
+        golden, tolerances = load_golden(tier.name, manifest, golden_dir, tolerance_dir)
         slots = {}
         for slot in SLOT_ORDER:
             base_units = BASELINES[tier.name][slot]
-            baseline = {u: {"label": UNITS[u].label, "licence": unit_licence(u),
-                            **unit_summary(run_dir, composite_key(tier.name, slot, u), records, units, len(names))}
-                        for u in base_units}
             primary = _primary_baseline(tier.name, slot)
-            base_recs = records.get(composite_key(tier.name, slot, primary), {})
+            primary_key = composite_key(tier.name, slot, primary)
+            baseline = {}
+            for u in base_units:
+                key = composite_key(tier.name, slot, u)
+                parity = {"status": "n/a", "compared": 0, "detail": tolerances} if golden is None \
+                    else golden_parity(slot, records.get(key, {}), golden["photos"], tolerances, formats)
+                baseline[u] = {"label": UNITS[u].label, "licence": unit_licence(u), "parity": parity,
+                               "speed": speed(tier, key, primary_key),
+                               **unit_summary(run_dir, key, records, units, len(names))}
+            base_recs = records.get(primary_key, {})
             all_signals = {}
             if slot == "quality":
                 for u in base_units:
@@ -1554,9 +1826,16 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None):
                     candidates.append(cand)
                     continue
                 summary = unit_summary(run_dir, key, records, units, len(names))
-                cand.update(summary)
+                cand.update(summary, speed=speed(tier, key, primary_key))
+                versions = {version_key(units.get(composite_key(tier.name, slot, u)))
+                            for u in (*base_units, row.unit)} - {None}
+                if len(versions) > 1:
+                    cand.update(metrics={}, verdict="SKIPPED", reasons=["version-mismatch"])
+                    candidates.append(cand)
+                    continue
                 crecs = records.get(key, {})
                 facts = {"state": summary["state"], "reference": row.role == "reference",
+                         "faster": row.role == "faster", "n_total": len(names),
                          "n_failed": summary["n_failed"], "offload": summary["offload"],
                          "timed_out": summary["timed_out"], "oom_events": summary["oom_events"],
                          "fits": fits_budget(tier, summary["cost"]["max_reserved_gib"],
@@ -1578,7 +1857,7 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None):
                 if summary["state"] == "scored" or summary["state"].startswith("partial"):
                     if slot == "quality":
                         base_sig = signal_maps(base_recs)
-                        metrics = quality_metrics(tier.name, signal_maps(crecs), base_sig, all_signals, names)
+                        metrics = quality_metrics(signal_maps(crecs), base_sig, all_signals, names)
                         tasks = metrics["tasks"]
                         facts["task_ci_hi"] = {t: v["ci"][1] for t, v in tasks.items()}
                         diffs = [v["diff"] for v in tasks.values() if v["diff"] is not None]
@@ -1590,16 +1869,23 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None):
                         metrics = tagging_metrics(base_recs, crecs, vocab)
                         facts["jaccard_ci_hi"] = metrics["jaccard_ci"][1]
                         facts["empty_tag_photos"] = metrics["empty_tag_photos"]
-                        mb, mc = metrics["mean_tags_base"], metrics["mean_tags_cand"]
-                        facts["tag_count_ratio"] = mc / mb if mb else None
+                        facts["n_compared"] = metrics["n"]
                         diff, diff_ci = metrics["jaccard_mean"], metrics["jaccard_ci"]
                     else:
                         metrics = saliency_metrics(run_dir, base_recs, crecs)
                         facts["bbox_ci_hi"] = metrics["bbox"]["ci"][1]
                         facts["mask_iou_ci_hi"] = metrics["iou_ci"][1]
-                        diff, diff_ci = metrics["iou_mean"], metrics["iou_ci"]
+                        diff, diff_ci = metrics["iou_median"], metrics["iou_ci"]
                 cand.update(metrics=metrics, diff=diff, diff_ci=diff_ci, facts=facts)
                 cand.update(verdict(slot, facts))
+                # flagged while the slot passes overall; the faster option is always inspected
+                passes = cand["verdict"] == FASTER_VERDICT \
+                    or (cand["verdict"] in ("ADVANCE", "HOLD") and not _not_worse(slot, facts))
+                if metrics:
+                    cand["cases"] = case_rows(slot, manifest, names, cand["photos"], metrics["per_photo"])
+                    if not passes:
+                        for case in cand["cases"]:
+                            case["flags"] = []
                 candidates.append(cand)
             base_lic = baseline[primary]["licence"]["commercial"]
             winner = pick_winner([{"id": c["id"], "verdict": c["verdict"], "commercial": c["licence"]["commercial"],
@@ -1610,25 +1896,16 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None):
             slots[slot] = {"baseline": {"primary": primary, "units": baseline}, "candidates": candidates,
                            "winner": winner, "tier_floor": floor}
             if slot == "tagging" and tier.name == "8gb":    # the 2B referee comes from the 16gb baseline run
+                other = last_records(all_records, tier_ids(manifest, "16gb"))
                 slots[slot]["referee"] = {
                     "label": "Qwen3.5-2B (from the 16gb tier)", "licence": unit_licence("qwen3_5_2b"),
-                    **unit_summary(run_dir, composite_key("16gb", "tagging", "qwen3_5_2b"), records, units, len(names))}
-        tiers[tier.name] = {"profile": tier.profile, "cap_gib": tier.cap_gib, "capacity_gib": capacity,
-                            "slots": slots}
+                    **unit_summary(run_dir, composite_key("16gb", "tagging", "qwen3_5_2b"), other, units,
+                                   len(tier_ids(manifest, "16gb")))}
+        tiers[tier.name] = {"profile": tier.profile, "cap_gib": tier.cap_gib, "capacity_gib": tier_capacity(tier),
+                            "n_photos": len(names), "slots": slots,
+                            "golden": {"name": GOLDEN_FOR_TIER[tier.name],
+                                       "libs": (golden or {}).get("environment", {}).get("libs", {})}}
     return tiers
-
-
-def embedding_reference(records, names):
-    """Slot D reference row: top-5 overlap between the two embedding towers (16 GB tier)."""
-    a, b = EMBEDDING_REFERENCE["16gb"]
-    ra = records.get(composite_key("16gb", "embedding", a), {})
-    rb = records.get(composite_key("16gb", "embedding", b), {})
-    common = [n for n in names if ra.get(n, {}).get("state") == "ok" and rb.get(n, {}).get("state") == "ok"]
-    if len(common) < 3:
-        return {"pair": [a, b], "n": len(common), "overlap_at_5": None}
-    return {"pair": [a, b], "n": len(common),
-            "overlap_at_5": topk_overlap([ra[n]["values"]["embedding"] for n in common],
-                                         [rb[n]["values"]["embedding"] for n in common])}
 
 
 # --------------------------------------------------------------------------
@@ -1648,56 +1925,145 @@ def _chip(lic):
 
 
 def stem_id(name):
-    return "p-" + re.sub(r"[^A-Za-z0-9_-]", "_", os.path.splitext(name)[0])
+    return "p-" + re.sub(r"[^A-Za-z0-9_-]", "_", name)
 
 
 def write_results_json(path, results):
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2, sort_keys=True)
 
 
 THRESHOLD_LINES = (
-    "Thresholds (all proposals, confirm or change): >= 47 of 49 scored; no offload; fits tier capacity; "
-    "'not worse' = upper 95% bound of the paired SRCC difference >= 0 (quality), Jaccard >= 0.30 with "
-    "<= 2 empty and tag count within +-50% (tagging), bbox agreement >= 0.90 and median-mask IoU >= 0.85 "
+    f"Thresholds: >= {MIN_SCORED_PCT}% of the photos scored; no offload; fits tier capacity; 'not worse' = upper "
+    "95% bound of the paired SRCC difference >= 0 (quality), Jaccard >= 0.30 with <= "
+    f"{EMPTY_TAGS_MAX_PCT}% of photos untagged (tagging), bbox agreement >= 0.90 and median mask IoU >= 0.85 "
     "(saliency); cost <= 3.0x quality / 2.0x tagging / 4.0x saliency; permissive licence wins ties.",
-    "ADVANCE means only: no large regression found + fits + cost OK. n = 49 cannot detect small differences, "
-    "and agreement is sameness, not quality: judge by the review pages.",
+    "ADVANCE means only: no large regression found + fits + cost OK. Agreement is sameness, not quality: judge "
+    "by the review pages.",
+    f"Case flags (cases with >= {CASE_MIN_PHOTOS} photos, never a verdict): a failed photo; tag Jaccard < "
+    f"{JACCARD_MIN}; mask IoU < {MASK_IOU_MIN}; median rank shift > {CASE_SHIFT_POINTS:.0f} percentile points. "
+    "RAF photos count for failures, not for movement (their decode is not repeatable).",
 )
+
+CASE_VALUE = {"quality": "median rank shift", "tagging": "mean Jaccard", "saliency": "mean mask IoU"}
+
+
+def _speed_rows(data):
+    """The speed and size table of one slot: every unit that ran, with ratios to the primary baseline."""
+    base = data["baseline"]["units"][data["baseline"]["primary"]]["cost"]
+
+    def ratio(cost, key):
+        a, b = cost.get(key), base.get(key)
+        return "n/a" if a is None or not b else f"{a / b:.2f}x"
+
+    out = ["| model | load s | s/photo (p95) | timing runs: median (min-max) | claim | batch | VRAM NVML GiB | "
+           "VRAM torch GiB | RAM start / peak GiB | weights GB | vs baseline: time, VRAM, RAM, weights | "
+           "timing trusted |", "|---" * 12 + "|"]
+    units = list(data["baseline"]["units"].values()) + [c for c in data["candidates"] if c.get("cost")]
+    for u in units:
+        c, s = u["cost"], u.get("speed") or {}
+        runs = s.get("runs") or []
+        spread = f"{np.median(runs):.2f} ({min(runs):.2f}-{max(runs):.2f})" if runs else "n/a"
+        weights = c.get("weights_bytes")
+        out.append(
+            f"| {u['label']} | {_fmt(c.get('load_s'), '{:.1f}')} | {_fmt(c.get('median_s'), '{:.2f}')} "
+            f"({_fmt(c.get('p95_s'), '{:.2f}')}) | {spread} | {s.get('claim') or '-'} | {c.get('batch_size') or '-'} | "
+            f"{_fmt(c.get('nvml_peak_gib'), '{:.2f}')} | {_fmt(c.get('max_reserved_gib'), '{:.2f}')} | "
+            f"{_fmt(c.get('rss_start_gib'), '{:.2f}')} / {_fmt(c.get('rss_peak_gib'), '{:.2f}')} | "
+            f"{_fmt(None if weights is None else weights / 1e9, '{:.2f}')} | "
+            f"{ratio(c, 'median_s')}, {ratio(c, 'nvml_peak_gib')}, {ratio(c, 'rss_peak_gib')}, "
+            f"{ratio(c, 'weights_bytes')} | {'no: ' + ', '.join(s['untrusted']) if s.get('untrusted') else 'yes'} |")
+    return out + [""]
+
+
+def _case_lines(slot, cand):
+    """Per case group for one candidate, then every flagged case, then what was too small to flag."""
+    cases = cand.get("cases") or []
+    if not cases:
+        return []
+    out = [f"{cand['label']} by case group ({CASE_VALUE[slot]}):", "",
+           "| group | cases | photo slots | failed | worst case value | moved most | flagged |",
+           "|---|---|---|---|---|---|---|"]
+    worst_of = max if slot == "quality" else min
+    for group in rc.GROUPS:
+        rows = [c for c in cases if c["group"] == group]
+        if not rows:
+            continue
+        valued = [c for c in rows if c["value"] is not None]
+        worst = worst_of(valued, key=lambda c: c["value"]) if valued else None
+        out.append(f"| {group} | {len(rows)} | {sum(c['n'] for c in rows)} | {sum(c['failed'] for c in rows)} | "
+                   f"{_fmt(worst and worst['value'], '{:.2f}')}{' (' + worst['case'] + ')' if worst else ''} | "
+                   f"{worst['most_moved'] if worst else '-'} | {sum(1 for c in rows if c['flags'])} |")
+    out.append("")
+    for c in cases:
+        if c["flags"]:
+            out.append(f"- FLAG {c['case']} ({c['n']} photos): {', '.join(c['flags'])}; value "
+                       f"{_fmt(c['value'], '{:.2f}')}, failed {c['failed']}, moved most {c['most_moved']}")
+    small = [c["case"] for c in cases if c["n"] < CASE_MIN_PHOTOS]
+    if small:
+        out.append(f"- not flag-checked (under {CASE_MIN_PHOTOS} photos): {len(small)} cases")
+    return out + [""]
 
 
 def render_report_md(results):
     out = ["# Facet model candidates A/B, wave 1", "", *THRESHOLD_LINES, ""]
-    env = results.get("env", {})
-    if results.get("manifest", {}).get("limit"):
-        out += [f"**SMOKE RUN: first {results['manifest']['limit']} photos only.**", ""]
-    out += [f"Licensing policy: {env.get('licensing_policy', 'default')}. Photos: {len(results['manifest']['files'])}.", ""]
+    env, manifest = results.get("env", {}), results["manifest"]
+    if manifest.get("limit"):
+        out += [f"**SMOKE RUN: {len(manifest['photos'])} photos only (--limit {manifest['limit']}).**", ""]
+    out += [f"Licensing policy: {env.get('licensing_policy', 'default')}. Photos: {len(manifest['photos'])}; "
+            f"the CPU tier uses one photo per filled case ({len(manifest['cpu_ids'])} photos).",
+            "Libraries: " + ", ".join(f"{k} {v}" for k, v in (env.get("libs") or {}).items() if v),
+            "Pinned revisions: " + ", ".join(f"{repo} @ {rev}" for repo, rev in PINNED_REVISIONS.values()),
+            "CPU timings belong to this machine: compare ratios only.", ""]
+    used = {c for p in manifest["photos"] for c in p["cases"]}
+    gaps = sorted(set(manifest["cases"]) - used)
+    if gaps:
+        out += [f"Not checked ({len(gaps)} cases with no photo in this run): {', '.join(gaps)}", ""]
     for tier_name, tier in sorted(results["tiers"].items()):
-        out += [f"## Tier {tier_name} (profile {tier['profile']}, per-pass capacity {tier['capacity_gib']:.1f} GiB)", ""]
+        golden = tier["golden"]
+        label = " One photo per filled case." if tier_name == "cpu" else ""
+        out += [f"## Tier {tier_name} (profile {tier['profile']}, per-pass capacity {tier['capacity_gib']:.1f} GiB, "
+                f"{tier['n_photos']} photos)", "",
+                f"Golden parity is against {golden['name']}.json, recorded with torch "
+                f"{golden['libs'].get('torch', 'n/a')} and transformers {golden['libs'].get('transformers', 'n/a')}."
+                + label, ""]
         for slot, data in tier["slots"].items():
             out += [f"### {slot}", ""]
-            out += ["| candidate | licence | state | agreement (95% CI) | s/img | peak VRAM | peak RAM | verdict |",
-                    "|---|---|---|---|---|---|---|---|"]
-            for uid, b in data["baseline"]["units"].items():
-                c = b["cost"]
-                out.append(f"| {b['label']} (baseline) | {_chip(b['licence'])} | {b['state']} | - | "
-                           f"{_fmt(c.get('median_s'), '{:.2f}')} | {_fmt(c.get('max_reserved_gib'), '{:.2f}')} | "
-                           f"{_fmt(c.get('rss_peak_gib'), '{:.2f}')} | - |")
-            for cand in data["candidates"]:
-                c = cand.get("cost", {})
+            for b in data["baseline"]["units"].values():
+                p = b["parity"]
+                out.append(f"- golden parity, {b['label']}: **{p['status']}** ({p['compared']} photos; {p['detail']})")
+            out += ["", "| candidate | licence | state | failed | agreement (95% CI) | verdict |",
+                    "|---|---|---|---|---|---|"]
+            for b in data["baseline"]["units"].values():
+                out.append(f"| {b['label']} (baseline) | {_chip(b['licence'])} | {b['state']} | {b['n_failed']} | "
+                           "- | - |")
+            main = [c for c in data["candidates"] if c["role"] != "faster"]
+            for cand in main:
                 agree = _ci(cand.get("diff_ci")) if cand.get("diff_ci") else "-"
                 reasons = (": " + ", ".join(cand["reasons"])) if cand["reasons"] else ""
-                out.append(f"| {cand['label']} | {_chip(cand['licence'])} | {cand['state']} | {agree} | "
-                           f"{_fmt(c.get('median_s'), '{:.2f}')} | {_fmt(c.get('max_reserved_gib'), '{:.2f}')} | "
-                           f"{_fmt(c.get('rss_peak_gib'), '{:.2f}')} | {cand['verdict']}{reasons} |")
+                out.append(f"| {cand['label']} | {_chip(cand['licence'])} | {cand['state']} | "
+                           f"{cand.get('n_failed', '-')} | {agree} | {cand['verdict']}{reasons} |")
             out.append("")
-            for cand in data["candidates"]:
+            for cand in main:
                 cc = cand.get("cost_compare")
                 if cc and cc["rule"] == CROSS_FAMILY:
                     out += [f"cost_rule={cc['rule']} for {cand['label']}: no cost multiplier applied, "
                             f"{_fmt(cc['candidate_s_per_image'], '{:.3f}')} s/img vs "
                             f"{_fmt(cc['baseline_s_per_image'], '{:.3f}')} s/img "
                             f"({UNITS[cc['baseline_unit']].label}); judge the cost by eye.", ""]
+            for cand in (c for c in data["candidates"] if c["role"] == "faster"):
+                m = cand.get("metrics") or {}
+                empty = f"{m['empty_tag_photos']}/{m['n']}" if m.get("n") else "n/a"
+                out += [f"#### Faster option: {cand['label']} against {UNITS[data['baseline']['primary']].label}", "",
+                        "How much faster and lighter it is (table below), and what it loses.", "",
+                        "| candidate | state | Jaccard mean (95% CI) | untagged photos | verdict |",
+                        "|---|---|---|---|---|",
+                        f"| {cand['label']} | {cand['state']} | {_fmt(m.get('jaccard_mean'), '{:.3f}')} "
+                        f"{_ci(cand.get('diff_ci'))} | {empty} | {cand['verdict']} |", ""]
+            out += _speed_rows(data)
+            for cand in data["candidates"]:
+                if cand["role"] != "reference":
+                    out += _case_lines(slot, cand)
             if data.get("tier_floor") is not None:
                 out += [f"tier_floor (context only): median pairwise SRCC among the tier's signals = "
                         f"{data['tier_floor']:+.3f}", ""]
@@ -1718,14 +2084,8 @@ def render_report_md(results):
     if look:
         out += ["## Worth a second look", ""]
         for key, items in sorted(look.items()):
-            out.append(f"- {key}: " + ", ".join(f"[{n}](review_{key.split('|')[0]}.html#{stem_id(n)})" for n in items))
+            out.append(f"- {key}: " + ", ".join(items))
         out.append("")
-    ref = results.get("reference_rows") or {}
-    if ref.get("embedding"):
-        e = ref["embedding"]
-        out += ["## Reference rows", "",
-                f"Embedding retrieval overlap@5 {e['pair'][0]} vs {e['pair'][1]}: {_fmt(e['overlap_at_5'], '{:.3f}')} "
-                f"(n={e['n']}).", ""]
     return "\n".join(out)
 
 
@@ -1735,36 +2095,11 @@ def second_look(tiers, k=5):
     for tier_name, tier in tiers.items():
         for slot, data in tier["slots"].items():
             for cand in data["candidates"]:
-                m = cand.get("metrics") or {}
-                if slot == "tagging" and m.get("names"):
-                    order = np.argsort(m["jaccard_per_photo"], kind="stable")
-                    names = [m["names"][i] for i in order[:k]]
-                elif slot == "saliency" and m.get("names"):
-                    order = np.argsort(m["iou_per_photo"], kind="stable")
-                    names = [m["names"][i] for i in order[:k]]
-                elif slot == "quality" and cand.get("photos"):
-                    names = _rank_shift(data, cand, k)
-                else:
-                    continue
-                if names:
-                    out[f"{tier_name}|{slot}|{cand['id']}"] = names
+                moved = (cand.get("metrics") or {}).get("per_photo")
+                if moved:
+                    out[f"{tier_name}|{slot}|{cand['id']}"] = sorted(
+                        sorted(moved), key=moved.get, reverse=slot == "quality")[:k]
     return out
-
-
-def _rank_shift(slot_data, cand, k):
-    prim = slot_data["baseline"]["units"][slot_data["baseline"]["primary"]]["photos"]
-    sig = "qrealign_aesthetic"
-    base_sig = sig if slot_data["baseline"]["primary"].startswith("qrealign") else "aesthetic"
-    pairs = [(n, prim[n]["signals"].get(base_sig), cand["photos"][n].get("signals", {}).get(sig))
-             for n in cand["photos"] if n in prim and prim[n].get("state") == "ok"
-             and cand["photos"][n].get("state") == "ok"]
-    pairs = [(n, b, c) for n, b, c in pairs if b is not None and c is not None]
-    if len(pairs) < 3:
-        return []
-
-    from scipy.stats import rankdata
-    shift = np.abs(rankdata([b for _, b, _ in pairs]) - rankdata([c for _, _, c in pairs]))
-    return [pairs[i][0] for i in np.argsort(-shift, kind="stable")[:k]]
 
 
 HTML_CSS = (
@@ -1796,12 +2131,12 @@ def _cell_text(p):
 
 
 def render_review_html(results, tier_name):
-    """One static page per tier: a <details> per photo, a table with ONE COLUMN PER MODEL."""
-    tier = results["tiers"][tier_name]
-    names = [f["name"] for f in results["manifest"]["files"]]
+    """One static page per tier, grouped by case; a photo shows once and later cases link to it."""
+    tier, manifest = results["tiers"][tier_name], results["manifest"]
+    ids = set(tier_ids(manifest, tier_name))
     cols = []   # (slot, label, licence, photos)
     for slot, data in tier["slots"].items():
-        for uid, b in data["baseline"]["units"].items():
+        for b in data["baseline"]["units"].values():
             cols.append((slot, f"{b['label']} (baseline)", b["licence"], b["photos"]))
         for c in data["candidates"]:
             if c.get("photos"):
@@ -1829,26 +2164,43 @@ def render_review_html(results, tier_name):
     if cost_rows:
         parts.append("<table><tr><th>slot</th><th>candidate</th><th>s/img</th><th>baseline s/img</th><th>cost rule</th></tr>"
                      + "".join(cost_rows) + "</table>")
-    for name in names:
-        parts.append(f"<details id=\"{stem_id(name)}\"><summary>{html.escape(name)}</summary><div class=\"cols\">")
-        parts.append(f"<div><img src=\"img/{html.escape(name)}\" alt=\"{html.escape(name)}\"></div><div>")
+
+    def photo_block(photo):
+        name = photo["id"]
+        block = [f"<details id=\"{stem_id(name)}\"><summary>{html.escape(name)}</summary>",
+                 f"<p>{html.escape(photo.get('attribution') or '')} [{html.escape(photo.get('licence') or '')}]</p>",
+                 "<div class=\"cols\">",
+                 f"<div><img loading=\"lazy\" src=\"img/{html.escape(name)}.jpg\" alt=\"{html.escape(name)}\"></div><div>"]
         cells = "".join(f"<td>{_cell_text(photos[name]) if photos.get(name) else '-'}</td>"
                         for _, _, _, photos in cols)
-        parts.append(f"<table><tr>{head}</tr><tr>{cells}</tr></table>")
-        for slot, data in tier["slots"].items():
-            if slot != "tagging":
-                continue
-            base = data["baseline"]["units"][data["baseline"]["primary"]]["photos"].get(name, {})
-            for c in data["candidates"]:
-                cp = c.get("photos", {}).get(name)
-                if cp and "tags" in cp:
-                    bt, ct = _tag_cells(base.get("tags"), cp.get("tags"))
-                    parts.append(f"<p>tags {html.escape(c['label'])}: baseline {bt} | candidate {ct}</p>")
+        block.append(f"<table><tr>{head}</tr><tr>{cells}</tr></table>")
+        data = tier["slots"]["tagging"]
+        base = data["baseline"]["units"][data["baseline"]["primary"]]["photos"].get(name, {})
+        for c in data["candidates"]:
+            cp = c.get("photos", {}).get(name)
+            if cp and "tags" in cp:
+                bt, ct = _tag_cells(base.get("tags"), cp.get("tags"))
+                block.append(f"<p>tags {html.escape(c['label'])}: baseline {bt} | candidate {ct}</p>")
         for c in (c for d in tier["slots"].values() for c in d["candidates"]):
             ov = c.get("photos", {}).get(name, {}).get("overlay")
             if ov:
-                parts.append(f"<img src=\"{html.escape(ov)}\" alt=\"overlay {html.escape(c['label'])}\">")
-        parts.append("</div></div></details>")
+                block.append(f"<img loading=\"lazy\" src=\"{html.escape(ov)}\" alt=\"overlay {html.escape(c['label'])}\">")
+        block.append("</div></div></details>")
+        return "".join(block)
+
+    shown = set()
+    for group in rc.GROUPS:
+        for case in sorted(c for c, g in manifest["cases"].items() if g == group):
+            members = [p for p in manifest["photos"] if p["id"] in ids and case in p["cases"]]
+            if not members:
+                continue
+            parts.append(f"<h2>{html.escape(group)}: {html.escape(case)}</h2>")
+            for photo in members:
+                if photo["id"] in shown:
+                    parts.append(f"<p><a href=\"#{stem_id(photo['id'])}\">{html.escape(photo['id'])}</a> (above)</p>")
+                else:
+                    shown.add(photo["id"])
+                    parts.append(photo_block(photo))
     parts.append("</body></html>")
     return "".join(parts)
 
@@ -1861,25 +2213,28 @@ def render_index_html(results):
             f"<p><a href=\"report.md\">report.md</a></p></body></html>")
 
 
-def write_images(run_dir, photos_dir, names, results):
+def write_images(run_dir, manifest, results):
     """480 px copies of the photos and the saliency overlays (red baseline, blue candidate)."""
-    from PIL import Image, ImageOps
+    from PIL import Image
+    from utils.image_loading import load_image_from_path
     img_dir = os.path.join(run_dir, "img")
     os.makedirs(img_dir, exist_ok=True)
     thumbs = {}
-    for name in names:
-        with Image.open(os.path.join(photos_dir, name)) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")      # the loader's orientation
-            im.thumbnail((480, 480))
-            im.save(os.path.join(img_dir, name), quality=85)
-            thumbs[name] = im.copy()
+    for photo in manifest["photos"]:
+        im, _ = load_image_from_path(str(photo_root(manifest["set_dir"]) / photo["path"]))
+        if im is None:
+            continue
+        im = im.convert("RGB")
+        im.thumbnail((480, 480))
+        im.save(os.path.join(img_dir, photo["id"] + ".jpg"), quality=85)
+        thumbs[photo["id"]] = im
     for tier_name, tier in results["tiers"].items():
         data = tier["slots"]["saliency"]
         base_photos = data["baseline"]["units"][data["baseline"]["primary"]]["photos"]
         for cand in data["candidates"]:
             for name, p in cand.get("photos", {}).items():
                 bp = base_photos.get(name, {})
-                if not (p.get("mask") and bp.get("mask")):
+                if not (p.get("mask") and bp.get("mask") and name in thumbs):
                     continue
                 size = thumbs[name].size
                 bm = np.asarray(Image.open(os.path.join(run_dir, bp["mask"])).resize(size)) > 127
@@ -1890,24 +2245,21 @@ def write_images(run_dir, photos_dir, names, results):
                 tint[cm] += (0, 0, 255)
                 shown = bm | cm
                 canvas[shown] = canvas[shown] * 0.5 + np.clip(tint[shown], 0, 255) * 0.5
-                rel = os.path.join("overlays", tier_name, cand["id"], os.path.splitext(name)[0] + ".png")
+                rel = os.path.join("overlays", tier_name, cand["id"], name + ".png")
                 os.makedirs(os.path.join(run_dir, os.path.dirname(rel)), exist_ok=True)
                 Image.fromarray(canvas.astype(np.uint8)).save(os.path.join(run_dir, rel))
                 p["overlay"] = rel.replace("\\", "/")
 
 
-def write_report(run_dir, photos_dir, manifest, env, with_planner=True):
+def write_report(run_dir, manifest, env, with_planner=True):
     """Analyse the partial files and write results.json, report.md, review_<tier>.html, index.html."""
     from config.scoring_config import ScoringConfig
     config = ScoringConfig(DEFAULT_CONFIG, validate=False)
     planner = planner_report() if with_planner else {}
     tiers = analyze_run(run_dir, manifest, vocab=set(config.get_tag_vocabulary()), planner=planner)
-    names = [f["name"] for f in manifest["files"]]
-    records = last_records(load_partial_records(partial_path(os.path.join(run_dir, "results"))), names)
     results = {"env": env, "manifest": manifest, "tiers": tiers, "planner_passes": planner,
-               "reference_rows": {"embedding": embedding_reference(records, names)},
                "second_look": second_look(tiers)}
-    write_images(run_dir, photos_dir, names, results)
+    write_images(run_dir, manifest, results)
     write_results_json(os.path.join(run_dir, "results.json"), results)
     with open(os.path.join(run_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write(render_report_md(results))
@@ -1923,49 +2275,22 @@ def write_report(run_dir, photos_dir, manifest, env, with_planner=True):
 # Preflight and orchestration
 # --------------------------------------------------------------------------
 
-def fetch_repo_facts(repo):
-    """Model card licence, ``model_type`` and commit of a hub repo (small files only)."""
-    from huggingface_hub import HfApi, hf_hub_download
-    info = HfApi().model_info(repo)
-    card_path = hf_hub_download(repo, "README.md")
-    cfg_path = hf_hub_download(repo, "config.json")
-    with open(card_path, encoding="utf-8") as f:
-        licence = parse_card_license(f.read())
-    with open(cfg_path, encoding="utf-8") as f:
-        model_type = json.load(f).get("model_type")
-    return {"repo": repo, "card_license": licence, "model_type": model_type, "commit": info.sha}
-
-
-def run_preflight(args, network=True):
-    """Step 1. Returns (problems, facts); prints the licence lines before any weight is fetched."""
+def run_preflight(args):
+    """Environment problems that stop a run before it starts."""
     problems = []
-    if not is_conda_python(sys.executable):
-        problems.append(f"python is not the conda one: {sys.executable}")
-    problems += [f"not on D:: {p}" for p in check_paths_on_d(os.environ, args.out)]
     try:
         import transformers
         if not check_transformers_version(transformers.__version__):
-            problems.append(f"transformers {transformers.__version__} outside [5.3, 5.16)")
+            problems.append(f"transformers {transformers.__version__} is outside the range in pyproject.toml")
     except ImportError:
         problems.append("transformers is not importable")
     if _nvml_handle()[1] is None:
         problems.append("NVML not reachable")
-    if not os.path.isdir(args.photos):
-        problems.append(f"photos folder missing: {args.photos}")
-    else:
-        found = len(build_manifest(args.photos)["files"])
-        if found != 49:
-            problems.append(f"expected 49 top-level *.jpg, found {found}")
-    facts = {}
-    if network:
-        for unit, repo in DOWNLOAD_REPOS.items():
-            try:
-                facts[unit] = fetch_repo_facts(repo)
-                print(f"{repo}: licence {facts[unit]['card_license']}, model_type {facts[unit]['model_type']}, "
-                      f"commit {facts[unit]['commit']}")
-            except Exception as e:
-                problems.append(f"model card fetch failed for {repo}: {e}")
-    return problems, facts
+    try:
+        load_reference_set(args.set_dir, args.limit)
+    except SetupError as e:
+        problems.append(str(e))
+    return problems
 
 
 def print_matrix():
@@ -1978,28 +2303,23 @@ def print_matrix():
     for r in rows:
         est = "-" if r.estimate_gb is None else f"{r.estimate_gb:.1f}"
         print(f"{r.tier:<5} {r.slot:<9} {r.unit:<18} {r.role:<10} {r.outcome:<20} {est:>8} {r.capacity_gib:>8.1f}")
-    for tier_name in TIER_ORDER:
-        for unit in EMBEDDING_REFERENCE.get(tier_name, ()):
-            print(f"{tier_name:<5} {'embedding':<9} {unit:<18} {'reference':<10} {'run':<20}")
     for tier_name, variants in planner_report().items():
         for variant, plan in variants.items():
             print(f"planner {tier_name}/{variant}: {plan['passes']}")
 
 
-def preflight_blocked(jobs, preflight):
-    """Split ``jobs`` into (runnable, blocked): a unit that downloads weights needs its licence line recorded."""
-    seen = {v.get("repo") for v in (preflight or {}).values()}
+def preflight_blocked(jobs):
+    """Split ``jobs`` into (runnable, blocked): a unit whose pinned weights are not cached is not run."""
     runnable, blocked = [], []
     for job in jobs:
-        needs = DOWNLOAD_REPOS.get(job.unit)
-        (blocked if needs and needs not in seen else runnable).append(job)
+        (blocked if job.unit in PINNED_REVISIONS and weight_bytes(job.unit) is None else runnable).append(job)
     return runnable, blocked
 
 
 def run_job(args, job, run_dir):
     """Launch one worker; on death record the exit and the last log lines as the unit result."""
     tier = TIERS[job.tier]
-    cmd = [sys.executable, os.path.abspath(__file__), "--worker", "--out", run_dir, "--photos", args.photos,
+    cmd = [sys.executable, os.path.abspath(__file__), "--worker", "--out", run_dir,
            "--tier", job.tier, "--slot", job.slot, "--model", job.unit,
            "--max-minutes-per-candidate", str(args.max_minutes_per_candidate), "--cap-gib", str(args.cap_gib)]
     if args.resume:
@@ -2022,9 +2342,9 @@ def run_job(args, job, run_dir):
     if code != 0 and (wrote is None or not wrote["state"].startswith("failed")):
         with open(log_path, errors="replace") as lf:
             tail = "\n".join(lf.read().splitlines()[-8:])
-        rec = {"model": key, "tier": job.tier, "slot": job.slot, "unit": job.unit, "error": tail}
-        with open(os.path.join(run_dir, "manifest.json")) as f:
-            names = [x["name"] for x in json.load(f)["files"]]
+        rec = {"model": key, "tier": job.tier, "slot": job.slot, "unit": job.unit, "error": tail,
+               "libs": lib_versions()}
+        names = tier_ids(read_manifest(run_dir), job.tier)
         n_have = len(last_records(load_partial_records(partial_path(os.path.join(run_dir, "results"))),
                                   names).get(key, {}))
         if code == -9 and n_have:      # the parent's timeout with photos on disk is a partial unit, not a crash
@@ -2034,9 +2354,9 @@ def run_job(args, job, run_dir):
         append_unit_record(run_dir, merge_unit_records(wrote, rec))
 
 
-def hf_snapshot_commits(hf_home=None):
+def hf_snapshot_commits():
     """{repo: commit} of every model snapshot found in the local hub cache (best effort, no network)."""
-    root = os.path.join(hf_home or os.environ.get("HF_HOME") or "", "hub")
+    root = hf_cache_dir()
     out = {}
     try:
         for entry in sorted(os.listdir(root)):
@@ -2049,19 +2369,15 @@ def hf_snapshot_commits(hf_home=None):
     return out
 
 
-def describe_env(args=None, manifest=None):
+def describe_env(args=None):
     """Interpreter, library versions, GPU / RAM and the cached model commits (written to env.json)."""
     import platform
     env = {"python": sys.version.split()[0], "platform": platform.platform(), "licensing_policy": "default",
            "seed": SEED, "config_path": DEFAULT_CONFIG, "config_sha256": _sha256_file(DEFAULT_CONFIG),
-           "hf_commits": hf_snapshot_commits()}
+           "hf_commits": hf_snapshot_commits(), "libs": lib_versions(),
+           "pinned_revisions": dict(PINNED_REVISIONS.values())}
     if args is not None:
         env["args"] = {k: v for k, v in vars(args).items() if not k.startswith("_")}
-    for mod in ("torch", "transformers", "pyiqa"):
-        try:
-            env[mod] = __import__(mod).__version__
-        except Exception:
-            env[mod] = None
     try:
         import psutil
         env["system_ram_gib"] = psutil.virtual_memory().total / GIB
@@ -2076,43 +2392,66 @@ def describe_env(args=None, manifest=None):
     return env
 
 
+def prepare_run_dir(run_dir, manifest, resume):
+    """Write the manifest; a fresh run drops the earlier partial and unit files."""
+    os.makedirs(run_dir, exist_ok=True)
+    check_manifest(run_dir, manifest, resume)
+    if resume:
+        other = {version_key(r) for r in load_units(run_dir).values()} - {None, version_key({"libs": lib_versions()})}
+        if other:
+            raise SystemExit(f"--resume refused: {run_dir} holds units scored with torch/transformers "
+                             f"{sorted(map(str, other))}. Use a new --out.")
+        return
+    ensure_fresh_partial_file(partial_path(os.path.join(run_dir, "results")), False)
+    units = os.path.join(run_dir, "units.jsonl")
+    if os.path.exists(units):
+        os.remove(units)
+    shutil.rmtree(os.path.join(run_dir, "timing"), ignore_errors=True)    # repeats of the earlier run
+
+
+def run_timing(args, jobs, manifest):
+    """Re-score a fixed subset ``--timing-repeats`` times, one run directory per repeat."""
+    info = {p["id"]: p for p in manifest["photos"]}
+    subset = sample_ids(manifest["photos"], TIMING_SUBSET, manifest["cases"])
+    cpu_subset = sample_ids([info[i] for i in manifest["cpu_ids"]], TIMING_SUBSET, manifest["cases"])
+    keep = set(subset) | set(cpu_subset)
+    small = {**manifest, "photos": [p for p in manifest["photos"] if p["id"] in keep], "cpu_ids": cpu_subset}
+    # the CUDA tiers must not also score the CPU-only picks
+    cuda = {**small, "photos": [info[i] for i in subset]}
+    for repeat in range(1, args.timing_repeats + 1):
+        for name, subset_manifest, device in (("cuda", cuda, "cuda"), ("cpu", small, "cpu")):
+            chosen = [j for j in jobs if TIERS[j.tier].device == device]
+            if not chosen:
+                continue
+            run_dir = os.path.join(args.out, "timing", f"r{repeat}-{name}")
+            prepare_run_dir(run_dir, subset_manifest, args.resume)
+            for job in chosen:
+                run_job(args, job, run_dir)
+
+
 def run_all(args):
-    bad = check_paths_on_d(os.environ, args.out)
-    if bad:
-        raise SystemExit("refusing to start, these resolve off D: " + "; ".join(bad))
-    os.makedirs(args.out, exist_ok=True)
-    manifest = build_manifest(args.photos, args.limit)
-    if not manifest["files"]:
-        raise SystemExit(f"no top-level *.jpg in {args.photos}")
-    check_manifest(args.out, manifest, args.resume)
-    partial = partial_path(os.path.join(args.out, "results"))
-    if not args.resume:
-        ensure_fresh_partial_file(partial, False)
-        for stale in ("units.jsonl",):
-            if os.path.exists(os.path.join(args.out, stale)):
-                os.remove(os.path.join(args.out, stale))
-    problems, _ = run_preflight(args, network=False)
+    manifest = load_reference_set(args.set_dir, args.limit)
+    problems = run_preflight(args)
     if problems:
         raise SystemExit("preflight failed:\n  " + "\n  ".join(problems))
-    preflight = {}
-    pre_path = os.path.join(args.out, "preflight.json")
-    if os.path.exists(pre_path):
-        with open(pre_path) as f:
-            preflight = json.load(f)
+    prepare_run_dir(args.out, manifest, args.resume)
     pin_licensing()
-    env = describe_env(args, manifest)
-    with open(os.path.join(args.out, "env.json"), "w") as f:
+    env = describe_env(args)
+    with open(os.path.join(args.out, "env.json"), "w", encoding="utf-8") as f:
         json.dump(env, f, indent=2)
     # the download gate runs BEFORE any worker: a blocked unit is marked, the rest of the run and the report go on
-    jobs, blocked = preflight_blocked(build_jobs(parse_only(args.only)), preflight)
+    jobs, blocked = preflight_blocked(build_jobs(parse_only(args.only)))
     for job in blocked:
-        log.warning("%s/%s/%s needs a download: run --preflight (with network) first; marked not-preflighted",
-                    job.tier, job.slot, job.unit)
+        repo, revision = PINNED_REVISIONS[job.unit]
+        log.warning("%s/%s/%s not run: %s at %s is not in the local cache", job.tier, job.slot, job.unit,
+                    repo, revision)
         append_unit_record(args.out, {"model": composite_key(job.tier, job.slot, job.unit), "tier": job.tier,
                                       "slot": job.slot, "unit": job.unit, "state": "not-preflighted"})
     for job in jobs:
         run_job(args, job, args.out)
-    write_report(args.out, args.photos, manifest, env)
+    if args.timing_repeats:
+        run_timing(args, jobs, manifest)
+    write_report(args.out, manifest, env)
     log.info("report written to %s", args.out)
 
 
@@ -2125,14 +2464,16 @@ def build_parser():
     p = argparse.ArgumentParser(description="Model-candidate A/B harness (wave 1).",
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", help="run directory (REQUIRED except with --dry-run); the stable resume key")
-    p.add_argument("--photos", default=DEFAULT_PHOTOS, help="folder of top-level *.jpg (default: %(default)s)")
+    p.add_argument("--set-dir", help="reference set built by testdb/make_reference_set.py")
     p.add_argument("--dry-run", action="store_true", help="print the tier x slot x candidate matrix; no model, no writes")
-    p.add_argument("--preflight", action="store_true", help="environment checks (+ model cards unless --no-network)")
-    p.add_argument("--no-network", action="store_true", help="with --preflight: skip the model-card fetches")
+    p.add_argument("--preflight", action="store_true", help="environment, set and pinned-download checks")
     p.add_argument("--resume", action="store_true", help="score only what the SAME --out is missing")
     p.add_argument("--no-retry-failed", action="store_true", help="with --resume: keep failed/oom/timeout rows as done")
     p.add_argument("--only", help="filter, e.g. tier=cpu,slot=quality,unit=qrealign_mini")
-    p.add_argument("--limit", type=int, help="first N sorted photos (smoke only, flagged in the report)")
+    p.add_argument("--limit", type=int,
+                   help="N photos spread over case groups and formats (smoke only, flagged in the report)")
+    p.add_argument("--timing-repeats", type=int, default=0,
+                   help=f"re-time each unit this many times on {TIMING_SUBSET} photos")
     p.add_argument("--cap-gib", type=float, default=11.7, help="VRAM cap of the 12gb tier (default: %(default)s)")
     p.add_argument("--max-minutes-per-candidate", type=float, default=MAX_MINUTES_PER_CANDIDATE)
     p.add_argument("--cap-selftest", type=float, metavar="ALLOC_GIB",
@@ -2149,6 +2490,11 @@ def parse_args(argv=None):
     args = p.parse_args(argv)
     if not (args.dry_run or args.cap_selftest is not None) and not args.out:
         p.error("--out is required")
+    if not (args.dry_run or args.cap_selftest is not None or args.worker) and not args.set_dir:
+        p.error("--set-dir is required")
+    for path in (args.out, args.set_dir):
+        if path:
+            refuse_prod_db(path)
     if args.worker and not (args.tier and args.model):
         p.error("--worker needs --tier and --model")
     return args
@@ -2168,15 +2514,17 @@ def main(argv=None):
         TIERS["12gb"] = dataclasses.replace(TIERS["12gb"], cap_gib=args.cap_gib)
         return run_worker(args)
     if args.preflight:
-        os.makedirs(args.out, exist_ok=True)
-        problems, facts = run_preflight(args, network=not args.no_network)
-        with open(os.path.join(args.out, "preflight.json"), "w") as f:
-            json.dump(facts, f, indent=2)
+        problems = run_preflight(args)
+        _, blocked = preflight_blocked(build_jobs(parse_only(args.only)))
+        problems += sorted({"not downloaded: {} at {}".format(*PINNED_REVISIONS[j.unit]) for j in blocked})
         for problem in problems:
             print("PROBLEM:", problem)
         return 1 if problems else 0
     TIERS["12gb"] = dataclasses.replace(TIERS["12gb"], cap_gib=args.cap_gib)
-    run_all(args)
+    try:
+        run_all(args)
+    except SetupError as e:
+        raise SystemExit(str(e))
     return 0
 
 

@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Added
 
+- **A model-candidate comparison harness** ([#394](https://github.com/ncoevoet/facet/issues/394)). `scripts/model_candidates_ab.py` scores the current models and the candidates of each VRAM tier on the [reference photo set](testdb/README.md#compare-model-candidates) and reports agreement, speed, memory and size, per case. It changes no profile, threshold or database.
 - **Docker passes `HF_TOKEN` to the container** ([#611](https://github.com/ncoevoet/facet/issues/611), thanks @barbergeek). Set it in `.env` to stop the "unauthenticated requests" notice on model downloads and to get Hugging Face's higher rate limits. Unset, downloads stay anonymous.
 - **The Docker and Immich setup is documented end to end** ([#611](https://github.com/ncoevoet/facet/issues/611)). [Immich](docs/IMMICH.md) says which `scoring_config.json` to edit and when the viewer must restart, shows the host, Facet-container and Immich-container paths side by side, covers a Facet on another machine than Immich, and explains why a dry run reports zeros until a photo is rated. [Installation](docs/INSTALLATION.md#more-photo-folders-and-local-overrides) adds read-only extra photo folders in `docker-compose.override.yml`, the `COMPOSE_FILE` recipe that keeps that file loaded with the GPU compose files, and the Linux `nvidia-ctk runtime configure` step. Docker commands now take `docker compose exec -u facet facet`, so files the command creates are not owned by root.
 

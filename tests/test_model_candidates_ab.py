@@ -43,6 +43,12 @@ def _pinned_policy(monkeypatch):
     licensing.reset_policy()
 
 
+@pytest.fixture(autouse=True)
+def _quiet_machine(monkeypatch):
+    """The real reading blocks 5 s on the CPU counter."""
+    monkeypatch.setattr(mc, "read_load", lambda: {"cpu_pct": 1.0, "gpu_util_pct": None, "vram_gib": None})
+
+
 def _rows(tier_name):
     return {(r.slot, r.unit): r for r in mc.build_matrix([mc.TIERS[tier_name]], mc.CANDIDATES)}
 
@@ -80,9 +86,11 @@ def test_matrix_golden_table():
         "8gb": {("quality", "qrealign_lite"): "skip:over-capacity", ("tagging", "qwen3_5_0_8b"): "run",
                 ("tagging", "qwen3_5_2b"): "skip:over-capacity", ("saliency", "birefnet_hr"): "skip:over-capacity"},
         "12gb": {("quality", "qrealign_lite"): "run", ("quality", "deqa"): "skip:over-capacity",
-                 ("tagging", "qwen3_5_4b"): "run", ("saliency", "birefnet_hr"): "run"},
+                 ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
+                 ("saliency", "birefnet_hr"): "run"},
         "16gb": {("quality", "qrealign_lite"): "run", ("quality", "deqa"): "skip:over-capacity",
-                 ("tagging", "qwen3_5_4b"): "run", ("saliency", "birefnet_hr"): "run"},
+                 ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
+                 ("saliency", "birefnet_hr"): "run"},
     }
     for tier, expected in golden.items():
         assert {k: r.outcome for k, r in _rows(tier).items()} == expected, tier
@@ -168,28 +176,6 @@ def test_bbox_agreement_counts_missing_subjects():
     r = mc.bbox_agreement(base, cand)
     assert (r["both_found"], r["one_found"], r["neither_found"]) == (1, 2, 1)
     assert r["fraction"] == pytest.approx(2 / 4)     # a one-sided miss is a disagreement, never dropped
-
-
-# --- top-k overlap ---
-
-def test_topk_overlap():
-    rng = np.random.default_rng(0)
-    emb = rng.normal(size=(12, 8))
-    assert mc.topk_overlap(emb, emb) == 1.0
-    assert mc.topk_overlap(emb, emb[:, ::-1] * 1.0) is not None
-    # an orthogonal-axis embedding that keeps each photo's neighbours as the same SET
-    assert mc.topk_overlap(emb, emb * 3.0) == 1.0
-    assert mc.topk_overlap(emb, emb, k=100) == 1.0               # k > n-1 handled
-    assert mc.topk_overlap(np.eye(4)[:1], np.eye(4)[:1]) is None  # one photo: no neighbours
-
-
-def test_topk_overlap_disjoint():
-    a = np.array([[1, 0], [0.99, 0.1], [0.98, 0.2], [0, 1], [0.1, 0.99], [0.2, 0.98]], dtype=float)
-    b = a[::-1].copy()
-    b = np.array([[0, 1], [0.1, 0.99], [0.2, 0.98], [1, 0], [0.99, 0.1], [0.98, 0.2]])
-    assert mc.topk_overlap(a, b, k=2) == pytest.approx(1.0)        # same grouping, relabelled
-    c = np.array([[1, 0], [0, 1], [1, 0.01], [0, 1.01], [1, 0.02], [0, 1.02]])
-    assert mc.topk_overlap(a, c, k=2) < 1.0
 
 
 # --- correlation ---
@@ -406,7 +392,7 @@ def test_offload_detection():
 
 def _ok(**over):
     facts = {"state": "scored", "n_failed": 0, "fits": True, "cost_ratio": 1.0, "task_ci_hi": {"aesthetic": 0.0},
-             "jaccard_ci_hi": 0.3, "empty_tag_photos": 0, "tag_count_ratio": 1.0,
+             "jaccard_ci_hi": 0.3, "empty_tag_photos": 0,
              "bbox_ci_hi": 0.9, "mask_iou_ci_hi": 0.85}
     facts.update(over)
     return facts
@@ -421,10 +407,6 @@ def test_verdict_quality_boundary():
 def test_verdict_tagging_boundaries():
     assert mc.verdict("tagging", _ok(jaccard_ci_hi=0.30))["verdict"] == "ADVANCE"
     assert mc.verdict("tagging", _ok(jaccard_ci_hi=0.2999))["reasons"] == ["low-overlap"]
-    assert mc.verdict("tagging", _ok(empty_tag_photos=2))["verdict"] == "ADVANCE"
-    assert mc.verdict("tagging", _ok(empty_tag_photos=3))["reasons"] == ["low-overlap"]
-    assert mc.verdict("tagging", _ok(tag_count_ratio=1.5))["verdict"] == "ADVANCE"
-    assert mc.verdict("tagging", _ok(tag_count_ratio=0.49))["reasons"] == ["low-overlap"]
 
 
 def test_verdict_saliency_boundaries():
@@ -437,12 +419,6 @@ def test_verdict_saliency_boundaries():
 def test_verdict_cost_multiple_boundary(slot, limit):
     assert mc.verdict(slot, _ok(cost_ratio=limit))["verdict"] == "ADVANCE"
     assert mc.verdict(slot, _ok(cost_ratio=limit + 0.01)) == {"verdict": "HOLD", "reasons": ["slow"]}
-
-
-def test_verdict_runs_rule_47_vs_46_usable():
-    assert mc.verdict("quality", _ok(n_failed=2))["verdict"] == "ADVANCE"          # 47 of 49 usable
-    r = mc.verdict("quality", _ok(n_failed=3))                                      # 46 of 49
-    assert r["verdict"] == "REJECT" and r["reasons"][0].startswith("too-many-failed")
 
 
 def test_verdict_reject_vs_hold_split():
@@ -561,38 +537,82 @@ def test_out_is_required_but_not_for_dry_run():
     with pytest.raises(SystemExit):
         mc.parse_args([])
     assert mc.parse_args(["--dry-run"]).out is None
-    assert mc.parse_args(["--out", "D:\\x"]).out == "D:\\x"
+    with pytest.raises(SystemExit):
+        mc.parse_args(["--out", "x"])                        # no --set-dir
+    assert mc.parse_args(["--set-dir", "s", "--out", "x"]).out == "x"
 
 
-def _photos(tmp_path, n=3):
-    folder = tmp_path / "photos"
-    folder.mkdir()
-    for i in range(n):
-        (folder / f"p{i}.jpg").write_bytes(bytes([i]) * 100)
-    (folder / "sub").mkdir()
-    (folder / "sub" / "dup.jpg").write_bytes(b"x")
-    (folder / "note.txt").write_text("x")
-    return str(folder)
+def _reference(tmp_path, photos, cases=None, digest=None):
+    """A mini reference set on disk: manifest, lock and one small file per photo."""
+    cases = cases or {c: "technical" for p in photos for c in p["cases"]}
+    manifest = {"cases": {c: {"group": g} for c, g in cases.items()}, "photos": photos, "pairs": []}
+    set_dir = tmp_path / "set"
+    for p in photos:
+        target = set_dir / "photos" / p["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"x")
+    (set_dir / "manifest.lock.json").write_text(
+        json.dumps({"file_level_digest": digest or mc.rc.file_level_digest(manifest)}))
+    path = tmp_path / "reference_set.json"
+    path.write_text(json.dumps(manifest))
+    return str(set_dir), str(path)
 
 
-def test_manifest_lists_top_level_jpgs_sorted_with_hashes(tmp_path):
-    m = mc.build_manifest(_photos(tmp_path))
-    assert [f["name"] for f in m["files"]] == ["p0.jpg", "p1.jpg", "p2.jpg"]
-    assert m["files"][0]["sha256_1mib"] == hashlib.sha256(bytes([0]) * 100).hexdigest()
-    assert mc.build_manifest(_photos(tmp_path.joinpath("x") if tmp_path.joinpath("x").mkdir() is None else tmp_path),
-                             limit=2)["limit"] == 2
+def _photo(pid, path=None, fmt="jpeg", cases=("c",), **extra):
+    return {"id": pid, "path": path or f"{pid}.jpg", "format": fmt, "cases": list(cases),
+            "attribution": f"by {pid}", "licence": "CC0-1.0", **extra}
+
+
+def test_reference_set_skips_unscored_and_keeps_same_basenames_apart(tmp_path):
+    set_dir, path = _reference(tmp_path, [_photo("a", "one/x.jpg"), _photo("b", "two/x.jpg"),
+                                          _photo("raw", "one/x.dng", "dng", scored=False)])
+    manifest = mc.load_reference_set(set_dir, manifest_path=path)
+    assert [p["id"] for p in manifest["photos"]] == ["a", "b"]
+    assert [p["path"] for p in manifest["photos"]] == ["one/x.jpg", "two/x.jpg"]
+
+
+def test_reference_set_refuses_a_wrong_lock_and_a_missing_file(tmp_path):
+    set_dir, path = _reference(tmp_path, [_photo("a")], digest="other")
+    with pytest.raises(mc.SetupError, match="file_level_digest"):
+        mc.load_reference_set(set_dir, manifest_path=path)
+    set_dir, path = _reference(tmp_path / "b", [_photo("a")])
+    os.remove(os.path.join(set_dir, "photos", "a.jpg"))
+    with pytest.raises(mc.SetupError, match="missing"):
+        mc.load_reference_set(set_dir, manifest_path=path)
 
 
 def test_manifest_mismatch_aborts_resume(tmp_path):
-    photos = _photos(tmp_path)
+    set_dir, path = _reference(tmp_path, [_photo("a"), _photo("b")])
     run = tmp_path / "run"
     run.mkdir()
-    first = mc.build_manifest(photos)
+    first = mc.load_reference_set(set_dir, manifest_path=path)
     mc.check_manifest(str(run), first, resume=False)
     mc.check_manifest(str(run), first, resume=True)               # same set: fine
-    (tmp_path / "photos" / "p1.jpg").write_bytes(b"changed")
     with pytest.raises(SystemExit, match="differs"):
-        mc.check_manifest(str(run), mc.build_manifest(photos), resume=True)
+        mc.check_manifest(str(run), mc.load_reference_set(set_dir, limit=1, manifest_path=path), resume=True)
+
+
+def test_limit_spreads_over_groups_and_formats_with_a_raw_and_a_heic():
+    manifest = mc.rc.load_manifest()
+    groups = {c: v["group"] for c, v in manifest["cases"].items()}
+    photos = [p for p in manifest["photos"] if p.get("scored") is not False]
+    ids = mc.sample_ids(photos, 12, groups)
+    chosen = [p for p in photos if p["id"] in ids]
+    assert len(ids) == 12 and ids == mc.sample_ids(list(reversed(photos)), 12, groups)[::-1]
+    assert any(p["format"] in mc.RAW_FORMATS for p in chosen)
+    assert any(p["format"] in mc.HEIC_FORMATS for p in chosen)
+    # the forced RAW and HEIC picks can share a group, which costs one group out of 12 draws
+    assert len({groups[c] for p in chosen for c in p["cases"]}) >= len(set(groups.values())) - 1
+    assert len({p["format"] for p in chosen}) >= 4
+    assert len(mc.sample_ids(photos, len(photos) + 5, groups)) == len(photos)
+
+
+def test_cpu_tier_takes_one_photo_per_filled_case():
+    photos = [_photo("a", cases=("x", "y")), _photo("b", cases=("x",)), _photo("r", fmt="raf", cases=("z",)),
+              _photo("s", cases=("z",)), _photo("y2", cases=("y",))]
+    assert mc.one_per_case(photos) == ["a", "s"]                  # shared picks count once; RAF last
+    manifest = {"photos": photos, "cpu_ids": ["a", "s"]}
+    assert mc.tier_ids(manifest, "cpu") == ["a", "s"] and len(mc.tier_ids(manifest, "16gb")) == 5
 
 
 def test_parse_only():
@@ -614,41 +634,28 @@ def test_build_jobs_order_and_filter():
 
 # --- safety ---
 
-@pytest.mark.parametrize("path", ["photo_scores_pro.db", "./PHOTO_SCORES_PRO.DB", "D:\\x\\Photo_Scores_Pro.db"])
+@pytest.mark.parametrize("path", ["photo_scores_pro.db", "./PHOTO_SCORES_PRO.DB", "D:\\x\\Photo_Scores_Pro.db",
+                                  "/srv/lib/photo_scores_pro.db"])
 def test_refuse_prod_db_any_spelling(path):
     with pytest.raises(ValueError):
         mc.refuse_prod_db(path)
 
 
 def test_refuse_prod_db_accepts_a_copy():
-    assert mc.refuse_prod_db("D:\\facet-scratch\\copy.db") == "D:\\facet-scratch\\copy.db"
+    assert mc.refuse_prod_db("/tmp/copy.db") == "/tmp/copy.db"
 
 
-def test_check_paths_on_d_table():
-    good = {"HF_HOME": "D:\\llm_cache", "TORCH_HOME": "D:\\t", "TMP": "D:\\tmp", "TEMP": "D:\\tmp"}
-    assert mc.check_paths_on_d(good, "D:\\out") == []
-    for name in good:
-        bad = mc.check_paths_on_d({**good, name: "C:\\x"}, "D:\\out")
-        assert len(bad) == 1 and bad[0].startswith(name)
-    assert mc.check_paths_on_d({k: v for k, v in good.items() if k != "HF_HOME"}, "D:\\out")[0].startswith("HF_HOME")
-    assert mc.check_paths_on_d(good, "C:\\out")[0].startswith("--out")
+def test_prod_db_is_refused_as_a_run_directory():
+    with pytest.raises(ValueError):
+        mc.parse_args(["--set-dir", "s", "--out", "x/photo_scores_pro.db"])
 
 
-def test_transformers_range():
-    assert mc.check_transformers_version("5.15.0") and mc.check_transformers_version("5.3.0")
-    assert not mc.check_transformers_version("5.16.0") and not mc.check_transformers_version("5.2.9")
-    assert not mc.check_transformers_version("4.57.0")
-
-
-def test_conda_python_check():
-    assert mc.is_conda_python("D:\\photo-llm\\conda\\python.exe")
-    assert not mc.is_conda_python("C:\\Python313\\python.exe")
-
-
-def test_parse_card_license():
-    card = "---\nlicense: apache-2.0\nlanguage:\n- en\n---\n# Model"
-    assert mc.parse_card_license(card) == "apache-2.0"
-    assert mc.parse_card_license("# no front matter") is None
+def test_transformers_range_comes_from_pyproject(tmp_path):
+    toml = tmp_path / "pyproject.toml"
+    toml.write_text('dependencies = [\n    "transformers>=5.3.0,<5.26",\n]\n')
+    assert mc.check_transformers_version("5.25.0", toml) and mc.check_transformers_version("5.3.0", toml)
+    assert not mc.check_transformers_version("5.26.0", toml) and not mc.check_transformers_version("5.2.9", toml)
+    assert isinstance(mc.check_transformers_version("5.20.2"), bool)          # the real file parses
 
 
 # --- cap_free_bytes ---
@@ -666,12 +673,20 @@ def test_cap_free_bytes_boundaries():
 NAMES = [f"p{i:02d}.jpg" for i in range(10)]
 
 
+def _manifest(names=NAMES, cases=None, set_dir="x", formats=None):
+    """A run manifest; ``cases`` maps an id to its case list (default: all in one case)."""
+    cases = cases or {n: ["all"] for n in names}
+    return {"set_dir": set_dir, "limit": None, "hash": "h", "cpu_ids": list(names),
+            "cases": {c: "technical" for cs in cases.values() for c in cs},
+            "photos": [{"id": n, "path": n, "format": (formats or {}).get(n, "jpeg"), "cases": cases[n],
+                        "attribution": f"by {n}", "licence": "CC0-1.0"} for n in names]}
+
+
 def _write_run(tmp_path, bad_candidate=False):
     from PIL import Image
     run = tmp_path / "run"
     run.mkdir()
-    manifest = {"photos_dir": "x", "limit": None, "hash": "h",
-                "files": [{"name": n, "sha256_1mib": "0"} for n in NAMES]}
+    manifest = _manifest()
     rng = np.random.default_rng(1)
     truth = rng.normal(size=len(NAMES))
     partial = ec.partial_path(str(run / "results"))
@@ -712,7 +727,7 @@ def _write_run(tmp_path, bad_candidate=False):
         def make(i, n):
             folder = run / "masks" / "16gb" / unit
             folder.mkdir(parents=True, exist_ok=True)
-            rel = f"masks/16gb/{unit}/{n[:-4]}.png"
+            rel = f"masks/16gb/{unit}/{n}.png"
             Image.fromarray(_mask(64, 64, box)).save(run / rel)
             return {"scores": {"subject_sharpness": float(i), "subject_prominence": 0.3,
                                "subject_placement": 0.5, "bg_separation": float(i % 3)},
@@ -740,7 +755,7 @@ def test_analyze_run_states_metrics_and_verdicts(tmp_path):
     four_b = next(c for c in t16["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
     assert four_b["metrics"]["jaccard_mean"] == pytest.approx(0.5) and four_b["verdict"] == "ADVANCE"
     hr = next(c for c in t16["saliency"]["candidates"] if c["id"] == "birefnet_hr")
-    assert hr["metrics"]["iou_mean"] == 1.0 and hr["verdict"] == "ADVANCE"
+    assert hr["metrics"]["iou_mean"] == 1.0 and hr["diff"] == 1.0 and hr["verdict"] == "ADVANCE"
     assert t16["quality"]["tier_floor"] is not None
     # a unit that never ran is reported, not dropped
     assert tiers["12gb"]["slots"]["quality"]["candidates"][0]["state"] == "not-run"
@@ -765,8 +780,7 @@ def test_report_schema_escaping_and_determinism(tmp_path):
     run, manifest = _write_run(tmp_path)
     tiers = mc.analyze_run(str(run), manifest, vocab={"a", "b", "c", "d"})
     results = {"env": {"licensing_policy": "default"}, "manifest": manifest, "tiers": tiers,
-               "planner_passes": {}, "reference_rows": {"embedding": {"pair": ["a", "b"], "n": 0,
-                                                                      "overlap_at_5": None}},
+               "planner_passes": {},
                "second_look": mc.second_look(tiers)}
     assert set(tiers) == {"cpu", "8gb", "12gb", "16gb"}
     for key in ("profile", "cap_gib", "capacity_gib", "slots"):
@@ -791,18 +805,6 @@ def test_second_look_lists_at_most_five_per_candidate(tmp_path):
     look = mc.second_look(mc.analyze_run(str(run), manifest))
     assert look and all(len(v) <= 5 for v in look.values())
     assert "16gb|quality|qrealign_lite" in look
-
-
-def test_embedding_reference_overlap():
-    rng = np.random.default_rng(2)
-    emb = rng.normal(size=(8, 6))
-    names = [f"p{i}.jpg" for i in range(8)]
-    recs = {}
-    for unit in ("clip_vit_l14", "siglip2"):
-        recs[mc.composite_key("16gb", "embedding", unit)] = {
-            n: {"state": "ok", "values": {"embedding": emb[i].tolist()}} for i, n in enumerate(names)}
-    ref = mc.embedding_reference(recs, names)
-    assert ref["overlap_at_5"] == 1.0 and ref["n"] == 8
 
 
 def test_latency_stats_excludes_warmup():
@@ -844,7 +846,7 @@ def test_cost_rule_same_and_cross_family():
     assert mc.cost_rule("birefnet_hr", "birefnet_dynamic") == "applied"
     assert mc.cost_rule("qrealign_mini", "clip_mlp") == mc.CROSS_FAMILY
     assert mc.cost_rule("qwen3_5_0_8b", "clip_sim") == mc.CROSS_FAMILY
-    assert set(mc.UNITS) - {"clip_vit_l14", "siglip2"} <= set(mc.FAMILY)
+    assert set(mc.UNITS) <= set(mc.FAMILY)
 
 
 def test_verdict_cross_family_cost_is_not_gated_but_same_family_is():
@@ -858,7 +860,7 @@ def _mini_run(tmp_path, tier, slot, base, cand, base_lat, cand_lat, cand_tags, b
     run = tmp_path / "run"
     run.mkdir()
     names = [f"p{i}.jpg" for i in range(10)]
-    manifest = {"photos_dir": "x", "limit": None, "hash": "h", "files": [{"name": n, "sha256_1mib": "0"} for n in names]}
+    manifest = _manifest(names)
     partial = ec.partial_path(str(run / "results"))
     units = []
     for unit, lat, tags in ((base, base_lat, base_tags), (cand, cand_lat, cand_tags)):
@@ -880,7 +882,7 @@ def test_cross_family_pair_records_both_costs_and_skips_the_multiplier(tmp_path)
     cc = cand["cost_compare"]
     assert cc["rule"] == mc.CROSS_FAMILY and cc["candidate_s_per_image"] == 5.0 and cc["baseline_s_per_image"] == 0.01
     assert "slow" not in cand["reasons"] and cand["verdict"] == "ADVANCE"
-    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {}, "reference_rows": {},
+    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {},
                "second_look": {}}
     assert "cost_rule=not-applied:cross-family" in mc.render_report_md(results)
     assert "not-applied:cross-family" in mc.render_review_html(results, "cpu")
@@ -959,12 +961,14 @@ WORKER_NAMES = [f"w{i}.jpg" for i in range(4)]
 def _worker_setup(tmp_path, monkeypatch, runner, unreadable=()):
     run = tmp_path / "wrun"
     run.mkdir(exist_ok=True)
-    (run / "manifest.json").write_text(json.dumps({"files": [{"name": n} for n in WORKER_NAMES]}))
+    (run / "manifest.json").write_text(json.dumps(_manifest(WORKER_NAMES)))
     made = []
     monkeypatch.setattr(mc, "make_runner", lambda tier, unit, device: made.append(unit) or runner)
-    monkeypatch.setattr(mc, "load_batch", lambda photos, names: (
-        [None if n in unreadable else n for n in names], [None if n in unreadable else n for n in names]))
-    args = types.SimpleNamespace(tier="cpu", model="liqe", out=str(run), photos="x", resume=False,
+    def load_batch(files):
+        names = [None if os.path.basename(f) in unreadable else os.path.basename(f) for f in files]
+        return names, names
+    monkeypatch.setattr(mc, "load_batch", load_batch)
+    args = types.SimpleNamespace(tier="cpu", model="liqe", out=str(run), resume=False,
                                  no_retry_failed=False, max_minutes_per_candidate=5)
     return run, args, made
 
@@ -1068,19 +1072,16 @@ def test_different_out_ignores_another_runs_partial(tmp_path, monkeypatch):
 # --- run_all: fresh vs resume, download gate, env.json ---
 
 def _run_all_setup(tmp_path, monkeypatch, jobs):
-    photos = tmp_path / "photos"
-    photos.mkdir()
-    for n in WORKER_NAMES:
-        (photos / n).write_bytes(b"x")
     out = tmp_path / "out"
     launched, reported = [], []
-    monkeypatch.setattr(mc, "check_paths_on_d", lambda env, out=None: [])
-    monkeypatch.setattr(mc, "run_preflight", lambda args, network=True: ([], {}))
+    monkeypatch.setattr(mc, "load_reference_set", lambda set_dir, limit=None: _manifest(WORKER_NAMES))
+    monkeypatch.setattr(mc, "run_preflight", lambda args: [])
     monkeypatch.setattr(mc, "build_jobs", lambda only=None: jobs)
-    monkeypatch.setattr(mc, "run_job", lambda args, job, run_dir: launched.append(job))
+    monkeypatch.setattr(mc, "run_job", lambda args, job, run_dir: launched.append((job, run_dir)))
     monkeypatch.setattr(mc, "write_report", lambda *a, **k: reported.append(a))
-    monkeypatch.setattr(mc, "describe_env", lambda args=None, manifest=None: {"licensing_policy": "default"})
-    args = types.SimpleNamespace(out=str(out), photos=str(photos), limit=None, resume=False, only=None)
+    monkeypatch.setattr(mc, "describe_env", lambda args=None: {"licensing_policy": "default"})
+    args = types.SimpleNamespace(out=str(out), set_dir="s", limit=None, resume=False, only=None,
+                                 timing_repeats=0)
     return out, args, launched, reported
 
 
@@ -1089,7 +1090,7 @@ def test_run_all_fresh_run_truncates_and_resume_keeps(tmp_path, monkeypatch):
     out.mkdir()
     partial = ec.partial_path(str(out / "results"))
     ec.append_partial(partial, _rec("cpu", "quality", "liqe", "a.jpg"))
-    (out / "units.jsonl").write_text("{}\n")
+    (out / "units.jsonl").write_text("")
     args.resume = True
     mc.run_all(args)
     assert len(ec.load_partial_records(partial)) == 1 and (out / "units.jsonl").exists()
@@ -1098,12 +1099,23 @@ def test_run_all_fresh_run_truncates_and_resume_keeps(tmp_path, monkeypatch):
     assert not os.path.exists(partial) and not (out / "units.jsonl").exists()
 
 
-def test_run_all_marks_unpreflighted_downloads_and_still_reports(tmp_path, monkeypatch):
+def test_resume_refuses_units_scored_with_other_versions(tmp_path, monkeypatch):
+    out, args, _, _ = _run_all_setup(tmp_path, monkeypatch, [])
+    out.mkdir()
+    (out / "units.jsonl").write_text(json.dumps(
+        {"model": "cpu|quality|liqe", "state": "scored", "libs": {"torch": "0.1", "transformers": "0.2"}}) + "\n")
+    args.resume = True
+    with pytest.raises(SystemExit, match="torch/transformers"):
+        mc.run_all(args)
+
+
+def test_run_all_marks_undownloaded_units_and_still_reports(tmp_path, monkeypatch):
     jobs = [mc.Job("cpu", "quality", "liqe", "baseline"), mc.Job("12gb", "saliency", "birefnet_hr", "candidate"),
             mc.Job("8gb", "tagging", "qwen3_5_0_8b", "candidate")]
     out, args, launched, reported = _run_all_setup(tmp_path, monkeypatch, jobs)
-    mc.run_all(args)                                           # no preflight.json: the two downloads are blocked
-    assert [j.unit for j in launched] == ["liqe"] and len(reported) == 1
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "empty"))
+    mc.run_all(args)
+    assert [j.unit for j, _ in launched] == ["liqe"] and len(reported) == 1
     units = mc.load_units(str(out))
     assert units["12gb|saliency|birefnet_hr"]["state"] == "not-preflighted"
     assert units["8gb|tagging|qwen3_5_0_8b"]["state"] == "not-preflighted"
@@ -1112,12 +1124,34 @@ def test_run_all_marks_unpreflighted_downloads_and_still_reports(tmp_path, monke
     assert mc.verdict("saliency", {"state": "not-preflighted"})["verdict"] == "SKIPPED"
 
 
-def test_preflight_gate_lets_a_recorded_repo_through():
-    jobs = [mc.Job("12gb", "saliency", "birefnet_hr", "candidate"), mc.Job("cpu", "quality", "liqe", "baseline")]
-    run, blocked = mc.preflight_blocked(jobs, {"birefnet_hr": {"repo": "ZhengPeng7/BiRefNet_HR"}})
-    assert [j.unit for j in run] == ["birefnet_hr", "liqe"] and blocked == []
-    run, blocked = mc.preflight_blocked(jobs, {})
-    assert [j.unit for j in run] == ["liqe"] and [j.unit for j in blocked] == ["birefnet_hr"]
+def _fake_snapshot(cache, repo, revision, files):
+    folder = cache / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+    folder.mkdir(parents=True)
+    for name, size in files.items():
+        (folder / name).write_bytes(b"x" * size)
+    return folder
+
+
+def test_weight_bytes_from_a_fake_cache_and_missing_is_never_zero(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch"))
+    repo, revision = mc.PINNED_REVISIONS["birefnet_hr"]
+    assert mc.weight_bytes("birefnet_hr") is None and mc.weight_bytes("topiq") is None
+    folder = _fake_snapshot(tmp_path, repo, revision + "ffff", {"model.safetensors": 1234, "config.json": 9})
+    assert mc.weight_bytes("birefnet_hr") == 1234
+    assert mc.pinned_path("birefnet_hr") == str(folder)
+    run, blocked = mc.preflight_blocked([mc.Job("12gb", "saliency", "birefnet_hr", "candidate"),
+                                         mc.Job("8gb", "tagging", "qwen3_5_0_8b", "candidate")])
+    assert [j.unit for j in run] == ["birefnet_hr"] and [j.unit for j in blocked] == ["qwen3_5_0_8b"]
+
+
+def test_timing_repeats_run_each_unit_on_a_subset_per_repeat(tmp_path, monkeypatch):
+    jobs = [mc.Job("cpu", "quality", "liqe", "baseline"), mc.Job("16gb", "quality", "topiq", "baseline")]
+    out, args, launched, _ = _run_all_setup(tmp_path, monkeypatch, jobs)
+    args.timing_repeats = 2
+    mc.run_all(args)
+    dirs = [os.path.relpath(d, out).replace("\\", "/") for _, d in launched]
+    assert dirs == [".", ".", "timing/r1-cuda", "timing/r1-cpu", "timing/r2-cuda", "timing/r2-cpu"]
 
 
 # --- run_job: parent timeout / crash ---
@@ -1125,7 +1159,7 @@ def test_preflight_gate_lets_a_recorded_repo_through():
 def _job_setup(tmp_path, monkeypatch, exc=None, code=1, with_partial=True):
     run = tmp_path / "jrun"
     run.mkdir()
-    (run / "manifest.json").write_text(json.dumps({"files": [{"name": n} for n in WORKER_NAMES]}))
+    (run / "manifest.json").write_text(json.dumps(_manifest(WORKER_NAMES)))
     key = "cpu|quality|liqe"
     if with_partial:
         for n in WORKER_NAMES[:3]:
@@ -1136,7 +1170,7 @@ def _job_setup(tmp_path, monkeypatch, exc=None, code=1, with_partial=True):
             raise exc
         return types.SimpleNamespace(returncode=code)
     monkeypatch.setattr(subprocess, "run", fake_run)
-    args = types.SimpleNamespace(photos="x", max_minutes_per_candidate=1, cap_gib=11.7, resume=False,
+    args = types.SimpleNamespace(max_minutes_per_candidate=1, cap_gib=11.7, resume=False,
                                  no_retry_failed=False)
     return run, args, mc.Job("cpu", "quality", "liqe", "baseline")
 
@@ -1206,18 +1240,22 @@ def test_uncapped_mem_check_records_both_readings():
 
 # --- env.json ---
 
-def test_hf_snapshot_commits_reads_the_cache_refs(tmp_path):
+def test_hf_snapshot_commits_reads_the_cache_refs(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     ref = tmp_path / "hub" / "models--Qwen--Qwen3.5-2B" / "refs"
     ref.mkdir(parents=True)
     (ref / "main").write_text("abc123\n")
     (tmp_path / "hub" / "models--none--x").mkdir()
-    assert mc.hf_snapshot_commits(str(tmp_path)) == {"Qwen/Qwen3.5-2B": "abc123"}
-    assert mc.hf_snapshot_commits(str(tmp_path / "missing")) == {}
+    assert mc.hf_snapshot_commits() == {"Qwen/Qwen3.5-2B": "abc123"}
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "missing"))
+    assert mc.hf_snapshot_commits() == {}
 
 
 def test_describe_env_has_the_hardware_and_version_fields():
     env = mc.describe_env()
-    for key in ("python", "torch", "transformers", "gpu_name", "gpu_total_vram_gib", "system_ram_gib",
+    assert "transformers" in env["libs"] and "torch" in env["libs"]
+    assert env["pinned_revisions"]["ZhengPeng7/BiRefNet_HR"] == "076862d2"
+    for key in ("python", "gpu_name", "gpu_total_vram_gib", "system_ram_gib",
                 "hf_commits", "config_sha256", "licensing_policy"):
         assert key in env
 
@@ -1289,7 +1327,7 @@ def test_saliency_runs_the_model_once_and_keeps_the_masks():
 
 def test_clip_features_match_the_production_pass_clip():
     """ClipRunner.features is a copy (the production method needs a processor instance); this pins them equal."""
-    import torch
+    torch = pytest.importorskip("torch")
     from processing.multi_pass import ChunkedMultiPassProcessor
     torch.manual_seed(0)
     lin = torch.nn.Linear(12, 6)
@@ -1318,7 +1356,7 @@ def test_clip_features_match_the_production_pass_clip():
         results = {p: {} for p in paths}
         ChunkedMultiPassProcessor._pass_clip(stub, model_dict, {p: {"pil": im} for p, im in zip(paths, imgs)}, results)
         want = np.stack([np.frombuffer(results[p]["clip_embedding"], dtype=np.float32) for p in paths])
-        runner = mc.ClipRunner(mc.TIERS["cpu"], "clip_vit_l14", "cpu")
+        runner = mc.ClipRunner(mc.TIERS["cpu"], "clip_mlp", "cpu")
         runner.clip = model_dict
         got = runner.features(imgs).cpu().numpy()
         np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
@@ -1329,7 +1367,7 @@ def test_clip_features_match_the_production_pass_clip():
 def test_review_page_has_one_column_per_model(tmp_path):
     run, manifest = _write_run(tmp_path)
     tiers = mc.analyze_run(str(run), manifest)
-    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {}, "reference_rows": {},
+    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {},
                "second_look": {}}
     page = mc.render_review_html(results, "16gb")
     first = page.split("<details", 2)[1]
@@ -1342,20 +1380,211 @@ def test_review_page_has_one_column_per_model(tmp_path):
     assert any("Q-ReAlign Lite" in h for h in headers)
 
 
-def test_write_images_applies_exif_rotation_and_draws_overlays(tmp_path):
+def test_write_images_uses_the_loader_orientation_and_draws_overlays(tmp_path):
     from PIL import Image
-    run, manifest = _write_run(tmp_path)
-    photos = tmp_path / "photos"
-    photos.mkdir()
+    run, _ = _write_run(tmp_path)
+    photos = tmp_path / "set" / "photos"
+    photos.mkdir(parents=True)
     for k, n in enumerate(NAMES):
         im = Image.new("RGB", (200, 100), (k * 20, 50, 90))
         exif = Image.Exif()
         exif[0x0112] = 6 if k == 0 else 1                             # 6: rotate 90 degrees when displayed
-        im.save(photos / n, exif=exif)
+        im.save(photos / n, format="JPEG", exif=exif)
+    manifest = _manifest(set_dir=str(tmp_path / "set"))
     results = {"tiers": mc.analyze_run(str(run), manifest)}
-    mc.write_images(str(run), str(photos), NAMES, results)
-    with Image.open(run / "img" / NAMES[0]) as rotated, Image.open(run / "img" / NAMES[1]) as plain:
+    mc.write_images(str(run), manifest, results)
+    with Image.open(run / "img" / f"{NAMES[0]}.jpg") as rotated, Image.open(run / "img" / f"{NAMES[1]}.jpg") as plain:
         assert rotated.size == (100, 200) and plain.size == (200, 100)
     hr = next(c for c in results["tiers"]["16gb"]["slots"]["saliency"]["candidates"] if c["id"] == "birefnet_hr")
     overlay = hr["photos"][NAMES[1]]["overlay"]
     assert os.path.exists(run / overlay) and overlay.startswith("overlays/16gb/birefnet_hr/")
+
+
+# --- issue thresholds ---
+
+def test_shipped_12gb_profile_is_measured_as_is():
+    with open(mc.DEFAULT_CONFIG, encoding="utf-8") as f:
+        shipped = json.load(f)["models"]["profiles"]["12gb"]
+    models = mc.build_tier_config("12gb").config["models"]
+    assert models["vram_profile"] == "12gb" and models["profiles"]["12gb"] == shipped
+
+
+def test_at_least_96_percent_must_be_scored():
+    assert mc.verdict("quality", _ok(n_total=100, n_failed=4))["verdict"] == "ADVANCE"
+    assert mc.verdict("quality", _ok(n_total=100, n_failed=5))["verdict"] == "REJECT"
+
+
+def test_at_most_2_percent_may_be_untagged():
+    assert mc.verdict("tagging", _ok(n_compared=100, empty_tag_photos=2))["verdict"] == "ADVANCE"
+    assert mc.verdict("tagging", _ok(n_compared=100, empty_tag_photos=3))["reasons"] == ["low-overlap"]
+
+
+def test_saliency_rule_uses_the_median_iou(tmp_path, monkeypatch):
+    ious = iter([0.0] * 4 + [0.9] * 6)
+    monkeypatch.setattr(mc, "load_mask", lambda run, rel: np.zeros((8, 8), dtype=np.uint8))
+    monkeypatch.setattr(mc, "mask_iou", lambda a, b: next(ious))
+    recs = {f"p{i}": {"state": "ok", "values": {"mask": "m", "scores": {}}} for i in range(10)}
+    got = mc.saliency_metrics(str(tmp_path), recs, recs)
+    assert got["iou_median"] == 0.9 and got["iou_mean"] == pytest.approx(0.54)
+    assert got["iou_ci"][1] == 0.9                                  # the interval is on the median too
+
+
+# --- VLM retry ---
+
+def test_one_rejected_photo_does_not_fail_the_vlm_unit():
+    def tag_batch(imgs, max_tags):
+        if "bad" in imgs:
+            raise ValueError("rejected")
+        return [["a"] for _ in imgs]
+    vlm = mc.VlmRunner(mc.TIERS["cpu"], "qwen3_5_0_8b", "cpu")
+    vlm.max_tags, vlm.tagger = 5, types.SimpleNamespace(tag_batch=tag_batch)
+    got = vlm.run(["x", "bad", "y"], [None] * 3)
+    assert [r["ok"] for r in got] == [True, False, True] and got[2]["values"]["tags"] == ["a"]
+
+
+# --- faster option ---
+
+def test_faster_option_never_wins_and_has_its_own_table(tmp_path):
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_0_8b", 4.0, 1.0, ("a", "b"))
+    tiers = mc.analyze_run(str(run), manifest)
+    slot = tiers["16gb"]["slots"]["tagging"]
+    cand = next(c for c in slot["candidates"] if c["id"] == "qwen3_5_0_8b")
+    assert cand["role"] == "faster" and cand["verdict"] == "for a human decision" and slot["winner"] is None
+    md = mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
+    assert "#### Faster option: Qwen3.5-0.8B against Qwen3.5-2B" in md and "0/10" in md
+    assert [j.role for j in mc.build_jobs() if j.unit == "qwen3_5_0_8b" and j.tier == "12gb"] == ["faster"]
+
+
+# --- per-case report ---
+
+def test_a_one_case_regression_is_flagged_while_the_slot_advances(tmp_path):
+    names = [f"p{i:02d}" for i in range(40)]
+    cases = {n: ["night" if i < 3 else "day"] for i, n in enumerate(names)}
+    run, _ = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 1.5,
+                       lambda i: ["z"] if i < 3 else ["a", "b"])
+    partial = ec.partial_path(str(run / "results"))
+    os.remove(partial)
+    for unit, lat in (("qwen3_5_2b", 1.0), ("qwen3_5_4b", 1.5)):
+        for i, n in enumerate(names):
+            tags = ["z"] if unit == "qwen3_5_4b" and i < 3 else ["a", "b"]
+            ec.append_partial(partial, {"model": mc.composite_key("16gb", "tagging", unit), "path": n,
+                                        "state": "ok", "latency_s": lat, "values": {"tags": tags, "caption": None}})
+    manifest = _manifest(names, cases)
+    tiers = mc.analyze_run(str(run), manifest)
+    cand = next(c for c in tiers["16gb"]["slots"]["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
+    flags = {c["case"]: c["flags"] for c in cand["cases"]}
+    assert cand["verdict"] == "ADVANCE" and flags == {"night": ["low-overlap"], "day": []}
+    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {}}
+    md = mc.render_report_md(results)
+    assert "FLAG night (3 photos): low-overlap" in md and "<img" not in md and "![" not in md
+    page = mc.render_review_html(results, "16gb")
+    assert page.index("technical: day") < page.index("technical: night") and "by p00" in page
+
+
+def test_case_rows_flag_rules():
+    ids = [f"p{i}" for i in range(6)]
+    cases = {i: ["small"] if i in ("p0", "p1") else ["big"] for i in ids}
+    manifest = _manifest(ids, cases, formats={"p5": "raf"})
+    photos = {i: {"state": "ok"} for i in ids}
+    photos["p2"] = {"state": "failed"}
+    moved = {"p0": 90.0, "p1": 90.0, "p3": 25.0, "p4": 30.0, "p5": 100.0}
+    big, small = mc.case_rows("quality", manifest, ids, photos, moved)
+    assert big["flags"] == ["failed-photo", "rank-shift"] and big["value"] == 27.5       # RAF does not move
+    assert big["most_moved"] == "p4" and small["flags"] == []                            # two photos only
+    assert mc.case_rows("saliency", manifest, ids, photos, {"p3": 0.2, "p4": 0.9})[0]["flags"] \
+        == ["failed-photo", "mask-differs"]
+
+
+# --- golden parity ---
+
+def _golden_dirs(tmp_path, aesthetic):
+    golden, limits = tmp_path / "goldens", tmp_path / "limits"
+    golden.mkdir(exist_ok=True)
+    limits.mkdir(exist_ok=True)
+    (golden / "16gb.json").write_text(json.dumps(
+        {"manifest_sha256": "h", "environment": {"libs": {"torch": "2", "transformers": "5"}},
+         "photos": {n: {"scores": {"aesthetic": aesthetic.get(n, 1.0)}, "tags": ["a"], "subject_bbox": None}
+                    for n in NAMES}}))
+    (limits / "16gb.json").write_text(json.dumps({"score_abs": {"_default": 0.02}, "tag_jaccard_min": 0.95,
+                                                  "bbox_iou_min": 0.98}))
+    return str(golden), str(limits)
+
+
+def test_golden_parity_fails_on_one_perturbed_value(tmp_path):
+    run, manifest = _write_run(tmp_path)
+    scored = {r["path"]: r["values"]["signals"]["aesthetic"]
+              for r in ec.load_partial_records(ec.partial_path(str(run / "results")))
+              if r["model"] == "16gb|quality|topiq"}
+
+    def parity(aesthetic):
+        golden, limits = _golden_dirs(tmp_path, aesthetic)
+        slots = mc.analyze_run(str(run), manifest, golden_dir=golden, tolerance_dir=limits)["16gb"]["slots"]
+        return slots["quality"]["baseline"]["units"]["topiq"]["parity"]
+
+    assert parity(scored) == {"status": "PASS", "compared": 10, "detail": "0 beyond tolerance"}
+    bad = parity({**scored, NAMES[3]: scored[NAMES[3]] + 0.05})
+    assert bad["status"] == "FAIL" and NAMES[3] in bad["detail"]
+    assert parity({**scored, NAMES[3]: scored[NAMES[3]] + 0.01})["status"] == "PASS"     # inside 0.02
+
+
+def test_golden_of_another_set_is_not_compared(tmp_path):
+    run, manifest = _write_run(tmp_path)
+    golden, limits = _golden_dirs(tmp_path, {})
+    tiers = mc.analyze_run(str(run), {**manifest, "hash": "other"}, golden_dir=golden, tolerance_dir=limits)
+    assert tiers["16gb"]["slots"]["quality"]["baseline"]["units"]["topiq"]["parity"]["status"] == "n/a"
+
+
+# --- versions ---
+
+def test_units_scored_with_other_versions_are_not_compared(tmp_path):
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 1.5, ("a", "b"))
+    units = [json.loads(line) for line in (run / "units.jsonl").read_text().splitlines()]
+    units[0]["libs"] = {"torch": "2.11", "transformers": "5.25.0"}
+    units[1]["libs"] = {"torch": "2.11", "transformers": "5.20.2"}
+    (run / "units.jsonl").write_text("".join(json.dumps(u) + "\n" for u in units))
+    cand = next(c for c in mc.analyze_run(str(run), manifest)["16gb"]["slots"]["tagging"]["candidates"]
+                if c["id"] == "qwen3_5_4b")
+    assert cand["verdict"] == "SKIPPED" and cand["reasons"] == ["version-mismatch"] and not cand["metrics"]
+
+
+def test_worker_records_versions_load_and_batch_size(tmp_path, monkeypatch):
+    run, args, _ = _worker_setup(tmp_path, monkeypatch, FakeRunner())
+    mc.run_worker(args)
+    unit = mc.load_units(str(run))["cpu|quality|liqe"]
+    assert set(unit["libs"]) >= {"torch", "transformers"} and unit["batch_size"] == 2
+    assert unit["load_before"] == [{"cpu_pct": 1.0, "gpu_util_pct": None, "vram_gib": None}]
+    assert unit["rss_start_gib"] > 0
+
+
+# --- speed and load ---
+
+def test_timing_claim_needs_ranges_that_do_not_overlap():
+    assert mc.timing_claim([1.0, 1.2, 1.1], [1.15, 1.3, 1.4]) == "no measurable difference"
+    assert mc.timing_claim([1.0, 1.1], [2.0, 2.1]) == "slower"
+    assert mc.timing_claim([2.0, 2.1], [1.0, 1.1]) == "faster"
+    assert mc.timing_claim([1.15, 1.3, 1.4], [1.0, 1.2, 1.1]) == "no measurable difference"
+    assert mc.timing_claim([1.0], [2.0]) is None
+
+
+def test_load_over_the_limits_marks_the_timing_untrusted(tmp_path):
+    quiet = {"cpu_pct": 15.0, "gpu_util_pct": 10, "vram_gib": 1.5}
+    busy = {"cpu_pct": 16.0, "gpu_util_pct": 11, "vram_gib": 1.6}
+    assert mc.load_reasons(quiet, 1.0, "cuda") == []
+    assert len(mc.load_reasons(busy, 1.0, "cuda")) == 3
+    assert mc.load_reasons(busy, 1.0, "cpu") == ["cpu 16%"]
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 1.5, ("a", "b"))
+    units = [json.loads(line) for line in (run / "units.jsonl").read_text().splitlines()]
+    units[0]["load_before"], units[1]["load_before"] = [quiet], [busy]
+    (run / "units.jsonl").write_text("".join(json.dumps(u) + "\n" for u in units))
+    for r, (base, cand) in enumerate(((1.0, 2.0), (1.1, 2.1)), 1):
+        folder = run / "timing" / f"r{r}-cuda"
+        folder.mkdir(parents=True)
+        for unit, latency in (("qwen3_5_2b", base), ("qwen3_5_4b", cand)):
+            ec.append_partial(ec.partial_path(str(folder / "results")),
+                              {"model": f"16gb|tagging|{unit}", "path": "p0", "state": "ok", "latency_s": latency})
+    tiers = mc.analyze_run(str(run), manifest)
+    slot = tiers["16gb"]["slots"]["tagging"]
+    got = next(c for c in slot["candidates"] if c["id"] == "qwen3_5_4b")["speed"]
+    assert got["runs"] == [2.0, 2.1] and got["claim"] == "slower" and got["untrusted"]
+    md = mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
+    assert "2.05 (2.00-2.10) | slower" in md and "no: cpu 16%" in md

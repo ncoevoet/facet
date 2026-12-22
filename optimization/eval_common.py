@@ -163,8 +163,8 @@ def pairwise_agreement(pairs, scores):
     }
 
 
-def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05):
-    """Percentile bootstrap CI of the mean of ``per_pair``; (None, None) if empty.
+def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05, stat=np.mean):
+    """Percentile bootstrap CI of ``stat`` (default: the mean) of ``per_pair``; (None, None) if empty.
 
     Uses a local generator, so the result is deterministic per seed and the
     global numpy RNG is never touched.
@@ -174,8 +174,8 @@ def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05):
         return None, None
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, values.size, size=(n, values.size))
-    means = values[idx].mean(axis=1)
-    lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    stats = stat(values[idx], axis=1)
+    lo, hi = np.percentile(stats, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(lo), float(hi)
 
 
