@@ -1369,7 +1369,7 @@ Controlla l'estrazione dei volti e la generazione delle miniature.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1388,8 +1388,8 @@ Controlla l'estrazione dei volti e la generazione delle miniature.
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | Rapporto di padding per i ritagli dei volti |
 | `use_db_thumbnails` | `true` | Usa le miniature archiviate |
-| `face_thumbnail_size` | `640` | Dimensione della miniatura in pixel |
-| `face_thumbnail_quality` | `90` | Qualità JPEG |
+| `face_thumbnail_size` | `640` | Lato massimo della miniatura di un volto in pixel; un volto più piccolo non viene ingrandito |
+| `face_thumbnail_quality` | `80` | Qualità JPEG |
 | `extract_workers` | `2` | Worker di estrazione paralleli |
 | `extract_batch_size` | `16` | Dimensione del batch di estrazione |
 | `refill_workers` | `4` | Worker di rigenerazione delle miniature |

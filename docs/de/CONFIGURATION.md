@@ -1373,7 +1373,7 @@ Steuert die Gesichtsextraktion und die Thumbnail-Erzeugung.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1392,8 +1392,8 @@ Steuert die Gesichtsextraktion und die Thumbnail-Erzeugung.
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | Randverhältnis für Gesichtsausschnitte |
 | `use_db_thumbnails` | `true` | Gespeicherte Thumbnails verwenden |
-| `face_thumbnail_size` | `640` | Thumbnail-Größe in Pixeln |
-| `face_thumbnail_quality` | `90` | JPEG-Qualität |
+| `face_thumbnail_size` | `640` | Maximale Seitenlänge eines Gesichts-Thumbnails in Pixeln; ein kleineres Gesicht wird nicht vergrößert |
+| `face_thumbnail_quality` | `80` | JPEG-Qualität |
 | `extract_workers` | `2` | Parallele Extraktions-Worker |
 | `extract_batch_size` | `16` | Batchgröße der Extraktion |
 | `refill_workers` | `4` | Worker zum Nachfüllen von Thumbnails |

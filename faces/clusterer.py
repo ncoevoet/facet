@@ -60,7 +60,7 @@ class FaceClusterer:
                  algorithm='boruvka_balltree', leaf_size=40, use_gpu='auto',
                  merge_threshold=0.6,
                  use_db_thumbnails=True,
-                 face_thumbnail_size=128, face_thumbnail_quality=85,
+                 face_thumbnail_size=128, face_thumbnail_quality=80,
                  embedding_model=None):
         """
         Initialize the face clusterer.
@@ -860,7 +860,7 @@ def refill_face_thumbnails(db_path, config, force=False):
     """
     face_processing = config.get_face_processing_settings()
     thumbnail_size = face_processing.get('face_thumbnail_size', 128)
-    thumbnail_quality = face_processing.get('face_thumbnail_quality', 85)
+    thumbnail_quality = face_processing.get('face_thumbnail_quality', 80)
     crop_padding = face_processing.get('crop_padding', 0.3)
     num_workers = face_processing.get('refill_workers', 4)
     batch_size = face_processing.get('refill_batch_size', 100)
@@ -951,7 +951,7 @@ def run_face_clustering(db_path, config, force=False, preserve_named_only=False)
         merge_threshold=cluster_settings['merge_threshold'],
         use_db_thumbnails=face_processing.get('use_db_thumbnails', True),
         face_thumbnail_size=face_processing.get('face_thumbnail_size', 128),
-        face_thumbnail_quality=face_processing.get('face_thumbnail_quality', 85)
+        face_thumbnail_quality=face_processing.get('face_thumbnail_quality', 80)
     )
     clusterer.cluster_faces(force=force, preserve_named_only=preserve_named_only)
     return True

@@ -22,6 +22,7 @@ Usage:
 
 import logging
 import os
+import sqlite3
 import sys
 from datetime import datetime
 
@@ -265,6 +266,57 @@ def migrate_user_preferences(username, db_path=DEFAULT_DB_PATH):
 
     logger.info("Done. %d preference(s) migrated for '%s'.", migrated, username)
 
+def _exit_on_face_crop_error(db_path, ex):
+    """Say why ``--shrink-face-thumbnails`` cannot go on, and exit 1."""
+    reason = str(ex)
+    if isinstance(ex, FileNotFoundError):
+        logger.error("No database at %s. Nothing was created.", db_path)
+    elif 'locked' in reason or 'busy' in reason:
+        logger.error("Stopped: another program kept %s locked for more than 5 seconds (%s). "
+                     "Finished batches are kept; run the same command again to continue.", db_path, reason)
+    elif 'no such' in reason:
+        logger.error("Cannot use %s: %s. A database from an older version is upgraded with "
+                     "'python database.py --db %s'.", db_path, reason, db_path)
+    else:
+        logger.error("Stopped on %s: %s. Finished batches are kept.", db_path, reason)
+    sys.exit(1)
+
+
+def _check_face_crop_database(db_path):
+    from db.face_crops import check_database
+
+    try:
+        check_database(db_path)
+    except (FileNotFoundError, sqlite3.DatabaseError) as ex:
+        _exit_on_face_crop_error(db_path, ex)
+
+
+def _shrink_face_thumbnails(db_path, dry_run):
+    from config import ScoringConfig
+    from db.face_crops import shrink_face_thumbnails
+
+    settings = ScoringConfig(validate=False).get_face_processing_settings()
+    try:
+        stats = shrink_face_thumbnails(
+            db_path,
+            max_size=settings.get('face_thumbnail_size', 640),
+            quality=settings.get('face_thumbnail_quality', 80),
+            padding=settings.get('crop_padding', 0.3),
+            dry_run=dry_run)
+    except sqlite3.DatabaseError as ex:
+        _exit_on_face_crop_error(db_path, ex)
+    logger.info("%s %d face crop(s) and %d person thumbnail(s): %d back to their source size, "
+                "%d re-encoded at the same size. %.2f GB %s.",
+                "Would convert" if dry_run else "Converted", stats['faces'], stats['persons'],
+                stats['resized'], stats['recompressed'], stats['bytes_saved'] / 1e9,
+                "would be saved" if dry_run else "saved")
+    logger.info("Left as they are: %d already converted, %d that would not get smaller, "
+                "%d unreadable (not a whole JPEG).",
+                stats['already'], stats['not_smaller'], stats['unreadable'])
+    if not dry_run and stats['bytes_saved']:
+        logger.info("Run 'python database.py --vacuum' to return the space to the disk.")
+
+
 LIBRARY_REWRITING_ARGS = (
     'analyze',
     'cleanup_missing_photos',
@@ -275,6 +327,7 @@ LIBRARY_REWRITING_ARGS = (
     'optimize',
     'populate_vec',
     'rebuild_fts',
+    'shrink_face_thumbnails',
     'vacuum',
 )
 
@@ -286,7 +339,7 @@ _NON_INIT_ARGS = (
     'populate_vec', 'optimize', 'vacuum', 'analyze', 'backup',
     'cleanup_orphaned_persons', 'cleanup_missing_photos', 'export_viewer_db',
     'add_user', 'rotate_secret', 'migrate_user_preferences', 'migrate_storage_fs',
-    'migrate_storage_db', 'compact_config',
+    'migrate_storage_db', 'compact_config', 'shrink_face_thumbnails',
 )
 
 
@@ -305,7 +358,8 @@ def _hold_library_lock(args):
     worse for a DDL step that auto-commits, leaves a half-applied schema.
     A ``--dry-run`` inspection writes nothing and stays unguarded.
     """
-    if args.dry_run and getattr(args, 'cleanup_missing_photos', False):
+    if args.dry_run and (getattr(args, 'cleanup_missing_photos', False)
+                         or getattr(args, 'shrink_face_thumbnails', False)):
         return None
     rewrites = (_is_default_init(args)
                 or any(getattr(args, name, False) for name in LIBRARY_REWRITING_ARGS))
@@ -378,6 +432,11 @@ def main():
         help='Run VACUUM + ANALYZE for full database optimization'
     )
     commands.add_argument(
+        '--shrink-face-thumbnails',
+        action='store_true',
+        help='Shrink stored face crops that were enlarged and re-encode them, without the originals'
+    )
+    commands.add_argument(
         '--cleanup-orphaned-persons',
         action='store_true',
         help='Delete persons with no assigned faces'
@@ -390,7 +449,7 @@ def main():
     parser.add_argument(
         '--dry-run',
         action='store_true',
-        help='Preview missing files without changing anything (use with --cleanup-missing-photos)'
+        help='Preview without changing anything (use with --cleanup-missing-photos or --shrink-face-thumbnails)'
     )
     parser.add_argument(
         '--force',
@@ -484,8 +543,8 @@ def main():
         if getattr(args, flag[2:].replace('-', '_')) == '':
             parser.error(f"{flag} requires a non-empty value")
 
-    if args.dry_run and not args.cleanup_missing_photos:
-        parser.error("--dry-run can only be used with --cleanup-missing-photos")
+    if args.dry_run and not (args.cleanup_missing_photos or args.shrink_face_thumbnails):
+        parser.error("--dry-run can only be used with --cleanup-missing-photos or --shrink-face-thumbnails")
 
     for flag, supplied, command in (
         ('--force', args.force, '--cleanup-missing-photos'),
@@ -500,6 +559,10 @@ def main():
             parser.error(f"{flag} requires {command}")
     args.role = args.role if args.role is not None else 'user'
     args.keep = args.keep if args.keep is not None else 3
+
+    # Before the lock, which writes a file beside the database.
+    if args.shrink_face_thumbnails:
+        _check_face_crop_database(args.db)
 
     _hold_library_lock(args)
 
@@ -573,6 +636,8 @@ def main():
         analyze_database(args.db, verbose=True)
     elif args.backup:
         backup_database(args.db, keep=args.keep)
+    elif args.shrink_face_thumbnails:
+        _shrink_face_thumbnails(args.db, args.dry_run)
     elif args.cleanup_orphaned_persons:
         cleanup_orphaned_persons(args.db, verbose=True)
     elif args.cleanup_missing_photos:

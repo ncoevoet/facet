@@ -1367,7 +1367,7 @@ Controla la extracción de rostros y la generación de miniaturas.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1386,8 +1386,8 @@ Controla la extracción de rostros y la generación de miniaturas.
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | Relación de relleno para los recortes de rostro |
 | `use_db_thumbnails` | `true` | Usar las miniaturas almacenadas |
-| `face_thumbnail_size` | `640` | Tamaño de la miniatura en píxeles |
-| `face_thumbnail_quality` | `90` | Calidad JPEG |
+| `face_thumbnail_size` | `640` | Lado máximo de la miniatura de un rostro en píxeles; un rostro más pequeño no se amplía |
+| `face_thumbnail_quality` | `80` | Calidad JPEG |
 | `extract_workers` | `2` | Workers de extracción en paralelo |
 | `extract_batch_size` | `16` | Tamaño del lote de extracción |
 | `refill_workers` | `4` | Workers de rellenado de miniaturas |

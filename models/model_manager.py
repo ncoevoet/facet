@@ -66,7 +66,7 @@ def build_face_analyzer(config, device):
         min_confidence=face_settings.get('min_confidence_percent', 70) / 100,
         min_face_size=face_settings.get('min_face_size', 30),
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 85),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 80),
         blink_ear_threshold=face_settings.get('blink_ear_threshold', 0.21),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_3d_landmarks=face_settings.get('enable_3d_landmarks', False),
@@ -95,7 +95,7 @@ def build_permissive_face_analyzer(config):
     return PermissiveFaceAnalyzer(
         'cpu',
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 85),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 80),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_blendshapes=blendshape_settings.get('enabled', True),
         blendshape_min_crop=blendshape_settings.get('min_crop_size', 192),

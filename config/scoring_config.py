@@ -934,7 +934,7 @@ class ScoringConfig:
             'crop_padding': 0.3,
             'use_db_thumbnails': True,
             'face_thumbnail_size': 640,
-            'face_thumbnail_quality': 90,
+            'face_thumbnail_quality': 80,
             'extract_workers': 2,
             'extract_batch_size': 16,
             'refill_workers': 4,

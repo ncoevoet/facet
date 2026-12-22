@@ -116,7 +116,7 @@ def padded_face_bbox(shape, bbox, padding):
     return x1, y1, x2, y2
 
 
-def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2=True):
+def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=80, use_cv2=True):
     """
     Crop face region from image with padding and resize to thumbnail.
 
@@ -124,8 +124,8 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2
         img: Image (OpenCV BGR array if use_cv2=True, PIL Image otherwise)
         bbox: Face bounding box [x1, y1, x2, y2]
         padding: Padding ratio around face (default: 0.3 = 30%)
-        size: Output thumbnail size (default: 128)
-        quality: JPEG quality 1-100 (default: 85)
+        size: Longest side of the thumbnail at most; a smaller crop is not enlarged
+        quality: JPEG quality 1-100 (default: 80)
         use_cv2: If True, input is OpenCV array; if False, input is PIL Image
 
     Returns:
@@ -145,11 +145,12 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2
             if face_crop.size == 0:
                 return None
 
-            # Resize to thumbnail size (maintain aspect ratio within square)
+            # Shrink to the maximum size, keeping the aspect ratio
             crop_h, crop_w = face_crop.shape[:2]
             scale = size / max(crop_h, crop_w)
-            new_w, new_h = int(crop_w * scale), int(crop_h * scale)
-            face_crop = cv2.resize(face_crop, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            if scale < 1:
+                new_w, new_h = max(1, int(crop_w * scale)), max(1, int(crop_h * scale))
+                face_crop = cv2.resize(face_crop, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
             # Encode as JPEG
             _, jpeg = cv2.imencode('.jpg', face_crop, [cv2.IMWRITE_JPEG_QUALITY, quality])

@@ -18,6 +18,7 @@ from api.models.manual_faces import (ManualFaceCreate, ManualFaceDelete, ManualF
 from api.path_validation import resolve_photo_disk_path
 from db import manual_faces
 from db.person_carry_over import refresh_person_counts
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 from utils.manual_face_frame import file_stamp, read_frame
 
 router = APIRouter(tags=['manual faces'])
@@ -80,12 +81,12 @@ def _check_stamp(path, stamp):
         raise HTTPException(409, 'Image changed; reload the editor')
 
 
-def _jpeg(image, edge):
+def _jpeg(image, edge, quality=90):
     # Both callers give us an owned preview/crop, never the cached BGR array.
     # Resize that image directly instead of copying another full RAW frame.
     image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
     output = BytesIO()
-    image.save(output, format='JPEG', quality=90)
+    image.save(output, format='JPEG', quality=quality)
     return output.getvalue()
 
 
@@ -176,7 +177,7 @@ def _write(body, user, face_id=None):
         raise HTTPException(422, 'Rectangle must cover at least 4 by 4 source pixels')
     box = (math.floor(x1 * w), math.floor(y1 * h), math.ceil(x2 * w), math.ceil(y2 * h))
     left, top, right, bottom = box
-    crop = _jpeg(_rgb(frame.pixels[top:bottom, left:right]), 160)
+    crop = _jpeg(_rgb(frame.pixels[top:bottom, left:right]), 160, DEFAULT_FACE_THUMBNAIL_QUALITY)
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         _visible(conn, user, body.path)

@@ -153,7 +153,7 @@ class PermissiveFaceAnalyzer:
 
     def __init__(self, device='cpu', min_confidence=DEFAULT_MIN_CONFIDENCE,
                  min_face_size=DEFAULT_MIN_FACE_SIZE,
-                 thumbnail_size=128, thumbnail_quality=85,
+                 thumbnail_size=128, thumbnail_quality=80,
                  blink_threshold=DEFAULT_BLINK_THRESHOLD, min_faces_for_group=4,
                  enable_blendshapes=True, blendshape_min_crop=192, enable_ofiq=True,
                  blink_pose_gate_deg=None):

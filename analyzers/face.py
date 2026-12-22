@@ -27,7 +27,7 @@ class FaceAnalyzer:
     """Uses InsightFace to detect people and evaluate facial features."""
 
     def __init__(self, device='cuda', min_confidence=0.7, min_face_size=30,
-                 thumbnail_size=128, thumbnail_quality=85, blink_ear_threshold=0.21,
+                 thumbnail_size=128, thumbnail_quality=80, blink_ear_threshold=0.21,
                  min_faces_for_group=4, enable_3d_landmarks=False,
                  enable_blendshapes=False, blendshape_min_crop=192):
         licensing.require('insightface')
