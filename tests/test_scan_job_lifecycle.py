@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import pytest
@@ -67,7 +68,8 @@ def pipeline(tmp_path, monkeypatch):
             observations.append(conn.execute('SELECT status,job_status,job_phase FROM scan_runs').fetchone())
     monkeypatch.setattr('processing.scorer.Facet', Scorer)
     monkeypatch.setattr('processing.multi_pass.ChunkedMultiPassProcessor', Processor)
-    monkeypatch.setattr('models.model_manager.ModelManager', lambda *a, **k: object())
+    monkeypatch.setattr('models.model_manager.ModelManager',
+                        lambda *a, **k: SimpleNamespace(text_encoder_name='clip'))
     monkeypatch.setattr('plugins.init_global_plugin_manager', lambda **kwargs: None)
     monkeypatch.setattr('processing.scorer.process_bursts', bursts)
     monkeypatch.setattr(facet, 'detect_all_sequences', lambda *a, **k: None)

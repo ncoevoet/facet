@@ -150,7 +150,7 @@ _PHOTOS = [
 class _StubManager:
     device = 'cpu'
 
-    def load_model_only(self, name):
+    def load_text_encoder(self):   # no load_model_only: the image tower is not needed here
         return {'model': None, 'model_name': 'm', 'backend': 'transformers', 'embedding_dim': 3}
 
 
@@ -366,3 +366,17 @@ def test_clear_junk_requires_edition(regular_client, tmp_path):
     with mock.patch("api.routers.faces.get_db", _sync_conn_factory(db)):
         resp = regular_client.post("/api/photo/clear_junk", json={"photo_path": "/f/shot.jpg"})
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("given", [True, False])
+@pytest.mark.parametrize("encoder", [None, {"model": "text tower"}])
+def test_only_a_manager_created_for_the_pass_is_unloaded_on_a_failed_load(monkeypatch, given, encoder):
+    from facet import _manager_with_text_encoder
+    manager, config = mock.Mock(), mock.Mock()
+    manager.load_text_encoder.return_value = encoder
+    monkeypatch.setattr("models.model_manager.ModelManager", lambda _config: manager)
+
+    assert _manager_with_text_encoder(config, manager if given else None) == (manager, encoder)
+
+    assert manager.unload_all.called == (encoder is None and not given)
+    assert config.check_vram_profile_compatibility.called == (not given)

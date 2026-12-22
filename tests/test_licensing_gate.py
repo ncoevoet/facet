@@ -1194,11 +1194,11 @@ class TestNativeQRealignDtype:
         assert QReAlignNativeScorer('mini', device='cpu', dtype='bfloat16').dtype == 'bfloat16'
 
     @staticmethod
-    def _passes_membership_gate(name):
+    def _passes_membership_gate(name, device='cpu'):
         from types import SimpleNamespace
         from models.model_manager import ModelManager
         # keep_in_ram='always' returns True right after the membership gate.
-        stub = SimpleNamespace(keep_in_ram='always', device='cpu', _cpu_plan=None,
+        stub = SimpleNamespace(keep_in_ram='always', device=device, _cpu_plan=None,
                                CPU_CACHEABLE_MODELS=ModelManager.CPU_CACHEABLE_MODELS)
         return ModelManager._can_cache_to_ram(stub, name)
 
@@ -1206,10 +1206,12 @@ class TestNativeQRealignDtype:
         assert self._passes_membership_gate('qrealign')
         assert self._passes_membership_gate('qrealign_quality')
 
-    def test_qrealign_is_not_ram_cacheable_in_default_mode(self):
+    def test_default_mode_caches_qrealign_only_where_a_cached_model_leaves_the_card(self):
         licensing.set_policy(licensing.MODE_DEFAULT)
-        assert not self._passes_membership_gate('qrealign')
-        assert not self._passes_membership_gate('qrealign_quality')
+        for name in ('qrealign', 'qrealign_quality'):
+            assert self._passes_membership_gate(name, 'cuda')
+            assert not self._passes_membership_gate(name, 'cpu')
+            assert not self._passes_membership_gate(name, 'mps')
 
 
 class TestUpgradeDbIqaStep:

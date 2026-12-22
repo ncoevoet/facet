@@ -310,8 +310,12 @@ class TestCheckpointCoverage:
             for value in list(vars(obj).values()):
                 yield from TestCheckpointCoverage._modules(value, seen, depth + 1)
 
-    @pytest.mark.parametrize('name', sorted(ModelManager.CHECKPOINT_COMPLETE_MODELS))
-    def test_no_poisoned_weight_survives_the_load(self, name, monkeypatch):
+    @pytest.mark.parametrize('name, profile', [
+        *((name, None) for name in sorted(ModelManager.CHECKPOINT_COMPLETE_MODELS - {'clip_text'})),
+        # the SigLIP towers, whatever profile this machine resolves to
+        ('clip', '16gb'), ('clip_text', '16gb'),
+    ])
+    def test_no_poisoned_weight_survives_the_load(self, name, profile, monkeypatch):
         from config import ScoringConfig
 
         def poison(tensor, *args, **kwargs):
@@ -319,7 +323,10 @@ class TestCheckpointCoverage:
                 return tensor.fill_(float('nan'))
 
         monkeypatch.setattr(ModelManager, 'CHECKPOINT_COMPLETE_MODELS', frozenset())
-        manager = ModelManager(ScoringConfig(validate=False))
+        config = ScoringConfig(validate=False)
+        if profile:
+            config.config['models']['vram_profile'] = profile
+        manager = ModelManager(config)
         try:
             with skip_weight_init(poison):
                 model = manager.load_model_only(name)

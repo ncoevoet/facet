@@ -11,6 +11,7 @@ under ``tmp_path`` the same way ``tests/test_system_memory.py`` does.
 from __future__ import annotations
 
 import gc
+import sys
 import types
 from unittest import mock
 
@@ -1525,3 +1526,83 @@ class TestWrapperHelperModulesFollowTheCache:
         manager._move_to_cpu(wrapper, 'topiq')
 
         assert inner.where == 'cpu'
+
+
+class TestTextEncoder:
+    """A scan embeds photos; whoever encodes text asks for the text encoder."""
+
+    SIGLIP = {'model_name': 'google/siglip2-x', 'backend': 'transformers', 'embedding_dim': 1152}
+
+    @pytest.fixture
+    def loads(self, monkeypatch, stub_torch):
+        """The towers read from disk, in order, with both loaders replaced."""
+        import utils.siglip
+        read = []
+
+        def loader(tower):
+            def load(name, device):
+                read.append((tower, name, device))
+                return types.SimpleNamespace(tower=tower)
+            return load
+
+        monkeypatch.setattr(utils.siglip, 'load_siglip_image_encoder', loader('image'))
+        monkeypatch.setattr(utils.siglip, 'load_siglip_text_encoder', loader('text'))
+        monkeypatch.setitem(sys.modules, 'transformers', types.SimpleNamespace(
+            AutoProcessor=types.SimpleNamespace(from_pretrained=lambda *_a, **_k: 'processor')))
+        return read
+
+    def _siglip_manager(self):
+        from models.model_manager import ModelManager
+        manager = ModelManager(_make_config('16gb'))
+        manager.get_clip_config = lambda: self.SIGLIP
+        manager._warm_models = set()
+        return manager
+
+    def test_the_embedding_pass_loads_no_text_tower(self, loads):
+        manager = self._siglip_manager()
+        assert manager.load_model_only('clip')['model'].tower == 'image'
+        assert loads == [('image', 'google/siglip2-x', manager.device)]
+
+    def test_a_siglip_text_encoder_is_the_text_tower_alone(self, loads):
+        manager = self._siglip_manager()
+        encoder = manager.load_text_encoder()
+        assert encoder['model'].tower == 'text'
+        assert {k: encoder[k] for k in self.SIGLIP} == self.SIGLIP
+        assert manager.load_text_encoder() is encoder            # moments, then junk
+        assert loads == [('text', 'google/siglip2-x', manager.device)]
+        assert 'clip' not in manager.models
+
+    def test_the_text_tower_is_never_kept_in_ram(self, loads):
+        manager = self._siglip_manager()
+        manager.device = 'cuda'
+        manager._memory_provider = lambda: EffectiveMemory(64 * GIB, 0, 60 * GIB, 6.0)
+        manager.load_model_only('clip')
+        manager.load_text_encoder()
+        manager.unload_all(keep_cached=(manager.text_encoder_name,))
+        assert manager.models == {} and manager._cpu_cache == {}
+
+    def test_open_clip_encodes_text_with_the_model_that_embeds(self, stub_torch, monkeypatch):
+        """One checkpoint, one object: nothing to load twice."""
+        from models.model_manager import ModelManager
+        manager = ModelManager(_make_config('8gb'))
+        manager.get_clip_config = lambda: {'model_name': 'ViT-L-14'}
+        manager._warm_models = set()
+        clip = {'model': object(), 'backend': 'open_clip'}
+        calls = []
+
+        def load(_config):
+            calls.append('clip')
+            manager.models['clip'] = clip
+            return clip
+
+        monkeypatch.setattr(manager, '_load_clip_open_clip', load)
+        assert manager.text_encoder_name == 'clip'
+        assert manager.load_model_only('clip') is manager.load_text_encoder() is clip
+        assert calls == ['clip']
+
+    def test_a_failed_load_is_none(self, loads, monkeypatch):
+        import utils.siglip
+        manager = self._siglip_manager()
+        monkeypatch.setattr(utils.siglip, 'load_siglip_text_encoder',
+                            mock.Mock(side_effect=OSError('no such checkpoint')))
+        assert manager.load_text_encoder() is None

@@ -23,6 +23,7 @@ end-to-end SDR-AVIF test beside them, which only proves the negative
 import struct
 import mimetypes
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -108,7 +109,8 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
         )
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
     monkeypatch.setattr("processing.scorer.process_single_photo", _fake_process_single_photo)
     monkeypatch.setattr(

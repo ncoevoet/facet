@@ -117,7 +117,7 @@ def run_tagging(db_path, tagger, config):
 
 
 def build_clip_tagger(config, device=None):
-    """Load the active profile's CLIP/SigLIP model and return a ready CLIPTagger.
+    """Load the active profile's text encoder and return a ready CLIPTagger.
 
     The model identity (name + backend) is resolved from the profile via
     ``config.get_clip_config()`` so the tag-vocabulary text is encoded by the
@@ -134,8 +134,8 @@ def build_clip_tagger(config, device=None):
 
     if clip_backend == 'transformers':
         # fp16 on CUDA, fp32 elsewhere; the helper also moves to device + eval().
-        from utils.siglip import load_siglip_model
-        model = load_siglip_model(clip_model_name, device)
+        from utils.siglip import load_siglip_text_encoder
+        model = load_siglip_text_encoder(clip_model_name, device)
     else:
         import open_clip
         clip_pretrained = clip_cfg.get('pretrained', 'laion2b_s32b_b82k')
