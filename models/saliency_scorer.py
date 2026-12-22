@@ -112,21 +112,15 @@ class SaliencyScorer:
     DEFAULT_RESOLUTION = 1024
     DEFAULT_MASK_THRESHOLD = 0.3
     DEFAULT_MIN_SUBJECT_PIXELS = 50
-    DEFAULT_BATCH_SIZE = 8
     MIN_BATCH_SIZE = 1
     # Marginal memory one more image adds to a forward pass at the default
-    # 1024 resolution: measured 2.4 GiB reserved on CUDA (issue #184) and on
-    # CPU fp32 (issue #111). The same figure sizes both the RAM and VRAM batch.
+    # 1024 resolution: measured 2.4 GiB reserved on CUDA (issue #184). It sizes
+    # the unified-memory batch.
     ACTIVATION_GB_PER_IMAGE = 2.4
     USABLE_MEMORY_FRACTION = 0.8
-    DEDICATED_VRAM_DEVICE = 'cuda'
     # Apple Silicon's unified memory: psutil's "available" reading cannot see
-    # what the MPS allocator pool itself holds, so the RAM-derived headroom
-    # calculation below is not trustworthy there the way it is on CPU. The
-    # model also runs fp32 on this device (see load()), at ~2.4-2.6 GB of
-    # activations per image at the default resolution -- the same figure
-    # measured for CPU fp32 above. A small fixed ceiling is used instead of
-    # a memory-derived one.
+    # what the MPS allocator pool itself holds, so a memory-derived size alone
+    # is not trustworthy there. A small fixed ceiling narrows it.
     UNIFIED_MEMORY_ACCELERATOR = 'mps'
     UNIFIED_MEMORY_MAX_BATCH = 2
     # Devices that run the checkpoint's native fp16 (see load()).
@@ -156,7 +150,6 @@ class SaliencyScorer:
         self.model = None
         self.transform = None
         self._loaded = False
-        self._warned_vram_unreadable = False
 
     def load(self):
         """Load BiRefNet, in float32 on CPU and the checkpoint's fp16 on CUDA and MPS.
@@ -165,13 +158,9 @@ class SaliencyScorer:
         ``torch_dtype``, so transformers loads it half-precision. CPU kernels
         have no fp16 path and fall back to an unvectorised one: measured in a
         container, a 256x256 forward takes 49.97s in fp16 against 1.10s in
-        float32, and a single 1024x1024 forward ran for 28 minutes. Casting
-        raises the activation memory of a CPU forward (about 2.4 GiB per
-        image at 1024 px, the figure ``ACTIVATION_GB_PER_IMAGE`` is sized
-        from), which is why the batch size derived in
-        :meth:`_affordable_batch_size` is sized from the float32 slope. CUDA
-        keeps the checkpoint's fp16 and reserves about the same 2.4 GiB per
-        image at 1024 px.
+        float32, and a single 1024x1024 forward ran for 28 minutes. CUDA
+        keeps the checkpoint's fp16 and reserves about 2.4 GiB per image at
+        1024 px.
 
         Apple's MPS keeps fp16 too. Float32 there is not merely slower: its
         activations outgrow what the Metal allocator serves quickly, and the
@@ -234,93 +223,37 @@ class SaliencyScorer:
     def _affordable_batch_size(self, requested):
         """How many images one forward pass may hold, given where they land.
 
-        BiRefNet's activations dwarf its weights. Measured inside a container
-        against cgroup ``anon``, at the default 1024x1024 on CPU, one image
-        peaks at 2.60 GB and each further image adds 2.32 GB (fp32; the fp16
-        checkpoint costs about three quarters of that) -- against weights of
-        0.36 GB. A fixed batch of 8 therefore asks for roughly 18 GB whatever
-        the budget says, which is how an 8 GiB container was still OOM-killed
-        after the pass planner had been taught to read its real limit
-        (issue #111): the planner prices declared model weight, and none of
-        this is weight. ``ACTIVATION_GB_PER_IMAGE`` takes the larger, fp32
-        figure so that the dtype a checkpoint happens to carry is not what
-        decides whether the container survives.
+        On every device but Apple's it is ``MIN_BATCH_SIZE``, whatever the
+        memory and whatever ``requested``: more photos in a pass cost memory
+        for each one (about 2 GiB of VRAM on CUDA, 3.4-4 GiB of RAM on CPU)
+        and saved little or no time.
 
-        ``requested`` is a ceiling, never a floor. The defect being fixed is
-        a batch size that ignores the budget, so an explicit argument may
-        only narrow the batch -- which is also all the parameter has ever
-        claimed to be, a maximum per forward pass.
-
-        A dedicated-VRAM device is sized from free VRAM, not host RAM: on CUDA
-        the activations land in VRAM, which no cgroup limit governs. The free
-        figure is ``mem_get_info`` plus the torch cache this process already
-        holds (reserved minus allocated), which the next forward pass reuses.
-        The per-image cost grows with the square of the resolution above 1024
-        and is never priced below the measured figure. A 12 GB card capped to
-        11.7 GiB OOMs at the old fixed batch of 8 and passes at 2 (issue
-        #184). If ``mem_get_info`` itself fails the ceiling is used, with one
-        WARNING, because the retry in :meth:`get_saliency_masks` still bounds
-        the damage. CPU spends the very RAM ``effective_memory`` reports,
-        container limit included. Apple's unified memory (MPS) is sized from
-        that reading too, but under a small fixed ceiling,
-        ``UNIFIED_MEMORY_MAX_BATCH``: the MPS allocator keeps its own pool
-        that psutil's "available" figure cannot see, so a scan can read
-        plenty of headroom while the pool itself is already large.
-
-        The fifth of the reading left unclaimed is not a round number picked
-        for comfort. What this call adds beyond the activations is one mask
-        per image of the WHOLE chunk, held until every sub-batch is done --
-        about 18 MB per 18 MP photo, so roughly a sixth of what the chunk's
-        decoded pixels already cost. That cost is proportional to memory
-        already spent, which a proportional margin tracks and a fixed reserve
-        does not. Measured on the 8 GiB container, same 12 photos: claiming
-        all of the reading peaks at 7.24 GB, 90.5% of the limit; claiming
-        four fifths peaks at 4.85 GB.
-
-        ``UNKNOWN_MEMORY`` -- neither psutil nor the cgroup files readable --
-        reports nothing available and so yields ``MIN_BATCH_SIZE``, because
-        the absence of an answer is not headroom. That minimum is a floor,
-        not a promise: one 1024x1024 image needs about 2.6 GB and there is
-        nothing smaller to fall back to but a lower ``resolution``, which is
-        the caller's setting to make. The figures above are for that default
-        resolution, the only one measured, so a smaller one is merely
-        budgeted conservatively rather than wrongly.
+        Apple's unified memory (MPS) is sized from ``effective_memory``, under
+        the small fixed ceiling ``UNIFIED_MEMORY_MAX_BATCH``: the MPS allocator
+        keeps its own pool that psutil's "available" figure cannot see.
+        ``requested`` can only lower that ceiling.
+        ``USABLE_MEMORY_FRACTION`` leaves a fifth of the reading for what the
+        call holds beyond the activations, such as the masks.
+        ``UNKNOWN_MEMORY`` reports nothing available and so yields
+        ``MIN_BATCH_SIZE``, because the absence of an answer is not headroom.
         """
-        ceiling = self.DEFAULT_BATCH_SIZE if requested is None else max(self.MIN_BATCH_SIZE, requested)
-        if self.device.startswith(self.DEDICATED_VRAM_DEVICE):
-            return self._affordable_vram_batch_size(ceiling)
-        if self.device.startswith(self.UNIFIED_MEMORY_ACCELERATOR):
-            ceiling = min(ceiling, self.UNIFIED_MEMORY_MAX_BATCH)
+        if not self.device.startswith(self.UNIFIED_MEMORY_ACCELERATOR):
+            return self.MIN_BATCH_SIZE
+        ceiling = self.UNIFIED_MEMORY_MAX_BATCH
+        if requested is not None:
+            ceiling = min(ceiling, requested)
         from utils.system_memory import effective_memory
         spare_gb = effective_memory().available * self.USABLE_MEMORY_FRACTION / BYTES_PER_GB
         affordable = int(spare_gb // self.ACTIVATION_GB_PER_IMAGE)
         return max(self.MIN_BATCH_SIZE, min(ceiling, affordable))
 
-    def _affordable_vram_batch_size(self, ceiling):
-        """Batch size that fits the free VRAM of ``self.device``, bounded by ``ceiling``."""
-        try:
-            free_bytes = torch.cuda.mem_get_info(self.device)[0]
-            cached_bytes = (torch.cuda.memory_reserved(self.device)
-                            - torch.cuda.memory_allocated(self.device))
-        except Exception as e:
-            if not self._warned_vram_unreadable:
-                self._warned_vram_unreadable = True
-                logger.warning("  Cannot read free VRAM on %s (%s); using saliency batch size %d",
-                               self.device, e, ceiling)
-            return ceiling
-        spare_gb = (free_bytes + max(0, cached_bytes)) * self.USABLE_MEMORY_FRACTION / BYTES_PER_GB
-        per_image_gb = self.ACTIVATION_GB_PER_IMAGE * max(1, self.resolution / self.DEFAULT_RESOLUTION) ** 2
-        return max(self.MIN_BATCH_SIZE, min(ceiling, int(spare_gb / per_image_gb)))
-
     def get_saliency_masks(self, pil_images, batch_size=None):
-        """Generate binary saliency masks for a batch of PIL images.
+        """Generate binary saliency masks for a list of PIL images.
 
         Args:
             pil_images: List of PIL Images (RGB)
-            batch_size: Ceiling on images per forward pass. None asks for the
-                default ceiling; either way the answer is bounded by the
-                memory the activations land in -- see
-                :meth:`_affordable_batch_size`.
+            batch_size: Ceiling on images per forward pass; the device may
+                allow fewer -- see :meth:`_affordable_batch_size`.
 
         An out-of-memory error (CUDA or MPS, see ``is_out_of_memory_error``)
         halves the failing sub-batch and retries, down to one image. An image
@@ -389,6 +322,7 @@ class SaliencyScorer:
         # except block would release nothing.
         clear_device_cache(self.device)
         if len(chunk) == 1:
+            logger.warning("  Saliency OOM on single image, skipping it")
             return [None]
         half = len(chunk) // 2
         reduced_to.append(half)
@@ -667,7 +601,7 @@ class SaliencyScorer:
         return self._placement_from_centroid(cx, cy)
 
     def score_batch(self, pil_images, cv_images):
-        """Score a batch of images using batched GPU inference.
+        """Score a list of images, one forward sub-batch at a time.
 
         Args:
             pil_images: List of PIL Images

@@ -9,6 +9,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { PersonThumbnailUrlPipe } from '../../pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../directives/face-fallback.directive';
 import { PersonNameSuggestionsComponent } from '../person-name-suggestions/person-name-suggestions.component';
 import { EnterPickGuard } from '../../utils/enter-pick-guard';
 import { PersonNameOption } from '../../utils/person-name';
@@ -33,7 +34,7 @@ export interface Person {
     MatCheckboxModule,
     MatTooltipModule,
     TranslatePipe,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     MatAutocompleteModule,
     PersonNameSuggestionsComponent,
   ],
@@ -55,7 +56,7 @@ export interface Person {
       <!-- Avatar -->
       <div class="relative aspect-[4/3] rounded-t-[inherit] bg-[var(--mat-sys-surface-container)] overflow-hidden">
         @if (person().face_thumbnail) {
-          <img
+          <img appFaceFallback
             [src]="person().id | personThumbnailUrl"
             [alt]="person().name ?? ''"
             class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

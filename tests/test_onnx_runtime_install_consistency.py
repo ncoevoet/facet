@@ -21,6 +21,7 @@ import pytest
 from packaging.requirements import Requirement
 
 import diagnostics
+from analyzers.face_blendshapes import MEDIAPIPE_PIN
 from utils.onnx_runtime import CPU_REPAIR_COMMAND, gpu_requirement
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -162,12 +163,14 @@ if [ "$1" = "--version" ]; then echo "Python 3.13.1"; exit 0; fi
 if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
   shift 2
   echo "CMD pip $*" >> "$LOG"
+  case "$*" in *mediapipe==*) exit "${FAKE_MP_RC:-0}";; esac
   exit 0
 fi
 if [ "$1" = "-c" ]; then
   case "$2" in
     *version_info*) exec "$REAL_PYTHON" -c "$2";;
     *verify_onnx_runtime*) echo "CMD verify-ort" >> "$LOG"; [ -n "$FAKE_ORT_OUT" ] && printf '%b\\n' "$FAKE_ORT_OUT"; exit "${FAKE_ORT_RC:-1}";;
+    *'"mediapipe"'*) printf '%s' "$FAKE_MP_VER"; exit 0;;
     *importlib.metadata*) printf '%s' "$FAKE_CV_VER"; exit 0;;
     "import torch,"*) echo "CMD verify-core" >> "$LOG"; exit "${FAKE_CORE_RC:-0}";;
     *) exit 0;;
@@ -185,6 +188,7 @@ exit 1
 action="$2"
 shift 4
 echo "CMD uv pip $action $*" >> "$LOG"
+case "$*" in *mediapipe==*) exit "${FAKE_MP_RC:-0}";; esac
 ''',
     "uname": '''#!/bin/bash
 case "$1" in -s) echo "${FAKE_OS:-Linux}";; -m) echo "${FAKE_ARCH:-x86_64}";; *) /usr/bin/uname "$@";; esac
@@ -447,3 +451,39 @@ class TestInstallShOpenCV:
         assert rc == 1
         assert "Commercial install: enable commercial mode" in output
         assert "Installation complete!" not in output
+
+
+class TestInstallShReplacesANewerMediapipe:
+    """install.sh run over stub pip/python: an installed release newer than the pin does not survive an update."""
+
+    PIN = f"mediapipe=={MEDIAPIPE_PIN} --no-deps"
+
+    @pytest.mark.parametrize("flags, command", [([], "uv pip install "), (["--no-uv"], "pip install ")])
+    def test_a_newer_release_is_replaced_before_the_dependencies(self, run_install, flags, command):
+        rc, commands, output = run_install(*flags, mp_ver="0.10.35")
+        assert rc == 0, output
+        assert commands.index(command + self.PIN) < commands.index(
+            command + "-r requirements.txt -r requirements.restricted.txt")
+
+    @pytest.mark.parametrize("installed", [MEDIAPIPE_PIN, "0.10.9", ""])
+    def test_the_pin_an_older_release_and_none_are_left_alone(self, run_install, installed):
+        rc, commands, output = run_install("--no-uv", mp_ver=installed)
+        assert rc == 0, output
+        assert not [c for c in commands if "mediapipe" in c]
+
+    def test_a_sort_that_fails_adds_no_mediapipe(self, run_install, tmp_path):
+        """A failed comparison reads as empty, like "not installed": that must not install anything."""
+        sort = tmp_path / "stubs" / "sort"
+        sort.write_text("#!/bin/bash\nexit 2\n", encoding="utf-8")
+        sort.chmod(0o755)
+        rc, commands, output = run_install("--no-uv", mp_ver="")
+        assert rc == 0, output
+        assert not [c for c in commands if "mediapipe" in c]
+
+    @pytest.mark.parametrize("flags", [[], ["--commercial"]])
+    def test_a_pin_that_cannot_be_installed_is_reported_and_adds_no_matplotlib(self, run_install, flags):
+        rc, commands, output = run_install("--no-uv", *flags, mp_ver="1.5.0", mp_rc=1)
+        assert rc == 0, output
+        assert "Remove it, from this virtual environment: pip uninstall mediapipe" in output
+        assert [c for c in commands if "mediapipe" in c] == ["pip install " + self.PIN]
+        assert not [c for c in commands if "matplotlib" in c]

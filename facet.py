@@ -17,8 +17,8 @@ import sys
 import threading
 import time
 
+import library_telemetry  # noqa: F401,E402  (before any library that reads these variables)
 # Suppress noisy third-party library output
-os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # Hub progress bars are per-shard weight-loading bars ("Loading weights: 100%
 # ... Materializing param=..."). A multi-pass scan reloads models between every
 # pass, so they redraw hundreds of times over a run and bury the scan's own
