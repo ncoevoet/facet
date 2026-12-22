@@ -15,7 +15,7 @@ import stat
 import sys
 import unicodedata
 
-from db.connection import load_sqlite_vec
+from db.connection import load_sqlite_vec, read_only_uri, read_write_uri
 from db.file_state import clear as clear_file_state
 from db.maintenance import evict_derived_stats_cache, is_path_deleted
 from db.stats_cache import invalidate_metric_ranges
@@ -330,7 +330,7 @@ def _validate_mapping(mapping):
 @contextmanager
 def _connection(db_path, write=False):
     path = Path(db_path).resolve(strict=True)
-    conn = sqlite3.connect(path.as_uri() + ('?mode=rw' if write else '?mode=ro'), uri=True)
+    conn = sqlite3.connect(read_write_uri(path) if write else read_only_uri(path), uri=True)
     try:
         conn.execute('PRAGMA foreign_keys=ON')
         load_sqlite_vec(conn)
@@ -548,7 +548,12 @@ def main(argv=None, *, prog=None):
                                        acknowledge_unverified_identity=args.acknowledge_unverified_identity, user=args.user)
             finally:
                 lock.release()
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        try:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        except UnicodeEncodeError:
+            # Redirected output on Windows uses the ANSI code page, which cannot hold every
+            # path. The work is already done, so escape the text instead of reporting a refusal.
+            print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
         parser.exit(1, f'Relink refused: {exc}\n')
 

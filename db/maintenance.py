@@ -20,7 +20,7 @@ from io import BytesIO
 from pathlib import Path
 
 from int_affinity import storable_int
-from db.connection import apply_pragmas, read_only_uri
+from db.connection import apply_pragmas, read_only_uri, read_write_uri
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
@@ -874,8 +874,7 @@ def _incremental_update_viewer_db(source_db, output_path, thumbnail_size, verbos
     # Schema migrations have their own transactions. If data sync fails, leave
     # the upgraded schema in place and retry the same incremental export.
     init_database(output_path, build_photo_indexes=False)
-    destination_uri = Path(output_path).resolve().as_uri()
-    with closing(sqlite3.connect(destination_uri, uri=True)) as dest_conn:
+    with closing(sqlite3.connect(read_write_uri(output_path), uri=True)) as dest_conn:
         dest_conn.execute("PRAGMA foreign_keys = ON")
         load_sqlite_vec(dest_conn)
         source_uri = read_only_uri(source_db)

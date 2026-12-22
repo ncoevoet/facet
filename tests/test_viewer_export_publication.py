@@ -14,6 +14,7 @@ from PIL import Image
 
 from db import maintenance
 from db.schema import init_database
+from tests.conftest import admin_share_or_skip
 
 
 def _library(path, caption='source'):
@@ -634,3 +635,21 @@ def test_orphaned_row_names_the_table_and_the_databases_to_inspect(tmp_path, inc
     assert 'foreign key validation failed: rows in photo_tags reference' in message
     assert f"--db '{source}'" in message
     assert (f"--db '{output}'" in message) == incremental
+
+
+def test_incremental_export_opens_its_output_through_the_share_safe_uri(tmp_path, share_safe_uri_modes):
+    source, output = tmp_path / 'source.db', tmp_path / 'viewer.db'
+    _library(source)
+    maintenance.export_viewer_db(str(source), str(output), verbose=False)
+    assert 'rw' not in share_safe_uri_modes
+    maintenance.export_viewer_db(str(source), str(output), verbose=False)
+    assert share_safe_uri_modes.count('rw') == 1
+
+
+def test_export_to_a_network_share_publishes_then_updates(tmp_path):
+    source, output = tmp_path / 'source.db', os.path.join(admin_share_or_skip(tmp_path), 'viewer.db')
+    _library(source)
+    maintenance.export_viewer_db(str(source), output, verbose=False)
+    _add_photo(source, '/new.jpg', _jpeg('red'))
+    maintenance.export_viewer_db(str(source), output, verbose=False)
+    assert _photo_paths(tmp_path / 'viewer.db') == {'/photo.jpg', '/new.jpg'}

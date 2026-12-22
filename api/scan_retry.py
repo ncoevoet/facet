@@ -16,7 +16,7 @@ from fastapi import HTTPException, Request
 
 from api.auth import CurrentUser
 from api.config import get_all_scan_directories, _CONFIG_PATH
-from db.connection import DEFAULT_DB_PATH
+from db.connection import DEFAULT_DB_PATH, read_write_uri
 from db.schema import SCAN_RETRY_RECEIPTS_COLUMNS, _build_create_table_sql
 from processing.scan_retry import capture_retry_plan, RetryPlanError, retry_manifest_bytes, retry_plan_paths
 
@@ -77,7 +77,7 @@ def _prune() -> None:
 
 @contextmanager
 def _receipt_db() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(Path(DEFAULT_DB_PATH).resolve().as_uri() + '?mode=rw', uri=True, timeout=10)
+    conn = sqlite3.connect(read_write_uri(DEFAULT_DB_PATH), uri=True, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
         with conn:

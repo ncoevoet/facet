@@ -636,6 +636,34 @@ def symlink_or_skip(link, target):
         pytest.skip(f"cannot create a symlink here: {ex}")
 
 
+def admin_share_or_skip(path):
+    """``path``, which must exist, through this machine's admin share; skip where there is none."""
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("UNC admin shares are Windows-only")
+    drive, rest = os.path.splitdrive(str(path))
+    share = f"\\\\localhost\\{drive[0]}${rest}"
+    if not os.path.exists(share):
+        pytest.skip(f"admin share is not reachable: {share}")
+    return share
+
+
+@pytest.fixture
+def share_safe_uri_modes(monkeypatch):
+    """The mode of each SQLite URI built by ``db.connection``, the only builder that handles UNC shares."""
+    from db import connection
+
+    modes, build = [], connection._uri_for
+
+    def record(path, mode="ro"):
+        modes.append(mode)
+        return build(path, mode)
+
+    monkeypatch.setattr(connection, "_uri_for", record)
+    return modes
+
+
 def initialize_photo_database(conn):
     """Populate an existing in-memory connection with the production schema."""
     with tempfile.TemporaryDirectory() as directory:
