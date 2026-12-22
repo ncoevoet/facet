@@ -512,7 +512,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -625,7 +625,7 @@ Quando `vram_profile` é `"auto"` (padrão), o Facet detecta a VRAM da GPU na in
 
 Uma GPU CUDA só conta quando o PyTorch a enxerga. Sem nenhum dispositivo visível (por exemplo, com `CUDA_VISIBLE_DEVICES=''`), a varredura usa a CPU, informa 0 GB de VRAM e seleciona `legacy`. `FACET_DEVICE=cuda` sem dispositivo visível para com «FACET_DEVICE=cuda was requested, but that device is not available».
 
-**Uma placa de 12GB é escolhida automaticamente.** De 11,5GB até menos de 14GB, a detecção automática seleciona `12gb`, que executa os mesmos modelos que `16gb` (SigLIP 2, TOPIQ, tagging com Qwen3.5-2B, Q-ReAlign e saliência), de modo que uma biblioteca continua intercambiável entre uma máquina de 12GB e uma de 16GB. Placas abaixo de 11,5GB, como uma GTX 1080 Ti de 11,0GB ou uma de 10GB, continuam em `8gb`. Os modelos então rodam em quatro passagens, ou três em uma placa que informa 11,8 GiB ou mais (veja [Agrupamento Dinâmico de Passagens](#agrupamento-dinâmico-de-passagens)). Uma foto que a saliência ainda não consegue pontuar grava NULL e registra um ERROR.
+**Uma placa de 12GB é escolhida automaticamente.** De 11,5GB até menos de 14GB, a detecção automática seleciona `12gb`, que executa os mesmos modelos que `16gb` (SigLIP 2, TOPIQ, tagging com Qwen3.5-2B e saliência), de modo que uma biblioteca continua intercambiável entre uma máquina de 12GB e uma de 16GB. Placas abaixo de 11,5GB, como uma GTX 1080 Ti de 11,0GB ou uma de 10GB, continuam em `8gb`. Os modelos então rodam por padrão em três passagens (veja [Agrupamento Dinâmico de Passagens](#agrupamento-dinâmico-de-passagens)). Uma foto que a saliência ainda não consegue pontuar grava NULL e registra um ERROR.
 
 > **Aviso:** trocar uma biblioteca `8gb` existente para `12gb` / `16gb` muda o modelo de embeddings (CLIP ViT-L-14 de 768 dimensões → SigLIP 2 de 1152 dimensões). Refaça a varredura ou execute `--recompute-embeddings`, ou a biblioteca misturará dois tamanhos de embedding. Até lá, a busca se comporta como descrito em *Busca semântica e uma biblioteca incorporada sob um perfil diferente* em [Models](#models).
 
@@ -802,15 +802,13 @@ Quando a VRAM permite, vários modelos rodam na mesma passagem:
 
 | VRAM | Passagem 1 | Passagem 2 | Passagem 3 | Passagem 4 |
 |---|---|---|---|---|
-| 8GB (perfil `8gb`) | CLIP | Q-ReAlign + saliência | TOPIQ IAA + TOPIQ NR-Face + LIQE | SAMP-Net + InsightFace |
-| 12GB\* (perfil `12gb`; pico 9,4 GiB, simulado) | Tagger Qwen3.5 + Q-ReAlign | SigLIP + saliência + TOPIQ IAA | TOPIQ + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 16GB (perfil `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | Q-ReAlign + saliência + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace | - |
-| 24GB (perfil `24gb`) | Tagger Qwen3.5 4B + SigLIP + Q-ReAlign + saliência | TOPIQ + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 35GB+ (perfil `24gb`) | Todos os modelos juntos (passagem única) | - | - | - |
+| 8GB (perfil `8gb`) | CLIP | saliência + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
+| 12GB (perfil `12gb`) | Tagger Qwen3.5 + saliência | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
+| 16GB (perfil `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | saliência + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 24GB (perfil `24gb`) | Tagger Qwen3.5 4B + SigLIP + saliência + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 32GB+ (perfil `24gb`) | Todos os modelos juntos (passagem única) | - | - | - |
 
-As linhas são os planos para placas que informam 8,0, 11,7, 15,99 e 23,99 GiB de VRAM total; 34,8 GiB ou mais planeja uma única passagem. O planejador mantém 1,3 GiB livres para o CUDA, o ONNX Runtime e o desktop. Uma placa que informa de 11,5 a menos de 14 GiB é selecionada automaticamente como `12gb` (veja [Detecção Automática de VRAM](#detecção-automática-de-vram)).
-
-\* A linha de 12GB vale para uma placa que informa 11,7 GiB. Uma que informa 11,8 GiB ou mais (por exemplo, 11,99 GiB) planeja em vez disso três passagens: tagger Qwen3.5 + Q-ReAlign; SigLIP + saliência + TOPIQ; TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace.
+As linhas são os planos para placas que informam 8,0, 11,7, 15,99 e 23,99 GiB de VRAM total; 31,8 GiB ou mais planeja uma única passagem. O planejador mantém 1,3 GiB livres para o CUDA, o ONNX Runtime e o desktop. Uma placa que informa de 11,5 a menos de 14 GiB é selecionada automaticamente como `12gb` (veja [Detecção Automática de VRAM](#detecção-automática-de-vram)). As linhas não incluem o Q-ReAlign, como no padrão; [ligado](#camada-iqa-estendida-opcional), ele acrescenta um modelo ao plano.
 
 ### Opções de CLI
 
@@ -1178,7 +1176,8 @@ Encontra fotos duplicadas em toda a biblioteca: candidatos de pHash frouxo, conf
 
 Pontuadores de qualidade extras que gravam suas próprias colunas; nunca substituem o TOPIQ. Rodam durante um escaneamento normal. Uma falha de carregamento/VRAM é registrada e deixa a coluna `NULL`; o escaneamento continua.
 
-- `qrealign` tem como padrão `"auto"`: **ligado** para os perfis `8gb`/`12gb`/`16gb`/`24gb`, **desligado** para `legacy`/CPU.
+- `qrealign` tem como padrão `"auto"`: nos perfis `8gb`/`12gb`/`16gb`/`24gb` fica **ligado apenas quando algo precisa da pontuação** (`licensing.mode: "commercial"`, ou uma categoria com `qrealign_percent` acima de 0) e **desligado** nos demais casos; no `legacy`, `auto` está sempre desligado. `true` / `false` prevalecem. O modo comercial sem `allow_unclear` usa o Q-ReAlign para sua pontuação estética mesmo com `false`.
+- **Fotos varridas sem ele:** ligue com `"iqa_extended": {"qrealign": true}` (ou, com `"auto"` em qualquer perfil exceto `legacy`, dê um peso), execute `python facet.py --recompute-iqa` e, se houver peso, `--recompute-average`. Até lá, uma foto ponderada sem pontuação conta como um 5,0 neutro. Uma nova varredura com o Q-ReAlign desligado mantém a pontuação salva de um arquivo inalterado; um arquivo cuja imagem ou tamanho mudou a perde, assim como uma foto em que o Q-ReAlign falhou. Com o Q-ReAlign ligado, ou onde ele dá a pontuação estética (modo comercial), uma nova varredura single-pass a apaga.
 - `aesthetic_v25` e `deqa` ficam **DESLIGADOS por padrão**.
 
 ```json
@@ -1294,7 +1293,7 @@ Configurações de detecção de faces do InsightFace.
 
 Notas:
 - O detetor YuNet do modo comercial usa valores fixos (confiança 0,7, 30 px) e ignora `min_confidence_percent` e `min_face_size`.
-- O MediaPipe precisa do pacote `face_landmarker.task`. Instale-o com `pip install mediapipe==0.10.35 --no-deps`, nunca um simples `pip install mediapipe`. Veja [FACE_RECOGNITION.md](FACE_RECOGNITION.md#sinais-de-expressão-por-rosto-olhos-abertos--sorriso).
+- O MediaPipe precisa do pacote `face_landmarker.task`. Instale-o com `pip install mediapipe==0.10.33 --no-deps`, nunca um simples `pip install mediapipe`. Veja [FACE_RECOGNITION.md](FACE_RECOGNITION.md#sinais-de-expressão-por-rosto-olhos-abertos--sorriso).
 - `blink_pose_gate_deg`: um rosto cujo |yaw| ou |pitch| o ultrapasse não recebe veredito de piscada nem pontuação de olhos abertos / sorriso (NULL), porque uma cabeça virada parece ter os olhos fechados. Nenhum limite entre 20° e 45° melhorou a detecção de piscadas em uma biblioteca de teste, por isso fica desativado. Deve ser um número positivo; se aplica a fotos recém-escaneadas (`is_blink` muda ao reescanear).
 
 ---

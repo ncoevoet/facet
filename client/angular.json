@@ -3,7 +3,7 @@
   "version": 1,
   "cli": {
     "packageManager": "npm",
-    "analytics": "34a833f3-3498-47a4-a38b-3b2631b831ef",
+    "analytics": false,
     "schematicCollections": [
       "angular-eslint"
     ]

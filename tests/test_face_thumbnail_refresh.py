@@ -102,7 +102,7 @@ def legacy_crops(crops, monkeypatch):
     client, path, pid, fid, _ = crops
     source = jpeg('red') + uuid4().bytes
     with database.get_db() as conn, conn:
-        conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source, path))
+        conn.execute('UPDATE photos SET thumbnail=?,image_width=100,image_height=100 WHERE path=?', (source, path))
         conn.execute('UPDATE faces SET face_thumbnail=NULL,bbox_x1=5,bbox_y1=5,bbox_x2=50,bbox_y2=60 WHERE id=?', (fid,))
         conn.execute('UPDATE persons SET representative_face_id=? WHERE id=?', (fid, pid))
     opened = []

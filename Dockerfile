@@ -77,8 +77,9 @@ ARG FACET_LICENSING=default
 ARG ORT_GPU_VERSION=1.26.0
 # MEDIAPIPE_VERSION is the MediaPipe the face-landmarker blendshapes (eyes, smile) run on
 # (issue #611). Keep it equal to install.sh and analyzers/face_blendshapes.py;
-# tests/test_mediapipe_pin_consistency.py checks that.
-ARG MEDIAPIPE_VERSION=0.10.35
+# tests/test_mediapipe_pin_consistency.py checks that. Do not raise it: newer wheels send
+# usage statistics to Google and cannot be told not to (google-ai-edge/mediapipe#6291).
+ARG MEDIAPIPE_VERSION=0.10.33
 
 WORKDIR /app
 
@@ -179,14 +180,14 @@ RUN case "$(printf %s "$FACET_LICENSING" | tr '[:upper:]' '[:lower:]')" in \
     fi
 # MediaPipe (Apache-2.0, so both licensing modes), still BEFORE the torch guard below.
 # --no-deps: its declared opencv-contrib-python would double-install the cv2 namespace
-# against opencv-python; its real runtime deps absl-py and flatbuffers are in the locks.
-# PyPI ships only a manylinux_2_28_x86_64 wheel and no sdist, so other architectures skip
+# against opencv-python; its real runtime deps absl-py, flatbuffers and matplotlib are in the locks.
+# The pinned 0.10.33 has only a manylinux_2_28_x86_64 wheel and no sdist, so other architectures skip
 # it (the doctor then reports it missing and faces fall back to landmark-geometry scores).
 # The shell has no `set -e`: the install is inside the if, so a failure fails the build.
 RUN if [ "$(uname -m)" = x86_64 ]; then \
         pip install --no-cache-dir --break-system-packages --no-deps "mediapipe==${MEDIAPIPE_VERSION}" ; \
     else \
-        echo "Skipping mediapipe: PyPI has only an x86_64 wheel (machine: $(uname -m))" ; \
+        echo "Skipping mediapipe: ${MEDIAPIPE_VERSION} has only an x86_64 wheel (machine: $(uname -m))" ; \
     fi
 # Nothing else makes BASE_IMAGE and REQUIREMENTS_LOCK move together, and a
 # mismatched pair does not fail the install above — it silently swaps the torch
@@ -238,7 +239,7 @@ COPY plugins/ plugins/
 COPY storage/ storage/
 COPY sync/ sync/
 COPY validation/ validation/
-COPY facet.py cli_args.py config_resolve.py int_affinity.py licensing.py metric_columns.py tag_query.py score_presence.py database.py viewer.py tag_existing.py validate_db.py calibrate.py diagnostics.py ./
+COPY facet.py cli_args.py config_resolve.py int_affinity.py licensing.py metric_columns.py tag_query.py score_presence.py library_telemetry.py database.py viewer.py tag_existing.py validate_db.py calibrate.py diagnostics.py ./
 # No scoring_config.json is baked. The sanitized defaults ride along inside the
 # `config` PYTHON PACKAGE that COPY config/ config/ above already brings, and an
 # absent config file that nobody NAMED resolves to exactly those — so `docker run`

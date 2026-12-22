@@ -143,6 +143,16 @@ class TestBatchProcessorE2E:
         assert scorer.committed is True
 
     @pytest.mark.timeout(30)
+    @pytest.mark.parametrize('setting, model, planned', [
+        (False, 'topiq', False), (True, 'topiq', True), (False, 'qrealign', True)])
+    def test_result_says_whether_an_older_qrealign_score_may_stay(self, tmp_path, setting, model, planned):
+        scorer = FakeScorer(tmp_path)
+        scorer.config.config['iqa_extended']['qrealign'] = setting
+        scorer.get_aesthetic_and_quality_batch = lambda pil, clip: [(7.0, None, 8.0, model) for _ in pil]
+        _make_processor(scorer).process_files(_tiny_jpegs(tmp_path, 1), show_metrics=False)
+        assert [r['qrealign_planned'] for r in scorer.saved] == [planned]
+
+    @pytest.mark.timeout(30)
     def test_process_stream_counts_every_saved_photo(self, tmp_path):
         paths = _tiny_jpegs(tmp_path, 5)
         proc = _make_processor(FakeScorer(tmp_path))
