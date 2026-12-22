@@ -10,6 +10,7 @@ from unittest import mock
 
 import pytest
 
+from api.routers import filter_options
 from db import file_state, relink
 from db.file_state import FileState
 from db.maintenance import cleanup_missing_photos, delete_photo_rows
@@ -395,6 +396,43 @@ class TestLibraryCountsLeaveOutGonePhotos:
         with mock.patch('api.routers.filter_options._tag_tables_ready', return_value=(indexed, True)):
             tags = dict(self._json(edition_client, '/api/filter_options/tags')['tags'])
         assert tags.get('filestatetag') == 1
+
+    def _statement_plan(self, client, url, table):
+        """The query plan of the statement ``url`` runs over ``table``."""
+        ran, fetch_all = [], filter_options._fetch_all
+
+        async def spy(conn, sql, params=None):
+            ran.append((sql, params or []))
+            return await fetch_all(conn, sql, params)
+
+        with mock.patch.object(filter_options, '_fetch_all', spy), \
+                mock.patch.object(filter_options, '_tag_tables_ready', return_value=(True, True)):
+            self._json(client, url)
+        [(sql, params)] = [(sql, params) for sql, params in ran if table in sql]
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            return [row[3] for row in conn.execute('EXPLAIN QUERY PLAN ' + sql, params)]
+
+    def test_the_person_list_counts_faces_without_listing_the_library(self, edition_client, seeded):
+        on_disk, gone = self._COUNTS + 'on_disk.jpg', self._COUNTS + 'gone.jpg'
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            person = conn.execute("INSERT INTO persons (name) VALUES ('filestateperson')").lastrowid
+            conn.executemany("INSERT INTO faces (photo_path, face_index, embedding, person_id) VALUES (?, 0, x'00', ?)",
+                             [(on_disk, person), (gone, person)])
+        try:
+            with mock.patch.dict(filter_options.VIEWER_CONFIG['dropdowns'], min_photos_for_person=1):
+                rows = self._json(edition_client, '/api/filter_options/persons', query='filestateperson')['persons']
+            assert [(row[1], row[2]) for row in rows] == [('filestateperson', 1)]
+            plan = self._statement_plan(edition_client, '/api/filter_options/persons', 'faces')
+        finally:
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                conn.execute('DELETE FROM faces WHERE person_id = ?', (person,))
+                conn.execute('DELETE FROM persons WHERE id = ?', (person,))
+        assert not [step for step in plan if 'photos' in step], plan
+
+    def test_the_tag_list_starts_from_the_gone_photos(self, edition_client, seeded):
+        plan = self._statement_plan(edition_client, '/api/filter_options/tags', 'photo_tags')
+        gone_scan = next(i for i, step in enumerate(plan) if step.startswith('SCAN fs'))
+        assert plan[gone_scan + 1].startswith('SEARCH t USING'), plan
 
     def test_folders_and_timeline(self, edition_client, seeded):
         folders = self._json(edition_client, '/api/folders', prefix=_PREFIX.rstrip('/'))['folders']

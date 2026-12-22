@@ -74,7 +74,7 @@ import { PhotoTooltipComponent } from './photo-tooltip.component';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { CardActionsService } from './card-actions.service';
-import { SlideshowComponent } from './slideshow.component';
+import { LazySlideshowComponent } from './lazy-slideshow.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { GalleryPhotoMenuComponent, PhotoMenuAction, PhotoMenuActionEvent, isSheetAction } from './gallery-photo-menu.component';
 import type { SheetAction } from './gallery-actions-sheet.component';
@@ -137,7 +137,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     PhotoSetKindLabelPipe,
     MatSnackBarModule,
     PhotoTooltipComponent,
-    SlideshowComponent,
+    LazySlideshowComponent,
     GalleryFilterSidebarComponent,
     GalleryViewControlsComponent, GalleryCriteriaComponent,
     PhotoCardComponent,
@@ -1023,7 +1023,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 
     <!-- Slideshow overlay -->
     @if (store.slideshowActive()) {
-      <app-slideshow
+      <app-lazy-slideshow
         [photos]="store.photos()"
         [hasMore]="store.hasMore()"
         [loading]="store.loading()"
@@ -2229,10 +2229,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (!current()) return;
       this.awaitingInitialScope = false;
       // Photos first — a slow filter-option endpoint must never hold back the grid
-      await this.store.loadPhotos(current);
+      const firstPage = this.store.loadPhotos(current);
+      // The sidebar's type list is on screen with the grid, and only now are the hide toggles it counts under known.
+      void this.store.loadTypeCounts();
+      await firstPage;
       if (!current()) return;
       this.store.initializing.set(false);
-      this.refreshSideData();
+      void this.store.loadFilterOptions();
       void this.followRunningScan(current);
       await this.restoreHistoryPosition();
       if (!current()) return;

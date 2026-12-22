@@ -603,11 +603,15 @@ INDEXES = [
     # read 13 score columns and the per-category top camera / lens read two more,
     # so the whole request is answered from the index (6.8 GB of table pages
     # without it). Every column the statement names must be in this list
-    # (tests/test_stats_category_plan.py pins it).
-    ('idx_stats_categories', 'photos',
+    # (tests/test_stats_category_plan.py pins it). The columns after lens_model
+    # answer the correlations tab's presets (date_taken, noise_sigma) and the
+    # category overlap scan (_OVERLAP_COLUMNS in api/routers/stats.py).
+    ('idx_stats_metrics', 'photos',
      'category, aggregate, aesthetic, comp_score, tech_sharpness, color_score, '
      'exposure_score, iso, f_stop, focal_length_35mm, focal_length, face_quality, '
-     'contrast_score, camera_model, lens_model'),
+     'contrast_score, camera_model, lens_model, date_taken, noise_sigma, tags, '
+     'face_count, face_ratio, is_silhouette, is_group_portrait, is_monochrome, '
+     'mean_luminance, shutter_speed'),
 ]
 
 # Photo tags lookup table for fast exact-match queries (replaces LIKE '%tag%')
@@ -1858,7 +1862,7 @@ ANALYZE_KEY_INDEXES = ('idx_moment_confidence', 'idx_gallery_aggregate')
 # 16 GB table, so it costs seconds where ``ANALYZE photos`` costs the whole file.
 ANALYZE_ON_BUILD_INDEXES = ('idx_post_scan', 'idx_date_asc_cover', 'idx_qrealign_sort', 'idx_date_added_sort',
                             'idx_date_added_asc', 'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person',
-                            'idx_burst_members')
+                            'idx_burst_members', 'idx_stats_metrics')
 
 
 def missing_photo_indexes(conn):
@@ -1871,7 +1875,8 @@ def missing_photo_indexes(conn):
 # A wider index that replaces a narrower one drops it once built, in the same
 # transaction, never before: the reads it served keep an index while the wider
 # one builds in the background on an upgraded library.
-SUPERSEDED_INDEXES = {'idx_burst_members': ('idx_burst_group',)}
+SUPERSEDED_INDEXES = {'idx_burst_members': ('idx_burst_group',),
+                      'idx_stats_metrics': ('idx_stats_categories',)}
 
 
 def create_photo_indexes(conn, should_stop=None, on_built=None):

@@ -39,7 +39,7 @@ from facet import LIBRARY_JOB_MAINTENANCE, LibraryLock
 GALLERY_INDEXES = (
     'idx_gallery_aggregate', 'idx_gallery_date_desc', 'idx_date_asc_cover',
     'idx_gallery_category', 'idx_gallery_camera', 'idx_star_rating_path',
-    'idx_gallery_iaa_asc', 'idx_stats_categories', 'idx_post_scan',
+    'idx_gallery_iaa_asc', 'idx_stats_metrics', 'idx_post_scan',
 )
 
 

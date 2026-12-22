@@ -83,6 +83,15 @@ def unpack_histogram(blob):
     return None
 
 
+def unpack_histograms(blobs):
+    """Decode BLOBs that all have the same valid length into ``(len(blobs), channels, 256)``.
+
+    Channels are in stored order: luma, R, G, B, or luma alone for legacy blobs.
+    """
+    dtype = '<u2' if len(blobs[0]) == HISTOGRAM_BLOB_SIZE else '<f4'
+    return np.frombuffer(b''.join(blobs), dtype=dtype).astype(np.float64).reshape(len(blobs), -1, HISTOGRAM_BINS)
+
+
 def downsample_bins(values, bins):
     """Sum adjacent bins down to ``bins`` buckets. ``bins`` must divide 256."""
     if bins == HISTOGRAM_BINS:

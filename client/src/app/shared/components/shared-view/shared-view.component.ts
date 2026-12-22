@@ -36,7 +36,7 @@ import {
   FilterGroup, SECTION_ICONS,
 } from '../../../features/gallery/gallery-filter-sidebar.component';
 import { PhotoCardComponent } from '../photo-card/photo-card.component';
-import { SlideshowComponent } from '../../../features/gallery/slideshow.component';
+import { LazySlideshowComponent } from '../../../features/gallery/lazy-slideshow.component';
 import { InfiniteScrollDirective } from '../../directives/infinite-scroll.directive';
 import { PluralKeyPipe } from '../../pipes/plural-key.pipe';
 import { I18N, i18nKeys } from '../../../core/i18n/keys';
@@ -109,7 +109,7 @@ const HIDE_TOGGLE_KEYS = ['hide_blinks', 'hide_bursts', 'hide_duplicates'] as co
     MatSelectModule, MatFormFieldModule, MatSnackBarModule, MatTooltipModule,
     MatSliderModule, MatSidenavModule, MatExpansionModule, MatInputModule, MatCheckboxModule, MatDatepickerModule,
     TranslatePipe, FilterDisplayPipe, SortGroupKeyPipe, PluralKeyPipe,
-    PhotoCardComponent, SlideshowComponent, InfiniteScrollDirective,
+    PhotoCardComponent, LazySlideshowComponent, InfiniteScrollDirective,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -503,7 +503,7 @@ const HIDE_TOGGLE_KEYS = ['hide_blinks', 'hide_bursts', 'hide_duplicates'] as co
 
       <!-- Slideshow overlay -->
       @if (slideshowActive()) {
-        <app-slideshow
+        <app-lazy-slideshow
           [photos]="photos()"
           [hasMore]="hasMore()"
           [loading]="loadingMore()"

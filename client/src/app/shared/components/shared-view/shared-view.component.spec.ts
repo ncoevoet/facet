@@ -105,8 +105,13 @@ describe('SharedViewComponent', () => {
     const fixture = TestBed.createComponent(SharedViewComponent);
     fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
     const shared = fixture.componentInstance as any;
-    shared.slideshowActive.set(true); fixture.detectChanges();
-    const slide = fixture.debugElement.query(By.directive(SlideshowComponent)).componentInstance as SlideshowComponent;
+    shared.slideshowActive.set(true);
+    const slide = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const loaded = fixture.debugElement.query(By.directive(SlideshowComponent));
+      expect(loaded).not.toBeNull();
+      return loaded.componentInstance as SlideshowComponent;
+    });
     expect(slide.sharedAlbum()).toEqual({ albumId: 1, token: 'fixture-token' });
     mockApi.get.mockClear();
     slide.loadMore.emit();

@@ -47,7 +47,7 @@ import { KeyboardMappingDialogComponent } from './shared/components/keyboard-map
 import { KeyboardMappingService } from './core/services/keyboard-mapping.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
-import { SlideshowComponent } from './features/gallery/slideshow.component';
+import { LazySlideshowComponent } from './features/gallery/lazy-slideshow.component';
 import { Photo, normalisePhotoFlagsAll } from './shared/models/photo.model';
 import { DateRangeFilterComponent } from './shared/components/date-range-filter/date-range-filter.component';
 import { I18N, i18nKeys } from './core/i18n/keys';
@@ -143,7 +143,7 @@ export class EditionDialogComponent {
     AlbumTypeIconPipe,
     NgTemplateOutlet,
     DateRangeFilterComponent,
-    SlideshowComponent,
+    LazySlideshowComponent,
   ],
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -473,11 +473,10 @@ export class App implements OnInit {
     this.setupUpdateNotifications();
     await this.i18n.loadLanguages();
     await this.i18n.load();
-    this.store.loadTypeCounts();
     try {
       await this.auth.loadStatus();
       // Config reads are scoped to the confirmed session, including direct links to Culling.
-      void this.store.loadConfig(() => this.store.galleryMounts() === 0);
+      void this.store.loadConfig(() => this.store.galleryMounts() === 0, { startup: true });
       const promises: Promise<void>[] = [];
       if (this.auth.isEdition()) {
         // A page load that starts already in edition mode is not a transition,
