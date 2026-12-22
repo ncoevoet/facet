@@ -39,9 +39,9 @@ type StackSuggestionRow = CullingGroup & { type: 'burst' | 'duplicate'; suggesti
 export interface CullingGroupsResponse {
   groups: CullingGroup[];
   total_groups: number;
-  page: number;
   per_page: number;
-  total_pages: number;
+  /** Where the next page starts; null at the end of the list. */
+  next_cursor: string | null;
 }
 
 /** Response of POST /culling/plan: the groups come back as feed rows plus their `plan` block. */
@@ -554,6 +554,12 @@ export class CullingStore {
       : this.hasUncommittedDecisions())));
     destroyRef.onDestroy(this.plan.registerClosedGroupsProbe(() => this.cullWritesAllowed() ? this.closedGroupKeys() : new Set()));
     destroyRef.onDestroy(() => { this.visitEpoch++; this.cancelReplan(); });
+    // Closed groups leave the list and the scroll sentinel with them, so no scroll can ask for these reads.
+    // Runs again only after a page arrived: a failed read is not repeated here.
+    effect(() => {
+      this.currentPage();
+      if (this.nothingLeftToDecide()) untracked(() => void this.loadMore());
+    });
   }
 
   /** The assistant's suggestions on the plan on screen (the service stays private to the store). */
@@ -653,9 +659,15 @@ export class CullingStore {
   readonly totalGroups = signal(0);
   readonly loading = signal(true);
   readonly loadingMore = signal(false);
+  /** Pages loaded into the feed; two callers compare it to detect a load that failed. */
   readonly currentPage = signal(1);
+  /** Where the feed continues; null once its end is reached. Plan mode does not use it. */
+  readonly nextCursor = signal<string | null>(null);
+  /** Plan mode's page count: the plan arrives whole and is revealed a page at a time. */
   readonly totalPages = signal(1);
-  readonly hasMore = computed(() => this.cullWritesAllowed() && this.currentPage() < this.totalPages());
+  readonly hasMore = computed(() => this.cullWritesAllowed() && (this.planActive()
+    ? this.currentPage() < this.totalPages()
+    : this.nextCursor() !== null || this.rereadDue()));
 
   /** groupKey -> set of kept paths (ids collide across types, so the type is part of the key) */
   readonly selectionsMap = signal<Map<string, Set<string>>>(new Map());
@@ -679,6 +691,27 @@ export class CullingStore {
     ...this.confirmedGroups(), ...this.passingGroups().keys(), ...this.hiddenGroups(),
   ]));
   readonly confirming = signal(false);
+
+  /** `committedConfirms` as it stood when the feed was last read from the start. */
+  private readonly confirmsAtStartRead = signal(0);
+  private readonly allLoadedClosed = computed(() => {
+    const closed = this.closedGroupKeys();
+    return this.groups().every(group => closed.has(this.groupKey(group)));
+  });
+
+  /**
+   * The end is reached, nothing loaded is left to decide and a confirm landed since the last read from
+   * the start: confirming changes other groups, so a recomputed list can hold one behind the cursor.
+   * Waits for pending countdowns and commits, so one read answers for all of them.
+   */
+  private readonly rereadDue = computed(() => {
+    if (this.planActive() || this.nextCursor() !== null || this.committedConfirms() <= this.confirmsAtStartRead()
+      || this.passingGroups().size > 0 || this.confirming() || !this.commitsSettled()) return false;
+    return this.allLoadedClosed();
+  });
+
+  /** Every loaded group is closed and the feed or the plan goes on. */
+  private readonly nothingLeftToDecide = computed(() => this.hasMore() && this.allLoadedClosed());
 
   /** Group keys in the feed carrying a correction the detector has not applied yet. */
   readonly pendingCorrectionKeys = computed(
@@ -783,9 +816,9 @@ export class CullingStore {
     return cullingGroupKey(group);
   }
 
-  buildParams(page: number): Record<string, string | number | boolean> {
+  buildParams(cursor: string | null): Record<string, string | number | boolean> {
     const params: Record<string, string | number | boolean> = {
-      page,
+      ...(cursor === null ? {} : { cursor }),
       per_page: CULL_PAGE_SIZE,
       similarity_threshold: (this.similarityThreshold() / 100).toString(),
       seed: this.similarSeed,
@@ -824,9 +857,11 @@ export class CullingStore {
     this.loadingMore.set(false);
     this.pendingReload.set(false);
     this.currentPage.set(1);
+    this.nextCursor.set(null);
     this.groups.set([]);
     this.confirmedGroups.set(new Set());
     this.committedConfirms.set(0);
+    this.confirmsAtStartRead.set(0);
     this.selectionsMap.set(new Map());
     this.touchedGroups.set(new Set());
   }
@@ -844,14 +879,16 @@ export class CullingStore {
     this.dropPlan();
     const gen = this.loadGenerationId;
     this.loading.set(true);
+    const confirms = this.committedConfirms();
     try {
       const data = await firstValueFrom(
-        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(1)),
+        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(null)),
       );
       if (gen !== this.loadGenerationId) return;
+      this.confirmsAtStartRead.set(confirms);
+      this.nextCursor.set(data.next_cursor);
       this.groups.set(data.groups);
       this.totalGroups.set(data.total_groups);
-      this.totalPages.set(data.total_pages);
       this.currentPage.set(1);
       this.selectionsMap.set(this.autoSelectBest(data.groups));
     } catch {
@@ -875,21 +912,63 @@ export class CullingStore {
     const gen = this.loadGenerationId;
     this.loadingMore.set(true);
     try {
-      const nextPage = this.currentPage() + 1;
-      const data = await firstValueFrom(
-        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(nextPage)),
-      );
-      if (gen !== this.loadGenerationId) return;
-      this.groups.update(existing => [...existing, ...data.groups]);
-      this.totalPages.set(data.total_pages);
-      this.currentPage.set(nextPage);
-      this.selectionsMap.set(this.autoSelectBest(data.groups, this.selectionsMap()));
+      let cursor = this.nextCursor();
+      let restarted = false;
+      // A page of held groups adds nothing to scroll to, so read on until one does or the list ends.
+      for (;;) {
+        const confirms = this.committedConfirms();
+        let data: CullingGroupsResponse;
+        try {
+          data = await firstValueFrom(
+            this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(cursor)),
+          );
+        } catch (error) {
+          if (gen !== this.loadGenerationId) return;
+          // The server no longer accepts this cursor: start over once, keeping what is held.
+          if (cursor === null || restarted || (error as { status?: number } | null)?.status !== 400) throw error;
+          restarted = true;
+          cursor = null;
+          continue;
+        }
+        if (gen !== this.loadGenerationId) return;
+        if (cursor === null) this.confirmsAtStartRead.set(confirms);
+        const fresh = this.unheldGroups(data.groups);
+        this.groups.update(existing => [...existing, ...fresh]);
+        this.selectionsMap.set(this.autoSelectBest(fresh, this.selectionsMap()));
+        this.currentPage.update(page => page + 1);
+        cursor = data.next_cursor;
+        this.nextCursor.set(cursor);
+        if (fresh.length > 0 || cursor === null) return;
+      }
     } catch {
       if (gen !== this.loadGenerationId) return;
       this.notice$.next({ key: I18N.culling.error_loading, duration: 2000 });
     } finally {
       if (gen === this.loadGenerationId) this.loadingMore.set(false);
     }
+  }
+
+  /**
+   * The groups of a page the feed does not show yet. A held key is skipped even when it now names other
+   * photos (a scan renumbered the library), so held selections never move. A group sharing a photo with a
+   * held one of its type is that group under another id. Not so for two look-alike pairs, nor for scenes: a
+   * confirm splits them again, so photos still to decide come back beside kept ones.
+   */
+  private unheldGroups(incoming: CullingGroup[]): CullingGroup[] {
+    const photoKey = (group: CullingGroup, path: string) => `${group.type}\n${path}`;
+    const keys = new Set(this.groups().map(group => this.groupKey(group)));
+    const photos = new Set(this.groups().flatMap(group => group.photos.map(photo => photoKey(group, photo.path))));
+    const isHeld = (group: CullingGroup) => {
+      if (group.type === 'lookalike') return false;
+      const held = group.photos.filter(photo => photos.has(photoKey(group, photo.path))).length;
+      return group.type === 'scene' ? held === group.photos.length : held > 0;
+    };
+    return incoming.filter(group => {
+      const key = this.groupKey(group);
+      if (keys.has(key) || isHeld(group)) return false;
+      keys.add(key);
+      return true;
+    });
   }
 
   /**
