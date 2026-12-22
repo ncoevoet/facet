@@ -525,8 +525,9 @@ INDEXES = [
     # summary and the page) reads the same nine visibility columns in its hide
     # clauses, and without an index that holds them each statement walks the
     # whole 16 GB table (half a gigabyte of pages per request on a 130k library).
-    # `path` follows the sort column because the gallery's ORDER BY always ends
-    # in `path ASC` (a bare `aggregate DESC` index forced a temp B-tree). Built
+    # `path` follows the sort column because the gallery breaks ties of these
+    # sorts by `path ASC` (`api.page_query.page_order_by`; a bare `aggregate
+    # DESC` index forced a temp B-tree). Built
     # from the two tuples above so this list cannot drift from the hide clauses
     # (tests/test_gallery_indexes.py reads both). `junk_kind` rides along so the
     # `junk_kind=any` predicate is answered from the index entry, unrewritten.
