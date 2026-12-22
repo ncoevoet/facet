@@ -5,7 +5,8 @@ env:   PERF_REPO   (required) checkout whose SaliencyScorer produces the masks (
 
 Loads BiRefNet through the repo's SaliencyScorer on the GPU, decodes every photo with the repo's
 load_image_from_path and runs get_saliency_masks ONCE over the whole list (as production hands it a
-chunk; the scorer runs one photo per pass on CUDA), then writes each binary mask as OUT/<stem>.png.
+chunk; that checkout's scorer decides how many photos go into one pass), then writes each
+binary mask as OUT/<stem>.png.
 
 Exit codes: 0 only when `captured N/N` was printed with N == --expect (default 49) and every mask's
 (h, w) equals the (h, w) of its decoded photo; 2 on any None mask, a count different from --expect, or a
