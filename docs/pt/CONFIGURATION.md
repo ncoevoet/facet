@@ -2124,8 +2124,9 @@ Diaporamas (slideshows) curados e agrupados por tema, gerados a partir da sua bi
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2143,7 +2144,6 @@ Diaporamas (slideshows) curados e agrupados por tema, gerados a partir da sua bi
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2164,8 +2164,9 @@ Diaporamas (slideshows) curados e agrupados por tema, gerados a partir da sua bi
 | `max_photo_overlap` | `0.2` | Fração máxima de fotos compartilhadas entre duas cápsulas antes que a deduplicação remova uma |
 | `mmr_lambda` | `0.5` | Peso de diversidade do MMR: 0=maximizar diversidade, 1=maximizar qualidade |
 | `mmr_moment_weight` | `0.0` | Peso opcional que mescla o `narrative_moment_confidence` de cada foto na seleção MMR da cápsula. `0.0` = comportamento inalterado |
-| `freshness_hours` | `24` | TTL do cache e período de rotação para fotos de capa e cápsulas com seed |
+| `freshness_hours` | `168` | TTL do cache e período de rotação para fotos de capa e cápsulas com seed. A lista pronta fica na memória, então também é refeita quando o visualizador inicia; fotos novas entram na próxima reconstrução ou pelo botão de atualizar da página. As rotações semanais viram na segunda-feira às 00:00, hora do servidor, e a lista nunca passa para uma nova semana. Uma lista vazia é mantida por apenas 5 minutos |
 | `reverse_geocoding` | `true` | Ativa a geocodificação reversa offline para títulos de cápsulas de localização/jornada (requer o pacote `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Número máximo de cápsulas criadas a partir de colunas do banco de dados (ano, câmera, lente, tag, ... e suas combinações) |
 
 ### Tipos de Cápsula
 
@@ -2176,7 +2177,7 @@ Diaporamas (slideshows) curados e agrupados por tema, gerados a partir da sua bi
 | `seasonal` | Fotos agrupadas por estação + ano |
 | `golden` | Top 1% por pontuação agregada |
 | `color_story` | Grupos visualmente similares via agrupamento de embeddings CLIP |
-| `this_week` | "Esta Semana, Anos Atrás" — "Neste Dia" estendido por ±3 dias |
+| `this_week` | "Esta Semana, Anos Atrás" — "Neste Dia" estendido à semana do calendário, de segunda a domingo |
 | `location` | Clusters de fotos geotagueadas com nomes de lugares por geocodificação reversa |
 | `person_pair` | Pares de pessoas nomeadas que aparecem juntas |
 | `seeded` | Descoberta baseada em seed por tempo, similaridade, pessoa, tag, localização, clima |

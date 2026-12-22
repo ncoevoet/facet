@@ -865,7 +865,7 @@ Facet genera capsule dalla tua libreria:
 - **Tavolozza stagionale** — foto raggruppate per stagione + anno
 - **Collezione d'oro** — il top 1% per punteggio aggregato
 - **Storia di colori** — gruppi visivamente simili tramite clustering di embedding CLIP
-- **Questa settimana, anni fa** — "In questo giorno" esteso a ±3 giorni
+- **Questa settimana, anni fa** — "In questo giorno" esteso alla settimana di calendario, da lunedì a domenica
 - **Luogo** — cluster di foto geolocalizzate con nomi di luogo
 - **Preferiti** — foto preferite raggruppate per anno e stagione
 - **Basate su dimensione** — per fotocamera, obiettivo, categoria, modello compositivo, intervallo di lunghezza focale, ora del giorno, valutazione a stelle e combinazioni
@@ -884,7 +884,7 @@ Clicca una scheda di capsula per avviare una presentazione:
 
 ### Aggiornamento
 
-Le capsule ruotano secondo una pianificazione (predefinito: 24 ore). **Rigenera** nell'intestazione le aggiorna subito. Riapri una capsula per riprodurre la selezione aggiornata di foto.
+Le capsule vengono ricostruite secondo una pianificazione (predefinito: una volta a settimana, 168 ore, con cambio il lunedì) e all'avvio del visualizzatore. **Rigenera** nell'intestazione le aggiorna subito. Riapri una capsula per riprodurre la selezione aggiornata di foto. Le foto cestinate, spostate o segnate come mancanti non riempiono mai una capsula. Tra due ricostruzioni, conteggi e copertine dell’elenco seguono ciò che si può ancora aprire, e una capsula rimasta con meno foto del necessario non viene elencata.
 
 ### Geocodifica inversa
 

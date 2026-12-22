@@ -78,7 +78,7 @@ interface CapsulesResponse {
       </div>
     }
 
-    @if (capsules().length === 0 && !loading() && !loadError()) {
+    @if (capsules().length === 0 && !hasMore() && !loading() && !loadError()) {
       <div class="text-center py-16 text-[var(--mat-sys-on-surface-variant)]">
         <mat-icon class="!text-5xl !w-12 !h-12 mb-4">auto_stories</mat-icon>
         <p>{{ I18N.capsules.empty | translate }}</p>
@@ -196,6 +196,7 @@ export class CapsulesComponent implements OnDestroy {
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
   private readonly capsulesToolbar = viewChild<TemplateRef<unknown>>('capsulesToolbar');
+  private readonly scrollSentinel = viewChild(InfiniteScrollDirective);
 
   protected readonly capsules = signal<Capsule[]>([]);
   protected readonly loading = signal(false);
@@ -255,10 +256,15 @@ export class CapsulesComponent implements OnDestroy {
       if (t) this.headerSlot.set(t);
     });
     // Watch for regenerate trigger from header button
+    let previousRegenerate = this.capsuleFilters.regenerate();
     effect(() => {
-      this.capsuleFilters.regenerate();
+      const regenerate = this.capsuleFilters.regenerate();
+      // afterNextRender owns the first load.
+      if (regenerate === previousRegenerate) return;
+      previousRegenerate = regenerate;
       untracked(() => {
-        if (this.capsules().length > 0) {
+        // With nothing on the grid yet, a load in flight is already building the list.
+        if (!this.loading() || this.capsules().length > 0) {
           this.currentPage = 1;
           this.loadCapsules(true, true);
         }
@@ -326,6 +332,9 @@ export class CapsulesComponent implements OnDestroy {
       }
       this.hasMore.set(res.has_more);
       this.total.set(res.total);
+      // The server leaves out capsules whose photos are gone, so a page can come back short or
+      // empty with the sentinel still in view, and the observer only reports changes.
+      setTimeout(() => this.scrollSentinel()?.recheck());
     } catch {
       if (this.destroyed || request !== this.capsuleRequest) return;
       if (page > 1) {

@@ -2136,8 +2136,9 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2155,7 +2156,6 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2176,8 +2176,9 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
 | `max_photo_overlap` | `0.2` | Frazione massima di foto condivise tra due capsule prima che la deduplica ne rimuova una |
 | `mmr_lambda` | `0.5` | Peso della diversità MMR: 0=massimizza la diversità, 1=massimizza la qualità |
 | `mmr_moment_weight` | `0.0` | Peso facoltativo che mescola il `narrative_moment_confidence` di ogni foto nella selezione MMR delle capsule. `0.0` = comportamento invariato |
-| `freshness_hours` | `24` | TTL della cache e periodo di rotazione per le foto di copertina e le capsule seeded |
+| `freshness_hours` | `168` | TTL della cache e periodo di rotazione per le foto di copertina e le capsule seeded. L'elenco finito è tenuto in memoria, quindi viene ricostruito anche all'avvio del visualizzatore; le nuove foto entrano alla ricostruzione successiva o con il pulsante di aggiornamento della pagina. Le rotazioni settimanali cambiano il lunedì alle 00:00, ora del server, e l'elenco non passa mai alla settimana successiva. Un elenco vuoto è conservato solo 5 minuti |
 | `reverse_geocoding` | `true` | Abilita il reverse geocoding offline per i titoli delle capsule di luogo/viaggio (richiede il pacchetto `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Numero massimo di capsule create dalle colonne del database (anno, fotocamera, obiettivo, tag, ... e loro combinazioni) |
 
 ### Tipi di capsula
 
@@ -2188,7 +2189,7 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
 | `seasonal` | Foto raggruppate per stagione + anno |
 | `golden` | Primo 1% per punteggio aggregato |
 | `color_story` | Gruppi visivamente simili tramite clustering degli embedding CLIP |
-| `this_week` | "Questa settimana, anni fa" — On This Day esteso a ±3 giorni |
+| `this_week` | "Questa settimana, anni fa" — On This Day esteso alla settimana di calendario, da lunedì a domenica |
 | `location` | Cluster di foto geolocalizzate con nomi di luogo da reverse geocoding |
 | `person_pair` | Coppie di persone con nome che appaiono insieme |
 | `seeded` | Scoperta basata su seed tramite tempo, similarità, persona, tag, luogo, umore |

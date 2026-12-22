@@ -867,7 +867,7 @@ Facet generates capsules from your library:
 - **Seasonal Palette** — photos grouped by season + year
 - **Golden Collection** — top 1% by aggregate score
 - **Color Story** — visually similar groups via CLIP embedding clustering
-- **This Week, Years Ago** — extended "On This Day" across ±3 days
+- **This Week, Years Ago** — "On This Day" extended to the Monday-to-Sunday calendar week
 - **Location** — geotagged photo clusters with place names
 - **Favorites** — favorited photos grouped by year and season
 - **Dimension-based** — by camera, lens, category, composition pattern, focal length range, time of day, star rating, and combinations
@@ -886,7 +886,7 @@ Click a capsule card to start a slideshow:
 
 ### Freshness
 
-Capsules rotate on a schedule (default: 24 hours). **Regenerate** in the header refreshes them now. Open a capsule again to play its refreshed photos.
+Capsules are rebuilt on a schedule (default: once a week, 168 hours, turning over on Monday) and when the viewer starts. **Regenerate** in the header refreshes them now. Open a capsule again to play its refreshed photos. Photos that were trashed, moved or marked missing never fill a capsule. Between two rebuilds the list's counts and covers follow what you can still open, and a capsule left with fewer photos than it needs is not listed.
 
 ### Reverse Geocoding
 

@@ -37,10 +37,17 @@ def client():
     return TestClient(app, raise_server_exceptions=False)
 
 
+@pytest.fixture()
+def every_path_opens():
+    """For tests about paging and caching, whose fake paths are in no database."""
+    with mock.patch(f"{_ROUTER_MODULE}._current_paths", lambda conn, paths, user_id: paths):
+        yield
+
+
 class TestListCapsules:
     """Tests for GET /api/capsules."""
 
-    def test_list_capsules_returns_data(self, client):
+    def test_list_capsules_returns_data(self, client, every_path_opens):
         """Cached capsules are returned with pagination metadata."""
         capsules = [_make_capsule("c1"), _make_capsule("c2")]
 
@@ -56,7 +63,7 @@ class TestListCapsules:
         assert body["capsules"][0]["id"] == "c1"
         assert body["has_more"] is False
 
-    def test_list_capsules_pagination(self, client):
+    def test_list_capsules_pagination(self, client, every_path_opens):
         """Pagination slices the cached list correctly."""
         capsules = [_make_capsule(f"c{i}") for i in range(5)]
         cache_entry = {"data": capsules, "ts": time.time()}
@@ -70,7 +77,7 @@ class TestListCapsules:
         assert len(body["capsules"]) == 2
         assert body["has_more"] is True
 
-    def test_list_capsules_generates_on_cache_miss(self, client):
+    def test_list_capsules_generates_on_cache_miss(self, client, every_path_opens):
         """When cache is empty, capsules are generated from DB."""
         capsules = [_make_capsule("gen1")]
 
@@ -226,3 +233,134 @@ class TestSaveCapsuleAsAlbum:
         body = resp.json()
         assert body["album_id"] == 42
         assert body["name"] == "Trip"
+
+
+class TestCapsuleCacheLimits:
+    def test_the_cache_keeps_the_startup_entry_and_the_most_recently_used(self):
+        from api.routers import capsules as router
+
+        with mock.patch.object(router, "_capsule_cache", {}) as cache, \
+                mock.patch.object(router, "_CACHE_MAX_ENTRIES", 3):
+            router._set_cached_capsules(None, ["startup"], time.time())
+            router._set_cached_capsules("a", ["a"], time.time())
+            router._set_cached_capsules("b", ["b"], time.time())
+            assert router._get_cached_capsules("a") == (["a"], True)
+            router._set_cached_capsules("c", ["c"], time.time())
+
+            assert [key[0] for key in cache] == [None, "a", "c"]
+
+    def test_an_entry_from_last_week_is_stale_within_its_ttl(self):
+        from api.routers import capsules as router
+
+        sunday = time.mktime((2026, 3, 8, 23, 0, 0, 0, 0, -1))
+        with mock.patch.object(router, "_capsule_cache", {("a", "", ""): {"data": ["a"], "ts": sunday}}), \
+                mock.patch.object(router, "_CACHE_TTL", 7 * 86400):
+            with mock.patch.object(router.time, "time", return_value=sunday + 1800):
+                assert router._get_cached_capsules("a") == (["a"], True)
+            with mock.patch.object(router.time, "time", return_value=sunday + 7200):
+                assert router._get_cached_capsules("a") == (None, False)
+
+    def test_a_read_leaves_the_dict_untouched_for_other_threads(self):
+        from api.routers import capsules as router
+
+        class _NoMutation(dict):
+            def _mutated(self, *args):
+                raise AssertionError("a read changed the shared dict")
+
+            pop = __setitem__ = __delitem__ = _mutated
+
+        entry = {"data": ["a"], "ts": time.time(), "used": 0}
+        with mock.patch.object(router, "_capsule_cache", _NoMutation({("a", "", ""): entry})):
+            assert router._get_cached_capsules("a") == (["a"], True)
+
+    def test_a_write_survives_another_thread_writing_while_it_evicts(self):
+        from api.routers import capsules as router
+
+        cache = {("a", "", ""): {"data": ["a"], "ts": time.time(), "used": 0}}
+
+        def _is_fresh(entry, now):
+            cache[("other", "", "")] = {"data": [], "ts": now, "used": 0}
+            return True
+
+        with mock.patch.object(router, "_capsule_cache", cache), \
+                mock.patch.object(router, "_is_fresh", _is_fresh):
+            router._set_cached_capsules("b", ["b"], time.time())
+
+        assert {key[0] for key in cache} == {"a", "b", "other"}
+
+
+class TestListShowsWhatStillOpens:
+    """The list is cached for a week; photos are rejected, trashed or deleted meanwhile."""
+
+    PREFIX = "/capsules-current/"
+
+    def _capsule(self, id_, names, min_photos):
+        paths = [self.PREFIX + n for n in names]
+        return {**_make_capsule(id_, cover=paths[0], photo_count=len(paths), paths=paths,
+                                subtitle=f"{len(paths)} photos"), "min_photos": min_photos}
+
+    def test_count_cover_and_minimum_use_one_query_per_page(self, client, seed_photos_prefix):
+        from api.routers import capsules as router
+
+        names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+        seed_photos_prefix(self.PREFIX, [
+            {"path": self.PREFIX + n, "filename": n, "aggregate": 8.0, "is_rejected": int(n == "a.jpg")}
+            for n in names])
+        cache = {(None, "", ""): {"ts": time.time(), "used": 0, "data": [
+            self._capsule("shrunk", names, 3),
+            self._capsule("below", ["a.jpg", "b.jpg", "c.jpg"], 3),
+            self._capsule("gone", ["deleted.jpg"], 1),
+            self._capsule("next-page", names, 1),
+        ]}}
+
+        with mock.patch.object(router, "_capsule_cache", cache), \
+                mock.patch.object(router, "_current_paths", wraps=router._current_paths) as query:
+            body = client.get("/api/capsules", params={"per_page": 3}).json()
+
+        assert [(c["id"], c["photo_count"], c["subtitle"], c["cover_photo_path"]) for c in body["capsules"]] == [
+            ("shrunk", 3, "3 photos", self.PREFIX + "b.jpg")]
+        assert (body["total"], body["has_more"]) == (4, True)
+        assert query.call_count == 1
+
+
+def test_a_list_built_across_monday_midnight_is_rebuilt(client):
+    from api.routers import capsules as router
+
+    monday = time.mktime((2026, 3, 9, 0, 0, 0, 0, 0, -1))
+    clock = [monday - 3]
+    builds = []
+
+    def _slow_build(conn, now=None, **kwargs):
+        builds.append(now)
+        clock[0] = monday + 4
+        return []
+
+    with mock.patch.object(router, "_capsule_cache", {}), \
+            mock.patch.object(router, "get_db", return_value=nullcontext(mock.MagicMock())), \
+            mock.patch.object(router.time, "time", side_effect=lambda: clock[0]), \
+            mock.patch("analyzers.capsule_generator.generate_all_capsules", _slow_build):
+        client.get("/api/capsules")
+        client.get("/api/capsules")
+
+    assert builds == [monday - 3, monday + 4]
+
+
+def test_an_empty_list_is_rebuilt_minutes_later_not_next_week(client, every_path_opens):
+    """A viewer started before its first scan, by the startup pass or by a first visit."""
+    from api.routers import capsules as router
+
+    clock = [time.mktime((2026, 3, 10, 12, 0, 0, 0, 0, -1))]
+    library = []
+
+    with mock.patch.object(router, "_capsule_cache", {}), \
+            mock.patch.object(router, "get_db", return_value=nullcontext(mock.MagicMock())), \
+            mock.patch.object(router.time, "time", side_effect=lambda: clock[0]), \
+            mock.patch("analyzers.capsule_generator.generate_all_capsules",
+                       side_effect=lambda conn, **kwargs: list(library)) as build:
+        router._build_capsules(None, None)
+        library.append(_make_capsule("scanned"))
+        clock[0] += 60
+        assert client.get("/api/capsules").json()["total"] == 0
+        assert build.call_count == 1
+        clock[0] += 600
+        assert client.get("/api/capsules").json()["total"] == 1

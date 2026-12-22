@@ -2132,8 +2132,9 @@ Diaporamas organisés par thème, générés à partir de votre bibliothèque et
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2151,7 +2152,6 @@ Diaporamas organisés par thème, générés à partir de votre bibliothèque et
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2172,8 +2172,9 @@ Diaporamas organisés par thème, générés à partir de votre bibliothèque et
 | `max_photo_overlap` | `0.2` | Fraction maximale de photos partagées entre deux capsules avant que la déduplication n'en supprime une |
 | `mmr_lambda` | `0.5` | Pondération de diversité MMR : 0 = maximiser la diversité, 1 = maximiser la qualité |
 | `mmr_moment_weight` | `0.0` | Pondération optionnelle intégrant le `narrative_moment_confidence` de chaque photo dans la sélection MMR des capsules. `0.0` = comportement inchangé |
-| `freshness_hours` | `24` | TTL du cache et période de rotation des photos de couverture et des capsules graines |
+| `freshness_hours` | `168` | TTL du cache et période de rotation des photos de couverture et des capsules graines. La liste finie est gardée en mémoire : elle est donc aussi reconstruite au démarrage de la visionneuse ; les nouvelles photos arrivent à la reconstruction suivante ou avec le bouton d'actualisation de la page. Les rotations hebdomadaires basculent le lundi à 00:00, heure du serveur, et la liste n'est jamais gardée d'une semaine sur l'autre. Une liste vide n'est gardée que 5 minutes |
 | `reverse_geocoding` | `true` | Activer le géocodage inverse hors ligne pour les titres des capsules de lieu/voyage (nécessite le paquet `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Nombre maximal de capsules construites à partir des colonnes de la base (année, appareil, objectif, étiquette, ... et leurs combinaisons) |
 
 ### Types de capsules
 
@@ -2184,7 +2185,7 @@ Diaporamas organisés par thème, générés à partir de votre bibliothèque et
 | `seasonal` | Photos regroupées par saison + année |
 | `golden` | Top 1 % par score agrégé |
 | `color_story` | Groupes visuellement similaires via le regroupement des embeddings CLIP |
-| `this_week` | « Cette semaine, il y a des années » — extension de Ce jour-là sur ±3 jours |
+| `this_week` | « Cette semaine, il y a des années » — Ce jour-là étendu à la semaine civile, du lundi au dimanche |
 | `location` | Clusters de photos géolocalisées avec noms de lieux géocodés en inverse |
 | `person_pair` | Paires de personnes nommées apparaissant ensemble |
 | `seeded` | Découverte à base de graines via le temps, la similarité, la personne, l'étiquette, le lieu, l'ambiance |

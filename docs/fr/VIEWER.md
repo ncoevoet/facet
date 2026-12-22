@@ -865,7 +865,7 @@ Facet génère des capsules à partir de votre bibliothèque :
 - **Palette saisonnière** — photos regroupées par saison + année
 - **Collection d'or** — le top 1 % par score global
 - **Histoire de couleurs** — groupes visuellement proches par regroupement d'embeddings CLIP
-- **Cette semaine, il y a des années** — « Ce jour-là » étendu à ±3 jours
+- **Cette semaine, il y a des années** — « Ce jour-là » étendu à la semaine civile, du lundi au dimanche
 - **Lieu** — groupes de photos géolocalisées avec noms de lieux
 - **Favoris** — photos favorites regroupées par année et saison
 - **Par dimension** — par appareil, objectif, catégorie, motif de composition, plage de focale, moment de la journée, note en étoiles, et leurs combinaisons
@@ -884,7 +884,7 @@ Cliquez sur une carte de capsule pour lancer un diaporama :
 
 ### Fraîcheur
 
-Les capsules tournent selon un calendrier (par défaut : 24 heures). **Régénérer** dans l'en-tête les rafraîchit tout de suite. Rouvrez une capsule pour lancer le diaporama avec sa sélection de photos actualisée.
+Les capsules sont reconstruites selon un calendrier (par défaut : une fois par semaine, 168 heures, avec bascule le lundi) et au démarrage de la visionneuse. **Régénérer** dans l'en-tête les rafraîchit tout de suite. Rouvrez une capsule pour lancer le diaporama avec sa sélection de photos actualisée. Les photos mises à la corbeille, déplacées ou marquées manquantes ne remplissent jamais une capsule. Entre deux reconstructions, les nombres et les couvertures de la liste suivent ce que vous pouvez encore ouvrir, et une capsule à laquelle il reste trop peu de photos n'est plus affichée.
 
 ### Géocodage inverse
 

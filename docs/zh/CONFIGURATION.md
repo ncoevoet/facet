@@ -2129,8 +2129,9 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2148,7 +2149,6 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2169,8 +2169,9 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `max_photo_overlap` | `0.2` | 两个胶囊之间共享照片的最大占比，超过则去重时删掉其中一个 |
 | `mmr_lambda` | `0.5` | MMR 多样性权重：0 = 多样性最大化，1 = 质量最大化 |
 | `mmr_moment_weight` | `0.0` | 可选权重，把每张照片的 `narrative_moment_confidence` 混入胶囊的 MMR 选择。`0.0` = 行为不变 |
-| `freshness_hours` | `24` | 封面照片和种子胶囊的缓存 TTL 与轮换周期 |
+| `freshness_hours` | `168` | 封面照片和种子胶囊的缓存 TTL 与轮换周期。生成好的列表保存在内存中，因此查看器启动时也会重新生成；新照片在下次生成时或通过页面的刷新按钮加入。每周轮换在服务器时间周一 00:00 进行，列表不会保留到下一周。空列表仅保留 5 分钟 |
 | `reverse_geocoding` | `true` | 为位置/旅程胶囊标题启用离线反向地理编码（需要 `reverse_geocoder` 包） |
+| `max_dimension_capsules` | `1000` | 由数据库字段生成的胶囊（年份、相机、镜头、标签等及其组合）的数量上限 |
 
 ### 胶囊类型
 
@@ -2181,7 +2182,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `seasonal` | 按季节 + 年份分组的照片 |
 | `golden` | 聚合分前 1% |
 | `color_story` | 通过 CLIP 嵌入聚类得到的视觉相似分组 |
-| `this_week` | “那些年的这一周” — 把“那年今日”扩展到 ±3 天 |
+| `this_week` | “那些年的这一周” — 把“那年今日”扩展到周一至周日的整个自然周 |
 | `location` | 带地理标记、并经反向地理编码得到地名的照片簇 |
 | `person_pair` | 一同出现的已命名人物两两组合 |
 | `seeded` | 基于种子的发现：按时间、相似度、人物、标签、位置、氛围 |

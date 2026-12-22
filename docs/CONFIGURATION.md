@@ -2132,8 +2132,9 @@ Curated slideshows grouped by theme, generated from your library and cached for 
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2151,7 +2152,6 @@ Curated slideshows grouped by theme, generated from your library and cached for 
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2172,8 +2172,9 @@ Curated slideshows grouped by theme, generated from your library and cached for 
 | `max_photo_overlap` | `0.2` | Maximum fraction of shared photos between two capsules before dedup removes one |
 | `mmr_lambda` | `0.5` | MMR diversity weight: 0=maximize diversity, 1=maximize quality |
 | `mmr_moment_weight` | `0.0` | Optional weight blending each photo's `narrative_moment_confidence` into capsule MMR selection. `0.0` = unchanged behaviour |
-| `freshness_hours` | `24` | Cache TTL and rotation period for cover photos and seeded capsules |
+| `freshness_hours` | `168` | Cache TTL and rotation period for cover photos and seeded capsules. The finished list is kept in memory, so it is also rebuilt when the viewer starts; new photos join at the next rebuild or with the page's refresh button. Weekly rotations turn on Monday 00:00, server time, and the list is never kept into a new week. An empty list is kept for 5 minutes only |
 | `reverse_geocoding` | `true` | Enable offline reverse geocoding for location/journey capsule titles (requires `reverse_geocoder` package) |
+| `max_dimension_capsules` | `1000` | Maximum number of capsules built from database columns (year, camera, lens, tag, ... and their combinations) |
 
 ### Capsule Types
 
@@ -2184,7 +2185,7 @@ Curated slideshows grouped by theme, generated from your library and cached for 
 | `seasonal` | Photos grouped by season + year |
 | `golden` | Top 1% by aggregate score |
 | `color_story` | Visually similar groups via CLIP embedding clustering |
-| `this_week` | "This Week, Years Ago" — extended On This Day across ±3 days |
+| `this_week` | "This Week, Years Ago" — On This Day extended to the Monday-to-Sunday calendar week |
 | `location` | Geotagged photo clusters with reverse-geocoded place names |
 | `person_pair` | Pairs of named persons appearing together |
 | `seeded` | Seed-based discovery via time, similarity, person, tag, location, mood |

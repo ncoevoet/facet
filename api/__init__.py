@@ -459,12 +459,10 @@ async def lifespan(app: FastAPI):
                 if index_build.wait() == INTERRUPTED:
                     return
                 from api.database import get_db_connection
-                from api.routers.capsules import _set_cached_capsules
-                from analyzers.capsule_generator import generate_all_capsules
+                from api.routers.capsules import _build_capsules
                 conn = get_db_connection()
                 try:
-                    capsules = generate_all_capsules(conn, config=_FULL_CONFIG)
-                    _set_cached_capsules(None, capsules)
+                    capsules = _build_capsules(conn, None)
                     logger.info("Pre-computed %d capsules on startup", len(capsules))
                 finally:
                     conn.close()

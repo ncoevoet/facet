@@ -2145,8 +2145,9 @@ Kuratierte Foto-Diaschauen (Slideshows), nach Thema gruppiert, aus Ihrer Bibliot
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2164,7 +2165,6 @@ Kuratierte Foto-Diaschauen (Slideshows), nach Thema gruppiert, aus Ihrer Bibliot
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2185,8 +2185,9 @@ Kuratierte Foto-Diaschauen (Slideshows), nach Thema gruppiert, aus Ihrer Bibliot
 | `max_photo_overlap` | `0.2` | Maximaler Anteil gemeinsamer Fotos zwischen zwei Capsules, bevor die Deduplizierung eine entfernt |
 | `mmr_lambda` | `0.5` | MMR-Diversitätsgewicht: 0 = Diversität maximieren, 1 = Qualität maximieren |
 | `mmr_moment_weight` | `0.0` | Optionales Gewicht, das die `narrative_moment_confidence` jedes Fotos in die MMR-Auswahl der Capsules einfließen lässt. `0.0` = unverändertes Verhalten |
-| `freshness_hours` | `24` | Cache-TTL und Rotationsperiode für Titelbilder und Seeded-Capsules |
+| `freshness_hours` | `168` | Cache-TTL und Rotationsperiode für Titelbilder und Seeded-Capsules. Die fertige Liste liegt im Arbeitsspeicher und wird daher auch beim Start des Viewers neu erzeugt; neue Fotos kommen beim nächsten Neuaufbau oder über die Aktualisieren-Schaltfläche der Seite hinzu. Wöchentliche Rotationen wechseln montags um 00:00 Uhr Serverzeit, und die Liste wird nie in eine neue Woche übernommen. Eine leere Liste wird nur 5 Minuten lang behalten |
 | `reverse_geocoding` | `true` | Offline-Reverse-Geocoding für Titel von Location-/Journey-Capsules aktivieren (erfordert das Paket `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Höchstzahl der Capsules, die aus Datenbankspalten gebildet werden (Jahr, Kamera, Objektiv, Tag, ... und deren Kombinationen) |
 
 ### Capsule-Typen
 
@@ -2197,7 +2198,7 @@ Kuratierte Foto-Diaschauen (Slideshows), nach Thema gruppiert, aus Ihrer Bibliot
 | `seasonal` | Fotos gruppiert nach Jahreszeit + Jahr |
 | `golden` | Top 1 % nach Gesamtbewertung |
 | `color_story` | Visuell ähnliche Gruppen über CLIP-Embedding-Clustering |
-| `this_week` | „This Week, Years Ago“ — erweitertes „On This Day“ über ±3 Tage |
+| `this_week` | „This Week, Years Ago“ — „On This Day“, erweitert auf die Kalenderwoche von Montag bis Sonntag |
 | `location` | Geotagged-Fotocluster mit reverse-geocodierten Ortsnamen |
 | `person_pair` | Paare benannter Personen, die zusammen erscheinen |
 | `seeded` | Seed-basierte Entdeckung über Zeit, Ähnlichkeit, Person, Tag, Ort, Stimmung |
