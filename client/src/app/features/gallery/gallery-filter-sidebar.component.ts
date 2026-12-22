@@ -29,6 +29,7 @@ import { GalleryStore } from './gallery.store';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FilterDisplayPipe } from '../../shared/pipes/filter-display.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { SectionOpenPipe } from '../../shared/pipes/section-open.pipe';
 import { AdditionalFilterDef } from '../../shared/models/filter-def.model';
 import { computeRangeFilterUpdate } from '../../shared/utils/range-filter';
@@ -275,7 +276,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     FilterDisplayPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
     ScorePresenceComponent,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -494,7 +495,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 @for (p of filteredPersons(); track p.id) {
                   <mat-option [value]="p.id" [disabled]="selectedPersonIds().length >= personFilterLimit">
                     <div class="flex items-center gap-2">
-                      <img [src]="p.id | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="p.name || (I18N.gallery.unknown_person | translate)" loading="lazy" />
+                      <img appFaceFallback [src]="p.id | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="p.name || (I18N.gallery.unknown_person | translate)" loading="lazy" />
                       <span class="text-sm">{{ p.name || (I18N.gallery.unknown_person | translate) }} ({{ p.face_count }})</span>
                     </div>
                   </mat-option>
@@ -516,7 +517,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
               <div class="flex flex-wrap gap-1.5">
                 @for (p of selectedPersons(); track p.id) {
                   <button class="relative shrink-0 group/person cursor-pointer" [matTooltip]="p.name || (I18N.gallery.unknown_person | translate)" (click)="removePersonChip(p.id)">
-                    <img [src]="p.id | personThumbnailUrl" class="w-9 h-9 rounded-full object-cover" [alt]="p.name || (I18N.gallery.unknown_person | translate)" />
+                    <img appFaceFallback [src]="p.id | personThumbnailUrl" class="w-9 h-9 rounded-full object-cover" [alt]="p.name || (I18N.gallery.unknown_person | translate)" />
                     <div class="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover/person:opacity-100 transition-opacity">
                       <mat-icon class="!text-sm !w-4 !h-4 !leading-4 text-white">close</mat-icon>
                     </div>

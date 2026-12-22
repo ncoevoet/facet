@@ -13,6 +13,7 @@ import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { ShutterSpeedPipe } from '../../shared/pipes/shutter-speed.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { ThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { PhotoSetKindIconPipe, PhotoSetKindLabelPipe } from '../../shared/pipes/photo-set-kind.pipe';
 import { EvOffsetPipe } from './burst-culling.pipes';
 import { MomentLabelPipe } from '../scenes/scenes.pipes';
@@ -48,7 +49,7 @@ const KEY_SCORES = [
 @Component({
   selector: 'app-photo-tooltip',
   imports: [
-    MatIconModule, MatMenuModule, NgTemplateOutlet, FixedPipe, ShutterSpeedPipe, TranslatePipe, ThumbnailUrlPipe, PersonThumbnailUrlPipe,
+    MatIconModule, MatMenuModule, NgTemplateOutlet, FixedPipe, ShutterSpeedPipe, TranslatePipe, ThumbnailUrlPipe, PersonThumbnailUrlPipe, FaceFallbackDirective,
     CategoryLabelPipe, PhotoSetKindIconPipe, PhotoSetKindLabelPipe, EvOffsetPipe,
     MomentLabelPipe, PhotoMetricsTabsComponent, CaptureDatePipe, PhotoAssessmentComponent,
   ],
@@ -287,10 +288,10 @@ const KEY_SCORES = [
                         [attr.aria-label]="'tooltip.filter_by_person' | translate:{ name: person.name }"
                         [title]="person.name"
                         (click)="onPersonClick(person.id)">
-                  <img [src]="person.id | personThumbnailUrl" [alt]="person.name" class="w-full h-full object-cover" />
+                  <img appFaceFallback [src]="person.id | personThumbnailUrl" [alt]="person.name" class="w-full h-full object-cover" />
                 </button>
               } @else {
-                <img
+                <img appFaceFallback
                   [src]="person.id | personThumbnailUrl"
                   [alt]="person.name"
                   [title]="person.name"

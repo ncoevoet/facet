@@ -10,6 +10,7 @@ import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { GalleryStore } from './gallery.store';
 import { RenamePersonResponse, SameNameMergeService } from '../persons/same-name-merge.service';
 import { EnterPickGuard } from '../../shared/utils/enter-pick-guard';
@@ -40,7 +41,7 @@ const CHIP_BUTTON = 'inline-flex items-center justify-center w-6 h-6 shrink-0 ro
  */
 @Component({
   selector: 'app-person-filter-chip',
-  imports: [FormsModule, MatAutocompleteModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe, PersonNameSuggestionsComponent, PersonFaceMenuComponent],
+  imports: [FormsModule, MatAutocompleteModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe, FaceFallbackDirective, PersonNameSuggestionsComponent, PersonFaceMenuComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   host: { class: 'contents' },
   template: `
@@ -49,7 +50,7 @@ const CHIP_BUTTON = 'inline-flex items-center justify-center w-6 h-6 shrink-0 ro
          [class]="unnamed() ? 'border-dashed border-[var(--mat-sys-primary)]' : 'border-solid border-transparent'"
          [attr.data-person-id]="personId()" [style.border-color]="outlineColor()">
       <!-- Below sm the name is hidden, so the face carries it as a tooltip (hover or long-press). -->
-      <img data-person-chip-avatar [src]="personId() | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="label()" [matTooltip]="label()" />
+      <img appFaceFallback data-person-chip-avatar [src]="personId() | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="label()" [matTooltip]="label()" />
       @if (editing()) {
         <input #nameInput
           data-person-name-input
