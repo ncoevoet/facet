@@ -40,6 +40,30 @@ def _info(label, value):
 
 _CUDA_INDEX_URL = "https://download.pytorch.org/whl/"
 
+# The first PyTorch release above the limit in requirements.txt, and the install arguments
+# that stay below it.
+_TORCH_TOO_NEW = (2, 16)
+_TORCH_PACKAGES = '"torch<2.16" "torchvision<0.30"'
+
+
+def _torch_is_too_new(version):
+    """True when a ``torch.__version__`` string is at or above ``_TORCH_TOO_NEW``."""
+    return tuple(int(part) for part in str(version).split("+")[0].split(".")[:2] if part.isdigit()) >= _TORCH_TOO_NEW
+
+
+def _torch_index_url(build):
+    """The wheel index to replace a too new PyTorch from, given its ``torch.version``.
+
+    CUDA 13 builds go to cu132, because cu135 has no release below ``_TORCH_TOO_NEW``.
+    """
+    if getattr(build, "hip", None):
+        return "<your ROCm index>"
+    if not build.cuda:
+        return f"{_CUDA_INDEX_URL}cpu"
+    if build.cuda.startswith("13."):
+        return f"{_CUDA_INDEX_URL}cu132"
+    return f"{_CUDA_INDEX_URL}cu{build.cuda.replace('.', '')}"
+
 
 def _log_pytorch_reinstall_hint(lead):
     """Print the wheel-index advice, from the one place that knows the indexes.
@@ -50,9 +74,9 @@ def _log_pytorch_reinstall_hint(lead):
     a cu124 -> cu126 bump had to touch each of them separately.
     """
     logger.warning(lead)
-    logger.warning("    pip install torch torchvision --index-url %scu128", _CUDA_INDEX_URL)
+    logger.warning("    pip install %s --index-url %scu128", _TORCH_PACKAGES, _CUDA_INDEX_URL)
     logger.warning("  For older GPUs (pre-Blackwell), cu126 may also work:")
-    logger.warning("    pip install torch torchvision --index-url %scu126", _CUDA_INDEX_URL)
+    logger.warning("    pip install %s --index-url %scu126", _TORCH_PACKAGES, _CUDA_INDEX_URL)
 
 
 def _cuda_is_usable(torch_module):
@@ -715,7 +739,12 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             import torch
             has_mps = mps_available()
             arch_mismatch = cuda_arch_mismatch(torch_module=torch)
-            _ok("torch", torch.__version__)
+            if _torch_is_too_new(torch.__version__):
+                _warn("torch", f"{torch.__version__} is too new: LIQE, TOPIQ NR-Face and SAMP-Net do not load")
+                _log_fix(f"Fix: run install.sh again, or pip install {_TORCH_PACKAGES} --index-url "
+                         f"{_torch_index_url(torch.version)}")
+            else:
+                _ok("torch", torch.__version__)
             cuda_version = torch.version.cuda or "None (CPU-only build)"
             if torch.version.cuda:
                 _ok("CUDA (compiled)", cuda_version)
@@ -758,7 +787,7 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
                 _info("Apple Silicon (MPS)", f"not available{hint}")
         except ImportError:
             _warn("torch", "NOT INSTALLED")
-            logger.warning("  Install PyTorch: pip install torch torchvision")
+            logger.warning("  Install PyTorch: pip install %s", _TORCH_PACKAGES)
             torch = None
 
     # --- GPU ---

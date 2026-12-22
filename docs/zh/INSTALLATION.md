@@ -550,8 +550,9 @@ source venv/bin/activate
 #    cu128 = CUDA 12.8+/13.x，cu126 = 12.6-12.7，cu124 = 12.4-12.5，cu118 = 11.8-12.3。
 #    你的显卡同样重要：Maxwell/Pascal/Volta（GTX 900/10 系列、Titan V）需要 cu126，
 #    即使配 CUDA 12.8 驱动也一样。检查：`nvidia-smi --query-gpu=compute_cap --format=csv`
-#    拿不准？从 https://pytorch.org/get-started/locally/ 复制命令
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#    拿不准？请参阅 https://pytorch.org/get-started/locally/ ，但不要用 cu135：它没有低于 2.16 的版本。
+#    请保留版本上限：PyTorch 2.16 及更新版本无法加载 LIQE、TOPIQ NR-Face 和 SAMP-Net。
+pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch.org/whl/cu128
 
 # 3. 其余依赖一次性装完，让 pip 解算整张依赖图
 pip install -r requirements.txt -r requirements.restricted.txt
@@ -957,8 +958,8 @@ Facet 的机器学习软件包（`torch`、`open-clip-torch`、`insightface` 等
 ```bash
 pip install uv
 uv pip install -r requirements.txt
-# 为 PyTorch 加上 CUDA 索引：
-uv pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
+# 或者，为 PyTorch 加上 CUDA 索引：
+uv pip install -r requirements.txt --torch-backend cu128
 ```
 
 **3. 推倒重来：** 执行 `deactivate`、`rm -rf venv`，然后重做

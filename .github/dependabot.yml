@@ -42,6 +42,9 @@ updates:
       # datasets sets pyarrow's floor (5.1.0 requires pyarrow>=24.0.0), so a bump on its own
       # can ask for a pyarrow that one platform does not pin. It moves by hand, with pyarrow.
       - dependency-name: "datasets"
+      # Held below the limit explained in requirements.txt; raising it is a verified upgrade.
+      - dependency-name: "torch"
+      - dependency-name: "torchvision"
       # Majors are a deliberate, verified upgrade — never auto-propose them.
       - dependency-name: "*"
         update-types:
