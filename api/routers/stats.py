@@ -36,6 +36,7 @@ from api.models.stats import (
     StatsGearResponse, StatsOverviewResponse, StatsScoreDistributionBin,
     StatsTopCamera,
 )
+from db.schema import INDEXES
 
 router = APIRouter(tags=["stats"])
 logger = logging.getLogger(__name__)
@@ -289,7 +290,7 @@ async def api_stats_top_cameras(
 # (minutes-long) compute. A group without a non-finite row averages exactly as
 # ``AVG(f_stop)`` does; an all-non-finite group yields NULL, which the callers'
 # ``or 0`` turns into 0. Reads only ``f_stop``, so it stays inside
-# ``idx_stats_categories``.
+# ``idx_stats_metrics``.
 _FINITE_AVG_F_STOP = 'ROUND(AVG(CASE WHEN f_stop BETWEEN -1e308 AND 1e308 THEN f_stop END), 1)'
 
 # The categories averages statement, with a ``{vis}`` placeholder for the
@@ -656,6 +657,24 @@ async def api_stats_timeline(
     return await _get_stats_cached_async(cache_key, compute)
 
 
+_STATS_INDEX_COLUMNS = frozenset(
+    col.strip() for name, _table, cols in INDEXES if name == 'idx_stats_metrics' for col in cols.split(','))
+
+
+def _correlation_covered(axes, y_metrics):
+    """Whether ``idx_stats_metrics`` holds every column the axes and metrics read."""
+    cols = {'date_taken' if axis in ('date_month', 'date_year') else axis for axis in axes if axis}
+    return cols.union(y_metrics) <= _STATS_INDEX_COLUMNS
+
+
+async def _stats_index_built(conn):
+    """False while an upgraded library still builds ``idx_stats_metrics`` in the background."""
+    cur = await conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_stats_metrics'")
+    row = await cur.fetchone()
+    await cur.close()
+    return row is not None
+
+
 @router.get('/api/stats/correlations',
             response_model=Union[StatsCorrelationsGroupedResponse, StatsCorrelationsUngroupedResponse],
             response_model_exclude_unset=True)
@@ -690,15 +709,26 @@ async def api_stats_correlations(
             x_sql = x_def['sql']
             x_filter = x_def['filter']
             x_sort = x_def['sort']
+            # An axis filter keeps nearly every photo, so a seek on the axis' own index
+            # fetches each row from the table. When idx_stats_metrics holds every column,
+            # ``(...) = 1`` and unary ``+`` keep the planner off those indexes, and the
+            # covering scan wins unless a visibility rule can be sought.
+            covered = _correlation_covered((x, group_by), y_metrics) and await _stats_index_built(conn)
+            if covered:
+                x_sql, x_filter = f'+{x_sql}', f'({x_filter}) = 1'
+            # The date range is held back too: from a cold disk, a year of photos takes six
+            # times as long to fetch one by one as the whole index takes to scan. A visibility
+            # rule with folders reads the path, which the index does not hold: it keeps the seek.
+            date_sql = '+date_taken' if covered and not vp else 'date_taken'
 
             # Build date filter clause
             date_clauses = []
             date_params = []
             if date_from:
-                date_clauses.append("date_taken >= ?")
+                date_clauses.append(f"{date_sql} >= ?")
                 date_params.append(to_exif_date(date_from))
             if date_to:
-                date_clauses.append("date_taken <= ?")
+                date_clauses.append(f"{date_sql} <= ?")
                 date_params.append(to_exif_date(date_to) + " 23:59:59")
             if category:
                 date_clauses.append("category = ?")
@@ -714,11 +744,12 @@ async def api_stats_correlations(
             if group_by:
                 g_def = CORRELATION_X_AXES[group_by]
                 g_sql = g_def['sql']
-                g_filter = g_def['filter']
+                g_filter = f"({g_def['filter']}) = 1" if covered else g_def['filter']
+                g_key = f'+{g_sql}' if covered else g_sql
                 top_n = g_def['top_n']
 
                 # Find top N groups by count
-                cur = await conn.execute(f"SELECT {g_sql}, COUNT(*) as cnt FROM photos WHERE {g_filter} AND {x_filter} AND {date_filter} AND {vis_filter} GROUP BY {g_sql} ORDER BY cnt DESC LIMIT ?", date_params + vp + [top_n])
+                cur = await conn.execute(f"SELECT {g_sql}, COUNT(*) as cnt FROM photos WHERE {g_filter} AND {x_filter} AND {date_filter} AND {vis_filter} GROUP BY {g_key} ORDER BY cnt DESC, 1 LIMIT ?", date_params + vp + [top_n])
                 top_groups = [r[0] for r in await cur.fetchall()]
                 await cur.close()
                 if not top_groups:
@@ -727,7 +758,7 @@ async def api_stats_correlations(
                 placeholders = ','.join('?' for _ in top_groups)
                 sql = f"""SELECT {x_sql} AS x_bucket, {g_sql} AS group_val, {metric_cols}, COUNT(*) AS cnt
                           FROM photos
-                          WHERE {x_filter} AND {g_filter} AND {date_filter} AND {vis_filter} AND {g_sql} IN ({placeholders})
+                          WHERE {x_filter} AND {g_filter} AND {date_filter} AND {vis_filter} AND {g_key} IN ({placeholders})
                           GROUP BY x_bucket, group_val
                           HAVING cnt >= ?
                           ORDER BY {x_sort}"""
