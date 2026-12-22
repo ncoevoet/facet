@@ -1261,8 +1261,8 @@ class Facet:
                 if self._clip_backend == 'transformers':
                     from transformers import AutoProcessor
 
-                    from utils.siglip import load_siglip_model
-                    self.model = load_siglip_model(self._clip_model_name, self.device)
+                    from utils.siglip import load_siglip_image_encoder
+                    self.model = load_siglip_image_encoder(self._clip_model_name, self.device)
                     if self.device == 'cuda':
                         logger.info("SigLIP 2 NaFlex loaded (FP16): %s", self._clip_model_name)
                     else:
@@ -1309,11 +1309,18 @@ class Facet:
                 tagging_settings = self.config.get_tagging_settings()
                 if tagging_settings.get('enabled', True):
                     from models.tagger import CLIPTagger
+                    text_encoder = self.model
+                    if self._clip_backend == 'transformers':
+                        from utils.siglip import load_siglip_text_encoder
+                        text_encoder = load_siglip_text_encoder(
+                            self._clip_model_name, self.device)
                     self.tagger = CLIPTagger(
-                        self.model, self.device, config=self.config,
+                        text_encoder, self.device, config=self.config,
                         model_name=self._clip_model_name,
                         backend=self._clip_backend
                     )
+                    # The vocabulary is encoded: keep its matrix, not the encoder.
+                    self.tagger.model = None
                 else:
                     self.tagger = None
         else:

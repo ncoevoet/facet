@@ -7,6 +7,7 @@ already scanned) still exits 0.
 
 import os
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -48,7 +49,7 @@ def _processor(saved):
 
 
 def _run(tmp_path, monkeypatch, processor, already_scanned=False, extra_args=(),
-         photo_dir_exists=True, more_paths=()):
+         photo_dir_exists=True, more_paths=(), text_encoder="clip"):
     db_path = str(tmp_path / "scan.db")
     init_database(db_path)
     photo_dir = tmp_path / "photos"
@@ -63,7 +64,8 @@ def _run(tmp_path, monkeypatch, processor, already_scanned=False, extra_args=(),
 
     monkeypatch.setattr("processing.scorer.Facet", Facet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", processor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name=text_encoder))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
     monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
     monkeypatch.setattr("tag_existing.run_tagging", lambda *a, **k: 0)

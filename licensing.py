@@ -170,6 +170,7 @@ COMPONENTS: dict[str, Component] = {c.id: c for c in (
 # registry id. Every other loader name (the pyiqa ones included) IS an id.
 LOADER_COMPONENTS: dict[str, str] = {
     'clip_aesthetic': 'clip_mlp_head',
+    'clip_text': 'siglip2',
     'vlm_tagger': 'qwen2_5_vl_7b',
     'qwen3_vl_tagger': 'qwen3_vl_2b',
     'qwen3_5_tagger': 'qwen3_5_2b',

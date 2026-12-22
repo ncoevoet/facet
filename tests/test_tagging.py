@@ -94,6 +94,16 @@ class TestSiglipTextPadding:
 # 2. build_clip_tagger resolves the active profile's model
 # ---------------------------------------------------------------------------
 
+def _fake_siglip_transformers(text_model):
+    """A ``transformers`` whose SigLIP 2 text tower loads as ``text_model``, and nothing else."""
+    fake = types.ModuleType("transformers")
+    fake.AutoConfig = mock.MagicMock()
+    fake.AutoConfig.from_pretrained.return_value.model_type = "siglip2"
+    fake.Siglip2TextModel = type("Siglip2TextModel", (), {
+        "from_pretrained": mock.MagicMock(return_value=text_model)})
+    return fake
+
+
 class TestBuildClipTagger:
     def test_transformers_profile_loads_siglip(self):
         import tag_existing
@@ -106,9 +116,7 @@ class TestBuildClipTagger:
 
         # Inject a fake `transformers` so the test runs without the heavy dep
         # installed (CI has no torch/transformers).
-        fake_transformers = types.ModuleType("transformers")
-        fake_transformers.AutoModel = mock.MagicMock()
-        fake_transformers.AutoModel.from_pretrained.return_value = fake_model
+        fake_transformers = _fake_siglip_transformers(fake_model)
 
         with (
             mock.patch.dict(sys.modules, {"transformers": fake_transformers}),
@@ -116,7 +124,7 @@ class TestBuildClipTagger:
         ):
             tag_existing.build_clip_tagger(cfg, device="cpu")
 
-        from_pretrained = fake_transformers.AutoModel.from_pretrained
+        from_pretrained = fake_transformers.Siglip2TextModel.from_pretrained
         from_pretrained.assert_called_once()
         assert from_pretrained.call_args.args[0] == "google/siglip2-so400m-patch16-naflex"
         _, kwargs = CLIPTaggerMock.call_args
@@ -124,7 +132,7 @@ class TestBuildClipTagger:
         assert kwargs["backend"] == "transformers"
 
     def test_transformers_profile_routes_through_shared_loader(self, monkeypatch):
-        """CUDA retagging must load via utils.siglip.load_siglip_model (fp16).
+        """CUDA retagging must load via utils.siglip.load_siglip_text_encoder (fp16).
 
         The helper is replaced, so no torch / transformers / real weights are
         touched: this proves the call contract only.
@@ -141,7 +149,7 @@ class TestBuildClipTagger:
             calls.append((name, device))
             return sentinel
 
-        monkeypatch.setattr(utils.siglip, "load_siglip_model", fake_loader)
+        monkeypatch.setattr(utils.siglip, "load_siglip_text_encoder", fake_loader)
         # A direct AutoModel use would hit this and fail loudly.
         boom = types.ModuleType("transformers")
         boom.AutoModel = mock.MagicMock(side_effect=AssertionError("direct AutoModel use"))
@@ -168,9 +176,7 @@ class TestBuildClipTagger:
         fake_model = mock.MagicMock(name="siglip_model")
         fake_model.to.return_value = fake_model
         fake_model.eval.return_value = fake_model
-        fake_transformers = types.ModuleType("transformers")
-        fake_transformers.AutoModel = mock.MagicMock()
-        fake_transformers.AutoModel.from_pretrained.return_value = fake_model
+        fake_transformers = _fake_siglip_transformers(fake_model)
 
         with (
             mock.patch.dict(sys.modules, {"transformers": fake_transformers}),
@@ -178,7 +184,7 @@ class TestBuildClipTagger:
         ):
             tag_existing.build_clip_tagger(cfg, device="cuda")
 
-        kwargs = fake_transformers.AutoModel.from_pretrained.call_args.kwargs
+        kwargs = fake_transformers.Siglip2TextModel.from_pretrained.call_args.kwargs
         assert kwargs["dtype"] is torch.float16
         fake_model.half.assert_not_called()
         assert CLIPTaggerMock.call_args.args[0] is fake_model

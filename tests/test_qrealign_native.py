@@ -1,5 +1,9 @@
 """Tests for the pyiqa-free Q-ReAlign scorer (stub logits; optional pyiqa parity)."""
 import os
+import sys
+import weakref
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -111,6 +115,46 @@ def test_image_bounded_to_inference_size():
     assert max(s.processor.images[0].size) == 1024
 
 
+@pytest.mark.parametrize('device, placement', [
+    ('cuda', {'device_map': 'cuda'}), ('cuda:1', {'device_map': 'cuda:1'}), ('cpu', {}), ('mps', {}),
+])
+def test_only_cuda_loads_the_weights_straight_to_the_card(monkeypatch, device, placement):
+    model, processor = MagicMock(), MagicMock()
+    processor.from_pretrained.return_value = _Proc()
+    monkeypatch.setitem(sys.modules, 'transformers', SimpleNamespace(
+        AutoModelForImageTextToText=model, AutoProcessor=processor))
+    scorer = qn.QReAlignNativeScorer('mini', device=device).load()
+    model.from_pretrained.assert_called_once_with(qn.MODELS['mini'], dtype=scorer.dtype, **placement)
+    model.from_pretrained.return_value.to.assert_called_once_with(device)
+
+
+def test_a_load_that_stops_halfway_leaves_nothing_on_the_card(monkeypatch):
+    from models.model_manager import ModelManager
+    half_loaded = []
+
+    def stops_halfway(*args, **kwargs):
+        weights = torch.nn.Linear(2, 2)
+        weights.itself = [weights]  # a cycle: only the garbage collector frees it
+        half_loaded.append(weakref.ref(weights))
+        raise RuntimeError('CUDA out of memory')
+
+    processor = MagicMock()
+    processor.from_pretrained.return_value = _Proc()
+    monkeypatch.setitem(sys.modules, 'transformers', SimpleNamespace(
+        AutoModelForImageTextToText=SimpleNamespace(from_pretrained=stops_halfway), AutoProcessor=processor))
+    alive_at_clear = []
+    monkeypatch.setattr('utils.device.clear_device_cache',
+                        lambda device: alive_at_clear.append((device, half_loaded[0]() is not None)))
+    # pytest's log capture keeps each record, and with it the error and its traceback
+    monkeypatch.setattr('models.model_manager.logger.disabled', True)
+    manager = SimpleNamespace(models={}, device='cuda', config=SimpleNamespace(get_qrealign_size=lambda: 'mini'))
+
+    assert ModelManager._load_qrealign_native(manager) is None
+
+    assert alive_at_clear == [('cuda', False)]
+    assert manager.models == {}
+
+
 @pytest.mark.skipif(os.environ.get('FACET_QREALIGN_PARITY') != '1', reason='set FACET_QREALIGN_PARITY=1')
 def test_parity_with_pyiqa():
     pyiqa = pytest.importorskip('pyiqa')
@@ -135,7 +179,6 @@ def test_scorer_does_not_import_the_eval_harness_or_pyiqa_wrapper():
     Runs in a fresh interpreter: this process has long since imported both.
     """
     import subprocess
-    import sys
     code = (
         "import sys\n"
         "from PIL import Image\n"

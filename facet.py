@@ -632,8 +632,8 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     stored in ``caption_embedding``; the per-photo cosine afterwards is free — no
     image decode, no per-image model pass. A scan adds few captions so this stays
     cheap incrementally; the one-time full backfill is a manual ``--detect-moments``
-    (GPU recommended on large libraries). Reuses ``model_manager`` (and its
-    RAM-cached CLIP) when given; otherwise loads its own. Returns a summary dict.
+    (GPU recommended on large libraries). Reuses ``model_manager`` (and the text
+    encoder it holds) when given; otherwise loads its own. Returns a summary dict.
     """
     from collections import Counter
     from models.model_manager import ModelManager
@@ -650,7 +650,7 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     if owns_manager:
         config.check_vram_profile_compatibility(verbose=True)
         model_manager = ModelManager(config)
-    clip = model_manager.load_model_only('clip')
+    clip = model_manager.load_text_encoder()
     if not clip:
         if owns_manager:
             model_manager.unload_all()
@@ -800,7 +800,7 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
     ``not_junk`` sentinel (like moments' ``other``) so ``--detect-junk`` scopes
     to genuinely unevaluated rows (``junk_kind IS NULL``) and never re-loads the
     whole clean library. Free after the first pass — no image decode, no
-    per-image model. Reuses ``model_manager`` (and its RAM-cached CLIP) when
+    per-image model. Reuses ``model_manager`` (and the text encoder it holds) when
     given; otherwise loads its own. Returns a summary dict.
     """
     from collections import Counter
@@ -814,7 +814,7 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
     if owns_manager:
         config.check_vram_profile_compatibility(verbose=True)
         model_manager = ModelManager(config)
-    clip = model_manager.load_model_only('clip')
+    clip = model_manager.load_text_encoder()
     if not clip:
         if owns_manager:
             model_manager.unload_all()
@@ -2288,10 +2288,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     on_error=scan_run.record_failure,
                     on_progress=_on_scan_progress,
                 )
-                # The moment and junk steps below score against CLIP's text tower.
-                # Hand them this manager with CLIP still in its RAM cache, instead of
-                # the scorer's own idle one, which rebuilt the model from disk.
-                processor.keep_cached_after_scan = ('clip',)
+                # The moment and junk steps below encode text prompts. Hand them this
+                # manager with their text encoder still in its RAM cache (open_clip's
+                # CLIP), instead of the scorer's own idle one, which rebuilt the model
+                # from disk. SigLIP's text tower is not in a scan: they load it.
+                processor.keep_cached_after_scan = (model_manager.text_encoder_name,)
                 fast_load.prefer_local_hub = True
                 processor.on_step = _on_scan_step
                 scorer.model_manager = model_manager
@@ -3748,7 +3749,7 @@ def main():
             exit(SUCCESS_EXIT_CODE)
         config.check_vram_profile_compatibility(verbose=True)
         model_manager = ModelManager(config)
-        clip = model_manager.load_model_only('clip')
+        clip = model_manager.load_text_encoder()
         if not clip:
             logger.error("Could not load the embedding model; aborting.")
             exit(ERROR_EXIT_CODE)

@@ -104,6 +104,14 @@ def test_local_hub_loads_and_the_kept_clip_are_on_only_while_scoring(tmp_path, m
 
 
 @pytest.mark.timeout(30)
+def test_a_siglip_scan_does_not_keep_its_image_encoder(tmp_path, monkeypatch):
+    """The steps after the scan only encode text, and there 'clip' is the image tower."""
+    seen = {}
+    _run(tmp_path, monkeypatch, _recording_processor(1, seen), text_encoder='clip_text')
+    assert seen['keep'] == ('clip_text',)
+
+
+@pytest.mark.timeout(30)
 def test_an_ai_edit_import_reports_what_it_saved_before_its_early_return(tmp_path, monkeypatch, capsys, caplog):
     with caplog.at_level("INFO", logger="facet"):
         _run(tmp_path, monkeypatch, _recording_processor(1, {}), extra_args=("--ai-edit",))

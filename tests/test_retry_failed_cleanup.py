@@ -11,6 +11,7 @@ asserts its old scan_failures row is gone.
 import sqlite3
 import sys
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -67,7 +68,8 @@ def test_retry_failed_clears_stale_failure_row(tmp_path, monkeypatch):
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _SucceedingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
 
     monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
@@ -131,7 +133,8 @@ def test_retry_failed_clears_large_failure_set(tmp_path, monkeypatch):
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _SucceedingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
 
     monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)

@@ -503,3 +503,38 @@ class TestHeadlessEmbeddingOnly:
         aesthetic, embedding = facet.get_aesthetic_with_embedding(object())
         assert aesthetic is None
         assert embedding == vec.tobytes()
+
+
+def test_a_siglip_single_pass_tags_with_the_text_tower_and_keeps_only_its_matrix(
+        monkeypatch, tmp_path):
+    """Commercial mode runs single-pass on SigLIP profiles; the image tower encodes no text."""
+    for module in ('torch', 'cv2', 'open_clip', 'transformers'):
+        pytest.importorskip(module)
+    import transformers
+
+    import models.tagger
+    import utils.siglip
+    from config import ScoringConfig
+    from processing.scorer import Facet
+
+    image_tower, text_tower, encoded_with = object(), object(), []
+
+    def encode(model, _name, backend, _device, texts):
+        encoded_with.append((model, backend))
+        return f'{len(texts)} vectors'
+
+    monkeypatch.setattr(utils.siglip, 'load_siglip_image_encoder', lambda *_a: image_tower)
+    monkeypatch.setattr(utils.siglip, 'load_siglip_text_encoder', lambda *_a: text_tower)
+    monkeypatch.setattr(transformers.AutoProcessor, 'from_pretrained', lambda *_a, **_k: 'processor')
+    monkeypatch.setattr(models.tagger, 'encode_text_prompts', encode)
+    monkeypatch.setattr(ScoringConfig, 'is_using_samp_net', lambda self: False)
+    monkeypatch.setattr(ScoringConfig, 'check_vram_profile_compatibility', lambda self, **_k: None)
+    config = tmp_path / 'scoring_config.json'
+    config.write_text(json.dumps({'models': {'vram_profile': '16gb'}}), encoding='utf-8')
+
+    facet = Facet(db_path=str(tmp_path / 'photos.db'), config_path=str(config))
+
+    assert facet.model is image_tower
+    assert encoded_with == [(text_tower, 'transformers')]
+    assert facet.tagger.text_embeddings.endswith(' vectors')
+    assert facet.tagger.model is None

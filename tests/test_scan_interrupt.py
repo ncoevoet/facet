@@ -9,6 +9,7 @@ scan_runs row is recorded 'interrupted'.
 """
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -63,7 +64,8 @@ def test_keyboard_interrupt_skips_post_processing(tmp_path, monkeypatch):
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _RaisingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
 
     monkeypatch.setattr("processing.scorer.process_bursts", _spy("process_bursts"))

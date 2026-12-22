@@ -12,6 +12,7 @@ import inspect
 import sqlite3
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -248,7 +249,8 @@ def _drive_scan(tmp_path, monkeypatch, *, seed, tagging_enabled=True):
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _NoopProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
     monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
     monkeypatch.setattr("tag_existing.resolve_scan_tagger", _resolve)

@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,7 +72,8 @@ def scanner_spies(monkeypatch):
 
     monkeypatch.setattr('processing.scorer.Facet', FakeFacet)
     monkeypatch.setattr('processing.multi_pass.ChunkedMultiPassProcessor', Processor)
-    monkeypatch.setattr('models.model_manager.ModelManager', lambda *a, **k: object())
+    monkeypatch.setattr('models.model_manager.ModelManager',
+                        lambda *a, **k: SimpleNamespace(text_encoder_name='clip'))
     monkeypatch.setattr('plugins.init_global_plugin_manager', lambda **kwargs: None)
     monkeypatch.setattr('processing.scorer.process_bursts', bursts)
     monkeypatch.setattr(facet, 'detect_all_sequences', lambda *a, **k: None)

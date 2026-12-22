@@ -345,7 +345,7 @@ def _load_text_encoder(mps_deadline=None):
     wait = _MPS_WAIT_SECONDS if mps_deadline is None else max(0, mps_deadline - time.monotonic())
     with accelerator_lock(device, wait):
         if backend == 'transformers':
-            # Deliberately fp32 and NOT routed through utils.siglip.load_siglip_model
+            # Deliberately fp32 and NOT routed through utils.siglip
             # (which loads fp16 on CUDA): this is the text-only query encoder, it
             # lives for the API process outside the scan's VRAM planner, and it
             # must be re-measured against search ranking before it is ever moved

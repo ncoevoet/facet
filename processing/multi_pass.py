@@ -1175,17 +1175,16 @@ class ChunkedMultiPassProcessor:
         """RAM the RAM cache wants free for every model this chunk's groups would keep.
 
         The models ``ModelManager.is_cacheable_model`` (the rule ``_can_cache_to_ram``
-        applies first) lets the cache admit, each counted once at
-        its ``get_model_ram`` (the admission's own table, but for Q-ReAlign-Lite, whose
-        larger figure only over-reserves). Zero when every model is kept regardless
-        (``keep_in_ram: "always"``).
+        applies first) lets the cache admit, each counted once at the size the
+        admission uses, and none it already holds (``ram_cache_claim_gb``). Zero when
+        every model is kept regardless (``keep_in_ram: "always"``).
         """
         mm = self.model_manager
         if getattr(mm, 'keep_in_ram', None) == 'always':
             return 0
         names = {name for group in self.pass_groups for name in group
                  if mm.is_cacheable_model(name)}
-        return int(sum(mm.get_model_ram(name) for name in names) * BYTES_PER_GB)
+        return int(mm.ram_cache_claim_gb(names) * BYTES_PER_GB)
 
     def _submit_decode_ahead(self, chunk_idx: int):
         """Hand the worker the first photos of the NEXT chunk, called once this chunk is decoded.
@@ -1909,10 +1908,12 @@ class ChunkedMultiPassProcessor:
 
         None when a restricted single pass runs (its save writes only the pass's
         own columns), when tagging is disabled, or when a VLM tagger pass is
-        scheduled (it owns `tags`). Built once per processor from the loaded
-        model, whose text tower therefore always matches the image tower; the
-        model reference is dropped right after the vocabulary is encoded so the
-        cached tagger never pins it across the between-pass unload.
+        scheduled (it owns `tags`). Built once per processor from the active
+        profile's text encoder, which therefore always matches the image tower:
+        the loaded model itself for open_clip, SigLIP's text tower otherwise,
+        loaded for the vocabulary and unloaded right after. The model reference
+        is dropped too, so the cached tagger never pins it across the
+        between-pass unload.
         """
         if self.restricted:
             return None
@@ -1923,12 +1924,18 @@ class ChunkedMultiPassProcessor:
         tagger = getattr(self, '_clip_tagger', None)
         if tagger is None:
             from models.tagger import CLIPTagger
+            backend = model_dict.get('backend', 'open_clip')
+            encoder = model_dict
             try:
+                if backend == 'transformers':
+                    encoder = self.model_manager.load_text_encoder()
+                    if not encoder:
+                        raise RuntimeError("the text encoder did not load")
                 clip_config = self.model_manager.get_clip_config()
                 tagger = CLIPTagger(
-                    model_dict['model'], device, config=self.scorer.config,
+                    encoder['model'], device, config=self.scorer.config,
                     model_name=clip_config.get('model_name', model_dict.get('model_name')),
-                    backend=model_dict.get('backend', 'open_clip'),
+                    backend=backend,
                 )
             except Exception as e:
                 # Never fail the embedding pass over tags: the post-scan tag
@@ -1938,6 +1945,9 @@ class ChunkedMultiPassProcessor:
                 tagger = False
             else:
                 tagger.model = None  # keep only the text matrix
+            if encoder is not model_dict:
+                del encoder  # or this reference would keep it alive past the unload
+                self.model_manager.unload_model(self.model_manager.text_encoder_name)
             self._clip_tagger = tagger
         return tagger or None
 

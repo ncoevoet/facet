@@ -20,6 +20,8 @@ CPU_DEVICE = 'cpu'
 CUDA_DEVICE = 'cuda'
 UNIFIED_MEMORY_ACCELERATOR = 'mps'
 
+SIGLIP_DEFAULT_MODEL = 'google/siglip2-so400m-patch16-naflex'
+
 # What ``detect_system_ram_gb`` answers when no reading could be taken at all.
 # Deliberately a modest figure: every consumer sizes a memory budget from it,
 # so guessing high is the direction that ends in an OOM kill.
@@ -115,8 +117,8 @@ class ModelManager:
     # loaded its real weights with the init poisoned and found no poison left
     # (opt-in: FACET_TEST_REAL_MODELS=1, it downloads the checkpoints).
     CHECKPOINT_COMPLETE_MODELS = frozenset({
-        'clip', 'clip_aesthetic', 'topiq', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-        'saliency', 'samp_net',
+        'clip', 'clip_text', 'clip_aesthetic', 'topiq', 'topiq_iaa', 'topiq_nr_face',
+        'liqe', 'saliency', 'samp_net',
     })
 
     WARM_MODELS_PATH = str(pretrained_model_path('.warm_models.json'))
@@ -178,6 +180,8 @@ class ModelManager:
 
         # CPU RAM cache for models between multi-pass chunks
         self._cpu_cache = {}
+        # RAM (GB) each model takes there, measured on CUDA (see ram_cache_gb)
+        self._parked_gb: Dict[str, float] = {}
         from utils.fast_load import WarmModelLedger
         self._warm_models = WarmModelLedger(self.WARM_MODELS_PATH)
         self._cache_hits = 0
@@ -307,10 +311,11 @@ class ModelManager:
         return self.model_settings.get(config_key, self.model_settings.get('clip', {}))
 
     def _load_clip(self):
-        """Load CLIP/SigLIP model for embeddings and tagging.
+        """Load the CLIP/SigLIP model that embeds photos.
 
-        For legacy/8gb profiles: uses open_clip (ViT-L-14).
-        For 12gb/16gb/24gb profiles: uses transformers Siglip2Model (NaFlex).
+        For legacy/8gb profiles: open_clip ViT-L-14, image and text towers.
+        For 12gb/16gb/24gb profiles: the image tower alone of SigLIP 2 NaFlex
+        (transformers). Whoever encodes text asks ``load_text_encoder``.
         """
         if 'clip' in self.models:
             return self.models['clip']
@@ -351,16 +356,16 @@ class ModelManager:
             return None
 
     def _load_clip_transformers(self, clip_config):
-        """Load SigLIP 2 NaFlex via transformers (12gb/16gb/24gb profiles)."""
-        logger.info("Loading SigLIP 2 NaFlex model (transformers)...")
+        """Load the SigLIP 2 NaFlex image tower via transformers (12gb/16gb/24gb profiles)."""
+        logger.info("Loading SigLIP 2 NaFlex image tower (transformers)...")
         try:
             from transformers import AutoProcessor
 
-            from utils.siglip import load_siglip_model
+            from utils.siglip import load_siglip_image_encoder
 
-            model_name = clip_config.get('model_name', 'google/siglip2-so400m-patch16-naflex')
+            model_name = clip_config.get('model_name', SIGLIP_DEFAULT_MODEL)
 
-            model = load_siglip_model(model_name, self.device)
+            model = load_siglip_image_encoder(model_name, self.device)
             processor = AutoProcessor.from_pretrained(model_name, trust_remote_code=True)
 
             self.models['clip'] = {
@@ -375,6 +380,42 @@ class ModelManager:
 
         except Exception as e:
             logger.error("Failed to load SigLIP 2 NaFlex: %s", e)
+            return None
+
+    @property
+    def text_encoder_name(self) -> str:
+        """The managed model that encodes text into the active profile's image space."""
+        backend = self.get_clip_config().get('backend', 'open_clip')
+        return 'clip_text' if backend == 'transformers' else 'clip'
+
+    def load_text_encoder(self):
+        """Load what encodes text prompts for the active profile (tags, moments, junk).
+
+        Returns the same dict as ``load_model_only('clip')``, or None if it failed
+        to load. For SigLIP it holds the text tower alone, so a scan that never
+        encodes text does not carry it.
+        """
+        return self.load_model_only(self.text_encoder_name)
+
+    def _load_clip_text(self):
+        """Load the SigLIP 2 NaFlex text tower via transformers (12gb/16gb/24gb profiles)."""
+        clip_config = self.get_clip_config()
+        model_name = clip_config.get('model_name', SIGLIP_DEFAULT_MODEL)
+        logger.info("Loading SigLIP 2 NaFlex text tower (transformers)...")
+        try:
+            from utils.siglip import load_siglip_text_encoder
+
+            self.models['clip_text'] = {
+                'model': load_siglip_text_encoder(model_name, self.device),
+                'model_name': model_name,
+                'embedding_dim': clip_config.get('embedding_dim', 1152),
+                'backend': 'transformers',
+            }
+            logger.info("SigLIP 2 NaFlex text tower loaded: %s", model_name)
+            return self.models['clip_text']
+
+        except Exception as e:
+            logger.error("Failed to load the SigLIP 2 NaFlex text tower: %s", e)
             return None
 
     def _load_clip_aesthetic(self):
@@ -464,6 +505,8 @@ class ModelManager:
 
         model = self.models.pop(model_name)
 
+        if self.device == CUDA_DEVICE and self.is_cacheable_model(model_name):
+            self._parked_gb[model_name] = self._weights_gb(model, model_name)
         if self._can_cache_to_ram(model_name):
             self._move_to_cpu(model, model_name)
             self._cpu_cache[model_name] = model
@@ -557,12 +600,12 @@ class ModelManager:
         """Whether ``model_name`` may ever be cached to CPU RAM, before any memory check."""
         if self.keep_in_ram == 'never':
             return False
-        # Native Q-ReAlign is cacheable only in commercial mode: adding it to the
-        # static set would change the default-mode retained set (samp_net would
-        # drop out on a 32 GB host). Both names share one instance, so the move
-        # is idempotent.
+        # Native Q-ReAlign: a CUDA scan parks it like any other model, if the RAM is
+        # there (_can_cache_to_ram). Off CUDA nothing is parked: a cached model stays
+        # resident beside every later pass, and this one is 3.2 GB of fp32 weights.
+        # Only commercial mode, which has no TOPIQ family to hold, keeps it there.
         if model_name in ('qrealign', 'qrealign_quality'):
-            if not licensing.is_commercial():
+            if self.device != CUDA_DEVICE and not licensing.is_commercial():
                 return False
         elif model_name not in self.CPU_CACHEABLE_MODELS:
             return False
@@ -577,9 +620,9 @@ class ModelManager:
         available-memory check applies on top, and alone where no CPU plan
         exists, which is the GPU case: there _move_to_cpu really does move
         tensors off the device, so the cache spends a different pool than the
-        pass. A model is admitted only while the host keeps its declared RAM
-        plus ``ram_cache_reserve_gb`` available, strictly: available equal to
-        that sum is refused.
+        pass. A model is admitted only while the host keeps the RAM it takes
+        (``ram_cache_gb``) plus ``ram_cache_reserve_gb`` available, strictly:
+        available equal to that sum is refused.
 
         ``insightface`` is cacheable only off CUDA, and that gate is explicit
         rather than left to the budget. FaceAnalyzer holds its InsightFace
@@ -611,8 +654,44 @@ class ModelManager:
             return False
 
         available_gb = self._available_bytes() / BYTES_PER_GB
-        model_ram = self.MODEL_RAM_REQUIREMENTS.get(model_name, 2.0)
-        return available_gb > model_ram + self.ram_cache_reserve_gb
+        return available_gb > self.ram_cache_gb(model_name) + self.ram_cache_reserve_gb
+
+    def ram_cache_gb(self, model_name: str) -> float:
+        """RAM (GB) ``model_name`` takes in the RAM cache.
+
+        ``get_model_ram`` describes a model RUNNING on the CPU, fp32 weights plus
+        activations. The CPU and Metal plans need that figure, and there a cached
+        model stays where it ran. A CUDA scan parks the weights alone, in the
+        precision the card held them, which is far less (TOPIQ: 0.2 against 2.0). So
+        on CUDA the size is read off the model when it is unloaded; the declared
+        figure stands in until then.
+        """
+        return self._parked_gb.get(model_name, self.get_model_ram(model_name))
+
+    def ram_cache_claim_gb(self, model_names) -> float:
+        """RAM (GB) the cache still needs in order to hold all of ``model_names``.
+
+        A model already parked needs none: its RAM is missing from
+        ``_available_bytes``, and loading it gives back what unloading it takes.
+        """
+        return sum(self.ram_cache_gb(name) for name in model_names
+                   if name not in self._cpu_cache)
+
+    def _weights_gb(self, model, model_name: str) -> float:
+        """Size (GB) of the tensors ``_move_to_cpu`` would copy to RAM for ``model``."""
+        if model_name == 'samp_net':
+            modules = [getattr(model, 'model', None),
+                       getattr(getattr(model, 'saliency_detector', None), 'model', None)]
+        elif hasattr(model, 'model'):
+            modules = [model.model, *self._unregistered_modules(model)]
+        elif isinstance(model, dict):
+            modules = list(model.values())
+        else:
+            modules = [model]
+        tensors = {id(tensor): tensor for module in modules
+                   if module is not None and hasattr(module, 'parameters')
+                   for tensor in (*module.parameters(), *getattr(module, 'buffers', tuple)())}
+        return sum(tensor.nbytes for tensor in tensors.values()) / BYTES_PER_GB
 
     @staticmethod
     def _unregistered_modules(model):
@@ -855,7 +934,7 @@ class ModelManager:
         back to loading from disk.
 
         Args:
-            model_name: Name of the model to load ('clip', 'qwen2_vl',
+            model_name: Name of the model to load ('clip', 'clip_text', 'qwen2_vl',
                        'clip_aesthetic', 'samp_net', 'insightface', 'vlm_tagger',
                        'ram_tagger', 'topiq', 'hyperiqa', 'dbcnn', 'musiq', 'clipiqa+')
 
@@ -873,6 +952,7 @@ class ModelManager:
 
         loaders = {
             'clip': self._load_clip,
+            'clip_text': self._load_clip_text,
             'qwen2_vl': self._load_qwen2_vl,
             'clip_aesthetic': self._load_clip_aesthetic,
             'samp_net': self._load_samp_net,
@@ -1043,14 +1123,20 @@ class ModelManager:
         try:
             from models.qrealign_native import QReAlignNativeScorer
 
-            scorer = QReAlignNativeScorer(size=self.config.get_qrealign_size(), device=self.device)
-            scorer.load()
-            self.models[name] = scorer
-            return scorer
+            self.models[name] = QReAlignNativeScorer(
+                size=self.config.get_qrealign_size(), device=self.device).load()
+            return self.models[name]
         except Exception as e:
             licensing.reraise_if_refused()
             logger.error("Failed to load native Q-ReAlign: %s", e)
-            return None
+
+        # On CUDA the weights go to the card as they are read, so a load that stops
+        # halfway holds card memory until its traceback is collected.
+        import gc
+        gc.collect()
+        from utils.device import clear_device_cache
+        clear_device_cache(self.device)
+        return None
 
     def _load_vlm_tagger(self, config_key: str = 'qwen2_5_vl_7b'):
         """Load unified VLM tagger for semantic tagging."""
@@ -1381,7 +1467,9 @@ class ModelManager:
     }
 
     # RAM requirements for CPU-only execution (in GB)
-    # Note: CPU uses FP32 (no FP16), so models are ~2x larger than GPU
+    # Note: CPU uses FP32 (no FP16), so models are ~2x larger than GPU.
+    # _RAM_PER_DECLARED_GB is calibrated against these figures. They are not what a
+    # model parked by a CUDA scan takes: that is ram_cache_gb.
     MODEL_RAM_REQUIREMENTS = {
         'clip': 3.0,
         'clip_aesthetic': 3.0,

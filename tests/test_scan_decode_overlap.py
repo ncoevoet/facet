@@ -45,6 +45,8 @@ class _Manager:
 
     CPU_CACHEABLE_MODELS = ModelManager.CPU_CACHEABLE_MODELS
     is_cacheable_model = ModelManager.is_cacheable_model
+    ram_cache_gb = ModelManager.ram_cache_gb
+    ram_cache_claim_gb = ModelManager.ram_cache_claim_gb
 
     def __init__(self, device='cuda', keep_in_ram='auto', resident=(), cached=(),
                  available=1024 * GIB, reserve_gb=4.0, fail_load=(), profile=None,
@@ -53,6 +55,7 @@ class _Manager:
         self.keep_in_ram = keep_in_ram
         self.models = {name: object() for name in resident}
         self._cpu_cache = {name: object() for name in cached}
+        self._parked_gb = {}
         self.available = available
         self.ram_cache_reserve_gb = reserve_gb
         self.fail_load = set(fail_load)
