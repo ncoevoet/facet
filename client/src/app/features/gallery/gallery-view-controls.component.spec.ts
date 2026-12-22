@@ -42,6 +42,8 @@ describe('GalleryViewControlsComponent', () => {
     });
     const fixture = TestBed.createComponent(GalleryViewControlsComponent);
     fixture.detectChanges();
+    // The media queries attach in afterNextRender; flush it here, not in a later detectChanges.
+    TestBed.tick();
     return { fixture, root: fixture.nativeElement as HTMLElement, store, navigation, edition };
   }
 
