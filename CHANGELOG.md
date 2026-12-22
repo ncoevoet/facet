@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **Weight suggestions load faster.** Each compared photo is read once, without its thumbnail. The suggestions are the same.
 - **The statistics page reads far less from the disk.** Score correlations over the whole library and the category overlap read an index instead of every photo row. An existing library builds the new index in the background at the next viewer start.
 - **The gallery opens with less to download.** The page start asks for the settings and the photo type counts once instead of twice, the first download is about a seventh smaller, and the slideshow is downloaded the first time it opens.
 - **The person and tag lists of the gallery filters open faster on a large library.** On 126,000 photos the person list went from about 350 to 55 ms and the tag list from 230 to 45 ms. People with the same number of photos now always come in the same order.
