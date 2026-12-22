@@ -27,8 +27,11 @@ from api.db_helpers import (
 )
 from api.models.albums import AlbumPhotosResponse, PhotoAlbum, SharedAlbumResponse
 from api.models.gallery import BY_PATHS_MISSING_CAP
+from api.page_query import (
+    COMPUTED_SORT_COLS, expanded_order_by, page_builder, page_order_by, plan_page, read_steps,
+)
 from api.shared_assets import OWNER_HISTORY_FIELDS
-from api.top_picks import get_top_picks_score_sql, with_top_picks_alias
+from api.top_picks import with_top_picks_alias
 from db.stats_cache import cache_stats_best_effort
 from metric_columns import SCORE_RANGE_COLUMNS
 from api.types import (
@@ -209,11 +212,12 @@ async def _fetch_album_photos(conn, album_row, user_id, page, per_page, sort_col
         safe_sort = sort_col if sort_col in VALID_SORT_COLS else 'aggregate'
         select_cols = with_top_picks_alias(
             select_cols, safe_sort == 'top_picks_score' or saved_filters.get('top_picks_filter') == '1')
-        cur = await conn.execute(
-            f"SELECT {', '.join(select_cols)} FROM {from_clause}{where_str} "
-            f"ORDER BY {order_by_clause(safe_sort, sort_dir, tiebreak='photos.path ASC')} LIMIT ? OFFSET ?",
-            all_params + [per_page, (page - 1) * per_page]
-        )
+        offset = (page - 1) * per_page
+        build_page = page_builder(select_cols, from_clause, all_params, per_page, offset, owner_id)
+        query, page_values = await plan_page(
+            conn, build_page, where_str, page_order_by(safe_sort, sort_dir), safe_sort, total, per_page, offset,
+            owner_id)
+        cur = await conn.execute(query, page_values)
         rows = await cur.fetchall()
         await cur.close()
     else:
@@ -461,13 +465,19 @@ def _compute_smart_album_cover(conn, album_row, user_id=None):
         sort_col = saved_filters.get('sort', 'aggregate')
         if sort_col not in VALID_SORT_COLS:
             sort_col = 'aggregate'
-        if sort_col == 'top_picks_score':
-            sort_col = f"({get_top_picks_score_sql()})"
         sort_dir = 'ASC' if saved_filters.get('sort_direction') == 'ASC' else 'DESC'
-        row = conn.execute(
-            f"SELECT path FROM {from_clause}{where_str} ORDER BY {order_by_clause(sort_col, sort_dir, 'path ASC')} LIMIT 1",
-            all_params
-        ).fetchone()
+        order_by = expanded_order_by(page_order_by(sort_col, sort_dir), user_id)
+        cover = f"SELECT path FROM {from_clause}{where_str} ORDER BY {order_by} LIMIT 1"
+        if sort_col not in COMPUTED_SORT_COLS:
+            step, sorts = read_steps(conn.execute(f"EXPLAIN QUERY PLAN {cover}", all_params))
+            # A range of the sort's own index already stops at the first member.
+            if 'COVERING INDEX' not in step and (sorts or step.startswith('SCAN')):
+                # List the album first, then walk the sort's index to its first member. The ``+``
+                # keeps SQLite from reading every member's row to sort them.
+                cover = (f"SELECT path FROM {from_clause} WHERE +photos.rowid IN "
+                         f"(SELECT photos.rowid FROM {from_clause}{where_str}) ORDER BY {order_by} LIMIT 1")
+                all_params = from_params + all_params
+        row = conn.execute(cover, all_params).fetchone()
         return row['path'] if row else None
     except (sqlite3.Error, json.JSONDecodeError, KeyError, TypeError):
         logger.debug("Failed to resolve smart album cover photo", exc_info=True)
