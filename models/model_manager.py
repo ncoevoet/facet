@@ -1302,6 +1302,7 @@ class ModelManager:
         removing these same keys while this runs, and a ``del`` on the key it
         already took would raise on the way out of a scan.
         """
+        keep_cached = {self._model_key(name) for name in keep_cached}
         for name in keep_cached:
             if name in self.models:
                 self.unload_model(name, reclaim=False)

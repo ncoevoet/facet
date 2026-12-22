@@ -300,6 +300,11 @@ class TestLoaderLayer:
         order = manager._eviction_order(['qrealign', 'liqe'], ['qrealign_quality', 'liqe'])
         assert order == ['liqe', 'qrealign']
 
+    def test_unload_all_keeps_qrealign_cached_under_its_other_name(self, manager):
+        manager.models, manager._cpu_cache = {}, {'qrealign': object()}
+        manager.unload_all(keep_cached=('qrealign_quality',))
+        assert list(manager._cpu_cache) == ['qrealign']
+
     def test_build_face_analyzer_refuses(self, commercial, poison):
         from models.model_manager import build_face_analyzer
         with pytest.raises(LicenceError):
