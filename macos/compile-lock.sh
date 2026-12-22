@@ -3,8 +3,8 @@
 # The shared locks are constraints, so every version they pin is the version the
 # Windows and Docker builds test. opencv-python is left out: it and
 # opencv-python-headless install into the same cv2/ folder (see install.sh step 9),
-# and the app needs only the headless build. The test-only pytest plugins are left out
-# too (pytest itself stays: pyiqa imports it).
+# and the app needs only the headless build. pytest, its plugins and what only they need
+# are left out too.
 set -eu
 cd "$(dirname "$0")"
 TARGET="--python-version 3.12 --python-platform aarch64-apple-darwin"
