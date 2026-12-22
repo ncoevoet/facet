@@ -19,7 +19,7 @@ MACOSX_DEPLOYMENT_TARGET=15.0 uv pip compile --no-config requirements.in \
     --generate-hashes --no-annotate --no-header --quiet \
     $EXCLUDES \
     -o requirements.lock.txt "$@"
-# What the source-only packages (filterpy, openai-clip, reverse-geocoder) need to build, at
+# What the source-only packages (filterpy, reverse-geocoder) need to build, at
 # the lock's own versions, so setup checks a hash for every file it downloads.
 printf 'setuptools\nnumpy\n' | uv pip compile --no-config - -c requirements.lock.txt $TARGET \
     --generate-hashes --no-annotate --no-header --quiet -o build-constraints.txt
