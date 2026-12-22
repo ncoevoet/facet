@@ -7,6 +7,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { PersonOption } from './gallery.store';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { i18nKeys } from '../../core/i18n/keys';
@@ -26,7 +27,7 @@ import type { components } from '../../core/api/schema';
     MatInputModule,
     MatIconModule,
     MatTooltipModule,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     TranslatePipe,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -99,7 +100,7 @@ import type { components } from '../../core/api/schema';
               class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-[var(--mat-sys-surface-container-high)] transition-colors text-left w-full cursor-pointer"
               (click)="dialogRef.close({ kind: 'select', person })"
             >
-              <img
+              <img appFaceFallback
                 [src]="person.id | personThumbnailUrl"
                 [alt]="person.name"
                 class="w-14 h-14 rounded-full object-cover border border-neutral-700"

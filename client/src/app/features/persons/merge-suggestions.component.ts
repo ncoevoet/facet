@@ -17,6 +17,7 @@ import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
@@ -44,7 +45,7 @@ type SuggestionPerson = MergeSuggestion['person1'];
     MatDialogModule,
     MatSnackBarModule,
     TranslatePipe,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     FixedPipe,
     NgTemplateOutlet,
   ],
@@ -109,7 +110,7 @@ type SuggestionPerson = MergeSuggestion['person1'];
                   (click)="mergeInto(suggestion, suggestion.person1)"
                 >
                   <div class="relative w-full aspect-[4/3] rounded-xl bg-[var(--mat-sys-surface-container)] overflow-hidden">
-                    <img
+                    <img appFaceFallback
                       [src]="suggestion.person1.id | personThumbnailUrl"
                       class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       [alt]="suggestion.person1.name || (I18N.persons.unnamed | translate)"
@@ -143,7 +144,7 @@ type SuggestionPerson = MergeSuggestion['person1'];
                   (click)="mergeInto(suggestion, suggestion.person2)"
                 >
                   <div class="relative w-full aspect-[4/3] rounded-xl bg-[var(--mat-sys-surface-container)] overflow-hidden">
-                    <img
+                    <img appFaceFallback
                       [src]="suggestion.person2.id | personThumbnailUrl"
                       class="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       [alt]="suggestion.person2.name || (I18N.persons.unnamed | translate)"

@@ -15,6 +15,7 @@ import pytest
 
 from config.scoring_config import ScoringConfig
 from diagnostics import _info, _ok, _section, _warn, run_doctor
+from analyzers.face_blendshapes import MEDIAPIPE_PIN
 from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 from utils import system_memory
 
@@ -898,17 +899,13 @@ class TestDoctorListsWhatIsRouted:
         'legacy': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
                    'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '8gb': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
-                'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                'qrealign_native'],
+                'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '12gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '16gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '24gb': ['topiq', 'siglip2', 'qwen3_5_4b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
     }
 
     @staticmethod
@@ -1764,11 +1761,41 @@ class TestMediapipeRuntimeLine:
         assert "[--] MediaPipe runtime: not installed" in out
         assert "Config notices" in out
 
-    def test_disabled_skips_the_probe(self, capsys, tmp_path, monkeypatch):
-        def _boom(*a, **k):
-            raise AssertionError("a disabled blendshape stage must not be probed")
+    @pytest.mark.parametrize("config", [{}, {"face_detection": {"blendshapes": {"enabled": False}}}])
+    @pytest.mark.parametrize("installed", ["0.10.35", "0.10.33.post1"])
+    def test_newer_than_the_pin_warns_without_probing(self, capsys, tmp_path, monkeypatch, installed, config):
+        probes = []  # recorded, not raised: run_doctor's `except Exception` would swallow an AssertionError
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: probes.append(a) or ("ok", "loads"))
+        monkeypatch.setattr("analyzers.face_blendshapes._platform_tag", lambda: ("linux", "x86_64"))
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: installed)
+        self._doctor(tmp_path, config)
+        out = capsys.readouterr().out
+        assert f"[!!] MediaPipe runtime: {installed} is not known to be free" in out
+        assert f"pip install mediapipe=={MEDIAPIPE_PIN} --no-deps" in out
+        assert probes == []
 
-        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime", _boom)
+    @pytest.mark.parametrize("tag", [("linux", "aarch64"), ("win32", "arm64"), ("darwin", "x86_64")])
+    def test_newer_than_the_pin_without_a_pinned_wheel_offers_uninstall(self, capsys, tmp_path, monkeypatch, tag):
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: "1.5.0")
+        monkeypatch.setattr("analyzers.face_blendshapes._platform_tag", lambda: tag)
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "run: pip uninstall mediapipe" in out
+        assert "pip install mediapipe" not in out
+
+    @pytest.mark.parametrize("installed", ["0.10.33", "0.10.31"])
+    def test_the_pin_or_older_is_probed(self, capsys, tmp_path, monkeypatch, installed):
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: installed)
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime", lambda *a, **k: ("ok", "loads"))
+        self._doctor(tmp_path)
+        assert "[OK] MediaPipe runtime: loads" in capsys.readouterr().out
+
+    def test_disabled_skips_the_probe(self, capsys, tmp_path, monkeypatch):
+        probes = []
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: probes.append(a) or ("ok", "loads"))
         self._doctor(tmp_path, {"face_detection": {"blendshapes": {"enabled": False}}})
         out = capsys.readouterr().out
         assert "[--] MediaPipe runtime: disabled by face_detection.blendshapes.enabled" in out
+        assert probes == []

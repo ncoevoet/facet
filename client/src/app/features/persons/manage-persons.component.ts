@@ -28,6 +28,7 @@ import { PageHelpService } from '../../core/services/page-help.service';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PersonThumbnailUrlPipe, FaceThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { PersonCardComponent, Person } from '../../shared/components/person-card/person-card.component';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
@@ -72,7 +73,7 @@ export interface SplitPersonResult {
 
 @Component({
   selector: 'app-merge-target-dialog',
-  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe],
+  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe, FaceFallbackDirective],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <h2 mat-dialog-title class="truncate" [matTooltip]="I18N.persons.select_merge_target | translate">{{ I18N.persons.select_merge_target | translate }}</h2>
@@ -88,7 +89,7 @@ export interface SplitPersonResult {
             [class.hover:bg-[var(--mat-sys-surface-container-high)]]="selectedTarget !== person.id"
             (click)="selectedTarget = person.id">
             @if (person.face_thumbnail) {
-              <img [src]="person.id | personThumbnailUrl" class="w-16 h-16 rounded-full object-cover" [alt]="person.name || (I18N.persons.unnamed | translate)" />
+              <img appFaceFallback [src]="person.id | personThumbnailUrl" class="w-16 h-16 rounded-full object-cover" [alt]="person.name || (I18N.persons.unnamed | translate)" />
             } @else {
               <div class="w-16 h-16 rounded-full bg-[var(--mat-sys-surface-container-high)] flex items-center justify-center">
                 <mat-icon class="opacity-40">person</mat-icon>
@@ -161,7 +162,7 @@ export class NewPersonDialogComponent {
     MatProgressSpinnerModule,
     MatTooltipModule,
     TranslatePipe,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -186,7 +187,7 @@ export class NewPersonDialogComponent {
               [attr.aria-pressed]="selectedIds().has(face.id)"
               [attr.aria-label]="I18N.persons.split_select_face | translate:{ index: i + 1 }"
               (click)="toggle(face.id)">
-              <img [src]="face.id | faceThumbnailUrl" alt="" class="w-24 h-24 object-cover" />
+              <img appFaceFallback [src]="face.id | faceThumbnailUrl" alt="" class="w-24 h-24 object-cover" />
               @if (selectedIds().has(face.id)) {
                 <span class="absolute top-1 right-1 bg-blue-500 text-white rounded-full flex items-center justify-center w-5 h-5">
                   <mat-icon class="!text-sm !w-4 !h-4 leading-4">check</mat-icon>

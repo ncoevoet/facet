@@ -6,6 +6,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { FaceThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { i18nKeys } from '../../core/i18n/keys';
@@ -25,7 +26,7 @@ interface PhotoFace {
     MatIconModule,
     MatProgressSpinnerModule,
     MatTooltipModule,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
     TranslatePipe,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -42,7 +43,7 @@ interface PhotoFace {
             <button
               class="relative rounded-full overflow-hidden border-2 border-transparent hover:border-[var(--mat-sys-primary)] transition-colors cursor-pointer"
               (click)="dialogRef.close(face)">
-              <img [src]="face.id | faceThumbnailUrl"
+              <img appFaceFallback [src]="face.id | faceThumbnailUrl"
                    alt=""
                    class="w-28 h-28 object-cover" />
             </button>

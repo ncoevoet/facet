@@ -1469,7 +1469,7 @@
         "aesthetic_iaa_range": "Merito artistico, valutato da TOPIQ IAA addestrato su AVA (0–10); distinto dalla qualità tecnica. Ideale per arte e scatti creativi.",
         "face_quality_iqa_range": "Qualità dell'area del volto, valutata da TOPIQ NR-Face (0–10). Una foto senza volto non ha valore.",
         "liqe_range": "Qualità complessiva dell'immagine, valutata da LIQE (0–10), che diagnostica anche difetti come mosso, sovraesposizione e rumore.",
-        "qrealign_range": "Punteggio estetico di Q-ReAlign (0–10). Attivo per impostazione predefinita sui profili 8gb, 12gb, 16gb e 24gb.",
+        "qrealign_range": "Punteggio estetico di Q-ReAlign (0–10). Disattivato per impostazione predefinita: imposta iqa_extended.qrealign su true o assegnagli un peso in una categoria (profilo 8gb o superiore). In modalità commerciale si attiva automaticamente.",
         "aesthetic_v25_range": "Attrattiva estetica, valutata da Aesthetic Predictor v2.5 (0–10). Disattivato per impostazione predefinita e deprecato a favore di Q-ReAlign.",
         "deqa_range": "Qualità dell'immagine, valutata da DeQA-Score (0–10). Disattivato per impostazione predefinita.",
         "face_count_range": "Numero di volti rilevati da InsightFace nella foto.",

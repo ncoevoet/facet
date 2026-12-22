@@ -4,6 +4,8 @@ Facet database package.
 Re-exports public API for backwards-compatible imports.
 """
 
+import library_telemetry  # noqa: F401  (before any library that reads these variables)
+
 from db.connection import get_connection, apply_pragmas, DEFAULT_DB_PATH
 from db.connection_pool import ConnectionPool, get_pool, get_pooled_connection
 from db.schema import (

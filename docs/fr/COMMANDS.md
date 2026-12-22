@@ -203,7 +203,7 @@ Ces commandes mettent à jour des métriques ou dérivent de nouvelles données 
 | `python facet.py --recompute-saliency [chemins]` | `[GPU]` Recalcule la saillance du sujet à partir des miniatures stockées ; `--force` refait tout. Des chemins (fichiers ou dossiers) limitent le recalcul aux photos stockées dessous |
 | `python facet.py --recompute-composition-cpu` | Recalcule la composition, basé sur des règles (CPU, tout profil) |
 | `python facet.py --recompute-composition-gpu` | `[GPU]` Recalcule la composition avec SAMP-Net |
-| `python facet.py --recompute-iqa` | `[GPU]` Remplit les scores TOPIQ IAA, NR-Face et LIQE manquants à partir des miniatures stockées. Fonctionne sur tous les profils ; sur CPU (`legacy`), c'est bien plus lent. Traite par lots, donc la mémoire reste stable sur les grandes bibliothèques ; on peut l'interrompre et le relancer sans risque. |
+| `python facet.py --recompute-iqa` | `[GPU]` Remplit les scores TOPIQ IAA, NR-Face et LIQE manquants à partir des miniatures stockées. Fonctionne sur tous les profils ; sur CPU (`legacy`), c'est bien plus lent. Traite par lots, donc la mémoire reste stable sur les grandes bibliothèques ; on peut l'interrompre et le relancer sans risque. Remplit aussi Q-ReAlign quand [`iqa_extended.qrealign` est activé](CONFIGURATION.md#niveau-iqa-étendu-optionnel). |
 | `python facet.py --detect-text` | Lit le texte présent dans l'image vers `ocr_text` pour que la recherche le trouve (optionnel, voir la note) |
 | `python facet.py --recompute-text` | Relance l'OCR sur toute la bibliothèque |
 | `python facet.py --recompute-colors` | Extrait la teinte dominante et la température chaude/froide vers `dominant_hue` / `color_temp` (CPU, rapide) |
@@ -307,7 +307,7 @@ Quand un modèle ne peut pas noter une photo :
 - **Placement du sujet** : score de règle des tiers pour le centroïde du sujet.
 - **Séparation de l'arrière-plan** : contraste de contour entre le sujet et l'arrière-plan (qualité du bokeh).
 
-La saillance s'exécute sur tous les profils ; `legacy` l'exécute sur CPU, plus lentement. `--recompute-saliency` fonctionne avec le volume de la bibliothèque hors ligne et est reprenable. Sur CUDA, la taille de lot suit la VRAM libre (environ 2,4 GiB par image à 1024 px, de 1 à 8 images) et est divisée par deux après une erreur de mémoire insuffisante.
+La saillance s'exécute sur tous les profils ; `legacy` l'exécute sur CPU, plus lentement. `--recompute-saliency` fonctionne avec le volume de la bibliothèque hors ligne et est reprenable. Les cartes graphiques (CUDA) et le CPU traitent une photo à la fois : sur une carte de 16 Go, sur 96 photos, une par une a pris 0,21 s par photo avec un pic de 2,32 GiB de VRAM réservée, et quatre par quatre 0,20 s avec 8,06 GiB. Les ordinateurs Apple en traitent au plus deux ; si la mémoire ne suffit pas pour une paire, ses photos sont reprises une par une.
 
 - **Une photo en échec** est journalisée en ERROR et rien n'est écrit. Une photo jamais notée reste à NULL et est reprise par le prochain `--recompute-saliency` ; une photo qui avait déjà une saillance garde ses valeurs, même avec `--recompute-saliency --force`. Une nouvelle analyse complète (par exemple `python facet.py --force`) stocke NULL pour elle.
 - **Une photo sans sujet** stocke NULL pour la netteté, le placement et la séparation, une prééminence de 0.0 et un `subject_bbox` NULL (et un `power_point_score` NULL issu de l'étape de composition). C'est définitif : elle n'est plus mesurée.

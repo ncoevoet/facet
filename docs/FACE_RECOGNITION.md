@@ -263,17 +263,21 @@ Two backends produce them on the same scale:
 
 MediaPipe is optional, and the macOS app does not include it.
 
-**Docker.** Every published x86_64 image ships MediaPipe 0.10.35 with the GLES/EGL libraries it needs. Nothing to install. An ARM local build (`docker compose build`) skips it, because MediaPipe has no aarch64 wheel; those builds use landmark geometry.
+Facet pins 0.10.33 because newer wheels (Windows, macOS and Linux) send usage statistics to Google and cannot be told not to ([MediaPipe issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)), so do not upgrade it.
+
+**Docker.** Every x86_64 image published after v1.33.1 ships MediaPipe 0.10.33 with the GLES/EGL libraries it needs. Nothing to install. An ARM local build (`docker compose build`) skips it, because the pinned 0.10.33 has no aarch64 wheel; those builds use landmark geometry.
 
 **Native install.** Install it **without** its bundled `opencv-contrib-python`,
 which would clash with Facet's `opencv-python` (both provide `cv2`):
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 Never run a plain `pip install mediapipe`.
+
+Where 0.10.33 has no wheel (ARM Windows or Linux, Intel Macs), run `pip uninstall mediapipe` instead and do not install matplotlib for it.
 
 On Linux, MediaPipe also needs the GLES and EGL system libraries. On Debian or Ubuntu:
 
@@ -286,8 +290,8 @@ Without them the import works but the face landmarker fails with `libGLESv2.so.2
 **Check it.** Run `python facet.py --doctor` (Docker: `docker compose exec -u facet facet python facet.py --doctor`) and read the `MediaPipe runtime` line:
 
 - `[OK]`: the face landmarker loads. If the model bundle is not downloaded yet, the line says the native library loads and the bundle follows on the first face pass.
-- `[!!]`: MediaPipe is installed but cannot run. The line gives the error and the fix.
-- info: MediaPipe is not installed, or `face_detection.blendshapes.enabled` is `false`.
+- `[!!]`: MediaPipe is installed but cannot run, or is newer than the pinned 0.10.33 and so not known to be free of the usage-statistics uploader. The line says which and gives the fix.
+- info: MediaPipe is not installed, or `face_detection.blendshapes.enabled` is `false` (a newer version still gets `[!!]`).
 
 The `MediaPipe face_landmarker` line next to the model licences only checks the licence. It does not load anything.
 

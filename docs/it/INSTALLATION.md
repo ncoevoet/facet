@@ -542,7 +542,7 @@ negli extra `faces-insightface` e `iqa` e in `requirements.restricted.txt` (più
 |------|---------|
 | Tutto (predefinito) | `bash install.sh`, oppure `pip install -e .[all]` |
 | Sicuro per uso commerciale | `bash install.sh --commercial` |
-| Sicuro per uso commerciale, a mano | `pip install -r requirements.txt`, poi `pip install -e .[commercial]` e `pip install mediapipe==0.10.35 --no-deps` |
+| Sicuro per uso commerciale, a mano | `pip install -r requirements.txt`, poi `pip install mediapipe==0.10.33 --no-deps` e `pip install -e .[commercial]` |
 | Sicuro per uso commerciale, Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` e l'extra `faces-insightface` installano `onnxruntime` per CPU.
@@ -551,7 +551,8 @@ negli extra `faces-insightface` e `iqa` e in `requirements.restricted.txt` (più
   e le immagini CUDA lo fanno già.
 - Installa sempre `mediapipe` con `--no-deps`, altrimenti il suo `opencv-contrib-python` installa due volte
   il namespace `cv2`. L'extra `commercial` dichiara le sue dipendenze di runtime (`absl-py`,
-  `flatbuffers`).
+  `flatbuffers`, `matplotlib`).
+  Dove la 0.10.33 non ha una wheel (Windows o Linux su ARM, Mac Intel), esegui invece `pip uninstall mediapipe` e non installare matplotlib per esso.
 - `python-ofiq` (binding OFIQ per la qualità del volto) ha wheel solo per Linux x86-64 e macOS arm64.
   Installalo a mano con `pip install python-ofiq` dove disponibile.
 
@@ -798,19 +799,18 @@ memory» invece di andare in swap, il che è meglio di un Mac che si blocca.
 impostazione predefinita, perché il caricamento concorrente può far andare in crash una scansione su MPS. Nulla da configurare; imposta
 tu stesso `HF_DEACTIVATE_ASYNC_LOAD=0` per riavere il caricamento concorrente.
 
-**2. Disattiva i due modelli opzionali più pesanti.** Aggiungi solo queste chiavi a
+**2. Disattiva il modello opzionale più pesante.** Aggiungi solo questa chiave a
 `scoring_config.json`:
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` disattiva il rilevamento del soggetto; `qrealign` disattiva un modello di qualità
-aggiuntivo. Estetica, composizione, volti e qualità tecnica vengono comunque valutati. Usa la chiave del profilo del tuo
+`saliency_enabled` disattiva il rilevamento del soggetto. Estetica, composizione, volti e qualità tecnica vengono comunque valutati. Usa la chiave del profilo del tuo
 Mac: `"16gb"` con 32-47GB, `"24gb"` con 48GB e oltre.
+Se hai attivato Q-ReAlign o gli hai assegnato un peso, `"iqa_extended": {"qrealign": false}` disattiva anche quello; togli anche il peso, altrimenti la sua quota va persa in quei punteggi.
 
 **3. Elabora meno foto alla volta:**
 
@@ -857,15 +857,15 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
 | TOPIQ NR-Face (qualità del volto supplementare) | 376 MB | tutti |
 | LIQE (qualità/distorsione supplementare) | 708 MB | tutti |
 | timm resnet50.a1_in1k (backbone PyIQA condiviso) | 102 MB | tutti |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **attivo per impostazione predefinita** (`"auto"`) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo se serve** (`true`, un peso di categoria o la modalità commerciale); con `true` o in modalità commerciale anche `legacy` |
 
 1. Qwen2-VL-2B si carica solo se imposti `composition_model: "qwen2-vl-2b"` **e**
    `processing.mode: "single-pass"`, sostituendo SAMP-Net/U2-Net-P. Fuori dalla modalità commerciale
    funziona solo su `legacy`/`8gb`: su `12gb`/`16gb`/`24gb` il single-pass ricade sul multi-pass,
    che non ha un pass Qwen2-VL.
 
-Totali per profilo (download): `legacy` 4,69 GB · `8gb` 6,93 GB · `12gb`/`16gb` 14,55 GB ·
-`24gb` 19,32 GB · `24gb` con composizione Qwen2-VL 23,56 GB (solo modalità commerciale, vedi nota 1).
+Totali per profilo (download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
+`24gb` 17,09 GB · `24gb` con composizione Qwen2-VL 23,56 GB (solo modalità commerciale, vedi nota 1; Q-ReAlign compreso). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
 Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
@@ -879,7 +879,7 @@ Modelli facoltativi, non inclusi nei totali:
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16,41 GB | disattivato per impostazione predefinita |
 | Backbone SigLIP so400m-patch14-384 (`iqa_extended.aesthetic_v25`) | 3,515 GB | disattivato per impostazione predefinita, **deprecato** (preferisci `qrealign`) |
 | Helsinki-NLP OPUS-MT, per lingua di destinazione (traduzione delle didascalie) | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | solo per le lingue che abiliti |
-| MediaPipe `face_landmarker.task` | 3,76 MB | al primo passaggio sui volti, quando `mediapipe` è installato (le immagini Docker x86_64 lo includono) |
+| MediaPipe `face_landmarker.task` | 3,76 MB | al primo passaggio sui volti, quando `mediapipe` è installato (le immagini Docker x86_64 pubblicate dopo la v1.33.1 lo includono) |
 
 `reverse_geocoder` non richiede download; i suoi dati sono inclusi nella wheel.
 
