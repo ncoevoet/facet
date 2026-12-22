@@ -114,8 +114,8 @@ def route_models(config: dict, profile: dict, extended: Dict[str, bool],
             continue
         models.append(supp_model)
 
-    # Extended-IQA tier (config-gated: qrealign defaults to "auto" -> on for
-    # every profile but legacy; aesthetic_v25/deqa are OFF by default). Each
+    # Extended-IQA tier (config-gated: qrealign defaults to "auto", see
+    # config.scoring_config.resolve_qrealign; aesthetic_v25/deqa are OFF by default). Each
     # scorer writes its own dedicated column (see PYIQA_COLUMN_MAP); they are
     # in the supplementary set so a load/VRAM failure skips the pass instead
     # of aborting the scan.

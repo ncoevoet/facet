@@ -4,6 +4,8 @@ Facet utilities package.
 Re-exports all public functions and classes for backwards-compatible imports.
 """
 
+import library_telemetry  # noqa: F401  (before any library that reads these variables)
+
 from utils.image_loading import (
     load_image_from_path, load_image_and_thumbnail, load_image_for_face_crop, load_display_image,
     thumbnail_source,

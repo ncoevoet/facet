@@ -17,6 +17,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
 import { FaceThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { i18nKeys, I18N } from '../../core/i18n/keys';
 import { isUnnamedPerson, sameName } from '../../shared/utils/person-name';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
@@ -130,7 +131,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
     MatTooltipModule,
     TranslatePipe,
     PluralKeyPipe,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
     PersonThumbnailUrlPipe,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -140,7 +141,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
     </h2>
     <mat-dialog-content class="!flex !flex-col gap-3 min-w-[320px] min-h-[160px]">
       <div data-target-person class="flex items-center gap-3">
-        <img [src]="data.personId | personThumbnailUrl" alt="" class="w-14 h-14 rounded-full object-cover shrink-0 border-2 border-[var(--mat-sys-primary)]" />
+        <img appFaceFallback [src]="data.personId | personThumbnailUrl" alt="" class="w-14 h-14 rounded-full object-cover shrink-0 border-2 border-[var(--mat-sys-primary)]" />
         <div class="flex flex-col min-w-0">
           <span class="font-medium truncate">
             {{ displayName() }}
@@ -230,7 +231,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
           <div class="text-xs uppercase tracking-wider text-[var(--mat-sys-on-surface-variant)]">{{ I18N.persons.find_more_similar_groups | translate }}</div>
           @for (g of groups(); track g.person_id) {
             <div class="flex items-center gap-3 rounded-lg px-2 py-1 bg-[var(--mat-sys-surface-container)]" [attr.data-group]="g.person_id">
-              <img [src]="g.person_id | personThumbnailUrl" alt="" class="w-12 h-12 rounded-full object-cover shrink-0" />
+              <img appFaceFallback [src]="g.person_id | personThumbnailUrl" alt="" class="w-12 h-12 rounded-full object-cover shrink-0" />
               <div class="flex flex-col min-w-0 flex-1 text-sm">
                 <span class="font-medium truncate">{{ g.name || (I18N.persons.find_more_unnamed_group | translate) }}</span>
                 <span class="opacity-70">
@@ -284,7 +285,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
               [attr.aria-label]="(I18N.persons.find_more_select_face_detail | translate:{ index: i + 1, percent: row.percent, strength: ((row.strong ? I18N.persons.find_more_strong : I18N.persons.find_more_possible) | translate) }) + (row.fromName ? ', ' + (I18N.persons.find_more_from | translate:{ name: row.fromName }) : '')"
               (click)="onFaceClick(i, $event)"
               (keydown.space)="onFaceSpace(row.face_id, $event)">
-              <img [src]="row.face_id | faceThumbnailUrl" alt="" class="w-full aspect-square object-cover block" />
+              <img appFaceFallback [src]="row.face_id | faceThumbnailUrl" alt="" class="w-full aspect-square object-cover block" />
               <span class="absolute top-1 left-1 rounded px-1 text-[0.625rem] font-semibold"
                     [matTooltip]="(row.strong ? I18N.persons.find_more_strong_help : I18N.persons.find_more_possible_help) | translate"
                     [class]="row.strong ? 'bg-green-700 text-white' : 'bg-black/60 text-white'">

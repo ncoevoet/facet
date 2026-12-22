@@ -153,7 +153,10 @@
     "iqa_extended": {
       "type": "object",
       "properties": {
-        "qrealign": { "enum": [true, false, "auto"] },
+        "qrealign": {
+          "enum": [true, false, "auto"],
+          "description": "auto (default): off on legacy; on the other profiles on only in commercial licensing mode or when a category has qrealign_percent above 0"
+        },
         "qrealign_size": { "enum": ["mini", "lite"] },
         "aesthetic_v25": { "type": "boolean" },
         "deqa": { "type": "boolean" }

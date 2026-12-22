@@ -44,7 +44,7 @@ from scipy.stats import binom
 from db import DEFAULT_DB_PATH, get_connection
 from config import ScoringConfig
 from config.percentile_normalizer import PercentileNormalizer
-from config.scoring_config import resolve_scoring_config_path
+from config.scoring_config import resolve_qrealign, resolve_scoring_config_path
 from config_resolve import load_resolved
 from optimization.learning_policy import deferred_if_external
 from db.scoring_overrides import get_photo_scoring_overrides
@@ -1082,14 +1082,23 @@ class WeightOptimizer:
         # (e.g. DB-column-named keys a pre-alignment apply may have left behind).
         # get_weights treats every '*_percent' as a weight and renormalizes over
         # them, so cruft would silently dilute the real metrics.
-        valid_metric_keys = set(SCORING_METRIC_KEYS) | {'quality'}
+        valid_metric_keys = set(SCORING_METRIC_KEYS) | {'quality', 'qrealign'}
         # Keep config-enabled extended-IQA metrics: build_metric_vector exposes
         # qrealign/aesthetic_v25/deqa to the aggregate only when their
         # iqa_extended flag is on, so a user who enabled and weighted one must
-        # not have that weight stripped here as if it were cruft.
+        # not have that weight stripped here as if it were cruft. qrealign's key
+        # always stays (its weight is what switches "auto" on), at 0 while off so
+        # an unserved weight cannot dilute the rest. That is read from the file
+        # as it is now: the weight may have been saved since this run started.
         try:
             ext = self.cfg.get_extended_iqa_settings()
-            valid_metric_keys |= {k for k in ('qrealign', 'aesthetic_v25', 'deqa') if ext.get(k)}
+            valid_metric_keys |= {k for k in ('aesthetic_v25', 'deqa') if ext.get(k)}
+            if ('qrealign_percent' in cat_weights
+                    and not resolve_qrealign(config, self.cfg._resolved_vram_profile())):
+                if cat_weights['qrealign_percent']:
+                    logger.warning("Q-ReAlign is off: qrealign_percent of %s is set to 0 (was %s)",
+                                   category, cat_weights['qrealign_percent'])
+                cat_weights['qrealign_percent'] = 0
         except Exception:
             pass
         for key in [k for k in cat_weights

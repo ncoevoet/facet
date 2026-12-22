@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 import licensing
+from library_telemetry import disable_onnxruntime_telemetry
 from analyzers.image_cache import laplacian_variance
 
 logger = logging.getLogger("facet.face_analyzer")
@@ -53,6 +54,7 @@ class FaceAnalyzer:
                 from utils.device import preload_cuda_runtime_libraries
                 preload_cuda_runtime_libraries()
             from insightface.app import FaceAnalysis
+            disable_onnxruntime_telemetry()
             # IMPORTANT: We include 'recognition' for face embeddings used in clustering
             allowed = ['detection', 'landmark_2d_106', 'recognition']
             if enable_3d_landmarks:
