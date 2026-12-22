@@ -1,5 +1,6 @@
 """The shared SigLIP loader requests fp16 only on CUDA, and every site uses it."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from utils.device import HUB_KERNELS_ENV
 from utils.siglip import load_siglip_model
 
 
@@ -56,6 +58,19 @@ def test_cpu_path_needs_no_torch(monkeypatch):
     out = load_siglip_model('m', 'cpu')
     assert out is model
     assert 'dtype' not in auto.from_pretrained.call_args.kwargs
+
+
+def test_loader_keeps_hub_kernels_off():
+    """A caller that never imports ``utils.device`` itself still gets its default.
+
+    ``scripts/compute_aesthetic_clip.py`` is one. This needs a fresh interpreter: here
+    ``utils.device`` is already imported.
+    """
+    env = {name: value for name, value in os.environ.items() if name != HUB_KERNELS_ENV}
+    code = f'import os, utils.siglip; print(os.environ.get({HUB_KERNELS_ENV!r}))'
+    out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parent.parent, env=env, check=True).stdout
+    assert out.strip() == '0'
 
 
 # Every file allowed to call ``AutoModel.from_pretrained`` for SigLIP itself.

@@ -13,6 +13,9 @@ from __future__ import annotations
 
 from typing import Any
 
+# Imported for its environment defaults: it keeps transformers' Hub kernels off.
+import utils.device  # noqa: F401
+
 
 def load_siglip_model(model_name: str, device: str):
     """Load a transformers SigLIP model onto ``device`` in eval mode.

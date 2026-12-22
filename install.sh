@@ -270,7 +270,7 @@ ok "Dependencies installed"
 
 # --- Step 7: Install transformers + accelerate (needed for 8gb+ profiles) ---
 info "Installing transformers + accelerate..."
-"${INSTALLER[@]}" "transformers>=5.3.0,<5.16" "accelerate>=0.25.0"
+"${INSTALLER[@]}" "transformers>=5.3.0,<5.26" "accelerate>=0.25.0"
 ok "Transformers installed"
 
 # --- Step 8: Install ONNX Runtime (insightface only; skipped with --commercial) ---

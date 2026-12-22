@@ -14,6 +14,13 @@ from typing import Any, NamedTuple
 # module and import this module before torch in Facet's lazy loaders.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
+# transformers 5.25 swaps model layers for "kernels" that it downloads from the Hugging Face
+# Hub while loading a model. That fetches code during a scan, and changed the tags of 10 of 63
+# test photos and the category of 2, so keep it off unless the user turns it on. transformers
+# reads this at each load.
+HUB_KERNELS_ENV = "USE_HUB_KERNELS"
+os.environ.setdefault(HUB_KERNELS_ENV, "0")
+
 MPS_HIGH_WATERMARK_ENV = "PYTORCH_MPS_HIGH_WATERMARK_RATIO"
 MPS_LOW_WATERMARK_ENV = "PYTORCH_MPS_LOW_WATERMARK_RATIO"
 TORCH_DEFAULT_MPS_LOW_WATERMARK = 1.4
