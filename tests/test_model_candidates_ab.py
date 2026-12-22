@@ -1141,6 +1141,13 @@ def test_parent_timeout_without_records_and_crashes_are_failed(tmp_path, monkeyp
     assert mc.load_units(str(run))["cpu|quality|liqe"]["state"] == "failed:exit--9"
 
 
+def test_a_worker_the_system_killed_is_a_crash_not_a_timeout(tmp_path, monkeypatch):
+    run, args, job = _job_setup(tmp_path, monkeypatch, code=-9)      # SIGKILL on Linux, e.g. out of memory
+    mc.run_job(args, job, str(run))
+    rec = mc.load_units(str(run))["cpu|quality|liqe"]
+    assert rec["state"] == "failed:exit--9" and not rec.get("timed_out")
+
+
 def test_parent_crash_keeps_the_earlier_peaks(tmp_path, monkeypatch):
     run, args, job = _job_setup(tmp_path, monkeypatch, code=3)
     (run / "units.jsonl").write_text(json.dumps({"model": "cpu|quality|liqe", "state": "scored",

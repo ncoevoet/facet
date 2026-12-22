@@ -2321,12 +2321,13 @@ def run_job(args, job, run_dir):
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, f"{job.tier}_{job.slot}_{job.unit}.log")
     log.info("worker %s/%s/%s", job.tier, job.slot, job.unit)
+    timed_out = False      # not read from the exit code: on Linux -9 is also a worker the system killed
     with open(log_path, "w") as lf:
         try:
             code = subprocess.run(cmd, env=worker_env(os.environ, tier), stdout=lf, stderr=subprocess.STDOUT,
                                   timeout=args.max_minutes_per_candidate * 60 + 600).returncode
         except subprocess.TimeoutExpired:
-            code = -9
+            code, timed_out = -9, True
     key = composite_key(job.tier, job.slot, job.unit)
     wrote = load_units(run_dir).get(key)
     if code == 0 or (wrote and wrote["state"].startswith("failed")):
@@ -2341,7 +2342,7 @@ def run_job(args, job, run_dir):
     with open(log_path, errors="replace") as lf:
         tail = "\n".join(lf.read().splitlines()[-8:])
     rec = {"model": key, "tier": job.tier, "slot": job.slot, "unit": job.unit, "error": tail, "libs": lib_versions()}
-    if code == -9 and n_have:      # the parent's timeout with photos on disk is a partial unit, not a crash
+    if timed_out and n_have:       # the parent's timeout with photos on disk is a partial unit, not a crash
         rec.update(state="scored", timed_out=True)
     else:
         rec["state"] = f"failed:exit-{code}"
