@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reads pull requests as a second reviewer. It never approves, blocks or pushes: the
+# maintainer's review and the required CI checks decide what merges.
+# It picks up CLAUDE.md, AGENTS.md and .claude/skills as review guidelines by default.
+reviews:
+  profile: chill
+  auto_approvals:
+    enabled: false
+  # Leave the author's PR description alone; the summary goes in CodeRabbit's own comment.
+  high_level_summary: false
+  high_level_summary_in_walkthrough: true
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+
+  auto_review:
+    # CI already resolves the locks, builds and tests these.
+    ignore_usernames:
+      - "dependabot[bot]"
+
+  path_filters:
+    # Generated files: a change belongs in their source or script.
+    - "!client/src/app/core/api/schema.d.ts"
+    - "!client/src/app/core/i18n/keys.ts"
+    - "!macos/requirements.lock.txt"
+    - "!macos/build-constraints.txt"
+    - "!testdb/reference_goldens/**"
+    - "!tests/fixtures/thumbnail_goldens_master.json"
+
+  path_instructions:
+    - path: "docs/{de,es,fr,it,pt,zh}/**"
+      instructions: >-
+        Translations of the English pages in docs/. Only report a fact, command, config key or
+        default that differs from the English page. Do not comment on wording or style.
+
+  # These push commits or open pull requests. Fixes stay with the author.
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+
+  pre_merge_checks:
+    # This project sets no docstring quota and no description template.
+    docstrings:
+      mode: "off"
+    description:
+      mode: "off"
+
+  tools:
+    # The project sets no rules for these. biome.json only holds the formatter's quote style;
+    # ESLint lints the client.
+    biome:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+
+chat:
+  art: false
+
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - files: ".claude/patterns/test-fixtures.md"
+        applyTo: "tests/**/*.py"
+      - files: ".claude/patterns/i18n-sync.md"
+        applyTo: "i18n/translations/*.json, client/src/app/**/*.{ts,html}"
+      - files: ".claude/patterns/panorama-detection.md"
+        applyTo: "utils/panorama.py, client/src/app/features/comparison/panorama-settings*"
+      - files: ".claude/patterns/new-metric-checklist.md"
+        applyTo: "db/schema.py, config/scoring_config.*, processing/scorer.py, processing/multi_pass.py"
+      - files: ".claude/patterns/vlm-model-change-checklist.md"
+        applyTo: "models/**/*.py, config/scoring_config.*, processing/multi_pass.py"
