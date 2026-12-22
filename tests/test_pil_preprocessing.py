@@ -12,6 +12,7 @@ from PIL import Image
 torch = pytest.importorskip("torch")
 pytest.importorskip("torchvision")
 transformers = pytest.importorskip("transformers")
+pytest.importorskip("transformers.image_processing_backends")  # not in the oldest supported releases
 
 from utils.pil_preprocessing import keep_channels_last  # noqa: E402
 
