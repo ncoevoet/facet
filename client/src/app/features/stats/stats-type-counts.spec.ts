@@ -24,15 +24,13 @@ describe('statistics category choices at cold startup', () => {
     ] });
     const http = TestBed.inject(HttpTestingController);
     const store = TestBed.inject(GalleryStore);
-    const beforeAuth = store.loadTypeCounts();
-    const stale = http.expectOne(req => req.url === '/api/type_counts');
     store.parkListingReads();
     TestBed.inject(StatsComponent);
+    const stale = http.expectOne(req => req.url === '/api/type_counts');
     TestBed.tick();
     status.set({ authenticated: true, user_id: 'owner', login_password_required: false });
     TestBed.tick();
     expect(stale.cancelled).toBe(true);
-    await beforeAuth;
     const current = http.expectOne(req => req.url === '/api/type_counts');
     current.flush({ types: [{ id: 'portrait', label: 'Portrait', count: 3 }, { id: 'landscape', label: 'Landscape', count: 2 }] });
     await vi.waitFor(() => expect(store.types().map(t => t.id)).toEqual(['portrait', 'landscape']));

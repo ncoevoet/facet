@@ -74,7 +74,7 @@ describe('selection, comparison, explicit review and history restore through rea
     http = TestBed.inject(HttpTestingController); router = TestBed.inject(Router); router.setUpLocationChangeListener(); store = TestBed.inject(GalleryStore);
     harness = await RouterTestingHarness.create('/?camera=Camera');
     const photosStarted = requested('/api/photos'); http.expectOne('/api/config').flush(config); await photosStarted;
-    const ready = requested('/api/type_counts'); http.expectOne(request => request.url === '/api/photos').flush(page(false)); await ready; await render();
+    const ready = requested('/api/filter_options/cameras'); http.expectOne(request => request.url === '/api/photos').flush(page(false)); await ready; await render();
   });
   afterEach(() => {
     TestBed.inject(MatDialog).closeAll(); sideData(); harness.fixture.destroy(); TestBed.resetTestingModule(); http.verify({ ignoreCancelled: true });

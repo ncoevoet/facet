@@ -6,7 +6,7 @@ train_ranker with live learned_scores coverage.
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from unittest import mock
 
 import pytest
@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import CurrentUser, get_optional_user
+from api.routers.ranker import EMBEDDED_COUNT_KEY
+from db.schema import init_database
 from optimization.personal_ranker import ranker_metrics_key
 
 _SCHEMA = """
@@ -174,3 +176,101 @@ def test_no_scope_global_default_unchanged():
         app.dependency_overrides.clear()
     assert resp.status_code == 200
     assert resp.json()["trained"] is False
+
+
+class TestEmbeddedCountIsNotRescanned:
+    """``embedded`` is counted once per embedding revision, never once per request."""
+
+    COUNT = "SELECT COUNT(*) FROM photos"
+
+    @pytest.fixture()
+    def library(self, tmp_path, client):
+        """``(status, execute, statements)`` over a real schema: one connection per request, like the app."""
+        path = str(tmp_path / "library.db")
+        init_database(path)
+        statements = []
+
+        def execute(sql, params=()):
+            with closing(sqlite3.connect(path)) as conn:
+                conn.execute(sql, params)
+                conn.commit()
+
+        def connect():
+            conn = sqlite3.connect(path, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.set_trace_callback(statements.append)
+            return closing(conn)
+
+        def status():
+            statements.clear()
+            with mock.patch("api.routers.ranker.get_db", connect):
+                response = client.get("/api/ranker/status")
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        for index in range(3):
+            execute("INSERT INTO photos (path, filename, clip_embedding) VALUES (?, ?, ?)",
+                    (f"/{index}.jpg", f"{index}.jpg", b"emb"))
+        execute("INSERT INTO photos (path, filename) VALUES ('/bare.jpg', 'bare.jpg')")
+        return status, execute, statements
+
+    def _counted(self, statements):
+        return any(statement.startswith(self.COUNT) for statement in statements)
+
+    def test_a_second_request_does_not_count_the_photos_again(self, library):
+        status, execute, statements = library
+        assert status()["embedded"] == 3
+        assert self._counted(statements)
+        # A commit that touches no embedding, such as a culling confirm, keeps the count.
+        execute("UPDATE photos SET is_rejected = 1 WHERE path = '/0.jpg'")
+        assert status()["embedded"] == 3
+        assert not self._counted(statements)
+
+    @pytest.mark.parametrize("sql, expected", [
+        ("INSERT INTO photos (path, filename, clip_embedding) VALUES ('/new.jpg', 'new.jpg', x'01')", 4),
+        ("INSERT OR REPLACE INTO photos (path, filename) VALUES ('/0.jpg', '0.jpg')", 2),
+        ("DELETE FROM photos WHERE path = '/0.jpg'", 2),
+        ("UPDATE photos SET clip_embedding = NULL WHERE path = '/0.jpg'", 2),
+        ("UPDATE photos SET clip_embedding = x'01' WHERE path = '/bare.jpg'", 4),
+    ])
+    def test_every_embedding_change_is_counted(self, library, sql, expected):
+        status, execute, _ = library
+        assert status()["embedded"] == 3
+        execute(sql)
+        assert status()["embedded"] == expected
+
+    @pytest.mark.parametrize("untrack", [
+        # Later changes no longer move the revision, so nothing says the stored count is still right.
+        ("DROP TRIGGER embedding_cache_photos_update",),
+        # Rebuilt without its triggers, changed, then tracked again under the same revision.
+        ("DROP TRIGGER embedding_cache_photos_update", "UPDATE photos SET clip_embedding = NULL WHERE path = '/1.jpg'",
+         "CREATE TRIGGER embedding_cache_photos_update AFTER UPDATE OF path, clip_embedding ON photos BEGIN "
+         "UPDATE embedding_cache_revision SET revision = lower(hex(randomblob(16))) WHERE id = 1; END"),
+    ])
+    def test_a_count_whose_tracking_was_interrupted_is_not_reused(self, library, untrack):
+        status, execute, _ = library
+        assert status()["embedded"] == 3
+        for sql in untrack:
+            execute(sql)
+        if len(untrack) == 1:
+            execute("UPDATE photos SET clip_embedding = NULL WHERE path = '/1.jpg'")
+        assert status()["embedded"] == 2
+        execute("UPDATE photos SET clip_embedding = NULL WHERE path = '/2.jpg'")
+        assert status()["embedded"] == 1
+
+    def test_an_unreadable_cached_value_is_recounted(self, library):
+        status, execute, _ = library
+        status()
+        execute("UPDATE stats_cache SET value = 'not json' WHERE key = ?", (EMBEDDED_COUNT_KEY,))
+        assert status()["embedded"] == 3
+
+    def test_a_read_only_database_still_answers(self, library, tmp_path, client):
+        def read_only():
+            conn = sqlite3.connect(f"file:{tmp_path / 'library.db'}?mode=ro", uri=True, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            return closing(conn)
+
+        with mock.patch("api.routers.ranker.get_db", read_only):
+            response = client.get("/api/ranker/status")
+        assert response.status_code == 200, response.text
+        assert response.json()["embedded"] == 3

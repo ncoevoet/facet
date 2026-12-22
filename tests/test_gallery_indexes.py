@@ -61,13 +61,15 @@ EXPECTED_REGISTRY = {
     'idx_gallery_camera': f"camera_model, aggregate DESC, path, {_C}, lens_model",
     'idx_star_rating_path': "star_rating DESC, path",
     'idx_gallery_iaa_asc': f"(aesthetic_iaa IS NULL), aesthetic_iaa, path, {_C}",
-    'idx_stats_categories':
+    'idx_stats_metrics':
         "category, aggregate, aesthetic, comp_score, tech_sharpness, color_score, "
         "exposure_score, iso, f_stop, focal_length_35mm, focal_length, face_quality, "
-        "contrast_score, camera_model, lens_model",
+        "contrast_score, camera_model, lens_model, date_taken, noise_sigma, tags, "
+        "face_count, face_ratio, is_silhouette, is_group_portrait, is_monochrome, "
+        "mean_luminance, shutter_speed",
 }
 # The registry entries built from the covering tuple (everything but these two).
-_NOT_COVERING = {'idx_star_rating_path', 'idx_stats_categories'}
+_NOT_COVERING = {'idx_star_rating_path', 'idx_stats_metrics'}
 
 HIDES = ("hide_blinks=1&hide_bursts=1&hide_duplicates=1&hide_brackets=1&hide_rejected=1"
          "&hide_panoramas=1")
@@ -901,14 +903,14 @@ def test_one_info_line_per_missing_index_and_none_for_existing_ones(tmp_path, ca
     assert len(built) == len(schema.INDEXES)
     assert any("idx_gallery_aggregate" in m for m in built)
 
-    _drop_registry(db_path, ['idx_gallery_date_desc', 'idx_stats_categories'])
+    _drop_registry(db_path, ['idx_gallery_date_desc', 'idx_stats_metrics'])
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="facet.schema"):
         init_database(db_path)
     again = [r.getMessage() for r in caplog.records if "Creating index" in r.getMessage()]
     assert len(again) == 2
     assert any("idx_gallery_date_desc" in m for m in again)
-    assert any("idx_stats_categories" in m for m in again)
+    assert any("idx_stats_metrics" in m for m in again)
 
 
 def test_build_photo_indexes_false_skips_the_photos_indexes_only(tmp_path):

@@ -271,7 +271,8 @@ async def tags(
                     # idx_photo_tags_tag, then add the manual pairs the AI side does not
                     # already hold (the anti-join is the same (photo, tag) de-dupe the
                     # UNION did, without building a temp b-tree over every pair). The AI
-                    # pairs of gone photos are subtracted rather than probed per row.
+                    # pairs of gone photos are subtracted rather than probed per row;
+                    # CROSS JOIN keeps photo_file_state the outer table.
                     manual_half = (
                         " UNION ALL SELECT m.tag, COUNT(*) FROM photo_manual_tags m"
                         " WHERE NOT EXISTS (SELECT 1 FROM photo_tags t"
@@ -286,7 +287,7 @@ async def tags(
                         SELECT tag, SUM(n) AS cnt
                         FROM (SELECT tag, COUNT(*) AS n FROM photo_tags GROUP BY tag
                               UNION ALL SELECT t.tag, -COUNT(*) FROM photo_file_state fs
-                              JOIN photo_tags t ON t.photo_path = fs.photo_path GROUP BY t.tag{manual_half})
+                              CROSS JOIN photo_tags t ON t.photo_path = fs.photo_path GROUP BY t.tag{manual_half})
                         {f"WHERE{_like_suffix('tag', needle)}" if needle else ""}
                         GROUP BY tag HAVING cnt > 0
                         ORDER BY cnt DESC, tag ASC
@@ -371,7 +372,12 @@ async def persons(
         await _prepare_like(conn, needle)
         try:
             min_photos = VIEWER_CONFIG['dropdowns'].get('min_photos_for_person', 1)
-            vis_join = f' AND f.photo_path IN (SELECT path FROM photos WHERE 1=1{vis})' if vis else ''
+            if vis == on_disk_where():
+                # Nothing but gone photos to leave out: test each face path against
+                # photo_file_state instead of listing every visible photo first.
+                vis_join = f" AND {path_on_disk_sql('f.photo_path')}" if vis else ''
+            else:
+                vis_join = f' AND f.photo_path IN (SELECT path FROM photos WHERE 1=1{vis})'
             rows = await _fetch_all(
                 conn,
                 f"""
@@ -380,7 +386,7 @@ async def persons(
                 JOIN faces f ON f.person_id = p.id
                 WHERE {person_not_hidden_clause('p')}{vis_join}{f" AND{_like_suffix('p.name', needle)}" if needle else ""}
                 GROUP BY p.id HAVING photo_count >= ?
-                ORDER BY photo_count DESC LIMIT ?
+                ORDER BY photo_count DESC, p.id DESC LIMIT ?
                 """,
                 vp + ([needle] if needle else []) + [min_photos, limit],
             )
