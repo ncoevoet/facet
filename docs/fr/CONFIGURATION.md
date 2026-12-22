@@ -1298,7 +1298,7 @@ Réglages de détection des visages InsightFace.
 
 Remarques :
 - Le détecteur YuNet du mode commercial utilise des valeurs fixes (confiance 0,7, 30 px) et ignore `min_confidence_percent` et `min_face_size`.
-- MediaPipe a besoin du bundle `face_landmarker.task`. Installez-le avec `pip install mediapipe==0.10.35 --no-deps`, jamais un simple `pip install mediapipe`. Voir [FACE_RECOGNITION.md](FACE_RECOGNITION.md#signaux-dexpression-par-visage-yeux-ouverts--sourire).
+- MediaPipe a besoin du bundle `face_landmarker.task`. Installez-le avec `pip install mediapipe==0.10.33 --no-deps`, jamais un simple `pip install mediapipe`. Voir [FACE_RECOGNITION.md](FACE_RECOGNITION.md#signaux-dexpression-par-visage-yeux-ouverts--sourire).
 - `blink_pose_gate_deg` : un visage dont le |lacet| ou le |tangage| le dépasse n'obtient ni verdict de clignement ni score yeux ouverts / sourire (NULL), car une tête tournée se lit comme des yeux fermés. Aucun seuil entre 20° et 45° n'a amélioré la détection des clignements sur une bibliothèque de test ; il est donc livré désactivé. Ce doit être un nombre positif ; il s'applique aux photos nouvellement scannées (`is_blink` change au nouveau scan).
 
 ---

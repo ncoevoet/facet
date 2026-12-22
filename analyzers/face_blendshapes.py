@@ -7,7 +7,8 @@ under closed eyes, subtle smiles and off-axis heads.
 
 MediaPipe is an optional dependency (installed without its bundled
 opencv-contrib-python to avoid a second cv2 namespace: ``pip install
-mediapipe==0.10.35 --no-deps``). Both the ``mediapipe`` import and the
+mediapipe==0.10.33 --no-deps``; no newer: later wheels send usage statistics to
+Google and cannot be told not to). Both the ``mediapipe`` import and the
 ``face_landmarker.task`` model bundle are resolved lazily on first use; any
 absence degrades silently to the geometric scores.
 """
@@ -15,12 +16,23 @@ absence degrades silently to the geometric scores.
 import logging
 import math
 import os
+import platform
+import sys
 import threading
 import urllib.request  # noqa: F401  (tests patch urllib.request.urlretrieve, which weights.download_weights calls)
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+
+from packaging.version import Version
 
 from models.weights import download_weights, pretrained_model_path
 from utils.image_transforms import padded_face_bbox
+
+#: Newest release known to be free of Google's usage-statistics uploader (google-ai-edge/mediapipe#6291).
+MEDIAPIPE_PIN = "0.10.33"
+#: ``(sys.platform, machine)`` pairs the pinned release has a wheel for (PyPI, checked 2026-12-22).
+MEDIAPIPE_PIN_WHEELS = (("linux", "x86_64"), ("win32", "amd64"), ("darwin", "arm64"))
 
 logger = logging.getLogger("facet.face_blendshapes")
 
@@ -124,6 +136,30 @@ def _landmarker_options(vision, base_options_cls, model_path):
     )
 
 
+def _platform_tag():
+    return sys.platform, platform.machine().lower()
+
+
+def newer_than_pin_warning():
+    """What to tell the user when the installed MediaPipe is newer than :data:`MEDIAPIPE_PIN`, else None."""
+    try:
+        installed = version("mediapipe")
+    except PackageNotFoundError:
+        return None
+    if Version(installed) <= Version(MEDIAPIPE_PIN):
+        return None
+    command = (f"pip install mediapipe=={MEDIAPIPE_PIN} --no-deps" if _platform_tag() in MEDIAPIPE_PIN_WHEELS
+               else "pip uninstall mediapipe")
+    return f"{installed} is not known to be free of Google's usage-statistics uploader — run: {command}"
+
+
+@lru_cache(maxsize=None)
+def warn_once_if_newer():
+    warning = newer_than_pin_warning()
+    if warning:
+        logger.warning("MediaPipe %s", warning)
+
+
 def probe_runtime(model_path=MODEL_PATH):
     """``(status, detail)`` for whether MediaPipe can run here; never downloads, never warns.
 
@@ -185,6 +221,7 @@ class BlendshapeScorer:
             if self._load_failed:
                 return False
             try:
+                warn_once_if_newer()
                 import mediapipe as mp
                 from mediapipe.tasks.python import vision
                 from mediapipe.tasks.python.core.base_options import BaseOptions

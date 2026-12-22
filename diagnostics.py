@@ -204,6 +204,12 @@ def _report_mediapipe_runtime(config_path, cfg=None):
             cfg = load_resolved(config_path)
         except Exception:
             cfg = {}
+    from analyzers.face_blendshapes import newer_than_pin_warning
+    newer = newer_than_pin_warning()
+    if newer:
+        # No probe: building a landmarker is what starts the upload.
+        _warn("MediaPipe runtime", newer)
+        return
     if not _blendshapes_settings(cfg).get('enabled', True):
         _info("MediaPipe runtime",
               "disabled by face_detection.blendshapes.enabled — landmark-geometry face scores")

@@ -166,11 +166,13 @@ iqa = [
 ]
 commercial = [
     # Runtime deps of mediapipe, declared WITHOUT mediapipe itself: mediapipe must
-    # be installed with `pip install mediapipe==0.10.35 --no-deps`, because its
+    # be installed with `pip install mediapipe==0.10.33 --no-deps`, BEFORE this extra
+    # (matplotlib lets an already installed newer version load and send statistics), because its
     # bundled opencv-contrib-python would double-install the cv2 namespace.
     # python-ofiq (import name ofiq) has wheels for Linux x86-64 / macOS arm64 only, so it is not declared here.
     "absl-py",
     "flatbuffers",
+    "matplotlib",
 ]
 all = [
     "facet-photo[vlm,saliency,watch,vec,faces-insightface,iqa]",

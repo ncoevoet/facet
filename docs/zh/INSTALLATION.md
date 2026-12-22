@@ -519,7 +519,7 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
 |------|------|
 | 全部（默认） | `bash install.sh` 或 `pip install -e .[all]` |
 | 可用于商业用途 | `bash install.sh --commercial` |
-| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install -e .[commercial]` 和 `pip install mediapipe==0.10.35 --no-deps` |
+| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install mediapipe==0.10.33 --no-deps` 和 `pip install -e .[commercial]` |
 | 商业用途，Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` 和 `faces-insightface` extra 安装的是 CPU 版 `onnxruntime`。
@@ -527,7 +527,8 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
   中的 GPU 命令。`bash install.sh` 和 CUDA 镜像已经替你做了。
 - `mediapipe` 必须始终使用 `--no-deps` 安装，否则它自带的 `opencv-contrib-python` 会让
   `cv2` 命名空间被重复安装。`commercial` extra 声明了其运行时依赖（`absl-py`、
-  `flatbuffers`）。
+  `flatbuffers`、`matplotlib`）。
+  在 0.10.33 没有 wheel 的平台上（ARM 版 Windows 或 Linux、Intel Mac），请改为运行 `pip uninstall mediapipe`，并且不要为它安装 matplotlib。
 - `python-ofiq`（OFIQ 人脸质量绑定）只提供 Linux x86-64 和 macOS arm64 的 wheel。
   在有 wheel 的平台上请手动 `pip install python-ofiq`。
 
@@ -849,7 +850,7 @@ Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.3
 | DeQA-Score-Mix3（`iqa_extended.deqa`） | 16.41 GB | 默认关闭 |
 | SigLIP so400m-patch14-384 骨干网络（`iqa_extended.aesthetic_v25`） | 3.515 GB | 默认关闭，且**已弃用**（建议改用 `qrealign`） |
 | Helsinki-NLP OPUS-MT，按目标语言各一份（照片描述翻译） | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | 仅限你启用的语言 |
-| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（x86_64 Docker 镜像已包含它） |
+| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（v1.33.1 之后发布的 x86_64 Docker 镜像已包含它） |
 
 `reverse_geocoder` 无需下载；它的数据随 wheel 一起分发。
 

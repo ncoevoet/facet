@@ -842,7 +842,9 @@ def _blazeface_detector_factory(device, conf):
     from mediapipe.tasks.python import vision
     from mediapipe.tasks.python.core.base_options import BaseOptions
 
+    from analyzers.face_blendshapes import warn_once_if_newer
     from models.weights import download_weights, pretrained_model_path
+    warn_once_if_newer()
     path = pretrained_model_path(BLAZEFACE_WEIGHTS_FILENAME)
     if not path.exists():
         download_weights(BLAZEFACE_WEIGHTS_URL, Path(path), BLAZEFACE_WEIGHTS_SHA256)

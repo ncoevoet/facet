@@ -543,7 +543,7 @@ se trouvent dans les extras `faces-insightface` et `iqa` et dans `requirements.r
 |----------|----------|
 | Tout (par défaut) | `bash install.sh` ou `pip install -e .[all]` |
 | Compatible usage commercial | `bash install.sh --commercial` |
-| Commercial, à la main | `pip install -r requirements.txt`, puis `pip install -e .[commercial]` et `pip install mediapipe==0.10.35 --no-deps` |
+| Commercial, à la main | `pip install -r requirements.txt`, puis `pip install mediapipe==0.10.33 --no-deps` et `pip install -e .[commercial]` |
 | Commercial, Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` et l'extra `faces-insightface` installent le `onnxruntime` CPU.
@@ -552,7 +552,8 @@ se trouvent dans les extras `faces-insightface` et `iqa` et dans `requirements.r
   et les images CUDA le font déjà.
 - Installez toujours `mediapipe` avec `--no-deps`, sinon son `opencv-contrib-python` installe l'espace de noms
   `cv2` en double. L'extra `commercial` déclare ses dépendances d'exécution (`absl-py`,
-  `flatbuffers`).
+  `flatbuffers`, `matplotlib`).
+  Là où la 0.10.33 n'a pas de wheel (Windows ou Linux sur ARM, Mac Intel), lancez plutôt `pip uninstall mediapipe` et n'installez pas matplotlib pour lui.
 - `python-ofiq` (les liaisons OFIQ de qualité de visage) n'a de wheels que pour Linux x86-64 et macOS arm64.
   Installez-le à la main avec `pip install python-ofiq` là où il est disponible.
 
@@ -880,7 +881,7 @@ Modèles optionnels, non comptés dans les totaux :
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16,41 Go | désactivé par défaut |
 | Backbone SigLIP so400m-patch14-384 (`iqa_extended.aesthetic_v25`) | 3,515 Go | désactivé par défaut, **déprécié** (préférez `qrealign`) |
 | Helsinki-NLP OPUS-MT, par langue cible (traduction des légendes) | en→fr 303 Mo · en→de 298 Mo · en→es 312 Mo · en→it 343 Mo · en→pt 465 Mo | uniquement pour les langues activées |
-| MediaPipe `face_landmarker.task` | 3,76 Mo | au premier passage de visages, si `mediapipe` est installé (les images Docker x86_64 l'incluent) |
+| MediaPipe `face_landmarker.task` | 3,76 Mo | au premier passage de visages, si `mediapipe` est installé (les images Docker x86_64 publiées après la v1.33.1 l'incluent) |
 
 `reverse_geocoder` ne nécessite aucun téléchargement ; ses données sont embarquées dans le wheel.
 

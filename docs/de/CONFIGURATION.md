@@ -1306,7 +1306,7 @@ InsightFace-Einstellungen zur Gesichtserkennung.
 Hinweise:
 
 - Der YuNet-Detektor im kommerziellen Modus verwendet feste Werte (0,7 Konfidenz, 30 px) und ignoriert `min_confidence_percent` und `min_face_size`.
-- MediaPipe braucht das Bündel `face_landmarker.task`. Installieren Sie es mit `pip install mediapipe==0.10.35 --no-deps`, niemals mit einem einfachen `pip install mediapipe`. Siehe [FACE_RECOGNITION.md](FACE_RECOGNITION.md#ausdruckssignale-pro-gesicht-augen-offen--lächeln).
+- MediaPipe braucht das Bündel `face_landmarker.task`. Installieren Sie es mit `pip install mediapipe==0.10.33 --no-deps`, niemals mit einem einfachen `pip install mediapipe`. Siehe [FACE_RECOGNITION.md](FACE_RECOGNITION.md#ausdruckssignale-pro-gesicht-augen-offen--lächeln).
 - `blink_pose_gate_deg`: Ein Gesicht, dessen |Yaw| oder |Pitch| ihn überschreitet, erhält kein Blinzel-Urteil und keinen Augen-offen-/Lächeln-Score (NULL), da ein gedrehter Kopf wie geschlossene Augen wirkt. Kein Grenzwert zwischen 20° und 45° verbesserte die Blinzel-Erkennung in einer Testbibliothek, daher wird er ausgeschaltet ausgeliefert. Er muss eine positive Zahl sein und gilt für neu gescannte Fotos (`is_blink` ändert sich beim erneuten Scan).
 
 ---

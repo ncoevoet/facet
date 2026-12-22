@@ -1297,7 +1297,7 @@ InsightFace face detection settings.
 
 Notes:
 - The commercial-mode YuNet detector uses fixed values (0.7 confidence, 30 px) and ignores `min_confidence_percent` and `min_face_size`.
-- MediaPipe needs the `face_landmarker.task` bundle. Install it with `pip install mediapipe==0.10.35 --no-deps`, never a plain `pip install mediapipe`. See [FACE_RECOGNITION.md](FACE_RECOGNITION.md#per-face-expression-signals-eyes-open--smile).
+- MediaPipe needs the `face_landmarker.task` bundle. Install it with `pip install mediapipe==0.10.33 --no-deps`, never a plain `pip install mediapipe`. See [FACE_RECOGNITION.md](FACE_RECOGNITION.md#per-face-expression-signals-eyes-open--smile).
 - `blink_pose_gate_deg`: a face whose |yaw| or |pitch| exceeds it gets no blink verdict and no eyes-open / smile score (NULL), because a turned head reads as closed eyes. No cutoff between 20° and 45° improved blink detection on a test library, so it ships off. It must be a positive number; it applies to newly scanned photos (`is_blink` changes on rescan).
 
 ---
