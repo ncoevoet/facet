@@ -329,6 +329,20 @@ def test_filter_options_probes_only_filtered_dropdowns(agent_app, kind, probes):
             assert "truncated" not in result
 
 
+def test_in_process_calls_ask_for_an_uncompressed_answer(agent_app):
+    """Compressing a body only to unpack it in the same process costs time and saves no traffic."""
+    app = FastAPI()
+
+    @app.get("/api/filter_options/{route_kind}")
+    async def report_encoding(route_kind: str, request: Request):
+        return {"encoding": request.headers.get("accept-encoding")}
+
+    env = agent_app("open")
+    grant = tokens.verify(env.token(env.login(), "readonly"))
+    result = _run(InternalClient(app).call(grant, "filter_options.cameras"))
+    assert result["data"] == {"encoding": "identity"}
+
+
 class TestCaps:
     def test_over_cap_envelope_is_truncated_and_valid_json(self):
         envelope = {"ok": True, "data": {"rows": [{"path": f"/p/{i}", "caption": "x" * 200}
