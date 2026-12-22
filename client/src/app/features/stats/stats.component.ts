@@ -623,6 +623,7 @@ export class StatsComponent {
       date_to: this.statsFilters.dateTo(),
     }));
     this.pageHelp.setDescription(I18N.stats.help);
+    if (this.store.types().length === 0) void this.store.loadTypeCounts();
 
     // Initialize filters from URL
     const params = this.route.snapshot.queryParams;

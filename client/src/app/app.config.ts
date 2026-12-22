@@ -8,7 +8,6 @@ import {
 import { provideServiceWorker } from '@angular/service-worker';
 import { provideRouter, RouteReuseStrategy, TitleStrategy, withComponentInputBinding, withInMemoryScrolling } from '@angular/router';
 import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DATE_LOCALE, provideNativeDateAdapter } from '@angular/material/core';
 import { MAT_SNACK_BAR_DEFAULT_OPTIONS, MatSnackBarConfig } from '@angular/material/snack-bar';
 
@@ -30,7 +29,6 @@ export const appConfig: ApplicationConfig = {
     { provide: RouteReuseStrategy, useClass: GalleryReuseStrategy },
     { provide: TitleStrategy, useExisting: I18nTitleStrategy },
     provideHttpClient(withXhr(), withInterceptors([authInterceptor, errorInterceptor, retryInterceptor])),
-    provideAnimations(),
     { provide: MAT_DATE_LOCALE, useValue: 'en-GB' },
     { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { panelClass: [SNACKBAR_LIFT_CLASS] } satisfies MatSnackBarConfig },
     provideNativeDateAdapter(),
