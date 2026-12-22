@@ -5,9 +5,12 @@ mapping, cover-photo selection, capsule sorting, overlap deduplication, and
 lens filtering. The DB-backed _generate_* functions are not covered here.
 """
 
+import inspect
+import re
 import sqlite3
 import time
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -636,3 +639,61 @@ def test_tags_added_just_after_an_empty_build_get_their_capsules(library, monkey
     capsules = cg._generate_dimension_capsules(library, {}, 6.0, ("1=1", []), None)
 
     assert {"tag", "tag_year", "tag_month"} <= {c["type"] for c in capsules}
+
+
+def test_english_title_dates_come_with_iso_fields_for_the_client():
+    from datetime import datetime
+
+    from analyzers.capsule_generator import _month_date_params, _range_date_params
+
+    assert _month_date_params(datetime(2024, 3, 9)) == {"date_month": "2024-03"}
+    assert _range_date_params(datetime(2024, 1, 30), datetime(2024, 2, 2)) == {
+        "date_start": "2024-01-30", "date_end": "2024-02-02"}
+
+
+def _add_photos(conn, prefix, days, lat=None, lon=None):
+    conn.executemany(
+        "INSERT INTO photos (path, date_taken, aggregate, gps_latitude, gps_longitude) VALUES (?, ?, 8.0, ?, ?)",
+        [(f"/{prefix}/{i}.jpg", f"{day} 12:00:00", lat, lon) for i, day in enumerate(days)])
+
+
+def test_journey_capsules_carry_the_iso_form_of_their_date(library):
+    _add_photos(library, "home", ["2023:01:01"] * 30, 48.85, 2.35)
+    _add_photos(library, "range", [f"2024:03:{d:02d}" for d in (3, 3, 4, 4, 5, 5, 6, 6)], 41.9, 12.5)
+    _add_photos(library, "day", ["2024:03:20"] * 8, 41.9, 12.5)
+    _add_photos(library, "month", ["2024:06:10"] * 8, 41.9, 12.5)
+
+    capsules = cg._generate_journeys(library, {"reverse_geocoding": False}, 6.0, ("1=1", []), None)
+
+    assert [c["title_params"] for c in capsules] == [
+        {"date": "3\u20136 March 2024", "date_start": "2024-03-03", "date_end": "2024-03-06"},
+        {"date": "20 March 2024", "date_start": "2024-03-20", "date_end": "2024-03-20"},
+        {"date": "June 2024", "date_month": "2024-06"},
+    ]
+
+
+def test_seeded_time_capsules_carry_the_iso_month(library):
+    _add_photos(library, "s", [f"2024:03:{d:02d}" for d in range(1, 13)])
+
+    capsules = cg._generate_seeded(library, {}, 6.0, ("1=1", []), None)
+
+    assert capsules
+    for capsule in capsules:
+        assert capsule["title_params"] == {"date": "March 2024", "date_month": "2024-03"}
+
+
+def test_the_client_knows_every_english_label_the_generator_sends():
+    source = (Path(__file__).parents[1] / "client/src/app/features/capsules/capsule-title.ts").read_text("utf-8")
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)
+    labels = [label for name in ("day_of_week", "time_of_day", "focal_range")
+              for label in cg._DIMENSIONS[name]["value_map"].values()]
+    # "IAA" is an acronym and stays as sent.
+    labels += [d["score_label"] for d in cg._DIMENSIONS.values() if d.get("score_label") not in (None, "IAA")]
+    moods = re.findall(r'mood = "([^"]+)"', inspect.getsource(cg._generate_color_palette))
+    assert len(moods) == 3
+    labels += moods + ["Visual Story"]
+
+    # Quoted, or a bare object key.
+    missing = [label for label in labels
+               if not re.search(rf"'{re.escape(label)}'|\b{re.escape(label)}:", code)]
+    assert missing == []
