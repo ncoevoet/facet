@@ -52,12 +52,12 @@ from api.types import (
 )
 from metric_columns import SCORE_RANGE_COLUMNS
 from score_presence import score_presence_policies
-from api.visual_similarity import find_visual_page
+from api.visual_similarity import find_visual_page, iter_batches
 from db.ai_edits import attach_ai_edit_sources_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
-from utils.histogram import LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram
+from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram, unpack_histograms
 from utils.sequence import BRACKET as BRACKET_KIND
 
 try:
@@ -1843,6 +1843,50 @@ def _find_similar_visual(conn, source, photo_path, min_similarity, vis_sql, vis_
     )
 
 
+# Rows the colour and person modes hold in memory and score at a time.
+_SIMILAR_BATCH = 2048
+
+
+def _best_matches(conn, scored, min_similarity):
+    """The 500 best result dicts from ``(path, similarity)`` pairs, ties in given order.
+
+    The display fields are read for those 500 photos only.
+    """
+    matches = [(path, round(sim, 4)) for path, sim in scored if sim >= min_similarity]
+    matches.sort(key=lambda match: match[1], reverse=True)
+    del matches[500:]
+    rows = conn.execute(
+        "SELECT path, filename, date_taken, aggregate, aesthetic FROM photos"
+        " WHERE path IN (SELECT value FROM json_each(?))",
+        [json.dumps([path for path, _ in matches])],
+    ).fetchall()
+    by_path = {row['path']: dict(row) for row in rows}
+    return [_similar_result(by_path[path], sim) for path, sim in matches if path in by_path]
+
+
+def _histogram_scores(source_channels, blobs):
+    """Histogram intersection of each source channel with each same-format blob.
+
+    Returns an array of shape ``(len(blobs), len(source_channels))``; the
+    candidates' channels are matched to the source's in stored order.
+    """
+    import numpy as np
+
+    channels = unpack_histograms(blobs)[:, :len(source_channels)]
+    totals = channels.sum(axis=2, keepdims=True)
+    channels /= np.where(totals > 0, totals, 1.0)
+    return np.minimum(np.stack(source_channels), channels).sum(axis=2)
+
+
+def _row_dots(left, right):
+    """Dot product of each row of ``left`` with the same row of ``right``.
+
+    Bit for bit what ``np.dot`` gives per pair; ``left @ vector`` sums in another
+    order, which can change the fourth decimal of a similarity.
+    """
+    return (left[:, None, :] @ right[:, :, None])[:, 0, 0]
+
+
 def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
     """Find photos with similar color palette using histogram intersection + saturation/luminance."""
     import numpy as np
@@ -1865,60 +1909,58 @@ def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_p
     src_rgb = tuple(_norm_hist(c) for c in src_decoded['rgb']) if src_decoded.get('rgb') is not None else None
 
     # Pre-filter: match monochrome flag, limit saturation distance
-    rows = conn.execute(f"""
-        SELECT path, filename, histogram_data, mean_saturation, mean_luminance,
-               is_monochrome, date_taken, aggregate, aesthetic
+    batches = iter_batches(conn, f"""
+        SELECT path, histogram_data, mean_saturation, mean_luminance
         FROM photos
         WHERE path != ? AND histogram_data IS NOT NULL
               AND is_monochrome = ?
               AND ABS(COALESCE(mean_saturation, 0) - ?) <= 3.0
               AND {vis_sql}
-    """, [photo_path, src_mono, src_sat] + vis_params).fetchall()
+    """, [photo_path, src_mono, src_sat] + vis_params, _SIMILAR_BATCH)
 
     # Blend R/G/B with luminance only when the source AND every candidate carry the
     # 4-channel format. A library mid-rescan holds both formats; scoring some
     # pairs on four channels and the rest on luma alone would put rescanned and
     # legacy candidates on different scales and order the list by scan date, not
-    # by colour. One legacy candidate therefore puts the whole request on luma.
-    use_rgb = src_rgb is not None and all(
-        len(r['histogram_data']) != LEGACY_HISTOGRAM_BLOB_SIZE for r in rows)
+    # by colour. One legacy candidate therefore puts the whole request on luma,
+    # which is known only after the last batch: both scores are kept until then.
+    use_rgb = src_rgb is not None
+    src_channels = [src_hist, *src_rgb] if src_rgb is not None else [src_hist]
+    # Every candidate passed the ``is_monochrome = src_mono`` filter.
+    mono_bonus = 1.0 if src_mono else 0.0
+    paths, luma_parts, rgb_parts, sat_parts, lum_parts = [], [], [], [], []
+    for rows in batches:
+        # Row order is kept throughout: it decides the order of equal similarities.
+        kept = [r for r in rows if len(r['histogram_data']) in (HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE)]
+        blobs = [r['histogram_data'] for r in kept]
+        current = [i for i, blob in enumerate(blobs) if len(blob) == HISTOGRAM_BLOB_SIZE]
+        legacy = [i for i, blob in enumerate(blobs) if len(blob) == LEGACY_HISTOGRAM_BLOB_SIZE]
+        use_rgb = use_rgb and not legacy
+        luma = np.empty(len(kept))
+        blended = np.empty(len(kept))
+        if current:
+            scores = _histogram_scores(src_channels, [blobs[i] for i in current])
+            luma[current] = scores[:, 0]
+            if src_rgb is not None:
+                blended[current] = (0.4 * scores[:, 0] + 0.2 * scores[:, 1]
+                                    + 0.2 * scores[:, 2] + 0.2 * scores[:, 3])
+        if legacy:
+            luma[legacy] = _histogram_scores([src_hist], [blobs[i] for i in legacy])[:, 0]
+        paths.extend(r['path'] for r in kept)
+        luma_parts.append(luma)
+        rgb_parts.append(blended)
+        sat_parts.append(np.array([r['mean_saturation'] or 0 for r in kept], dtype=np.float64))
+        lum_parts.append(np.array([r['mean_luminance'] or 0 for r in kept], dtype=np.float64))
 
-    results = []
-    for r in rows:
-        r = dict(r)
-        cand_decoded = unpack_histogram(r['histogram_data'])
-        if cand_decoded is None:
-            continue
-        cand_hist = _norm_hist(cand_decoded['luma'])
+    if not paths:
+        return [], None
 
-        # Histogram intersection (0..1): 4-channel RGB+luma when use_rgb, else luma-only
-        luma_sim = float(np.minimum(src_hist, cand_hist).sum())
-        if use_rgb and cand_decoded.get('rgb') is not None:
-            cand_rgb = tuple(_norm_hist(c) for c in cand_decoded['rgb'])
-            r_sim = float(np.minimum(src_rgb[0], cand_rgb[0]).sum())
-            g_sim = float(np.minimum(src_rgb[1], cand_rgb[1]).sum())
-            b_sim = float(np.minimum(src_rgb[2], cand_rgb[2]).sum())
-            hist_sim = 0.4 * luma_sim + 0.2 * r_sim + 0.2 * g_sim + 0.2 * b_sim
-        else:
-            hist_sim = luma_sim
-
-        # Saturation distance (0..1, inverted)
-        cand_sat = r.get('mean_saturation', 0) or 0
-        sat_sim = max(0.0, 1.0 - abs(src_sat - cand_sat) / 10.0)
-
-        # Luminance distance (0..1, inverted)
-        cand_lum = r.get('mean_luminance', 0) or 0
-        lum_sim = max(0.0, 1.0 - abs(src_lum - cand_lum) / 10.0)
-
-        # Monochrome bonus
-        mono_bonus = 1.0 if (src_mono and r.get('is_monochrome')) else 0.0
-
-        sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
-        if sim >= min_similarity:
-            results.append(_similar_result(r, sim))
-
-    results.sort(key=lambda x: x['similarity'], reverse=True)
-    return results[:500], None
+    # Saturation and luminance distance (0..1, inverted)
+    sat_sim = np.maximum(0.0, 1.0 - np.abs(src_sat - np.concatenate(sat_parts)) / 10.0)
+    lum_sim = np.maximum(0.0, 1.0 - np.abs(src_lum - np.concatenate(lum_parts)) / 10.0)
+    hist_sim = np.concatenate(rgb_parts if use_rgb else luma_parts)
+    sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
+    return _best_matches(conn, zip(paths, sim.tolist()), min_similarity), None
 
 
 def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_params, user_id=None):
@@ -1976,30 +2018,34 @@ def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_
     if not src_embeddings:
         return [], 'no_faces'
 
-    all_faces = conn.execute(f"""
-        SELECT f.photo_path as path, f.embedding, p.filename, p.date_taken, p.aggregate, p.aesthetic
+    batches = iter_batches(conn, f"""
+        SELECT f.photo_path as path, f.embedding
         FROM faces f
         JOIN photos p ON p.path = f.photo_path
         WHERE f.photo_path != ? AND f.embedding IS NOT NULL AND {model_sql} AND {p_vis_sql}
-        LIMIT 50000
-    """, [photo_path] + model_params + p_vis_params).fetchall()
+    """, [photo_path] + model_params + p_vis_params, _SIMILAR_BATCH)
 
     # Group best similarity per photo
     photo_sims: dict = {}
-    for r in all_faces:
-        r = dict(r)
-        cand_emb = bytes_to_normalized_embedding(r['embedding'], dim)
-        if cand_emb is None:
+    for rows in batches:
+        rows = [r for r in rows if len(r['embedding']) == dim * 4]
+        if not rows:
             continue
-        best = max(float(np.dot(src_e, cand_emb)) for src_e in src_embeddings)
-        best = max(0.0, best)
-        path = r['path']
-        if path not in photo_sims or best > photo_sims[path]['similarity']:
-            photo_sims[path] = _similar_result(r, best)
+        candidates = np.frombuffer(b''.join(r['embedding'] for r in rows), dtype=np.float32)
+        candidates = candidates.reshape(len(rows), dim)
+        norms = np.sqrt(_row_dots(candidates, candidates))
+        usable = ~(norms < 1e-10)
+        candidates = candidates / np.where(usable, norms, 1.0)[:, None]
+        best = np.fmax.reduce(
+            [_row_dots(np.broadcast_to(src, candidates.shape), candidates) for src in src_embeddings])
+        best = np.where(best > 0, best, 0.0)
+        for r, keep, sim in zip(rows, usable.tolist(), best.tolist()):
+            if keep and sim > photo_sims.get(r['path'], -1.0):
+                photo_sims[r['path']] = sim
 
-    results = [v for v in photo_sims.values() if v['similarity'] >= min_similarity]
-    results.sort(key=lambda x: x['similarity'], reverse=True)
-    return results[:500], None
+    # ``min_similarity`` applies to the rounded value in this mode.
+    rounded = ((path, round(sim, 4)) for path, sim in photo_sims.items())
+    return _best_matches(conn, rounded, min_similarity), None
 
 
 # Mode-specific default min_similarity values
