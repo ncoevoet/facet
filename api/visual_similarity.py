@@ -137,9 +137,10 @@ class _EmbeddingEvidence:
                 np.concatenate(self.cosines) if self.cosines else np.zeros(0))
 
 
-def _batches(conn, sql, params):
+def iter_batches(conn, sql, params, size=_FETCH_BATCH):
+    """Yield the rows of a statement in lists of at most ``size``."""
     cursor = conn.execute(sql, params)
-    while batch := cursor.fetchmany(_FETCH_BATCH):
+    while batch := cursor.fetchmany(size):
         yield batch
 
 
@@ -169,7 +170,7 @@ def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
         hint = 'INDEXED BY idx_post_scan ' if embeddings is None and has_index else ''
         sql = (f"SELECT {', '.join(columns)} FROM photos {hint}"
                f"WHERE ({' OR '.join(present)}) AND path != ? AND {vis_sql}")
-        for batch in _batches(conn, sql, params):
+        for batch in iter_batches(conn, sql, params):
             if hashes is not None:
                 hashes.add((r[0], r[1], r[2]) for r in batch)
             if embeddings is not None:
@@ -177,11 +178,11 @@ def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
         return
     hashes_sql = (f'SELECT rowid, path, phash FROM photos INDEXED BY idx_post_scan '
                   f'WHERE phash IS NOT NULL AND path != ? AND {vis_sql}')
-    for batch in _batches(conn, hashes_sql, params):
+    for batch in iter_batches(conn, hashes_sql, params):
         hashes.add(batch)
     embeddings_sql = (f'SELECT rowid, path, clip_embedding FROM photos '
                       f'WHERE clip_embedding IS NOT NULL AND path != ? AND {vis_sql}')
-    for batch in _batches(conn, embeddings_sql, params):
+    for batch in iter_batches(conn, embeddings_sql, params):
         embeddings.add(batch)
 
 

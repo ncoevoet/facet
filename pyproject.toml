@@ -50,8 +50,10 @@ classifiers = [
 ]
 
 dependencies = [
-    # torch and torchvision are installed separately with the correct CUDA index URL.
-    # See install.sh or docs/INSTALLATION.md for details.
+    # torch and torchvision are installed separately, first, with the correct CUDA index URL.
+    # See install.sh or docs/INSTALLATION.md; the upper limit is explained in requirements.txt.
+    "torch<2.16",
+    "torchvision<0.30",
     "open-clip-torch>=2.20.0",
     "opencv-python>=4.8.0",
     "pillow>=11.3",  # AVIF is native only from Pillow 11.3

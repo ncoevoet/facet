@@ -89,10 +89,12 @@ describe('GalleryStore', () => {
   let queryParams: Record<string, string>;
   let assistantBatches: Subject<AssistantChangeBatch>;
   let authIdentity: ReturnType<typeof signal<string>>;
+  let authToken: string | null;
 
   beforeEach(() => {
     localStorage.clear();
     authIdentity = signal('0|');
+    authToken = 'first';
     apiGet = vi.fn();
     apiPost = vi.fn(() => of({}));
     snackOpen = vi.fn();
@@ -110,7 +112,7 @@ describe('GalleryStore', () => {
           provide: ActivatedRoute,
           useValue: { snapshot: { queryParams } },
         },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: authIdentity, isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: authIdentity, get token() { return authToken; }, isEdition: vi.fn(() => false) } },
         { provide: AlbumService, useValue: { list: vi.fn(() => of({ albums: [] })), update: vi.fn(() => of({})) } },
         { provide: MatSnackBar, useValue: { open: snackOpen } },
         { provide: I18nService, useValue: { t: (k: string) => k } },
@@ -911,6 +913,68 @@ describe('GalleryStore', () => {
       pending.next(makeConfig());
       expect(await startup).toBe(false);
       expect(store.filters()).toBe(filters);
+    });
+
+    describe('config read shared with the page load', () => {
+      const configCalls = () => apiGet.mock.calls.filter(([path]) => path === '/config').length;
+      const startup = () => store.loadConfig(() => store.galleryMounts() === 0, { startup: true });
+      const mountGallery = () => {
+        store.galleryMounts.update(n => n + 1);
+        return store.loadConfig();
+      };
+
+      it.each(['pending', 'finished'] as const)('hands a %s startup read to the first gallery, defaults and URL filters applied', async state => {
+        const response = new Subject<ViewerConfig>();
+        apiGet.mockReturnValue(response);
+        const atStartup = startup();
+        const answer = () => { response.next(makeConfig({ defaults: { ...makeConfig().defaults, hide_blinks: false } })); response.complete(); };
+        if (state === 'finished') { answer(); await atStartup; }
+        queryParams['sort'] = 'filename';
+        const gallery = mountGallery();
+        if (state === 'pending') answer();
+        expect(await gallery).toBe(true);
+        expect(configCalls()).toBe(1);
+        expect(store.filters().hide_blinks).toBe(false);
+        expect(store.filters().sort).toBe('filename');
+      });
+
+      it('serves one gallery only: the next one reads the config again', async () => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        await mountGallery();
+        await mountGallery();
+        expect(configCalls()).toBe(2);
+      });
+
+      it.each([
+        ['another account', () => authIdentity.set('1|bob')],
+        ['a new token for the same account', () => { authToken = 'second'; }],
+        ['a config refresh', () => store.refreshConfig()],
+        ['a later navigation', () => routerEvents.next(new NavigationStart(2, '/'))],
+      ] as const)('is dropped by %s', async (_reason, change) => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        await change();
+        apiGet.mockClear();
+        expect(await mountGallery()).toBe(true);
+        expect(configCalls()).toBe(1);
+      });
+
+      it('survives the navigation that opens the page', async () => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        routerEvents.next(new NavigationStart(1, '/'));
+        await mountGallery();
+        expect(configCalls()).toBe(1);
+      });
+
+      it('reads the config again when the startup read failed', async () => {
+        apiGet.mockReturnValueOnce(throwError(() => new Error('offline')));
+        await startup();
+        apiGet.mockReturnValue(of(makeConfig({ defaults: { ...makeConfig().defaults, sort: 'filename' } })));
+        expect(await mountGallery()).toBe(true);
+        expect(store.filters().sort).toBe('filename');
+      });
     });
 
     it.each(['success', 'failure'] as const)('ignores a superseded config %s from another startup caller', async outcome => {

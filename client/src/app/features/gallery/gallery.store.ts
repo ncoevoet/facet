@@ -989,6 +989,8 @@ export class GalleryStore {
     });
     effect(() => { this.auth.identity(); untracked(() => this.clearForeignReviewedPhotos()); });
     this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
+      // Navigation 1 opens the page; a gallery reached by a later one reads a fresh config.
+      if (event instanceof NavigationStart && event.id > 1) this.startupConfig = null;
       if (event instanceof NavigationStart && pathOf(event.url) !== pathOf(this.router.url)) {
         this.suspendedFromPath = pathOf(this.router.url);
         this.suspendedNavigation = event.id;
@@ -1015,17 +1017,25 @@ export class GalleryStore {
    *  drop) so config-derived UI reflects the new rights without clobbering the
    *  user's active filters. */
   async refreshConfig(): Promise<void> {
+    this.startupConfig = null;
     try {
-      this.config.set(await firstValueFrom(this.api.get<ViewerConfig>('/config')));
+      this.config.set(await this.fetchConfig());
     } catch {
       // Keep the existing config on failure.
     }
   }
 
   private configLoadSequence = 0;
+  /** The config read the page load started. The first gallery to mount takes it over instead of
+   *  repeating it; a different session, a config refresh or a later navigation drops it. */
+  private startupConfig: { owner: string; token: string | null; read: Promise<ViewerConfig> } | null = null;
+
+  private fetchConfig(): Promise<ViewerConfig> {
+    return firstValueFrom(this.api.get<ViewerConfig>('/config'));
+  }
 
   /** Load defaults only while this caller and request still own initialization. */
-  async loadConfig(acceptResult: () => boolean = () => true): Promise<boolean> {
+  async loadConfig(acceptResult: () => boolean = () => true, { startup = false }: { startup?: boolean } = {}): Promise<boolean> {
     if (!acceptResult()) return false;
     const sequence = ++this.configLoadSequence;
     const owner = this.auth.identity(), token = this.auth.token;
@@ -1035,8 +1045,14 @@ export class GalleryStore {
     this.transientReviewStatus.set(this.route.snapshot.queryParams['review_queue'] === '1');
     // loadConfig replaces `filters` wholesale, so an explicit list shown under the old ones is stale.
     this.pinnedPaths.set(null);
+    const shared = this.startupConfig;
+    this.startupConfig = null;
+    const read = shared && shared.owner === owner && shared.token === token
+      ? shared.read.catch(() => this.fetchConfig())
+      : this.fetchConfig();
+    if (startup) this.startupConfig = { owner, token, read };
     try {
-      const cfg = await firstValueFrom(this.api.get<ViewerConfig>('/config'));
+      const cfg = await read;
       if (!current()) return false;
       this.config.set(cfg);
 

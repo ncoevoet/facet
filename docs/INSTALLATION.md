@@ -569,8 +569,9 @@ source venv/bin/activate
 #    cu128 = CUDA 12.8+/13.x, cu126 = 12.6-12.7, cu124 = 12.4-12.5, cu118 = 11.8-12.3.
 #    Your CARD matters too: Maxwell/Pascal/Volta (GTX 900/10-series, Titan V) need cu126,
 #    even on a CUDA 12.8 driver. Check: `nvidia-smi --query-gpu=compute_cap --format=csv`
-#    Unsure? Copy the command from https://pytorch.org/get-started/locally/
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#    Unsure? See https://pytorch.org/get-started/locally/, but not cu135: it has no version below 2.16.
+#    Keep the version limits: PyTorch 2.16 and newer cannot load LIQE, TOPIQ NR-Face or SAMP-Net.
+pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch.org/whl/cu128
 
 # 3. Install the rest in one go so pip resolves the whole graph
 pip install -r requirements.txt -r requirements.restricted.txt
@@ -983,8 +984,8 @@ installing:
 ```bash
 pip install uv
 uv pip install -r requirements.txt
-# With the CUDA index for PyTorch:
-uv pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
+# Or, with the CUDA index for PyTorch:
+uv pip install -r requirements.txt --torch-backend cu128
 ```
 
 **3. Start fresh:** `deactivate`, `rm -rf venv`, and redo
