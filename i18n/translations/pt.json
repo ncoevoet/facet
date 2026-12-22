@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "O Facet não conseguiu verificar se está a decorrer uma análise. Aguarde pelo fim de todas as análises, feche o Facet e instale a atualização manualmente.",
       "viewer_busy": "O Facet está a iniciar ou a parar o seu visualizador. Tente novamente dentro de instantes."
     }
+  },
+  "library_upgrade": {
+    "intro": "O Facet está a atualizar a sua biblioteca. Isso acontece uma única vez e demora alguns minutos numa biblioteca grande. Ao terminar, esta página abrirá a galeria.",
+    "running": "A mover as miniaturas. Nada se perde se parar o Facet: continua a partir daí no próximo arranque.",
+    "waiting": "Outra tarefa do Facet está a usar a biblioteca. A atualização começará quando ela terminar.",
+    "no_space": "Não há espaço livre suficiente em disco junto da base de dados. Liberte espaço: o Facet tenta de novo a cada 30 segundos. O registo indica quanto é necessário.",
+    "failed": "A atualização falhou. O Facet tenta de novo a cada 30 segundos. O registo indica a causa."
   }
 }

@@ -20,6 +20,7 @@ import pytest
 from PIL import Image
 
 from api.routers.frame import _resolve_id, _sign_rowid
+from tests.conftest import insert_photo
 
 DB_PATH = os.environ["DB_PATH"]
 
@@ -103,13 +104,12 @@ def seed():
     for name, aggregate, rejected, junk, blink, favorite, category in _SEED:
         path = f"{PREFIX}{name}.jpg"
         paths.append(path)
-        conn.execute(
-            "INSERT INTO photos (path, filename, aggregate, is_rejected, junk_kind, "
-            "is_blink, is_favorite, category, caption, date_taken, image_width, "
-            "image_height, thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (path, f"{name}.jpg", aggregate, rejected, junk, blink, favorite,
-             category, f"caption {name}", "2024:06:15 10:00:00", 64, 48, _THUMB),
-        )
+        insert_photo(conn, {
+            "path": path, "filename": f"{name}.jpg", "aggregate": aggregate, "is_rejected": rejected,
+            "junk_kind": junk, "is_blink": blink, "is_favorite": favorite, "category": category,
+            "caption": f"caption {name}", "date_taken": "2024:06:15 10:00:00",
+            "image_width": 64, "image_height": 48, "thumbnail": _THUMB,
+        })
     conn.commit()
     rows = conn.execute(
         f"SELECT rowid, path FROM photos WHERE path LIKE '{PREFIX}%'"
@@ -118,6 +118,7 @@ def seed():
     conn.close()
     yield ids
     conn = _connect()
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.execute(f"DELETE FROM photos WHERE path LIKE '{PREFIX}%'")
     conn.commit()
     conn.close()
@@ -136,8 +137,8 @@ def unrenderable_seed():
     conn = _connect()
     conn.execute(
         "INSERT INTO photos (path, filename, aggregate, is_rejected, junk_kind, "
-        "is_blink, is_favorite, category, image_width, image_height, thumbnail) "
-        "VALUES (?, ?, ?, 0, NULL, 0, 0, ?, 64, 48, NULL)",
+        "is_blink, is_favorite, category, image_width, image_height) "
+        "VALUES (?, ?, ?, 0, NULL, 0, 0, ?, 64, 48)",
         (path, "broken.jpg", 9.0, _CAT_C),
     )
     conn.commit()

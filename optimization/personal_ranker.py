@@ -533,7 +533,7 @@ def _mirror_learned_score(conn):
 
     The ``IS NOT`` predicate (NULL-safe on both sides) restricts the write to
     rows whose score actually moved: without it every photo in the slice is
-    rewritten, and a photos record carries a ~46 KB thumbnail.
+    rewritten, and a photos record carries its embeddings.
     """
     top = conn.execute("SELECT MAX(rowid) FROM photos").fetchone()[0]
     if top is None:

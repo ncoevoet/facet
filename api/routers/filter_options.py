@@ -766,7 +766,7 @@ def _metric_buckets(conn, column, v_min, v_max):
     """Value histogram for one metric column, bucketed by SQL over its index.
 
     Counting in SQL keeps the scan on the covering index; materializing the
-    values in Python instead pulls whole ``photos`` rows, thumbnail BLOB
+    values in Python instead pulls whole ``photos`` rows, embeddings
     included. Bucket edges are approximate by design — the sparkline is a UI
     hint, while the bounds above stay exact. Values outside ``[v_min, v_max]``
     (a stored infinity) clamp onto the end buckets instead of being dropped.

@@ -34,6 +34,7 @@ from api.db_helpers import get_visibility_clause, normalized_face_box, select_in
 from api.models.media import MediaFaceMarkersResponse
 from api.subject_bbox import parse_subject_bbox
 from db.schema import person_not_hidden_clause
+from db.thumbnails import thumbnail_sql
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ def api_saliency_overlay(
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
     with get_db() as conn:
         row = conn.execute(
-            f"SELECT thumbnail FROM photos WHERE path = ? AND {vis_sql}",
+            f"SELECT {thumbnail_sql()} AS thumbnail FROM photos WHERE path = ? AND {vis_sql}",
             [path] + vis_params,
         ).fetchone()
     if not row or row["thumbnail"] is None:

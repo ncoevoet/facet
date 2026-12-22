@@ -22,6 +22,7 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas, read_only_uri, read_write_uri
+from db.thumbnails import move_pending_at, require_moved, save_thumbnails, upgrade_library
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
@@ -980,6 +981,9 @@ def _incremental_update_viewer_db(source_db, output_path, thumbnail_size, verbos
     if verbose:
         logger.info("  Output exists — running incremental update...")
         logger.info("  Source: %.1f MB", source_size / 1024 / 1024)
+    # A running viewer of an older release would lose its thumbnails under it.
+    require_moved(source_db)
+    require_moved(output_path)
 
     # Schema migrations have their own transactions. If data sync fails, leave
     # the upgraded schema in place and retry the same incremental export.
@@ -1073,13 +1077,12 @@ def _prepare_new_thumbnails(dest_conn, thumbnail_size, verbose):
         placeholders = ','.join('?' * len(batch))
         if new_bytes >= _PREPARED_THUMBNAIL_CAP:
             new_bytes += dest_conn.execute(
-                f"SELECT COALESCE(SUM(length(thumbnail)), 0) FROM src.photos WHERE path IN ({placeholders})",
+                f"SELECT COALESCE(SUM(thumbnail_bytes), 0) FROM src.photos WHERE path IN ({placeholders})",
                 batch
             ).fetchone()[0]
             continue
         rows = dest_conn.execute(
-            f"SELECT path, thumbnail FROM src.photos "
-            f"WHERE path IN ({placeholders}) AND thumbnail IS NOT NULL",
+            f"SELECT photo_path, thumbnail FROM src.photo_thumbnails WHERE photo_path IN ({placeholders})",
             batch
         ).fetchall()
         prepared = [(path, _thumbnail_digest(thumb), _downsized_thumbnail(path, thumb, thumbnail_size))
@@ -1128,7 +1131,7 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     # Use intersection of src/dest columns to handle any schema skew gracefully
     src_photo_cols = [r[1] for r in dest_conn.execute("PRAGMA src.table_info(photos)").fetchall()]
     dest_photo_col_set = {r[1] for r in dest_conn.execute("PRAGMA main.table_info(photos)").fetchall()}
-    _STRIP_COLS = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail', 'path'}
+    _STRIP_COLS = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail_bytes', 'path'}
     # On-demand caches (VLM critique, caption) may be generated on the viewer
     # deployment itself, while the source scan DB keeps them NULL. COALESCE onto
     # the current destination value so a re-export never overwrites that
@@ -1176,11 +1179,11 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
         if verbose:
             logger.info("  Updated metadata for existing photos")
 
-    # --- Insert new photos with stripped BLOBs and NULL thumbnail ---
+    # --- Insert new photos with stripped BLOBs; their thumbnails follow ---
     batch_size = _EXPORT_BATCH_SIZE
     if new_paths:
         common_photo_cols = [c for c in src_photo_cols if c in dest_photo_col_set]
-        _BLOB_STRIP = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail'}
+        _BLOB_STRIP = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail_bytes'}
         select_exprs = ', '.join(
             f"NULL AS {c}" if c in _BLOB_STRIP else c
             for c in common_photo_cols
@@ -1205,9 +1208,9 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             batch = new_paths[i:i + batch_size]
             placeholders = ','.join('?' * len(batch))
             rows = dest_conn.execute(
-                f"SELECT s.path, s.thumbnail, t.source_digest, t.thumbnail FROM src.photos s "
-                f"LEFT JOIN temp.viewer_export_thumbnails t ON t.path = s.path "
-                f"WHERE s.path IN ({placeholders}) AND s.thumbnail IS NOT NULL",
+                f"SELECT s.photo_path, s.thumbnail, t.source_digest, t.thumbnail FROM src.photo_thumbnails s "
+                f"LEFT JOIN temp.viewer_export_thumbnails t ON t.path = s.photo_path "
+                f"WHERE s.photo_path IN ({placeholders})",
                 batch
             ).fetchall()
             updates = []
@@ -1215,12 +1218,9 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 if prepared is None or digest != _thumbnail_digest(thumb_bytes):
                     # New, or changed, since the thumbnails were prepared.
                     prepared = _downsized_thumbnail(path, thumb_bytes, thumbnail_size)
-                updates.append((prepared, path))
+                updates.append((path, prepared))
             processed += len(updates)
-            if updates:
-                dest_conn.executemany(
-                    "UPDATE main.photos SET thumbnail = ? WHERE path = ?", updates
-                )
+            save_thumbnails(dest_conn, updates)
         if verbose:
             logger.info("    Processed %d thumbnails", processed)
 
@@ -1576,7 +1576,10 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
                 if verbose:
                     logger.info("  Copying database...")
                 _sqlite_backup(src_conn, dst_conn, pages=-1)
-                _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db)
+        if move_pending_at(staging_path):
+            upgrade_library(staging_path)
+        with closing(sqlite3.connect(staging_path)) as dst_conn:
+            _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db)
 
         # Check again before publishing: never open an alias of the source for writing.
         _check_export_paths(source_db, output_path)
@@ -1692,7 +1695,7 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
 
     # Downsize photo thumbnails
     if verbose:
-        row = dst_conn.execute("SELECT COUNT(*) FROM photos WHERE thumbnail IS NOT NULL").fetchone()
+        row = dst_conn.execute("SELECT COUNT(*) FROM photo_thumbnails").fetchone()
         total = row[0]
         logger.info("  Downsizing %d thumbnails to %dpx...", total, thumbnail_size)
 
@@ -1708,7 +1711,7 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
 
     while True:
         rows = dst_conn.execute(
-            "SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL LIMIT ? OFFSET ?",
+            "SELECT photo_path, thumbnail FROM photo_thumbnails LIMIT ? OFFSET ?",
             (batch_size, offset)
         ).fetchall()
         if not rows:
@@ -1716,21 +1719,19 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
 
         updates = []
         for path, thumb_bytes in rows:
-            if thumb_bytes is None:
-                continue
             try:
                 img = Image.open(BytesIO(thumb_bytes))
                 if max(img.size) > thumbnail_size:
                     img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
                     buf = BytesIO()
                     img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), path))
+                    updates.append((path, buf.getvalue()))
                     resized += 1
             except (OSError, ValueError):
                 logger.warning('Skipping corrupt thumbnail for %s', path)
 
         if updates:
-            dst_conn.executemany("UPDATE photos SET thumbnail = ? WHERE path = ?", updates)
+            save_thumbnails(dst_conn, updates)
             dst_conn.commit()
 
         offset += batch_size
@@ -1876,7 +1877,7 @@ def repair_integer_columns(db_path='photo_scores_pro.db', verbose=True):
     only the offending columns of that row -- never one
     ``UPDATE ... WHERE typeof(col)='real'`` per column, for three reasons:
 
-    - `photos` stores `thumbnail`, `clip_embedding` and `histogram_data`
+    - `photos` stores `clip_embedding`, `caption_embedding` and `histogram_data`
       inline, so any scan of the table walks each row's BLOB overflow chain
       to reach columns declared after them (`star_rating`, `is_favorite`,
       `is_rejected`, `render_version`). Scanning per-column pays that cost

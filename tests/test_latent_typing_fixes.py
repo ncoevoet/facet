@@ -21,6 +21,7 @@ import pytest
 
 from db import get_connection
 from db.schema import init_database
+from tests.conftest import insert_photo
 
 
 # ---------------------------------------------------------------------------
@@ -47,10 +48,8 @@ def test_rescan_samp_composition_loads_image_modules_itself(tmp_path, monkeypatc
     db_path = str(tmp_path / "scores.db")
     init_database(db_path)
     with get_connection(db_path, row_factory=False) as conn:
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail, comp_score) VALUES (?, ?, ?, ?)",
-            ("/photos/a.jpg", "a.jpg", buf.tobytes(), 0.0),
-        )
+        insert_photo(conn, {"path": "/photos/a.jpg", "filename": "a.jpg", "thumbnail": buf.tobytes(),
+                            "comp_score": 0.0})
         conn.commit()
 
     # Stub the GPU scorer so the test needs neither torch nor SAMP-Net weights.

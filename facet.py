@@ -88,6 +88,7 @@ from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
 from db.connection import read_only_uri
 from db.render_version import raw_path_predicate
+from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 
 try:
     from tqdm import tqdm
@@ -415,7 +416,7 @@ def _saliency_recompute_where(force: bool) -> str:
     beside a non-NULL ``subject_sharpness`` is the neutral 5.0 versions before
     #184 stored for a no-subject photo, which one more run rewrites to NULL.
     """
-    where = "thumbnail IS NOT NULL"
+    where = "thumbnail_bytes IS NOT NULL"
     if not force:
         where += (" AND subject_bbox IS NULL"
                   " AND (subject_prominence IS NULL OR subject_prominence > 0"
@@ -600,7 +601,7 @@ def _moment_vlm_tiebreak(db_path, config, model_manager, candidates, moments):
     placeholders = ",".join("?" * len(paths))
     with get_connection(db_path) as conn:
         thumbs = {r['path']: r['thumbnail'] for r in conn.execute(
-            f"SELECT path, thumbnail FROM photos WHERE path IN ({placeholders})", paths,
+            f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE path IN ({placeholders})", paths,
         ).fetchall()}
 
     result = {}
@@ -1165,8 +1166,9 @@ def refresh_thumbnails(db_path, config, workers):
                             failed += 1
                             continue
                         conn.execute(
-                            "UPDATE photos SET thumbnail = ?, render_version = ? WHERE path = ?",
-                            (blob, render_version_for(kind), path))
+                            "UPDATE photos SET render_version = ? WHERE path = ?",
+                            (render_version_for(kind), path))
+                        save_thumbnails(conn, [(path, blob)])
                         # The rebuilt thumbnail is a different image but scanned_at is
                         # untouched, so a decline of the old one would still match its
                         # fingerprint whenever the byte length happens to agree.
@@ -1705,14 +1707,29 @@ def _acquire_library_lock(args, kind):
 
     A lock held by another job exits ``LIBRARY_LOCK_HELD_EXIT_CODE``, which the
     viewer answers 503 ``library_busy`` for the jobs it spawns; an unusable lock
-    file exits 1.
+    file exits 1. A ``--dry-run`` writes nothing, so it refuses a library that
+    needs the thumbnail upgrade instead of upgrading it.
     """
-    lock = LibraryLock(args.db, kind=kind, force=args.force_library_lock)
+    if args.dry_run:
+        _require_moved_or_exit(args.db)
+    return _lock_upgraded_library(LibraryLock(args.db, kind=kind, force=args.force_library_lock), args.db)
+
+
+def _lock_upgraded_library(lock, db_path):
+    """Acquire ``lock`` and bring a library of an older release up to date, or exit with the reason."""
+    from db.thumbnails import ThumbnailMoveError, move_pending_at, upgrade_library
     try:
-        return lock.acquire()
+        lock.acquire()
+        if move_pending_at(db_path):
+            upgrade_library(db_path)
+        return lock
     except LibraryLockError as ex:
         logger.error("%s", ex)
-        exit(_library_lock_exit_code(ex))
+        sys.exit(_library_lock_exit_code(ex))
+    except ThumbnailMoveError as ex:
+        lock.release()
+        logger.error("Cannot upgrade %s: %s", db_path, ex)
+        sys.exit(ERROR_EXIT_CODE)
 
 
 def hold_library_lock_or_exit(db_path, kind):
@@ -1723,11 +1740,17 @@ def hold_library_lock_or_exit(db_path, kind):
     writer in exactly the same way and belong under the same mutex. They are
     short-lived, so the lock's own atexit hook is what releases it.
     """
+    return _lock_upgraded_library(LibraryLock(db_path, kind=kind), db_path)
+
+
+def _require_moved_or_exit(db_path):
+    """Exit when a command that writes nothing would read thumbnails no upgrade has moved yet."""
+    from db.thumbnails import ThumbnailMoveError, require_moved
     try:
-        return LibraryLock(db_path, kind=kind).acquire()
-    except LibraryLockError as ex:
+        require_moved(db_path)
+    except ThumbnailMoveError as ex:
         logger.error("%s", ex)
-        sys.exit(_library_lock_exit_code(ex))
+        sys.exit(ERROR_EXIT_CODE)
 
 
 def _library_job_requested(args):
@@ -1800,9 +1823,9 @@ def _upgrade_db_schema(args, db_path):
     long transaction fails them and aborts the upgrade at step 0. So the lock is
     scoped to the migration alone and dropped before the chain starts.
     """
+    before_columns = _get_photo_column_count(db_path)
     lock = _acquire_library_lock(args, LIBRARY_JOB_MAINTENANCE)
     try:
-        before_columns = _get_photo_column_count(db_path)
         init_database(db_path)
         return _get_photo_column_count(db_path) - before_columns
     finally:
@@ -3507,10 +3530,7 @@ def main():
             batch_paths, batch_pil, batch_cv = [], [], []
             pending = 0
             for path in tqdm(paths, desc="Saliency"):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                blob = row['thumbnail'] if row else None
+                blob = get_thumbnail(read_conn, path)
                 if not blob:
                     continue
                 try:
@@ -3553,7 +3573,7 @@ def main():
         # of the BLOBs holds the whole library's thumbnails in RAM (OOM at 100k+).
         with get_connection(args.db) as conn:
             paths = [row['path'] for row in conn.execute(
-                "SELECT path FROM photos WHERE thumbnail IS NOT NULL"
+                "SELECT path FROM photos WHERE thumbnail_bytes IS NOT NULL"
             ).fetchall()]
 
         logger.info("Scoring %d photos with TOPIQ...", len(paths))
@@ -3564,10 +3584,7 @@ def main():
 
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             for path in tqdm(paths, desc="TOPIQ scoring"):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                thumbnail_blob = row['thumbnail'] if row else None
+                thumbnail_blob = get_thumbnail(read_conn, path)
                 if not thumbnail_blob:
                     continue
 
@@ -3617,7 +3634,7 @@ def main():
     def _recompute_from_thumbnails(desc, compute, extra_where=None):
         import io
         from PIL import Image
-        where = "thumbnail IS NOT NULL"
+        where = "thumbnail_bytes IS NOT NULL"
         if extra_where:
             where += f" AND {extra_where}"
         # Fetch paths up front but each thumbnail BLOB one at a time (a full
@@ -3630,10 +3647,7 @@ def main():
         pending = 0
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             for path in tqdm(paths, desc=desc):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                blob = row['thumbnail'] if row else None
+                blob = get_thumbnail(read_conn, path)
                 if not blob:
                     continue
                 try:
@@ -3917,7 +3931,8 @@ def main():
             total = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {where_caption}", gate_params).fetchone()[0]
             logger.info("Generating captions for %d photos...", total)
             vlm.load()
-            cursor = conn.execute(f"SELECT path, thumbnail FROM photos WHERE {where_caption}", gate_params)
+            cursor = conn.execute(
+                f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE {where_caption}", gate_params)
             batch_size = 100
             with tqdm(total=total, desc="Captioning") as pbar:
                 while True:
@@ -4204,7 +4219,8 @@ def main():
 
                 with get_connection(args.db) as conn:
                     cursor = conn.execute(
-                        "SELECT path, thumbnail FROM photos WHERE clip_embedding IS NOT NULL"
+                        f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos "
+                        "WHERE clip_embedding IS NOT NULL"
                     )
                     tag_rows = []
                     for row in tqdm(cursor, desc="Tagging (thumbnail)", total=photo_count):

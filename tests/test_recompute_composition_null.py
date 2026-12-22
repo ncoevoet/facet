@@ -16,6 +16,7 @@ pytest.importorskip("cv2")
 
 from db import get_connection  # noqa: E402
 from db.schema import init_database  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 from tests.test_composition_hoist import _structured_image  # noqa: E402
 
 
@@ -43,9 +44,8 @@ def library(tmp_path):
     }
     with get_connection(db, row_factory=False) as conn:
         for path, blob in thumbs.items():
-            conn.execute(
-                "INSERT INTO photos (path, filename, thumbnail, power_point_score, comp_score, "
-                "leading_lines_score) VALUES (?, ?, ?, 5.0, 5.0, -1.0)", (path, path.rsplit('/', 1)[-1], blob))
+            insert_photo(conn, {'path': path, 'filename': path.rsplit('/', 1)[-1], 'thumbnail': blob,
+                                'power_point_score': 5.0, 'comp_score': 5.0, 'leading_lines_score': -1.0})
         conn.commit()
     return facet, db
 

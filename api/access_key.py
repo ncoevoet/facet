@@ -10,14 +10,12 @@ keeps working. Without the variable (a terminal, Docker, a NAS) nothing changes.
 """
 
 import hmac
-from html import escape
 
 from starlette.requests import HTTPConnection
-from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from api.routers.i18n import _load_translations
-from i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
+from api.localized_page import localized, preferred_language, text_page
 
 ACCESS_KEY_ENV = 'FACET_ACCESS_KEY'
 ACCESS_KEY_QUERY = 'access_key'
@@ -31,26 +29,6 @@ COOKIE_MAX_AGE = 400 * 24 * 3600
 REFUSAL_PATH = ('macos_app', 'server', 'open_from_menu')
 # Browsers fetch the web-app manifest, and the icons it names, without cookies; none holds anything private.
 PUBLIC_PATHS = frozenset({'/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-512.png'})
-
-
-def _language(accept_language: str) -> str:
-    for part in accept_language.split(','):
-        code = part.split(';')[0].strip()[:2].lower()
-        if code in SUPPORTED_LANGUAGES:
-            return code
-    return DEFAULT_LANGUAGE
-
-
-def _text(lang: str) -> str:
-    node: object = _load_translations(lang)
-    for part in REFUSAL_PATH:
-        node = node.get(part) if isinstance(node, dict) else None
-    return node if isinstance(node, str) else ''
-
-
-def _refusal_text(accept_language: str) -> tuple[str, str]:
-    lang = _language(accept_language)
-    return lang, _text(lang) or _text(DEFAULT_LANGUAGE)
 
 
 class AccessKeyGate:
@@ -81,11 +59,10 @@ class AccessKeyGate:
         if scope['type'] == 'websocket':
             await send({'type': 'websocket.close', 'code': 1008})
             return
-        lang, text = _refusal_text(conn.headers.get('accept-language', ''))
+        lang = preferred_language(conn.headers.get('accept-language', ''))
+        text = localized(lang, *REFUSAL_PATH)
         if 'text/html' in conn.headers.get('accept', ''):
-            page = (f'<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>Facet</title>'
-                    f'<p style="font:16px system-ui;margin:3em auto;max-width:32em">{escape(text)}</p></html>')
-            response = HTMLResponse(page, status_code=403)
+            response = text_page(lang, [text], 403)
         else:
             response = JSONResponse({'detail': text}, status_code=403)
         await response(scope, receive, send)

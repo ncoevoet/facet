@@ -16,6 +16,9 @@ from PIL import Image
 
 from db.maintenance import export_viewer_db
 from db.schema import init_database
+from db.thumbnails import ThumbnailMoveError, get_thumbnail, move_pending_at
+from tests._released_library import PHOTOS, make_released_library, photo_path, thumbnail
+from tests.conftest import insert_photo
 from utils.histogram import HISTOGRAM_BLOB_SIZE, pack_histogram
 
 _A = '/photos/a.jpg'
@@ -35,11 +38,8 @@ def _make_source_db(path):
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA foreign_keys = ON")
     for p in (_A, _B):
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail, star_rating, is_favorite, is_rejected) "
-            "VALUES (?, ?, ?, 0, 0, 0)",
-            (p, p.rsplit('/', 1)[-1], _thumb_bytes()),
-        )
+        insert_photo(conn, {'path': p, 'filename': p.rsplit('/', 1)[-1], 'thumbnail': _thumb_bytes(),
+                            'star_rating': 0, 'is_favorite': 0, 'is_rejected': 0})
     conn.commit()
     conn.close()
 
@@ -100,8 +100,8 @@ def test_ignored_detections_export_without_vectors_and_local_undo_survives_old_s
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (image, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': image, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,landmark_2d_106,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,?,?,10,10,60,60)', (image, b'private-recognition-vector', b'private-landmarks'))
         key = ignore_detection(conn, conn.execute('SELECT * FROM faces').fetchone(), detection_source(read_frame(image)))
@@ -149,8 +149,8 @@ def test_local_undo_covered_by_another_face_keeps_the_undo_and_does_not_fail_the
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (image, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': image, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      "VALUES (?,0,X'',10,10,60,60)", (image,))
         key = ignore_detection(conn, conn.execute('SELECT * FROM faces').fetchone(), detection_source(read_frame(image)))
@@ -183,8 +183,8 @@ def test_mapped_original_keeps_viewer_local_ignore_and_offline_refresh_refuses_b
     path = '/offhost-library/advert.jpg'
     mapping = {'/offhost-library': str(physical)}
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (path, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': path, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,X\'\',10,10,60,60)', (path,))
     export_viewer_db(src, out, verbose=False)
@@ -212,8 +212,8 @@ def test_incremental_export_ignores_the_viewer_hosts_configured_path_mapping(tmp
     image = tmp_path / 'advert.jpg'
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (str(image), 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': str(image), 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,X\'\',10,10,60,60)', (str(image),))
     export_viewer_db(src, out, verbose=False)
@@ -443,10 +443,8 @@ def test_incremental_export_carries_the_histogram_to_new_and_existing_photos(tmp
     sconn = sqlite3.connect(src)
     sconn.execute("UPDATE photos SET histogram_data = ? WHERE path = ?",
                   (sqlite3.Binary(_spike_histogram(7)), _A))
-    sconn.execute(
-        "INSERT INTO photos (path, filename, thumbnail, histogram_data) VALUES (?, ?, ?, ?)",
-        ('/photos/c.jpg', 'c.jpg', _thumb_bytes(), sqlite3.Binary(_spike_histogram(9))),
-    )
+    insert_photo(sconn, {'path': '/photos/c.jpg', 'filename': 'c.jpg', 'thumbnail': _thumb_bytes(),
+                         'histogram_data': sqlite3.Binary(_spike_histogram(9))})
     sconn.commit()
     sconn.close()
 
@@ -895,8 +893,7 @@ def test_logical_assets_full_and_repeated_export_preserve_viewer_authority(tmp_p
     _make_source_db(src)
     raw = '/photos/a.CR2'
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail) VALUES (?,?,?)',
-                     (raw, 'a.CR2', _thumb_bytes()))
+        insert_photo(conn, {'path': raw, 'filename': 'a.CR2', 'thumbnail': _thumb_bytes()})
         key = assets.create(conn, [_A, raw], _A, visibility_sql='1=1')
         conn.execute('INSERT INTO logical_asset_imports VALUES (?,?,?)', (key, 'private-source-receipt', '["private-source-history"]'))
     export_viewer_db(src, out, verbose=False)
@@ -950,8 +947,8 @@ def test_logical_review_export_preserves_viewer_edits_and_omits_retired_history(
                               visibility_sql='1=1', file_labels=data, input_token=state['input_token'])
 
     with sqlite3.connect(src) as conn:
-        conn.executemany('INSERT INTO photos(path,filename,thumbnail,star_rating) VALUES (?,?,?,?)',
-                         [(raw, 'a.CR2', _thumb_bytes(), 2), (other_raw, 'b.CR2', _thumb_bytes(), 1)])
+        for path, name, rating in ((raw, 'a.CR2', 2), (other_raw, 'b.CR2', 1)):
+            insert_photo(conn, {'path': path, 'filename': name, 'thumbnail': _thumb_bytes(), 'star_rating': rating})
         conn.execute('UPDATE photos SET star_rating=5 WHERE path=?', (_A,))
         key = assets.create(conn, [_A, raw], _A, visibility_sql='1=1')
         review.seed(conn, key, _A, 1, visibility_sql='1=1')
@@ -1036,3 +1033,44 @@ def test_logical_history_receipts_stay_private_and_viewer_history_survives_reexp
     with sqlite3.connect(out) as conn:
         assert conn.execute("SELECT owner,kind FROM organization_history").fetchall() == [('private-viewer-logical-history-actor', 'logical_review')]
     assert b'private-logical-source-history-actor' not in Path(out).read_bytes()
+
+
+def _thumbnail_sizes(path):
+    with sqlite3.connect(path) as conn:
+        return {row[0]: row[1:] for row in conn.execute(
+            'SELECT p.path, p.thumbnail_bytes, length(t.thumbnail) FROM photos p '
+            'LEFT JOIN photo_thumbnails t ON t.photo_path = p.path')}
+
+
+def test_full_export_of_a_released_library_carries_its_thumbnails_and_leaves_it_alone(tmp_path):
+    src, out = str(tmp_path / 'released.db'), str(tmp_path / 'viewer.db')
+    make_released_library(src)
+    export_viewer_db(src, out, verbose=False)
+    stored = {photo_path(i): thumbnail(i) for i in range(1, PHOTOS + 1) if thumbnail(i) is not None}
+    assert len(stored) == 20
+    with sqlite3.connect(out) as conn:
+        assert dict(conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails')) == stored
+        assert get_thumbnail(conn, photo_path(5)) is None
+    assert move_pending_at(src)
+
+
+def test_incremental_export_refuses_an_output_that_was_never_upgraded(tmp_path):
+    src, out = str(tmp_path / 'scan.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    make_released_library(out)
+    before = Path(out).read_bytes()
+    with pytest.raises(ThumbnailMoveError):
+        export_viewer_db(src, out, verbose=False)
+    assert Path(out).read_bytes() == before
+
+
+def test_incremental_export_keeps_thumbnail_sizes_in_step(tmp_path):
+    src, out = str(tmp_path / 'scan.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, thumbnail_size=320, verbose=False)
+    with sqlite3.connect(src) as conn:
+        insert_photo(conn, {'path': '/photos/c.jpg', 'filename': 'c.jpg', 'thumbnail': _thumb_bytes()})
+    export_viewer_db(src, out, thumbnail_size=320, verbose=False)
+    sizes = _thumbnail_sizes(out)
+    assert set(sizes) == {_A, _B, '/photos/c.jpg'}
+    assert all(recorded and recorded == actual for recorded, actual in sizes.values()), sizes

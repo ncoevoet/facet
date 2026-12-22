@@ -621,6 +621,9 @@ def create_app() -> FastAPI:
         logger.warning("Responses are sent uncompressed: starlette is older than 1.5.0; "
                        "run `pip install -U fastapi starlette`")
 
+    from api.library_upgrade import LibraryUpgradeGate
+    app.add_middleware(LibraryUpgradeGate)
+
     # Request logging middleware — requests slower than the configured
     # threshold (performance.slow_request_ms) are logged at WARNING.
     slow_request_ms = int(config_number(_FULL_CONFIG.get("performance", {}) or {}, "slow_request_ms", default=1000, name="performance.slow_request_ms"))

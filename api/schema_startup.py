@@ -18,6 +18,10 @@ is already running" instead of timing out on ``database is locked``, and with
 (``sqlite3.Connection.interrupt``) and joins the thread; each index is its own
 transaction, so only the one in progress is rolled back and the next start resumes
 from there.
+
+A library whose thumbnails are still in the photos table (``db.thumbnails``) is upgraded
+first, on the same thread and under the same lock. Nothing is served meanwhile but what
+``api.library_upgrade`` lets through, and it is retried until it is done.
 """
 
 import logging
@@ -45,6 +49,15 @@ _STATE_OF_RESULT = {
     FAILED: STATE_FAILED, INTERRUPTED: STATE_STOPPED,
 }
 
+# What /health and the waiting page report about the upgrade of an older library.
+UPGRADE_READY = 'ready'
+UPGRADE_WAITING = 'waiting'
+UPGRADE_RUNNING = 'running'
+UPGRADE_NO_SPACE = 'no_space'
+UPGRADE_FAILED = 'failed'
+_UPGRADE_WAIT_SECONDS = 2.0
+_UPGRADE_RETRY_SECONDS = 30.0
+
 # Re-interrupt period while stop() waits: sqlite3_interrupt() is a no-op when issued
 # while no statement runs, so a CREATE INDEX that starts right after it is caught by
 # the next one.
@@ -54,6 +67,7 @@ _INTERRUPT_PERIOD_SECONDS = 0.1
 # started a build (a CLI, a test app without lifespan) has nothing pending.
 _status_lock = threading.Lock()
 _status = {'state': STATE_READY, 'done': 0, 'total': 0}
+_upgrade = {'state': UPGRADE_READY, 'progress': None}
 
 
 def index_build_status() -> dict:
@@ -65,6 +79,26 @@ def index_build_status() -> dict:
 def _set_status(**fields):
     with _status_lock:
         _status.update(fields)
+
+
+def library_upgrade_status() -> dict:
+    """``{'state': ready|waiting|running|no_space|failed, 'progress': percent or None}``."""
+    with _status_lock:
+        return dict(_upgrade)
+
+
+def _set_upgrade(state, progress=None):
+    with _status_lock:
+        _upgrade.update(state=state, progress=progress)
+
+
+def _upgrade_pending(db_path) -> bool:
+    from db.thumbnails import move_pending_at
+    try:
+        return move_pending_at(db_path)
+    except sqlite3.Error:
+        logger.warning("Cannot tell whether %s needs an upgrade", db_path, exc_info=True)
+        return False
 
 
 def migrate_schema_at_startup(db_path) -> bool:
@@ -108,6 +142,8 @@ class PhotoIndexBuild:
 
     def start(self):
         _set_status(state=STATE_BUILDING, done=0, total=0)
+        # Before the first request, so none finds the library half upgraded.
+        _set_upgrade(UPGRADE_RUNNING if _upgrade_pending(self.db_path) else UPGRADE_READY)
         self._thread = threading.Thread(target=self._thread_main, daemon=True,
                                         name="photo-index-build")
         self._thread.start()
@@ -162,13 +198,16 @@ class PhotoIndexBuild:
         except BaseException:
             conn.close()
             raise
-        with self._conn_lock:
-            self._conn = conn
+        self._hold(conn)
         return conn
 
-    def _close(self, conn):
+    def _hold(self, conn):
+        """The connection ``stop`` interrupts, or None."""
         with self._conn_lock:
-            self._conn = None
+            self._conn = conn
+
+    def _close(self, conn):
+        self._hold(None)
         conn.close()
 
     def _work_pending(self) -> bool:
@@ -189,6 +228,8 @@ class PhotoIndexBuild:
         from facet import (
             JOB_ORIGIN_VIEWER, LIBRARY_JOB_MAINTENANCE, LibraryLock, LibraryLockError,
         )
+        if not self._upgrade_library():
+            return INTERRUPTED
         try:
             # Read-only first: on a current library (every start but the first after an
             # upgrade) the lock is never taken, so a start never makes a scan launched
@@ -215,6 +256,51 @@ class PhotoIndexBuild:
                 return INTERRUPTED
             logger.warning("Gallery index build failed", exc_info=True)
             return FAILED
+
+    def _upgrade_library(self) -> bool:
+        """Move the thumbnails of a library from an older release; False when stopped before the end.
+
+        The library cannot be shown before that, so a failure is tried again: the disk may
+        have been full, or another program may have been using the file.
+        """
+        from db.thumbnails import ThumbnailMoveError, upgrade_library
+        from facet import (
+            JOB_ORIGIN_VIEWER, LIBRARY_JOB_MAINTENANCE, LibraryLock, LibraryLockError, LibraryLockUnusableError,
+        )
+        reported = None
+        while _upgrade_pending(self.db_path):
+            lock = LibraryLock(self.db_path, kind=LIBRARY_JOB_MAINTENANCE, origin=JOB_ORIGIN_VIEWER)
+            pause = _UPGRADE_RETRY_SECONDS
+            try:
+                with lock:
+                    _set_upgrade(UPGRADE_RUNNING, 0)
+                    upgrade_library(self.db_path, self._stop.is_set,
+                                    lambda share: _set_upgrade(UPGRADE_RUNNING, int(share * 100)), self._hold)
+                pause = 0
+            except LibraryLockUnusableError as ex:
+                state, problem = UPGRADE_FAILED, ex
+            except LibraryLockError as ex:
+                sibling = (ex.holder or {}).get('origin') == JOB_ORIGIN_VIEWER
+                state, problem, pause = UPGRADE_RUNNING if sibling else UPGRADE_WAITING, ex, _UPGRADE_WAIT_SECONDS
+            except ThumbnailMoveError as ex:
+                state, problem = UPGRADE_NO_SPACE, ex
+            except Exception as ex:
+                state, problem = UPGRADE_FAILED, ex
+            if self._stop.is_set():
+                logger.info("Library upgrade stopped by shutdown; the next start goes on from there")
+                return False
+            if pause:
+                _set_upgrade(state)
+                # A refusal by another job says for how long that job has been running.
+                holder = getattr(problem, 'holder', None)
+                cause = (state, holder.get('pid') if holder else str(problem))
+                if cause != reported:
+                    reported = cause
+                    logger.warning("The library upgrade has to wait: %s", problem,
+                                   exc_info=problem if state == UPGRADE_FAILED else None)
+                self._stop.wait(pause)
+        _set_upgrade(UPGRADE_READY)
+        return not self._stop.is_set()
 
     def _build(self) -> str:
         from db.schema import (

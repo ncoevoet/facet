@@ -2,7 +2,7 @@
 (api/routers/filter_options._compute_metric_ranges).
 
 Slider bounds must be EXACT (SQL MIN/MAX), and no statement may materialize
-``photos`` rows: thumbnails live inline, so a bare table scan drags every BLOB
+``photos`` rows: embeddings live inline, so a bare table scan drags every BLOB
 overflow page through the cache (issue #66).
 """
 
@@ -15,6 +15,7 @@ from unittest import mock
 
 from db.schema import init_database
 from db.stats_cache import METRIC_RANGES_KEY
+from db.thumbnails import save_thumbnails
 from api.routers import filter_options
 from api.routers.gallery import SCORE_RANGE_COLUMNS, EXIF_RANGE_COLUMNS
 
@@ -61,7 +62,7 @@ def _seed_all_metrics(db_path, count=2000):
     blob = b"\x00" * 1024
     random.seed(66)
     columns = ", ".join(METRIC_COLUMNS)
-    placeholders = ", ".join("?" * (3 + len(METRIC_COLUMNS)))
+    placeholders = ", ".join("?" * (2 + len(METRIC_COLUMNS)))
     rows = []
     for i in range(count):
         values = []
@@ -69,11 +70,12 @@ def _seed_all_metrics(db_path, count=2000):
             low, high = _SEED_BOUNDS.get(column, (0.0, 10.0))
             value = random.uniform(low, high)
             values.append(int(value) if isinstance(low, int) else value)
-        rows.append((f"/m/{i}.jpg", f"{i}.jpg", blob, *values))
+        rows.append((f"/m/{i}.jpg", f"{i}.jpg", *values))
     conn.executemany(
-        f"INSERT INTO photos (path, filename, thumbnail, {columns}) VALUES ({placeholders})",
+        f"INSERT INTO photos (path, filename, {columns}) VALUES ({placeholders})",
         rows,
     )
+    save_thumbnails(conn, [(row[0], blob) for row in rows])
     conn.commit()
     conn.close()
 
