@@ -7,8 +7,9 @@ vocabulary, with true batched inference, edit-distance tag matching, and logprob
 confidence scores.
 """
 
+import functools
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import math
 import PIL.Image
 
@@ -36,6 +37,7 @@ def _ensure_imports():
         AutoProcessor = _Processor
 
 
+@functools.lru_cache(maxsize=65536)     # the same words come back for every photo
 def _levenshtein(a: str, b: str) -> int:
     """Compute Levenshtein edit distance between two strings."""
     if len(a) < len(b):
@@ -50,6 +52,38 @@ def _levenshtein(a: str, b: str) -> int:
             curr.append(min(curr[j] + 1, prev[j + 1] + 1, prev[j] + cost))
         prev = curr
     return prev[-1]
+
+
+class _TagsFinal:
+    """Stopping criterion: a row is done once more tokens cannot change its tags.
+
+    _parse_tags reads comma-separated items in order and keeps the first
+    max_tags, so the text up to a comma that already yields max_tags gives the
+    final answer. Only a later </think> could discard it, so a row whose <think>
+    is still open (opened by the chat template or by the model) is never stopped.
+    Qwen3.5-2B also writes a stray </think> after some lists, which no rule can
+    foresee; it then repeats the list, with the same first five tags in all 97
+    such rows of a 533-photo comparison.
+    """
+
+    def __init__(self, tagger: 'VLMTagger', prompt_len: int, max_tags: int):
+        self.tagger = tagger
+        self.prompt_len = prompt_len
+        self.max_tags = max_tags
+
+    def __call__(self, input_ids, scores, **kwargs):
+        decode = self.tagger.processor.decode
+        done = [False] * len(input_ids)
+        for row, newest in enumerate(input_ids[:, -1].tolist()):
+            if ',' not in decode([newest]):
+                continue
+            whole = decode(input_ids[row], skip_special_tokens=False)
+            if whole.rfind('<think>') > whole.rfind('</think>'):
+                continue
+            text = decode(input_ids[row, self.prompt_len:], skip_special_tokens=True)
+            tags = self.tagger._parse_tags(text[:text.rfind(',')], self.max_tags)
+            done[row] = len(tags) == self.max_tags
+        return torch.tensor(done, dtype=torch.bool, device=input_ids.device)
 
 
 class VLMTagger:
@@ -259,10 +293,16 @@ Tags:"""
         prompt = self._build_prompt()
         max_new_tokens = self.model_config.get('max_new_tokens', 100)
 
-        return self._parse_tags(self.generate(image, prompt, max_new_tokens), max_tags)
+        text = self.generate(image, prompt, max_new_tokens, stop_after_tags=max_tags)
+        return self._parse_tags(text, max_tags)
 
-    def generate(self, image: 'PIL.Image.Image', prompt: str, max_new_tokens: int = 200) -> str:
-        """Generate free-form text response for an image with a custom prompt."""
+    def generate(self, image: 'PIL.Image.Image', prompt: str, max_new_tokens: int = 200,
+                 stop_after_tags: Optional[int] = None) -> str:
+        """Generate free-form text response for an image with a custom prompt.
+
+        stop_after_tags is for tag requests only: the local model stops once the
+        answer holds that many tags. Remote backends ignore it.
+        """
         if self.backend is not None:
             return self.backend.generate(image, prompt, max_new_tokens)
 
@@ -272,12 +312,16 @@ Tags:"""
         _ensure_imports()
 
         inputs = self._single_image_inputs(image, prompt)
+        stop = {}
+        if stop_after_tags:
+            stop = self._tag_stop_kwargs(inputs["input_ids"].shape[1], stop_after_tags)
 
         with torch.no_grad():
             output_ids = self.model.generate(
                 **inputs,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                **stop,
             )
 
         generated_ids = [
@@ -287,6 +331,11 @@ Tags:"""
         return self.processor.batch_decode(
             generated_ids, skip_special_tokens=True
         )[0]
+
+    def _tag_stop_kwargs(self, prompt_len: int, max_tags: int) -> Dict[str, Any]:
+        """generate() arguments that end each row of a tag request on its own."""
+        from transformers import StoppingCriteriaList
+        return {'stopping_criteria': StoppingCriteriaList([_TagsFinal(self, prompt_len, max_tags)])}
 
     def _single_image_inputs(self, image: 'PIL.Image.Image', prompt: str) -> Dict[str, Any]:
         """Build one image + prompt chat turn as model inputs on the model's device."""
@@ -441,6 +490,7 @@ Tags:"""
                 **inputs,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                **self._tag_stop_kwargs(inputs['input_ids'].shape[1], max_tags),
             )
 
         results = []
@@ -518,6 +568,7 @@ Tags:"""
                 **batched,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                **self._tag_stop_kwargs(max_len, max_tags),
             )
 
         results = []
