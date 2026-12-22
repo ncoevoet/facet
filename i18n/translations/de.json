@@ -3328,7 +3328,7 @@
     "saved_as_album": "Als Album gespeichert",
     "save_album_error": "Album konnte nicht gespeichert werden",
     "load_error": "Kapselfotos konnten nicht geladen werden",
-    "seeded_time_title": "Um {date}",
+    "seeded_time_title": "Im selben Zeitraum: {date}",
     "seeded_similar_title": "Visuell ähnlich",
     "seeded_person_title": "Mehr von {name}",
     "seeded_tag_title": "Sammlung: {tag}",
