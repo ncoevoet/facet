@@ -805,6 +805,7 @@ default, because concurrent loading can crash a scan on MPS. Nothing to configur
 
 `saliency_enabled` turns off subject detection. Aesthetics, composition, faces and technical quality are still scored. Use your
 Mac's profile key: `"16gb"` on 32-47GB, `"24gb"` on 48GB and up.
+If you switched Q-ReAlign on or gave it a weight, `"iqa_extended": {"qrealign": false}` turns it off as well; remove the weight too, or its share of those scores is lost.
 
 **3. Process fewer photos at a time:**
 
@@ -851,7 +852,7 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | TOPIQ NR-Face (supplementary face quality) | 376 MB | all |
 | LIQE (supplementary quality/distortion) | 708 MB | all |
 | timm resnet50.a1_in1k (shared PyIQA backbone) | 102 MB | all |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **only when needed** (`true`, a category weight, or commercial mode) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **only when needed** (`true`, a category weight, or commercial mode); also `legacy` with `true` or in commercial mode |
 
 1. Qwen2-VL-2B loads only if you set `composition_model: "qwen2-vl-2b"` **and**
    `processing.mode: "single-pass"`, replacing SAMP-Net/U2-Net-P. Outside commercial mode
@@ -859,7 +860,7 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
    which has no Qwen2-VL pass.
 
 Totals per profile (download): `legacy` 4.69 GB · `8gb` 4.69 GB · `12gb`/`16gb` 12.31 GB ·
-`24gb` 17.09 GB · `24gb` with Qwen2-VL composition 23.56 GB (commercial mode only, see note 1). Q-ReAlign, when on, adds 2.24 GB.
+`24gb` 17.09 GB · `24gb` with Qwen2-VL composition 23.56 GB (commercial mode only, see note 1; includes Q-ReAlign). Q-ReAlign, when on, adds 2.24 GB to the other totals.
 
 The Docker images themselves, before any model download: `latest` 3.34 GB unpacked,
 `latest-cuda` 13.1 GB, `latest-cuda-legacy` 13.8 GB

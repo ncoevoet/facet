@@ -514,7 +514,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes for 11.5-14GB VRAM"
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -627,7 +627,7 @@ When `vram_profile` is `"auto"` (default), Facet detects GPU VRAM at startup and
 
 A CUDA GPU counts only when PyTorch can see it. With no visible device (for example `CUDA_VISIBLE_DEVICES=''`), the scan runs on the CPU, reports 0 GB of VRAM and selects `legacy`. `FACET_DEVICE=cuda` with no visible device stops with "FACET_DEVICE=cuda was requested, but that device is not available".
 
-**A 12GB card is picked automatically.** From 11.5GB up to (not including) 14GB, auto-detect selects `12gb`, which runs the same models as `16gb` (SigLIP 2, TOPIQ, Qwen3.5-2B tagging and saliency), so a library stays interchangeable between a 12GB and a 16GB machine. Cards below 11.5GB, such as an 11.0GB GTX 1080 Ti or a 10GB card, stay on `8gb`. The models run in three passes (see [Dynamic Pass Grouping](#dynamic-pass-grouping)). A photo saliency still cannot score stores NULL and logs an ERROR.
+**A 12GB card is picked automatically.** From 11.5GB up to (not including) 14GB, auto-detect selects `12gb`, which runs the same models as `16gb` (SigLIP 2, TOPIQ, Qwen3.5-2B tagging and saliency), so a library stays interchangeable between a 12GB and a 16GB machine. Cards below 11.5GB, such as an 11.0GB GTX 1080 Ti or a 10GB card, stay on `8gb`. The models run in three passes by default (see [Dynamic Pass Grouping](#dynamic-pass-grouping)). A photo saliency still cannot score stores NULL and logs an ERROR.
 
 > **Warning:** Switching an existing `8gb` library to `12gb` / `16gb` changes the embedding model (CLIP ViT-L-14 768-dim → SigLIP 2 1152-dim). Rescan or run `--recompute-embeddings`, or the library mixes two embedding sizes. Until then, search behaves as described under *Semantic search and a library embedded under a different profile* in [Models](#models).
 
@@ -1179,8 +1179,8 @@ Finds duplicate photos across the whole library: loose pHash candidates, confirm
 
 Extra quality scorers that write their own columns; they never replace TOPIQ. They run during a normal scan. A load or VRAM failure is logged and leaves the column `NULL`; the scan carries on.
 
-- `qrealign` defaults to `"auto"`: on the `8gb`/`12gb`/`16gb`/`24gb` profiles it is **on only where something needs the score** (`licensing.mode: "commercial"`, or a category with `qrealign_percent` above 0) and **off** otherwise; `auto` is always off on `legacy`. `true` / `false` override it.
-- **Photos scanned without it:** switch it on with `"iqa_extended": {"qrealign": true}` (or weight it), then run `python facet.py --recompute-iqa`, and `--recompute-average` if weighted. Until then a weighted photo without a score counts as a neutral 5.0. A rescan with Q-ReAlign off keeps the stored score of an unchanged file; a file whose picture or size changed loses it, and so does a photo whose Q-ReAlign run failed.
+- `qrealign` defaults to `"auto"`: on the `8gb`/`12gb`/`16gb`/`24gb` profiles it is **on only where something needs the score** (`licensing.mode: "commercial"`, or a category with `qrealign_percent` above 0) and **off** otherwise; `auto` is always off on `legacy`. `true` / `false` override it. Commercial mode without `allow_unclear` uses Q-ReAlign for its aesthetic score even with `false`.
+- **Photos scanned without it:** switch it on with `"iqa_extended": {"qrealign": true}` (or weight it), then run `python facet.py --recompute-iqa`, and `--recompute-average` if weighted. Until then a weighted photo without a score counts as a neutral 5.0. A rescan with Q-ReAlign off keeps the stored score of an unchanged file; a file whose picture or size changed loses it, and so does a photo whose Q-ReAlign run failed. In commercial mode without `allow_unclear`, a single-pass rescan clears it.
 - `aesthetic_v25` and `deqa` are **OFF by default**.
 
 ```json

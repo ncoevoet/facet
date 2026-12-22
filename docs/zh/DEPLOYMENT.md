@@ -436,9 +436,10 @@ v1 上是 `memory.limit_in_bytes`），而不是宿主机的内存。它据此�
   `models.ram_cache_reserve_gb`（默认 4 GB）的内存可用时，模型才会在
   分块之间留在内存中。预留量越小，缓存越多（[配置](CONFIGURATION.md#模型)）。
 
-在 CPU 上，`8gb` 配置档无论限制多少，永远规划出同样的 4 趟：
+在 CPU 上使用默认设置时，只要限制不低于 `7g`，`8gb` 配置档规划出的都是同样的 4 趟：
 `Pass 1: clip + topiq_iaa [~5.0GB RAM]`、`Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`、
 `Pass 3: saliency + samp_net [~4.0GB RAM]`、`Pass 4: insightface [~2.0GB RAM]`。
+限制更低时这些分组会被拆开。开启 Q-ReAlign 时会另加单独的一趟。
 
 在 `docker-compose.yml`（或一个覆盖文件）里设置这个限制：
 

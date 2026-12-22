@@ -847,6 +847,7 @@ um das gleichzeitige Laden zurückzubekommen.
 
 `saliency_enabled` schaltet die Motiverkennung ab. Ästhetik, Komposition, Gesichter und technische Qualität werden weiterhin
 bewertet. Nutzen Sie den Profil-Schlüssel Ihres Mac: `"16gb"` bei 32-47GB, `"24gb"` ab 48GB.
+Haben Sie Q-ReAlign eingeschaltet oder gewichtet, schaltet `"iqa_extended": {"qrealign": false}` es ebenfalls ab; entfernen Sie dann auch die Gewichtung, sonst fehlt ihr Anteil in diesen Bewertungen.
 
 **3. Verarbeiten Sie weniger Fotos auf einmal:**
 
@@ -894,7 +895,7 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
 | TOPIQ NR-Face (ergänzende Gesichtsqualität) | 376 MB | alle |
 | LIQE (ergänzende Qualität/Verzerrung) | 708 MB | alle |
 | timm resnet50.a1_in1k (gemeinsames PyIQA-Backbone) | 102 MB | alle |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **nur bei Bedarf** (`true`, eine Kategoriegewichtung oder der kommerzielle Modus) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **nur bei Bedarf** (`true`, eine Kategoriegewichtung oder der kommerzielle Modus); mit `true` oder im kommerziellen Modus auch `legacy` |
 
 1. Qwen2-VL-2B wird nur geladen, wenn Sie `composition_model: "qwen2-vl-2b"` **und**
    `processing.mode: "single-pass"` setzen; es ersetzt SAMP-Net/U2-Net-P. Außerhalb des
@@ -902,7 +903,7 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
    Single-Pass auf Multi-Pass zurück, das keinen Qwen2-VL-Pass hat.
 
 Summen pro Profil (Download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` mit Qwen2-VL-Komposition 23,56 GB (nur im kommerziellen Modus, siehe Anmerkung 1). Q-ReAlign kommt, wenn eingeschaltet, mit 2,24 GB hinzu.
+`24gb` 17,09 GB · `24gb` mit Qwen2-VL-Komposition 23,56 GB (nur im kommerziellen Modus, siehe Anmerkung 1; Q-ReAlign ist enthalten). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
 Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB

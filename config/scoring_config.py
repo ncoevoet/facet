@@ -999,7 +999,7 @@ class ScoringConfig:
                     'aesthetic_model': 'topiq',
                     'composition_model': 'samp-net',
                     'tagging_model': 'qwen3.5-2b',
-                    'description': 'TOPIQ aesthetic, SAMP-Net composition (same models as 16gb, 3 passes in 11.5-14GB VRAM)'
+                    'description': 'TOPIQ aesthetic, SAMP-Net composition (same models as 16gb, 3 passes by default in 11.5-14GB VRAM)'
                 },
                 '16gb': {
                     'aesthetic_model': 'topiq',
@@ -1212,7 +1212,7 @@ class ScoringConfig:
         label = {
             'legacy': 'CLIP-MLP + SAMP-Net, CPU',
             '8gb': 'CLIP-MLP + SAMP-Net',
-            '12gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B, 3 passes',
+            '12gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B, 3 passes by default',
             '16gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B',
             '24gb': 'TOPIQ + SigLIP 2 + Qwen3.5-4B',
         }[profile]

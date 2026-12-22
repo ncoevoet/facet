@@ -1469,7 +1469,7 @@
         "aesthetic_iaa_range": "Mérito artístico, pontuado pelo TOPIQ IAA treinado no AVA (0–10); distinto da qualidade técnica. Ideal para arte e fotos criativas.",
         "face_quality_iqa_range": "Qualidade da zona do rosto, pontuada pelo TOPIQ NR-Face (0–10). Uma foto sem rosto não tem valor.",
         "liqe_range": "Qualidade geral da imagem, pontuada pelo LIQE (0–10), que também diagnostica defeitos como desfoque de movimento, sobre-exposição e ruído.",
-        "qrealign_range": "Pontuação estética do Q-ReAlign (0–10). Desativado por predefinição: defina iqa_extended.qrealign como true ou atribua-lhe um peso numa categoria (perfil 8gb ou superior).",
+        "qrealign_range": "Pontuação estética do Q-ReAlign (0–10). Desativado por predefinição: defina iqa_extended.qrealign como true ou atribua-lhe um peso numa categoria (perfil 8gb ou superior). No modo comercial é ativado automaticamente.",
         "aesthetic_v25_range": "Apelo estético, pontuado pelo Aesthetic Predictor v2.5 (0–10). Desativado por predefinição e obsoleto em favor do Q-ReAlign.",
         "deqa_range": "Qualidade da imagem, pontuada pelo DeQA-Score (0–10). Desativado por predefinição.",
         "face_count_range": "Número de rostos que o InsightFace detetou na foto.",

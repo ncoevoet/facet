@@ -808,6 +808,7 @@ porque la carga concurrente puede hacer fallar un escaneo en MPS. No hay nada qu
 
 `saliency_enabled` desactiva la detección del sujeto. La estética, la composición, los rostros y la calidad técnica se siguen puntuando. Usa la clave de perfil de
 tu Mac: `"16gb"` con 32-47 GB, `"24gb"` con 48 GB o más.
+Si activaste Q-ReAlign o le diste un peso, `"iqa_extended": {"qrealign": false}` también lo desactiva; quita además el peso, o su parte se pierde en esas puntuaciones.
 
 **3. Procesa menos fotos a la vez:**
 
@@ -854,7 +855,7 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | TOPIQ NR-Face (calidad facial complementaria) | 376 MB | todos |
 | LIQE (calidad/distorsión complementaria) | 708 MB | todos |
 | timm resnet50.a1_in1k (backbone PyIQA compartido) | 102 MB | todos |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo si hace falta** (`true`, un peso de categoría o el modo comercial) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo si hace falta** (`true`, un peso de categoría o el modo comercial); con `true` o en modo comercial también `legacy` |
 
 1. Qwen2-VL-2B solo se carga si defines `composition_model: "qwen2-vl-2b"` **y**
    `processing.mode: "single-pass"`, en sustitución de SAMP-Net/U2-Net-P. Fuera del modo comercial
@@ -862,7 +863,7 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
    que no tiene paso de Qwen2-VL.
 
 Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1). Q-ReAlign, si está activado, añade 2,24 GB.
+`24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1; incluye Q-ReAlign). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
 Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB

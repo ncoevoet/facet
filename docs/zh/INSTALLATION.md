@@ -781,6 +781,7 @@ PYTORCH_MPS_HIGH_WATERMARK_RATIO=1.0 python facet.py /path/to/photos
 
 `saliency_enabled` 关闭主体检测。美感、构图、人脸和技术质量仍会照常评分。请使用你的
 Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`。
+如果你开启过 Q-ReAlign 或给过它权重，`"iqa_extended": {"qrealign": false}` 也能将其关闭；同时请删除该权重，否则这些分数会丢掉它所占的份额。
 
 **3. 每次处理更少的照片：**
 
@@ -826,7 +827,7 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | TOPIQ NR-Face（补充人脸画质） | 376 MB | 全部 |
 | LIQE（补充画质/失真诊断） | 708 MB | 全部 |
 | timm resnet50.a1_in1k（PyIQA 共用骨干网络） | 102 MB | 全部 |
-| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式） |
+| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式）；设为 `true` 或处于商业模式时，`legacy` 也会使用 |
 
 1. 只有当你设置 `composition_model: "qwen2-vl-2b"` **并且**
    `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net/U2-Net-P。在非商业模式下，
@@ -834,7 +835,7 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
    而多阶段没有 Qwen2-VL 阶段。
 
 各配置档的下载总量：`legacy` 4.69 GB · `8gb` 4.69 GB · `12gb`/`16gb` 12.31 GB ·
-`24gb` 17.09 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1）。开启 Q-ReAlign 时另加 2.24 GB。
+`24gb` 17.09 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1；已含 Q-ReAlign）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
 Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
 `latest-cuda` 为 13.1 GB、`latest-cuda-legacy` 为 13.8 GB

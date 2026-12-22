@@ -810,6 +810,7 @@ tu stesso `HF_DEACTIVATE_ASYNC_LOAD=0` per riavere il caricamento concorrente.
 
 `saliency_enabled` disattiva il rilevamento del soggetto. Estetica, composizione, volti e qualità tecnica vengono comunque valutati. Usa la chiave del profilo del tuo
 Mac: `"16gb"` con 32-47GB, `"24gb"` con 48GB e oltre.
+Se hai attivato Q-ReAlign o gli hai assegnato un peso, `"iqa_extended": {"qrealign": false}` disattiva anche quello; togli anche il peso, altrimenti la sua quota va persa in quei punteggi.
 
 **3. Elabora meno foto alla volta:**
 
@@ -856,7 +857,7 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
 | TOPIQ NR-Face (qualità del volto supplementare) | 376 MB | tutti |
 | LIQE (qualità/distorsione supplementare) | 708 MB | tutti |
 | timm resnet50.a1_in1k (backbone PyIQA condiviso) | 102 MB | tutti |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo se serve** (`true`, un peso di categoria o la modalità commerciale) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo se serve** (`true`, un peso di categoria o la modalità commerciale); con `true` o in modalità commerciale anche `legacy` |
 
 1. Qwen2-VL-2B si carica solo se imposti `composition_model: "qwen2-vl-2b"` **e**
    `processing.mode: "single-pass"`, sostituendo SAMP-Net/U2-Net-P. Fuori dalla modalità commerciale
@@ -864,7 +865,7 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
    che non ha un pass Qwen2-VL.
 
 Totali per profilo (download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` con composizione Qwen2-VL 23,56 GB (solo modalità commerciale, vedi nota 1). Q-ReAlign, se attivo, aggiunge 2,24 GB.
+`24gb` 17,09 GB · `24gb` con composizione Qwen2-VL 23,56 GB (solo modalità commerciale, vedi nota 1; Q-ReAlign compreso). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
 Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB

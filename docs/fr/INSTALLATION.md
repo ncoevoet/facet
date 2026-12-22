@@ -812,6 +812,7 @@ vous-même `HF_DEACTIVATE_ASYNC_LOAD=0` pour retrouver le chargement concurrent.
 `saliency_enabled` désactive la détection du sujet.
 L'esthétique, la composition, les visages et la qualité technique restent notés. Utilisez la clé de profil de
 votre Mac : `"16gb"` sur 32-47 Go, `"24gb"` à partir de 48 Go.
+Si vous avez activé Q-ReAlign ou lui avez donné un poids, `"iqa_extended": {"qrealign": false}` le désactive aussi ; retirez également le poids, sinon sa part manque dans ces scores.
 
 **3. Traitez moins de photos à la fois :**
 
@@ -858,7 +859,7 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
 | TOPIQ NR-Face (qualité des visages complémentaire) | 376 Mo | tous |
 | LIQE (qualité/distorsion complémentaire) | 708 Mo | tous |
 | timm resnet50.a1_in1k (backbone PyIQA partagé) | 102 Mo | tous |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 Go | `8gb`/`12gb`/`16gb`/`24gb`, **seulement si nécessaire** (`true`, un poids de catégorie ou le mode commercial) |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 Go | `8gb`/`12gb`/`16gb`/`24gb`, **seulement si nécessaire** (`true`, un poids de catégorie ou le mode commercial) ; aussi `legacy` avec `true` ou en mode commercial |
 
 1. Qwen2-VL-2B ne se charge que si vous définissez `composition_model: "qwen2-vl-2b"` **et**
    `processing.mode: "single-pass"`, en remplacement de SAMP-Net/U2-Net-P. Hors mode commercial,
@@ -866,7 +867,7 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
    qui n'a pas de passe Qwen2-VL.
 
 Totaux par profil (téléchargement) : `legacy` 4,69 Go · `8gb` 4,69 Go · `12gb`/`16gb` 12,31 Go ·
-`24gb` 17,09 Go · `24gb` avec la composition Qwen2-VL 23,56 Go (mode commercial uniquement, voir la note 1). Q-ReAlign, s’il est activé, ajoute 2,24 Go.
+`24gb` 17,09 Go · `24gb` avec la composition Qwen2-VL 23,56 Go (mode commercial uniquement, voir la note 1 ; Q-ReAlign compris). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
 Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
 `latest-cuda` 13,1 Go, `latest-cuda-legacy` 13,8 Go

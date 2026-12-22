@@ -445,9 +445,10 @@ as ativações se somam a ele. Trate esses números como pisos.
   blocos apenas enquanto o seu tamanho mais `models.ram_cache_reserve_gb` (padrão 4 GB) estiver livre. Uma
   reserva menor faz mais cache ([Configuração](CONFIGURATION.md#models)).
 
-Em CPU, o perfil `8gb` sempre planeja os mesmos 4 passes, qualquer que seja o limite:
+Em CPU, com as configurações padrão, o perfil `8gb` planeja os mesmos 4 passes com qualquer limite a partir de `7g`:
 `Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
 `Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
+Um limite menor divide esses grupos. O Q-ReAlign, quando ligado, acrescenta um passe próprio.
 
 Defina o limite no `docker-compose.yml` (ou em um arquivo de override):
 

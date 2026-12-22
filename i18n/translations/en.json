@@ -1499,7 +1499,7 @@
         "aesthetic_iaa_range": "Artistic merit, scored by TOPIQ IAA trained on AVA (0–10); separate from technical quality. Best for art and creative shots.",
         "face_quality_iqa_range": "Quality of the face region, scored by TOPIQ NR-Face (0–10). A photo with no face has no value.",
         "liqe_range": "Overall image quality, scored by LIQE (0–10), which also diagnoses distortions such as motion blur, overexposure and noise.",
-        "qrealign_range": "Aesthetic score from Q-ReAlign (0–10). Off by default: set iqa_extended.qrealign to true, or give it a category weight (8gb profile and up).",
+        "qrealign_range": "Aesthetic score from Q-ReAlign (0–10). Off by default: set iqa_extended.qrealign to true, or give it a category weight (8gb profile and up). In commercial mode it is on automatically.",
         "aesthetic_v25_range": "Aesthetic appeal, scored by Aesthetic Predictor v2.5 (0–10). Off by default and deprecated in favour of Q-ReAlign.",
         "deqa_range": "Image quality, scored by DeQA-Score (0–10). Off by default.",
         "face_count_range": "Number of faces InsightFace detected in the photo.",

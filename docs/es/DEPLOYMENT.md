@@ -445,9 +445,10 @@ las activaciones se suman a eso. Trata estas cifras como suelos.
   fragmentos solo mientras su tamaño más `models.ram_cache_reserve_gb` (por defecto 4 GB) esté libre. Una
   reserva menor almacena más en caché ([Configuración](CONFIGURATION.md#modelos)).
 
-En CPU el perfil `8gb` siempre planifica las mismas 4 pasadas, sea cual sea el límite:
+En CPU y con la configuración por defecto, el perfil `8gb` planifica las mismas 4 pasadas con cualquier límite de `7g` o más:
 `Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
 `Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
+Un límite menor divide estos grupos. Q-ReAlign, si está activado, añade una pasada propia.
 
 Configura el límite en `docker-compose.yml` (o en un archivo de override):
 
