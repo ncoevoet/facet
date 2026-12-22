@@ -4,14 +4,17 @@ Pure-function surface plus the analysis and report writers over a synthetic run
 directory. No model is loaded, nothing is downloaded and the GPU is never touched.
 """
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import types
 
 import numpy as np
@@ -84,11 +87,11 @@ def test_matrix_golden_table():
         "cpu": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "skip:over-capacity",
                 ("tagging", "qwen3_5_0_8b"): "run", ("saliency", "birefnet_hr"): "skip:over-capacity"},
         "8gb": {("quality", "qrealign_lite"): "skip:over-capacity", ("tagging", "qwen3_5_0_8b"): "run",
-                ("tagging", "qwen3_5_2b"): "skip:over-capacity", ("saliency", "birefnet_hr"): "skip:over-capacity"},
-        "12gb": {("quality", "qrealign_lite"): "run", ("quality", "deqa"): "skip:over-capacity",
+                ("saliency", "birefnet_hr"): "skip:over-capacity"},
+        "12gb": {("quality", "qrealign_lite"): "run",
                  ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
                  ("saliency", "birefnet_hr"): "run"},
-        "16gb": {("quality", "qrealign_lite"): "run", ("quality", "deqa"): "skip:over-capacity",
+        "16gb": {("quality", "qrealign_lite"): "run",
                  ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
                  ("saliency", "birefnet_hr"): "run"},
     }
@@ -97,8 +100,6 @@ def test_matrix_golden_table():
 
 
 def test_matrix_roles_and_mini_placement():
-    assert _rows("8gb")[("tagging", "qwen3_5_2b")].role == "reference"
-    assert _rows("12gb")[("quality", "deqa")].role == "reference"
     assert not [r for r in _rows("8gb").values() if r.slot == "quality" and r.outcome == "run"]
     assert ("quality", "qrealign_mini") in _rows("cpu")
     for tier in ("8gb", "12gb", "16gb"):
@@ -188,18 +189,6 @@ def test_correlate_moved_to_eval_common():
     assert ec.correlate([1.0, 2.0], [1.0, 2.0]) == (None, None)
 
 
-def test_tier_floor_median_and_none():
-    a = [1, 2, 3, 4, 5, 6]
-    assert mc.tier_floor({"x": a}) is None
-    assert mc.tier_floor({"x": a, "y": a, "z": a[::-1]}) == pytest.approx(-1.0)   # pairs: +1, -1, -1
-    assert mc.tier_floor({"x": a, "y": a}) == pytest.approx(1.0)
-
-
-def test_verdict_does_not_read_tier_floor():
-    facts = {"state": "scored", "fits": True, "cost_ratio": 1.0, "task_ci_hi": {"aesthetic": 0.1}}
-    assert mc.verdict("quality", facts) == mc.verdict("quality", {**facts, "tier_floor": -5.0})
-
-
 def _anchored(n=40, seed=3):
     rng = np.random.default_rng(seed)
     anchor = rng.normal(size=n)
@@ -251,19 +240,6 @@ def test_bootstrap_diff_too_few_photos():
 
 # --- failure counting ---
 
-def test_count_failed_rules():
-    # an empty tag list is a valid output with zero tags, for CLIP and for a VLM alike; None is a failure
-    assert mc.count_failed("vlm_tags", [["a"], [], ["b"], None]) == 1
-    assert mc.count_failed("clip_tags", [[], ["a"], []]) == 0
-    assert mc.count_failed("masks", [np.zeros(2), None, None]) == 2
-    nothing = {"subject_sharpness": None, "subject_bbox": None}
-    some = {"subject_sharpness": 1.0, "subject_bbox": None}
-    assert mc.count_failed("saliency", [nothing, some]) == 1
-    assert mc.count_failed("scores", [1.0, None, 3.0]) == 1
-    with pytest.raises(ValueError):
-        mc.count_failed("nope", [])
-
-
 @pytest.mark.parametrize("message", [
     "OOM on batch of 4, falling back to sequential...",
     "OOM on single image, skipping...",
@@ -288,35 +264,7 @@ def test_oom_matcher_ignores_other_warnings_and_handler_counts():
     assert handler.events == 1
 
 
-# --- tier config / planner ---
-
-_ROUTE_BASE = ["clip", "topiq", "topiq_iaa", "topiq_nr_face", "liqe", "qrealign", "saliency",
-               "qwen3_5_tagger", "samp_net", "insightface"]
-GOLDEN_ROUTES = {
-    ("cpu", "base"): ["clip", "topiq_iaa", "topiq_nr_face", "liqe", "saliency", "samp_net", "insightface"],
-    ("8gb", "base"): ["clip", "topiq_iaa", "topiq_nr_face", "liqe", "qrealign", "saliency", "samp_net",
-                      "insightface"],
-    ("12gb", "base"): _ROUTE_BASE,
-    ("16gb", "base"): _ROUTE_BASE,
-    ("12gb", "4b"): [m if m != "qwen3_5_tagger" else "qwen3_5_4b_tagger" for m in _ROUTE_BASE],
-    ("16gb", "4b"): [m if m != "qwen3_5_tagger" else "qwen3_5_4b_tagger" for m in _ROUTE_BASE],
-    ("12gb", "lite"): _ROUTE_BASE,
-    ("16gb", "lite"): _ROUTE_BASE,
-}
-
-
-@pytest.mark.parametrize("tier,variant", sorted(GOLDEN_ROUTES))
-def test_planner_route_lists_golden(tier, variant):
-    _, models = mc.planner_model_list(mc.TIERS[tier].profile, variant)
-    assert models == GOLDEN_ROUTES[(tier, variant)]
-
-
-def test_lite_variant_changes_planner_vram_and_passes():
-    plan = mc.planner_passes("16gb", 16.0, "lite")
-    assert "qrealign" in plan["models"]
-    assert plan["passes"][0] == ["qrealign", "saliency"]        # 10 GB Lite packs first
-    assert mc.planner_passes("16gb", 16.0, "base")["passes"][0][0] == "qwen3_5_tagger"
-
+# --- tier config ---
 
 @pytest.mark.parametrize("tier,expected", [
     ("cpu", ("legacy", "ViT-L-14", False)),
@@ -349,10 +297,8 @@ def test_lite_variant_sets_qrealign_size_only():
         mc.assert_tier_config(config, "16gb")                       # expecting mini must fail
 
 
-def test_licensing_mode_env_cannot_change_the_plan(monkeypatch):
-    clean = mc.planner_model_list("16gb")[1]
+def test_licensing_mode_env_cannot_change_the_policy(monkeypatch):
     monkeypatch.setenv("FACET_LICENSING_MODE", "commercial")
-    assert mc.planner_model_list("16gb")[1] == clean            # the harness pins the default policy
     assert mc.pin_licensing().mode == "default"
 
 
@@ -425,7 +371,6 @@ def test_verdict_reject_vs_hold_split():
     assert mc.verdict("quality", _ok(offload=True)) == {"verdict": "REJECT", "reasons": ["offload"]}
     assert mc.verdict("quality", _ok(fits=False))["reasons"] == ["over-budget"]
     assert mc.verdict("quality", _ok(state="failed:oom"))["verdict"] == "REJECT"
-    assert mc.verdict("quality", _ok(extra_pass=True)) == {"verdict": "HOLD", "reasons": ["extra-pass"]}
 
 
 def test_verdict_recovered_oom_caps_at_hold():
@@ -437,9 +382,9 @@ def test_verdict_partial_cannot_advance():
     assert r["verdict"] == "REJECT" and "timeout" in r["reasons"][0]
 
 
-def test_verdict_reference_and_skipped_never_advance():
-    assert mc.verdict("quality", {"state": "skipped:over-capacity", "reference": True})["verdict"] == "REFERENCE"
-    assert mc.verdict("quality", {"state": "skipped:over-capacity"})["verdict"] == "SKIPPED"
+def test_verdict_a_unit_that_did_not_run_is_skipped():
+    for state in ("skipped:over-capacity", "not-preflighted", "not-run"):
+        assert mc.verdict("quality", {"state": state}) == {"verdict": "SKIPPED", "reasons": [state]}
 
 
 def test_fits_budget():
@@ -626,7 +571,7 @@ def test_build_jobs_order_and_filter():
     jobs = mc.build_jobs()
     assert jobs[0].tier == "16gb" and jobs[0].role == "baseline"
     assert [j.unit for j in jobs if j.tier == "8gb" and j.role == "candidate"] == ["qwen3_5_0_8b"]
-    assert not any(j.unit in ("deqa", "birefnet_hr") and j.tier in ("cpu", "8gb") for j in jobs)
+    assert not any(j.unit == "birefnet_hr" and j.tier in ("cpu", "8gb") for j in jobs)
     only = mc.build_jobs(mc.parse_only("tier=cpu,slot=quality"))
     assert {j.tier for j in only} == {"cpu"} and {j.slot for j in only} == {"quality"}
     assert [j.unit for j in only if j.role == "candidate"] == ["qrealign_mini"]
@@ -719,8 +664,8 @@ def _write_run(tmp_path, bad_candidate=False):
     lite = truth + noise(0.3)
     add_unit("16gb", "quality", "qrealign_lite", lambda i, n: {"signals": {"qrealign_aesthetic": float(lite[i]),
                                                                           "qrealign_quality": float(lite[i])}})
-    add_unit("16gb", "tagging", "qwen3_5_2b", lambda i, n: {"tags": ["a", "b", "c"], "caption": "<script>alert(1)</script>"})
-    add_unit("16gb", "tagging", "qwen3_5_4b", lambda i, n: {"tags": ["a", "b", "d"], "caption": "fine"},
+    add_unit("16gb", "tagging", "qwen3_5_2b", lambda i, n: {"tags": ["a", "b", "c", "<script>alert(1)</script>"]})
+    add_unit("16gb", "tagging", "qwen3_5_4b", lambda i, n: {"tags": ["a", "b", "d"]},
              offload=bad_candidate)
 
     def masks(unit, box):
@@ -750,13 +695,10 @@ def test_analyze_run_states_metrics_and_verdicts(tmp_path):
     assert set(lite["metrics"]["tasks"]) == {"aesthetic", "quality"}
     assert lite["metrics"]["tasks"]["aesthetic"]["anchors"] == ["aesthetic", "aesthetic_iaa"]
     assert lite["cost"]["median_s"] == 1.0 and lite["cost"]["n_warmup"] == 2     # warm-up excluded
-    deqa = next(c for c in t16["quality"]["candidates"] if c["id"] == "deqa")
-    assert deqa["state"] == "skipped:over-capacity" and deqa["verdict"] == "REFERENCE"
     four_b = next(c for c in t16["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
     assert four_b["metrics"]["jaccard_mean"] == pytest.approx(0.5) and four_b["verdict"] == "ADVANCE"
     hr = next(c for c in t16["saliency"]["candidates"] if c["id"] == "birefnet_hr")
     assert hr["metrics"]["iou_mean"] == 1.0 and hr["diff"] == 1.0 and hr["verdict"] == "ADVANCE"
-    assert t16["quality"]["tier_floor"] is not None
     # a unit that never ran is reported, not dropped
     assert tiers["12gb"]["slots"]["quality"]["candidates"][0]["state"] == "not-run"
 
@@ -780,7 +722,6 @@ def test_report_schema_escaping_and_determinism(tmp_path):
     run, manifest = _write_run(tmp_path)
     tiers = mc.analyze_run(str(run), manifest, vocab={"a", "b", "c", "d"})
     results = {"env": {"licensing_policy": "default"}, "manifest": manifest, "tiers": tiers,
-               "planner_passes": {},
                "second_look": mc.second_look(tiers)}
     assert set(tiers) == {"cpu", "8gb", "12gb", "16gb"}
     for key in ("profile", "cap_gib", "capacity_gib", "slots"):
@@ -826,18 +767,6 @@ def test_tier_capped_is_derived_from_cap_and_device():
     assert dataclasses.replace(mc.TIERS["12gb"], cap_gib=11.0).capped
 
 
-# --- failure decision: one function ---
-
-def test_output_failed_is_the_single_decision():
-    assert not mc.output_failed("vlm_tags", [])
-    assert mc.output_failed("vlm_tags", None)
-    assert mc.output_failed("scores", None) and not mc.output_failed("scores", 0.0)
-    assert mc.output_failed("saliency", {"a": None}) and not mc.output_failed("saliency", {"a": 0.0, "b": None})
-    assert mc.output_failed("masks", None)
-    with pytest.raises(ValueError):
-        mc.output_failed("nope", 1)
-
-
 # --- cost rule ---
 
 def test_cost_rule_same_and_cross_family():
@@ -867,9 +796,10 @@ def _mini_run(tmp_path, tier, slot, base, cand, base_lat, cand_lat, cand_tags, b
         key = mc.composite_key(tier, slot, unit)
         for i, n in enumerate(names):
             ec.append_partial(partial, {"model": key, "path": n, "state": "ok", "latency_s": lat, "warmup": i < 2,
-                                        "values": {"tags": list(tags(i) if callable(tags) else tags), "caption": None}})
+                                        "values": {"tags": list(tags(i) if callable(tags) else tags)}})
         units.append({"model": key, "tier": tier, "slot": slot, "unit": unit, "state": "scored",
-                      "max_reserved_gib": 1.0, "nvml_peak_gib": 1.0, "rss_peak_gib": 2.0, "oom_events": 0})
+                      "max_reserved_gib": 1.0, "nvml_peak_gib": 1.0, "rss_peak_gib": 2.0, "oom_events": 0,
+                      "load_before": [QUIET]})
     with open(run / "units.jsonl", "w") as f:
         f.write("".join(json.dumps(u) + "\n" for u in units))
     return run, manifest
@@ -882,7 +812,7 @@ def test_cross_family_pair_records_both_costs_and_skips_the_multiplier(tmp_path)
     cc = cand["cost_compare"]
     assert cc["rule"] == mc.CROSS_FAMILY and cc["candidate_s_per_image"] == 5.0 and cc["baseline_s_per_image"] == 0.01
     assert "slow" not in cand["reasons"] and cand["verdict"] == "ADVANCE"
-    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {},
+    results = {"env": {}, "manifest": manifest, "tiers": tiers,
                "second_look": {}}
     assert "cost_rule=not-applied:cross-family" in mc.render_report_md(results)
     assert "not-applied:cross-family" in mc.render_review_html(results, "cpu")
@@ -913,11 +843,12 @@ def test_empty_vlm_lists_are_scored_photos_that_can_hold_low_overlap(tmp_path):
 def test_merge_unit_records_max_peaks_and_summed_ooms():
     prev = {"state": "scored", "nvml_peak_gib": 9.0, "rss_peak_gib": 3.0, "max_reserved_gib": 8.0,
             "oom_events": 2, "n_done": 30, "offload": False, "error": "old", "timed_out": True}
-    new = {"state": "scored", "nvml_peak_gib": 4.0, "rss_peak_gib": 5.0, "max_reserved_gib": None,
+    prev["load_before"] = [{"cpu_pct": 90.0}]
+    new = {"state": "scored", "load_before": [{"cpu_pct": 1.0}], "nvml_peak_gib": 4.0, "rss_peak_gib": 5.0, "max_reserved_gib": None,
            "oom_events": 1, "n_done": 19, "offload": False, "timed_out": False}
     out = mc.merge_unit_records(prev, new)
     assert (out["nvml_peak_gib"], out["rss_peak_gib"], out["max_reserved_gib"]) == (9.0, 5.0, 8.0)
-    assert out["oom_events"] == 3 and out["n_done"] == 49
+    assert out["oom_events"] == 3 and out["load_before"] == [{"cpu_pct": 90.0}, {"cpu_pct": 1.0}]
     assert out["timed_out"] is False and "error" not in out
     assert mc.merge_unit_records(None, new) == new
 
@@ -950,6 +881,9 @@ class FakeRunner:
             self.seen.append(p)
             out.append(self.behaviour(p, len(self.seen) - 1))
         return out
+
+    def finish(self, bounded, results):
+        pass
 
     def close(self):
         self.closed += 1
@@ -1076,6 +1010,7 @@ def _run_all_setup(tmp_path, monkeypatch, jobs):
     launched, reported = [], []
     monkeypatch.setattr(mc, "load_reference_set", lambda set_dir, limit=None: _manifest(WORKER_NAMES))
     monkeypatch.setattr(mc, "run_preflight", lambda args: [])
+    monkeypatch.setattr(mc, "weight_files", lambda unit: [])
     monkeypatch.setattr(mc, "build_jobs", lambda only=None: jobs)
     monkeypatch.setattr(mc, "run_job", lambda args, job, run_dir: launched.append((job, run_dir)))
     monkeypatch.setattr(mc, "write_report", lambda *a, **k: reported.append(a))
@@ -1085,23 +1020,30 @@ def _run_all_setup(tmp_path, monkeypatch, jobs):
     return out, args, launched, reported
 
 
-def test_run_all_fresh_run_truncates_and_resume_keeps(tmp_path, monkeypatch):
-    out, args, _, _ = _run_all_setup(tmp_path, monkeypatch, [])
-    out.mkdir()
+def test_run_all_never_deletes_and_takes_a_used_directory_only_on_resume(tmp_path, monkeypatch):
+    out, args, launched, reported = _run_all_setup(tmp_path, monkeypatch, [])
+    (out / "timing").mkdir(parents=True)
+    (out / "timing" / "my_notes.txt").write_text("mine")
     partial = ec.partial_path(str(out / "results"))
     ec.append_partial(partial, _rec("cpu", "quality", "liqe", "a.jpg"))
-    (out / "units.jsonl").write_text("")
+    for resume in (False, True):            # --resume of a directory this harness did not make, too
+        args.resume = resume
+        with pytest.raises(SystemExit, match="not empty"):
+            mc.run_all(args)
+    assert not (out / "manifest.json").exists() and not reported
+    (out / "manifest.json").write_text(json.dumps(_manifest(WORKER_NAMES)))
+    args.resume = False
+    with pytest.raises(SystemExit, match="not empty"):
+        mc.run_all(args)
     args.resume = True
     mc.run_all(args)
-    assert len(ec.load_partial_records(partial)) == 1 and (out / "units.jsonl").exists()
-    args.resume = False
-    mc.run_all(args)
-    assert not os.path.exists(partial) and not (out / "units.jsonl").exists()
+    assert len(ec.load_partial_records(partial)) == 1 and (out / "timing" / "my_notes.txt").read_text() == "mine"
 
 
 def test_resume_refuses_units_scored_with_other_versions(tmp_path, monkeypatch):
     out, args, _, _ = _run_all_setup(tmp_path, monkeypatch, [])
     out.mkdir()
+    (out / "manifest.json").write_text(json.dumps(_manifest(WORKER_NAMES)))
     (out / "units.jsonl").write_text(json.dumps(
         {"model": "cpu|quality|liqe", "state": "scored", "libs": {"torch": "0.1", "transformers": "0.2"}}) + "\n")
     args.resume = True
@@ -1113,7 +1055,7 @@ def test_run_all_marks_undownloaded_units_and_still_reports(tmp_path, monkeypatc
     jobs = [mc.Job("cpu", "quality", "liqe", "baseline"), mc.Job("12gb", "saliency", "birefnet_hr", "candidate"),
             mc.Job("8gb", "tagging", "qwen3_5_0_8b", "candidate")]
     out, args, launched, reported = _run_all_setup(tmp_path, monkeypatch, jobs)
-    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "empty"))
+    monkeypatch.setattr(mc, "weight_files", lambda unit: [] if unit == "liqe" else None)
     mc.run_all(args)
     assert [j.unit for j, _ in launched] == ["liqe"] and len(reported) == 1
     units = mc.load_units(str(out))
@@ -1140,6 +1082,16 @@ def test_weight_bytes_from_a_fake_cache_and_missing_is_never_zero(tmp_path, monk
     folder = _fake_snapshot(tmp_path, repo, revision + "ffff", {"model.safetensors": 1234, "config.json": 9})
     assert mc.weight_bytes("birefnet_hr") == 1234
     assert mc.pinned_path("birefnet_hr") == str(folder)
+    assert mc.weight_sources("birefnet_hr") == [f"{repo} @ {(revision + 'ffff')[:8]}"]
+    checkpoint = tmp_path / "torch" / "hub" / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"x")
+    assert mc.weight_bytes("topiq") is None                         # its timm backbone is missing
+    resnet = _fake_snapshot(tmp_path, "timm/resnet50.a1_in1k", "abcdef0123", {"model.safetensors": 2})
+    (resnet.parent.parent / "refs").mkdir()
+    (resnet.parent.parent / "refs" / "main").write_text("abcdef0123")
+    assert mc.weight_bytes("topiq") == 3
+    assert mc.weight_sources("topiq") == [checkpoint.name, "timm/resnet50.a1_in1k @ abcdef01"]
     run, blocked = mc.preflight_blocked([mc.Job("12gb", "saliency", "birefnet_hr", "candidate"),
                                          mc.Job("8gb", "tagging", "qwen3_5_0_8b", "candidate")])
     assert [j.unit for j in run] == ["birefnet_hr"] and [j.unit for j in blocked] == ["qwen3_5_0_8b"]
@@ -1227,36 +1179,14 @@ def test_apply_cap_wires_fraction_detect_vram_and_the_mem_get_info_standin(monke
     assert fake_cuda.mem_get_info() == (4 * g, 8 * g)                  # cap - (used - baseline)
 
 
-def test_uncapped_mem_check_records_both_readings():
-    g = 1024 ** 3
-    torch_ = types.SimpleNamespace(cuda=types.SimpleNamespace(mem_get_info=lambda: (14 * g, 16 * g)))
-    sampler = types.SimpleNamespace(read_used=lambda: 2 * g, baseline_bytes=1 * g)
-    got = mc.uncapped_mem_check(sampler, torch_)
-    assert got["standin_free_bytes"] == 15 * g and got["real_free_bytes"] == 14 * g and got["total_bytes"] == 16 * g
-    assert got["within_tolerance"]                                     # 1 GiB apart: inside max(5%, 1 GiB)
-    far = types.SimpleNamespace(cuda=types.SimpleNamespace(mem_get_info=lambda: (10 * g, 16 * g)))
-    assert not mc.uncapped_mem_check(sampler, far)["within_tolerance"]
-
-
 # --- env.json ---
-
-def test_hf_snapshot_commits_reads_the_cache_refs(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
-    ref = tmp_path / "hub" / "models--Qwen--Qwen3.5-2B" / "refs"
-    ref.mkdir(parents=True)
-    (ref / "main").write_text("abc123\n")
-    (tmp_path / "hub" / "models--none--x").mkdir()
-    assert mc.hf_snapshot_commits() == {"Qwen/Qwen3.5-2B": "abc123"}
-    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "missing"))
-    assert mc.hf_snapshot_commits() == {}
-
 
 def test_describe_env_has_the_hardware_and_version_fields():
     env = mc.describe_env()
     assert "transformers" in env["libs"] and "torch" in env["libs"]
-    assert env["pinned_revisions"]["ZhengPeng7/BiRefNet_HR"] == "076862d2"
+    assert set(env["models"]) == set(mc.UNITS)
     for key in ("python", "gpu_name", "gpu_total_vram_gib", "system_ram_gib",
-                "hf_commits", "config_sha256", "licensing_policy"):
+                "config_sha256", "licensing_policy"):
         assert key in env
 
 
@@ -1287,11 +1217,11 @@ def test_lite_and_4b_load_through_manager_for(monkeypatch):
     assert calls[0] == ("manager_for", {})
 
 
-def test_runners_decide_failure_through_output_failed():
+def test_runners_fail_a_missing_or_nan_output_but_not_an_empty_tag_list():
     pyiqa = mc.PyiqaRunner(mc.TIERS["cpu"], "liqe", "cpu")
-    pyiqa.scorer = types.SimpleNamespace(score_batch=lambda imgs: [3.0, None])
-    got = pyiqa.run([1, 2], [1, 2])
-    assert [r["ok"] for r in got] == [True, False] and got[1]["values"] == {}
+    pyiqa.scorer = types.SimpleNamespace(score_batch=lambda imgs: [3.0, None, float("nan")])
+    got = pyiqa.run([1, 2, 3], [1, 2, 3])
+    assert [r["ok"] for r in got] == [True, False, False] and "signals" not in got[2]["values"]
     vlm = mc.VlmRunner(mc.TIERS["cpu"], "qwen3_5_0_8b", "cpu")
     vlm.max_tags = 5
     vlm.tagger = types.SimpleNamespace(tag_batch=lambda imgs, max_tags: [["a"], [], None])
@@ -1321,7 +1251,7 @@ def test_saliency_runs_the_model_once_and_keeps_the_masks():
     runner.scorer = Scorer()
     got = runner.run(["a", "b", "c"], [None] * 3)
     assert inference == [2, 1] and all(r["ok"] for r in got)           # one inference pass over 3 images
-    assert len(runner.last_masks) == 3 and all(m is not None for m in runner.last_masks)
+    assert all(r["mask"] is not None for r in got)
     assert "iter_mask_batches" not in vars(runner.scorer)               # the tee is removed again
 
 
@@ -1367,7 +1297,7 @@ def test_clip_features_match_the_production_pass_clip():
 def test_review_page_has_one_column_per_model(tmp_path):
     run, manifest = _write_run(tmp_path)
     tiers = mc.analyze_run(str(run), manifest)
-    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {},
+    results = {"env": {}, "manifest": manifest, "tiers": tiers,
                "second_look": {}}
     page = mc.render_review_html(results, "16gb")
     first = page.split("<details", 2)[1]
@@ -1438,7 +1368,7 @@ def test_one_rejected_photo_does_not_fail_the_vlm_unit():
         return [["a"] for _ in imgs]
     vlm = mc.VlmRunner(mc.TIERS["cpu"], "qwen3_5_0_8b", "cpu")
     vlm.max_tags, vlm.tagger = 5, types.SimpleNamespace(tag_batch=tag_batch)
-    got = vlm.run(["x", "bad", "y"], [None] * 3)
+    got = mc.run_photos(vlm, ["x", "bad", "y"], [None] * 3)
     assert [r["ok"] for r in got] == [True, False, True] and got[2]["values"]["tags"] == ["a"]
 
 
@@ -1468,13 +1398,13 @@ def test_a_one_case_regression_is_flagged_while_the_slot_advances(tmp_path):
         for i, n in enumerate(names):
             tags = ["z"] if unit == "qwen3_5_4b" and i < 3 else ["a", "b"]
             ec.append_partial(partial, {"model": mc.composite_key("16gb", "tagging", unit), "path": n,
-                                        "state": "ok", "latency_s": lat, "values": {"tags": tags, "caption": None}})
+                                        "state": "ok", "latency_s": lat, "values": {"tags": tags}})
     manifest = _manifest(names, cases)
     tiers = mc.analyze_run(str(run), manifest)
     cand = next(c for c in tiers["16gb"]["slots"]["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
     flags = {c["case"]: c["flags"] for c in cand["cases"]}
     assert cand["verdict"] == "ADVANCE" and flags == {"night": ["low-overlap"], "day": []}
-    results = {"env": {}, "manifest": manifest, "tiers": tiers, "planner_passes": {}}
+    results = {"env": {}, "manifest": manifest, "tiers": tiers}
     md = mc.render_report_md(results)
     assert "FLAG night (3 photos): low-overlap" in md and "<img" not in md and "![" not in md
     page = mc.render_review_html(results, "16gb")
@@ -1566,25 +1496,713 @@ def test_timing_claim_needs_ranges_that_do_not_overlap():
     assert mc.timing_claim([1.0], [2.0]) is None
 
 
-def test_load_over_the_limits_marks_the_timing_untrusted(tmp_path):
+def test_load_over_the_limits_marks_the_timing_untrusted():
     quiet = {"cpu_pct": 15.0, "gpu_util_pct": 10, "vram_gib": 1.5}
     busy = {"cpu_pct": 16.0, "gpu_util_pct": 11, "vram_gib": 1.6}
     assert mc.load_reasons(quiet, 1.0, "cuda") == []
     assert len(mc.load_reasons(busy, 1.0, "cuda")) == 3
     assert mc.load_reasons(busy, 1.0, "cpu") == ["cpu 16%"]
-    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 1.5, ("a", "b"))
+
+
+QUIET = {"cpu_pct": 1.0, "gpu_util_pct": 0, "vram_gib": None}
+BUSY = {"cpu_pct": 90.0, "gpu_util_pct": 0, "vram_gib": None}
+
+
+def _timed(tmp_path, base_load, cand_load, repeats=()):
+    """4B at 3x the 2B's time; ``repeats``: (2B s, 4B s, load reading) of each timing repeat."""
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 3.0, ("a", "b"))
     units = [json.loads(line) for line in (run / "units.jsonl").read_text().splitlines()]
-    units[0]["load_before"], units[1]["load_before"] = [quiet], [busy]
+    units[0]["load_before"], units[1]["load_before"] = [base_load], [cand_load]
     (run / "units.jsonl").write_text("".join(json.dumps(u) + "\n" for u in units))
-    for r, (base, cand) in enumerate(((1.0, 2.0), (1.1, 2.1)), 1):
+    for r, (base, cand, load) in enumerate(repeats, 1):
         folder = run / "timing" / f"r{r}-cuda"
         folder.mkdir(parents=True)
         for unit, latency in (("qwen3_5_2b", base), ("qwen3_5_4b", cand)):
+            key = f"16gb|tagging|{unit}"
             ec.append_partial(ec.partial_path(str(folder / "results")),
-                              {"model": f"16gb|tagging|{unit}", "path": "p0", "state": "ok", "latency_s": latency})
+                              {"model": key, "path": "p0", "state": "ok", "latency_s": latency})
+            ec.append_partial(str(folder / "units.jsonl"), {"model": key, "state": "scored", "load_before": [load]})
     tiers = mc.analyze_run(str(run), manifest)
-    slot = tiers["16gb"]["slots"]["tagging"]
-    got = next(c for c in slot["candidates"] if c["id"] == "qwen3_5_4b")["speed"]
-    assert got["runs"] == [2.0, 2.1] and got["claim"] == "slower" and got["untrusted"]
-    md = mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
-    assert "2.05 (2.00-2.10) | slower" in md and "no: cpu 16%" in md
+    cand = next(c for c in tiers["16gb"]["slots"]["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
+    return cand, mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
+
+
+@pytest.mark.parametrize("base_load,cand_load", [(QUIET, BUSY), (BUSY, QUIET)])
+def test_an_untrusted_timing_of_either_side_decides_nothing(tmp_path, base_load, cand_load):
+    cand, md = _timed(tmp_path, base_load, cand_load)
+    assert cand["verdict"] == "ADVANCE" and cand["reasons"] == ["cost not judged (timing not trusted)"]
+    assert "ADVANCE: cost not judged (timing not trusted)" in md and "no: cpu 90%" in md
+
+
+def test_a_timing_without_a_load_reading_decides_nothing(tmp_path):
+    """A worker killed near its last photo leaves its timings, but no reading of how busy the PC was."""
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 3.0, 3.0, ("a", "b"))
+    units = [json.loads(line) for line in (run / "units.jsonl").read_text().splitlines()]
+    del units[0]["load_before"]
+    (run / "units.jsonl").write_text("".join(json.dumps(u) + "\n" for u in units))
+    tiers = mc.analyze_run(str(run), manifest)
+    cand = next(c for c in tiers["16gb"]["slots"]["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
+    assert cand["reasons"] == ["cost not judged (timing not trusted)"]
+    assert cand["speed"]["untrusted"] == ["no load reading"]
+
+
+def test_quiet_repeats_decide_the_cost_when_the_main_run_was_loaded(tmp_path):
+    cand, md = _timed(tmp_path, BUSY, BUSY, [(1.0, 2.0, QUIET), (1.1, 2.1, QUIET), (1.0, 9.0, BUSY)])
+    assert cand["cost_compare"]["ratio"] == pytest.approx(2.05 / 1.05)          # the loaded repeat is left out
+    assert cand["verdict"] == "ADVANCE" and cand["reasons"] == [] and cand["speed"]["claim"] == "slower"
+    row = next(line for line in md.splitlines() if line.startswith("| Qwen3.5-4B | n/a | 3.00"))
+    assert "| slower |" in row and row.endswith("| yes |")
+
+
+def test_loaded_repeats_and_main_run_leave_the_cost_unjudged(tmp_path):
+    cand, _ = _timed(tmp_path, QUIET, BUSY, [(1.0, 9.0, BUSY), (1.0, 9.0, BUSY)])
+    assert cand["reasons"] == ["cost not judged (timing not trusted)"] and cand["speed"]["claim"] is None
+
+
+# ===========================================================================
+# A clearly worse, a clearly better and a borderline candidate per slot
+# ===========================================================================
+
+SLOT_NAMES = [f"q{i:02d}" for i in range(40)]
+
+
+def _slot_run(tmp_path, slot, per_unit, names=SLOT_NAMES, tier="16gb"):
+    """``per_unit``: {unit: f(i, name) -> values, or None for a failed photo}."""
+    run = tmp_path / "srun"
+    run.mkdir(exist_ok=True)
+    partial = ec.partial_path(str(run / "results"))
+    for unit, values in per_unit.items():
+        key = mc.composite_key(tier, slot, unit)
+        for i, n in enumerate(names):
+            got = values(i, n)
+            ec.append_partial(partial, {"model": key, "path": n, "latency_s": 1.0,
+                                        "state": "failed" if got is None else "ok", "values": got or {}})
+        ec.append_partial(str(run / "units.jsonl"), {"model": key, "state": "scored", "max_reserved_gib": 1.0,
+                                                     "nvml_peak_gib": 1.0, "rss_peak_gib": 2.0,
+                                                     "load_before": [QUIET]})
+    return run, _manifest(names)
+
+
+def _judge(tmp_path, slot, per_unit, unit, **kw):
+    run, manifest = _slot_run(tmp_path, slot, per_unit, **kw)
+    tiers = mc.analyze_run(str(run), manifest, vocab={"a", "b", "z"})
+    cand = next(c for c in tiers[kw.get("tier", "16gb")]["slots"][slot]["candidates"] if c["id"] == unit)
+    return cand, mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
+
+
+def _quality_units(kind):
+    rng = np.random.default_rng(5)
+    truth = rng.normal(size=len(SLOT_NAMES))
+    noisy = {k: truth + rng.normal(scale=s, size=len(SLOT_NAMES))
+             for k, s in (("topiq", 0.2), ("iaa", 0.2), ("liqe", 0.2), ("mini", 0.8))}
+    lite = {"worse": rng.normal(size=len(SLOT_NAMES)), "better": truth,
+            "borderline": noisy["mini"] + rng.normal(scale=0.1, size=len(SLOT_NAMES))}[kind]
+
+    def one(**signals):
+        return lambda i, n: {"signals": {k: float(v[i]) for k, v in signals.items()}}
+    return {"topiq": one(aesthetic=noisy["topiq"], quality_score=noisy["topiq"]),
+            "topiq_iaa": one(aesthetic_iaa=noisy["iaa"]), "liqe": one(liqe_score=noisy["liqe"]),
+            "qrealign_mini": one(qrealign_aesthetic=noisy["mini"], qrealign_quality=noisy["mini"]),
+            "qrealign_lite": one(qrealign_aesthetic=lite, qrealign_quality=lite)}
+
+
+@pytest.mark.parametrize("kind,verdict,reasons", [
+    ("worse", "HOLD", ["worse-agreement"]), ("better", "ADVANCE", []), ("borderline", "ADVANCE", [])])
+def test_quality_verdict_end_to_end(tmp_path, kind, verdict, reasons):
+    cand, md = _judge(tmp_path, "quality", _quality_units(kind), "qrealign_lite")
+    assert (cand["verdict"], cand["reasons"]) == (verdict, reasons)
+    lo, hi = cand["diff_ci"]
+    assert {"worse": hi < 0 and cand["diff"] < 0, "better": lo > 0 and cand["diff"] > 0,
+            "borderline": lo < 0 < hi}[kind]
+    assert f"| scored | 0 | 40 | {cand['diff']:+.3f} |" in md
+
+
+def _tagger(tags):
+    return lambda i, n: {"tags": tags(i)}
+
+
+@pytest.mark.parametrize("tags,verdict,reasons", [
+    (lambda i: ["z"], "HOLD", ["low-overlap"]), (lambda i: ["a", "b"], "ADVANCE", []),
+    (lambda i: ["a", "b"] if i % 10 < 3 else ["z"], "ADVANCE", [])])      # mean 0.30, interval either side
+def test_tagging_verdict_end_to_end(tmp_path, tags, verdict, reasons):
+    units = {"qwen3_5_2b": _tagger(lambda i: ["a", "b"]), "qwen3_5_4b": _tagger(tags)}
+    cand, _ = _judge(tmp_path, "tagging", units, "qwen3_5_4b")
+    assert (cand["verdict"], cand["reasons"]) == (verdict, reasons)
+
+
+def _masker(tmp_path, unit, box_of):
+    from PIL import Image
+    folder = tmp_path / "srun" / "masks" / unit
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def make(i, n):
+        Image.fromarray(_mask(100, 100, box_of(i))).save(folder / f"{n}.png")
+        return {"mask": f"masks/{unit}/{n}.png", "scores": {}}
+    return make
+
+
+_BASE_BOX = (10, 50, 10, 50)
+
+
+@pytest.mark.parametrize("box_of,verdict,reasons", [
+    (lambda i: (60, 90, 60, 90), "HOLD", ["subjects-differ"]),
+    (lambda i: _BASE_BOX, "ADVANCE", []),
+    (lambda i: (10, 50, 10, 45), "ADVANCE", []),                          # IoU 0.875: above 0.85, below 0.90
+    (lambda i: _BASE_BOX if i % 2 else (10, 50, 10, 34), "ADVANCE", [])])  # median interval either side of 0.85
+def test_saliency_verdict_end_to_end(tmp_path, box_of, verdict, reasons):
+    units = {"birefnet_dynamic": _masker(tmp_path, "birefnet_dynamic", lambda i: _BASE_BOX),
+             "birefnet_hr": _masker(tmp_path, "birefnet_hr", box_of)}
+    cand, _ = _judge(tmp_path, "saliency", units, "birefnet_hr")
+    assert (cand["verdict"], cand["reasons"]) == (verdict, reasons)
+
+
+def test_five_percent_failed_photos_reject_through_the_analysis(tmp_path):
+    units = {"qwen3_5_2b": _tagger(lambda i: ["a"]),
+             "qwen3_5_4b": lambda i, n: None if i < 2 else {"tags": ["a"]}}
+    cand, _ = _judge(tmp_path, "tagging", units, "qwen3_5_4b")
+    assert cand["n_failed"] == 2 and cand["reasons"] == ["too-many-failed (2)"] and cand["verdict"] == "REJECT"
+
+
+# --- an incomplete baseline never decides ---
+
+def _baseline_cut(n_scored):
+    units = _quality_units("better")
+    full = units["qrealign_mini"]
+    units["qrealign_mini"] = lambda i, n: full(i, n) if i < n_scored else None
+    return units
+
+
+@pytest.mark.parametrize("n_scored,verdict", [(8, "SKIPPED"), (38, "SKIPPED"), (39, "ADVANCE")])
+def test_a_partial_baseline_gives_no_verdict_below_96_percent(tmp_path, n_scored, verdict):
+    cand, md = _judge(tmp_path, "quality", _baseline_cut(n_scored), "qrealign_lite")
+    assert cand["verdict"] == verdict and cand["n_common"] == n_scored
+    if verdict == "SKIPPED":
+        assert cand["reasons"] == [f"baseline-incomplete ({n_scored}/40)"]
+        assert f"| {n_scored} | {cand['diff']:+.3f} |" in md
+
+
+@pytest.mark.parametrize("unit", ["qrealign_mini", "liqe"])
+def test_a_baseline_unit_that_never_ran_is_not_replaced_by_another(tmp_path, unit):
+    units = _quality_units("worse")
+    del units[unit]
+    cand, _ = _judge(tmp_path, "quality", units, "qrealign_lite")
+    assert cand["verdict"] == "SKIPPED" and cand["reasons"] == ["baseline-incomplete (0/40)"]
+
+
+def test_the_faster_option_is_not_judged_on_a_partial_baseline_or_a_broken_run():
+    assert mc.verdict("tagging", _ok(faster=True))["verdict"] == mc.FASTER_VERDICT
+    worse = _ok(faster=True, jaccard_ci_hi=0.0, cost_ratio=99.0)
+    assert mc.verdict("tagging", worse)["verdict"] == mc.FASTER_VERDICT
+    assert mc.verdict("tagging", _ok(faster=True, state="failed:oom"))["verdict"] == "REJECT"
+    assert mc.verdict("tagging", _ok(faster=True, n_total=100, n_common=8))["verdict"] == "SKIPPED"
+
+
+def test_tags_outside_the_vocabulary_are_counted_in_the_report(tmp_path):
+    units = {"qwen3_5_2b": _tagger(lambda i: ["a"]), "qwen3_5_4b": _tagger(lambda i: ["a", "made", "up"])}
+    cand, md = _judge(tmp_path, "tagging", units, "qwen3_5_4b")
+    assert cand["metrics"]["outside_vocab_cand"] == 80 and cand["metrics"]["outside_vocab_base"] == 0
+    assert "Qwen3.5-4B: 80 (baseline: 0)" in md
+
+
+# --- one photo's error, and what survives a late failure ---
+
+def test_an_unreadable_photo_costs_that_photo_only(monkeypatch):
+    import utils.image_loading as il
+    from PIL import Image
+
+    def load(path):
+        if path == "bad":
+            raise RuntimeError("RAW decode failed")
+        return Image.new("RGB", (8, 8)), None
+    monkeypatch.setattr(il, "load_image_from_path", load)
+    pils, bounded = mc.load_batch(["a", "bad", "c"])
+    assert [p is None for p in pils] == [False, True, False] and bounded[1] is None
+
+
+def test_a_batch_error_costs_the_one_photo_that_raises():
+    def run(pils, bounded):
+        if "bad" in pils:
+            raise RuntimeError("boom")
+        return [{"ok": True, "values": {}} for _ in pils]
+    got = mc.run_photos(types.SimpleNamespace(run=run), ["a", "bad", "c"], [1, 2, 3])
+    assert [r["ok"] for r in got] == [True, False, True] and got[1]["values"]["error"] == "boom"
+
+
+def test_a_licence_refusal_is_not_one_photos_error():
+    def run(pils, bounded):
+        raise licensing.LicenceError("no")
+    with pytest.raises(licensing.LicenceError):
+        mc.run_photos(types.SimpleNamespace(run=run), ["a"], [1])
+
+
+def test_the_report_is_on_disk_before_the_images(tmp_path, monkeypatch):
+    run, manifest = _write_run(tmp_path)
+
+    def broken(*a):
+        raise RuntimeError("RAW decode failed")
+    monkeypatch.setattr(mc, "write_images", broken)
+    with pytest.raises(RuntimeError):
+        mc.write_report(str(run), manifest, {})
+    assert (run / "results.json").exists() and "ADVANCE" in (run / "report.md").read_text(encoding="utf-8")
+
+
+def test_one_broken_image_does_not_stop_the_pages(tmp_path, monkeypatch):
+    import utils.image_loading as il
+    from PIL import Image
+    run, manifest = _write_run(tmp_path)
+
+    def load(path):
+        if path.endswith(NAMES[0]):
+            raise RuntimeError("RAW decode failed")
+        return Image.new("RGB", (20, 10)), None
+    monkeypatch.setattr(il, "load_image_from_path", load)
+    mc.write_report(str(run), manifest, {})
+    assert (run / "review_16gb.html").exists() and (run / "img" / f"{NAMES[1]}.jpg").exists()
+
+
+def test_the_report_is_written_before_the_timing_repeats(tmp_path, monkeypatch):
+    out, args, _, reported = _run_all_setup(tmp_path, monkeypatch, [])
+    pages = []
+    monkeypatch.setattr(mc, "write_report", lambda *a, **k: pages.append(k.get("pages", True)))
+    monkeypatch.setattr(mc, "run_timing", lambda *a: pages.append("timing"))
+    args.timing_repeats = 1
+    mc.run_all(args)
+    assert pages == [False, "timing", True]
+
+
+# --- a finished unit stays finished, and --resume repairs the rest ---
+
+@pytest.mark.parametrize("exc,code", [(None, 0xC0000409), (subprocess.TimeoutExpired("x", 1), 0)])
+def test_a_death_after_the_unit_record_does_not_touch_a_finished_unit(tmp_path, monkeypatch, exc, code):
+    run, args, job = _job_setup(tmp_path, monkeypatch, exc=exc, code=code)
+    key = "cpu|quality|liqe"
+    ec.append_partial(ec.partial_path(str(run / "results")), {"model": key, "path": "w3.jpg", "state": "ok",
+                                                             "values": {}})
+    ec.append_partial(str(run / "units.jsonl"), {"model": key, "state": "scored", "timed_out": False, "n_done": 4})
+    before = (run / "units.jsonl").read_bytes()
+    mc.run_job(args, job, str(run))
+    assert (run / "units.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("record", [None, {"state": "failed:exit-3"}, {"state": "scored", "timed_out": True}])
+def test_resume_measures_again_a_unit_with_every_photo_but_no_good_record(tmp_path, monkeypatch, record):
+    runner = FakeRunner()
+    run, args, made = _worker_setup(tmp_path, monkeypatch, runner)
+    key = "cpu|quality|liqe"
+    for n in WORKER_NAMES:
+        ec.append_partial(ec.partial_path(str(run / "results")), {"model": key, "path": n, "state": "ok", "values": {}})
+    if record:
+        ec.append_partial(str(run / "units.jsonl"), {"model": key, **record})
+    args.resume = True
+    assert mc.run_worker(args) == 0
+    unit = mc.load_units(str(run))[key]
+    assert made == ["liqe"] and runner.seen == WORKER_NAMES and unit["state"] == "scored" and not unit["timed_out"]
+
+
+def test_a_half_written_line_does_not_swallow_the_next_record(tmp_path):
+    path = str(tmp_path / "p.jsonl")
+    ec.append_partial(path, {"model": "m", "path": "a"})
+    with open(path, "a") as f:
+        f.write('{"model": "m", "pa')
+    ec.append_partial(path, {"model": "m", "path": "c"})
+    assert [r["path"] for r in ec.load_partial_records(path)] == ["a", "c"]
+
+
+# --- the worker ---
+
+def test_decoding_is_not_timed(tmp_path, monkeypatch):
+    run, args, _ = _worker_setup(tmp_path, monkeypatch, FakeRunner())
+
+    def slow(files):
+        time.sleep(0.3)
+        return files, files
+    monkeypatch.setattr(mc, "load_batch", slow)
+    mc.run_worker(args)
+    assert max(r["latency_s"] for r in _partial(run)) < 0.1
+
+
+def test_the_time_guard_stops_a_unit(tmp_path, monkeypatch):
+    run, args, _ = _worker_setup(tmp_path, monkeypatch, FakeRunner())
+    args.max_minutes_per_candidate = -1
+    mc.run_worker(args)
+    assert not os.path.exists(run / "results.partial.jsonl") or not _partial(run)
+    assert mc.load_units(str(run))["cpu|quality|liqe"]["timed_out"]
+
+
+def test_each_photo_keeps_its_own_mask(tmp_path, monkeypatch):
+    from PIL import Image
+    runner = FakeRunner(lambda name, i: {"ok": True, "mask": np.full((4, 4), i * 50, dtype=np.uint8), "values": {}})
+    run, args, _ = _worker_setup(tmp_path, monkeypatch, runner)
+    args.model = "birefnet_dynamic"
+    mc.run_worker(args)
+    got = [int(np.asarray(Image.open(run / r["values"]["mask"]))[0, 0]) for r in _partial(run)]
+    assert got == [0, 50, 100, 150]
+
+
+def test_pyiqa_scores_the_bounded_image():
+    pyiqa = mc.PyiqaRunner(mc.TIERS["cpu"], "liqe", "cpu")
+    seen = []
+    pyiqa.scorer = types.SimpleNamespace(score_batch=lambda imgs: seen.extend(imgs) or [1.0])
+    pyiqa.run(["full"], ["bounded"])
+    assert seen == ["bounded"]
+
+
+def test_qrealign_times_the_production_call_only_on_the_bounded_image():
+    calls = []
+
+    def score_tasks(img, tasks):
+        calls.append((img, tasks))
+        return {t: 5.0 for t in tasks}
+    runner = mc.QRealignRunner(mc.TIERS["cpu"], "qrealign_mini", "cpu")
+    runner.scorer = types.SimpleNamespace(score_tasks=score_tasks)
+    results = runner.run(["full"], ["bounded"])
+    assert calls == [("bounded", ("aesthetic",))]                          # what the clock sees
+    runner.finish(["bounded"], results)
+    assert calls[1] == ("bounded", ("quality",))
+    assert results[0] == {"ok": True, "values": {"signals": {"qrealign_aesthetic": 5.0, "qrealign_quality": 5.0}}}
+
+
+# --- command line ---
+
+def test_workers_run_offline():
+    assert mc.worker_env({}, mc.TIERS["16gb"])["HF_HUB_OFFLINE"] == "1"
+
+
+def test_a_resumed_run_passes_resume_to_the_worker(tmp_path, monkeypatch):
+    run, args, job = _job_setup(tmp_path, monkeypatch)
+    cmds = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: cmds.append(cmd) or types.SimpleNamespace(returncode=0))
+    for resume in (False, True):
+        args.resume = resume
+        mc.run_job(args, job, str(run))
+    assert "--resume" not in cmds[0] and "--resume" in cmds[1]
+
+
+@pytest.mark.parametrize("mode", [["--worker", "--tier", "12gb", "--model", "topiq"], ["--set-dir", "s"]])
+def test_cap_gib_reaches_the_12gb_tier(tmp_path, monkeypatch, mode):
+    monkeypatch.setitem(mc.TIERS, "12gb", mc.TIERS["12gb"])
+    seen = []
+    for name in ("run_worker", "run_all"):
+        monkeypatch.setattr(mc, name, lambda args: seen.append(mc.TIERS["12gb"].cap_gib))
+    mc.main(["--out", str(tmp_path), "--cap-gib", "9.5", *mode])
+    assert seen == [9.5]
+
+
+def test_dry_run_names_the_units_whose_weights_are_missing(monkeypatch, capsys):
+    monkeypatch.setattr(mc, "weight_files", lambda unit: None if unit == "liqe" else [])
+    assert mc.main(["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "weights not downloaded for LIQE (liqe)" in out and "TOPIQ (topiq)" not in out
+
+
+# --- a killed worker, failed photos as timings, the table ratio ---
+
+@pytest.mark.parametrize("record", [None, {"state": "failed:exit-3"}])
+def test_resume_measures_a_killed_worker_again_and_only_once(tmp_path, monkeypatch, record):
+    runner = FakeRunner()
+    run, args, made = _worker_setup(tmp_path, monkeypatch, runner)
+    key = "cpu|quality|liqe"
+    for n in WORKER_NAMES[:3]:                                   # killed before the last photo and its record
+        ec.append_partial(ec.partial_path(str(run / "results")), {"model": key, "path": n, "state": "ok", "values": {}})
+    if record:
+        ec.append_partial(str(run / "units.jsonl"), {"model": key, **record})
+    args.resume = True
+    assert mc.run_worker(args) == 0
+    assert runner.seen == WORKER_NAMES and mc.load_units(str(run))[key]["n_done"] == 4
+    assert mc.run_worker(args) == 0                              # the repaired unit is finished
+    assert made == ["liqe"]
+
+
+def test_failed_photos_are_not_timings():
+    records = [{"latency_s": 5.0, "state": "ok"}] * 6 + [{"latency_s": 0.001, "state": s}
+                                                          for s in ("failed", "oom") * 4]
+    assert mc.latency_stats(records)["median_s"] == 5.0
+
+
+@pytest.mark.parametrize("state,broken", [("scored", True), ("failed:exit-3", False)])
+def test_a_broken_timing_repeat_is_skipped(tmp_path, state, broken):
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 5.0, ("a", "b"))
+    for r in (1, 2):
+        folder = run / "timing" / f"r{r}-cuda"
+        folder.mkdir(parents=True)
+        for unit, unit_state in (("qwen3_5_2b", "scored"), ("qwen3_5_4b", state)):
+            key = f"16gb|tagging|{unit}"
+            for i in range(12):
+                fast = unit == "qwen3_5_4b"                      # 6 quick photos, then it breaks
+                ec.append_partial(ec.partial_path(str(folder / "results")),
+                                  {"model": key, "path": f"p{i}", "latency_s": 0.001 if fast else 1.0,
+                                   "state": "failed" if fast and broken and i >= 6 else "ok"})
+            ec.append_partial(str(folder / "units.jsonl"), {"model": key, "state": unit_state, "load_before": [QUIET]})
+    cand = next(c for c in mc.analyze_run(str(run), manifest)["16gb"]["slots"]["tagging"]["candidates"]
+                if c["id"] == "qwen3_5_4b")
+    assert cand["cost_compare"]["ratio"] == pytest.approx(5.0)
+    assert (cand["verdict"], cand["reasons"]) == ("HOLD", ["slow"])
+
+
+@pytest.mark.parametrize("repeats,shown", [([(1.0, 2.0, QUIET)] * 2, "2.00x"), ([], "n/a")])
+def test_the_table_ratio_uses_the_trusted_times(tmp_path, repeats, shown):
+    _, md = _timed(tmp_path, BUSY, BUSY, repeats)                # the main run says 3x, under load
+    row = next(line for line in md.splitlines() if line.startswith("| Qwen3.5-4B | n/a | 3.00"))
+    assert row.split("|")[-3].split(",")[0].strip() == shown
+
+
+# --- damaged mask, one bad saliency photo, missing shard, coverage ---
+
+@pytest.mark.parametrize("damage", [b"not a png", b"\x89PNG\r\n\x1a\n\x00\x00", None])
+def test_a_damaged_mask_costs_that_photo_only(tmp_path, damage):
+    units = {u: _masker(tmp_path, u, lambda i: _BASE_BOX) for u in ("birefnet_dynamic", "birefnet_hr")}
+    run, manifest = _slot_run(tmp_path, "saliency", units)
+    mask = run / "masks" / "birefnet_hr" / "q03.png"
+    if damage is None:
+        mask.unlink()
+    else:
+        mask.write_bytes(damage)
+    tiers = mc.analyze_run(str(run), manifest)
+    cand = next(c for c in tiers["16gb"]["slots"]["saliency"]["candidates"] if c["id"] == "birefnet_hr")
+    assert (cand["n_failed"], cand["n_common"], cand["verdict"]) == (1, 39, "ADVANCE")
+    assert "mask" not in cand["photos"]["q03"]
+    mc.render_report_md({"env": {}, "manifest": manifest, "tiers": tiers})
+
+
+def test_one_bad_saliency_photo_does_not_cost_its_batch():
+    from PIL import Image
+
+    class Scorer:
+        def iter_mask_batches(self, images, batch_size=None):
+            if any(im.width == 13 for im in images):
+                raise ValueError("bad photo")
+            yield [np.zeros((8, 8), np.uint8) for _ in images]
+
+        def score_batch(self, pils, rebuild):
+            try:
+                list(self.iter_mask_batches(pils))
+            except ValueError:
+                return [{"subject_prominence": None} for _ in pils]
+            return [{"subject_prominence": 1.0} for _ in pils]
+    runner = mc.SaliencyRunner(mc.TIERS["16gb"], "birefnet_dynamic", "cpu")
+    runner.scorer = Scorer()
+    pils = [Image.new("RGB", (w, 8)) for w in (8, 13, 9, 10)]
+    assert [r["ok"] for r in runner.run(pils, pils)] == [True, False, True, True]
+
+
+def test_a_missing_shard_is_missing_weights(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    repo, revision = mc.PINNED_REVISIONS["qwen3_5_0_8b"]
+    shards = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+    _fake_snapshot(tmp_path, repo, revision + "x", {shards[0]: 1})
+    snap = Path(mc.snapshot_dir(repo, revision))
+    (snap / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"a": shards[0], "b": shards[1]}}))
+    assert mc.weight_files("qwen3_5_0_8b") is None
+    (snap / shards[1]).write_bytes(b"x")
+    assert len(mc.weight_files("qwen3_5_0_8b")) == 2
+
+
+def test_two_sides_failing_different_photos_is_not_called_an_incomplete_baseline(tmp_path):
+    full = _quality_units("better")
+    units = dict(full)
+    units["qrealign_lite"] = lambda i, n: None if i == 0 else full["qrealign_lite"](i, n)
+    units["qrealign_mini"] = lambda i, n: None if i == 1 else full["qrealign_mini"](i, n)
+    cand, _ = _judge(tmp_path, "quality", units, "qrealign_lite")
+    assert cand["n_common"] == 38
+    assert (cand["verdict"], cand["reasons"]) == ("SKIPPED", ["too-few-common-photos (38/40)"])
+
+
+# --- faults the suite did not notice ---
+
+def test_another_programs_video_memory_distrusts_the_timing(tmp_path):
+    base = {"cpu_pct": 1.0, "gpu_util_pct": 0, "vram_gib": 1.0}
+    cand, _ = _timed(tmp_path, base, {**base, "vram_gib": 6.0})
+    assert cand["reasons"] == ["cost not judged (timing not trusted)"]
+
+
+def test_a_permissive_model_that_is_not_tied_does_not_win():
+    rows = [_row("a", "no", 0.05, [-0.01, 0.1]), _row("b", "yes", -0.2, [-0.3, -0.1])]
+    assert mc.pick_winner(rows, "no")["id"] == "a"
+
+
+def test_a_failed_qrealign_quality_call_fails_the_photo():
+    def score_tasks(img, tasks):
+        if tasks == ("quality",):
+            raise RuntimeError("boom")
+        return {t: 5.0 for t in tasks}
+    runner = mc.QRealignRunner(mc.TIERS["cpu"], "qrealign_mini", "cpu")
+    runner.scorer = types.SimpleNamespace(score_tasks=score_tasks)
+    results = runner.run(["full"], ["bounded"])
+    runner.finish(["bounded"], results)
+    assert not results[0]["ok"]
+
+
+def test_the_faster_table_gives_the_reason_and_the_recovered_ooms(tmp_path):
+    units = {"qwen3_5_2b": _tagger(lambda i: ["a"]), "qwen3_5_0_8b": lambda i, n: None if i < 2 else {"tags": ["a"]}}
+    run, manifest = _slot_run(tmp_path, "tagging", units)
+    ec.append_partial(str(run / "units.jsonl"), {"model": "16gb|tagging|qwen3_5_0_8b", "state": "scored",
+                                                 "max_reserved_gib": 1.0, "oom_events": 7})
+    md = mc.render_report_md({"env": {}, "manifest": manifest, "tiers": mc.analyze_run(str(run), manifest, vocab={"a"})})
+    assert "| 7 | REJECT: too-many-failed (2) |" in md
+
+
+# --- a really killed worker: the parent, the child process and --resume ---
+
+_FAKE_WORKER = """
+import dataclasses, importlib.util, json, os, signal, sys, time, types
+
+spec = importlib.util.spec_from_file_location("model_candidates_ab", HARNESS)
+mc = importlib.util.module_from_spec(spec)
+sys.modules["model_candidates_ab"] = mc
+spec.loader.exec_module(mc)
+
+plan = json.loads(os.environ["FAKE_PLAN"])
+clock, peak = [0.0], [1.0]
+mc.TIERS["16gb"] = dataclasses.replace(mc.TIERS["16gb"], device="cpu")          # no torch in the worker
+mc.time = types.SimpleNamespace(perf_counter=lambda: clock[0], monotonic=lambda: clock[0], sleep=time.sleep)
+mc.read_load = lambda: {"cpu_pct": 90.0 if plan.get("busy") else 1.0, "gpu_util_pct": None, "vram_gib": None}
+mc.load_batch = lambda files: ([os.path.basename(f) for f in files],) * 2
+
+
+class Sampler:
+    def __init__(self, **kw): pass
+    def start(self): pass
+    def finish(self): return {"rss_peak_gib": peak[0], "nvml_peak_gib": None}
+
+
+class Runner:
+    batch_size, output_kind, extra = 2, "vlm_tags", {}
+
+    def load(self):
+        if plan.get("fail_load"):
+            raise RuntimeError("no memory to load")
+
+    def run(self, pils, bounded):
+        out = []
+        for name in pils:
+            with open(plan["ran"], "a") as f:
+                f.write(name + "\\n")
+            clock[0] += plan["seconds"]
+            if name == plan.get("heavy"):
+                peak[0] = 12.0
+            out.append({"ok": name != plan.get("bad"), "values": {"tags": ["a"]}})
+        if name == plan.get("stop_after"):
+            clock[0] += 1e6                                                     # the time guard fires next
+        return out
+
+    def finish(self, bounded, results): pass
+    def close(self): pass
+
+
+mc.ResourceSampler, mc.make_runner = Sampler, lambda *a: Runner()
+append, written = mc.append_partial, [0]
+
+
+def append_and_die(path, record):
+    append(path, record)
+    if path.endswith(".partial.jsonl"):
+        written[0] += 1
+        if written[0] == plan.get("kill_after"):
+            os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+mc.append_partial = append_and_die
+sys.exit(mc.main(sys.argv[1:]))
+"""
+
+KILL_NAMES = [f"q{i:02d}" for i in range(40)]
+_BASE, _CAND = "qwen3_5_2b", "qwen3_5_4b"
+
+
+def _attempts(tmp_path, monkeypatch, name, unit, attempts):
+    """The other unit finished cleanly; ``unit`` runs once per plan in ``attempts``, each in its own process.
+
+    -> (verdict, reasons, cost ratio), the photos each attempt ran, the run directory."""
+    monkeypatch.setitem(mc.TIERS, "16gb", dataclasses.replace(mc.TIERS["16gb"], device="cpu"))
+    wrapper = tmp_path / "fake_worker.py"
+    harness = os.path.join(_REPO_ROOT, "scripts", "model_candidates_ab.py")
+    wrapper.write_text(f"HARNESS = {harness!r}\nimport sys\nsys.path.insert(0, {_REPO_ROOT!r})\n" + _FAKE_WORKER)
+    monkeypatch.setattr(mc, "__file__", str(wrapper))
+    run = tmp_path / name
+    run.mkdir()
+    (run / "manifest.json").write_text(json.dumps(_manifest(KILL_NAMES)))
+    ran = []
+
+    def launch(who, plan, resume):
+        seconds = plan.pop("seconds", 1.0 if who == _BASE else 3.0)
+        log_ = tmp_path / f"{name}-{len(ran)}.ran"
+        monkeypatch.setenv("FAKE_PLAN", json.dumps({**plan, "seconds": seconds, "ran": str(log_)}))
+        args = types.SimpleNamespace(max_minutes_per_candidate=5, cap_gib=11.7, resume=resume, no_retry_failed=False)
+        mc.run_job(args, mc.Job("16gb", "tagging", who, "x"), str(run))
+        ran.append(log_.read_text().split() if log_.exists() else [])
+
+    launch(_CAND if unit == _BASE else _BASE, {}, False)
+    for i, plan in enumerate(attempts):
+        launch(unit, dict(plan), i > 0)
+    tiers = mc.analyze_run(str(run), _manifest(KILL_NAMES), vocab={"a"})
+    cand = next(c for c in tiers["16gb"]["slots"]["tagging"]["candidates"] if c["id"] == _CAND)
+    return (cand["verdict"], cand["reasons"], cand["cost_compare"]["ratio"]), ran[1:], run
+
+
+_HEAVY = {"heavy": "q20"}                       # one photo needs 12 GiB
+_LOADED = {"busy": True, "seconds": 2.4}        # the baseline timed under load: 3x would read as 1.25x
+
+
+@pytest.mark.parametrize("unit,clean,attempts", [
+    (_CAND, _HEAVY, [{**_HEAVY, "kill_after": 38}, {"fail_load": True}, _HEAVY]),
+    (_CAND, _HEAVY, [{**_HEAVY, "kill_after": 38}, {**_HEAVY, "stop_after": "q09"}, _HEAVY]),
+    (_CAND, _HEAVY, [{**_HEAVY, "kill_after": 38}, {**_HEAVY, "kill_after": 20}, _HEAVY]),
+    (_BASE, {}, [{**_LOADED, "kill_after": 38}, {"fail_load": True}, {}]),
+    (_BASE, {}, [{**_LOADED, "kill_after": 38}, {"stop_after": "q09"}, {}]),
+], ids=["load-fails", "stopped", "killed-twice", "loaded-baseline-load-fails", "loaded-baseline-stopped"])
+def test_a_repaired_unit_is_judged_like_an_uninterrupted_one(tmp_path, monkeypatch, unit, clean, attempts):
+    want, _, _ = _attempts(tmp_path, monkeypatch, "clean", unit, [clean])
+    got, _, _ = _attempts(tmp_path, monkeypatch, "cut", unit, attempts)
+    assert want == (("REJECT", ["over-budget"], 3.0) if clean else ("HOLD", ["slow"], 3.0))
+    assert got == want
+
+
+def test_a_retry_killed_after_its_last_photo_keeps_nothing_uncovered(tmp_path, monkeypatch):
+    failed, retried = {"bad": "q07"}, {"heavy": "q07"}              # the retry of q07 is what needs 12 GiB
+    want, _, _ = _attempts(tmp_path, monkeypatch, "clean", _CAND, [failed, retried])
+    got, ran, run = _attempts(tmp_path, monkeypatch, "cut", _CAND, [failed, {**retried, "kill_after": 1}])
+    assert got[0] == "REJECT" and got[1][0].startswith("failed:exit")   # the old record does not cover the retry
+    got, ran, _ = _attempts(tmp_path, monkeypatch, "cut2", _CAND, [failed, {**retried, "kill_after": 1}, retried])
+    assert want == ("REJECT", ["over-budget"], 3.0) and got == want
+    assert ran[-1] == ["q07"]
+
+
+def test_a_clean_stop_resumes_without_redoing_covered_photos(tmp_path, monkeypatch):
+    want, _, _ = _attempts(tmp_path, monkeypatch, "clean", _CAND, [{}])
+    got, ran, run = _attempts(tmp_path, monkeypatch, "cut", _CAND, [{"stop_after": "q09"}, {}])
+    assert got == want == ("HOLD", ["slow"], 3.0)
+    assert ran == [KILL_NAMES[:10], KILL_NAMES[10:]]
+
+
+def test_dropping_uncovered_lines_leaves_every_other_byte(tmp_path):
+    path = tmp_path / "p.jsonl"
+    other, torn = b'{"model":"b",  "path": "x"}\r\n', b'{"model": "a", "pa\n'
+    mine = [json.dumps({"model": "a", "path": p}).encode() + b"\n" for p in "xyz"]
+    path.write_bytes(mine[0] + other + mine[1] + torn + mine[2] + other)
+    mc.drop_uncovered(str(path), "a", 1)
+    assert path.read_bytes() == mine[0] + other + torn + other
+
+
+@pytest.mark.parametrize("index", ["", "{", "[]", "{}", '{"weight_map": {}}', '{"weight_map": 3}'])
+def test_a_malformed_shard_index_is_missing_weights(tmp_path, monkeypatch, index):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    repo, revision = mc.PINNED_REVISIONS["qwen3_5_0_8b"]
+    _fake_snapshot(tmp_path, repo, revision + "x", {"model.safetensors": 1})
+    (Path(mc.snapshot_dir(repo, revision)) / "model.safetensors.index.json").write_text(index)
+    assert mc.weight_files("qwen3_5_0_8b") is None
+
+
+def test_a_file_briefly_held_open_does_not_stop_the_repair(tmp_path, monkeypatch):
+    path = tmp_path / "p.jsonl"
+    path.write_bytes(b'{"model": "a"}\n')
+    held, replace = [True, True], os.replace
+
+    def locked(src, dst):
+        if held:
+            held.pop()
+            raise PermissionError("held")
+        replace(src, dst)
+    monkeypatch.setattr(os, "replace", locked)
+    monkeypatch.setattr(mc.time, "sleep", lambda s: None)
+    mc.drop_uncovered(str(path), "a", 0)
+    assert path.read_bytes() == b"" and not held

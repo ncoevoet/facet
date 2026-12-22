@@ -106,8 +106,12 @@ def done_keys(records):
 
 
 def append_partial(partial_file, record):
-    with open(partial_file, "a") as f:
-        f.write(json.dumps(record) + "\n")
+    with open(partial_file, "a+b") as f:
+        if f.tell():            # a killed run leaves half a line: it must not swallow this record
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write((json.dumps(record) + "\n").encode())
 
 
 def filter_todo(sample, model_id, done):

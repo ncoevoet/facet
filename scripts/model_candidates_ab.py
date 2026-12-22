@@ -13,12 +13,13 @@ library database is opened. A verdict is ``ADVANCE`` / ``HOLD`` / ``REJECT`` and
 Each (tier, unit) runs in a fresh worker subprocess so a crash, an OOM or unload residue
 costs one candidate, never the run. Every scored photo is appended to
 ``results.partial.jsonl`` at once; ``--resume`` of the SAME ``--out`` scores only what is
-missing (failed rows are retried unless ``--no-retry-failed``).
+missing (failed rows are retried unless ``--no-retry-failed``). An ``--out`` with files in it is
+refused without ``--resume``. Workers run offline: a unit whose weights are not cached is not run.
 
 Examples::
 
     python testdb/make_reference_set.py --out <set_dir>
-    # List the tier x slot x candidate matrix (no model, no writes)
+    # The tier x slot x candidate matrix and the missing weights (no model, no writes)
     python scripts/model_candidates_ab.py --dry-run
     # Smoke run, then the full run with timing repeats
     python scripts/model_candidates_ab.py --set-dir <set_dir> --out <smoke_dir> --limit 12
@@ -30,15 +31,12 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import functools
-import hashlib
 import html
-import importlib.metadata
 import json
 import logging
+import math
 import os
 import re
-import shutil
-import statistics
 import subprocess
 import sys
 import threading
@@ -56,13 +54,15 @@ sys.path.insert(0, os.path.join(_ROOT, "testdb"))
 import reference_common as rc  # noqa: E402
 from check_reference import (  # noqa: E402
     GOLDEN_DIR,
-    LIB_NAMES,
     NONDETERMINISTIC_FORMATS,
     TOLERANCES_DIR,
     SetupError,
     Tolerances,
+    _file_hash,
+    _lib_versions as lib_versions,
     hf_cache_dir,
     iou as bbox_iou,
+    jaccard,
     photo_root,
     require_lock,
 )
@@ -71,7 +71,6 @@ from optimization.eval_common import (  # noqa: E402
     bootstrap_ci,
     correlate,
     done_keys,
-    ensure_fresh_partial_file,
     filter_todo,
     load_partial_records,
     partial_path,
@@ -109,16 +108,16 @@ COMMON_GRID = 1024
 # Per-case flags: they ask for a look and never change a verdict.
 CASE_MIN_PHOTOS = 3
 CASE_SHIFT_POINTS = 20.0
+# Against the 2B (12gb/16gb) the 0.8B asks "how much faster, for what loss", which no pass rule answers: no
+# ADVANCE or HOLD there, and only after the run itself (failures, fit, baseline coverage) has passed.
 FASTER_VERDICT = "for a human decision"
+COST_NOT_JUDGED = "cost not judged (timing not trusted)"
 
 RAW_FORMATS = ("cr2", "cr3", "nef", "arw", "raf", "rw2", "orf", "pef", "dng")
 HEIC_FORMATS = ("heic", "hif", "HIF")
 GOLDEN_FOR_TIER = {"cpu": "legacy", "8gb": "8gb", "12gb": "16gb", "16gb": "16gb"}
 PARITY_SIGNALS = {"aesthetic": "aesthetic", "aesthetic_iaa": "aesthetic_iaa", "liqe_score": "liqe_score",
                   "qrealign_aesthetic": "qrealign_score"}
-
-CAPTION_PROMPT = "Describe this photograph in one sentence."   # harness-defined, NOT a production path
-CAPTION_MAX_TOKENS = 60
 
 STATES_RETRIED = ("failed", "oom", "timeout")
 OOM_PATTERNS = ("oom on batch of", "oom on single image", "saliency batch reduced to",
@@ -167,7 +166,6 @@ UNITS = {u.id: u for u in (
     Unit("liqe", "quality", "LIQE", "liqe"),
     Unit("qrealign_mini", "quality", "Q-ReAlign Mini", "qrealign_native"),
     Unit("qrealign_lite", "quality", "Q-ReAlign Lite", "qrealign_native"),
-    Unit("deqa", "quality", "DeQA-Score", "deqa"),
     Unit("clip_sim", "tagging", "CLIP similarity", "clip"),
     Unit("qwen3_5_2b", "tagging", "Qwen3.5-2B", "qwen3_5_2b"),
     Unit("qwen3_5_0_8b", "tagging", "Qwen3.5-0.8B", "qwen3_5_0_8b"),
@@ -215,20 +213,17 @@ class Candidate:
     tiers: tuple
     vram_gb: float          # planner estimate on a CUDA tier
     ram_gb: float           # estimate on the CPU tier
-    role: str = "candidate"  # 'reference' rows never win; 'faster' is decided by a human
-    variant: str | None = None   # planner variant: '4b' | 'lite'
+    role: str = "candidate"  # 'faster' is decided by a human and never wins
 
 
 # Estimates are planner figures (MODEL_VRAM_REQUIREMENTS / QREALIGN_LITE_*), a test pins
 # the Lite and Mini ones; 0.8B, HR and the CPU 0.8B figure are spec estimates.
 CANDIDATES = (
     Candidate("qrealign_mini", ("cpu",), 3.0, 5.0),
-    Candidate("qrealign_lite", ("cpu", "8gb", "12gb", "16gb"), 10.0, 18.0, variant="lite"),
-    Candidate("deqa", ("12gb", "16gb"), 16.0, 32.0, role="reference"),
+    Candidate("qrealign_lite", ("cpu", "8gb", "12gb", "16gb"), 10.0, 18.0),
     Candidate("qwen3_5_0_8b", ("cpu", "8gb"), 2.0, 3.5),
-    Candidate("qwen3_5_2b", ("8gb",), 7.0, 5.0, role="reference"),
     Candidate("qwen3_5_0_8b", ("12gb", "16gb"), 2.0, 3.5, role="faster"),
-    Candidate("qwen3_5_4b", ("12gb", "16gb"), 10.0, 8.0, variant="4b"),
+    Candidate("qwen3_5_4b", ("12gb", "16gb"), 10.0, 8.0),
     Candidate("birefnet_hr", ("cpu", "8gb", "12gb", "16gb"), 10.5, 11.6),
 )
 
@@ -267,7 +262,7 @@ class MatrixRow:
     tier: str
     slot: str
     unit: str
-    role: str               # baseline | candidate | reference | faster
+    role: str               # baseline | candidate | faster
     outcome: str            # run | skip:over-capacity
     estimate_gb: float | None
     capacity_gib: float
@@ -317,16 +312,6 @@ def refuse_prod_db(path):
     return path
 
 
-def lib_versions():
-    out = {}
-    for name in LIB_NAMES:
-        try:
-            out[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            out[name] = None
-    return out
-
-
 def version_key(unit_rec):
     """The versions that make two units comparable, or None for a record without them."""
     libs = (unit_rec or {}).get("libs")
@@ -358,8 +343,8 @@ def _model_settings():
     return build_tier_config("16gb").get_model_config()
 
 
-def weight_bytes(unit_id):
-    """Size on disk of a unit's weight files; None when one is missing (never 0)."""
+def weight_files(unit_id):
+    """The weight files a unit loads offline; None when one is missing."""
     from models.weights import pretrained_model_path
     torch_hub = Path(os.environ.get("TORCH_HOME") or Path.home() / ".cache" / "torch") / "hub"
 
@@ -367,7 +352,19 @@ def weight_bytes(unit_id):
         snap = snapshot_dir(repo, revision)
         if snap is None:
             return []
-        return [p for p in Path(snap).iterdir() if p.suffix in (".safetensors", ".bin", ".pt", ".pth")]
+        found = [p for p in Path(snap).iterdir()
+                 if p.suffix in (".safetensors", ".bin", ".pt", ".pth") and p.is_file()]
+        index = Path(snap) / "model.safetensors.index.json"
+        if not index.is_file() and not any(p.suffix == ".safetensors" for p in found):
+            index = Path(snap) / "pytorch_model.bin.index.json"
+        if index.is_file():
+            try:
+                shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+                if not shards or not all((Path(snap) / shard).is_file() for shard in shards):
+                    return []
+            except (ValueError, KeyError, TypeError, AttributeError):       # a malformed index
+                return []
+        return found
 
     def files(*paths):
         return list(paths) if all(p.is_file() for p in paths) else []
@@ -379,10 +376,12 @@ def weight_bytes(unit_id):
     elif unit_id == "clip_mlp":
         groups = [repo_files(CLIP_L14_REPO),
                   files(Path(pretrained_model_path("aesthetic_predictor_weights.pth")))]
-    elif unit_id == "topiq":
-        groups = [files(torch_hub / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth")]
+    elif unit_id == "topiq":               # pyiqa builds the backbone before it loads its own checkpoint
+        groups = [files(torch_hub / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth"),
+                  repo_files("timm/resnet50.a1_in1k")]
     elif unit_id == "topiq_iaa":
-        groups = [files(torch_hub / "pyiqa" / "cfanet_iaa_ava_swin-393b41b4.pth")]
+        groups = [files(torch_hub / "pyiqa" / "cfanet_iaa_ava_swin-393b41b4.pth"),
+                  files(torch_hub / "checkpoints" / "swin_base_patch4_window12_384_22kto1k.pth")]
     elif unit_id == "liqe":
         groups = [files(torch_hub / "pyiqa" / "liqe_koniq.pt", torch_hub / "pyiqa" / "liqe_text_feat.pt",
                         torch_hub / "clip" / "ViT-B-32.pt")]
@@ -391,13 +390,26 @@ def weight_bytes(unit_id):
         groups = [repo_files(MODELS[unit_id.rsplit("_", 1)[1]])]
     elif unit_id in ("qwen3_5_2b", "qwen3_5_4b"):
         groups = [repo_files(_model_settings()[unit_id]["model_path"])]
-    elif unit_id == "birefnet_dynamic":
+    else:                                  # birefnet_dynamic
         groups = [repo_files(_model_settings()["saliency"]["model"])]
-    else:
-        return None
-    if not all(groups):
-        return None
-    return sum(p.stat().st_size for group in groups for p in group)
+    return [p for group in groups for p in group] if all(groups) else None
+
+
+def weight_bytes(unit_id):
+    """Size on disk of a unit's weight files; None when one is missing (never 0)."""
+    files = weight_files(unit_id)
+    return None if files is None else sum(p.stat().st_size for p in files)
+
+
+def weight_sources(unit_id):
+    """What a unit loads: ``repo @ commit`` per HF snapshot, the file name otherwise."""
+    out = set()
+    for f in weight_files(unit_id) or ():
+        if f.parent.parent.name == "snapshots":
+            out.add(f"{f.parents[2].name[len('models--'):].replace('--', '/')} @ {f.parent.name[:8]}")
+        else:
+            out.add(f.name)
+    return sorted(out)
 
 
 def cap_free_bytes(cap_bytes, nvml_used, baseline):
@@ -436,34 +448,10 @@ class OomLogHandler(logging.Handler):
             pass
 
 
-def output_failed(kind, output):
-    """THE failure decision for one photo's production output (``count_failed`` sums it).
-
-    ``kind``: vlm_tags | clip_tags | masks | saliency | scores. ``None`` is what a runner records
-    for an exception, an OOM or an unparseable output. An EMPTY tag list is a valid output
-    (zero tags): it feeds ``empty_tag_photos`` and can HOLD the candidate, it is never a failure.
-    """
-    if kind in ("vlm_tags", "clip_tags", "masks", "scores"):
-        return output is None
-    if kind == "saliency":
-        return output is None or all(v is None for v in output.values())
-    raise ValueError(f"unknown output kind {kind!r}")
-
-
-OUTPUT_KINDS = ("vlm_tags", "clip_tags", "masks", "saliency", "scores")
-
-
-def count_failed(kind, outputs):
-    """Photos a production output marks failed (see ``output_failed``)."""
-    if kind not in OUTPUT_KINDS:
-        raise ValueError(f"unknown output kind {kind!r}")
-    return sum(1 for o in outputs if output_failed(kind, o))
-
-
 FAMILY = {
     "clip_mlp": "clip-head", "clip_sim": "clip-similarity",
     "topiq": "pyiqa", "topiq_iaa": "pyiqa", "liqe": "pyiqa",
-    "qrealign_mini": "qrealign", "qrealign_lite": "qrealign", "deqa": "deqa",
+    "qrealign_mini": "qrealign", "qrealign_lite": "qrealign",
     "qwen3_5_2b": "vlm", "qwen3_5_0_8b": "vlm", "qwen3_5_4b": "vlm",
     "birefnet_dynamic": "birefnet", "birefnet_hr": "birefnet",
 }
@@ -487,8 +475,7 @@ def merge_unit_records(prev, new):
     for key in ("nvml_peak_gib", "rss_peak_gib", "max_reserved_gib"):
         vals = [r[key] for r in (prev, new) if r.get(key) is not None]
         out[key] = max(vals) if vals else None
-    for key in ("oom_events", "n_done"):
-        out[key] = (prev.get(key) or 0) + (new.get(key) or 0)
+    out["oom_events"] = (prev.get("oom_events") or 0) + (new.get("oom_events") or 0)
     out["offload"] = bool(prev.get("offload") or new.get("offload"))
     if "error" not in new:
         out.pop("error", None)          # the new run's outcome replaces an earlier failure text
@@ -503,14 +490,6 @@ def warmup_batches(n_todo, batch_size):
     return k if n_todo > k * batch_size else 0
 
 
-def uncapped_mem_check(sampler, torch_module):
-    """Step 4: the cap stand-in's reading next to the real ``torch.cuda.mem_get_info()`` (uncapped run)."""
-    real_free, total = torch_module.cuda.mem_get_info()
-    standin = cap_free_bytes(total, sampler.read_used() or 0, sampler.baseline_bytes or 0)
-    return {"standin_free_bytes": int(standin), "real_free_bytes": int(real_free), "total_bytes": int(total),
-            "within_tolerance": abs(standin - real_free) <= max(0.05 * total, GIB)}
-
-
 def worker_env(base, tier):
     """Environment of a worker: the tier's device, never ``FACET_VRAM_PROFILE``."""
     env = dict(base)
@@ -519,19 +498,13 @@ def worker_env(base, tier):
     if tier.device == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
     env["PYTHONUTF8"] = "1"
+    env["HF_HUB_OFFLINE"] = "1"            # the preflight saw every weight: nothing is fetched during a run
     return env
 
 
 # --------------------------------------------------------------------------
 # Pure core: metrics
 # --------------------------------------------------------------------------
-
-def jaccard(a, b):
-    a, b = set(a), set(b)
-    if not a and not b:
-        return 1.0
-    return len(a & b) / len(a | b)
-
 
 def tag_set_stats(base_lists, cand_lists, vocab=None):
     """Agreement of two aligned lists of tag lists (photos where both sides are usable)."""
@@ -556,6 +529,8 @@ def tag_set_stats(base_lists, cand_lists, vocab=None):
         "mean_tags_cand": n_cand / len(cand) if cand else None,
         "empty_tag_photos": sum(1 for c in cand if not c),
         "both_empty": sum(1 for b, c in zip(base, cand) if not b and not c),
+        "outside_vocab_base": sum(map(len, base_lists)) - sum(map(len, base)),
+        "outside_vocab_cand": sum(map(len, cand_lists)) - sum(map(len, cand)),
     }
 
 
@@ -595,18 +570,6 @@ def bbox_agreement(base_boxes, cand_boxes, match=BBOX_IOU_MATCH):
     return {"n": len(agree), "fraction": float(np.mean(agree)) if agree else None, "ci": [lo, hi],
             "both_found": both, "one_found": one, "neither_found": neither,
             "mean_iou_both": float(np.mean(ious)) if ious else None}
-
-
-def tier_floor(signals):
-    """Median pairwise SRCC among a tier's signals ({name: aligned values}); None below two."""
-    names = sorted(signals)
-    values = []
-    for i, n1 in enumerate(names):
-        for n2 in names[i + 1:]:
-            srcc, _ = correlate(list(signals[n1]), list(signals[n2]))
-            if srcc is not None:
-                values.append(srcc)
-    return float(statistics.median(values)) if values else None
 
 
 def _row_spearman(x, y):
@@ -657,7 +620,8 @@ def bootstrap_srcc_diff_ci(candidate, baseline, anchors, n_boot=N_BOOT, seed=SEE
 
 def latency_stats(records):
     """Median / p95 s per image over non-warm-up records, plus the warm-up count."""
-    times = [r["latency_s"] for r in records if r.get("latency_s") is not None and not r.get("warmup")]
+    times = [r["latency_s"] for r in records
+             if r.get("latency_s") is not None and not r.get("warmup") and r.get("state", "ok") == "ok"]
     return {
         "median_s": float(np.median(times)) if times else None,
         "p95_s": float(np.percentile(times, 95)) if times else None,
@@ -672,6 +636,7 @@ def latency_stats(records):
 
 def fits_budget(tier, max_reserved_gib, nvml_peak_gib, rss_peak_gib):
     """Rule 2. CUDA: reserved <= pass capacity and NVML peak within cap + context allowance."""
+    # torch's reserved memory includes the allocator's cache, so it reads above what the model holds.
     if tier.device == "cpu":
         return rss_peak_gib is not None and rss_peak_gib <= CPU_RAM_BUDGET_GIB
     if max_reserved_gib is None or max_reserved_gib > tier_capacity(tier):
@@ -702,14 +667,10 @@ def _not_worse(slot, facts):
 
 
 def verdict(slot, facts):
-    """Winner rule 1-5 -> ``{'verdict': ADVANCE|HOLD|REJECT|REFERENCE|SKIPPED, 'reasons': [...]}``."""
+    """Winner rule 1-5 -> ``{'verdict': ADVANCE|HOLD|REJECT|SKIPPED, 'reasons': [...]}``."""
     state = facts["state"]
-    if facts.get("reference"):
-        return {"verdict": "REFERENCE", "reasons": []}
-    if state.startswith("skipped") or state == "not-preflighted":
+    if state.startswith("skipped") or state in ("not-preflighted", "not-run"):
         return {"verdict": "SKIPPED", "reasons": [state]}
-    if facts.get("faster"):
-        return {"verdict": FASTER_VERDICT, "reasons": []}
     # Rule 1: it ran, enough photos are usable, no offload, no time-guard stop.
     if state.startswith("failed"):
         return {"verdict": "REJECT", "reasons": [state]}
@@ -722,38 +683,44 @@ def verdict(slot, facts):
     # Rule 2: fits.
     if not facts.get("fits", False):
         return {"verdict": "REJECT", "reasons": ["over-budget"]}
-    holds = _not_worse(slot, facts)                                  # rule 3
+    # Nothing is compared on a partial baseline: the photos every baseline unit and the candidate scored.
+    n_total = facts.get("n_total", 0)
+    n_common = facts.get("n_common", n_total)
+    if n_common * 100 < MIN_SCORED_PCT * n_total:
+        n_base = facts.get("n_base", n_common)
+        why = f"baseline-incomplete ({n_base}/{n_total})" if n_base * 100 < MIN_SCORED_PCT * n_total \
+            else f"too-few-common-photos ({n_common}/{n_total})"       # both sides pass, on different photos
+        return {"verdict": "SKIPPED", "reasons": [why]}
+    if facts.get("faster"):
+        return {"verdict": FASTER_VERDICT, "reasons": []}
+    holds, notes = _not_worse(slot, facts), []                       # rule 3
     ratio, limit = facts.get("cost_ratio"), COST_LIMITS[slot]        # rule 4
-    if facts.get("cost_rule") != CROSS_FAMILY and (ratio is None or ratio > limit):
-        holds.append("slow")                                         # cross-family: a human judges the cost
-    if facts.get("extra_pass"):
-        holds.append("extra-pass")
+    if facts.get("cost_rule") != CROSS_FAMILY:                       # cross-family: a human judges the cost
+        if facts.get("timing_untrusted"):
+            notes.append(COST_NOT_JUDGED)
+        elif ratio is None or ratio > limit:
+            holds.append("slow")
     if facts.get("oom_events", 0) > 0:
         holds.append("needs-oom-fallback")
-    if holds:
-        return {"verdict": "HOLD", "reasons": holds}
-    return {"verdict": "ADVANCE", "reasons": []}
+    return {"verdict": "HOLD" if holds else "ADVANCE", "reasons": holds + notes}
 
 
 def pick_winner(rows, baseline_commercial):
     """Rule 6. ``rows``: dicts with id, verdict, commercial, diff, diff_ci for one (tier, slot).
 
-    Among ADVANCE rows the best point estimate leads; rows tied with it (both CIs contain zero)
-    are ordered permissive-first. A leader whose CI excludes zero wins alone.
+    The best point estimate among the ADVANCE rows; when its CI contains zero, a permissive row
+    whose CI does too is a tie and wins.
     """
-    advance = [r for r in rows if r["verdict"] == "ADVANCE"]
+    advance = sorted((r for r in rows if r["verdict"] == "ADVANCE"), key=lambda r: -r["diff"])
     if not advance:
         return None
-    advance.sort(key=lambda r: -(r.get("diff") if r.get("diff") is not None else float("-inf")))
 
-    def spans_zero(r):
-        ci = r.get("diff_ci")
-        return ci is not None and ci[0] is not None and ci[0] <= 0 <= ci[1]
+    def tied(r):
+        return r["diff_ci"][0] <= 0 <= r["diff_ci"][1]
 
-    lead = advance[0]
-    tied = [r for r in advance if spans_zero(r)] if spans_zero(lead) else [lead]
-    tied.sort(key=lambda r: r["commercial"] != "yes")                # stable: keeps the point order
-    winner = tied[0]
+    winner = advance[0]
+    if tied(winner):
+        winner = next((r for r in advance if r["commercial"] == "yes" and tied(r)), winner)
     flag = baseline_commercial != "yes" and winner["commercial"] == "yes"
     return {"id": winner["id"], "commercial_mode_replacement_candidate": flag}
 
@@ -888,7 +855,7 @@ def build_jobs(only=None):
             for unit in BASELINES[tier_name][slot]:
                 jobs.append(Job(tier_name, slot, unit, "baseline"))
             for (s, unit), row in runnable.items():
-                if s == slot and row.role in ("candidate", "faster"):
+                if s == slot:
                     jobs.append(Job(tier_name, slot, unit, row.role))
     return [j for j in jobs if (not only["tier"] or j.tier in only["tier"])
             and (not only["slot"] or j.slot in only["slot"])
@@ -954,39 +921,6 @@ def assert_tier_config(config, profile, qrealign_size="mini"):
     assert facts["qrealign_extended"] is qrealign_on, facts
     assert facts["qrealign_size"] == qrealign_size, facts
     return facts
-
-
-PLANNER_VARIANTS = {"base": {}, "4b": {"tagging_model": "qwen3.5-4b"}, "lite": {"qrealign_size": "lite"}}
-
-
-def planner_model_list(profile, variant="base"):
-    """The loader names a scan of this tier queues: ``route_models`` over its resolved config."""
-    import licensing
-    from processing.routing import route_models
-    pin_licensing()
-    config = build_tier_config(profile, **PLANNER_VARIANTS[variant])
-    resolved = config._resolved_vram_profile()
-    profile_dict = config.get_model_config()["profiles"][resolved]
-    return config, route_models(config.config, profile_dict, config.get_extended_iqa_settings(),
-                                tagger_fits=lambda gb: True, policy_=licensing.policy())
-
-
-def planner_passes(profile, cap_gib, variant="base"):
-    """``{'models', 'passes'}``: the route list and its ``group_passes_by_vram`` grouping."""
-    from models.model_manager import ModelManager
-    config, models = planner_model_list(profile, variant)
-    manager = ModelManager.__new__(ModelManager)    # the planner needs config only, not a device
-    manager.config = config
-    manager._cpu_plan = None
-    return {"models": models, "passes": manager.group_passes_by_vram(models, cap_gib)}
-
-
-def planner_report():
-    out = {}
-    for tier in TIERS.values():
-        variants = ["base", "lite"] + (["4b"] if tier.name in ("12gb", "16gb") else [])
-        out[tier.name] = {v: planner_passes(tier.profile, tier.cap_gib or 0.0, v) for v in variants}
-    return out
 
 
 # --------------------------------------------------------------------------
@@ -1091,21 +1025,6 @@ def apply_cap(cap_gib, sampler):
              (sampler.baseline_bytes or 0) / 1024 ** 2)
 
 
-def cap_selftest(cap_gib, alloc_gib):
-    """Step 4 verify: under the cap a too-large allocation is a recorded OOM, not a crash."""
-    import torch
-    sampler = ResourceSampler(use_nvml=True)
-    apply_cap(cap_gib, sampler)
-    try:
-        block = torch.empty(int(alloc_gib * GIB), dtype=torch.uint8, device="cuda")
-        del block
-        print(f"alloc {alloc_gib} GiB under cap {cap_gib} GiB: ok")
-    except torch.cuda.OutOfMemoryError:
-        print(f"alloc {alloc_gib} GiB under cap {cap_gib} GiB: failed:oom")
-    finally:
-        sampler.finish()
-
-
 # --------------------------------------------------------------------------
 # Worker: runners built from the real production classes
 # --------------------------------------------------------------------------
@@ -1124,7 +1043,8 @@ def _sync(device):
 class Runner:
     """``load()`` once, then ``run(pils, bounded)`` per batch -> one result dict per photo.
 
-    A result is ``{'ok': bool, 'values': {...}}``; the worker adds timing and state.
+    A result is ``{'ok': bool, 'values': {...}}``; the worker adds timing and state. Only ``run``
+    is timed.
     """
     batch_size = 4
     output_kind = "scores"
@@ -1147,9 +1067,19 @@ class Runner:
     def run(self, pils, bounded):
         raise NotImplementedError
 
+    def finish(self, bounded, results):
+        """Untimed: what the report needs beyond the production call."""
+
     def close(self):
         if self.manager is not None:
             self.manager.unload_all()
+
+
+def scored(signals):
+    """A quality result: a missing or NaN score is a failed photo."""
+    signals = {name: None if v is None else float(v) for name, v in signals.items()}
+    ok = all(v is not None and math.isfinite(v) for v in signals.values())
+    return {"ok": ok, "values": {"signals": signals} if ok else {"error": "no score"}}
 
 
 class PyiqaRunner(Runner):
@@ -1161,11 +1091,7 @@ class PyiqaRunner(Runner):
             raise RuntimeError(f"ModelManager returned no scorer for {self.unit}")
 
     def run(self, pils, bounded):
-        scores = self.scorer.score_batch(bounded)
-        signals = UNIT_SIGNALS[self.unit]
-        return [{"ok": not output_failed("scores", s),
-                 "values": {} if output_failed("scores", s) else {"signals": {n: float(s) for n in signals}}}
-                for s in scores]
+        return [scored({name: s for name in UNIT_SIGNALS[self.unit]}) for s in self.scorer.score_batch(bounded)]
 
 
 class ClipRunner(Runner):
@@ -1188,7 +1114,6 @@ class ClipRunner(Runner):
                                      model_name=clip_config.get("model_name", self.clip.get("model_name")),
                                      backend=self.clip.get("backend", "open_clip"))
             self.threshold, self.max_tags = get_tag_params(config)
-        self.output_kind = "clip_tags" if self.unit == "clip_sim" else "scores"
 
     def features(self, pils):
         """Normalised features exactly as ``multi_pass._pass_clip`` computes them."""
@@ -1212,18 +1137,18 @@ class ClipRunner(Runner):
         feats = self.features(pils)
         if self.unit == "clip_mlp":
             from models.aesthetic_head import score_aesthetic
-            return [{"ok": True, "values": {"signals": {"aesthetic": float(s)}}}
-                    for s in score_aesthetic(self.head, feats)]
+            return [scored({"aesthetic": s}) for s in score_aesthetic(self.head, feats)]
         out = []
         for row in feats.cpu().numpy():
             tags = self.tagger.get_tags_from_embedding(row.astype(np.float32).tobytes(),
                                                        self.threshold, self.max_tags)
-            out.append({"ok": True, "values": {"tags": list(tags), "caption": None}})
+            out.append({"ok": True, "values": {"tags": list(tags)}})
         return out
 
 
 class QRealignRunner(Runner):
-    """Per image ``score_tasks`` on the production-bounded image, like ``_pass_qrealign``."""
+    """``score_tasks`` per production-bounded image. Timed: the aesthetic call alone, all that
+    ``_pass_qrealign`` makes in default mode. The quality task is scored after the clock stops."""
     batch_size = 1
 
     def load(self):
@@ -1234,15 +1159,20 @@ class QRealignRunner(Runner):
             raise RuntimeError("Q-ReAlign failed to load")
 
     def run(self, pils, bounded):
-        out = []
-        for img in bounded:
+        return [scored({"qrealign_aesthetic": self.scorer.score_tasks(img, ("aesthetic",))["aesthetic"]})
+                for img in bounded]
+
+    def finish(self, bounded, results):
+        for img, res in zip(bounded, results):
+            if not res["ok"]:
+                continue
             try:
-                got = self.scorer.score_tasks(img, QREALIGN_TASKS)
-                out.append({"ok": True, "values": {"signals": {f"qrealign_{t}": got[t] for t in QREALIGN_TASKS}}})
+                quality = self.scorer.score_tasks(img, ("quality",))["quality"]
             except Exception as e:
-                log.error("Q-ReAlign failed: %s", e)
-                out.append({"ok": False, "values": {"error": str(e)}})
-        return out
+                log.error("Q-ReAlign quality failed: %s", e)
+                res.update(ok=False, values={"error": str(e)[:200]})
+                continue
+            res.update(scored({**res["values"]["signals"], "qrealign_quality": quality}))
 
 
 def vlm_settings(config, unit, device="cuda"):
@@ -1286,35 +1216,12 @@ class VlmRunner(Runner):
             device_map = getattr(getattr(self.tagger, "model", None), "hf_device_map", None)
             self.extra["offload"] = offload_detected(device_map)
 
-    def _tag_one(self, pil):
-        import licensing
-        try:
-            return self.tagger.tag_batch([pil], max_tags=self.max_tags)[0]
-        except Exception as e:
-            licensing.reraise_if_refused()
-            log.error("VLM tagging failed for one photo: %s", e)
-            return None
-
     def run(self, pils, bounded):
-        import licensing
-        try:
-            tags = self.tagger.tag_batch(pils, max_tags=self.max_tags)
-        except Exception as e:      # as multi_pass._pass_vlm_tagger: one rejected photo fails the batch
-            licensing.reraise_if_refused()
-            log.error("VLM tagging failed for a batch, retrying photo by photo: %s", e)
-            tags = [self._tag_one(p) for p in pils]
+        tags = self.tagger.tag_batch(pils, max_tags=self.max_tags)
         if len(tags) != len(pils):
             tags = [None] * len(pils)
-        # an empty list is a valid output with zero tags (see output_failed)
-        return [{"ok": not output_failed("vlm_tags", t),
-                 "values": {} if t is None else {"tags": list(t), "caption": None}} for t in tags]
-
-    def caption(self, pil):
-        try:
-            return self.tagger.generate(pil, CAPTION_PROMPT, CAPTION_MAX_TOKENS)
-        except Exception as e:
-            log.warning("caption failed: %s", e)
-            return None
+        # an empty list is a valid output with zero tags: it counts as untagged, not as failed
+        return [{"ok": t is not None, "values": {} if t is None else {"tags": list(t)}} for t in tags]
 
 
 class SaliencyRunner(Runner):
@@ -1349,13 +1256,15 @@ class SaliencyRunner(Runner):
             scores = self.scorer.score_batch(pils, rebuild)
         finally:
             del self.scorer.iter_mask_batches
-        self.last_masks = captured + [None] * (len(pils) - len(captured))
         out = []
-        for mask, sc in zip(self.last_masks, scores):
-            failed = output_failed("masks", mask) or output_failed("saliency", sc)
-            out.append({"ok": not failed, "values": {"scores": {k: v for k, v in sc.items()
-                                                                if k != "subject_bbox"},
-                                                     "bbox": sc.get("subject_bbox")}})
+        for mask, sc in zip(captured + [None] * (len(pils) - len(captured)), scores):
+            ok = mask is not None and sc is not None and any(v is not None for v in sc.values())
+            out.append({"ok": ok, "mask": mask,
+                        "values": {"scores": {k: v for k, v in (sc or {}).items() if k != "subject_bbox"},
+                                   "bbox": (sc or {}).get("subject_bbox")}})
+        # score_batch swallows a mask error and fails the whole batch: find the one photo
+        if len(pils) > 1 and not any(r["ok"] for r in out):
+            return [r for p, b in zip(pils, bounded) for r in self.run([p], [b])]
         return out
 
 
@@ -1371,7 +1280,7 @@ def make_runner(tier, unit, device):
         return VlmRunner(tier, unit, device)
     if slot == "saliency":
         return SaliencyRunner(tier, unit, device)
-    raise ValueError(f"no runner for unit {unit!r} (reference-only rows are never run)")
+    raise ValueError(f"no runner for unit {unit!r}")
 
 
 def load_batch(files):
@@ -1380,10 +1289,28 @@ def load_batch(files):
     from utils.image_loading import load_image_from_path
     pils, bounded = [], []
     for path in files:
-        pil, _ = load_image_from_path(path)
+        try:
+            pil, _ = load_image_from_path(path)
+            small = None if pil is None else bound_to_inference_size(pil)
+        except Exception as e:
+            log.error("cannot read %s: %s", path, e)
+            pil = small = None
         pils.append(pil)
-        bounded.append(None if pil is None else bound_to_inference_size(pil))
+        bounded.append(small)
     return pils, bounded
+
+
+def run_photos(runner, pils, bounded):
+    """``runner.run``; an error on a batch is retried photo by photo, so it costs only its photo."""
+    try:
+        return runner.run(pils, bounded)
+    except Exception as e:
+        import licensing
+        licensing.reraise_if_refused()
+        log.error("inference failed on %d photo(s): %s", len(pils), e)
+        if len(pils) == 1:
+            return [{"ok": False, "values": {"error": str(e)[:200]}}]
+        return [r for p, b in zip(pils, bounded) for r in run_photos(runner, [p], [b])]
 
 
 def save_mask(run_dir, tier, unit, name, mask):
@@ -1407,17 +1334,44 @@ def photo_state(res, kind, oom_grew):
     return "oom" if oom_grew else "failed"
 
 
-def append_unit_record(run_dir, rec):
-    with open(os.path.join(run_dir, "units.jsonl"), "a") as f:
-        f.write(json.dumps(rec) + "\n")
+def n_lines(partial, key):
+    return sum(r.get("model") == key for r in load_partial_records(partial))
+
+
+def drop_uncovered(partial, key, covered):
+    """Drop ``key``'s lines after the first ``covered``: a worker was killed before its unit record, so their
+    peaks, OOMs and load readings are gone. Other lines stay byte for byte; the swap is atomic."""
+    if n_lines(partial, key) <= covered:
+        return
+    kept, seen = [], 0
+    with open(partial, "rb") as f:
+        for line in f:
+            try:
+                mine = json.loads(line).get("model") == key
+            except ValueError:          # a torn line
+                mine = False
+            seen += mine
+            if not (mine and seen > covered):
+                kept.append(line)
+    with open(partial + ".tmp", "wb") as f:
+        f.writelines(kept)
+        f.flush()
+        os.fsync(f.fileno())
+    for attempt in range(1, 6):
+        try:
+            return os.replace(partial + ".tmp", partial)
+        except PermissionError:         # Windows: a virus scanner may hold the file for a moment
+            if attempt == 5:
+                raise
+            time.sleep(0.2 * attempt)
 
 
 def run_worker(args):
     """One (tier, unit): load, score the missing photos, append each at once, write the unit record.
 
-    Nothing left to score (a resume of a finished unit) exits before the model is loaded, so the
-    finished unit's record is never overwritten by an empty run. A partly resumed unit's record is
-    merged with the earlier one (max peaks, summed OOM events): rules 1-2 judge its whole history.
+    A resume of a finished unit exits before the model is loaded, so its record is never overwritten
+    by an empty run; one whose photos are all there but whose record is missing or bad is measured
+    again. A partly resumed unit's record is merged with the earlier one (max peaks, summed OOM events): rules 1-2 judge its whole history.
     """
     pin_licensing()
     tier, unit = TIERS[args.tier], UNITS[args.model]
@@ -1427,12 +1381,16 @@ def run_worker(args):
     files = {p["id"]: str(photo_root(manifest["set_dir"]) / p["path"]) for p in manifest["photos"]}
     key = composite_key(tier.name, unit.slot, unit.id)
     partial = partial_path(os.path.join(run_dir, "results"))
+    prev = load_units(run_dir).get(key) if args.resume else None
+    if args.resume:             # a photo line counts only if a unit record covers it
+        drop_uncovered(partial, key, (prev or {}).get("n_done", 0))
     done = resume_done_keys(load_partial_records(partial), not args.no_retry_failed) if args.resume else set()
     todo = filter_todo([(n, 0) for n in names], key, done)
     if not todo:
-        log.info("%s: every photo is already recorded, not loading the model", key)
-        return 0
-    prev = load_units(run_dir).get(key) if args.resume else None
+        if prev and prev["state"] == "scored" and not prev.get("timed_out"):
+            log.info("%s: every photo is already recorded, not loading the model", key)
+            return 0
+        todo = names
 
     load_before = read_load()
     oom = OomLogHandler()
@@ -1442,7 +1400,7 @@ def run_worker(args):
     unit_rec = {"model": key, "tier": tier.name, "slot": unit.slot, "unit": unit.id, "state": "scored",
                 "device": tier.device, "cap_gib": tier.cap_gib if tier.capped else None,
                 "libs": lib_versions(), "load_before": [load_before]}
-    runner, timed_out, n_done = None, False, 0
+    runner, timed_out = None, False
     try:
         if tier.device == "cuda":
             import torch
@@ -1455,8 +1413,6 @@ def run_worker(args):
         unit_rec["load_s"] = time.monotonic() - t0
         unit_rec.update(runner.extra)
         unit_rec["batch_size"] = runner.batch_size
-        if tier.device == "cuda" and not tier.capped:      # Step 4: stand-in vs the real reading
-            unit_rec["mem_get_info"] = uncapped_mem_check(sampler, torch)
         if runner.extra.get("offload"):
             unit_rec["state"] = "failed:offload"
         deadline = time.monotonic() + args.max_minutes_per_candidate * 60
@@ -1470,9 +1426,10 @@ def run_worker(args):
             events_before = oom.events
             _sync(tier.device)
             t1 = time.perf_counter()
-            results = runner.run([pils[i] for i in usable], [bounded[i] for i in usable]) if usable else []
+            results = run_photos(runner, [pils[i] for i in usable], [bounded[i] for i in usable]) if usable else []
             _sync(tier.device)
             per_image = (time.perf_counter() - t1) / max(1, len(usable))
+            runner.finish([bounded[i] for i in usable], results)
             got = dict(zip((chunk[i] for i in usable), results))
             for name in chunk:
                 res = got.get(name)
@@ -1480,13 +1437,9 @@ def run_worker(args):
                        "latency_s": per_image, "warmup": batch_no < warm_batches}
                 rec["state"] = photo_state(res, runner.output_kind, oom.events > events_before)
                 rec["values"] = {"error": "unreadable"} if res is None else res["values"]
-                if rec["state"] == "ok" and unit.slot == "tagging" and isinstance(runner, VlmRunner):
-                    rec["values"]["caption"] = runner.caption(pils[chunk.index(name)])
                 if unit.slot == "saliency" and rec["state"] == "ok":
-                    mask = runner.last_masks[usable.index(chunk.index(name))]
-                    rec["values"]["mask"] = save_mask(run_dir, tier.name, unit.id, name, mask)
+                    rec["values"]["mask"] = save_mask(run_dir, tier.name, unit.id, name, res["mask"])
                 append_partial(partial, rec)
-                n_done += 1
     except Exception as e:      # one candidate dying never takes the run with it
         is_oom = "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
         unit_rec["state"] = f"failed:{'oom' if is_oom else type(e).__name__}"
@@ -1495,7 +1448,7 @@ def run_worker(args):
     finally:
         logging.getLogger().removeHandler(oom)
         unit_rec.update(sampler.finish())
-        unit_rec.update(oom_events=oom.events, timed_out=timed_out, n_done=n_done)
+        unit_rec.update(oom_events=oom.events, timed_out=timed_out)
         if tier.device == "cuda":
             try:
                 import torch
@@ -1508,7 +1461,8 @@ def run_worker(args):
             except Exception as e:
                 log.warning("unload failed: %s", e)
         unit_rec = merge_unit_records(prev, unit_rec)
-        append_unit_record(run_dir, unit_rec)
+        unit_rec["n_done"] = n_lines(partial, key)      # every line so far is covered by this record
+        append_partial(os.path.join(run_dir, "units.jsonl"), unit_rec)
     return 0 if not unit_rec["state"].startswith("failed") else 1
 
 
@@ -1608,6 +1562,19 @@ def tagging_metrics(base_records, cand_records, vocab):
 def load_mask(run_dir, rel):
     from PIL import Image
     return np.asarray(Image.open(os.path.join(run_dir, rel)))
+
+
+def fail_damaged_masks(run_dir, records):
+    """A photo whose mask cannot be read back counts as failed; it must not stop the report."""
+    for photos in records.values():
+        for name, rec in photos.items():
+            rel = rec.get("values", {}).get("mask")
+            if rel and rec.get("state") == "ok":
+                try:
+                    load_mask(run_dir, rel)
+                except Exception as e:      # PIL raises OSError, SyntaxError or ValueError
+                    log.warning("damaged mask %s: %s", rel, e)
+                    photos[name] = {**rec, "state": "failed", "values": {"error": "damaged mask"}}
 
 
 def saliency_metrics(run_dir, base_records, cand_records, min_subject_pixels=50):
@@ -1724,21 +1691,21 @@ def load_golden(tier_name, manifest, golden_dir, tolerance_dir):
 
 
 def timing_runs(run_dir):
-    """{composite: [median s/photo of each timing repeat]} and {composite: [unit records]}."""
-    medians, recs = {}, {}
+    """{composite: [(median s/photo, load readings)]}, one entry per timing repeat."""
+    out = {}
     root = os.path.join(run_dir, "timing")
     for name in sorted(os.listdir(root)) if os.path.isdir(root) else ():
         folder = os.path.join(root, name)
-        by_unit = {}
+        by_unit, units = {}, load_units(folder)
         for rec in load_partial_records(partial_path(os.path.join(folder, "results"))):
             by_unit.setdefault(rec["model"], {})[rec["path"]] = rec
         for key, photos in by_unit.items():
+            if (units.get(key) or {}).get("state") != "scored" or any(r["state"] != "ok" for r in photos.values()):
+                continue
             median = latency_stats(list(photos.values()))["median_s"]
             if median is not None:
-                medians.setdefault(key, []).append(median)
-        for key, rec in load_units(folder).items():
-            recs.setdefault(key, []).append(rec)
-    return medians, recs
+                out.setdefault(key, []).append((median, (units.get(key) or {}).get("load_before") or []))
+    return out
 
 
 def timing_claim(base, cand):
@@ -1772,27 +1739,46 @@ def unit_summary(run_dir, key, records, units, n_total):
             "photos": {n: r.get("values", {}) | {"state": r.get("state")} for n, r in sorted(rec_map.items())}}
 
 
-def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_DIR,
-                tolerance_dir=TOLERANCES_DIR):
+def analyze_run(run_dir, manifest, vocab=None, golden_dir=GOLDEN_DIR, tolerance_dir=TOLERANCES_DIR):
     """Everything the report shows, from the partial/unit files alone (no model, no GPU)."""
     units = load_units(run_dir)
     all_records = load_partial_records(partial_path(os.path.join(run_dir, "results")))
     formats = {p["id"]: p["format"] for p in manifest["photos"]}
-    medians, timing_recs = timing_runs(run_dir)
+    repeats = timing_runs(run_dir)
     first_vram = next((r["vram_gib"] for u in units.values() for r in u.get("load_before") or []
                        if r.get("vram_gib") is not None), None)
 
+    def timing(tier, key):
+        """(trusted repeat medians, the s/photo a claim may use or None, why readings were dropped)."""
+        dropped = set()
+
+        def quiet(readings):
+            why = [w for r in readings for w in load_reasons(r, first_vram, tier.device)]
+            if not readings:        # its worker was killed before the unit record
+                why = ["no load reading"]
+            dropped.update(why)
+            return not why
+
+        trusted = [median for median, readings in repeats.get(key, []) if quiet(readings)]
+        if trusted:
+            return trusted, float(np.median(trusted)), dropped
+        main = latency_stats(list(records.get(key, {}).values()))["median_s"]
+        if main is not None and not quiet((units.get(key) or {}).get("load_before") or []):
+            main = None
+        return [], main, dropped
+
     def speed(tier, key, base_key):
-        readings = [r for rec in [units.get(key)] + timing_recs.get(key, []) if rec
-                    for r in rec.get("load_before") or []]
-        return {"runs": medians.get(key, []),
-                "claim": timing_claim(medians.get(base_key, []), medians.get(key, [])),
-                "untrusted": sorted({w for r in readings for w in load_reasons(r, first_vram, tier.device)})}
+        base_runs, base_s, base_why = timing(tier, base_key)
+        runs, seconds, why = timing(tier, key)
+        return {"runs": [median for median, _ in repeats.get(key, [])], "claim": timing_claim(base_runs, runs),
+                "seconds": seconds, "base_seconds": base_s,
+                "untrusted": sorted(why | base_why) if seconds is None or base_s is None else []}
 
     tiers = {}
     for tier in TIERS.values():
         names = tier_ids(manifest, tier.name)
         records = last_records(all_records, names)
+        fail_damaged_masks(run_dir, records)
         golden, tolerances = load_golden(tier.name, manifest, golden_dir, tolerance_dir)
         slots = {}
         for slot in SLOT_ORDER:
@@ -1822,7 +1808,7 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_D
                 key = composite_key(tier.name, slot, row.unit)
                 if row.outcome != "run":
                     cand.update(state=f"skipped:{row.outcome.split(':')[1]}", metrics={}, cost={}, photos={})
-                    cand.update(verdict(slot, {"state": cand["state"], "reference": row.role == "reference"}))
+                    cand.update(verdict(slot, {"state": cand["state"]}))
                     candidates.append(cand)
                     continue
                 summary = unit_summary(run_dir, key, records, units, len(names))
@@ -1834,25 +1820,24 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_D
                     candidates.append(cand)
                     continue
                 crecs = records.get(key, {})
-                facts = {"state": summary["state"], "reference": row.role == "reference",
-                         "faster": row.role == "faster", "n_total": len(names),
+                compared = [crecs] + [records.get(composite_key(tier.name, slot, u), {}) for u in base_units]
+                n_common = sum(1 for n in names if all(m.get(n, {}).get("state") == "ok" for m in compared))
+                n_base = sum(1 for n in names if all(m.get(n, {}).get("state") == "ok" for m in compared[1:]))
+                facts = {"state": summary["state"], "faster": row.role == "faster", "n_total": len(names),
+                         "n_common": n_common, "n_base": n_base,
                          "n_failed": summary["n_failed"], "offload": summary["offload"],
                          "timed_out": summary["timed_out"], "oom_events": summary["oom_events"],
                          "fits": fits_budget(tier, summary["cost"]["max_reserved_gib"],
                                              summary["cost"]["nvml_peak_gib"], summary["cost"]["rss_peak_gib"])}
-                base_median = baseline[primary]["cost"]["median_s"]
-                cmed = summary["cost"]["median_s"]
+                base_median = cand["speed"]["base_seconds"] or baseline[primary]["cost"]["median_s"]
+                cmed = cand["speed"]["seconds"] or summary["cost"]["median_s"]
                 rule = cost_rule(row.unit, primary)
                 ratio = cmed / base_median if cmed and base_median else None
+                facts["timing_untrusted"] = bool(cand["speed"]["untrusted"])
                 facts["cost_rule"] = rule
                 facts["cost_ratio"] = None if rule == CROSS_FAMILY else ratio
                 cand["cost_compare"] = {"rule": rule, "baseline_unit": primary, "candidate_s_per_image": cmed,
                                         "baseline_s_per_image": base_median, "ratio": ratio}
-                if planner and tier.device == "cuda" and UNITS[row.unit].slot != "saliency":
-                    variant = next(c.variant for c in CANDIDATES if c.unit == row.unit)
-                    if variant and variant in planner[tier.name]:
-                        facts["extra_pass"] = (len(planner[tier.name][variant]["passes"])
-                                               > len(planner[tier.name]["base"]["passes"]))
                 metrics, diff, diff_ci = {}, None, None
                 if summary["state"] == "scored" or summary["state"].startswith("partial"):
                     if slot == "quality":
@@ -1876,7 +1861,7 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_D
                         facts["bbox_ci_hi"] = metrics["bbox"]["ci"][1]
                         facts["mask_iou_ci_hi"] = metrics["iou_ci"][1]
                         diff, diff_ci = metrics["iou_median"], metrics["iou_ci"]
-                cand.update(metrics=metrics, diff=diff, diff_ci=diff_ci, facts=facts)
+                cand.update(metrics=metrics, n_common=n_common, diff=diff, diff_ci=diff_ci, facts=facts)
                 cand.update(verdict(slot, facts))
                 # flagged while the slot passes overall; the faster option is always inspected
                 passes = cand["verdict"] == FASTER_VERDICT \
@@ -1891,10 +1876,8 @@ def analyze_run(run_dir, manifest, vocab=None, planner=None, golden_dir=GOLDEN_D
             winner = pick_winner([{"id": c["id"], "verdict": c["verdict"], "commercial": c["licence"]["commercial"],
                                    "diff": c.get("diff"), "diff_ci": c.get("diff_ci")}
                                   for c in candidates if c["role"] == "candidate"], base_lic)
-            floor = tier_floor({s: [m[n] for n in sorted(m)] for s, m in all_signals.items()
-                                if len(m) == len(names)}) if slot == "quality" else None
             slots[slot] = {"baseline": {"primary": primary, "units": baseline}, "candidates": candidates,
-                           "winner": winner, "tier_floor": floor}
+                           "winner": winner}
             if slot == "tagging" and tier.name == "8gb":    # the 2B referee comes from the 16gb baseline run
                 other = last_records(all_records, tier_ids(manifest, "16gb"))
                 slots[slot]["referee"] = {
@@ -1922,6 +1905,10 @@ def _ci(ci):
 
 def _chip(lic):
     return f"{lic['commercial']}{'' if lic['source'] == 'registry' else '*'}"
+
+
+def _verdict_cell(cand):
+    return cand["verdict"] + (": " + ", ".join(cand["reasons"]) if cand["reasons"] else "")
 
 
 def stem_id(name):
@@ -1971,7 +1958,8 @@ def _speed_rows(data):
             f"{_fmt(c.get('nvml_peak_gib'), '{:.2f}')} | {_fmt(c.get('max_reserved_gib'), '{:.2f}')} | "
             f"{_fmt(c.get('rss_start_gib'), '{:.2f}')} / {_fmt(c.get('rss_peak_gib'), '{:.2f}')} | "
             f"{_fmt(None if weights is None else weights / 1e9, '{:.2f}')} | "
-            f"{ratio(c, 'median_s')}, {ratio(c, 'nvml_peak_gib')}, {ratio(c, 'rss_peak_gib')}, "
+            f"{_fmt(s['seconds'] / s['base_seconds'] if s.get('seconds') and s.get('base_seconds') else None, '{:.2f}x')}, "
+            f"{ratio(c, 'nvml_peak_gib')}, {ratio(c, 'rss_peak_gib')}, "
             f"{ratio(c, 'weights_bytes')} | {'no: ' + ', '.join(s['untrusted']) if s.get('untrusted') else 'yes'} |")
     return out + [""]
 
@@ -2013,7 +2001,8 @@ def render_report_md(results):
     out += [f"Licensing policy: {env.get('licensing_policy', 'default')}. Photos: {len(manifest['photos'])}; "
             f"the CPU tier uses one photo per filled case ({len(manifest['cpu_ids'])} photos).",
             "Libraries: " + ", ".join(f"{k} {v}" for k, v in (env.get("libs") or {}).items() if v),
-            "Pinned revisions: " + ", ".join(f"{repo} @ {rev}" for repo, rev in PINNED_REVISIONS.values()),
+            "Models (commit loaded): " + "; ".join(f"{UNITS[u].label}: {', '.join(src)}"
+                                                   for u, src in (env.get("models") or {}).items() if src),
             "CPU timings belong to this machine: compare ratios only.", ""]
     used = {c for p in manifest["photos"] for c in p["cases"]}
     gaps = sorted(set(manifest["cases"]) - used)
@@ -2032,18 +2021,23 @@ def render_report_md(results):
             for b in data["baseline"]["units"].values():
                 p = b["parity"]
                 out.append(f"- golden parity, {b['label']}: **{p['status']}** ({p['compared']} photos; {p['detail']})")
-            out += ["", "| candidate | licence | state | failed | agreement (95% CI) | verdict |",
-                    "|---|---|---|---|---|---|"]
+            out += ["", "| candidate | licence | state | failed | n | point estimate | agreement (95% CI) | verdict |",
+                    "|---|---|---|---|---|---|---|---|"]
             for b in data["baseline"]["units"].values():
                 out.append(f"| {b['label']} (baseline) | {_chip(b['licence'])} | {b['state']} | {b['n_failed']} | "
-                           "- | - |")
+                           "- | - | - | - |")
             main = [c for c in data["candidates"] if c["role"] != "faster"]
             for cand in main:
                 agree = _ci(cand.get("diff_ci")) if cand.get("diff_ci") else "-"
-                reasons = (": " + ", ".join(cand["reasons"])) if cand["reasons"] else ""
                 out.append(f"| {cand['label']} | {_chip(cand['licence'])} | {cand['state']} | "
-                           f"{cand.get('n_failed', '-')} | {agree} | {cand['verdict']}{reasons} |")
+                           f"{cand.get('n_failed', '-')} | {cand.get('n_common', '-')} | "
+                           f"{_fmt(cand.get('diff'))} | {agree} | {_verdict_cell(cand)} |")
             out.append("")
+            for cand in data["candidates"]:
+                m = cand.get("metrics") or {}
+                if "outside_vocab_cand" in m:
+                    out += [f"Tags outside the vocabulary, not counted in the agreement, {cand['label']}: "
+                            f"{m['outside_vocab_cand']} (baseline: {m['outside_vocab_base']}).", ""]
             for cand in main:
                 cc = cand.get("cost_compare")
                 if cc and cc["rule"] == CROSS_FAMILY:
@@ -2056,30 +2050,20 @@ def render_report_md(results):
                 empty = f"{m['empty_tag_photos']}/{m['n']}" if m.get("n") else "n/a"
                 out += [f"#### Faster option: {cand['label']} against {UNITS[data['baseline']['primary']].label}", "",
                         "How much faster and lighter it is (table below), and what it loses.", "",
-                        "| candidate | state | Jaccard mean (95% CI) | untagged photos | verdict |",
-                        "|---|---|---|---|---|",
+                        "| candidate | state | Jaccard mean (95% CI) | untagged photos | recovered OOMs | verdict |",
+                        "|---|---|---|---|---|---|",
                         f"| {cand['label']} | {cand['state']} | {_fmt(m.get('jaccard_mean'), '{:.3f}')} "
-                        f"{_ci(cand.get('diff_ci'))} | {empty} | {cand['verdict']} |", ""]
+                        f"{_ci(cand.get('diff_ci'))} | {empty} | {cand.get('oom_events', 0)} | "
+                        f"{_verdict_cell(cand)} |", ""]
             out += _speed_rows(data)
             for cand in data["candidates"]:
-                if cand["role"] != "reference":
-                    out += _case_lines(slot, cand)
-            if data.get("tier_floor") is not None:
-                out += [f"tier_floor (context only): median pairwise SRCC among the tier's signals = "
-                        f"{data['tier_floor']:+.3f}", ""]
+                out += _case_lines(slot, cand)
             win = data.get("winner")
             if win:
                 flag = " (commercial-mode replacement candidate)" if win["commercial_mode_replacement_candidate"] else ""
                 lic = next(c["licence"] for c in data["candidates"] if c["id"] == win["id"])
                 out += [f"Proposed: **{win['id']}** ADVANCE, licence ({lic['commercial']}, {lic['code']}, "
                         f"{lic['weights']}, {lic['source']}){flag}.", ""]
-    planner = results.get("planner_passes") or {}
-    if planner:
-        out += ["## Planner pass lists", ""]
-        for tier_name, variants in sorted(planner.items()):
-            for variant, plan in sorted(variants.items()):
-                out.append(f"- {tier_name}/{variant}: models {plan['models']} -> passes {plan['passes']}")
-        out.append("")
     look = results.get("second_look") or {}
     if look:
         out += ["## Worth a second look", ""]
@@ -2124,7 +2108,7 @@ def _cell_text(p):
     if "signals" in p:
         return ", ".join(f"{html.escape(s)}={v:.2f}" for s, v in sorted(p["signals"].items()) if v is not None)
     if "tags" in p:
-        return html.escape(", ".join(p["tags"])) + (f"<br><em>{html.escape(p['caption'])}</em>" if p.get("caption") else "")
+        return html.escape(", ".join(p["tags"]))
     if "scores" in p:
         return ", ".join(f"{html.escape(s)}={v:.2f}" for s, v in sorted(p["scores"].items()) if v is not None)
     return html.escape(str(p.get("state")))
@@ -2221,13 +2205,16 @@ def write_images(run_dir, manifest, results):
     os.makedirs(img_dir, exist_ok=True)
     thumbs = {}
     for photo in manifest["photos"]:
-        im, _ = load_image_from_path(str(photo_root(manifest["set_dir"]) / photo["path"]))
-        if im is None:
-            continue
-        im = im.convert("RGB")
-        im.thumbnail((480, 480))
-        im.save(os.path.join(img_dir, photo["id"] + ".jpg"), quality=85)
-        thumbs[photo["id"]] = im
+        try:
+            im, _ = load_image_from_path(str(photo_root(manifest["set_dir"]) / photo["path"]))
+            if im is None:
+                continue
+            im = im.convert("RGB")
+            im.thumbnail((480, 480))
+            im.save(os.path.join(img_dir, photo["id"] + ".jpg"), quality=85)
+            thumbs[photo["id"]] = im
+        except Exception as e:      # one unreadable photo loses its picture, not the pages
+            log.warning("no review image for %s: %s", photo["id"], e)
     for tier_name, tier in results["tiers"].items():
         data = tier["slots"]["saliency"]
         base_photos = data["baseline"]["units"][data["baseline"]["primary"]]["photos"]
@@ -2251,18 +2238,18 @@ def write_images(run_dir, manifest, results):
                 p["overlay"] = rel.replace("\\", "/")
 
 
-def write_report(run_dir, manifest, env, with_planner=True):
-    """Analyse the partial files and write results.json, report.md, review_<tier>.html, index.html."""
+def write_report(run_dir, manifest, env, pages=True):
+    """Analyse the partial files; write results.json and report.md, then the images and review pages."""
     from config.scoring_config import ScoringConfig
     config = ScoringConfig(DEFAULT_CONFIG, validate=False)
-    planner = planner_report() if with_planner else {}
-    tiers = analyze_run(run_dir, manifest, vocab=set(config.get_tag_vocabulary()), planner=planner)
-    results = {"env": env, "manifest": manifest, "tiers": tiers, "planner_passes": planner,
-               "second_look": second_look(tiers)}
-    write_images(run_dir, manifest, results)
+    tiers = analyze_run(run_dir, manifest, vocab=set(config.get_tag_vocabulary()))
+    results = {"env": env, "manifest": manifest, "tiers": tiers, "second_look": second_look(tiers)}
     write_results_json(os.path.join(run_dir, "results.json"), results)
     with open(os.path.join(run_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write(render_report_md(results))
+    if not pages:
+        return results
+    write_images(run_dir, manifest, results)
     for tier_name in tiers:
         with open(os.path.join(run_dir, f"review_{tier_name}.html"), "w", encoding="utf-8") as f:
             f.write(render_review_html(results, tier_name))
@@ -2303,16 +2290,20 @@ def print_matrix():
     for r in rows:
         est = "-" if r.estimate_gb is None else f"{r.estimate_gb:.1f}"
         print(f"{r.tier:<5} {r.slot:<9} {r.unit:<18} {r.role:<10} {r.outcome:<20} {est:>8} {r.capacity_gib:>8.1f}")
-    for tier_name, variants in planner_report().items():
-        for variant, plan in variants.items():
-            print(f"planner {tier_name}/{variant}: {plan['passes']}")
+
+
+def missing_weights(jobs):
+    """One line per unit of ``jobs`` whose weights are not on disk."""
+    return [f"weights not downloaded for {UNITS[unit].label} ({unit})"
+            for unit in sorted({j.unit for j in preflight_blocked(jobs)[1]})]
 
 
 def preflight_blocked(jobs):
-    """Split ``jobs`` into (runnable, blocked): a unit whose pinned weights are not cached is not run."""
+    """Split ``jobs`` into (runnable, blocked): a unit whose weights are not on disk is not run."""
+    present = {unit: weight_files(unit) is not None for unit in {j.unit for j in jobs}}
     runnable, blocked = [], []
     for job in jobs:
-        (blocked if job.unit in PINNED_REVISIONS and weight_bytes(job.unit) is None else runnable).append(job)
+        (runnable if present[job.unit] else blocked).append(job)
     return runnable, blocked
 
 
@@ -2337,45 +2328,32 @@ def run_job(args, job, run_dir):
         except subprocess.TimeoutExpired:
             code = -9
     key = composite_key(job.tier, job.slot, job.unit)
-    units = load_units(run_dir)
-    wrote = units.get(key)
-    if code != 0 and (wrote is None or not wrote["state"].startswith("failed")):
-        with open(log_path, errors="replace") as lf:
-            tail = "\n".join(lf.read().splitlines()[-8:])
-        rec = {"model": key, "tier": job.tier, "slot": job.slot, "unit": job.unit, "error": tail,
-               "libs": lib_versions()}
-        names = tier_ids(read_manifest(run_dir), job.tier)
-        n_have = len(last_records(load_partial_records(partial_path(os.path.join(run_dir, "results"))),
-                                  names).get(key, {}))
-        if code == -9 and n_have:      # the parent's timeout with photos on disk is a partial unit, not a crash
-            rec.update(state="scored", timed_out=True)
-        else:
-            rec["state"] = f"failed:exit-{code}"
-        append_unit_record(run_dir, merge_unit_records(wrote, rec))
-
-
-def hf_snapshot_commits():
-    """{repo: commit} of every model snapshot found in the local hub cache (best effort, no network)."""
-    root = hf_cache_dir()
-    out = {}
-    try:
-        for entry in sorted(os.listdir(root)):
-            ref = os.path.join(root, entry, "refs", "main")
-            if entry.startswith("models--") and os.path.isfile(ref):
-                with open(ref) as f:
-                    out[entry[len("models--"):].replace("--", "/")] = f.read().strip()
-    except OSError:
-        pass
-    return out
+    wrote = load_units(run_dir).get(key)
+    if code == 0 or (wrote and wrote["state"].startswith("failed")):
+        return
+    names = tier_ids(read_manifest(run_dir), job.tier)
+    partial = partial_path(os.path.join(run_dir, "results"))
+    n_have = len(last_records(load_partial_records(partial), names).get(key, {}))
+    if wrote and wrote["state"] == "scored" and not wrote.get("timed_out") and n_have == len(names) \
+            and n_lines(partial, key) == wrote.get("n_done"):     # else this is an earlier run's record
+        log.warning("%s: every photo and the unit record were written; exit %s ignored", key, code)
+        return
+    with open(log_path, errors="replace") as lf:
+        tail = "\n".join(lf.read().splitlines()[-8:])
+    rec = {"model": key, "tier": job.tier, "slot": job.slot, "unit": job.unit, "error": tail, "libs": lib_versions()}
+    if code == -9 and n_have:      # the parent's timeout with photos on disk is a partial unit, not a crash
+        rec.update(state="scored", timed_out=True)
+    else:
+        rec["state"] = f"failed:exit-{code}"
+    append_partial(os.path.join(run_dir, "units.jsonl"), merge_unit_records(wrote, rec))
 
 
 def describe_env(args=None):
-    """Interpreter, library versions, GPU / RAM and the cached model commits (written to env.json)."""
+    """Interpreter, library versions, GPU / RAM and what each unit loads (written to env.json)."""
     import platform
     env = {"python": sys.version.split()[0], "platform": platform.platform(), "licensing_policy": "default",
-           "seed": SEED, "config_path": DEFAULT_CONFIG, "config_sha256": _sha256_file(DEFAULT_CONFIG),
-           "hf_commits": hf_snapshot_commits(), "libs": lib_versions(),
-           "pinned_revisions": dict(PINNED_REVISIONS.values())}
+           "seed": SEED, "config_path": DEFAULT_CONFIG, "config_sha256": _file_hash(Path(DEFAULT_CONFIG)),
+           "models": {unit: weight_sources(unit) for unit in UNITS}, "libs": lib_versions()}
     if args is not None:
         env["args"] = {k: v for k, v in vars(args).items() if not k.startswith("_")}
     try:
@@ -2393,20 +2371,17 @@ def describe_env(args=None):
 
 
 def prepare_run_dir(run_dir, manifest, resume):
-    """Write the manifest; a fresh run drops the earlier partial and unit files."""
+    """Write the manifest. A directory with files in it is taken only by ``--resume`` of the run that
+    made it, and nothing in it is deleted."""
     os.makedirs(run_dir, exist_ok=True)
+    if os.listdir(run_dir) and not (resume and os.path.exists(os.path.join(run_dir, "manifest.json"))):
+        raise SystemExit(f"{run_dir} is not empty: --resume continues the run that made it, else use a new --out.")
     check_manifest(run_dir, manifest, resume)
     if resume:
         other = {version_key(r) for r in load_units(run_dir).values()} - {None, version_key({"libs": lib_versions()})}
         if other:
             raise SystemExit(f"--resume refused: {run_dir} holds units scored with torch/transformers "
                              f"{sorted(map(str, other))}. Use a new --out.")
-        return
-    ensure_fresh_partial_file(partial_path(os.path.join(run_dir, "results")), False)
-    units = os.path.join(run_dir, "units.jsonl")
-    if os.path.exists(units):
-        os.remove(units)
-    shutil.rmtree(os.path.join(run_dir, "timing"), ignore_errors=True)    # repeats of the earlier run
 
 
 def run_timing(args, jobs, manifest):
@@ -2441,23 +2416,19 @@ def run_all(args):
         json.dump(env, f, indent=2)
     # the download gate runs BEFORE any worker: a blocked unit is marked, the rest of the run and the report go on
     jobs, blocked = preflight_blocked(build_jobs(parse_only(args.only)))
+    for problem in missing_weights(blocked):
+        log.warning("not run: %s", problem)
     for job in blocked:
-        repo, revision = PINNED_REVISIONS[job.unit]
-        log.warning("%s/%s/%s not run: %s at %s is not in the local cache", job.tier, job.slot, job.unit,
-                    repo, revision)
-        append_unit_record(args.out, {"model": composite_key(job.tier, job.slot, job.unit), "tier": job.tier,
-                                      "slot": job.slot, "unit": job.unit, "state": "not-preflighted"})
+        append_partial(os.path.join(args.out, "units.jsonl"), {
+            "model": composite_key(job.tier, job.slot, job.unit), "tier": job.tier,
+            "slot": job.slot, "unit": job.unit, "state": "not-preflighted"})
     for job in jobs:
         run_job(args, job, args.out)
     if args.timing_repeats:
+        write_report(args.out, manifest, env, pages=False)     # the repeats take hours and may die
         run_timing(args, jobs, manifest)
     write_report(args.out, manifest, env)
     log.info("report written to %s", args.out)
-
-
-def _sha256_file(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
 
 
 def build_parser():
@@ -2465,8 +2436,9 @@ def build_parser():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", help="run directory (REQUIRED except with --dry-run); the stable resume key")
     p.add_argument("--set-dir", help="reference set built by testdb/make_reference_set.py")
-    p.add_argument("--dry-run", action="store_true", help="print the tier x slot x candidate matrix; no model, no writes")
-    p.add_argument("--preflight", action="store_true", help="environment, set and pinned-download checks")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print the tier x slot x candidate matrix and the missing weights; no model, no writes")
+    p.add_argument("--preflight", action="store_true", help="environment, set and downloaded-weights checks")
     p.add_argument("--resume", action="store_true", help="score only what the SAME --out is missing")
     p.add_argument("--no-retry-failed", action="store_true", help="with --resume: keep failed/oom/timeout rows as done")
     p.add_argument("--only", help="filter, e.g. tier=cpu,slot=quality,unit=qrealign_mini")
@@ -2476,8 +2448,6 @@ def build_parser():
                    help=f"re-time each unit this many times on {TIMING_SUBSET} photos")
     p.add_argument("--cap-gib", type=float, default=11.7, help="VRAM cap of the 12gb tier (default: %(default)s)")
     p.add_argument("--max-minutes-per-candidate", type=float, default=MAX_MINUTES_PER_CANDIDATE)
-    p.add_argument("--cap-selftest", type=float, metavar="ALLOC_GIB",
-                   help="apply a 3 GiB cap and try this allocation (GPU; Step 4 verify)")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--tier", choices=sorted(TIERS), help=argparse.SUPPRESS)
     p.add_argument("--slot", help=argparse.SUPPRESS)
@@ -2488,9 +2458,9 @@ def build_parser():
 def parse_args(argv=None):
     p = build_parser()
     args = p.parse_args(argv)
-    if not (args.dry_run or args.cap_selftest is not None) and not args.out:
+    if not args.dry_run and not args.out:
         p.error("--out is required")
-    if not (args.dry_run or args.cap_selftest is not None or args.worker) and not args.set_dir:
+    if not (args.dry_run or args.worker) and not args.set_dir:
         p.error("--set-dir is required")
     for path in (args.out, args.set_dir):
         if path:
@@ -2502,21 +2472,24 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    if args.cap_selftest is not None:
-        cap_selftest(3.0, args.cap_selftest)
-        return 0
     if args.dry_run:
         pin_licensing()
         print_matrix()
+        if args.set_dir:
+            try:
+                manifest = load_reference_set(args.set_dir, args.limit)
+            except SetupError as e:
+                raise SystemExit(str(e))
+            print(f"set: {len(manifest['photos'])} photos, {len(manifest['cpu_ids'])} on the CPU tier")
+        for line in missing_weights(build_jobs(parse_only(args.only))) or ["every unit's weights are on disk"]:
+            print(line)
         return 0
     if args.worker:
         # the 12gb cap is a parent option handed down through the tier table
         TIERS["12gb"] = dataclasses.replace(TIERS["12gb"], cap_gib=args.cap_gib)
         return run_worker(args)
     if args.preflight:
-        problems = run_preflight(args)
-        _, blocked = preflight_blocked(build_jobs(parse_only(args.only)))
-        problems += sorted({"not downloaded: {} at {}".format(*PINNED_REVISIONS[j.unit]) for j in blocked})
+        problems = run_preflight(args) + missing_weights(build_jobs(parse_only(args.only)))
         for problem in problems:
             print("PROBLEM:", problem)
         return 1 if problems else 0
