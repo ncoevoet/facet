@@ -15,6 +15,8 @@ import sys
 import tempfile
 import warnings
 
+from library_telemetry import disable_onnxruntime_telemetry
+
 logger = logging.getLogger("facet.diagnostics")
 
 
@@ -111,15 +113,13 @@ def _components_in_use(cfg, profile_name, pol):
     import importlib.util
 
     import licensing
+    from config.scoring_config import resolve_qrealign
     from processing.routing import resolve_selected_quality, route_models
 
     profile_name = profile_name or 'legacy'
     profile = cfg.get('models', {}).get('profiles', {}).get(profile_name, {})
     extended_cfg = cfg.get('iqa_extended', {})
-    qrealign = extended_cfg.get('qrealign', 'auto')
-    if isinstance(qrealign, str) and qrealign.strip().lower() == 'auto':
-        qrealign = profile_name != 'legacy'
-    extended = {'qrealign': bool(qrealign),
+    extended = {'qrealign': resolve_qrealign(cfg, profile_name, pol),
                 'aesthetic_v25': bool(extended_cfg.get('aesthetic_v25', False)),
                 'deqa': bool(extended_cfg.get('deqa', False))}
 
@@ -202,6 +202,12 @@ def _report_mediapipe_runtime(config_path, cfg=None):
             cfg = load_resolved(config_path)
         except Exception:
             cfg = {}
+    from analyzers.face_blendshapes import newer_than_pin_warning
+    newer = newer_than_pin_warning()
+    if newer:
+        # No probe: building a landmarker is what starts the upload.
+        _warn("MediaPipe runtime", newer)
+        return
     if not _blendshapes_settings(cfg).get('enabled', True):
         _info("MediaPipe runtime",
               "disabled by face_detection.blendshapes.enabled — landmark-geometry face scores")
@@ -442,6 +448,7 @@ def _import_onnxruntime():
     missing = [name for name in ("__version__", "InferenceSession") if not hasattr(ort, name)]
     if missing:
         return None, f"module 'onnxruntime' has no attribute '{missing[-1]}' (an empty namespace package)"
+    disable_onnxruntime_telemetry()
     return ort, None
 
 

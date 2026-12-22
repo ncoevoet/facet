@@ -86,12 +86,12 @@ def test_matrix_golden_table():
     golden = {
         "cpu": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "skip:over-capacity",
                 ("tagging", "qwen3_5_0_8b"): "run", ("saliency", "birefnet_hr"): "skip:over-capacity"},
-        "8gb": {("quality", "qrealign_lite"): "skip:over-capacity", ("tagging", "qwen3_5_0_8b"): "run",
+        "8gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "skip:over-capacity", ("tagging", "qwen3_5_0_8b"): "run",
                 ("saliency", "birefnet_hr"): "skip:over-capacity"},
-        "12gb": {("quality", "qrealign_lite"): "run",
+        "12gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "run",
                  ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
                  ("saliency", "birefnet_hr"): "run"},
-        "16gb": {("quality", "qrealign_lite"): "run",
+        "16gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "run",
                  ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
                  ("saliency", "birefnet_hr"): "run"},
     }
@@ -100,12 +100,10 @@ def test_matrix_golden_table():
 
 
 def test_matrix_roles_and_mini_placement():
-    assert not [r for r in _rows("8gb").values() if r.slot == "quality" and r.outcome == "run"]
-    assert ("quality", "qrealign_mini") in _rows("cpu")
-    for tier in ("8gb", "12gb", "16gb"):
-        assert ("quality", "qrealign_mini") not in _rows(tier)               # a baseline there, not a candidate
-        assert "qrealign_mini" in mc.BASELINES[tier]["quality"]
-    assert "qrealign_mini" not in mc.BASELINES["cpu"]["quality"]
+    for tier in ("cpu", "8gb", "12gb", "16gb"):
+        assert ("quality", "qrealign_mini") in _rows(tier)     # off by default: a candidate, not a baseline
+        assert "qrealign_mini" not in mc.BASELINES[tier]["quality"]
+        assert mc.EXPECTED_TIER.get(tier, (None, False))[1] is False
 
 
 def test_matrix_single_rule_follows_the_margin(monkeypatch):
@@ -268,9 +266,9 @@ def test_oom_matcher_ignores_other_warnings_and_handler_counts():
 
 @pytest.mark.parametrize("tier,expected", [
     ("cpu", ("legacy", "ViT-L-14", False)),
-    ("8gb", ("8gb", "ViT-L-14", True)),
-    ("12gb", ("12gb", "google/siglip2-so400m-patch16-naflex", True)),
-    ("16gb", ("16gb", "google/siglip2-so400m-patch16-naflex", True)),
+    ("8gb", ("8gb", "ViT-L-14", False)),
+    ("12gb", ("12gb", "google/siglip2-so400m-patch16-naflex", False)),
+    ("16gb", ("16gb", "google/siglip2-so400m-patch16-naflex", False)),
 ])
 def test_tier_config_resolves_intended_stack(tier, expected):
     config = mc.build_tier_config(mc.TIERS[tier].profile)
@@ -570,7 +568,7 @@ def test_parse_only():
 def test_build_jobs_order_and_filter():
     jobs = mc.build_jobs()
     assert jobs[0].tier == "16gb" and jobs[0].role == "baseline"
-    assert [j.unit for j in jobs if j.tier == "8gb" and j.role == "candidate"] == ["qwen3_5_0_8b"]
+    assert [j.unit for j in jobs if j.tier == "8gb" and j.role == "candidate"] == ["qrealign_mini", "qwen3_5_0_8b"]
     assert not any(j.unit == "birefnet_hr" and j.tier in ("cpu", "8gb") for j in jobs)
     only = mc.build_jobs(mc.parse_only("tier=cpu,slot=quality"))
     assert {j.tier for j in only} == {"cpu"} and {j.slot for j in only} == {"quality"}
@@ -693,7 +691,8 @@ def test_analyze_run_states_metrics_and_verdicts(tmp_path):
     lite = next(c for c in t16["quality"]["candidates"] if c["id"] == "qrealign_lite")
     assert lite["state"] == "scored" and lite["verdict"] in ("ADVANCE", "HOLD")
     assert set(lite["metrics"]["tasks"]) == {"aesthetic", "quality"}
-    assert lite["metrics"]["tasks"]["aesthetic"]["anchors"] == ["aesthetic", "aesthetic_iaa"]
+    assert lite["metrics"]["tasks"]["aesthetic"]["anchors"] == ["aesthetic_iaa"]    # aesthetic is the baseline
+    assert lite["metrics"]["tasks"]["quality"]["anchors"] == ["liqe_score"]      # as is quality_score
     assert lite["cost"]["median_s"] == 1.0 and lite["cost"]["n_warmup"] == 2     # warm-up excluded
     four_b = next(c for c in t16["tagging"]["candidates"] if c["id"] == "qwen3_5_4b")
     assert four_b["metrics"]["jaccard_mean"] == pytest.approx(0.5) and four_b["verdict"] == "ADVANCE"
@@ -1601,9 +1600,9 @@ def _quality_units(kind):
     rng = np.random.default_rng(5)
     truth = rng.normal(size=len(SLOT_NAMES))
     noisy = {k: truth + rng.normal(scale=s, size=len(SLOT_NAMES))
-             for k, s in (("topiq", 0.2), ("iaa", 0.2), ("liqe", 0.2), ("mini", 0.8))}
+             for k, s in (("topiq", 0.8), ("iaa", 0.2), ("liqe", 0.2), ("mini", 0.8))}
     lite = {"worse": rng.normal(size=len(SLOT_NAMES)), "better": truth,
-            "borderline": noisy["mini"] + rng.normal(scale=0.1, size=len(SLOT_NAMES))}[kind]
+            "borderline": noisy["topiq"] + rng.normal(scale=0.1, size=len(SLOT_NAMES))}[kind]
 
     def one(**signals):
         return lambda i, n: {"signals": {k: float(v[i]) for k, v in signals.items()}}
@@ -1674,8 +1673,8 @@ def test_five_percent_failed_photos_reject_through_the_analysis(tmp_path):
 
 def _baseline_cut(n_scored):
     units = _quality_units("better")
-    full = units["qrealign_mini"]
-    units["qrealign_mini"] = lambda i, n: full(i, n) if i < n_scored else None
+    full = units["topiq"]
+    units["topiq"] = lambda i, n: full(i, n) if i < n_scored else None
     return units
 
 
@@ -1688,7 +1687,7 @@ def test_a_partial_baseline_gives_no_verdict_below_96_percent(tmp_path, n_scored
         assert f"| {n_scored} | {cand['diff']:+.3f} |" in md
 
 
-@pytest.mark.parametrize("unit", ["qrealign_mini", "liqe"])
+@pytest.mark.parametrize("unit", ["topiq", "liqe"])
 def test_a_baseline_unit_that_never_ran_is_not_replaced_by_another(tmp_path, unit):
     units = _quality_units("worse")
     del units[unit]
@@ -2008,7 +2007,7 @@ def test_two_sides_failing_different_photos_is_not_called_an_incomplete_baseline
     full = _quality_units("better")
     units = dict(full)
     units["qrealign_lite"] = lambda i, n: None if i == 0 else full["qrealign_lite"](i, n)
-    units["qrealign_mini"] = lambda i, n: None if i == 1 else full["qrealign_mini"](i, n)
+    units["topiq"] = lambda i, n: None if i == 1 else full["topiq"](i, n)
     cand, _ = _judge(tmp_path, "quality", units, "qrealign_lite")
     assert cand["n_common"] == 38
     assert (cand["verdict"], cand["reasons"]) == ("SKIPPED", ["too-few-common-photos (38/40)"])

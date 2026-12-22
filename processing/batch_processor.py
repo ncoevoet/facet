@@ -581,6 +581,10 @@ class BatchProcessor:
                     'aesthetic_iaa': None,
                     'face_quality_iqa': face_res.get('face_quality_iqa'),
                     'liqe_score': None,
+                    # Never scored on its own here. Where it is on, the aggregate above went without
+                    # that score, so an older one may not stay beside it.
+                    'qrealign_planned': (scoring_model == 'qrealign'
+                                         or self.scorer.config.get_extended_iqa_settings()['qrealign']),
                     'subject_sharpness': None,
                     'subject_prominence': None,
                     'subject_placement': None,

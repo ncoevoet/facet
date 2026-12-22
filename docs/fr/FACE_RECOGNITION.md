@@ -263,17 +263,21 @@ Deux moteurs les produisent, sur la même échelle :
 
 MediaPipe est optionnel, et l'application macOS ne l'inclut pas.
 
-**Docker.** Chaque image x86_64 publiée embarque MediaPipe 0.10.35 avec les bibliothèques GLES/EGL dont il a besoin. Rien à installer. Un build local ARM (`docker compose build`) l'omet, car MediaPipe n'a pas de wheel aarch64 ; ces builds utilisent la géométrie des points de repère.
+Facet fige la version 0.10.33 parce que les wheels plus récents (Windows, macOS et Linux) envoient des statistiques d'utilisation à Google et qu'on ne peut pas l'en empêcher ([ticket MediaPipe 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)) : ne le mettez pas à jour.
+
+**Docker.** Chaque image x86_64 publiée après la v1.33.1 embarque MediaPipe 0.10.33 avec les bibliothèques GLES/EGL dont il a besoin. Rien à installer. Un build local ARM (`docker compose build`) l'omet, car la version figée 0.10.33 n'a pas de wheel aarch64 ; ces builds utilisent la géométrie des points de repère.
 
 **Installation native.** Installez-le **sans** son `opencv-contrib-python` embarqué,
 qui entrerait en conflit avec l'`opencv-python` de Facet (les deux fournissent `cv2`) :
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 Ne lancez jamais un simple `pip install mediapipe`.
+
+Là où la 0.10.33 n'a pas de wheel (Windows ou Linux sur ARM, Mac Intel), lancez plutôt `pip uninstall mediapipe` et n'installez pas matplotlib pour lui.
 
 Sous Linux, MediaPipe a aussi besoin des bibliothèques système GLES et EGL. Sous Debian ou Ubuntu :
 
@@ -286,8 +290,8 @@ Sans elles, l'import fonctionne mais le face landmarker échoue avec `libGLESv2.
 **Vérifier.** Lancez `python facet.py --doctor` (Docker : `docker compose exec -u facet facet python facet.py --doctor`) et lisez la ligne `MediaPipe runtime` :
 
 - `[OK]` : le face landmarker se charge. Si le modèle n'est pas encore téléchargé, la ligne indique que la bibliothèque native se charge et que le modèle suit au premier passage de visages.
-- `[!!]` : MediaPipe est installé mais ne peut pas s'exécuter. La ligne donne l'erreur et le correctif.
-- info : MediaPipe n'est pas installé, ou `face_detection.blendshapes.enabled` vaut `false`.
+- `[!!]` : MediaPipe est installé mais ne peut pas s'exécuter, ou est plus récent que la version figée 0.10.33 et rien ne garantit alors qu'il n'envoie pas de statistiques d'utilisation. La ligne dit lequel des deux et donne le correctif.
+- info : MediaPipe n'est pas installé, ou `face_detection.blendshapes.enabled` vaut `false` (une version plus récente reçoit quand même `[!!]`).
 
 La ligne `MediaPipe face_landmarker` à côté des licences de modèles ne vérifie que la licence. Elle ne charge rien.
 

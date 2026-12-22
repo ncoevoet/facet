@@ -331,7 +331,7 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 - 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
   `latest-cuda-legacy`（`sm_50`-`sm_90`）约 13.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
-- 模型：`legacy` 4.69 GB、`8gb` 6.93 GB、`12gb`/`16gb` 14.55 GB、`24gb` 19.32 GB
+- 模型：`legacy` 4.69 GB、`8gb` 4.69 GB、`12gb`/`16gb` 12.31 GB、`24gb` 17.09 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
 - `docker compose down -v` 会删除模型卷并强制重新下载。
 
@@ -428,17 +428,17 @@ v1 上是 `memory.limit_in_bytes`），而不是宿主机的内存。它据此�
   `8gb`（7.56 GB）都跑完了，对于 18-20 MP 的 JPEG，离上限只差约半个 GB。更大的画幅、RAW
   解码或更繁忙的宿主机需要更多，所以推荐 12 GB。
 - **`12gb`、`16gb` 和 `24gb` 没有实测。** 18 GB 是暂定的占位值。
-- **`12gb` 显存峰值：9.4–11.3 GiB（模拟）。** 在 11.7 与 12.0 GiB 上限下的整卡峰值，含约 2 GiB 桌面占用；PyTorch 峰值为已分配 6.3 GiB、已预留 8.8 GiB（Qwen3.5 标签 VLM 阶段）。 在 16 GB 显卡上以模拟的 12 GiB 上限测得；ONNX Runtime 模型（InsightFace）不受该上限约束；未在真实的 12 GB 显卡上测量。
+- **`12gb` 显存峰值：9.4–11.3 GiB（模拟）。** 在 11.7 与 12.0 GiB 上限下的整卡峰值，含约 2 GiB 桌面占用；PyTorch 峰值为已分配 6.3 GiB、已预留 8.8 GiB（Qwen3.5 标签 VLM 阶段，开启 Q-ReAlign 时测得）。 在 16 GB 显卡上以模拟的 12 GiB 上限测得；ONNX Runtime 模型（InsightFace）不受该上限约束；未在真实的 12 GB 显卡上测量。
 - **留意匿名内存。** `docker stats` 的 MemUsage 和 cgroup 的 `memory.current`
   都把可回收的页缓存算了进去，因此会产生误导。
 - **模型缓存。** 当 `models.keep_in_ram` 为 `"auto"` 时，只有该模型的大小加上
   `models.ram_cache_reserve_gb`（默认 4 GB）的内存可用时，模型才会在
   分块之间留在内存中。预留量越小，缓存越多（[配置](CONFIGURATION.md#模型)）。
 
-在 CPU 上，`8gb` 配置档无论限制多少，永远规划出同样的 5 趟：
-`Pass 1: qrealign [~5.0GB RAM]`、`Pass 2: clip + topiq_iaa [~5.0GB RAM]`、
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`、`Pass 4: saliency + samp_net [~4.0GB RAM]`、
-`Pass 5: insightface [~2.0GB RAM]`。
+在 CPU 上使用默认设置时，只要限制不低于 `7g`，`8gb` 配置档规划出的都是同样的 4 趟：
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`、`Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`、
+`Pass 3: saliency + samp_net [~4.0GB RAM]`、`Pass 4: insightface [~2.0GB RAM]`。
+限制更低时这些分组会被拆开。开启 Q-ReAlign 时会另加单独的一趟。
 
 在 `docker-compose.yml`（或一个覆盖文件）里设置这个限制：
 
