@@ -34,14 +34,13 @@ updates:
       # of the 1.13.1 lock against the 2.11.0 base plans torch 2.6.0 plus 13 CUDA
       # 12.4 wheels. This pin moves only when the base image does (issue #119).
       - dependency-name: "sympy"
-      # pyarrow is pinned twice in each lock, split by a sys_platform marker: 23.0.1 on
-      # Windows (24.0.0 crashed native scans there) and 24.0.0 elsewhere. Dependabot can
-      # bump both lines alike or fold them into one, bringing 24.x back to Windows, so
+      # pyarrow is pinned twice in each lock, split by a sys_platform marker: 27.0.0 on
+      # Windows (24.0.0 crashed native scans there; the note beside the pin has the details)
+      # and 24.0.0 elsewhere. Dependabot can bump both lines alike or fold them into one, so
       # both pins move by hand, after a native Windows scan.
       - dependency-name: "pyarrow"
-      # datasets is pinned twice the same way: 5.0.1 on Windows, because 5.1.0 requires
-      # pyarrow>=24.0.0, and the current release elsewhere. A group bump moves both lines
-      # and breaks the Windows install, so both move by hand.
+      # datasets sets pyarrow's floor (5.1.0 requires pyarrow>=24.0.0), so a bump on its own
+      # can ask for a pyarrow that one platform does not pin. It moves by hand, with pyarrow.
       - dependency-name: "datasets"
       # Majors are a deliberate, verified upgrade — never auto-propose them.
       - dependency-name: "*"

@@ -125,6 +125,28 @@ def test_mps_operator_fallback_respects_explicit_override(monkeypatch):
     assert os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] == "0"
 
 
+def test_hub_kernels_are_off_by_default(monkeypatch):
+    import importlib
+    monkeypatch.delenv(device.HUB_KERNELS_ENV, raising=False)
+    importlib.reload(device)
+    assert os.environ[device.HUB_KERNELS_ENV] == "0"
+
+
+def test_hub_kernels_respect_explicit_override(monkeypatch):
+    import importlib
+    monkeypatch.setenv(device.HUB_KERNELS_ENV, "1")
+    importlib.reload(device)
+    assert os.environ[device.HUB_KERNELS_ENV] == "1"
+
+
+def test_transformers_still_reads_the_hub_kernels_switch():
+    """Fails loudly if transformers renames the switch that keeps kernel downloads off."""
+    import inspect
+
+    hub_kernels = pytest.importorskip("transformers.integrations.hub_kernels")
+    assert device.HUB_KERNELS_ENV in inspect.getsource(hub_kernels)
+
+
 @pytest.mark.parametrize("high, expected_low", [("1.0", "0.8"), ("2.0", "1.4")])
 def test_lone_mps_high_watermark_gets_a_compatible_low_ratio(monkeypatch, high, expected_low):
     monkeypatch.setenv(device.MPS_HIGH_WATERMARK_ENV, high)
