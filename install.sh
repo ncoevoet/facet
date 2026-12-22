@@ -253,6 +253,30 @@ elif [[ -f "$VIRTUAL_ENV/.facet-cpu-install" ]]; then
     rm -- "$VIRTUAL_ENV/.facet-cpu-install"
 fi
 
+# MediaPipe: replace an installed release newer than the pin, before anything below brings
+# matplotlib, without which it cannot load (and so cannot send usage statistics).
+MEDIAPIPE_VERSION=0.10.33
+MEDIAPIPE_PIN_FAILED=0
+MEDIAPIPE_INSTALLED=$("$PYTHON" -c '
+import importlib.metadata as metadata
+try:
+    print(metadata.version("mediapipe"))
+except metadata.PackageNotFoundError:
+    pass
+' 2>/dev/null || true)
+if [[ -n "$MEDIAPIPE_INSTALLED" && "$MEDIAPIPE_INSTALLED" != "$MEDIAPIPE_VERSION" &&
+      "$(printf '%s\n' "$MEDIAPIPE_VERSION" "$MEDIAPIPE_INSTALLED" | sort -V | tail -n 1)" == "$MEDIAPIPE_INSTALLED" ]]; then
+    info "Replacing MediaPipe $MEDIAPIPE_INSTALLED with $MEDIAPIPE_VERSION: newer releases send usage statistics to Google..."
+    if "${INSTALLER[@]}" "mediapipe==$MEDIAPIPE_VERSION" --no-deps; then
+        ok "MediaPipe $MEDIAPIPE_VERSION installed"
+    else
+        MEDIAPIPE_PIN_FAILED=1
+        warn "Could not install MediaPipe $MEDIAPIPE_VERSION (no wheel for this machine, or the download failed)."
+        warn "MediaPipe $MEDIAPIPE_INSTALLED is still installed and is not known to be free of Google's usage-statistics uploader."
+        warn "Remove it, from this virtual environment: pip uninstall mediapipe"
+    fi
+fi
+
 # --- Step 6: Install project dependencies ---
 info "Installing Facet dependencies..."
 if [[ "$COMMERCIAL" -eq 0 ]]; then
@@ -263,8 +287,10 @@ else
     # opencv-contrib-python would double-install the cv2 namespace), then its
     # real runtime deps separately.
     "${INSTALLER[@]}" -r requirements.txt
-    "${INSTALLER[@]}" mediapipe==0.10.35 --no-deps
-    "${INSTALLER[@]}" absl-py flatbuffers
+    if [[ "$MEDIAPIPE_PIN_FAILED" -eq 0 ]]; then
+        "${INSTALLER[@]}" "mediapipe==$MEDIAPIPE_VERSION" --no-deps
+        "${INSTALLER[@]}" absl-py flatbuffers matplotlib
+    fi
 fi
 ok "Dependencies installed"
 

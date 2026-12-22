@@ -263,18 +263,22 @@ pip install python-ofiq
 
 MediaPipe 是可选的（macOS 应用不包含它）。
 
-**Docker。**每个发布的 x86_64 镜像都自带 MediaPipe 0.10.35，以及它所需的 GLES/EGL 库，无需安装。ARM 本地构建（`docker compose build`）会跳过它，因为 MediaPipe 没有 aarch64 wheel；这类构建使用关键点几何。
+Facet 固定使用 0.10.33，因为更新版本的 wheel（Windows、macOS 和 Linux）会向 Google 发送使用统计数据，且无法关闭（[MediaPipe issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)），请勿升级。
+
+**Docker。**v1.33.1 之后发布的每个 x86_64 镜像都自带 MediaPipe 0.10.33，以及它所需的 GLES/EGL 库，无需安装。ARM 本地构建（`docker compose build`）会跳过它，因为固定的 0.10.33 没有 aarch64 wheel；这类构建使用关键点几何。
 
 **原生安装。**请在不安装其捆绑的
 `opencv-contrib-python` 的前提下安装，否则会在 Facet 的 `opencv-python`
 之外再装入一个 `cv2` 命名空间：
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 切勿直接运行 `pip install mediapipe`。
+
+在 0.10.33 没有 wheel 的平台上（ARM 版 Windows 或 Linux、Intel Mac），请改为运行 `pip uninstall mediapipe`，并且不要为它安装 matplotlib。
 
 在 Linux 上，MediaPipe 还需要 GLES 和 EGL 系统库。在 Debian 或 Ubuntu 上：
 
@@ -287,8 +291,8 @@ sudo apt-get install libgles2 libegl1
 **检查。**运行 `python facet.py --doctor`（Docker：`docker compose exec -u facet facet python facet.py --doctor`），查看 `MediaPipe runtime` 这一行：
 
 - `[OK]`：人脸关键点检测器可以加载。如果模型包尚未下载，这一行会说明原生库可以加载，模型包会在第一次人脸处理时下载。
-- `[!!]`：MediaPipe 已安装但无法运行。这一行会给出错误和修复方法。
-- 信息：MediaPipe 未安装，或 `face_detection.blendshapes.enabled` 为 `false`。
+- `[!!]`：MediaPipe 已安装但无法运行，或者版本高于固定的 0.10.33，因而不能确定它不会发送使用统计数据。这一行会说明是哪种情况并给出修复方法。
+- 信息：MediaPipe 未安装，或 `face_detection.blendshapes.enabled` 为 `false`（更新的版本仍会显示 `[!!]`）。
 
 模型许可证旁边的 `MediaPipe face_landmarker` 这一行只检查许可证，不加载任何东西。
 

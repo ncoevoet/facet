@@ -18,6 +18,8 @@ _script_dir = os.path.dirname(os.path.abspath(__file__))
 if _script_dir not in sys.path:
     sys.path.insert(0, _script_dir)
 
+import library_telemetry  # noqa: E402,F401  (before any library that reads these variables)
+
 # uvicorn waits for every in-flight request before a worker exits, by default
 # forever, so one request that never finishes (a stalled MCP call, say) hung a
 # --reload, Ctrl+C or container stop while new requests queued behind it.

@@ -519,7 +519,7 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
 |------|------|
 | 全部（默认） | `bash install.sh` 或 `pip install -e .[all]` |
 | 可用于商业用途 | `bash install.sh --commercial` |
-| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install -e .[commercial]` 和 `pip install mediapipe==0.10.35 --no-deps` |
+| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install mediapipe==0.10.33 --no-deps` 和 `pip install -e .[commercial]` |
 | 商业用途，Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` 和 `faces-insightface` extra 安装的是 CPU 版 `onnxruntime`。
@@ -527,7 +527,8 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
   中的 GPU 命令。`bash install.sh` 和 CUDA 镜像已经替你做了。
 - `mediapipe` 必须始终使用 `--no-deps` 安装，否则它自带的 `opencv-contrib-python` 会让
   `cv2` 命名空间被重复安装。`commercial` extra 声明了其运行时依赖（`absl-py`、
-  `flatbuffers`）。
+  `flatbuffers`、`matplotlib`）。
+  在 0.10.33 没有 wheel 的平台上（ARM 版 Windows 或 Linux、Intel Mac），请改为运行 `pip uninstall mediapipe`，并且不要为它安装 matplotlib。
 - `python-ofiq`（OFIQ 人脸质量绑定）只提供 Linux x86-64 和 macOS arm64 的 wheel。
   在有 wheel 的平台上请手动 `pip install python-ofiq`。
 
@@ -769,19 +770,18 @@ PYTORCH_MPS_HIGH_WATERMARK_RATIO=1.0 python facet.py /path/to/photos
 因为并发加载可能导致 MPS 上的扫描崩溃。无需任何配置；自行设置
 `HF_DEACTIVATE_ASYNC_LOAD=0` 即可恢复并发加载。
 
-**2. 关闭两个最耗资源的可选模型。** 只需在
-`scoring_config.json` 中添加这些键：
+**2. 关闭最耗资源的可选模型。** 只需在
+`scoring_config.json` 中添加这个键：
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` 关闭主体检测；`qrealign` 关闭一个额外的图像质量
-模型。美感、构图、人脸和技术质量仍会照常评分。请使用你的
+`saliency_enabled` 关闭主体检测。美感、构图、人脸和技术质量仍会照常评分。请使用你的
 Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`。
+如果你开启过 Q-ReAlign 或给过它权重，`"iqa_extended": {"qrealign": false}` 也能将其关闭；同时请删除该权重，否则这些分数会丢掉它所占的份额。
 
 **3. 每次处理更少的照片：**
 
@@ -827,15 +827,15 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | TOPIQ NR-Face（补充人脸画质） | 376 MB | 全部 |
 | LIQE（补充画质/失真诊断） | 708 MB | 全部 |
 | timm resnet50.a1_in1k（PyIQA 共用骨干网络） | 102 MB | 全部 |
-| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**默认开启**（`"auto"`） |
+| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式）；设为 `true` 或处于商业模式时，`legacy` 也会使用 |
 
 1. 只有当你设置 `composition_model: "qwen2-vl-2b"` **并且**
    `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net/U2-Net-P。在非商业模式下，
    这只在 `legacy`/`8gb` 上可行：在 `12gb`/`16gb`/`24gb` 上单阶段会回退到多阶段，
    而多阶段没有 Qwen2-VL 阶段。
 
-各配置档的下载总量：`legacy` 4.69 GB · `8gb` 6.93 GB · `12gb`/`16gb` 14.55 GB ·
-`24gb` 19.32 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1）。
+各配置档的下载总量：`legacy` 4.69 GB · `8gb` 4.69 GB · `12gb`/`16gb` 12.31 GB ·
+`24gb` 17.09 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1；已含 Q-ReAlign）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
 Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
 `latest-cuda` 为 13.1 GB、`latest-cuda-legacy` 为 13.8 GB
@@ -849,7 +849,7 @@ Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.3
 | DeQA-Score-Mix3（`iqa_extended.deqa`） | 16.41 GB | 默认关闭 |
 | SigLIP so400m-patch14-384 骨干网络（`iqa_extended.aesthetic_v25`） | 3.515 GB | 默认关闭，且**已弃用**（建议改用 `qrealign`） |
 | Helsinki-NLP OPUS-MT，按目标语言各一份（照片描述翻译） | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | 仅限你启用的语言 |
-| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（x86_64 Docker 镜像已包含它） |
+| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（v1.33.1 之后发布的 x86_64 Docker 镜像已包含它） |
 
 `reverse_geocoder` 无需下载；它的数据随 wheel 一起分发。
 

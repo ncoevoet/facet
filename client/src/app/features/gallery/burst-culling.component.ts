@@ -31,6 +31,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { AssessmentValuePipe } from '../../shared/pipes/assessment-value.pipe';
 import { PhotoAssessmentComponent } from '../../shared/components/photo-assessment/photo-assessment.component';
 import { ThumbnailUrlPipe, FaceThumbnailUrlPipe, ImageUrlPipe, STORED_THUMBNAIL_EDGE, RENDERED_THUMBNAIL_EDGE } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { assignComparisonSlot } from './comparison-slots.util';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective } from '../../shared/directives/swipe-decision.directive';
@@ -181,7 +182,7 @@ interface SceneSummary {
     LoupeDirective,
     SwipeDecisionDirective,
     ThumbnailUrlPipe,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
     ImageUrlPipe,
     SyncedZoomComponent,
     CullGroupKeyPipe,
@@ -1445,13 +1446,13 @@ interface SceneSummary {
                     <div class="flex gap-1">
                       @for (face of photo.path | facesForPath:faceMap(); track face.id) {
                         <div class="relative">
-                          <img [src]="face.id | faceThumbnailUrl"
+                          <img appFaceFallback #faceImg="appFaceFallback" [src]="face.id | faceThumbnailUrl"
                                class="rounded object-cover ring-2 ring-inset transition-opacity"
                                [style.width.px]="faceSize()" [style.height.px]="faceSize()"
                                [ngClass]="face | faceRingClass:faceThresholds()"
                                [class.opacity-40]="face | faceDimmed:faceEyesMin():faceSmileMin()"
                                [appLoupe]="face.id | faceThumbnailUrl"
-                               [loupeActive]="darkroomLoupeActive()"
+                               [loupeActive]="darkroomLoupeActive() && !faceImg.failed()"
                                [loupeZoom]="darkroomLoupeZoom()"
                                loupeFit="cover"
                                [alt]="photo.filename" loading="lazy" />
