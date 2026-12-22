@@ -622,6 +622,23 @@ def _moment_vlm_tiebreak(db_path, config, model_manager, candidates, moments):
     return result
 
 
+def _manager_with_text_encoder(config, model_manager):
+    """(manager, its text encoder) for a detection pass; without a manager, creates one.
+
+    The encoder is None if it did not load; a manager created here is then unloaded.
+    """
+    from models.model_manager import ModelManager
+
+    owns_manager = model_manager is None
+    if owns_manager:
+        config.check_vram_profile_compatibility(verbose=True)
+        model_manager = ModelManager(config)
+    clip = model_manager.load_text_encoder()
+    if not clip and owns_manager:
+        model_manager.unload_all()
+    return model_manager, clip
+
+
 def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
                          dry_run=False, verbose_count=0, limit=None):
     """Label photos with their narrative moment (zero-shot CLIP + L2 smoothing).
@@ -636,7 +653,6 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     encoder it holds) when given; otherwise loads its own. Returns a summary dict.
     """
     from collections import Counter
-    from models.model_manager import ModelManager
     from models.moment_classifier import MomentClassifier, OTHER
     from models.tagger import encode_text_prompts
     from models import moment_smoothing
@@ -647,13 +663,8 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
         return {'skipped': 'disabled'}
 
     owns_manager = model_manager is None
-    if owns_manager:
-        config.check_vram_profile_compatibility(verbose=True)
-        model_manager = ModelManager(config)
-    clip = model_manager.load_text_encoder()
+    model_manager, clip = _manager_with_text_encoder(config, model_manager)
     if not clip:
-        if owns_manager:
-            model_manager.unload_all()
         return {'skipped': 'no_model'}
 
     classifier = MomentClassifier(
@@ -804,20 +815,14 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
     given; otherwise loads its own. Returns a summary dict.
     """
     from collections import Counter
-    from models.model_manager import ModelManager
     from models.junk_classifier import JunkClassifier, NOT_JUNK
 
     if not config.get_junk_sweep_config().get('enabled', False):
         return {'skipped': 'disabled'}
 
     owns_manager = model_manager is None
-    if owns_manager:
-        config.check_vram_profile_compatibility(verbose=True)
-        model_manager = ModelManager(config)
-    clip = model_manager.load_text_encoder()
+    model_manager, clip = _manager_with_text_encoder(config, model_manager)
     if not clip:
-        if owns_manager:
-            model_manager.unload_all()
         return {'skipped': 'no_model'}
 
     classifier = JunkClassifier(
