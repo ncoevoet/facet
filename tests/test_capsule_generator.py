@@ -172,11 +172,6 @@ class TestGroupedCapsuleTitleTemplate:
         import analyzers.capsule_generator as cg
         from db.schema import init_database
 
-        # The photo_tags probe opens its own connection to the DEFAULT
-        # (production) DB when none is supplied — tests must never touch that,
-        # so short-circuit it. This dimension is unrelated to day_of_week.
-        monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: False)
-
         # Swap in a bare column so this test isolates the templating logic from
         # the date expression. The grouped subquery's date-expression resolution
         # is covered separately by test_real_date_expr_groups_without_error.
@@ -206,7 +201,7 @@ class TestGroupedCapsuleTitleTemplate:
         assert monday_capsules, "expected a day_of_week capsule for the 3 five-star photos"
         assert monday_capsules[0]["title"] == "Best of Mondays"
 
-    def test_real_date_expr_groups_without_error(self, tmp_path, monkeypatch):
+    def test_real_date_expr_groups_without_error(self, tmp_path):
         """The real strftime(date_taken) grouped query must resolve, not be
         swallowed by ``except Exception``. Regression for the grouped subquery
         re-evaluating a date expression against a scope where date_taken is
@@ -216,7 +211,6 @@ class TestGroupedCapsuleTitleTemplate:
         import analyzers.capsule_generator as cg
         from db.schema import init_database
 
-        monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: False)
 
         db_path = str(tmp_path / "cap.db")
         init_database(db_path)
@@ -289,7 +283,6 @@ class TestCrossDimensionCapsules:
 
     @pytest.mark.parametrize("dim_a,dim_b", cg._CROSS_DIMENSIONS)
     def test_combo_queries_and_groups(self, cross_library, monkeypatch, caplog, dim_a, dim_b):
-        monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: True)
         monkeypatch.setattr(cg, "_CROSS_DIMENSIONS", [(dim_a, dim_b)])
         caplog.set_level("DEBUG", logger="facet.capsules")
 
@@ -358,7 +351,6 @@ class TestRepairedCombosDisplaceNothing:
 
     @pytest.mark.parametrize("budget_is_full", [True, False], ids=["budget", "overlap-dedup"])
     def test_earlier_capsules_survive(self, mixed_library, monkeypatch, budget_is_full):
-        monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: True)
         repaired_types = {f"{a}_{b}" for a, b in _REPAIRED_COMBOS}
         earlier = [c for c in cg._CROSS_DIMENSIONS if c not in _REPAIRED_COMBOS]
         # The specialized generators run first and share no budget: leave them out.
@@ -418,7 +410,7 @@ class TestWeekTitleParams:
         # interpolates whatever params the caller already had.
         assert _week_title_params(raw) == {}
 
-    def test_generated_week_capsule_has_both_params(self, tmp_path, monkeypatch):
+    def test_generated_week_capsule_has_both_params(self, tmp_path):
         """End-to-end: a real week group must emit title_params with both
         ``year`` and ``week`` populated."""
         import sqlite3
@@ -426,7 +418,6 @@ class TestWeekTitleParams:
         import analyzers.capsule_generator as cg
         from db.schema import init_database
 
-        monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: False)
 
         db_path = str(tmp_path / "cap.db")
         init_database(db_path)
@@ -572,8 +563,7 @@ def test_photos_gone_from_disk_fill_no_capsule(library, monkeypatch):
     assert [c["id"] for c in capsules if gone & set(c["params"]["paths"])] == []
 
 
-def test_every_capsule_records_the_minimum_it_was_built_with(mixed_library, monkeypatch):
-    monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: True)
+def test_every_capsule_records_the_minimum_it_was_built_with(mixed_library):
 
     capsules = cg.generate_all_capsules(mixed_library, config={"capsules": {"reverse_geocoding": False}})
 
@@ -626,3 +616,23 @@ def test_the_subtitle_counts_what_the_diversity_pass_kept(mixed_library):
     golden = next(c for c in shortened if c["type"] == "golden")
     assert (golden["photo_count"], golden["subtitle"]) == (7, "7 photos")
     assert [c["id"] for c in shortened if c["subtitle"] != f"{c['photo_count']} photos"] == []
+
+
+def test_tags_added_just_after_an_empty_build_get_their_capsules(library, monkeypatch):
+    """A first scan can finish while the gallery's tag-table answer for the empty library is still cached."""
+    from api import db_helpers
+
+    db_path = library.execute("PRAGMA database_list").fetchone()[2]
+    monkeypatch.setattr(db_helpers, "_photo_tags_available", None)
+    monkeypatch.setattr(db_helpers, "get_db_connection", lambda *a, **k: sqlite3.connect(db_path))
+    assert db_helpers.is_photo_tags_available() is False
+    for i in range(20):
+        path = f"/t/{i}.jpg"
+        library.execute("INSERT INTO photos (path, aggregate, date_taken) VALUES (?, 8.0, '2024:05:11 10:00:00')",
+                        (path,))
+        library.execute("INSERT INTO photo_tags (photo_path, tag) VALUES (?, 'beach')", (path,))
+    library.commit()
+
+    capsules = cg._generate_dimension_capsules(library, {}, 6.0, ("1=1", []), None)
+
+    assert {"tag", "tag_year", "tag_month"} <= {c["type"] for c in capsules}

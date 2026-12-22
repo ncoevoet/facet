@@ -17,7 +17,6 @@ EXPECTED_TYPES = {"faces_of", "person_pair", "rare_pair", "seeded"}
 
 @pytest.fixture()
 def conn(tmp_path, monkeypatch):
-    monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: False)
     monkeypatch.setattr("api.db_helpers.get_visibility_clause", lambda *a, **k: ("1=1", []))
     db_path = str(tmp_path / "cap.db")
     init_database(db_path)

@@ -18,12 +18,11 @@ _ALL_VISIBLE = ("1=1", [])
 
 
 @pytest.fixture()
-def conn(tmp_path, monkeypatch):
+def conn(tmp_path):
     db_path = tmp_path / "capsules.db"
     init_database(str(db_path))
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
-    monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda: False)
     yield connection
     connection.close()
 

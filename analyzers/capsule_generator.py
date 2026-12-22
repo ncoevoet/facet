@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import random
+import sqlite3
 import time
 from collections import defaultdict
 from datetime import date, timedelta
@@ -2187,8 +2188,12 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
     one query per group value).  Respects a total capsule budget to avoid
     unbounded generation time on large databases.
     """
-    from api.db_helpers import is_photo_tags_available
-    has_tags = is_photo_tags_available()
+    # Looked up on every build, not through is_photo_tags_available: its 5-minute memory of an
+    # empty library would leave the tag capsules out of a list that is kept for a week.
+    try:
+        has_tags = conn.execute("SELECT 1 FROM photo_tags LIMIT 1").fetchone() is not None
+    except sqlite3.OperationalError:
+        has_tags = False
 
     vis_sql, vis_params = vis
     max_photos = capsule_config.get("max_photos_per_capsule", 40)

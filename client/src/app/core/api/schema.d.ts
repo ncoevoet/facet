@@ -481,7 +481,7 @@ export interface paths {
         };
         /**
          * Get Capsules
-         * @description Return available capsules (cached 1h, paginated).
+         * @description Return available capsules (cached for capsules.freshness_hours, paginated).
          */
         get: operations["get_capsules_api_capsules_get"];
         put?: never;
