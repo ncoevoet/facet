@@ -2259,6 +2259,29 @@ def _set_reason(kind, photos):
     return f'{len(photos)} frames, {max(offsets) - min(offsets):g} EV span'
 
 
+def _set_groups(kind, rows):
+    """The culling groups of one kind of set, from rows ordered by set."""
+    groups = []
+    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
+        photos = [dict(m) for m in members]
+        if len(photos) < 2:
+            continue
+        for photo in photos:
+            photo['burst_score'] = round(_compute_burst_score(photo), 2)
+        best_path = _set_representative(kind, photos)['path']
+        groups.append({
+            'group_id': seq_id,
+            'type': kind,
+            'reason': _set_reason(kind, photos),
+            'photos': photos,
+            'best_path': best_path,
+            'count': len(photos),
+            'category': _dominant_category(photos, best_path),
+            'sequence_kind': kind,
+        })
+    return groups
+
+
 def _fetch_bracket_groups(conn, user_id, vis_sql, vis_params, album_id=None,
                           date_from=None, date_to=None, exclude_rejected=True,
                           redundant_only=False):
@@ -2294,25 +2317,7 @@ def _fetch_bracket_groups(conn, user_id, vis_sql, vis_params, album_id=None,
         from_params + [BRACKET_KIND] + vis_params + scope_params + redundant_params,
     ).fetchall()
 
-    groups = []
-    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
-        photos = [dict(m) for m in members]
-        if len(photos) < 2:
-            continue
-        for photo in photos:
-            photo['burst_score'] = round(_compute_burst_score(photo), 2)
-        best_path = _set_representative(BRACKET_KIND, photos)['path']
-        groups.append({
-            'group_id': seq_id,
-            'type': 'bracket',
-            'reason': _set_reason(BRACKET_KIND, photos),
-            'photos': photos,
-            'best_path': best_path,
-            'count': len(photos),
-            'category': _dominant_category(photos, best_path),
-            'sequence_kind': BRACKET_KIND,
-        })
-    return groups
+    return _set_groups(BRACKET_KIND, rows)
 
 
 def _fetch_panorama_groups(conn, user_id, kind, vis_sql, vis_params, album_id=None,
@@ -2335,25 +2340,7 @@ def _fetch_panorama_groups(conn, user_id, kind, vis_sql, vis_params, album_id=No
         from_params + [kind] + vis_params + scope_params,
     ).fetchall()
 
-    groups = []
-    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
-        photos = [dict(m) for m in members]
-        if len(photos) < 2:
-            continue
-        for photo in photos:
-            photo['burst_score'] = round(_compute_burst_score(photo), 2)
-        best_path = _set_representative(kind, photos)['path']
-        groups.append({
-            'group_id': seq_id,
-            'type': kind,
-            'reason': _set_reason(kind, photos),
-            'photos': photos,
-            'best_path': best_path,
-            'count': len(photos),
-            'category': _dominant_category(photos, best_path),
-            'sequence_kind': kind,
-        })
-    return groups
+    return _set_groups(kind, rows)
 
 
 def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date_to, *,
