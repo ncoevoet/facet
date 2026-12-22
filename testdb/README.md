@@ -398,7 +398,7 @@ means past tolerance).
 
 `scripts/model_candidates_ab.py` runs each tier's current models and the wave-1 candidates of
 [#394](https://github.com/ncoevoet/facet/issues/394) on this set, through the production code. It needs an NVIDIA
-GPU, a built set (above) and the weights in the local cache. The two new checkpoints are loaded only at
+GPU, a built set (above), exiftool on PATH and the weights in the local cache. The two new checkpoints are loaded only at
 `Qwen/Qwen3.5-0.8B` revision `2fc06364` and `ZhengPeng7/BiRefNet_HR` revision `076862d2`. Workers run offline:
 a unit whose weights are missing is reported as `not-preflighted`, and `--dry-run` lists those units.
 

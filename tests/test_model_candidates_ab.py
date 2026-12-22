@@ -1138,7 +1138,7 @@ def test_parent_timeout_with_partial_records_is_partial_not_failed(tmp_path, mon
 def test_parent_timeout_without_records_and_crashes_are_failed(tmp_path, monkeypatch):
     run, args, job = _job_setup(tmp_path, monkeypatch, exc=subprocess.TimeoutExpired("x", 1), with_partial=False)
     mc.run_job(args, job, str(run))
-    assert mc.load_units(str(run))["cpu|quality|liqe"]["state"] == "failed:exit--9"
+    assert mc.load_units(str(run))["cpu|quality|liqe"]["state"] == "failed:timeout"
 
 
 def test_a_worker_the_system_killed_is_a_crash_not_a_timeout(tmp_path, monkeypatch):
@@ -2213,3 +2213,29 @@ def test_a_file_briefly_held_open_does_not_stop_the_repair(tmp_path, monkeypatch
     monkeypatch.setattr(mc.time, "sleep", lambda s: None)
     mc.drop_uncovered(str(path), "a", 0)
     assert path.read_bytes() == b"" and not held
+
+
+# --- found by the smoke run ---
+
+@pytest.mark.parametrize("found", [None, "/usr/bin/exiftool"])
+def test_a_run_without_exiftool_does_not_start(monkeypatch, found):
+    from processing import xmp_export
+    monkeypatch.setattr(xmp_export, "_resolve_exiftool", lambda: found)
+    monkeypatch.setattr(mc, "load_reference_set", lambda set_dir, limit=None: _manifest())
+    problems = mc.run_preflight(types.SimpleNamespace(set_dir="s", limit=None))
+    assert any("exiftool not found" in p for p in problems) == (found is None)
+
+
+def test_the_timing_of_a_failed_unit_is_not_trusted(tmp_path):
+    run, manifest = _mini_run(tmp_path, "16gb", "tagging", "qwen3_5_2b", "qwen3_5_4b", 1.0, 3.0, ("a", "b"))
+    ec.append_partial(str(run / "units.jsonl"), {"model": "16gb|tagging|qwen3_5_4b", "state": "failed:exit-3",
+                                                 "load_before": [QUIET]})
+    cand = next(c for c in mc.analyze_run(str(run), manifest)["16gb"]["slots"]["tagging"]["candidates"]
+                if c["id"] == "qwen3_5_4b")
+    assert cand["speed"]["seconds"] is None and cand["speed"]["untrusted"] == ["no load reading"]
+
+
+def test_a_unit_that_never_ran_has_no_trusted_timing(tmp_path):
+    _, md = _judge(tmp_path, "tagging", {"qwen3_5_2b": _tagger(lambda i: ["a"])}, "qwen3_5_4b")
+    row = next(line for line in md.splitlines() if line.startswith("| Qwen3.5-4B | n/a | n/a"))
+    assert row.endswith("| n/a |")

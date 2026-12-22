@@ -1754,7 +1754,7 @@ def analyze_run(run_dir, manifest, vocab=None, golden_dir=GOLDEN_DIR, tolerance_
 
         def quiet(readings):
             why = [w for r in readings for w in load_reasons(r, first_vram, tier.device)]
-            if not readings:        # its worker was killed before the unit record
+            if not readings:        # the unit failed, or its worker was killed before the unit record
                 why = ["no load reading"]
             dropped.update(why)
             return not why
@@ -1763,7 +1763,9 @@ def analyze_run(run_dir, manifest, vocab=None, golden_dir=GOLDEN_DIR, tolerance_
         if trusted:
             return trusted, float(np.median(trusted)), dropped
         main = latency_stats(list(records.get(key, {}).values()))["median_s"]
-        if main is not None and not quiet((units.get(key) or {}).get("load_before") or []):
+        unit = units.get(key) or {}
+        readings = [] if unit.get("state", "").startswith("failed") else unit.get("load_before") or []
+        if main is not None and not quiet(readings):
             main = None
         return [], main, dropped
 
@@ -1952,6 +1954,9 @@ def _speed_rows(data):
         runs = s.get("runs") or []
         spread = f"{np.median(runs):.2f} ({min(runs):.2f}-{max(runs):.2f})" if runs else "n/a"
         weights = c.get("weights_bytes")
+        trusted = "no: " + ", ".join(s["untrusted"]) if s.get("untrusted") else "yes"
+        if c.get("median_s") is None and not runs:
+            trusted = "n/a"             # nothing was timed
         out.append(
             f"| {u['label']} | {_fmt(c.get('load_s'), '{:.1f}')} | {_fmt(c.get('median_s'), '{:.2f}')} "
             f"({_fmt(c.get('p95_s'), '{:.2f}')}) | {spread} | {s.get('claim') or '-'} | {c.get('batch_size') or '-'} | "
@@ -1960,7 +1965,7 @@ def _speed_rows(data):
             f"{_fmt(None if weights is None else weights / 1e9, '{:.2f}')} | "
             f"{_fmt(s['seconds'] / s['base_seconds'] if s.get('seconds') and s.get('base_seconds') else None, '{:.2f}x')}, "
             f"{ratio(c, 'nvml_peak_gib')}, {ratio(c, 'rss_peak_gib')}, "
-            f"{ratio(c, 'weights_bytes')} | {'no: ' + ', '.join(s['untrusted']) if s.get('untrusted') else 'yes'} |")
+            f"{ratio(c, 'weights_bytes')} | {trusted} |")
     return out + [""]
 
 
@@ -2273,6 +2278,9 @@ def run_preflight(args):
         problems.append("transformers is not importable")
     if _nvml_handle()[1] is None:
         problems.append("NVML not reachable")
+    from processing.xmp_export import _resolve_exiftool      # the lookup of the RAW preview fallback
+    if not _resolve_exiftool():
+        problems.append("exiftool not found: put it on PATH (or exiftool.exe in the repository root)")
     try:
         load_reference_set(args.set_dir, args.limit)
     except SetupError as e:
@@ -2345,7 +2353,7 @@ def run_job(args, job, run_dir):
     if timed_out and n_have:       # the parent's timeout with photos on disk is a partial unit, not a crash
         rec.update(state="scored", timed_out=True)
     else:
-        rec["state"] = f"failed:exit-{code}"
+        rec["state"] = "failed:timeout" if timed_out else f"failed:exit-{code}"
     append_partial(os.path.join(run_dir, "units.jsonl"), merge_unit_records(wrote, rec))
 
 
