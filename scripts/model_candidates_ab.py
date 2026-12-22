@@ -1008,8 +1008,8 @@ def apply_cap(cap_gib, sampler):
 
     Per-process memory fraction, ``ModelManager.detect_vram`` returning the cap, and
     ``torch.cuda.mem_get_info`` replaced by the cap minus what this worker has added to the card
-    (so saliency's batch sizing sees the cap, not the physical 16 GiB). ORT ``gpu_mem_limit``
-    is not patched: InsightFace is not run in wave 1.
+    (so anything that sizes itself from free VRAM sees the cap, not the physical 16 GiB). ORT
+    ``gpu_mem_limit`` is not patched: InsightFace is not run in wave 1.
     """
     import torch
     from models.model_manager import ModelManager
