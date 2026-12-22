@@ -432,14 +432,17 @@ class WeightOptimizer:
         if not rows:
             return [], np.zeros((0, n)), np.zeros((0, n)), np.array([]), np.array([])
 
-        # Fetch full photo rows once for every photo involved
+        # Every photo involved, once, without the images and embeddings no metric reads.
+        # histogram_data stays: the exposure score is rebuilt from it.
         paths = {r['photo_a_path'] for r in rows} | {r['photo_b_path'] for r in rows}
         photos: Dict[str, dict] = {}
         path_list = list(paths)
+        columns = ', '.join(r[1] for r in conn.execute("PRAGMA table_info(photos)")
+                            if r[1] not in ('thumbnail', 'clip_embedding', 'caption_embedding'))
         for start in range(0, len(path_list), 900):
             chunk = path_list[start:start + 900]
             ph = ','.join('?' * len(chunk))
-            for pr in conn.execute(f"SELECT * FROM photos WHERE path IN ({ph})", chunk):
+            for pr in conn.execute(f"SELECT {columns} FROM photos WHERE path IN ({ph})", chunk):
                 photos[pr['path']] = dict(pr)
         # A sticky per-photo category / scoring context decides how a photo is
         # served when no comparison category pins it (pooled runs)
@@ -453,11 +456,13 @@ class WeightOptimizer:
                 photos[path]['scoring_context'] = override['scoring_context']
         self._get_normalizer(conn)
 
+        vectors = {path: self._metric_vector(photo, category, mask_missing=mask_missing)
+                   for path, photo in photos.items()}
         comparisons = []
         features_a, features_b, winners, row_weights = [], [], [], []
         for row in rows:
-            a = photos.get(row['photo_a_path'])
-            b = photos.get(row['photo_b_path'])
+            a = vectors.get(row['photo_a_path'])
+            b = vectors.get(row['photo_b_path'])
             if a is None or b is None:
                 continue
             comparisons.append({
@@ -466,8 +471,8 @@ class WeightOptimizer:
                 'winner': row['winner'],
                 'source': row['source'],
             })
-            features_a.append(self._metric_vector(a, category, mask_missing=mask_missing))
-            features_b.append(self._metric_vector(b, category, mask_missing=mask_missing))
+            features_a.append(a)
+            features_b.append(b)
             winners.append(1 if row['winner'] == 'a' else (-1 if row['winner'] == 'b' else 0))
             row_weights.append(self.SOURCE_WEIGHTS.get(row['source'], 1.0))
 
@@ -547,9 +552,10 @@ class WeightOptimizer:
         if deferred is not None:
             return deferred
         with get_connection(self.db_path) as conn:
-            comparisons, X_a, X_b, winners, row_weights = self._fetch_comparison_data(
+            data = self._fetch_comparison_data(
                 conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
             )
+        comparisons, X_a, X_b, winners, row_weights = data
         too_few = self._too_few_decisive(winners, len(comparisons), min_comparisons)
         if too_few:
             return too_few
@@ -595,6 +601,7 @@ class WeightOptimizer:
                 sources=sources,
                 l2_regularization=l2_regularization,
                 min_improvement=min_improvement_threshold,
+                data=data,
             )
         suggest_changes = bool(gate is not None and gate.get('passed', False))
 
@@ -644,6 +651,7 @@ class WeightOptimizer:
         sources: Optional[List[str]] = None,
         l2_regularization: float = DEFAULT_L2_REGULARIZATION,
         min_improvement: float = 2.0,
+        data: Optional[tuple] = None,
     ) -> Dict:
         """
         The held-out apply gate: photo-grouped k-fold CV plus a McNemar test.
@@ -670,6 +678,8 @@ class WeightOptimizer:
             l2_regularization: Strength of the prior toward the current weights
                 (must match ``optimize_weights_direct`` for the gate to be valid)
             min_improvement: Minimum pooled held-out gain (pp) to pass
+            data: What ``_fetch_comparison_data`` returned for the same category, ties and
+                sources, when the caller already holds it (None = read it)
 
         Returns:
             Dict with:
@@ -684,10 +694,12 @@ class WeightOptimizer:
         deferred = deferred_if_external(self.config_path)
         if deferred is not None:
             return deferred
-        with get_connection(self.db_path) as conn:
-            all_data, X_a, X_b, winners, row_weights = self._fetch_comparison_data(
-                conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
-            )
+        if data is None:
+            with get_connection(self.db_path) as conn:
+                data = self._fetch_comparison_data(
+                    conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
+                )
+        all_data, X_a, X_b, winners, row_weights = data
         too_few = self._too_few_decisive(winners, len(all_data), min_comparisons)
         if too_few:
             return too_few
