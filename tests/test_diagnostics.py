@@ -407,8 +407,35 @@ class TestGpuTroubleshooting:
 
         out = capsys.readouterr().out
         assert "GPU found by driver" in out
-        assert "pip install torch torchvision" in out
+        assert 'pip install "torch<2.16" "torchvision<0.30"' in out
         assert "cu128" in out
+
+    @pytest.mark.parametrize("build, cuda, hip, index", [
+        ("cpu", None, None, "https://download.pytorch.org/whl/cpu"),
+        ("cu135", "13.5", None, "https://download.pytorch.org/whl/cu132"),
+        ("cu126", "12.6", None, "https://download.pytorch.org/whl/cu126"),
+        ("rocm10.2", None, "10.2", "https://download.pytorch.org/whl/rocm10.0"),
+    ])
+    def test_a_torch_above_the_limit_is_warned_about_with_its_index(self, capsys, tmp_path, build, cuda, hip, index):
+        mock_torch = _make_mock_torch_module()
+        mock_torch.__version__ = f"2.16.0+{build}"
+        mock_torch.version = types.SimpleNamespace(cuda=cuda, hip=hip)
+        mock_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        mock_torch.backends = types.SimpleNamespace(
+            cudnn=types.SimpleNamespace(version=lambda: None)
+        )
+        smi_result = types.SimpleNamespace(returncode=1, stdout="")
+
+        with mock.patch.dict("sys.modules", {"torch": mock_torch}), \
+             mock.patch("diagnostics.subprocess.run", return_value=smi_result):
+            run_doctor(
+                config_path=str(tmp_path / "no.json"),
+                db_path=str(tmp_path / "no.db"),
+            )
+
+        out = capsys.readouterr().out
+        assert f"[!!] torch: 2.16.0+{build} is too new" in out
+        assert f'pip install "torch<2.16" "torchvision<0.30" --index-url {index}\n' in out
 
     def test_nvidia_smi_not_found(self, capsys, tmp_path):
         """When nvidia-smi is missing, suggest driver installation."""
