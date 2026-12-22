@@ -15,6 +15,8 @@ import time
 
 import numpy as np
 
+from db.connection import read_only_uri
+
 N_DECILES = 10
 
 
@@ -113,7 +115,7 @@ def filter_todo(sample, model_id, done):
 
 
 def ro_connection(db_path):
-    conn = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
+    conn = sqlite3.connect(read_only_uri(db_path), uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
