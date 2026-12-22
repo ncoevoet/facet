@@ -575,12 +575,17 @@ interface SceneSummary {
       <div class="flex-1 min-h-0 overflow-y-auto -mx-4 px-4 pb-4 max-lg:pb-[calc(var(--cull-bar-h)+1rem)]" data-culling-scroll
            [style.--cull-bar-h]="barHeight() + 'px'">
       <!-- Content -->
-      @if (cull.loading()) {
+      @if (cull.loading() || (cull.loadingMore() && visibleGroups().length === 0)) {
         <!-- The page-load spinner the albums, persons, timeline, folders and stats pages show;
              the status text announces it, so the spinner itself stays out of the reading order. -->
         <div data-culling-loading class="flex justify-center py-16" role="status">
           <span class="sr-only">{{ I18N.ui.labels.loading | translate }}</span>
           <mat-spinner diameter="48" aria-hidden="true" />
+        </div>
+      } @else if (visibleGroups().length === 0 && cull.hasMore()) {
+        <!-- A page that failed to load, or none of the loaded groups in the chosen category -->
+        <div class="flex justify-center py-20">
+          <button mat-stroked-button data-culling-load-more (click)="onScrollReached()">{{ I18N.culling.load_more | translate }}</button>
         </div>
       } @else if (visibleGroups().length === 0) {
         <p class="text-center py-20 text-[var(--mat-sys-on-surface-variant)]">{{ emptyKey() | translate }}</p>

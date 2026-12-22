@@ -231,7 +231,6 @@ def test_seeds_share_one_memo_and_a_confirm_reuses_the_neighbour_search(edition_
     from unittest import mock
 
     from api import lookalike_pairs
-    from api.routers.burst_culling import _invalidate_culling_groups_cache
     from tests.conftest import _TEST_DB_FILE
 
     prefix = '/lookalike-memo/'
@@ -243,7 +242,6 @@ def test_seeds_share_one_memo_and_a_confirm_reuses_the_neighbour_search(edition_
     ])
     with sqlite3.connect(_TEST_DB_FILE.name) as handle:
         handle.execute("DELETE FROM stats_cache WHERE key LIKE 'lookalike_neighbours_%'")
-    _invalidate_culling_groups_cache()
 
     def mine(**params):
         feed = edition_client.get('/api/culling-groups', params={'group_by': 'lookalike', 'per_page': 100, **params}).json()
@@ -251,7 +249,7 @@ def test_seeds_share_one_memo_and_a_confirm_reuses_the_neighbour_search(edition_
 
     with mock.patch.object(lookalike_pairs, 'compute_lookalike_pairs', wraps=lookalike_pairs.compute_lookalike_pairs) as pairs_pass, \
             mock.patch.object(lookalike_pairs, '_neighbour_lists', wraps=lookalike_pairs._neighbour_lists) as search:
-        # The cold request's stats_cache write moves the library token, so the memo fills on the next one.
+        # The cold request's stats_cache write moves the library token, so only the next list is fresh.
         [group] = mine(seed=1)
         assert mine(seed=1) == [group]
         assert pairs_pass.call_count == 2 and search.call_count == 1
@@ -263,5 +261,5 @@ def test_seeds_share_one_memo_and_a_confirm_reuses_the_neighbour_search(edition_
             'paths': [p['path'] for p in group['photos']], 'keep_paths': [f'{prefix}keep.jpg']})
         assert confirmed.status_code == 200 and confirmed.json()['rejected'] == 1
         assert mine(seed=1) == []
-        # The confirm cleared the memo, so the pairs were recomputed, but from the stored search.
+        # The confirm left the list stale, so the pairs were recomputed, but from the stored search.
         assert pairs_pass.call_count == 3 and search.call_count == 1
