@@ -611,6 +611,16 @@ def create_app() -> FastAPI:
                        exempt_paths=(IMPORT_ROUTE, LIGHTROOM_IMPORT_ROUTE, DAV_PREFIX),
                        exempt_prefixes=(DAV_PREFIX + "/",))
 
+    # Inside every BaseHTTPMiddleware below: each re-sends the body as a stream of unknown
+    # length, which would hide a small answer from the size floor.
+    from api import compression
+    from api.agent import MCP_PATH
+    if compression.COMPRESSION_AVAILABLE:
+        app.add_middleware(compression.CompressionMiddleware, exempt_prefixes=(DAV_PREFIX, MCP_PATH))
+    else:
+        logger.warning("Responses are sent uncompressed: starlette is older than 1.5.0; "
+                       "run `pip install -U fastapi starlette`")
+
     # Request logging middleware — requests slower than the configured
     # threshold (performance.slow_request_ms) are logged at WARNING.
     slow_request_ms = int(config_number(_FULL_CONFIG.get("performance", {}) or {}, "slow_request_ms", default=1000, name="performance.slow_request_ms"))
@@ -758,7 +768,7 @@ def create_app() -> FastAPI:
     agent_paths: tuple[str, ...] = ()
     try:
         from api.agent.bridge import TabRegistry
-        from api.agent.server import MCP_PATH, mount_agent
+        from api.agent.server import mount_agent
         from api.routers.mcp_bridge import router as mcp_bridge_router
         from api.routers.mcp_inpage import router as mcp_inpage_router
     except ImportError as ex:

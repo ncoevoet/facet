@@ -1,7 +1,7 @@
 """Tests for the timeline endpoint (api/routers/timeline.py)."""
 
 import sqlite3
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
 from unittest import mock
 
 import aiosqlite
@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import get_optional_user
+from api.logical_collection import read_source_async
 from db.schema import init_database
 
 
@@ -389,6 +390,113 @@ class TestTimelineApiHideDefaultsRealDb:
             assert second['has_more'] is False
             newer = client.get('/api/timeline', params={'direction': 'newer', 'date_from': '2026-11-01', 'photos_per_group': 2, 'sort_by': 'date_taken'}).json()
             assert [photo['path'] for photo in newer['groups'][0]['photos']] == ['/morning.jpg', '/noon.jpg']
+
+    @pytest.mark.parametrize('granularity, expected', [
+        ('day', [('9999-12-31', {'/last-day.jpg'}), ('2025-03-02', {'/rolled.jpg', '/exif.jpg', '/iso.jpg'}), ('2025-01-01', {'/new-year.jpg'}),
+                 ('2024-12-31', {'/eve.jpg'}), ('0001-01-01', {'/clock-reset.jpg'})]),
+        ('week', [('9999-W52', {'/last-day.jpg'}), ('2025-W09', {'/rolled.jpg', '/exif.jpg', '/iso.jpg'}), ('2025-W01', {'/new-year.jpg', '/eve.jpg'}),
+                  ('0001-W01', {'/clock-reset.jpg'})]),
+        ('month', [('9999-12', {'/last-day.jpg'}), ('2025-03', {'/exif.jpg', '/iso.jpg'}), ('2025-02', {'/rolled.jpg'}), ('2025-01', {'/new-year.jpg'}),
+                   ('2024-12', {'/eve.jpg'}), ('0001-01', {'/clock-reset.jpg'})]),
+    ])
+    def test_every_counted_photo_is_listed_whatever_its_stored_date_looks_like(self, tmp_path, granularity, expected):
+        db_path = str(tmp_path / 'odd-dates.db')
+        _make_db(db_path, [
+            # SQLite's DATE() rolls 30 February over into March.
+            _photo('/rolled.jpg', '2025:02:30 10:00:00'),
+            _photo('/exif.jpg', '2025:03:02 10:00:00'),
+            _photo('/iso.jpg', '2025-03-02T11:00:00'),
+            _photo('/new-year.jpg', '2025-01-01T00:00:01'),
+            _photo('/eve.jpg', '2024:12:31 23:59:59'),
+            # The ends of what Python can represent; the ISO week of the last one runs past it.
+            _photo('/clock-reset.jpg', '0001:01:01 00:00:00'),
+            _photo('/last-day.jpg', '9999:12:31 00:00:00'),
+        ])
+        client = TestClient(_app_no_auth())
+        with ExitStack() as stack:
+            for patch in self._patches(db_path, {}):
+                stack.enter_context(patch)
+            pages = [client.get('/api/timeline', params={'granularity': granularity, **bound}).json()['groups']
+                     # The week of the last day has no date range, so the others are also asked for without it.
+                     for bound in ({}, {'date_to': '9998-12-31'})]
+        for groups, listed in zip(pages, (expected, expected[1:])):
+            assert [(group['date'], {photo['path'] for photo in group['photos']}) for group in groups] == listed
+            assert [group['count'] for group in groups] == [len(group['photos']) for group in groups]
+
+    @pytest.mark.parametrize('granularity, key', [('day', '2027-03-02'), ('week', '2027-W09')])
+    def test_a_photo_stored_under_the_previous_month_is_listed(self, tmp_path, granularity, key):
+        db_path = str(tmp_path / 'rolled.db')
+        # 1 March 2027 is a Monday: neither the day nor its ISO week holds a date of February.
+        _make_db(db_path, [_photo('/rolled.jpg', '2027:02:30 10:00:00'), _photo('/exif.jpg', '2027:03:02 10:00:00'),
+                           _photo('/iso.jpg', '2027-03-02T11:00:00')])
+        client = TestClient(_app_no_auth())
+        with ExitStack() as stack:
+            for patch in self._patches(db_path, {}):
+                stack.enter_context(patch)
+            group, = client.get('/api/timeline', params={'granularity': granularity}).json()['groups']
+        assert (group['date'], group['count']) == (key, 3)
+        assert {photo['path'] for photo in group['photos']} == {'/rolled.jpg', '/exif.jpg', '/iso.jpg'}
+
+    @pytest.mark.parametrize('grouped', [False, True], ids=['photos', 'raw_jpeg_groups'])
+    @pytest.mark.parametrize('granularity', ['day', 'week', 'month'])
+    def test_the_photo_query_reads_the_capture_date_index_not_the_whole_table(self, tmp_path, granularity, grouped):
+        db_path = str(tmp_path / 'plan.db')
+        _make_db(db_path, [_photo(f'/{month}-{day}.jpg', f'2025:{month:02d}:{day:02d} 10:00:00')
+                           for month in range(1, 13) for day in range(1, 28, 3)])
+        with closing(sqlite3.connect(db_path)) as conn:
+            if grouped:
+                conn.execute("INSERT INTO logical_assets (id, revision) VALUES ('pair', 1)")
+                conn.executemany("INSERT INTO logical_asset_members VALUES ('pair', ?, ?)",
+                                 [('/12-1.jpg', 0), ('/12-4.jpg', 1)])
+            # Without statistics the planner picks the hide toggles' index for the old query too.
+            conn.execute('ANALYZE')
+            conn.commit()
+        captured = []
+
+        @asynccontextmanager
+        async def recording():
+            async with aiosqlite.connect(db_path) as conn:
+                conn.row_factory = aiosqlite.Row
+
+                execute = conn.execute
+
+                def record(query, params=()):
+                    if 'ROW_NUMBER()' in query:
+                        captured.append((query, list(params)))
+                    return execute(query, params)
+
+                conn.execute = record
+                yield conn
+
+        hidden = dict.fromkeys(('hide_blinks', 'hide_bursts', 'hide_duplicates', 'hide_brackets', 'hide_panoramas'), True)
+        with ExitStack() as stack:
+            for patch in self._patches(db_path, hidden):
+                stack.enter_context(patch)
+            stack.enter_context(mock.patch('api.routers.timeline.get_async_db', recording))
+            stack.enter_context(mock.patch('api.routers.timeline.read_source_async', read_source_async))
+            response = TestClient(_app_no_auth()).get('/api/timeline', params={'granularity': granularity, 'limit': 2})
+        assert response.status_code == 200, response.text
+        (query, params), = captured
+        with closing(sqlite3.connect(db_path)) as conn:
+            plan = [row[3] for row in conn.execute(f'EXPLAIN QUERY PLAN {query}', params)]
+        table = 'p' if grouped else 'photos'
+        reads = [step for step in plan if step.split()[1] == table]
+        assert reads and all(step.startswith(f'SEARCH {table} USING INDEX idx_date_taken') for step in reads), plan
+
+    @pytest.mark.parametrize('dates', [
+        [f'{1970 + index // 12}:{index % 12 + 1:02d}:15 10:00:00' for index in range(500)],
+        [f'{1500 + index}:06:15 10:00:00' for index in range(500)],
+    ], ids=['one per month', 'one per year'])
+    def test_a_page_of_500_months_is_listed(self, tmp_path, dates):
+        # REGRESSION GUARD: one index range per month, or per year, nests past SQLite's 1000-level expression limit.
+        db_path = str(tmp_path / 'many-months.db')
+        _make_db(db_path, [_photo(f'/{index}.jpg', date) for index, date in enumerate(dates)])
+        with ExitStack() as stack:
+            for patch in self._patches(db_path, {}):
+                stack.enter_context(patch)
+            response = TestClient(_app_no_auth()).get('/api/timeline', params={'granularity': 'month', 'limit': 500})
+        assert response.status_code == 200, response.text
+        assert [len(group['photos']) for group in response.json()['groups']] == [1] * 500
 
     def test_photo_feed_counts_and_membership_use_one_read_snapshot(self, tmp_path):
         db_path = str(tmp_path / 'snapshot.db')
