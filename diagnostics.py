@@ -54,10 +54,11 @@ def _torch_is_too_new(version):
 def _torch_index_url(build):
     """The wheel index to replace a too new PyTorch from, given its ``torch.version``.
 
-    CUDA 13 builds go to cu132, because cu135 has no release below ``_TORCH_TOO_NEW``.
+    CUDA 13 builds go to cu132 and ROCm builds to rocm10.0, because the newest indexes of both
+    have no release below ``_TORCH_TOO_NEW``.
     """
     if getattr(build, "hip", None):
-        return "<your ROCm index>"
+        return f"{_CUDA_INDEX_URL}rocm10.0"
     if not build.cuda:
         return f"{_CUDA_INDEX_URL}cpu"
     if build.cuda.startswith("13."):

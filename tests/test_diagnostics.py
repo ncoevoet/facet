@@ -414,7 +414,7 @@ class TestGpuTroubleshooting:
         ("cpu", None, None, "https://download.pytorch.org/whl/cpu"),
         ("cu135", "13.5", None, "https://download.pytorch.org/whl/cu132"),
         ("cu126", "12.6", None, "https://download.pytorch.org/whl/cu126"),
-        ("rocm10.2", None, "10.2", "<your ROCm index>"),
+        ("rocm10.2", None, "10.2", "https://download.pytorch.org/whl/rocm10.0"),
     ])
     def test_a_torch_above_the_limit_is_warned_about_with_its_index(self, capsys, tmp_path, build, cuda, hip, index):
         mock_torch = _make_mock_torch_module()
