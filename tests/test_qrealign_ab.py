@@ -14,6 +14,7 @@ import sqlite3
 import pytest
 
 from db.schema import init_database
+from optimization import eval_common as ec
 from utils import image_bounds as ib
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -236,7 +237,7 @@ def test_bounded_size_leaves_small_images_alone():
 def test_correlate_perfect_positive():
     xs = [1.0, 2.0, 3.0, 4.0, 5.0]
     ys = [2.0, 4.0, 6.0, 8.0, 10.0]
-    srcc, plcc = qab._correlate(xs, ys)
+    srcc, plcc = ec.correlate(xs, ys)
     assert srcc == pytest.approx(1.0)
     assert plcc == pytest.approx(1.0)
 
@@ -244,7 +245,7 @@ def test_correlate_perfect_positive():
 def test_correlate_perfect_negative():
     xs = [1.0, 2.0, 3.0, 4.0, 5.0]
     ys = [5.0, 4.0, 3.0, 2.0, 1.0]
-    srcc, plcc = qab._correlate(xs, ys)
+    srcc, plcc = ec.correlate(xs, ys)
     assert srcc == pytest.approx(-1.0)
     assert plcc == pytest.approx(-1.0)
 
@@ -252,13 +253,13 @@ def test_correlate_perfect_negative():
 def test_correlate_undefined_with_no_variance():
     xs = [1.0, 1.0, 1.0]
     ys = [1.0, 2.0, 3.0]
-    srcc, plcc = qab._correlate(xs, ys)
+    srcc, plcc = ec.correlate(xs, ys)
     assert srcc is None
     assert plcc is None
 
 
 def test_correlate_undefined_below_min_pairs():
-    srcc, plcc = qab._correlate([1.0, 2.0], [1.0, 2.0])
+    srcc, plcc = ec.correlate([1.0, 2.0], [1.0, 2.0])
     assert srcc is None
     assert plcc is None
 

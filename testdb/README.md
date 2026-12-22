@@ -394,6 +394,31 @@ not from the set or refused, golden for another profile, a failed, missing or ot
 sidecar, no tolerances file without `--report-only`, or an unexpected exception: exit 1 only ever
 means past tolerance).
 
+### Compare model candidates
+
+`scripts/model_candidates_ab.py` runs each tier's current models and the wave-1 candidates of
+[#394](https://github.com/ncoevoet/facet/issues/394) on this set, through the production code. It needs an NVIDIA
+GPU, a built set (above), exiftool on PATH and the weights in the local cache. The two new checkpoints are loaded only at
+`Qwen/Qwen3.5-0.8B` revision `2fc06364` and `ZhengPeng7/BiRefNet_HR` revision `076862d2`. Workers run offline:
+a unit whose weights are missing is reported as `not-preflighted`, and `--dry-run` lists those units.
+
+```bash
+python scripts/model_candidates_ab.py --dry-run                                   # the matrix and missing weights; no model, no writes
+python scripts/model_candidates_ab.py --preflight --set-dir <set_dir> --out <run_dir>
+python scripts/model_candidates_ab.py --set-dir <set_dir> --out <smoke_dir> --limit 12
+python scripts/model_candidates_ab.py --set-dir <set_dir> --out <run_dir> --timing-repeats 3
+python scripts/model_candidates_ab.py --set-dir <set_dir> --out <run_dir> --timing-repeats 3 --resume
+```
+
+An `--out` with files in it is only taken by `--resume` of the run that made it, and nothing there is deleted.
+
+The GPU tiers score every scored photo, the CPU tier one photo per filled case. `report.md` holds no photos and
+can be shared; `review_<tier>.html` and the `img/`, `overlays/` and `masks/` folders stay local. A verdict means
+"no large regression found, fits, cost OK" against the current model, not "better". Timings taken while another
+program was busy are not trusted and decide nothing (the timing repeats that ran quiet are used instead), and CPU
+timings only compare as ratios on one machine. No verdict is given when the current models scored under 96% of
+the photos.
+
 ### Add a case or a photo
 
 1. Run `python testdb/licence_check.py CANDIDATES.jsonl --out APPROVED.json --rejected REJECTED.json`

@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from optimization.eval_common import (  # noqa: E402
     N_DECILES,
     append_partial,
+    correlate,
     done_keys,
     ensure_fresh_partial_file,
     filter_todo,
@@ -106,17 +107,6 @@ SHIP_SRCC_TOLERANCE = 0.01
 # tests/test_qrealign_ab.py exercises directly with synthetic data.
 # --------------------------------------------------------------------------
 
-def _correlate(xs, ys):
-    """(SRCC, PLCC) between equal-length sequences, or (None, None) if undefined."""
-    srcc = spearman_srcc(xs, ys)
-    plcc = None
-    if len(xs) == len(ys) and len(xs) >= 3 and len(set(xs)) > 1 and len(set(ys)) > 1:
-        from scipy.stats import pearsonr
-        r, _ = pearsonr(xs, ys)
-        plcc = None if r != r else float(r)  # NaN guard
-    return srcc, plcc
-
-
 def compute_per_model_stats(records, stored, peak_vram_gb=None, n_skipped=0):
     """Per-model summary: latency, per-column SRCC/PLCC vs stored metrics, mean SRCC.
 
@@ -137,7 +127,7 @@ def compute_per_model_stats(records, stored, peak_vram_gb=None, n_skipped=0):
                 continue
             xs.append(rec["score"])
             ys.append(float(sv))
-        srcc, plcc = _correlate(xs, ys)
+        srcc, plcc = correlate(xs, ys)
         vs_stored[col] = {"srcc": srcc, "plcc": plcc, "n": len(xs)}
         if srcc is not None:
             srcc_values.append(srcc)
