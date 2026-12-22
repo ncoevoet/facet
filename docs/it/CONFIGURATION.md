@@ -1302,7 +1302,7 @@ Impostazioni di rilevamento dei volti InsightFace.
 
 Note:
 - Il rilevatore YuNet della modalità commerciale usa valori fissi (confidenza 0,7, 30 px) e ignora `min_confidence_percent` e `min_face_size`.
-- MediaPipe richiede il bundle `face_landmarker.task`. Installalo con `pip install mediapipe==0.10.35 --no-deps`, mai con un semplice `pip install mediapipe`. Vedi [FACE_RECOGNITION.md](FACE_RECOGNITION.md#segnali-di-espressione-per-volto-occhi-aperti--sorriso).
+- MediaPipe richiede il bundle `face_landmarker.task`. Installalo con `pip install mediapipe==0.10.33 --no-deps`, mai con un semplice `pip install mediapipe`. Vedi [FACE_RECOGNITION.md](FACE_RECOGNITION.md#segnali-di-espressione-per-volto-occhi-aperti--sorriso).
 - `blink_pose_gate_deg`: un volto il cui |yaw| o |pitch| la supera non riceve alcun verdetto di battito né punteggio occhi aperti / sorriso (NULL), perché una testa girata sembra avere gli occhi chiusi. Nessuna soglia tra 20° e 45° ha migliorato il rilevamento dei battiti su una libreria di prova, quindi è fornita disattivata. Deve essere un numero positivo; si applica alle foto scansionate di recente (`is_blink` cambia alla nuova scansione).
 
 ---

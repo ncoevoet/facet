@@ -1295,7 +1295,7 @@ InsightFace 人脸检测设置。
 
 说明：
 - 商业模式的 YuNet 检测器使用固定值（置信度 0.7、30 像素），忽略 `min_confidence_percent` 和 `min_face_size`。
-- MediaPipe 需要 `face_landmarker.task` 模型包。请用 `pip install mediapipe==0.10.35 --no-deps` 安装，切勿直接 `pip install mediapipe`。见 [FACE_RECOGNITION.md](FACE_RECOGNITION.md#逐张人脸的表情信号睁眼--微笑)。
+- MediaPipe 需要 `face_landmarker.task` 模型包。请用 `pip install mediapipe==0.10.33 --no-deps` 安装，切勿直接 `pip install mediapipe`。见 [FACE_RECOGNITION.md](FACE_RECOGNITION.md#逐张人脸的表情信号睁眼--微笑)。
 - `blink_pose_gate_deg`：|yaw| 或 |pitch| 超过该值的人脸不给出眨眼判定，也不给出睁眼 / 微笑评分（NULL），因为转头会让眼睛看起来像闭着。在一个测试图库上，20° 到 45° 之间的任何阈值都没有改善眨眼检测，因此默认关闭。它必须是正数；仅对新扫描的照片生效（`is_blink` 会在重新扫描时改变）。
 
 ---

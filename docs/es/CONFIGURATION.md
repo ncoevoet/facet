@@ -1300,7 +1300,7 @@ Ajustes de detección de rostros de InsightFace.
 
 Notas:
 - El detector YuNet del modo comercial usa valores fijos (0,7 de confianza, 30 px) e ignora `min_confidence_percent` y `min_face_size`.
-- MediaPipe necesita el paquete `face_landmarker.task`. Instálalo con `pip install mediapipe==0.10.35 --no-deps`, nunca con un simple `pip install mediapipe`. Ver [FACE_RECOGNITION.md](FACE_RECOGNITION.md#señales-de-expresión-por-rostro-ojos-abiertos--sonrisa).
+- MediaPipe necesita el paquete `face_landmarker.task`. Instálalo con `pip install mediapipe==0.10.33 --no-deps`, nunca con un simple `pip install mediapipe`. Ver [FACE_RECOGNITION.md](FACE_RECOGNITION.md#señales-de-expresión-por-rostro-ojos-abiertos--sonrisa).
 - `blink_pose_gate_deg`: una cara cuyo |yaw| o |pitch| lo supere no recibe veredicto de parpadeo ni puntuación de ojos abiertos / sonrisa (NULL), porque una cabeza girada parece tener los ojos cerrados. Ningún umbral entre 20° y 45° mejoró la detección de parpadeos en una biblioteca de prueba, así que se incluye desactivado. Debe ser un número positivo; se aplica a las fotos recién escaneadas (`is_blink` cambia al volver a escanear).
 
 ---

@@ -537,7 +537,7 @@ live in the `faces-insightface` and `iqa` extras and in `requirements.restricted
 |------|---------|
 | Everything (default) | `bash install.sh`, or `pip install -e .[all]` |
 | Commercial-safe | `bash install.sh --commercial` |
-| Commercial-safe, by hand | `pip install -r requirements.txt`, then `pip install -e .[commercial]` and `pip install mediapipe==0.10.35 --no-deps` |
+| Commercial-safe, by hand | `pip install -r requirements.txt`, then `pip install mediapipe==0.10.33 --no-deps` and `pip install -e .[commercial]` |
 | Commercial-safe, Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` and the `faces-insightface` extra install the CPU `onnxruntime`.
@@ -546,7 +546,8 @@ live in the `faces-insightface` and `iqa` extras and in `requirements.restricted
   and the CUDA images already do.
 - Always install `mediapipe` with `--no-deps`, or its `opencv-contrib-python` double-installs
   the `cv2` namespace. The `commercial` extra declares its runtime dependencies (`absl-py`,
-  `flatbuffers`).
+  `flatbuffers`, `matplotlib`).
+  Where 0.10.33 has no wheel (ARM Windows or Linux, Intel Macs), run `pip uninstall mediapipe` instead and do not install matplotlib for it.
 - `python-ofiq` (OFIQ face-quality bindings) has wheels for Linux x86-64 and macOS arm64
   only. Install it by hand with `pip install python-ofiq` where available.
 
@@ -874,7 +875,7 @@ Opt-in models, not in the totals:
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16.41 GB | off by default |
 | SigLIP so400m-patch14-384 backbone (`iqa_extended.aesthetic_v25`) | 3.515 GB | off by default, **deprecated** (prefer `qrealign`) |
 | Helsinki-NLP OPUS-MT, per target language (caption translation) | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | only for the languages you enable |
-| MediaPipe `face_landmarker.task` | 3.76 MB | on the first face pass, when `mediapipe` is installed (the x86_64 Docker images include it) |
+| MediaPipe `face_landmarker.task` | 3.76 MB | on the first face pass, when `mediapipe` is installed (x86_64 Docker images published after v1.33.1 include it) |
 
 `reverse_geocoder` needs no download; its data ships in the wheel.
 
