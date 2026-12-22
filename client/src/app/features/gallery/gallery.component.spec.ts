@@ -2058,6 +2058,20 @@ describe('GalleryComponent', () => {
       );
     });
 
+    it('asks for the type counts without waiting for the first page', async () => {
+      let pageArrived = (): void => undefined;
+      mockStore.loadPhotos.mockImplementation(() => new Promise<void>(resolve => { pageArrived = resolve; }));
+
+      const init = component.ngOnInit();
+      await vi.waitFor(() => expect(mockStore.loadPhotos).toHaveBeenCalled());
+
+      expect(mockStore.loadTypeCounts).toHaveBeenCalledOnce();
+      expect(mockStore.loadFilterOptions).not.toHaveBeenCalled();
+      pageArrived();
+      await init;
+      expect(mockStore.loadFilterOptions).toHaveBeenCalledOnce();
+    });
+
     it('reloads instead of restoring when the URL carries different query params (issue #70)', async () => {
       mockStore.photos.set([{ path: '/a.jpg' }]);
       mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
@@ -7752,10 +7766,14 @@ describe('GalleryComponent', () => {
       expect(mockStore.parkListingReads).toHaveBeenCalledOnce();
     });
 
-    it('destroys an active slideshow when the gallery is parked', () => {
+    it('destroys an active slideshow when the gallery is parked', async () => {
       mockStore.slideshowActive.set(true);
-      fixture.detectChanges();
-      const slideshow = fixture.debugElement.query(By.directive(SlideshowComponent));
+      const slideshow = await vi.waitFor(() => {
+        fixture.detectChanges();
+        const loaded = fixture.debugElement.query(By.directive(SlideshowComponent));
+        expect(loaded).not.toBeNull();
+        return loaded;
+      });
       const destroy = vi.fn();
       slideshow.injector.get(DestroyRef).onDestroy(destroy);
       openPhoto(0);
