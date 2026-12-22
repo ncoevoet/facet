@@ -326,7 +326,7 @@ Le modèle d'étiquetage dépend du profil VRAM :
 | `16gb` | Qwen3.5-2B | Modèle multimodal pour l'étiquetage de scène. |
 | `24gb` | Qwen3.5-4B | Modèle multimodal plus grand. |
 
-Tous les étiqueteurs mappent leur sortie vers le vocabulaire d'étiquettes configuré. Utilisez `--recompute-tags` pour ré-étiqueter avec le modèle du profil, ou `--recompute-tags-vlm` pour le VLM.
+Tous les étiqueteurs mappent leur sortie vers le vocabulaire d'étiquettes configuré. Un mot du VLM hors de ce vocabulaire ne devient une étiquette que s'il s'agit de cette étiquette écrite autrement (séparateurs, singulier/pluriel) ; sinon il est conservé tel quel, ou écarté s'il s'agit du titre de rubrique du prompt « weather » ou « other ». Utilisez `--recompute-tags` pour ré-étiqueter avec le modèle du profil, ou `--recompute-tags-vlm` pour le VLM.
 
 **Quand les étiquettes sont écrites.** Sur les profils de similarité CLIP (`legacy`/`8gb`, et `12gb`/`16gb`/`24gb` quand la passe VLM n'est pas planifiée), une analyse multi-passes étiquette pendant la passe d'embeddings : la catégorie et l'agrégat de l'analyse les utilisent donc déjà. Une exécution avec un seul `--pass` (par exemple `--pass embeddings`) n'écrit aucune étiquette. `--pass tags` sur un profil CLIP s'arrête en renvoyant vers `--recompute-tags`. Les lignes existantes gardent leur catégorie jusqu'à `--recompute-average`.
 

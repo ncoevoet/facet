@@ -326,7 +326,7 @@ Il modello di tagging dipende dal profilo VRAM:
 | `16gb` | Qwen3.5-2B | Modello multimodale per il tagging delle scene. |
 | `24gb` | Qwen3.5-4B | Modello multimodale più grande. |
 
-Tutti i tagger mappano l'output sul vocabolario di tag configurato. Usa `--recompute-tags` per riassegnare i tag con il modello del profilo, o `--recompute-tags-vlm` per il VLM.
+Tutti i tagger mappano l'output sul vocabolario di tag configurato. Una parola del VLM esterna al vocabolario diventa un tag solo se è quel tag scritto diversamente (separatori, singolare/plurale); altrimenti resta com'è, o viene scartata se è l'intestazione del prompt «weather» o «other». Usa `--recompute-tags` per riassegnare i tag con il modello del profilo, o `--recompute-tags-vlm` per il VLM.
 
 **Quando vengono scritti i tag.** Sui profili a similarità CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il passaggio VLM non è pianificato), una scansione multi-pass assegna i tag durante il passaggio degli embedding, quindi categoria e aggregato della scansione li usano già. Un'esecuzione con un solo `--pass` (per esempio `--pass embeddings`) non scrive tag. `--pass tags` su un profilo CLIP si ferma e rimanda a `--recompute-tags`. Le righe esistenti mantengono la loro categoria fino a `--recompute-average`.
 

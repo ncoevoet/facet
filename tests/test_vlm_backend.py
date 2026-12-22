@@ -9,6 +9,7 @@ import base64
 import json
 import random
 import re
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -498,6 +499,124 @@ class TestParseTagsRejectsProse:
     def test_existing_prefix_and_bullet_cleanups_still_apply(self):
         assert self._parse("Tags: 1. sunset, 2. beach") == ["sunset", "beach"]
         assert self._parse("Art: painting, Mood: moody") == ["painting", "moody"]
+
+
+# --- A word is matched to a tag only when it is that tag written differently --
+
+
+@pytest.fixture(scope="module")
+def tagger():
+    """A tagger with the shipped tag vocabulary."""
+    from config import ScoringConfig
+    from models.vlm_tagger import VLMTagger
+
+    default = Path(__file__).parents[1] / "config" / "scoring_config.default.json"
+    return VLMTagger({}, ScoringConfig(str(default), validate=False))
+
+
+def _tagger_for(*tags):
+    from models.vlm_tagger import VLMTagger
+
+    class _Tags(_Vocabulary):
+        def get_tag_vocabulary(self):
+            return {tag: [] for tag in tags}
+
+    return VLMTagger({}, _Tags())
+
+
+class TestParseTagsVocabulary:
+    @pytest.mark.parametrize("word", ["fountain", "tree", "tower", "cat", "road"])
+    def test_a_similar_word_is_not_replaced(self, tagger, word):
+        assert tagger._parse_tags(word, 5) == [word]
+
+    @pytest.mark.parametrize("heading", ["weather", "Weather", "other"])
+    def test_prompt_heading_is_dropped_and_does_not_count(self, tagger, heading):
+        assert tagger._parse_tags(f"{heading}, rain, snow", 2) == ["rain", "snow"]
+
+    def test_descriptive_headings_are_kept(self, tagger):
+        assert tagger._parse_tags("urban, wildlife", 5) == ["urban", "wildlife"]
+
+    @pytest.mark.parametrize("word, tag", [
+        ("city_lights", "city lights"), ("blue_hour", "blue hour"), ("milky-way", "milky way"),
+        ("golden hour", "golden_hour"), ("city light", "city lights"), ("flowers", "flower"),
+        ("butterflies", "butterfly"), ("star", "stars"), ("sport", "sports"),
+        ("beaches", "beach"), ("sports", "sports"), ("stars", "stars"),
+    ])
+    def test_same_word_written_differently(self, tagger, word, tag):
+        assert tagger._parse_tags(word, 5) == [tag]
+
+    def test_tags_that_differ_only_in_writing_are_reported(self, caplog):
+        from models.vlm_tagger import VLMTagger
+
+        class _Clash(_Vocabulary):
+            def get_tag_vocabulary(self):
+                return {"blue hour": [], "blue_hour": []}
+
+        tagger = VLMTagger({}, _Clash())
+
+        assert "blue hour" in caplog.text and "blue_hour" in caplog.text
+        assert tagger._parse_tags("blue hour, blue_hour", 5) == ["blue hour", "blue_hour"]
+        assert tagger._parse_tags("blue-hour", 5) == ["blue hour"]
+
+    @pytest.mark.parametrize("word", ["4x4", "3d render", "35mm", "2cv", "80er_jahre", "4 wheels"])
+    def test_a_tag_starting_with_a_digit_is_kept(self, word):
+        tagger = _tagger_for("4x4", "3d render", "35mm", "2cv", "80er_jahre", "4 wheels", "vehicle")
+
+        for answer in (word, f'"{word}"', f"- **{word}**"):
+            assert tagger._parse_tags(f"{answer}, vehicle", 5) == [word, "vehicle"]
+
+    def test_list_numbers_are_still_removed(self, tagger):
+        assert tagger._parse_tags("1. sunset, 2) beach, 3 sky, 4.snow, - 5. rain", 5) == [
+            "sunset", "beach", "sky", "snow", "rain"]
+        assert tagger._parse_tags("1- sunset, 2] beach, 3. **harbour**", 5) == ["sunset", "beach", "harbour"]
+        assert tagger._parse_tags("35mm, 3.5mm, 1970s, 4-wheel drive", 5) == [
+            "35mm", "3.5mm", "1970s", "4-wheel_drive"]
+
+    @pytest.mark.parametrize("answer, tags", [
+        ('["sunset", "beach", "sky"]', ["sunset", "beach", "sky"]),
+        ('{"tags": ["sunset", "beach"]}', ["sunset", "beach"]),
+        ("\u201csunset\u201d, \u2018beach\u2019, \u00absky\u00bb", ["sunset", "beach", "sky"]),
+        ("\u2022 sunset, \u2022 beach", ["sunset", "beach"]),
+        ("milky\u2011way, (city lights)", ["milky way", "city lights"]),
+        ('"harbour", \u201colive tree\u201d', ["harbour", "olive_tree"]),
+        ("statue (bronze), Art:, sunset", ["statue_(bronze)", "sunset"]),
+        ('Style: "harbour"', ["harbour"]),
+        ('"", --, \u2022\u2022, (), [""], sunset', ["sunset"]),
+    ])
+    def test_punctuation_around_a_word_is_not_stored(self, tagger, answer, tags):
+        assert tagger._parse_tags(answer, 5) == tags
+
+    def test_accented_and_non_latin_words_survive(self):
+        words = ["caf\u00e9", "m\u00fcnchen", "stra\u00dfe", "\u65e5\u843d", "cafe\u0301", "\u0928\u0926\u0940"]
+        answer = ", ".join(f'"{word}"' for word in words)
+
+        assert _tagger_for("sunset")._parse_tags(answer, 10) == words
+        assert _tagger_for(*words)._parse_tags(answer, 10) == words
+        # "day" and "donation" in Hindi differ only in their vowel signs
+        assert _tagger_for("\u0926\u093f\u0928")._parse_tags("\u0926\u093e\u0928", 5) == ["\u0926\u093e\u0928"]
+
+    def test_configured_headings_are_tags(self):
+        tagger = _tagger_for("weather", "other")
+
+        assert tagger._parse_tags("weather, other", 5) == ["weather", "other"]
+
+    def test_upper_case_tags_are_matched(self):
+        assert _tagger_for("HDR", "Blue Hour")._parse_tags("hdr, blue_hour", 5) == ["HDR", "Blue Hour"]
+
+    def test_a_plural_does_not_override_a_tag(self):
+        tagger = _tagger_for("blue hour", "blue hours")
+
+        assert tagger._parse_tags("blue-hours", 5) == ["blue hours"]
+
+    @pytest.mark.parametrize("tag, word", [
+        ("marine", "marines"), ("marines", "marine"), ("glass", "glasses"), ("glasses", "glass")])
+    def test_a_plural_with_another_meaning_is_not_matched(self, tag, word):
+        assert _tagger_for(tag)._parse_tags(word, 5) == [word]
+
+    def test_every_default_tag_is_kept_as_it_is(self, tagger, caplog):
+        for tag in tagger.valid_tags:
+            assert tagger._parse_tags(tag.replace("_", " "), 1) == [tag]
+        assert not caplog.records
 
 
 # --- Tag generation stops once the tags are final ---------------------------

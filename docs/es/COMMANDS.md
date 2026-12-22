@@ -326,7 +326,7 @@ El modelo de etiquetado depende del perfil de VRAM:
 | `16gb` | Qwen3.5-2B | Modelo multimodal para el etiquetado de escenas. |
 | `24gb` | Qwen3.5-4B | Modelo multimodal más grande. |
 
-Todos los etiquetadores asignan su salida al vocabulario de etiquetas configurado. Usa `--recompute-tags` para volver a etiquetar con el modelo del perfil, o `--recompute-tags-vlm` para el VLM.
+Todos los etiquetadores asignan su salida al vocabulario de etiquetas configurado. Una palabra del VLM ajena a él solo se convierte en etiqueta si es esa misma etiqueta escrita de otra forma (separadores, singular/plural); si no, se conserva tal cual, o se descarta si es el encabezado del prompt «weather» u «other». Usa `--recompute-tags` para volver a etiquetar con el modelo del perfil, o `--recompute-tags-vlm` para el VLM.
 
 **Cuándo se escriben las etiquetas.** En los perfiles de similitud CLIP (`legacy`/`8gb`, y `12gb`/`16gb`/`24gb` cuando no está programada la pasada VLM), un escaneo multipaso etiqueta durante la pasada de embeddings, así que la categoría y el agregado del escaneo ya las usan. Una ejecución con un solo `--pass` (por ejemplo `--pass embeddings`) no escribe etiquetas. `--pass tags` en un perfil CLIP se detiene y remite a `--recompute-tags`. Las filas existentes conservan su categoría hasta `--recompute-average`.
 

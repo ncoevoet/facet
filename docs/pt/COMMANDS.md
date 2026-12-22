@@ -326,7 +326,7 @@ O modelo de marcação depende do perfil de VRAM:
 | `16gb` | Qwen3.5-2B | Modelo multimodal para marcação de cenas. |
 | `24gb` | Qwen3.5-4B | Modelo multimodal maior. |
 
-Todos os marcadores mapeiam a sua saída para o vocabulário de tags configurado. Use `--recompute-tags` para remarcar com o modelo do perfil, ou `--recompute-tags-vlm` para o VLM.
+Todos os marcadores mapeiam a sua saída para o vocabulário de tags configurado. Uma palavra do VLM fora dele só vira tag se for essa mesma tag escrita de outra forma (separadores, singular/plural); caso contrário, é mantida como foi escrita, ou descartada se for o cabeçalho do prompt “weather” ou “other”. Use `--recompute-tags` para remarcar com o modelo do perfil, ou `--recompute-tags-vlm` para o VLM.
 
 **Quando as tags são gravadas.** Nos perfis de similaridade CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando o passo VLM não está agendado), um escaneamento multi-passo marca durante o passo de embeddings, então a categoria e o agregado do escaneamento já as usam. Uma execução com um único `--pass` (por exemplo `--pass embeddings`) não grava tags. `--pass tags` em um perfil CLIP para e aponta para `--recompute-tags`. As linhas existentes mantêm a categoria até `--recompute-average`.
 
