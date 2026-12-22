@@ -20,6 +20,7 @@ from api import scan_retry
 from api.routers import scan
 from db.schema import init_database
 from processing.scan_state import VIEWER_JOB_ID_ENV
+from tests.conftest import admin_share_or_skip
 
 
 @pytest.fixture
@@ -416,3 +417,15 @@ def test_input_close_failure_after_popen_preserves_accepted_receipt(retry_api, m
         'state': 'spawned', 'job_id': response.json()['job_id']}
     assert ctx.client.post('/api/scan/retry/apply', json=body).json() == response.json()
     assert ctx.popen.call_count == 1
+
+
+def test_receipts_use_the_share_safe_uri(retry_api, share_safe_uri_modes):
+    with scan_retry._receipt_db():
+        assert share_safe_uri_modes == ['rw']
+
+
+def test_retry_applies_with_the_library_on_a_network_share(retry_api, monkeypatch):
+    monkeypatch.setattr(scan_retry, 'DEFAULT_DB_PATH', admin_share_or_skip(retry_api.db))
+    body = {'plan_id': preview(retry_api)['plan_id'], 'confirm': True}
+    result = retry_api.client.post('/api/scan/retry/apply', json=body)
+    assert result.status_code == 200, result.text

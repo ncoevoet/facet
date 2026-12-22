@@ -150,19 +150,24 @@ def apply_pragmas(conn, mmap_size_mb=None, cache_size_mb=None):
     load_sqlite_vec(conn)
 
 
-def _uri_for(path):
-    """Read-only SQLite URI for an absolute path, UNC shares included."""
+def _uri_for(path, mode='ro'):
+    """SQLite URI for an absolute path, UNC shares included; read-only unless ``mode`` says otherwise."""
     uri = path.as_uri()
     if path.drive.startswith('\\\\'):
         # SQLite rejects remote URI authorities by default. Keep the UNC
         # server in the filename, including its two leading separators.
         uri = 'file:%2F%2F' + uri.removeprefix('file://')
-    return uri + '?mode=ro'
+    return f'{uri}?mode={mode}'
 
 
 def read_only_uri(db_path):
     """Resolve ``db_path`` (str or Path) to a ``mode=ro`` SQLite URI."""
     return _uri_for(Path(db_path).resolve())
+
+
+def read_write_uri(db_path):
+    """Resolve ``db_path`` (str or Path) to a ``mode=rw`` SQLite URI, which never creates a database."""
+    return _uri_for(Path(db_path).resolve(), 'rw')
 
 
 @contextmanager
