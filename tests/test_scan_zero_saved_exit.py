@@ -257,6 +257,7 @@ def test_gpu_thread_death_fails_the_run_and_records_the_tail(tmp_path, monkeypat
     # spawns _gpu_thread_with_tuning. Kill both.
     monkeypatch.setattr(batch_processor.BatchProcessor, "_gpu_thread", dying_gpu_thread)
     monkeypatch.setattr(batch_processor.BatchProcessor, "_gpu_thread_with_tuning", dying_gpu_thread)
+    monkeypatch.setattr(facet, "_resolve_single_pass", lambda requested, *a, **k: requested)
     with caplog.at_level("ERROR", logger="facet"), pytest.raises(SystemExit) as raised:
         _run(tmp_path, monkeypatch, _processor(saved=0), extra_args=("--single-pass",))
     assert raised.value.code == 1
