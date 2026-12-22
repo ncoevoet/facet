@@ -307,7 +307,7 @@ Cuando un modelo no puede puntuar una foto:
 - **Ubicación del sujeto**: puntuación de la regla de los tercios para el centroide del sujeto.
 - **Separación del fondo**: contraste de bordes entre el sujeto y el fondo (calidad del bokeh).
 
-La saliencia se ejecuta en todos los perfiles; `legacy` la ejecuta en CPU, más lento. `--recompute-saliency` funciona con el volumen de la biblioteca sin conexión y es reanudable. En CUDA, el tamaño de lote sigue la VRAM libre (unos 2,4 GiB por imagen a 1024 px, entre 1 y 8 imágenes) y se reduce a la mitad tras un error de memoria agotada. En CPU procesa una foto a la vez.
+La saliencia se ejecuta en todos los perfiles; `legacy` la ejecuta en CPU, más lento. `--recompute-saliency` funciona con el volumen de la biblioteca sin conexión y es reanudable. Las tarjetas gráficas (CUDA) y la CPU procesan una foto a la vez: en una tarjeta de 16 GB, con 96 fotos, de una en una tardó 0,21 s por foto con un pico de 2,32 GiB de VRAM reservada, y de cuatro en cuatro 0,20 s con 8,06 GiB. Los equipos Apple procesan como máximo dos y bajan a una tras un error de memoria agotada.
 
 - **Una foto que falla** se registra como ERROR y no se escribe nada. Una foto nunca puntuada sigue en NULL y la recoge el siguiente `--recompute-saliency`; una que ya tenía saliencia conserva sus valores, incluso con `--recompute-saliency --force`. Un reescaneo completo (por ejemplo `python facet.py --force`) guarda NULL para ella.
 - **Una foto sin sujeto** guarda NULL en nitidez, ubicación y separación, prominencia 0,0 y un `subject_bbox` NULL (y un `power_point_score` NULL desde el paso de composición). Es un resultado final; no se vuelve a medir.

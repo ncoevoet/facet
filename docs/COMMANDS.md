@@ -307,7 +307,7 @@ When a model cannot score a photo:
 - **Subject Placement**: rule-of-thirds score for the subject centroid.
 - **Background Separation**: edge contrast between subject and background (bokeh quality).
 
-Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-saliency` works with the library volume offline and is resumable. On CUDA the batch size follows free VRAM (about 2.4 GiB per image at 1024 px, 1 to 8 images) and halves after an out-of-memory error. On the CPU it takes one photo at a time.
+Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-saliency` works with the library volume offline and is resumable. Graphics cards (CUDA) and the CPU take one photo at a time: on a 16 GB card, over 96 photos, one at a time took 0.21 s per photo with a 2.32 GiB reserved VRAM peak, and four at a time 0.20 s with 8.06 GiB. Apple computers take at most two, and drop to one after an out-of-memory error.
 
 - **A failed photo** is logged as an ERROR and nothing is written. A never-scored photo stays NULL and is picked up by the next `--recompute-saliency`; one that already had saliency keeps its values, even under `--recompute-saliency --force`. A full rescan (for example `python facet.py --force`) stores NULL for it.
 - **A photo with no subject** stores NULL sharpness, placement and separation, prominence 0.0, and a NULL `subject_bbox` (and NULL `power_point_score` from the composition step). This is final; it is not measured again.

@@ -234,97 +234,30 @@ def _images(count):
     return [Image.new("RGB", (16, 12))] * count
 
 
-def _fake_cuda_memory(monkeypatch, free_gb, reserved_gb=0.0, allocated_gb=0.0):
-    """Stub the three torch.cuda readings the CUDA batch sizing consults.
-
-    Returns the list of devices each was called with, so a test can assert the
-    scorer's own device is passed rather than the current-device default.
-    """
-    calls = []
-
-    def _gib(value):
-        return int(value * BYTES_PER_GB)
-
-    def mem_get_info(device=None):
-        calls.append(("mem_get_info", device))
-        return _gib(free_gb), _gib(16.0)
-
-    def memory_reserved(device=None):
-        calls.append(("memory_reserved", device))
-        return _gib(reserved_gb)
-
-    def memory_allocated(device=None):
-        calls.append(("memory_allocated", device))
-        return _gib(allocated_gb)
-
-    monkeypatch.setattr(torch.cuda, "mem_get_info", mem_get_info)
-    monkeypatch.setattr(torch.cuda, "memory_reserved", memory_reserved)
-    monkeypatch.setattr(torch.cuda, "memory_allocated", memory_allocated)
-    return calls
+def _fake_cuda_memory(monkeypatch, free_gb):
+    """Stub the torch.cuda memory readings, so a sizing that consulted them would follow them."""
+    monkeypatch.setattr(torch.cuda, "mem_get_info",
+                        lambda device=None: (int(free_gb * BYTES_PER_GB), int(32 * BYTES_PER_GB)))
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
 
 
 class TestCudaBatchSizing:
-    """Issue #184: on CUDA the batch is sized from free VRAM, not the fixed ceiling.
+    """On CUDA one photo per pass: more cost VRAM and saved almost no time.
 
-    A 12 GB card capped to 11.7 GiB OOMs at batch 8 ("Tried to allocate 3.75 GiB")
-    while batch 2 passes; the marginal cost is ~2.4 GiB of reserved memory per image.
+    Asserted on the sizing decision rather than through a forward pass, which
+    would need a real CUDA device.
     """
 
-    def test_roomy_card_keeps_the_ceiling(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=24.0)
-        assert _stub_scorer(device="cuda")._affordable_batch_size(None) == 8
-
-    def test_sixteen_gib_free_affords_five(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=16.0)
-        assert _stub_scorer(device="cuda")._affordable_batch_size(None) == 5  # int(16*0.8/2.4)
-
-    def test_nine_gib_free_affords_three(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=9.0)
-        assert _stub_scorer(device="cuda")._affordable_batch_size(None) == 3
-
-    def test_starved_card_floors_at_the_minimum(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=1.0)
-        assert _stub_scorer(device="cuda")._affordable_batch_size(None) == SaliencyScorer.MIN_BATCH_SIZE
-
-    def test_explicit_request_stays_a_ceiling(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=24.0)
-        scorer = _stub_scorer(device="cuda")
-        assert scorer._affordable_batch_size(2) == 2
-        _fake_cuda_memory(monkeypatch, free_gb=9.0)
-        assert scorer._affordable_batch_size(8) == 3
-
-    def test_reusable_torch_cache_counts_as_free(self, monkeypatch):
-        """Reserved-but-unallocated memory is reusable by the next forward pass."""
-        _fake_cuda_memory(monkeypatch, free_gb=6.0, reserved_gb=5.0, allocated_gb=2.0)
-        # 6 + (5 - 2) = 9 GiB -> 3
-        assert _stub_scorer(device="cuda")._affordable_batch_size(None) == 3
-
-    def test_higher_resolution_lowers_the_batch(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=16.0)
-        # per image 2.4 * (1536/1024)**2 = 5.4 GiB -> int(12.8/5.4) == 2
-        assert _stub_scorer(device="cuda", resolution=1536)._affordable_batch_size(None) == 2
-
-    def test_lower_resolution_never_prices_below_the_measured_figure(self, monkeypatch):
-        _fake_cuda_memory(monkeypatch, free_gb=9.0)
-        assert _stub_scorer(device="cuda", resolution=512)._affordable_batch_size(None) == 3
-
-    def test_every_reading_names_the_scorers_own_device(self, monkeypatch):
-        calls = _fake_cuda_memory(monkeypatch, free_gb=16.0)
-        _stub_scorer(device="cuda:1")._affordable_batch_size(None)
-        assert {name for name, _ in calls} == {"mem_get_info", "memory_reserved", "memory_allocated"}
-        assert all(device == "cuda:1" for _, device in calls)
-
-    def test_unreadable_vram_falls_back_to_the_ceiling_with_one_warning(self, monkeypatch, caplog):
-        def boom(device=None):
-            raise RuntimeError("driver gone")
-
-        monkeypatch.setattr(torch.cuda, "mem_get_info", boom)
-        scorer = _stub_scorer(device="cuda")
-        with caplog.at_level("WARNING", logger="facet.saliency"):
-            assert scorer._affordable_batch_size(None) == SaliencyScorer.DEFAULT_BATCH_SIZE
-            assert scorer._affordable_batch_size(None) == SaliencyScorer.DEFAULT_BATCH_SIZE
-        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert len(warnings) == 1
+    @pytest.mark.parametrize("device", ["cuda", "cuda:1"])
+    @pytest.mark.parametrize("free_gb", [1.0, 9.0, 24.0])
+    @pytest.mark.parametrize("requested", [None, 2, 8])
+    def test_cuda_takes_one_photo_whatever_is_free_or_requested(
+            self, monkeypatch, device, free_gb, requested):
+        _fake_cuda_memory(monkeypatch, free_gb=free_gb)
+        monkeypatch.setattr(system_memory, "effective_memory",
+                            lambda: _memory(1000.0, total_gb=1024.0))
+        assert _stub_scorer(device=device)._affordable_batch_size(requested) == 1
 
     def test_planner_figure_matches_the_class_property(self):
         assert _stub_scorer().vram_gb == 3
@@ -369,18 +302,6 @@ class TestBatchSizing:
                             lambda: system_memory.UNKNOWN_MEMORY)
         assert scorer._affordable_batch_size(None) == SaliencyScorer.MIN_BATCH_SIZE
 
-    def test_cuda_batch_ignores_host_memory(self, monkeypatch):
-        """Activations live in VRAM there, which no cgroup limit governs: host RAM is not read.
-
-        Asserted on the sizing decision rather than through a forward pass:
-        running one would need a real CUDA device, which is exactly the
-        environment this regression must not depend on.
-        """
-        scorer = _stub_scorer(device="cuda")
-        _fake_cuda_memory(monkeypatch, free_gb=24.0)
-        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(0.1))
-        assert scorer._affordable_batch_size(None) == SaliencyScorer.DEFAULT_BATCH_SIZE
-
     def test_usable_memory_fraction_narrows_the_affordable_batch(self, monkeypatch):
         """5.5 GB available straddles the 80% margin: claiming all of it would
         afford a batch of 2 (5.5 // 2.4), claiming four fifths affords 1
@@ -419,13 +340,6 @@ class TestBatchSizing:
         monkeypatch.setattr(system_memory, "effective_memory",
                             lambda: _memory(2.0, total_gb=8.0))
         assert scorer._affordable_batch_size(None) == SaliencyScorer.MIN_BATCH_SIZE
-
-    def test_cuda_batch_sizing_unaffected_by_mps_cap(self, monkeypatch):
-        """The MPS cap must not leak into CUDA sizing."""
-        cuda_scorer = _stub_scorer(device="cuda")
-        _fake_cuda_memory(monkeypatch, free_gb=24.0)
-        monkeypatch.setattr(system_memory, "effective_memory", lambda: _memory(0.1))
-        assert cuda_scorer._affordable_batch_size(None) == SaliencyScorer.DEFAULT_BATCH_SIZE
 
 
 class TestLoadPrecision:
@@ -512,7 +426,7 @@ def _fixed_batch(scorer, size):
 
 
 class TestOomRetry:
-    """Issue #184: a CUDA OOM halves the sub-batch instead of failing the whole call."""
+    """Issue #184: an out-of-memory error halves the sub-batch instead of failing the whole call."""
 
     def test_oom_halves_the_chunk_and_keeps_every_mask_in_order(self):
         scorer = _fixed_batch(_oom_scorer(max_ok=2), 4)
@@ -534,6 +448,11 @@ class TestOomRetry:
                          'subject_placement': None, 'bg_separation': None, 'subject_bbox': None}
         errors = [r for r in caplog.records if r.levelname == "ERROR"]
         assert errors and any("4" in r.getMessage() for r in errors)
+
+    def test_a_photo_that_runs_out_of_memory_alone_says_why_it_was_skipped(self, caplog):
+        with caplog.at_level("WARNING", logger="facet.saliency"):
+            assert _fixed_batch(_oom_scorer(max_ok=0), 1).get_saliency_masks(_tagged_images(2)) == [None, None]
+        assert [r.getMessage() for r in caplog.records] == ["  Saliency OOM on single image, skipping it"] * 2
 
     def test_mixed_batch_fails_only_the_image_that_cannot_fit_alone(self):
         # Batches over 1 OOM, and image 2 OOMs even alone.
