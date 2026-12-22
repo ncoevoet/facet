@@ -1178,7 +1178,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 额外的画质评分器，它们会写入各自的列；它们绝不会取代 TOPIQ。它们在普通扫描过程中运行。加载或显存失败会被记入日志，对应的列留作 `NULL`；扫描会继续。
 
 - `qrealign` 默认为 `"auto"`：在 `8gb`/`12gb`/`16gb`/`24gb` 配置档下，**仅当有功能需要该分数时开启**（`licensing.mode: "commercial"`，或某个类别的 `qrealign_percent` 大于 0），否则**关闭**；在 `legacy` 下 `auto` 始终关闭。`true` / `false` 优先。未启用 `allow_unclear` 的商业模式即使设为 `false`，也会用 Q-ReAlign 计算美学分数。
-- **扫描时未用它评分的照片：** 用 `"iqa_extended": {"qrealign": true}` 开启（或给它权重），运行 `python facet.py --recompute-iqa`，若设了权重再运行 `--recompute-average`。在此之前，参与加权但没有分数的照片按中性的 5.0 计。关闭 Q-ReAlign 重新扫描时，未改动文件的已存分数会保留；画面或文件大小发生变化的文件会清除该分数，Q-ReAlign 运行失败的照片也一样。在未启用 `allow_unclear` 的商业模式下，single-pass 重新扫描会清除该分数。
+- **扫描时未用它评分的照片：** 用 `"iqa_extended": {"qrealign": true}` 开启（或在 `legacy` 以外的配置档使用 `"auto"` 并给它权重），运行 `python facet.py --recompute-iqa`，若设了权重再运行 `--recompute-average`。在此之前，参与加权但没有分数的照片按中性的 5.0 计。关闭 Q-ReAlign 重新扫描时，未改动文件的已存分数会保留；画面或文件大小发生变化的文件会清除该分数，Q-ReAlign 运行失败的照片也一样。Q-ReAlign 开启时，或由它给出美学分数时（商业模式），single-pass 重新扫描会清除该分数。
 - `aesthetic_v25` 和 `deqa` **默认关闭**。
 
 ```json

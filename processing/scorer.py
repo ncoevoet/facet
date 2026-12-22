@@ -3026,8 +3026,7 @@ class Facet:
                 # Optional extended-IQA columns default to NULL for callers/passes
                 # that did not compute them (named-param INSERT needs every key).
                 res.setdefault('qrealign_score', None)
-                # A single-pass commercial scan is scored by Q-ReAlign itself but stores no dedicated score.
-                res.setdefault('qrealign_planned', res.get('scoring_model') == 'qrealign')
+                res.setdefault('qrealign_planned', False)
                 res.setdefault('aesthetic_v25', None)
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)

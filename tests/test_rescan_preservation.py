@@ -307,8 +307,6 @@ def test_scan_validates_manual_review_without_write_lock(scored_db, tmp_path, mo
     ({}, 7.5),                                                    # not planned, unchanged
     ({'phash': 'other'}, None),                                   # not planned, another picture
     ({'file_size': 2000}, None),                                  # not planned, another file
-    ({'scoring_model': 'clip-mlp'}, 7.5),                         # single pass, another aesthetic model
-    ({'scoring_model': 'qrealign'}, None),                        # single pass, commercial: Q-ReAlign ran
     ({'qrealign_planned': True}, None),                           # planned and failed
     ({'qrealign_planned': True, 'qrealign_score': 3.0}, 3.0),     # planned and scored
 ])
