@@ -223,7 +223,7 @@ def test_an_idle_session_is_stopped_and_restarted_on_next_use(monkeypatch):
     run('a.jpg')
     session.close_if_idle(time.monotonic())
     assert started[0].returncode is None  # used just now
-    now = time.monotonic() + exiftool_process.IDLE_SECONDS
+    now = time.monotonic() + exiftool_process.IDLE_SECONDS + 1  # (t + 30) - t can round below 30
     locked, idle = session._lock.locked(), now - session._last_used
     session.close_if_idle(now)
     assert started[0].returncode == 0 and not started[0].killed, f'lock held: {locked}, idle for {idle!r} s'

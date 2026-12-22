@@ -18,6 +18,11 @@ from diagnostics import _info, _ok, _section, _warn, run_doctor
 from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 from utils import system_memory
 
+# onnx aborts the interpreter when it is imported a second time. Unless it is loaded here, each
+# mock.patch.dict("sys.modules") around run_doctor drops it again and the next test re-imports it.
+if importlib.util.find_spec("onnx"):
+    importlib.import_module("onnx")
+
 
 def _fake_effective_memory(monkeypatch, total_gb):
     """Point ``suggest_vram_profile``'s memory read at a synthetic reading.
