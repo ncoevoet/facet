@@ -271,6 +271,7 @@ class PhotoIndexBuild:
         while _upgrade_pending(self.db_path):
             lock = LibraryLock(self.db_path, kind=LIBRARY_JOB_MAINTENANCE, origin=JOB_ORIGIN_VIEWER)
             pause = _UPGRADE_RETRY_SECONDS
+            problem: Exception
             try:
                 with lock:
                     _set_upgrade(UPGRADE_RUNNING, 0)

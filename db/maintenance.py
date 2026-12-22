@@ -911,9 +911,20 @@ def _reinsert_faces(dest_conn, face_insert_cols, face_resync_paths, batch_size):
         )
 
 
-def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batch_size):
+def _downsized_jpeg(jpeg, thumbnail_size):
+    """``jpeg`` at ``thumbnail_size``, or None when it is no larger. Raises OSError or ValueError."""
     from PIL import Image
 
+    img = Image.open(BytesIO(jpeg))
+    if max(img.size) <= thumbnail_size:
+        return None
+    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, format='JPEG', quality=80)
+    return buf.getvalue()
+
+
+def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batch_size):
     face_resized = 0
     for i in range(0, len(face_resync_paths), batch_size):
         batch = face_resync_paths[i:i + batch_size]
@@ -926,12 +937,9 @@ def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batc
         updates = []
         for face_id, thumb_bytes in rows:
             try:
-                img = Image.open(BytesIO(thumb_bytes))
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), face_id))
+                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                if smaller:
+                    updates.append((smaller, face_id))
                     face_resized += 1
             except (OSError, ValueError):
                 logger.warning('Skipping corrupt face thumbnail %s', face_id)
@@ -1037,15 +1045,8 @@ def _thumbnail_digest(blob):
 
 
 def _downsized_thumbnail(path, thumb_bytes, thumbnail_size):
-    from PIL import Image
     try:
-        img = Image.open(BytesIO(thumb_bytes))
-        if max(img.size) <= thumbnail_size:
-            return thumb_bytes
-        img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-        buf = BytesIO()
-        img.save(buf, format='JPEG', quality=80)
-        return buf.getvalue()
+        return _downsized_jpeg(thumb_bytes, thumbnail_size) or thumb_bytes
     except (OSError, ValueError) as ex:
         # Publishing a new photo with NULL here would make the next
         # incremental run skip it forever. Roll back, then retry
@@ -1613,7 +1614,6 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
 
 def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
     """Sanitize only the private copy; the public destination is untouched here."""
-    from PIL import Image
     from db.keyword_hierarchy_sync import reset_viewer_hierarchy_authority
 
     reset_viewer_hierarchy_authority(dst_conn)
@@ -1720,12 +1720,9 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
         updates = []
         for path, thumb_bytes in rows:
             try:
-                img = Image.open(BytesIO(thumb_bytes))
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((path, buf.getvalue()))
+                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                if smaller:
+                    updates.append((path, smaller))
                     resized += 1
             except (OSError, ValueError):
                 logger.warning('Skipping corrupt thumbnail for %s', path)
@@ -1763,13 +1760,9 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
             if thumb_bytes is None:
                 continue
             try:
-                img = Image.open(BytesIO(thumb_bytes))
-                # Face thumbnails are small; only resize if larger than thumbnail_size
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), face_id))
+                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                if smaller:
+                    updates.append((smaller, face_id))
                     face_resized += 1
             except (OSError, ValueError):
                 logger.warning('Skipping corrupt face thumbnail %s', face_id)
