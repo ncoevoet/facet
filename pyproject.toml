@@ -79,6 +79,7 @@ dependencies = [
     "scipy>=1.10.0",
     "hdbscan>=0.8.40",
     "fastapi>=0.100.0",
+    "starlette>=1.5.0",  # GZipMiddleware exclude_content_types (api/compression.py)
     "uvicorn>=0.23.0",
     "pyjwt>=2.8.0",
     "mcp>=2.3,<3",

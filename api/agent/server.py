@@ -31,7 +31,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from api.agent import limits, prompts, resources, tokens
+from api.agent import MCP_PATH, limits, prompts, resources, tokens
 from api.agent.internal_client import InternalClient, err, validation_issues
 from api.agent.live_updates import WriteSink, make_emitter
 from api.agent.bridge import TabRegistry, same_origin
@@ -52,7 +52,6 @@ from api.config import mcp_settings
 
 logger = logging.getLogger(__name__)
 
-MCP_PATH = "/mcp"
 SERVER_NAME = "facet"
 INSTRUCTIONS = (
     "Facet is a photo library with quality scores (aesthetic, composition, technical, faces). "
