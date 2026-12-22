@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **The gallery opens with less to download.** The page start asks for the settings and the photo type counts once instead of twice, the first download is about a seventh smaller, and the slideshow is downloaded the first time it opens.
 - **The person and tag lists of the gallery filters open faster on a large library.** On 126,000 photos the person list went from about 350 to 55 ms and the tag list from 230 to 45 ms. People with the same number of photos now always come in the same order.
 - **The gallery loads faster on a slow connection.** The viewer now compresses its pages, scripts and lists (gzip); photos, thumbnails, downloads, WebDAV and the MCP endpoint are sent as before. On a simulated 9 Mbps link, the first visit showed 12 thumbnails in 2.2 s instead of 4.0 s and transferred 1.2 MB instead of 3.5 MB. It needs `starlette` 1.5.0 or later: with an older one the viewer logs a warning and sends everything uncompressed until you run `pip install -U fastapi starlette`.
 - **The timeline loads two to three times faster in a large library.** The photos of a page are now looked up by capture date instead of in the whole library. On a 126,000-photo library a page took 0.26 s instead of 0.79 s by day, 0.64 s instead of 1.6 s by week and 0.37 s instead of 0.83 s by month, with the same photos.
