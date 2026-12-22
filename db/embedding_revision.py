@@ -4,6 +4,8 @@ There is no actor, path or edit authority in this singleton revision token. Chan
 made by external SQLite writers are covered by the same transactional triggers.
 """
 
+import sqlite3
+
 TRIGGER_NAMES = (
     'embedding_cache_photos_insert',
     'embedding_cache_photos_delete',
@@ -13,11 +15,39 @@ _NEW_REVISION = 'lower(hex(randomblob(16)))'
 _BUMP = f'UPDATE embedding_cache_revision SET revision={_NEW_REVISION} WHERE id=1'
 _REVISION_LENGTH = 32
 _HEX_DIGITS = frozenset('0123456789abcdef')
+# The revision and how many of its triggers are in place. Bind TRIGGER_NAMES.
+GENERATION_SQL = (
+    "SELECT revision, (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'photos' "
+    f"AND name IN ({','.join('?' * len(TRIGGER_NAMES))})) FROM embedding_cache_revision WHERE id = 1")
 
 
 def is_valid_revision(value):
     """Whether ``value`` has the shape ``_NEW_REVISION`` writes: 32 lowercase hex digits."""
     return isinstance(value, str) and len(value) == _REVISION_LENGTH and _HEX_DIGITS.issuperset(value)
+
+
+def generation(row, schema_version):
+    """The generation of the photo paths and vectors, or None when nothing tracks them.
+
+    ``row`` is the row of ``GENERATION_SQL``. A value derived from the paths and vectors may be
+    reused while this string is unchanged. The schema version is part of it: a rebuilt ``photos``
+    table can have lost its triggers for a while and got them back.
+    """
+    if row is None or not is_valid_revision(row[0]) or row[1] != len(TRIGGER_NAMES):
+        return None
+    return f"{schema_version}:{row[0]}"
+
+
+def tracked_generation(conn):
+    """The current ``generation`` of the library ``conn`` is open on."""
+    try:
+        row = conn.execute(GENERATION_SQL, TRIGGER_NAMES).fetchone()
+    except sqlite3.OperationalError as ex:
+        # A database an older release created and this one has not upgraded.
+        if 'no such table' not in str(ex).lower():
+            raise
+        return None
+    return generation(row, conn.execute('PRAGMA schema_version').fetchone()[0])
 
 
 def init_schema(conn):

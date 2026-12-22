@@ -245,7 +245,8 @@ class InternalClient:
             if not text or any(part in (".", "..") for part in text.split("/")):
                 return err("invalid_input",
                            "A path argument may not be empty or contain '.' or '..' segments"), None, resolved
-        headers = {}
+        # The answer never leaves this process, so compressing it would only cost time.
+        headers = {"Accept-Encoding": "identity"}
         # The macOS app's access gate wraps the whole app, so this in-process request passes it too.
         access_key = os.environ.get(ACCESS_KEY_ENV)
         if access_key:
