@@ -1968,7 +1968,6 @@ Datenschutz, Cache und Grenzen siehe [Online-Ortssuche](VIEWER.md#online-ortssuc
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1979,10 +1978,9 @@ Datenschutz, Cache und Grenzen siehe [Online-Ortssuche](VIEWER.md#online-ortssuc
 |---------|---------|-------------|
 | `mmap_size_mb` | *(global)* | Überschreibung der SQLite-mmap-Größe für Viewer-Verbindungen. `0` deaktiviert mmap. |
 | `cache_size_mb` | *(global)* | Überschreibung der SQLite-Cache-Größe für Viewer-Verbindungen |
-| `pool_size` | `5` | Größe des Verbindungspools (für speicherarme Systeme reduzieren) |
 | `thumbnail_cache_size` | `2000` | Maximale Einträge im In-Memory-Cache für die Thumbnail-Skalierung |
 
-Wenn nicht gesetzt, verwendet der Viewer die globalen `performance`-Werte. Siehe [Deployment](DEPLOYMENT.md) für empfohlene NAS-Einstellungen.
+Wenn nicht gesetzt, verwendet der Viewer die globalen `performance`-Werte. Siehe [Deployment](DEPLOYMENT.md) für empfohlene NAS-Einstellungen. Vorschaubilder werden immer ohne mmap und mit dem SQLite-Standardcache von 2 MB gelesen.
 
 ---
 

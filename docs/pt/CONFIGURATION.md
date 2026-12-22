@@ -1948,7 +1948,6 @@ Sobrescreve as configurações globais de `performance` apenas para o visualizad
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1959,10 +1958,9 @@ Sobrescreve as configurações globais de `performance` apenas para o visualizad
 |--------------|--------|-----------|
 | `mmap_size_mb` | *(global)* | Override do tamanho de mmap do SQLite para conexões do visualizador. `0` desativa o mmap. |
 | `cache_size_mb` | *(global)* | Override do tamanho de cache do SQLite para conexões do visualizador |
-| `pool_size` | `5` | Tamanho do pool de conexões (reduza para sistemas com pouca memória) |
 | `thumbnail_cache_size` | `2000` | Máximo de entradas no cache em memória de redimensionamento de miniaturas |
 
-Quando não definido, o visualizador usa os valores globais de `performance`. Veja [Implantação](DEPLOYMENT.md) para as configurações de NAS recomendadas.
+Quando não definido, o visualizador usa os valores globais de `performance`. Veja [Implantação](DEPLOYMENT.md) para as configurações de NAS recomendadas. As miniaturas são sempre lidas sem mmap e com o cache padrão do SQLite de 2 MB.
 
 ---
 

@@ -1953,7 +1953,6 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1964,10 +1963,9 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 |---------|---------|-------------|
 | `mmap_size_mb` | *（取全局值）* | 查看器连接的 SQLite mmap 大小覆盖值。`0` 表示禁用 mmap。 |
 | `cache_size_mb` | *（取全局值）* | 查看器连接的 SQLite 缓存大小覆盖值 |
-| `pool_size` | `5` | 连接池大小（内存较小的系统请调低） |
 | `thumbnail_cache_size` | `2000` | 内存中缩略图缩放缓存的最大条目数 |
 
-未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。
+未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。缩略图读取始终不使用 mmap，并使用 SQLite 默认的 2 MB 缓存。
 
 ---
 

@@ -1956,7 +1956,6 @@ Surcharge les réglages globaux `performance` pour la visionneuse seule, par ex.
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1967,10 +1966,9 @@ Surcharge les réglages globaux `performance` pour la visionneuse seule, par ex.
 |---------|--------|-------------|
 | `mmap_size_mb` | *(global)* | Surcharge de la taille mmap SQLite pour les connexions de la visionneuse. `0` désactive mmap. |
 | `cache_size_mb` | *(global)* | Surcharge de la taille du cache SQLite pour les connexions de la visionneuse |
-| `pool_size` | `5` | Taille du pool de connexions (réduire pour les systèmes à faible mémoire) |
 | `thumbnail_cache_size` | `2000` | Nombre maximal d'entrées dans le cache de redimensionnement de vignettes en mémoire |
 
-Lorsqu'ils ne sont pas définis, la visionneuse utilise les valeurs `performance` globales. Voir [Déploiement](DEPLOYMENT.md) pour les réglages NAS recommandés.
+Lorsqu'ils ne sont pas définis, la visionneuse utilise les valeurs `performance` globales. Voir [Déploiement](DEPLOYMENT.md) pour les réglages NAS recommandés. Les vignettes sont toujours lues sans mmap et avec le cache SQLite par défaut de 2 Mo.
 
 ---
 

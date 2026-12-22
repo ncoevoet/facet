@@ -5,7 +5,7 @@ from uuid import uuid4
 from PIL import Image
 import pytest
 
-from api import config, database
+from api import config, database, read_pool
 from db.schema import init_database
 
 
@@ -188,17 +188,19 @@ def test_person_only_sorts_when_representative_is_unavailable(crops, monkeypatch
         with database.get_db() as conn, conn:
             conn.execute('UPDATE persons SET representative_face_id=? WHERE id=?', (fid, pid))
     statements = []
-    original_connection = database.get_db_connection
+    original_open = read_pool._open
 
-    def traced_connection():
-        conn = original_connection()
+    def traced_open(path):
+        conn = original_open(path)
         conn.set_trace_callback(statements.append)
         return conn
 
-    monkeypatch.setattr(database, 'get_db_connection', traced_connection)
+    read_pool.close_read_pool()
+    monkeypatch.setattr(read_pool, '_open', traced_open)
     response = client.get(f'/person_thumbnail/{pid}')
     assert response.status_code == 200
     assert response.content == jpeg('red')  # The stored global avatar is the hidden green crop.
+    assert statements
     sorted_faces = [query for query in statements if 'ORDER BY' in query.upper() and 'faces' in query.lower()]
     assert bool(sorted_faces) is not representative_visible
 
