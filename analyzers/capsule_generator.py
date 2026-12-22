@@ -557,6 +557,16 @@ def _deduplicate_capsules(capsules, max_overlap=0.6):
     return kept
 
 
+def _month_date_params(day):
+    """ISO form of an English "March 2024" title date, for the client to localise."""
+    return {"date_month": day.strftime("%Y-%m")}
+
+
+def _range_date_params(start, end):
+    """ISO form of an English "3\u20136 March 2024" title date, for the client to localise."""
+    return {"date_start": start.strftime("%Y-%m-%d"), "date_end": end.strftime("%Y-%m-%d")}
+
+
 def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
     """Generate Journey capsules from GPS data + temporal gaps."""
     cfg = capsule_config.get("journey", {})
@@ -657,6 +667,8 @@ def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
                 title_date = f"{start_date.strftime('%d %B')}\u2013{end_date.strftime('%d %B %Y')}"
         else:
             title_date = month_key
+        date_params = (_range_date_params(start_date, end_date) if month_counts[month_key] > 1
+                       else _month_date_params(start_date))
         trip_id = _stable_id("journey", start_date.isoformat())
 
         photo_paths = [p["path"] for p in trip[:max_photos]]
@@ -666,11 +678,11 @@ def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
 
         if destination:
             title_key = "capsules.journey_title_destination"
-            title_params = {"destination": destination, "date": title_date}
+            title_params = {"destination": destination, "date": title_date, **date_params}
             title = f"Journey to {destination} \u2014 {title_date}"
         else:
             title_key = "capsules.journey_title"
-            title_params = {"date": title_date}
+            title_params = {"date": title_date, **date_params}
             title = f"Journey \u2014 {title_date}"
 
         capsules.append({
@@ -1269,7 +1281,7 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
                     best_photos = time_rows
                     if seed_dt:
                         title_date = seed_dt.strftime("%B %Y")
-                    best_axis = ("time", {"date": title_date})
+                    best_axis = ("time", {"date": title_date, **_month_date_params(seed_dt)})
 
         # --- Visual similarity axis (vectorized, uses pre-loaded matrix) ---
         seed_emb = bytes_to_normalized_embedding(seed["clip_embedding"])

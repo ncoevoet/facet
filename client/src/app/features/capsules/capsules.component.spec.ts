@@ -10,6 +10,13 @@ import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { CapsulesComponent } from './capsules.component';
 import { CapsuleFiltersService } from './capsule-filters.service';
 import { I18N } from '../../core/i18n/keys';
+import enBundle from '../../../../../i18n/translations/en.json';
+import deBundle from '../../../../../i18n/translations/de.json';
+import esBundle from '../../../../../i18n/translations/es.json';
+import frBundle from '../../../../../i18n/translations/fr.json';
+import itBundle from '../../../../../i18n/translations/it.json';
+import ptBundle from '../../../../../i18n/translations/pt.json';
+import zhBundle from '../../../../../i18n/translations/zh.json';
 
 describe('CapsulesComponent', () => {
   let component: CapsulesComponent;
@@ -422,6 +429,116 @@ describe('CapsulesComponent', () => {
       expect(fields.length).toBeGreaterThan(0);
       expect(fields.every(f => !f.classList.contains('ml-2'))).toBe(true);
       view.destroy();
+    });
+  });
+
+  describe('weekday and time-of-day titles', () => {
+    const bundles: Record<string, unknown> = {
+      en: enBundle, de: deBundle, es: esBundle, fr: frBundle, it: itBundle, pt: ptBundle, zh: zhBundle,
+    };
+    const locale = signal('en');
+    const translate = (key: string, vars: Record<string, string> = {}): string => {
+      const found = key.split('.').reduce<unknown>(
+        (node, part) => (node as Record<string, unknown> | undefined)?.[part], bundles[locale()]);
+      return Object.entries(vars).reduce(
+        (text, [name, value]) => text.replaceAll(`{${name}}`, value), String(found ?? key));
+    };
+    const capsule = (type: 'day_of_week' | 'time_of_day', params: Record<string, string>) => ({
+      ...mockCapsulesResponse.capsules[0], type, id: type,
+      title_key: `capsules.${type}_title`, title_params: params,
+    });
+    const titles = async (...capsules: object[]) => {
+      mockApi.get.mockReturnValue(of({ ...mockCapsulesResponse, capsules }));
+      await internals().loadCapsules();
+      return shown();
+    };
+    const shown = () => internals().capsules().map(
+      (c: { title_key: string; title_params: Record<string, string> }) => translate(c.title_key, c.title_params));
+
+    beforeEach(() => {
+      locale.set('en');
+      mockI18n.t.mockImplementation(translate);
+      (mockI18n as { locale?: unknown }).locale = locale;
+    });
+
+    it.each([
+      ['en', 'Best shots: Tuesday', 'Best shots: Golden Morning'],
+      ['fr', 'Meilleures photos\u00a0: mardi', 'Meilleures photos\u00a0: heure dorée du matin'],
+      ['de', 'Die besten Aufnahmen: Dienstag', 'Die besten Aufnahmen: Goldene Stunde am Morgen'],
+      ['es', 'Mejores fotos: martes', 'Mejores fotos: hora dorada de la mañana'],
+      ['it', 'Le foto migliori: martedì', 'Le foto migliori: ora d’oro del mattino'],
+      ['pt', 'Melhores fotos: terça-feira', 'Melhores fotos: hora dourada da manhã'],
+      ['zh', '精选照片：星期二', '精选照片：清晨黄金时刻'],
+    ])('are written in %s', async (lang, day, time) => {
+      locale.set(lang);
+      expect(await titles(
+        capsule('day_of_week', { day: 'Tuesday' }),
+        capsule('time_of_day', { time: 'Golden Morning' }),
+      )).toEqual([day, time]);
+    });
+
+    it('names every time of day and weekday the API sends', async () => {
+      locale.set('fr');
+      const times = ['Golden Morning', 'Morning Light', 'Midday', 'Afternoon', 'Golden Evening', 'Night'];
+      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const result: string[] = await titles(
+        ...times.map(time => capsule('time_of_day', { time })),
+        ...days.map(day => capsule('day_of_week', { day })),
+      );
+      expect(result.map(title => title.split(': ')[1])).toEqual([
+        'heure dorée du matin', 'lumière du matin', 'midi', 'après-midi', 'heure dorée du soir', 'nuit',
+        'dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi',
+      ]);
+    });
+
+    it('keeps the text the API sent for a value it does not know', async () => {
+      locale.set('de');
+      expect(await titles(
+        capsule('day_of_week', { day: 'Caturday' }),
+        capsule('time_of_day', { time: 'Blue Hour' }),
+      )).toEqual(['Die besten Aufnahmen: Caturday', 'Die besten Aufnahmen: Blue Hour']);
+    });
+
+    it('renders the card text and its screen-reader text in the interface language', async () => {
+      locale.set('fr');
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          { provide: ApiService, useValue: mockApi },
+          { provide: AuthService, useValue: mockAuth },
+          { provide: I18nService, useValue: { t: translate, locale, translations: () => ({}) } },
+          { provide: MatSnackBar, useValue: mockSnackBar },
+        ],
+      });
+      const journey = {
+        ...mockCapsulesResponse.capsules[0], type: 'journey', id: 'journey', title_key: 'capsules.journey_title',
+        title_params: { date: 'March 2024', date_start: 'garbage', date_end: '2024-03-06' },
+      };
+      mockApi.get.mockReturnValue(of({
+        ...mockCapsulesResponse, has_more: false,
+        capsules: [journey, capsule('day_of_week', { day: 'Tuesday' })],
+      }));
+      const fixture = TestBed.createComponent(CapsulesComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const expected = [
+        translate('capsules.journey_title', { date: 'March 2024' }),
+        'Meilleures photos\u00a0: mardi',
+      ];
+      const cards = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('[role="button"][tabindex="0"]'));
+      expect(cards.map(card => card.getAttribute('aria-label'))).toEqual(expected);
+      expect(cards.map(card => card.querySelector('img')?.getAttribute('alt'))).toEqual(expected);
+      expect(cards.map(card => card.querySelector('span.truncate')?.textContent?.trim())).toEqual(expected);
+      fixture.destroy();
+    });
+
+    it('follows a language switch without reloading', async () => {
+      await titles(capsule('day_of_week', { day: 'Tuesday' }), capsule('time_of_day', { time: 'Night' }));
+      locale.set('es');
+      expect(shown()).toEqual(['Mejores fotos: martes', 'Mejores fotos: noche']);
+      expect(mockApi.get).toHaveBeenCalledTimes(1);
     });
   });
 });

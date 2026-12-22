@@ -1,4 +1,4 @@
-import { Component, inject, signal, effect, untracked, OnDestroy, afterNextRender, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, signal, computed, effect, untracked, OnDestroy, afterNextRender, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -11,6 +11,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { CapsuleFiltersService } from './capsule-filters.service';
+import { localizeCapsule } from './capsule-title';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { DateRangeFilterComponent } from '../../shared/components/date-range-filter/date-range-filter.component';
 import { ThumbnailUrlPipe, ThumbnailSrcsetPipe } from '../../shared/pipes/thumbnail-url.pipe';
@@ -94,11 +95,12 @@ interface CapsulesResponse {
 
     <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
       @for (capsule of capsules(); track capsule.id) {
+        @let cardTitle = capsule.title_key | translate:capsule.title_params;
         <div
           class="group flex flex-col rounded-xl overflow-hidden bg-[var(--mat-sys-surface-container)] hover:shadow-lg transition-shadow cursor-pointer text-left w-full"
           role="button"
           tabindex="0"
-          [attr.aria-label]="capsule.title"
+          [attr.aria-label]="cardTitle"
           (click)="playCapsule(capsule)"
           (keydown.enter)="onCardKeydown($event, capsule)"
           (keydown.space)="onCardKeydown($event, capsule, true)"
@@ -106,10 +108,10 @@ interface CapsulesResponse {
           @if (capsule.cover_photo_path) {
             <div class="relative w-full aspect-[4/3] overflow-hidden">
               <img [src]="capsule.cover_photo_path | thumbnailUrl:320:capsule.preview_revision" [srcset]="capsule.cover_photo_path | thumbnailSrcset:capsule.preview_revision" sizes="(min-width: 1280px) 17vw, (min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 34vw, 50vw"
-                   [alt]="capsule.title" loading="lazy" decoding="async"
+                   [alt]="cardTitle" loading="lazy" decoding="async"
                    class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
               <div class="absolute inset-x-0 top-0 z-[5] flex items-start gap-1 bg-gradient-to-b from-black/70 to-transparent px-2 pt-1.5 pb-4 pointer-events-none">
-                <span class="text-white text-xs font-medium truncate">{{ capsule.title_key | translate:capsule.title_params }}</span>
+                <span class="text-white text-xs font-medium truncate">{{ cardTitle }}</span>
               </div>
               <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
               <div class="absolute bottom-2 right-2">
@@ -120,7 +122,7 @@ interface CapsulesResponse {
             <div class="relative w-full aspect-[4/3] flex items-center justify-center overflow-hidden bg-[var(--mat-sys-surface-container-high)]">
               <mat-icon class="!text-4xl !w-10 !h-10 opacity-30">{{ capsule.icon }}</mat-icon>
               <div class="absolute inset-x-0 top-0 z-[5] flex items-start gap-1 bg-gradient-to-b from-black/70 to-transparent px-2 pt-1.5 pb-4 pointer-events-none">
-                <span class="text-white text-xs font-medium truncate">{{ capsule.title_key | translate:capsule.title_params }}</span>
+                <span class="text-white text-xs font-medium truncate">{{ cardTitle }}</span>
               </div>
             </div>
           }
@@ -198,7 +200,13 @@ export class CapsulesComponent implements OnDestroy {
   private readonly capsulesToolbar = viewChild<TemplateRef<unknown>>('capsulesToolbar');
   private readonly scrollSentinel = viewChild(InfiniteScrollDirective);
 
-  protected readonly capsules = signal<Capsule[]>([]);
+  private readonly loadedCapsules = signal<Capsule[]>([]);
+  private readonly titleContext = {
+    locale: () => this.i18n.locale(),
+    t: (key: string) => this.i18n.t(key),
+  };
+  /** Titles are rewritten when the interface language changes. */
+  protected readonly capsules = computed(() => this.loadedCapsules().map(c => localizeCapsule(c, this.titleContext)));
   protected readonly loading = signal(false);
   protected readonly hasMore = signal(false);
   protected readonly total = signal(0);
@@ -319,16 +327,15 @@ export class CapsulesComponent implements OnDestroy {
         }),
       );
       if (this.destroyed || request !== this.capsuleRequest) return;
-      const resolved = res.capsules.map(c => this.resolveParams(c));
       // Compare the page this response is FOR, not the current field: a slow
       // page-2 answer landing after a regenerate must not replace the grid.
       if (page === 1) {
         // Regeneration may change the photos behind the same capsule ID.
         if (refresh) this.invalidatePlayback();
-        this.capsules.set(resolved);
+        this.loadedCapsules.set(res.capsules);
         this.loadError.set(false);
       } else {
-        this.capsules.update(prev => [...prev, ...resolved]);
+        this.loadedCapsules.update(prev => [...prev, ...res.capsules]);
       }
       this.hasMore.set(res.has_more);
       this.total.set(res.total);
@@ -345,7 +352,7 @@ export class CapsulesComponent implements OnDestroy {
         this.currentPage = page - 1;
         this.snackBar.open(this.i18n.t(I18N.capsules.load_error), '', { duration: 3000 });
       } else {
-        this.capsules.set([]);
+        this.loadedCapsules.set([]);
         this.total.set(0);
         this.hasMore.set(false);
         this.loadError.set(true);
@@ -511,21 +518,6 @@ export class CapsulesComponent implements OnDestroy {
       clearTimeout(this.transitionTimer);
       this.transitionTimer = null;
     }
-  }
-
-  /** Resolve i18n-dependent title params (e.g. translate season names). */
-  private resolveParams(capsule: Capsule): Capsule {
-    if ((capsule.type === 'seasonal' || capsule.type === 'favorites') && capsule.title_params['season']) {
-      const seasonKey = 'capsules.season_' + capsule.title_params['season'];
-      return {
-        ...capsule,
-        title_params: {
-          ...capsule.title_params,
-          season: this.i18n.t(seasonKey),
-        },
-      };
-    }
-    return capsule;
   }
 
   private shuffleArray<T>(arr: T[]): void {
