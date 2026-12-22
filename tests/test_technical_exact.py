@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from analyzers import technical
+from analyzers.composition import CompositionAnalyzer
 from analyzers.image_cache import ImageCache
 from analyzers.technical import TechnicalAnalyzer
 from tests import _technical_reference as ref
@@ -142,6 +143,46 @@ def test_contrast_score_is_identical_after_its_own_rounding(name, use_cache):
         assert_identical(new[1], old[1], f'{name}: ')
     else:
         assert new[1] is old[1]
+
+
+@pytest.mark.parametrize('name', sorted(IMAGES))
+@pytest.mark.parametrize('use_cache', [True, False])
+def test_mean_saturation_equals_the_plane_mean(name, use_cache):
+    img = IMAGES[name]
+    mean = np.mean(cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[:, :, 1])
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    assert _bits(technical._mean_saturation(hsv, technical.hue_sat_histogram(hsv))) == _bits(mean)
+    assert_identical(TechnicalAnalyzer.detect_monochrome(img, cache=ImageCache(img) if use_cache else None),
+                     {'is_monochrome': 1 if mean / 255.0 < 0.1 else 0, 'mean_saturation': round(mean / 255.0, 4)})
+
+
+def test_mean_saturation_reads_the_plane_when_a_bin_overflows_float32():
+    """2**24 + 1 pixels of one colour: calcHist reports 2**24, the lowest count that can be wrong."""
+    hsv = np.full((257, 65281, 3), (90, 201, 130), dtype=np.uint8)
+    hist = technical.hue_sat_histogram(hsv)
+    assert int(hist.max()) == 1 << 24 == hsv.shape[0] * hsv.shape[1] - 1
+    assert technical._mean_saturation(hsv, hist) == 201.0
+
+
+@pytest.mark.parametrize('use_cache', [True, False])
+@pytest.mark.parametrize('levels, median', [
+    ((101, 104), 102.5),         # even count, two middle values: their mean, neither of them
+    ((0, 101, 104, 255), 102.5),
+    ((40, 41, 200), 41.0),       # odd count of levels, each on an even number of rows
+])
+def test_subject_region_canny_thresholds_follow_np_median(monkeypatch, levels, median, use_cache):
+    gray = np.repeat(np.array(levels, np.uint8), 12)[:, None].repeat(30, axis=1)
+    img = _bgr(gray)
+    assert np.array_equal(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), gray) and np.median(gray) == median
+    seen, real_canny = [], cv2.Canny
+
+    def spy_canny(image, lower, upper):
+        seen.append((lower, upper))
+        return real_canny(image, lower, upper)
+
+    monkeypatch.setattr(cv2, 'Canny', spy_canny)
+    CompositionAnalyzer.detect_subject_region(img, cache=ImageCache(img) if use_cache else None)
+    assert seen == [(int(0.5 * median), int(min(255, 1.5 * median)))]
 
 
 def test_two_pixel_wide_image_yields_inf_with_a_numpy_warning_not_zero_division():
@@ -355,21 +396,21 @@ def test_replaced_metrics_do_not_call_np_percentile_or_np_std(monkeypatch):
 
 def test_noise_and_laplacian_use_16_bit_signed_outputs(monkeypatch):
     seen = {}
-    real_filter2d, real_laplacian = cv2.filter2D, cv2.Laplacian
+    real_sep_filter2d, real_laplacian = cv2.sepFilter2D, cv2.Laplacian
 
-    def spy_filter2d(src, ddepth, *args, **kwargs):
-        seen['filter2D'] = ddepth
-        return real_filter2d(src, ddepth, *args, **kwargs)
+    def spy_sep_filter2d(src, ddepth, *args, **kwargs):
+        seen['sepFilter2D'] = ddepth
+        return real_sep_filter2d(src, ddepth, *args, **kwargs)
 
     def spy_laplacian(src, ddepth, *args, **kwargs):
         seen['Laplacian'] = ddepth
         return real_laplacian(src, ddepth, *args, **kwargs)
 
     img = IMAGES['noise_64x64']
-    monkeypatch.setattr(cv2, 'filter2D', spy_filter2d)
+    monkeypatch.setattr(cv2, 'sepFilter2D', spy_sep_filter2d)
     monkeypatch.setattr(cv2, 'Laplacian', spy_laplacian)
     TechnicalAnalyzer.get_noise_estimate(img, cache=ImageCache(img))
-    assert seen == {'filter2D': cv2.CV_16S, 'Laplacian': cv2.CV_16S}
+    assert seen == {'sepFilter2D': cv2.CV_16S, 'Laplacian': cv2.CV_16S}
 
 
 def _peak_bytes(fn):

@@ -1,6 +1,6 @@
 """Check the S3 replacements in analyzers.technical / analyzers.image_cache on real photos (spec S3, SC5).
 
-usage: verify_technical_exact.py [--photos DIR] [--expect N] [--reps N]
+usage: verify_technical_exact.py [--photos DIR] [--expect N] [--reps N] [--base DIR]
 env:   PERF_REPO   (required) checkout whose analyzers are checked
 
 For every photo in DIR (default D:\\facet-scratch\\perf2\\photos) decodes it with the repo's
@@ -14,6 +14,11 @@ load_image_from_path and compares, against the frozen reference in tests/_techni
 Then times the four computations together (Laplacian variance + dynamic range + noise + contrast,
 grey/HSV already built in both arms) as new/reference over --reps repetitions (default 3, medians of
 per-repetition means) and requires ratio <= 0.25.
+
+With --base DIR (another checkout, or any folder holding its analyzers/ package) it also runs every
+analyzer call of the scan's analyze stage (technical, composition, form) from both checkouts, on each
+photo and on generated files (grey, 16-bit, tiny, odd-sized, flat, extreme aspect), and requires every
+returned value to have the same type and the same bytes.
 
 Exit codes: 0 only when `compared N photos` was printed with N >= --expect (default 49), nothing
 differed and the ratio is <= 0.25; 1 on any difference or a ratio above 0.25; 2 when fewer than
@@ -37,6 +42,7 @@ import time  # noqa: E402
 
 RATIO_LIMIT = 0.25
 LAPLACIAN_REL_TOL = 1e-12
+STAGE_MODULES = ('image_cache', 'technical', 'composition', 'form_facet')
 
 
 def _identical(new, old):
@@ -55,7 +61,121 @@ def _identical(new, old):
     return None
 
 
+def _load_analyzers(root):
+    """The analyzers package of another checkout, leaving REPO's in ``sys.modules``."""
+    import importlib
+    ours = {n: m for n, m in sys.modules.items() if n.split('.')[0] == 'analyzers'}
+    for name in ours:
+        del sys.modules[name]
+    sys.path.insert(0, root)
+    try:
+        loaded = {n: importlib.import_module('analyzers.' + n) for n in STAGE_MODULES}
+    finally:
+        sys.path.remove(root)
+        for name in [n for n in sys.modules if n.split('.')[0] == 'analyzers']:
+            del sys.modules[name]
+        sys.modules.update(ours)
+    for module in loaded.values():
+        if os.path.commonpath([os.path.realpath(module.__file__), os.path.realpath(root)]) != os.path.realpath(root):
+            raise SystemExit('module %s is not under --base %s' % (module.__file__, root))
+    return loaded
+
+
+def _analyze(modules, pil, img):
+    """The analyzer calls of ``_load_one_untimed`` (processing/multi_pass.py), in its order."""
+    tech = modules['technical'].TechnicalAnalyzer()
+    composition = modules['composition'].CompositionAnalyzer
+    height, width = img.shape[:2]
+    cache = modules['image_cache'].ImageCache(img)
+    return {
+        'laplacian_variance': cache.laplacian_variance,
+        'sharpness': tech.get_sharpness_data(img, cache=cache),
+        'color': tech.get_color_harmony_data(img, cache=cache),
+        'histogram': tech.get_histogram_data(img, cache=cache),
+        'mono': tech.detect_monochrome(img, cache=cache),
+        'dynamic_range': tech.get_dynamic_range(img, cache=cache),
+        'noise': tech.get_noise_estimate(img, cache=cache),
+        'contrast': tech.get_contrast_score(img, cache=cache),
+        'subject_region': composition.detect_subject_region(img, cache=cache),
+        'placement': composition.get_placement_data(None, width, height, None, img, cache=cache),
+        'leading_lines': composition.detect_leading_lines(img, cache=cache),
+        'form': modules['form_facet'].compute_form_metrics(pil),
+    }
+
+
+def _values(result, prefix=''):
+    """Flatten nested dicts to ``{name: (type, exact bytes)}``."""
+    flat = {}
+    for key, value in result.items():
+        if isinstance(value, dict):
+            flat.update(_values(value, prefix + key + '.'))
+        else:
+            exact = struct.pack('<d', float(value)) if isinstance(value, float) else repr(value)
+            flat[prefix + key] = (type(value).__name__, exact)
+    return flat
+
+
+def _write_edge_cases(folder):
+    """Generated files the photo set does not cover, decoded by the same loader as the photos."""
+    import numpy as np
+    from PIL import Image
+    rng = np.random.default_rng(20261222)
+
+    def noise(height, width):
+        return rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
+
+    arrays = {
+        'grey_8bit': rng.integers(0, 256, (301, 400), dtype=np.uint8),
+        'grey_16bit': rng.integers(0, 65536, (300, 401), dtype=np.uint16),
+        'grey_ramp_16bit': np.tile(np.linspace(0, 65535, 640).astype(np.uint16), (480, 1)),
+        'aspect_3000x7': noise(7, 3000), 'aspect_5x2500': noise(2500, 5),
+        'two_colours': np.repeat(np.array([[[200, 30, 30]] * 90 + [[20, 60, 220]] * 91], np.uint8), 120, axis=0),
+        'form_size_512x512': noise(512, 512), 'form_size_512x341': noise(341, 512),
+    }
+    for height, width in ((1, 1), (1, 2), (2, 1), (2, 2), (3, 3), (5, 5), (1, 64), (64, 1), (2, 31), (17, 23),
+                          (37, 53), (64, 64), (333, 211), (767, 1025)):
+        arrays['noise_%dx%d' % (width, height)] = noise(height, width)
+    for name, colour in (('black', (0, 0, 0)), ('white', (255, 255, 255)), ('grey', (128, 128, 128)),
+                         ('red', (255, 0, 0)), ('teal', (10, 130, 120))):
+        arrays['flat_' + name] = np.full((240, 321, 3), colour, np.uint8)
+    # Above 2**24 pixels in one histogram bin, where calcHist's float32 counts stop being exact.
+    arrays['flat_teal_17mp'] = np.full((4111, 4111, 3), (10, 130, 120), np.uint8)
+    arrays['flat_grey_17mp'] = np.full((4111, 4111, 3), 90, np.uint8)
+    for name, array in arrays.items():
+        Image.fromarray(array).save(os.path.join(folder, name + '.png'), compress_level=1)
+    return sorted(arrays)
+
+
+def _compare_with_base(base, photos, names):
+    """Print and return the differences between the analyzers of ``base`` and of REPO."""
+    import importlib
+    import tempfile
+    import numpy as np
+    from utils import load_image_from_path
+    ours = {n: importlib.import_module('analyzers.' + n) for n in STAGE_MODULES}
+    theirs = _load_analyzers(os.path.abspath(base))
+    failures, compared, values = [], 0, 0
+    with tempfile.TemporaryDirectory() as folder:
+        edge = _write_edge_cases(folder)
+        files = [os.path.join(photos, n) for n in names] + [os.path.join(folder, n + '.png') for n in edge]
+        for path in files:
+            pil, img = load_image_from_path(path)
+            if img is None:
+                failures.append('%s: could not be decoded' % os.path.basename(path))
+                continue
+            with np.errstate(all='ignore'):
+                new, old = _values(_analyze(ours, pil, img)), _values(_analyze(theirs, pil, img))
+            failures += ['%s %s: %s vs %s' % (os.path.basename(path), key, new.get(key), old.get(key))
+                         for key in sorted(new.keys() | old.keys()) if new.get(key) != old.get(key)]
+            compared += 1
+            values += len(old)
+    print('compared the whole stage with %s: %d photos, %d generated files, %d values, %d differ'
+          % (base, len(names), len(edge), values, len(failures)))
+    return failures
+
+
 def main(argv):
+    base = None
     photos = r'D:\facet-scratch\perf2\photos'
     expect = 49
     reps = 3
@@ -67,6 +187,8 @@ def main(argv):
             expect = int(argv[i + 1])
         elif argv[i] == '--reps':
             reps = int(argv[i + 1])
+        elif argv[i] == '--base':
+            base = argv[i + 1]
         else:
             print(__doc__)
             return 2
@@ -121,6 +243,8 @@ def main(argv):
     print('compared %d photos' % compared)
     if inputs:
         print('max laplacian_variance relative difference: %.3g' % max(r for *_x, r in inputs))
+    if base:
+        failures += _compare_with_base(base, photos, names)
     for line in failures[:20]:
         print('DIFF', line)
 

@@ -1654,7 +1654,7 @@ class ChunkedMultiPassProcessor:
             contrast_data = tech_analyzer.get_contrast_score(img_cv, cache=cache)
             # Only the technical metrics above read the HSV plane; later stages
             # use gray and laplacian_variance. Free it: ~60 MB per 20 MP image.
-            cache.hsv = None
+            cache.hsv = cache.hue_sat_histogram = None
 
             # Rule-based composition is a pure function of the pixels and the config
             # (no face bbox exists at this point), so it runs here, in the pool, rather

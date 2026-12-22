@@ -7,7 +7,8 @@ Rule-of-thirds, golden ratio, leading lines detection.
 import cv2
 import numpy as np
 
-from analyzers.image_cache import ImageCache
+from analyzers.image_cache import ImageCache, gray_histogram
+from analyzers.technical import histogram_percentile
 
 
 class CompositionAnalyzer:
@@ -31,8 +32,10 @@ class CompositionAnalyzer:
         h, w = img_cv.shape[:2]
         gray = cache.gray if cache is not None else cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
 
-        # Adaptive Canny with relaxed thresholds
-        median_val = np.median(gray)
+        # Adaptive Canny with relaxed thresholds. The 50th percentile is np.median(gray) bit for
+        # bit, the mean of the two middle pixels for an even count included.
+        hist = cache.gray_histogram if cache is not None else gray_histogram(gray)
+        median_val = histogram_percentile(hist, 50)
         lower = int(max(0, 0.5 * median_val))
         upper = int(min(255, 1.5 * median_val))
         edges = cv2.Canny(gray, lower, upper)
