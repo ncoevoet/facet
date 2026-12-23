@@ -9,6 +9,7 @@ import { NavigationCancel, NavigationStart, Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
+import type { components } from '../../core/api/schema';
 import type { RelatedFilesResponse } from '../../core/api/types';
 import { makePhoto } from '../../../testing/photo.fixture';
 import { PhotoRelatedFilesComponent } from './photo-related-files.component';
@@ -25,12 +26,15 @@ describe('PhotoRelatedFilesComponent', () => {
   };
   /** Only the photo itself on disk, and no notice to give. */
   const alone: RelatedFilesResponse = { ...response, basename_sidecar_unverified: false, files: [primary] };
-  let auth: { status: ReturnType<typeof signal<object | null>>; session: () => string | null; token: string };
+  const versionGroup: components['schemas']['LogicalAssetContext'] = {
+    asset: { asset_id: 'a'.repeat(32), revision: 1, primary_path: '/shot.jpg', members: [] }, can_group: false, candidates: [],
+  };
+  let auth: { status: ReturnType<typeof signal<object | null>>; session: () => string | null; isEdition: () => boolean; token: string };
   let events: Subject<NavigationStart | NavigationCancel>;
   let http: HttpTestingController;
   beforeEach(() => {
     const status = signal<object | null>({ user_id: 'alice' });
-    auth = { status, session: computed(() => (status() as { user_id?: string } | null)?.user_id ?? null), token: 'one' };
+    auth = { status, session: computed(() => (status() as { user_id?: string } | null)?.user_id ?? null), isEdition: () => true, token: 'one' };
     events = new Subject();
     TestBed.configureTestingModule({
       imports: [PhotoRelatedFilesComponent],
@@ -86,12 +90,69 @@ describe('PhotoRelatedFilesComponent', () => {
   it('keeps the section for a photo alone on disk that belongs to a version group', () => {
     const { fixture, root, trigger } = render();
     related().flush(alone); fixture.detectChanges();
-    logical().flush({ asset: { id: 'a'.repeat(32), primary_path: '/shot.jpg', members: [] }, can_group: false, candidates: [] });
-    fixture.detectChanges();
+    logical().flush(versionGroup); fixture.detectChanges();
     expect(root.querySelector('mat-expansion-panel[data-related-files]')).not.toBeNull();
     trigger().click(); fixture.detectChanges();
     expect(root.querySelectorAll('li')).toHaveLength(0);
     expect(root.querySelector('[data-logical-asset]')).not.toBeNull();
+  });
+
+  it.each<Partial<RelatedFilesResponse>>([
+    { inventory_state: 'unavailable' }, { multiple_raw_candidates: true }, { basename_sidecar_unverified: true },
+  ])('keeps the section for a photo alone on disk when there is a notice to give: %o', notice => {
+    const { fixture, root } = render();
+    related().flush({ ...alone, ...notice }); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel[data-related-files]')).not.toBeNull();
+  });
+
+  it('keeps the section when the version group cannot be read, which offers its own retry once open', () => {
+    const { fixture, root, trigger } = render();
+    related().flush(alone); fixture.detectChanges();
+    logical().flush({}, { status: 503, statusText: 'Unavailable' }); fixture.detectChanges();
+    trigger().click(); fixture.detectChanges();
+    logical().flush({}, { status: 503, statusText: 'Unavailable' }); fixture.detectChanges();
+    expect(root.querySelector('[data-logical-asset] [role="alert"]')).not.toBeNull();
+  });
+
+  it.each(['missing', 'link', 'unavailable'] as const)('lists the photo itself when its own file is %s', state => {
+    const { fixture, root, trigger } = render();
+    related().flush({ ...alone, inventory_state: 'unavailable', files: [{ ...primary, state }] }); fixture.detectChanges();
+    trigger().click(); fixture.detectChanges();
+    expect(root.querySelectorAll('li')).toHaveLength(1);
+    expect(root.querySelector('li')!.textContent).toContain('related_files.photo');
+    expect(root.querySelector('li')!.textContent).toContain('related_files.' + state);
+    expect(root.querySelector('li')!.textContent).not.toContain('related_files.indexed');
+  });
+
+  it('closes the section it hides, so later edits of the photo do not read it', () => {
+    const { fixture, root, trigger } = render();
+    const edit = () => { fixture.componentRef.setInput('photo', makePhoto({ path: '/shot.jpg' })); fixture.detectChanges(); };
+    related().flush(alone); fixture.detectChanges();
+    logical().flush(versionGroup); fixture.detectChanges();
+    trigger().click(); fixture.detectChanges();
+    logical().flush(versionGroup); fixture.detectChanges();
+    edit(); related().flush(alone); fixture.detectChanges();
+    http.match(request => request.url.startsWith('/api/logical_assets/by-photo')).forEach(request => request.flush({ ...versionGroup, asset: null })); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).toBeNull();
+    edit();
+    http.expectNone('/api/photo/related_files?path=/shot.jpg');
+  });
+
+  it('asks for the version group of each photo anew and drops the read of the one left behind', () => {
+    const { fixture, root } = render();
+    const show = (path: string) => { fixture.componentRef.setInput('photo', makePhoto({ path })); fixture.detectChanges(); };
+    related().flush(alone); fixture.detectChanges();
+    const left = logical();
+    show('/next.jpg');
+    expect(left.cancelled).toBe(true);
+    related('/next.jpg').flush(alone); fixture.detectChanges();
+    logical('/next.jpg').flush(versionGroup); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).not.toBeNull();
+    show('/last.jpg');
+    related('/last.jpg').flush(alone); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).toBeNull();
+    logical('/last.jpg').flush({ ...versionGroup, asset: null }); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).toBeNull();
   });
 
   it('reads again after an edit of the photo only once the section is open', () => {
@@ -102,7 +163,10 @@ describe('PhotoRelatedFilesComponent', () => {
     trigger().click(); fixture.detectChanges();
     related().flush({ ...response, files: [primary, response.files[1]] }); fixture.detectChanges();
     expect(root.querySelectorAll('li')).toHaveLength(1); expect(isOpen(root)).toBe(true);
-    edit(); related().flush(response); fixture.detectChanges();
+    edit();
+    const reread = related();
+    expect(root.querySelector('mat-expansion-panel'), 'the section stays while it is read again').not.toBeNull();
+    reread.flush(response); fixture.detectChanges();
     expect(root.querySelectorAll('li')).toHaveLength(2);
   });
 
@@ -140,6 +204,18 @@ describe('PhotoRelatedFilesComponent', () => {
     related().flush(response); fixture.detectChanges();
     expect(isOpen(root)).toBe(false);
     trigger().click(); fixture.detectChanges(); expect(root.textContent).toContain('shot.CR2');
+  });
+
+  it('asks again for the version group when its answer arrives under a rotated credential', () => {
+    const { fixture, root } = render();
+    const alone = { ...response, files: [] };
+    related().flush(alone); fixture.detectChanges();
+    const group = logical();
+    auth.token = 'two'; group.flush(versionGroup); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).toBeNull();
+    related().flush(alone); fixture.detectChanges();
+    logical().flush(versionGroup); fixture.detectChanges();
+    expect(root.querySelector('mat-expansion-panel')).not.toBeNull();
   });
 
   it('renders inventory warnings, every candidate label and relays logical changes', () => {
