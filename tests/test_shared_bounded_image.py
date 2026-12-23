@@ -8,7 +8,7 @@ pins four things:
 
 * the shared image yields the SAME tensor / image the consumer would have built itself;
 * ``aesthetic_v25`` and ``deqa`` keep the full-resolution image;
-* a photo whose resize fails degrades to the full-resolution image;
+* a photo whose resize fails, or that is within the bound, gives the full-resolution image;
 * a plan that never reads the bounded image does not pay for it.
 """
 
@@ -27,6 +27,7 @@ from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
 from utils.image_bounds import (  # noqa: E402
     MAX_INFERENCE_SIZE, bound_to_inference_size, liqe_input_too_small,
 )
+from utils.photo_pixels import as_pil  # noqa: E402
 
 
 class _FakeModelManager:
@@ -76,6 +77,11 @@ def _load(proc, paths):
     return images
 
 
+def _handed(data):
+    """What a consumer of the shared image gets from one entry."""
+    return ChunkedMultiPassProcessor._bounded_or_full(data)
+
+
 def _pyiqa_scorer(device="cpu"):
     from models.pyiqa_scorer import PyIQAScorer
     scorer = PyIQAScorer.__new__(PyIQAScorer)
@@ -98,10 +104,9 @@ class TestSharedImageEqualsWhatTheConsumerBuilds:
         scorer = _pyiqa_scorer(device)
         for path in jpegs:
             data = images[path]
-            assert data["bounded"] is not None
             assert torch.equal(
-                scorer._preprocess_image(data["bounded"]),
-                scorer._preprocess_image(data["pil"]),
+                scorer._preprocess_image(_handed(data)),
+                scorer._preprocess_image(data["pixels"]),
             ), path
         three_two = scorer._preprocess_image(images[jpegs[3]]["bounded"])
         assert tuple(three_two.shape[-2:]) == ((672, 1024) if device == "mps" else (682, 1024))
@@ -112,37 +117,36 @@ class TestSharedImageEqualsWhatTheConsumerBuilds:
         for path in jpegs:
             data = images[path]
             assert np.array_equal(
-                np.asarray(q._prepare(data["bounded"])), np.asarray(q._prepare(data["pil"])),
+                np.asarray(q._prepare(as_pil(_handed(data)))), np.asarray(q._prepare(as_pil(data["pixels"]))),
             ), path
 
     def test_the_bounded_image_is_the_inference_bound(self, jpegs):
         images = _load(_processor(), jpegs)
-        sizes = {p.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]: images[p]["bounded"].size for p in jpegs}
+        sizes = {p.rsplit("\\", 1)[-1].rsplit("/", 1)[-1]: _handed(images[p]).size for p in jpegs}
         assert sizes["landscape.jpg"] == (1024, 768)
         assert sizes["portrait.jpg"] == (768, 1024)
         assert sizes["small.jpg"] == (1024, 700)
         assert sizes["three_two.jpg"] == (1024, 682)
 
-    def test_a_photo_within_the_bound_shares_the_full_image_object(self, jpegs):
-        small = jpegs[2]
-        images = _load(_processor(), [small])
-        assert images[small]["bounded"] is images[small]["pil"]
+    def test_a_photo_within_the_bound_keeps_no_second_image(self, jpegs):
+        images = _load(_processor(), jpegs)
+        assert [images[path]["bounded"] is None for path in jpegs] == [False, False, True, False]
 
     def test_liqe_size_check_agrees_for_both_images(self, jpegs):
         images = _load(_processor(), jpegs)
         for path in jpegs:
             data = images[path]
-            assert liqe_input_too_small(*data["bounded"].size) == liqe_input_too_small(*data["pil"].size)
+            assert liqe_input_too_small(*_handed(data).size) == liqe_input_too_small(*data["pixels"].size)
 
     def test_worker_pool_produces_the_same_bounded_image(self, jpegs):
         sequential = _load(_processor(load_workers=1), jpegs)
         parallel = _load(_processor(load_workers=4), jpegs)
         for path in jpegs:
-            assert np.array_equal(np.asarray(sequential[path]["bounded"]), np.asarray(parallel[path]["bounded"]))
+            assert np.array_equal(*(np.asarray(as_pil(_handed(images[path]))) for images in (sequential, parallel)))
 
 
 class TestDegenerateAspect:
-    def test_a_failed_resize_stores_none_and_the_pass_falls_back_to_pil(self, tmp_path):
+    def test_a_failed_resize_stores_none_and_the_pass_falls_back_to_the_pixels(self, tmp_path):
         # 20000x1: int(1 * 0.0512) == 0, so the LANCZOS resize raises.
         path = _noise_jpeg(tmp_path / "strip.jpg", (20000, 1), 4)
         with pytest.raises(ValueError):
@@ -159,7 +163,7 @@ class TestDegenerateAspect:
         results = {path: {}}
         proc._pass_pyiqa(scorer, "topiq", images, results)
         handed = scorer.score_batch.call_args[0][0]
-        assert handed[0] is images[path]["pil"]
+        assert handed[0] is images[path]["pixels"]
 
 
 class _Recorder:
@@ -183,7 +187,7 @@ class _Recorder:
 
 
 def _entry():
-    return {"pil": object(), "bounded": object()}
+    return {"pixels": object(), "bounded": object()}
 
 
 class TestPassesHandTheRightImage:
@@ -201,14 +205,14 @@ class TestPassesHandTheRightImage:
         images = {"a": _entry(), "b": _entry()}
         stub = _Recorder()
         proc._pass_pyiqa(stub, model, images, {"a": {}, "b": {}})
-        assert [x is images[p]["pil"] for x, p in zip(stub.batch, "ab")] == [True, True]
+        assert [x is images[p]["pixels"] for x, p in zip(stub.batch, "ab")] == [True, True]
 
-    def test_a_none_bounded_image_falls_back_to_pil(self):
+    def test_a_none_bounded_image_falls_back_to_the_pixels(self):
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
-        images = {"a": {"pil": object(), "bounded": None}, "b": _entry()}
+        images = {"a": {"pixels": object(), "bounded": None}, "b": _entry()}
         stub = _Recorder()
         proc._pass_pyiqa(stub, "topiq", images, {"a": {}, "b": {}})
-        assert stub.batch[0] is images["a"]["pil"]
+        assert stub.batch[0] is images["a"]["pixels"]
         assert stub.batch[1] is images["b"]["bounded"]
 
     @pytest.mark.parametrize("model", ["qrealign", "qrealign_quality"])
@@ -220,13 +224,13 @@ class TestPassesHandTheRightImage:
         proc._pass_qrealign(stub, model, images, {"a": {}})
         assert stub.single == [images["a"]["bounded"]]
 
-    def test_qrealign_falls_back_to_pil_when_bounded_is_none(self):
+    def test_qrealign_falls_back_to_the_pixels_when_bounded_is_none(self):
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
         proc._qrealign_is_primary = lambda: False
-        images = {"a": {"pil": object(), "bounded": None}}
+        images = {"a": {"pixels": object(), "bounded": None}}
         stub = _Recorder()
         proc._pass_qrealign(stub, "qrealign", images, {"a": {}})
-        assert stub.single == [images["a"]["pil"]]
+        assert stub.single == [images["a"]["pixels"]]
 
     def test_the_full_resolution_set_is_named_once(self):
         assert set(ChunkedMultiPassProcessor.FULL_RES_IQA_MODELS) == {"aesthetic_v25", "deqa"}

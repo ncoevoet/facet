@@ -1,7 +1,10 @@
 """BiRefNet on OpenVINO: when it is used, what is kept of the conversion, and PyTorch taking over."""
 
+import io
 import logging
 import os
+import shutil
+import stat
 import sys
 import threading
 import time
@@ -21,13 +24,23 @@ pytest.importorskip("transformers")
 from torch import nn  # noqa: E402
 
 import diagnostics  # noqa: E402
+from api import model_cache  # noqa: E402
+from api.routers import saliency  # noqa: E402
 from models import saliency_openvino  # noqa: E402
-from models.saliency_openvino import MODEL_FILE, UNFINISHED_KEPT_SECONDS, UNFINISHED_PREFIX  # noqa: E402
+from models.saliency_openvino import (  # noqa: E402
+    CHECKSUM_FILE,
+    MODEL_FILE,
+    PREPARED_NEEDS_FREE_BYTES,
+    UNFINISHED_KEPT_SECONDS,
+    UNFINISHED_PREFIX,
+)
 from models.saliency_scorer import SaliencyScorer  # noqa: E402
+from tests.conftest import wait_until  # noqa: E402
 
 SIDE = 32
 #: What PyTorch 2.16 removed from torch.jit, as far as a conversion could want it.
 GONE_FROM_TORCH_JIT = ("trace", "trace_module", "script", "freeze", "load", "save")
+PREPARED = b"prepared model"
 
 
 class _TorchModel(nn.Module):
@@ -52,6 +65,10 @@ class _FakeOpenVINO(types.ModuleType):
         self.steps, self.configs = [], []
         self.busy, self.pause = threading.Lock(), 0
         self.on_compile = lambda: None
+        self.processor = {"FULL_DEVICE_NAME": "Test CPU", "OPTIMIZATION_CAPABILITIES": ["FP32"],
+                          "RANGE_FOR_STREAMS": (1, 12)}
+        self.disk_full, self.refuses = False, False
+        self.read = []
 
     def _step(self, name):
         self.steps.append(name)
@@ -76,7 +93,24 @@ class _FakeOpenVINO(types.ModuleType):
         self.on_compile()
         self.configs.append(config)
         self._step("compile")
-        return types.SimpleNamespace(create_infer_request=lambda: types.SimpleNamespace(infer=self.infer))
+        from_cache = "CACHE_DIR" in config and self._cached(Path(config["CACHE_DIR"]) / "1234.blob")
+        return types.SimpleNamespace(create_infer_request=lambda: types.SimpleNamespace(infer=self.infer),
+                                     get_property=lambda name: {"LOADED_FROM_CACHE": from_cache}[name])
+
+    def _cached(self, blob):
+        """As OpenVINO does it: a file that is there is run unchecked, and a new one is read-only."""
+        if blob.exists() and not self.refuses:
+            self.read.append(blob.read_bytes())
+            return True
+        if not self.disk_full:
+            blob.unlink(missing_ok=True)
+            blob.write_bytes(PREPARED)
+            blob.chmod(stat.S_IREAD)
+        return False
+
+    def get_property(self, device, name):
+        assert device == "CPU"
+        return self.processor[name]
 
     def infer(self, inputs):
         assert self.busy.acquire(blocking=False), "Infer Request is busy"
@@ -96,6 +130,7 @@ def pc(monkeypatch, tmp_path):
     """A PC on which OpenVINO works: every test changes the one thing it is about."""
     state = types.SimpleNamespace(
         openvino=_FakeOpenVINO(), folder=tmp_path / "models" / "openvino", revision="a" * 40, torch_models=[],
+        free=PREPARED_NEEDS_FREE_BYTES,
         versions={"openvino": "2026.5.1", "openvino-telemetry": "2026.5.1"})
 
     def version(name):
@@ -118,6 +153,8 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(saliency_openvino, "version", version)
     monkeypatch.setattr(saliency_openvino, "pretrained_model_path", lambda name: tmp_path / "models" / name)
     monkeypatch.setattr(saliency_openvino, "_gave_up", False)
+    monkeypatch.setattr(saliency_openvino, "_cannot_keep", False)
+    monkeypatch.setattr(saliency_openvino.shutil, "disk_usage", lambda _path: types.SimpleNamespace(free=state.free))
     return state
 
 
@@ -259,7 +296,7 @@ CAUSES = {
     "conversion error": (lambda pc, _m: setattr(pc.openvino, "fail", "convert"), "injected convert", ["convert"]),
     "disk full": (lambda pc, _m: setattr(pc.openvino, "fail", "save"), "injected save", ["convert", "save"]),
     "loading error": (lambda pc, _m: setattr(pc.openvino, "fail", "compile"), "delete ",
-                      ["convert", "save", "compile"]),
+                      ["convert", "save", "compile", "compile"]),
 }
 
 
@@ -354,6 +391,44 @@ def test_requests_that_fail_together_load_pytorch_once(pc):
     assert len(attempts) == 1 and answers == ["torch"] * 4
 
 
+def test_two_overlays_that_lose_openvino_together_both_show_the_mask_of_pytorch(pc, monkeypatch):
+    """The viewer: no model loads while one computes, and the second overlay waits for the first one's."""
+    computing, read_model = model_cache._Computing(), SaliencyScorer._read_model
+
+    def built(scorer):  # As transformers does it.
+        with computing.build():
+            return read_model(scorer)
+
+    def fails(_step):
+        wait_until(lambda: len(computing._running) == 2)
+        raise RuntimeError("injected infer error")
+
+    def overlay():
+        saliency._render_overlay.cache_clear()
+        return saliency._render_overlay(thumbnail.getvalue())
+
+    monkeypatch.setattr(model_cache, "_computing", computing)
+    monkeypatch.setattr(model_cache, "_announce_builds", lambda: True)
+    monkeypatch.setattr(model_cache, "_saliency_scorer", None)
+    monkeypatch.setattr("utils.device.get_device", lambda: "cpu")
+    monkeypatch.setattr(SaliencyScorer, "DEFAULT_RESOLUTION", SIDE)
+    monkeypatch.setattr(SaliencyScorer, "_read_model", built)
+    thumbnail = io.BytesIO()
+    _photos(1)[0][0].save(thumbnail, "JPEG")
+    by_openvino = overlay()
+    monkeypatch.setattr(pc.openvino, "_step", fails)
+
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(overlay()), daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    by_pytorch = overlay()
+    assert answers == [by_pytorch] * 2 and by_pytorch != by_openvino
+    assert len(pc.torch_models) == 2, "one to convert, one to run"
+
+
 def test_a_later_photo_tries_again_when_pytorch_could_not_load(pc):
     scorer = _scorer()
     read_model = scorer._read_model
@@ -419,6 +494,248 @@ def test_a_copy_that_another_process_finished_meanwhile_is_kept(pc, monkeypatch,
     assert (copy / MODEL_FILE).read_text() == "theirs"
     assert (copy / MODEL_FILE).with_suffix(".bin").read_bytes() == b"theirs"
     assert len(_copies(pc)) == 1 and _warnings(caplog) == []
+
+
+def _prepared(pc):
+    """The folders of prepared models, each with what is in it."""
+    return {folder: sorted(path.name for path in folder.iterdir()) for folder in pc.folder.glob("*/*/prepared-*")}
+
+
+def _only_prepared(pc):
+    [(folder, files)] = _prepared(pc).items()
+    assert files == ["1234.blob", CHECKSUM_FILE]
+    return folder
+
+
+def test_the_model_is_prepared_once_and_then_read_from_disk(pc, caplog):
+    assert _found_by(_scorer()) == "openvino" and pc.openvino.read == []
+    folder = _only_prepared(pc)
+    written = (folder / CHECKSUM_FILE).stat().st_mtime_ns
+    assert _found_by(_scorer()) == _found_by(_scorer()) == "openvino"
+    assert pc.openvino.read == [PREPARED] * 2
+    assert _only_prepared(pc) == folder and (folder / CHECKSUM_FILE).stat().st_mtime_ns == written
+    assert len(_copies(pc)) == 1 and _warnings(caplog) == []
+
+
+def _flip(folder):
+    (folder / "1234.blob").write_bytes(PREPARED[:-1] + b"L")
+
+
+DAMAGE = {
+    "changed": _flip,
+    "cut off": lambda folder: (folder / "1234.blob").write_bytes(PREPARED[:5]),
+    "missing": lambda folder: (folder / "1234.blob").unlink(),
+    "without checksum": lambda folder: (folder / CHECKSUM_FILE).unlink(),
+    "with half a checksum": lambda folder: (folder / CHECKSUM_FILE).write_text(
+        (folder / CHECKSUM_FILE).read_text()[:20]),
+    "with an unreadable checksum": lambda folder: (folder / CHECKSUM_FILE).write_bytes(b"\xff\xfe\x00"),
+}
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_a_damaged_prepared_model_is_never_run_but_prepared_again(pc, caplog, damage):
+    _scorer()
+    DAMAGE[damage](_only_prepared(pc))
+    assert _found_by(_scorer()) == "openvino" and pc.openvino.read == []
+    assert _found_by(_scorer()) == "openvino" and pc.openvino.read == [PREPARED]
+    assert _only_prepared(pc) and len(_copies(pc)) == 1 and _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda pc, _m: pc.openvino.processor.update(FULL_DEVICE_NAME="Other CPU"),
+    lambda pc, _m: pc.openvino.processor.update(OPTIMIZATION_CAPABILITIES=["FP32", "BF16"]),
+    lambda pc, _m: pc.openvino.processor.update(RANGE_FOR_STREAMS=(1, 4)),
+    lambda _pc, m: m.setitem(saliency_openvino.SETTINGS, "PERFORMANCE_HINT", "THROUGHPUT"),
+], ids=["processor", "capabilities", "threads", "settings"])
+def test_a_model_prepared_for_something_else_is_replaced(pc, monkeypatch, change):
+    _scorer()
+    outdated = _only_prepared(pc)
+    change(pc, monkeypatch)
+    _scorer()
+    assert _only_prepared(pc) != outdated and pc.openvino.read == []
+    assert pc.openvino.steps.count("convert") == 1
+    _scorer()
+    assert pc.openvino.read == [PREPARED]
+
+
+def test_what_openvino_wrote_after_refusing_a_prepared_model_is_not_kept(pc):
+    """Nothing has checked that file, and it was written in place."""
+    _scorer()
+    pc.openvino.refuses = True
+    assert _found_by(_scorer()) == "openvino" and _prepared(pc) == {}
+    pc.openvino.refuses = False
+    _scorer()
+    assert _only_prepared(pc) and pc.openvino.read == []
+
+
+def _no_room(pc, _monkeypatch):
+    pc.free = PREPARED_NEEDS_FREE_BYTES - 1
+
+
+def _read_only_folder(pc, monkeypatch):
+    mkdir = Path.mkdir
+
+    def refuse(path, *args, **kwargs):
+        if path.name.startswith(UNFINISHED_PREFIX):
+            raise PermissionError(13, "Permission denied", str(path))
+        mkdir(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "mkdir", refuse)
+
+
+def _disk_full(pc, _monkeypatch):
+    pc.openvino.disk_full = True
+
+
+def _cache_error(pc, monkeypatch):
+    def fail(_blob):
+        raise RuntimeError("filesystem error: cannot set permissions")
+    monkeypatch.setattr(pc.openvino, "_cached", fail)
+
+
+def _no_rename(_pc, monkeypatch):
+    def refuse(path, target):
+        raise PermissionError(13, "Access is denied", str(path))
+    monkeypatch.setattr(Path, "rename", refuse)
+
+
+def _no_checksum(_pc, monkeypatch):
+    write_text = Path.write_text
+
+    def refuse(path, *args, **kwargs):
+        if path.name == CHECKSUM_FILE:
+            raise OSError(28, "No space left on device", str(path))
+        return write_text(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "write_text", refuse)
+
+
+@pytest.mark.parametrize("obstacle, compiled", [
+    (_no_room, 1), (_read_only_folder, 1), (_disk_full, 1), (_cache_error, 2)])
+def test_a_prepared_model_that_cannot_be_kept_costs_only_the_speed_up(
+        pc, monkeypatch, caplog, obstacle, compiled):
+    _scorer()
+    _flip(_only_prepared(pc))  # so that it is prepared again, with the converted copy ready
+    pc.openvino.steps.clear()
+    obstacle(pc, monkeypatch)
+    assert _found_by(_scorer()) == "openvino"
+    assert pc.openvino.steps == ["compile"] * compiled + ["infer"]
+    assert _prepared(pc) == {} and len(_copies(pc)) == 1 and pc.openvino.read == []
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("obstacle, says", [
+    (_no_rename, "Access is denied"), (_no_checksum, "No space left on device")])
+def test_a_prepared_model_that_cannot_be_finished_is_written_once_and_reported_once(
+        pc, monkeypatch, caplog, obstacle, says):
+    _scorer()
+    _flip(_only_prepared(pc))  # so that it is prepared again, with the converted copy ready
+    pc.openvino.steps.clear()
+    pc.openvino.configs.clear()
+    obstacle(pc, monkeypatch)
+    assert [_found_by(_scorer()) for _ in range(3)] == ["openvino"] * 3
+    assert pc.openvino.steps == ["compile", "infer"] * 3
+    assert ["CACHE_DIR" in config for config in pc.openvino.configs] == [True, False, False]
+    assert _prepared(pc) == {} and len(_copies(pc)) == 1
+    [warning] = _warnings(caplog)
+    assert says in warning and "The scan goes on" in warning
+
+
+def test_an_undamaged_prepared_model_that_openvino_cannot_read_costs_only_the_speed_up(pc, monkeypatch, caplog):
+    _scorer()
+    _only_prepared(pc)
+    pc.openvino.steps.clear()
+    pc.openvino.configs.clear()
+    _cache_error(pc, monkeypatch)
+    scorer = _scorer()
+    assert ["CACHE_DIR" in config for config in pc.openvino.configs] == [True, False]
+    assert _found_by(scorer) == "openvino"
+    assert None not in [score["subject_prominence"] for score in scorer.score_batch(*_photos(3))]
+    assert pc.openvino.steps == ["compile"] * 2 + ["infer"] * 4 and _warnings(caplog) == []
+
+
+def test_with_too_little_room_no_prepared_model_is_written(pc):
+    pc.free = PREPARED_NEEDS_FREE_BYTES - 1
+    _scorer()
+    assert "CACHE_DIR" not in pc.openvino.configs[0]
+
+
+def test_a_model_that_another_process_prepared_meanwhile_is_kept(pc, caplog):
+    _scorer()
+    theirs = _only_prepared(pc)
+    aside = theirs.with_name("aside")
+    theirs.rename(aside)
+    pc.openvino.on_compile = lambda: aside.rename(theirs) if aside.exists() else None
+    written = (aside / CHECKSUM_FILE).stat().st_mtime_ns
+    assert _found_by(_scorer()) == "openvino"
+    assert _only_prepared(pc) == theirs and (theirs / CHECKSUM_FILE).stat().st_mtime_ns == written
+    assert len(_copies(pc)) == 1 and _warnings(caplog) == []
+
+
+def test_a_damaged_prepared_model_in_use_is_left_alone(pc, monkeypatch, caplog):
+    """Windows deletes no file that another process has mapped."""
+    _scorer()
+    folder = _only_prepared(pc)
+    _flip(folder)
+    rmtree = saliency_openvino.shutil.rmtree
+    monkeypatch.setattr(saliency_openvino.shutil, "rmtree",
+                        lambda path, **kwargs: None if path == folder else rmtree(path, **kwargs))
+    assert _found_by(_scorer()) == "openvino" and pc.openvino.read == []
+    assert "CACHE_DIR" not in pc.openvino.configs[-1], "it would be written only to be thrown away"
+    assert _warnings(caplog) == []
+
+
+def test_a_killed_preparation_is_removed_later(pc):
+    """Its file is still read-only, which Windows does not delete."""
+    _scorer()
+    [copy] = pc.folder.glob("*/*")
+    abandoned = copy.with_name(f"{UNFINISHED_PREFIX}abandoned")
+    abandoned.mkdir()
+    (abandoned / "1234.blob").write_bytes(PREPARED)
+    (abandoned / "1234.blob").chmod(stat.S_IREAD)
+    _age(abandoned)
+    _scorer()
+    assert not abandoned.exists()
+
+
+def _link_file(monkeypatch, link, target):
+    """Windows makes a symbolic link only with special rights. A hard link shares the target's mode too."""
+    if os.name == "nt":
+        is_symlink = Path.is_symlink
+        os.link(target, link)
+        monkeypatch.setattr(Path, "is_symlink", lambda path: path == link or is_symlink(path))
+    else:
+        link.symlink_to(target)
+
+
+def test_a_file_behind_a_link_stays_read_only(pc, monkeypatch, tmp_path):
+    _scorer()
+    [copy] = pc.folder.glob("*/*")
+    abandoned = copy.with_name(f"{UNFINISHED_PREFIX}abandoned")
+    abandoned.mkdir()
+    theirs = tmp_path / "theirs.blob"
+    theirs.write_bytes(b"not Facet's")
+    theirs.chmod(stat.S_IREAD)
+    _link_file(monkeypatch, abandoned / "1234.blob", theirs)
+    _age(abandoned)
+    _scorer()
+    assert theirs.read_bytes() == b"not Facet's" and not theirs.stat().st_mode & stat.S_IWUSR
+
+
+def test_an_outdated_copy_goes_with_its_prepared_model(pc):
+    _scorer()
+    outdated = _only_prepared(pc)
+    pc.revision = "b" * 40
+    _scorer()
+    assert not outdated.parent.exists() and _only_prepared(pc)
+
+
+def test_nothing_behind_a_linked_prepared_folder_is_deleted(pc, tmp_path):
+    _scorer()
+    prepared = _only_prepared(pc)
+    keepsake = _keepsake(tmp_path / "mine")
+    _link(prepared.with_name("prepared-old"), keepsake.parent)
+    _flip(prepared)
+    assert _found_by(_scorer()) == "openvino" and pc.openvino.read == []
+    assert keepsake.is_file()
 
 
 def test_a_copy_for_another_resolution_is_kept(pc):
@@ -565,7 +882,9 @@ def test_a_copy_without_its_model_file_is_converted_again(pc, left):
     _scorer()
     [copy] = pc.folder.glob("*/*")
     for file in list(copy.iterdir()):
-        if file.name not in left:
+        if file.is_dir():
+            shutil.rmtree(file)
+        elif file.name not in left:
             file.unlink()
     assert _found_by(_scorer()) == "openvino"
     assert pc.openvino.steps.count("convert") == 2 and len(_copies(pc)) == 1
@@ -646,7 +965,7 @@ def test_folding_the_last_layer_keeps_the_result():
     model, image = _SmallBiRefNet().eval(), torch.rand(1, 3, SIDE, SIDE)
     with torch.no_grad():
         before = model(image)[-1]
-        saliency_openvino._fold_last_layer(model.decoder)
+        saliency_openvino.fold_last_layer(model.decoder)
         after = model(image)[-1]
     assert model.decoder.decoder_block1[-1].out_channels == 1
     assert torch.allclose(before, after, atol=1e-5)
@@ -665,3 +984,18 @@ def test_the_converted_model_gives_the_same_map(tmp_path, monkeypatch):
     found = saliency_openvino.ConvertedBiRefNet(copy)(image.numpy())
     assert np.abs(found - expected).max() < 1e-3
     assert openvino.Core().read_model(str(copy / MODEL_FILE)).input().partial_shape.is_static
+
+    [blob] = copy.glob("prepared-*/*.blob")
+    hits, compile_model = [], openvino.Core.compile_model
+
+    def spy(*args):
+        compiled = compile_model(*args)
+        hits.append(compiled.get_property("LOADED_FROM_CACHE"))
+        return compiled
+
+    monkeypatch.setattr(openvino.Core, "compile_model", spy)
+    assert np.array_equal(saliency_openvino.ConvertedBiRefNet(copy)(image.numpy()), found)
+    blob.write_bytes(blob.read_bytes()[:-1] + b"?")
+    assert np.array_equal(saliency_openvino.ConvertedBiRefNet(copy)(image.numpy()), found)
+    assert np.array_equal(saliency_openvino.ConvertedBiRefNet(copy)(image.numpy()), found)
+    assert hits == [True, False, True]

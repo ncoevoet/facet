@@ -152,7 +152,7 @@ def test_unreadable_root_does_not_discard_other_roots(tmp_path, monkeypatch, ope
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, operation, denied)
-    files, dead, _ = _gather_scan_files([str(blocked), str(good.parent)], {})
+    files, dead, *_ = _gather_scan_files([str(blocked), str(good.parent)], {})
     assert files == [good]
     assert dead == [str(blocked)]
 
@@ -167,7 +167,7 @@ def test_root_with_inaccessible_parent_is_classified_as_dead(tmp_path):
     good = _touch(tmp_path, 'valid/ok.jpg')
     blocked.chmod(0)
     try:
-        files, dead, _ = _gather_scan_files([str(hidden), str(good.parent)], {})
+        files, dead, *_ = _gather_scan_files([str(hidden), str(good.parent)], {})
         assert files == [good]
         assert dead == [str(hidden)]
     finally:

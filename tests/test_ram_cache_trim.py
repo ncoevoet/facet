@@ -414,7 +414,7 @@ class TestPreChunkTrim:
 
         def decode(paths, stop_event=None, report_error=None):
             events.append(('decode', len(paths)))
-            return {p: {'pil': None, 'width': 4000, 'height': 3000} for p in paths}
+            return {p: {'pixels': None, 'width': 4000, 'height': 3000} for p in paths}
 
         monkeypatch.setattr(proc, '_trim_ram_cache_for_next_chunk', trim)
         monkeypatch.setattr(proc, '_load_images', decode)

@@ -49,6 +49,8 @@ Auf den CLIP-Tagging-Profilen (`legacy`/`8gb` sowie `12gb`/`16gb`/`24gb`, wenn i
 
 **Astro.** Ein Foto braucht einen Astro-Tag *und* eine mittlere Leuchtdichte von höchstens 0.30 (`luminance_max`). Eine helle Szene mit dem Tag `aurora` oder `stars` ist kein Astro, und ein Foto ohne gespeicherte Leuchtdichte passt nie. Hat Ihre `scoring_config.json` ein eigenes `categories`-Array, tragen Sie `"luminance_max": 0.30` selbst in `astro.filters` ein; `python facet.py --doctor` meldet, wenn er fehlt.
 
+**Makro.** Ein Foto, das nur den Tag `texture_macro` trägt, ist kein Makro: Es braucht einen der anderen Makro-Tags. Tagger mit Bild-Sprach-Modell vergeben `texture_macro` an die meisten Essensfotos und an manche Produkt- und Wildtierfotos; diese kommen nun in ihre eigene Kategorie. Hat Ihre `scoring_config.json` ein eigenes `categories`-Array, entfernen Sie `texture_macro` selbst aus `macro.filters.required_tags` oder löschen Sie das Array; `python facet.py --doctor` meldet, wenn Ihr Array die alte Regel behält. Bereits bewertete Fotos ändern sich nach zweimaligem `python facet.py --recompute-average`; die Originaldateien sind dafür nicht nötig.
+
 ## Bewertungskontexte
 
 Ein **Bewertungskontext** ändert die Kategorienreihenfolge für einige Fotos, ohne die globalen Prioritäten anzutasten. Er zieht einige Kategorien an den Anfang und schließt andere aus. `default` (leere Listen `promote`/`excluded`) ändert nichts, und Fotos verwenden ihn, solange Sie keinen anderen zuweisen.

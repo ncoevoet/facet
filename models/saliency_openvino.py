@@ -1,13 +1,16 @@
-"""BiRefNet on OpenVINO: finds the subject several times faster than PyTorch on a processor.
+"""BiRefNet on OpenVINO: finds the subject faster than PyTorch on a processor.
 
 Only for x86-64 Windows and Linux PCs scanning without a graphics card. The PyTorch model is
 converted once and the copy is kept in ``pretrained_models/openvino``, in a folder named after
-everything it depends on, so a change to any of it converts again. When anything goes wrong
-here, :class:`~models.saliency_scorer.SaliencyScorer` carries on with the PyTorch model.
+everything it depends on, so a change to any of it converts again. Preparing that copy for the
+processor takes OpenVINO several seconds at every load, so the result is kept inside the copy's
+folder as well. When anything goes wrong here, :class:`~models.saliency_scorer.SaliencyScorer`
+carries on with the PyTorch model, which :mod:`models.birefnet_cpu` makes cheaper.
 """
 
 import contextlib
 import gc
+import hashlib
 import logging
 import os
 import platform
@@ -24,7 +27,7 @@ import torch
 from packaging.version import Version
 from torch import nn
 
-from models.weights import pretrained_model_path
+from models.weights import pretrained_model_path, sha256_file
 from utils.system_memory import release_freed_heap
 
 logger = logging.getLogger("facet.saliency")
@@ -37,9 +40,20 @@ CONVERSION = 2
 MODEL_FILE = "model.xml"
 UNFINISHED_PREFIX = "converting-"
 UNFINISHED_KEPT_SECONDS = 24 * 3600
+SETTINGS = {
+    # OpenVINO picks bf16 on processors that have it, which moves the scores.
+    "INFERENCE_PRECISION_HINT": "f32",
+    "PERFORMANCE_HINT": "LATENCY",
+}
+PREPARED_PREFIX = "prepared-"
+CHECKSUM_FILE = "sha256"
+#: The prepared model takes 593 MB. The rest is for the scan, which writes its database meanwhile.
+PREPARED_NEEDS_FREE_BYTES = 2 * 1024 ** 3
 
 # One failure settles it for this process: no second warning, no second conversion.
 _gave_up = False
+# The same for keeping a prepared model: each attempt writes 593 MB.
+_cannot_keep = False
 
 
 def applies(device) -> bool:
@@ -70,7 +84,7 @@ def give_up(reason) -> None:
     """Use PyTorch for the rest of this process, and say why once."""
     global _gave_up
     if not _gave_up:
-        logger.warning("Finding subjects with PyTorch, several times slower than with OpenVINO: %s",
+        logger.warning("Finding subjects with PyTorch, slower than with OpenVINO: %s",
                        str(reason) or repr(reason))
     _gave_up = True
 
@@ -129,18 +143,16 @@ def _convert(read_torch_model, resolution, folder):
     """Write the converted model to ``folder``, which only appears once it is complete.
 
     There is no check for free memory: a run that converts and then finds subjects peaks at
-    4.7 GiB for the whole process (working set, measured), and one with PyTorch, the only
-    alternative, at 5.2 GiB.
+    4.7 GiB for the whole process (working set, measured). That is 0.4 to 0.7 GiB more than one
+    with PyTorch, but only once for each model and library version.
     """
     import openvino
 
     logger.info("Converting BiRefNet for OpenVINO. This is done once and can take a minute.")
-    unfinished = folder.parent / f"{UNFINISHED_PREFIX}{uuid.uuid4().hex}"
-    unfinished.mkdir(parents=True)
-    try:
+    with _unfinished_folder(folder.parent) as unfinished:
         images = torch.zeros(1, 3, resolution, resolution)
         model = read_torch_model()
-        _fold_last_layer(getattr(model, "decoder", None))
+        fold_last_layer(getattr(model, "decoder", None))
         with torch.no_grad():
             exported = torch.export.export(_SubjectMap(model).eval(), (images,), strict=False)
             # Without its size here, OpenVINO prepares for any photo size and needs 0.45 GiB more.
@@ -157,9 +169,18 @@ def _convert(read_torch_model, resolution, folder):
             if not (folder / MODEL_FILE).is_file():  # else another process converted it meanwhile
                 _delete(folder)
                 unfinished.rename(folder)
+
+
+@contextlib.contextmanager
+def _unfinished_folder(parent):
+    """A new folder in ``parent`` to write in and then rename. It is deleted if it is still there at the end."""
+    folder = parent / f"{UNFINISHED_PREFIX}{uuid.uuid4().hex}"
+    folder.mkdir(parents=True)
+    try:
+        yield folder
     finally:
         with contextlib.suppress(OSError):
-            _delete(unfinished)
+            _delete(folder)
 
 
 def _clean_up(folder, replaced):
@@ -186,10 +207,19 @@ def _clean_up(folder, replaced):
 def _delete(folder):
     """The model file goes first: without it a half-deleted copy is never taken for a complete one."""
     (_own(folder) / MODEL_FILE).unlink(missing_ok=True)
+    for blob in folder.glob("*.blob"):
+        _make_writable(blob)
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def _fold_last_layer(decoder):
+def _make_writable(blob):
+    """OpenVINO writes its files read-only, and Windows does not delete those."""
+    with contextlib.suppress(OSError):
+        if not blob.is_symlink():
+            blob.chmod(0o644)
+
+
+def fold_last_layer(decoder):
     """Apply the decoder's last layer before its last upsampling instead of after it.
 
     The last layer mixes the upsampled features with the detail features of ``ipt_blk1`` into one
@@ -227,18 +257,86 @@ class _SubjectMap(nn.Module):
         return self.model(images)[-1].sigmoid()
 
 
+def _prepare(folder):
+    """The model in ``folder``, ready to run on this processor."""
+    import openvino
+
+    core = openvino.Core()
+
+    def compile_model(**cache):
+        return core.compile_model(str(folder / MODEL_FILE), "CPU", {**SETTINGS, **cache})
+
+    try:
+        return _prepare_once(core, folder, compile_model)
+    except Exception as ex:
+        logger.debug("The prepared OpenVINO model cannot be kept or read: %s", ex)
+    return compile_model()
+
+
+def _prepare_once(core, folder, compile_model):
+    """What an earlier load prepared, or else a newly prepared model that is kept for the next load.
+
+    OpenVINO writes and reads the file itself, but it writes in place and runs a damaged file as
+    it is. So it writes to an unfinished folder, and it only reads a file whose checksum is right.
+    """
+    prepared = _own(folder / f"{PREPARED_PREFIX}{_processor_and_settings(core)}")
+    if _is_undamaged(prepared):
+        compiled = compile_model(CACHE_DIR=str(prepared))
+        if not compiled.get_property("LOADED_FROM_CACHE"):
+            _delete(prepared)  # OpenVINO refused it and wrote another one in place
+        return compiled
+
+    for outdated in list(folder.glob(f"{PREPARED_PREFIX}*")):
+        _delete(outdated)
+    if _cannot_keep or prepared.exists() or shutil.disk_usage(folder).free < PREPARED_NEEDS_FREE_BYTES:
+        return compile_model()
+    with _unfinished_folder(folder.parent) as unfinished:
+        compiled = compile_model(CACHE_DIR=str(unfinished))
+        blobs = list(unfinished.iterdir())
+        if blobs:  # else OpenVINO could not write it, for example because the disk is full
+            _keep(blobs[0], prepared)
+        return compiled
+
+
+def _keep(blob, prepared):
+    """Add the checksum of ``blob`` to its unfinished folder and give the folder its final name."""
+    global _cannot_keep
+    try:
+        _make_writable(blob)
+        (blob.parent / CHECKSUM_FILE).write_text(sha256_file(blob))
+        blob.parent.rename(prepared)
+    except OSError as ex:
+        if not prepared.exists():  # else another process kept its own meanwhile
+            _cannot_keep = True
+            logger.warning("Could not keep the subject model prepared for this processor. The scan goes on, "
+                           "but each load of the model takes several seconds longer: %s", ex)
+
+
+def _processor_and_settings(core) -> str:
+    """A short name for what a prepared model depends on, besides what names the folder of its copy.
+
+    OpenVINO splits the model's work by the number of threads (the end of RANGE_FOR_STREAMS)
+    before it writes the file.
+    """
+    processor = [core.get_property("CPU", name)
+                 for name in ("FULL_DEVICE_NAME", "OPTIMIZATION_CAPABILITIES", "RANGE_FOR_STREAMS")]
+    return hashlib.sha256(repr((processor, SETTINGS)).encode()).hexdigest()[:12]
+
+
+def _is_undamaged(prepared) -> bool:
+    try:
+        [blob] = prepared.glob("*.blob")
+        return (prepared / CHECKSUM_FILE).read_text() == sha256_file(blob)
+    except (OSError, ValueError):
+        return False
+
+
 class ConvertedBiRefNet:
     """The converted model. It takes one photo per call, and one call at a time (the caller's lock)."""
 
     def __init__(self, folder):
-        import openvino
-
         try:
-            compiled = openvino.Core().compile_model(str(folder / MODEL_FILE), "CPU", {
-                # OpenVINO picks bf16 on processors that have it, which moves the scores.
-                "INFERENCE_PRECISION_HINT": "f32",
-                "PERFORMANCE_HINT": "LATENCY",
-            })
+            compiled = _prepare(folder)
         except Exception as ex:
             raise RuntimeError(f"{ex} (delete {folder} to convert the model again)") from ex
         self._request = compiled.create_infer_request()

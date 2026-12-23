@@ -382,7 +382,7 @@ Automatische Bewertungsanpassungen basierend auf Kameraeinstellungen.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -390,7 +390,7 @@ Automatische Bewertungsanpassungen basierend auf Kameraeinstellungen.
 
 | Einstellung | Standard | Beschreibung |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | Reduziert den Schärfeabzug bei hohem ISO-Wert |
+| `iso_sharpness_compensation` | `false` | Addiert 0,5 Punkte technische Schärfe für jede Verdopplung des ISO-Werts über 800. Standardmäßig aus: Rauschen erhöht die gemessene Schärfe bereits, sodass der Zuschlag ein verrauschtes, unscharfes Foto über ein sauberes, scharfes stellen kann. Nach einer Änderung `python facet.py --recompute-average` ausführen; die Originaldateien werden nicht benötigt |
 | `aperture_isolation_boost` | `true` | Verstärkt die Freistellung bei offenen Blenden (f/1.4–f/2.8) |
 
 ---
@@ -791,7 +791,7 @@ Jedes Bild wird einmal pro Chunk dekodiert und von allen Durchläufen gemeinsam 
 - Ein Kompositionsfehler lässt nur dieses eine Foto scheitern. Er wird in `scan_failures` unter der Stufe `composition` erfasst; Wiederholung mit `--retry-failed`.
 - Auf einer CUDA-GPU wird ein Chunk dekodiert, während die nächsten Modelle laden, sofern der freie Host-Speicher es zulässt und `keep_in_ram` nicht `"never"` ist. Andernfalls (und immer auf CPU und Apple MPS) wird er zuerst dekodiert. Die Ergebnisse sind in beiden Fällen identisch. Ist ein Chunk dekodiert, dekodiert der Worker zusätzlich die ersten Fotos des nächsten Chunks, während die Modelle dieses Chunks laufen, so viele, wie freier Speicher, Windows-Commit-Reserve und Wachstumsschwelle erlauben (keine beim ersten Chunk, bei aktivem Auto-Tuning nach einem Chunk, der kürzer als das Intervall des Speichermonitors war, mit `keep_in_ram: "never"` oder wenn der RAM-Cache die Modelle des Chunks nicht halten könnte); siehe [COMMANDS.md](COMMANDS.md).
 - Wird der Speicher vor einem Chunk knapp, gibt der RAM-Cache zuerst das Modell ab, das am spätesten wieder benötigt wird, und hält `ram_cache_reserve_gb` frei.
-- Auf einer CUDA-GPU bereiten die Tagger Qwen3-VL und Qwen3.5 und die Motiv-Salienz den nächsten Stapel Fotos in einem Hintergrund-Thread vor, während die GPU am aktuellen arbeitet, mit höchstens 512 MiB RAM über `ram_cache_reserve_gb` hinaus. Ein Stapel mit einem sehr großen Foto (ab etwa 77 MP) wird nicht im Voraus vorbereitet. Ist weniger RAM frei, nach einem Speichermangel-Fehler oder wenn ein Modell nicht geladen werden kann, bereitet der Rest des Scans jeweils nur einen Stapel vor. CPU, Apple MPS und `keep_in_ram: "never"` tun das immer. Die Ergebnisse sind in beiden Fällen identisch.
+- Auf einer CUDA-GPU bereiten die Tagger Qwen3-VL und Qwen3.5 und die Motiv-Salienz den nächsten Stapel Fotos in einem Hintergrund-Thread vor, während die GPU am aktuellen arbeitet, mit höchstens 512 MiB RAM über `ram_cache_reserve_gb` hinaus. Ein Stapel mit einem sehr großen Foto (ab etwa 77 MP, bei einem PNG mit einer transparenten Farbe ab etwa 20 MP) wird nicht im Voraus vorbereitet. Ist weniger RAM frei, nach einem Speichermangel-Fehler oder wenn ein Modell nicht geladen werden kann, bereitet der Rest des Scans jeweils nur einen Stapel vor. CPU, Apple MPS und `keep_in_ram: "never"` tun das immer. Die Ergebnisse sind in beiden Fällen identisch.
 - Die Scan-Zusammenfassung meldet `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` und `Decode wall`.
 
 ### Auto-Tuning-Verhalten
@@ -992,6 +992,8 @@ Gruppiert ähnliche Fotos, die in schneller Folge aufgenommen wurden.
 | `time_window_minutes` | `0.8` | Maximale Zeit zwischen Fotos |
 | `rapid_burst_seconds` | `0.4` | Fotos innerhalb dieser Zeit werden automatisch gruppiert |
 | `embedding_cosine_threshold` | `0.0` | Optional (nicht in der ausgelieferten Datei). Ein Serienbild-Kandidat wird nur aufgenommen, wenn der CLIP/SigLIP-Kosinus des Paars >= diesem Wert ist (`0.0` = deaktiviert). Ein Paar, bei dem ein Foto kein Embedding hat oder die Breiten abweichen, wird allein per pHash gruppiert. Lädt beim Gruppieren alle Embeddings in den Speicher (etwa `4 x dim` Byte pro Foto, bei 100.000 Fotos mit SigLIP rund 460 MB) |
+
+Eine Serie geht nach bis zu zwei nicht passenden Fotos weiter: Ein einzelnes abweichendes Bild teilt sie nicht, und zwei abwechselnd fotografierte Motive ergeben zwei Gruppen. Der nächste Scan, der neue Fotos speichert, wendet dies auch auf Fotos an, die schon in der Bibliothek sind; `python facet.py --recompute-burst` tut das jederzeit, ohne die Originale.
 
 ---
 
@@ -1345,8 +1347,8 @@ HDBSCAN-Clustering für die Gesichtserkennung.
 | `enabled` | `true` | Gesichts-Clustering aktivieren |
 | `min_faces_per_person` | `2` | Mindestanzahl an Fotos pro Person |
 | `min_samples` | `2` | HDBSCAN-Parameter min_samples |
-| `clustering_algorithm` | `"best"` | HDBSCAN-Algorithmus |
-| `leaf_size` | `40` | Blattgröße des Baums (nur CPU) |
+| `clustering_algorithm` | `"best"` | Wie die CPU die Gesichter gruppiert, siehe unten |
+| `leaf_size` | `40` | Blattgröße des Baums der Algorithmen `prims_*` und `boruvka_*` |
 | `use_gpu` | `"auto"` | GPU-Modus: `auto`, `always`, `never` |
 | `thresholds_by_model` | siehe JSON | Pro Erkennungsmodell: `auto_merge_distance_percent` und `merge_threshold`. Standard: ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1354,20 +1356,20 @@ HDBSCAN-Clustering für die Gesichtserkennung.
 
 **Hinweise zum GPU-Clustering (`use_gpu`):**
 
-- Erfordert die optionalen Pakete `cuml` + `cupy`. Das Docker-GPU-Image enthält cuML.
+- Erfordert die optionalen Pakete `cuml` + `cupy`, die Sie selbst installieren. Ohne sie, wie in den Docker-Images, werden Gesichter auf dem Prozessor gruppiert.
 - Das Profil `legacy` clustert unabhängig von `use_gpu` immer auf der CPU.
 - Ohne nutzbares CUDA-Gerät fällt das Clustering auf CPU-HDBSCAN zurück.
 - `always` warnt und nutzt die CPU, wenn cuML fehlt; ein GPU-Fehler beim Clustering fällt ebenfalls auf die CPU zurück.
 
 **Clustering-Algorithmen:**
 
-| Algorithmus | Komplexität | Am besten für |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Hochdimensionale Daten (empfohlen) |
-| `boruvka_kdtree` | O(n log n) | Niedrigdimensionale Daten |
-| `prims_balltree` | O(n²) | Speicherbeschränkt, hochdimensional |
-| `prims_kdtree` | O(n²) | Speicherbeschränkt, niedrigdimensional |
-| `best` | Auto | HDBSCAN entscheiden lassen |
+| Algorithmus | Personen | Arbeitsweise |
+|---|---|---|
+| `best` | Exakt | Vergleicht viele Gesichter auf einmal, auf allen CPU-Kernen |
+| `prims_kdtree`, `prims_balltree` | Dieselben wie bei `best` | Ein Gesichterpaar nach dem anderen, auf einem Kern: viel langsamer |
+| `boruvka_balltree`, `boruvka_kdtree` | Können von `best` abweichen | Eine Näherungssuche |
+
+Dauer: [Gesichtserkennung](FACE_RECOGNITION.md#clustering-algorithmen).
 
 ---
 

@@ -20,6 +20,7 @@ from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
 from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
+from analyzers.main_faces import face_details_eyes_open, no_faces_result
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
 # fresh FaceAnalyzer per chunk on CUDA (insightface is not RAM-cached there), so
@@ -168,13 +169,7 @@ class FaceAnalyzer:
         Filters faces by confidence threshold and minimum size.
         """
         if not self.available or img_cv is None:
-            return {
-                'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-                'is_blink': 0, 'face_area': 0, 'bbox': None,
-                'face_sharpness': 0, 'raw_eye_sharpness': 0,
-                'is_group_portrait': 0, 'max_face_confidence': 0,
-                'face_details': []
-            }
+            return no_faces_result()
 
         all_faces = self.face_app.get(img_cv)
 
@@ -199,13 +194,7 @@ class FaceAnalyzer:
             faces.append(face)
 
         if not faces:
-            return {
-                'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-                'is_blink': 0, 'face_area': 0, 'bbox': None,
-                'face_sharpness': 0, 'raw_eye_sharpness': 0,
-                'is_group_portrait': 0, 'max_face_confidence': max_confidence,
-                'face_details': []
-            }
+            return no_faces_result(max_confidence)
 
         h, w = img_cv.shape[:2]
         is_group = len(faces) >= self.min_faces_for_group
@@ -341,6 +330,7 @@ class FaceAnalyzer:
             'raw_eye_sharpness': avg_raw_eye,
             'face_sharpness': avg_face_sharpness,
             'is_blink': 1 if any_blink else 0,
+            'eyes_open_score': face_details_eyes_open(face_details),
             'face_area': total_face_area,
             'bbox': combined_bbox,
             'is_group_portrait': 1 if is_group else 0,
@@ -349,9 +339,15 @@ class FaceAnalyzer:
         }
 
     # 106-point landmark indices for EAR calculation
-    # Format: [outer, inner, upper, upper2, lower, lower2]
-    LEFT_EYE_INDICES = [35, 39, 37, 38, 41, 40]
-    RIGHT_EYE_INDICES = [89, 93, 91, 92, 95, 94]
+    # Format: [corner, corner, upper, upper2, lower, lower2]; each upper lid point lies above
+    # the lower one of the same rank. 40/33 and 94/87 are the middle of the lids, 34/38 and
+    # 88/92 the pupil.
+    LEFT_EYE_INDICES = [35, 39, 41, 42, 36, 37]
+    RIGHT_EYE_INDICES = [89, 93, 95, 96, 90, 91]
+
+    # The point pairs that ``blink_ear_threshold`` is set for. They are no lid pairs (37/41 is
+    # a diagonal, 38/40 pupil to lid), but a mark from the lid pairs was not more reliable.
+    BLINK_MARK_INDICES = ([35, 39, 37, 38, 41, 40], [89, 93, 91, 92, 95, 94])
 
     # eyes_open_score (0-10) at or below this counts as closed (blink). Shared by
     # the culling face badges and the saliency face-marker overlay.
@@ -368,10 +364,9 @@ class FaceAnalyzer:
         return (v1 + v2) / (2.0 * h) if h > 0 else 0.3
 
     @staticmethod
-    def compute_avg_ear(landmarks):
+    def compute_avg_ear(landmarks, eyes=BLINK_MARK_INDICES):
         """Compute average EAR from a 106-point landmark array."""
-        ear_l = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.LEFT_EYE_INDICES)
-        ear_r = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.RIGHT_EYE_INDICES)
+        ear_l, ear_r = (FaceAnalyzer.calculate_ear(landmarks, eye) for eye in eyes)
         return (ear_l + ear_r) / 2.0
 
     # When |yaw| or |pitch| exceeds this (degrees), the eye landmarks are
@@ -385,9 +380,10 @@ class FaceAnalyzer:
     # robust to landmark jitter and works on stored landmarks (no pose needed).
     MOUTH_INDICES = list(range(52, 72))
 
-    # Continuous EAR -> openness mapping. EAR ~0.10 fully closed, ~0.28+ wide open.
-    EAR_CLOSED = 0.12
-    EAR_OPEN = 0.28
+    # Continuous EAR -> openness mapping of the lid pairs. Closed eyes measure about 0.03 to
+    # 0.12 (a score up to EYES_CLOSED_MAX), the median open eye 0.24.
+    EAR_CLOSED = 0.04
+    EAR_OPEN = 0.24
 
     @staticmethod
     def _eye_width(landmarks, eye_indices):
@@ -431,7 +427,7 @@ class FaceAnalyzer:
             return None
         if cls._head_turned(landmarks, pose):
             return None
-        ear = cls.compute_avg_ear(landmarks)
+        ear = cls.compute_avg_ear(landmarks, (cls.LEFT_EYE_INDICES, cls.RIGHT_EYE_INDICES))
         frac = (ear - cls.EAR_CLOSED) / (cls.EAR_OPEN - cls.EAR_CLOSED)
         return float(max(0.0, min(1.0, frac)) * 10.0)
 
@@ -516,12 +512,6 @@ class FaceAnalyzer:
         open_lo, open_hi = 0.36, 0.84
         frac = (open_ratio - open_lo) / (open_hi - open_lo)
         return float((1.0 - max(0.0, min(1.0, frac))) * 10.0)
-
-    @staticmethod
-    def aggregate_eyes_open(scores):
-        """Photo-level eyes-open = worst (min) valid face: any closed eye drags it down."""
-        vals = [s for s in scores if s is not None]
-        return min(vals) if vals else None
 
     @staticmethod
     def aggregate_expression(scores):

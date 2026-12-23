@@ -48,8 +48,9 @@ from utils.image_loading import (  # noqa: E402
     extract_exiftool_preview, extract_raw_preview, load_image_and_thumbnail, load_image_from_path,
 )
 from utils.image_transforms import crop_face_with_padding  # noqa: E402
+from utils.photo_pixels import PhotoPixels  # noqa: E402
 from utils.prepare_ahead import (  # noqa: E402
-    MAX_EXTRA_BYTES, PIXEL_BYTES, AheadGate, PrepareAhead, extra_bytes, note_error,
+    MAX_EXTRA_BYTES, PIXEL_BYTES, TRANSPARENT_PIXEL_BYTES, AheadGate, PrepareAhead, extra_bytes, note_error,
 )
 
 pytestmark = pytest.mark.timeout(60)
@@ -102,7 +103,7 @@ def device_moves(monkeypatch):
 class _Batch(str):
     """A batch whose prepared size and photos the memory estimate can read."""
 
-    nbytes, width, height = 1000, 30, 20
+    nbytes, width, height, info = 1000, 30, 20, {}
 
     def __iter__(self):
         return iter([self])
@@ -242,6 +243,11 @@ class TestMemory:
         inputs = {"ids": torch.zeros(4, 25), "names": ["no tensor"], "pixels": torch.zeros(150)}
         assert extra_bytes(inputs, photos) == NEEDED
         assert extra_bytes(torch.zeros(250), photos) == NEEDED
+
+    def test_a_transparent_colour_counts_the_images_that_blend_it(self):
+        photos = [PhotoPixels(np.zeros((20, 30, 3), np.uint8)),
+                  PhotoPixels(np.zeros((10, 20, 3), np.uint8), {"transparency": (1, 2, 3)})]
+        assert extra_bytes(torch.zeros(250), photos) == 2 * 1000 + TRANSPARENT_PIXEL_BYTES * 10 * 20
 
     def test_without_a_gate_nothing_is_prepared_ahead(self):
         assert _threads(None) == ""
@@ -572,7 +578,7 @@ class TestScan:
         proc._ahead_gate = _gate()
         tagger = mock.Mock(tag_batch=lambda images, max_tags: [["a"]] * len(images))
         scorer = mock.Mock(score_batch=lambda images, rebuilders: [{}] * len(images))
-        images = {"/p/a.jpg": {"pil": Image.new("RGB", (8, 8))}}
+        images = {"/p/a.jpg": {"pixels": PHOTO}}
         with mock.patch("utils.get_tag_params", return_value=(0.2, 5)):
             proc._pass_vlm_tagger(tagger, images, {"/p/a.jpg": {}})
         proc._pass_saliency(scorer, images, {"/p/a.jpg": {}})
@@ -626,7 +632,7 @@ class TestScan:
         monkeypatch.setattr(proc, "_qrealign_is_primary", lambda: False)
         fails = mock.Mock(side_effect=error)
         model = mock.Mock(score=fails, analyze_faces=fails, score_tasks=fails, score_batch=fails)
-        images = {"/p/a.jpg": {"pil": Image.new("RGB", (8, 8)), "width": 8, "height": 8}}
+        images = {"/p/a.jpg": {"pixels": PhotoPixels(CROP.copy()), "width": 8, "height": 8}}
         getattr(proc, f"_pass_{name}")(model, *args, images, {"/p/a.jpg": {}})
         assert fails.call_count == 1 and gate.is_open is is_open
 
@@ -636,7 +642,7 @@ class TestScan:
         """RAM++ prepares nothing ahead, so only the pass sees its error."""
         proc, gate = self._run(monkeypatch).proc, _gate()
         tagger = mock.Mock(tag_batch=mock.Mock(side_effect=[*before, error, [["a"]], [["a"]]]))
-        images = {path: {"pil": PHOTO} for path in ("/p/a.jpg", "/p/b.jpg")}
+        images = {path: {"pixels": PHOTO} for path in ("/p/a.jpg", "/p/b.jpg")}
         with mock.patch("utils.get_tag_params", return_value=(0.2, 5)):
             proc._pass_vlm_tagger(tagger, images, {path: {} for path in images})
         assert tagger.tag_batch.call_count == 3 and gate.is_open is is_open

@@ -487,7 +487,7 @@ Campos de respuesta y códigos de estado: [API.md](../API.md).
 - **Ocultar parpadeos**: oculta las fotos con parpadeos detectados
 - **Solo parpadeos / Solo duplicados**: muestra solo las fotos con parpadeo, o todos los miembros de cada grupo de duplicados. Los interruptores de ocultar se suspenden en esa vista.
 - **Mostrar solo rechazadas**: lista solo tus fotos rechazadas. Procésalas con seleccionar todo y **Descartar a carpeta**, o con **Enviar todas las rechazadas a la papelera (del sistema)** en Descarte. Ambos limitan el ámbito del filtro a 10 000 fotos; acota por fecha o álbum para más, y desactiva los filtros que ocultan grupos para incluir todos los fotogramas rechazados. Deshabilitado mientras hay un estado de revisión seleccionado.
-- **Mejor de ráfaga**: muestra solo la foto mejor puntuada de cada ráfaga
+- **Mejor de ráfaga**: muestra solo la foto mejor puntuada de cada ráfaga. La exposición base de un bracketing y el fotograma central de una panorámica también siguen visibles, igual que con **Ocultar duplicados**.
 - **Mejor del horquillado**: muestra solo la exposición base de cada bracketing. **Activado por defecto.** Independiente de Mejor de ráfaga, porque la principal de la ráfaga de un bracketing no siempre es su exposición base.
 - **Mejor del panorama**: muestra solo el fotograma central de cada conjunto de panorámica o panorámica HDR. **Activado por defecto.**
 - **Desplazamiento infinito**: las fotos se cargan al desplazarte
@@ -1649,3 +1649,4 @@ Vuelve a leer los metadatos de una foto y reconstruye su vista previa sin un ree
 - Se rechaza mientras se ejecuta otro trabajo de biblioteca; reinténtalo más tarde.
 - Cada foto se guarda por separado; reintentar procesa los fallos.
 - Hasta el siguiente reescaneo, los histogramas usan la nueva vista previa y la búsqueda por similitud de color omite la foto.
+- Si cambió la propia imagen, el siguiente escaneo de su carpeta vuelve a puntuar la foto. Hasta entonces no se muestra el tamaño del archivo.

@@ -153,6 +153,14 @@ class TestBatchProcessorE2E:
         assert [r['qrealign_planned'] for r in scorer.saved] == [planned]
 
     @pytest.mark.timeout(30)
+    def test_the_eyes_open_score_is_saved(self, tmp_path):
+        scorer = FakeScorer(tmp_path)
+        analyze = scorer.face_analyzer.analyze_faces
+        scorer.face_analyzer.analyze_faces = lambda img_cv: analyze(img_cv) | {"eyes_open_score": 3.5}
+        _make_processor(scorer).process_files(_tiny_jpegs(tmp_path, 1), show_metrics=False)
+        assert [r["eyes_open_score"] for r in scorer.saved] == [3.5]
+
+    @pytest.mark.timeout(30)
     def test_process_stream_counts_every_saved_photo(self, tmp_path):
         paths = _tiny_jpegs(tmp_path, 5)
         proc = _make_processor(FakeScorer(tmp_path))
