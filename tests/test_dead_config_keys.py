@@ -27,7 +27,6 @@ READ_PENALTY_KEYS = {
     'noise_sigma_threshold',
     'noise_max_penalty_points',
     'noise_penalty_per_sigma',
-    'leading_lines_blend_percent',
     'oversaturation_threshold',
     'oversaturation_penalty_points',
 }

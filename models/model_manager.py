@@ -520,9 +520,9 @@ class ModelManager:
         model = self.models.pop(model_name)
 
         if self.device == CUDA_DEVICE and self.is_cacheable_model(model_name):
-            self._parked_gb[model_name] = self._weights_gb(model, model_name)
+            self._parked_gb[model_name] = self._weights_gb(model)
         if self._can_cache_to_ram(model_name):
-            self._move_to_cpu(model, model_name)
+            self._move_to_cpu(model)
             self._cpu_cache[model_name] = model
         else:
             # Full unload — mirror unload_all(): let a wrapper release its own
@@ -691,12 +691,9 @@ class ModelManager:
         keys = {ModelManager._model_key(name) for name in model_names}
         return sum(self.ram_cache_gb(key) for key in keys if key not in self._cpu_cache)
 
-    def _weights_gb(self, model, model_name: str) -> float:
+    def _weights_gb(self, model) -> float:
         """Size (GB) of the tensors ``_move_to_cpu`` would copy to RAM for ``model``."""
-        if model_name == 'samp_net':
-            modules = [getattr(model, 'model', None),
-                       getattr(getattr(model, 'saliency_detector', None), 'model', None)]
-        elif hasattr(model, 'model'):
+        if hasattr(model, 'model'):
             modules = [model.model, *self._unregistered_modules(model)]
         elif isinstance(model, dict):
             modules = list(model.values())
@@ -731,7 +728,7 @@ class ModelManager:
                 return tensor.device
         return None
 
-    def _move_to_cpu(self, model, model_name: str):
+    def _move_to_cpu(self, model):
         """Move a model's tensors to CPU for RAM caching.
 
         Handles wrapper objects (PyIQAScorer, SAMPNetScorer, RAMTagger)
@@ -739,17 +736,9 @@ class ModelManager:
 
         Args:
             model: The model object
-            model_name: Name of the model (for type-specific handling)
         """
-        if model_name == 'samp_net':
-            # SAMPNetScorer has model + saliency_detector.model
-            if hasattr(model, 'model') and hasattr(model.model, 'cpu'):
-                model.model.cpu()
-            if hasattr(model, 'saliency_detector') and hasattr(model.saliency_detector, 'model'):
-                if hasattr(model.saliency_detector.model, 'cpu'):
-                    model.saliency_detector.model.cpu()
-        elif hasattr(model, 'model') and hasattr(model.model, 'cpu'):
-            # Wrapper objects: PyIQAScorer, RAMTagger
+        if hasattr(model, 'model') and hasattr(model.model, 'cpu'):
+            # Wrapper objects: PyIQAScorer, SAMPNetScorer, RAMTagger
             model.model.cpu()
             # facexlib picks its own device (cuda if available, else cpu) and
             # pyiqa never passes one, so a helper is NOT necessarily on
@@ -770,21 +759,14 @@ class ModelManager:
         elif hasattr(model, 'cpu'):
             model.cpu()
 
-    def _move_to_device(self, model, model_name: str):
+    def _move_to_device(self, model):
         """Move a cached model's tensors back to the target device.
 
         Args:
             model: The model object
-            model_name: Name of the model (for type-specific handling)
         """
         device = self.device
-        if model_name == 'samp_net':
-            if hasattr(model, 'model') and hasattr(model.model, 'to'):
-                model.model.to(device)
-            if hasattr(model, 'saliency_detector') and hasattr(model.saliency_detector, 'model'):
-                if hasattr(model.saliency_detector.model, 'to'):
-                    model.saliency_detector.model.to(device)
-        elif hasattr(model, 'model') and hasattr(model.model, 'to'):
+        if hasattr(model, 'model') and hasattr(model.model, 'to'):
             model.model.to(device)
             for helper, origin in getattr(model, '_helper_origin_devices', ()):
                 helper.to(origin)
@@ -817,7 +799,7 @@ class ModelManager:
             return None
 
         try:
-            self._move_to_device(model, model_name)
+            self._move_to_device(model)
             self.models[model_name] = model
             self._cache_hits += 1
             return model
@@ -1051,8 +1033,6 @@ class ModelManager:
             model_path = samp_config.get('model_path', SAMP_NET_DEFAULT_PATH)
 
             scorer = SAMPNetScorer(model_path=model_path, device=self.device)
-            scorer.ensure_loaded()
-
             self.models['samp_net'] = scorer
             logger.info("SAMP-Net loaded: %s", model_path)
             return scorer
@@ -1493,7 +1473,7 @@ class ModelManager:
     MODEL_RAM_REQUIREMENTS = {
         'clip': 3.0,
         'clip_aesthetic': 3.0,
-        'samp_net': 2.0,       # Includes U2-Net-P saliency sub-model
+        'samp_net': 2.0,
         'insightface': 2.0,
         'topiq': 2.0,
         'hyperiqa': 2.0,

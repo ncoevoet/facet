@@ -10,7 +10,37 @@ aussortieren, verschlagworten, exportieren — und verweist für die Details jew
 
 ## Bevor Sie beginnen
 
-### 1. Ein Bearbeitungspasswort festlegen
+### 1. Einen Installationsweg wählen
+
+Docker ist der kürzeste Weg unter Windows, macOS und Linux; eine native Installation ist für
+alle, die auf Container verzichten möchten. [Welche Installation passt zu mir?](INSTALLATION.md#welche-installation-passt-zu-mir)
+enthält die Tabelle.
+
+Zwei Dinge bereiten bei Containern häufig Probleme:
+
+- **Konfiguration und Dateibesitz.** Der Container läuft als uid 1000, die rootloses Podman
+  auf eine Host-Subuid abbildet, sodass von ihm in `./facet-config` erzeugte Dateien
+  möglicherweise nicht Ihrem Benutzer gehören. Siehe
+  [Dateibesitz im Container](INSTALLATION.md#dateibesitz-im-container).
+- **Pfade sind die des Containers, nicht die des Hosts.** Sie scannen `/data/photos`, nicht
+  `~/Pictures`. Siehe [Pfadsemantik im Container](DEPLOYMENT.md#pfadsemantik-im-container).
+
+### 2. Keine GPU? Das meiste funktioniert
+
+Mit dem CPU-Profil `legacy` funktionieren Bewertung, Gesichter, Aussortieren, Alben, Tags und Suche
+vollständig, nur langsamer. Drei Dinge brauchen eine Grafikkarte mit 12 GB oder mehr oder einen
+[entfernten Server](CONFIGURATION.md#vlm-backend): geschriebene Bildbeschreibungen, geschriebene
+Kritiken und Tags, die ein Vision-Modell auswählt. Siehe
+[Keine Grafikkarte](INSTALLATION.md#keine-grafikkarte) und
+[Welches Profil passt zu meiner Hardware?](INSTALLATION.md#welches-profil-passt-zu-meiner-hardware).
+
+### 3. Auf den Speicher achten
+
+Ein Container mit Speicherlimit kann bei den größeren Profilen mitten im Scan beendet werden.
+Prüfen Sie [Speicherlimits für Container](DEPLOYMENT.md#speicherlimits-für-container), bevor Sie eines setzen; auf
+einem Mac siehe [Speicher auf einem Mac](INSTALLATION.md#speicher-auf-einem-mac).
+
+### 4. Ein Bearbeitungspasswort festlegen
 
 Eine frische Installation ist **schreibgeschützt**. Um etwas zu ändern (Bewertungen, Aussortieren,
 Gesichter, Alben, Tags, Scan), setzen Sie `viewer.edition_password` in `scoring_config.json` und
@@ -26,33 +56,6 @@ docker compose logs facet
 Melden Sie sich anschließend in der Galerie als Editor an. Details: [Einzelbenutzermodus](VIEWER.md#einzelbenutzermodus-standard) und [Docker-Einstellungen, die Sie ändern können](INSTALLATION.md#docker-einstellungen-die-sie-ändern-können).
 
 ![Bearbeitungs-Anmeldung](../screenshots/getting-started-edition-login.jpg)
-
-### 2. Einen Installationsweg wählen
-
-Docker ist der kürzeste Weg unter Windows, macOS und Linux; eine native Installation ist für
-alle, die auf Container verzichten möchten. [Welche Installation passt zu mir?](INSTALLATION.md#welche-installation-passt-zu-mir)
-enthält die Tabelle.
-
-Zwei Dinge bereiten bei Containern häufig Probleme:
-
-- **Konfiguration und Dateibesitz.** Der Container läuft als uid 1000, die rootloses Podman
-  auf eine Host-Subuid abbildet, sodass von ihm in `./facet-config` erzeugte Dateien
-  möglicherweise nicht Ihrem Benutzer gehören. Siehe
-  [Dateibesitz im Container](INSTALLATION.md#dateibesitz-im-container).
-- **Pfade sind die des Containers, nicht die des Hosts.** Sie scannen `/data/photos`, nicht
-  `~/Pictures`. Siehe [Pfadsemantik im Container](DEPLOYMENT.md#pfadsemantik-im-container).
-
-### 3. Keine GPU? Kein Problem
-
-Alles funktioniert mit dem CPU-Profil `legacy`, nur langsamer. Siehe
-[Keine Grafikkarte](INSTALLATION.md#keine-grafikkarte) und
-[Welches Profil passt zu meiner Hardware?](INSTALLATION.md#welches-profil-passt-zu-meiner-hardware).
-
-### 4. Auf den Speicher achten
-
-Ein Container mit Speicherlimit kann bei den größeren Profilen mitten im Scan beendet werden.
-Prüfen Sie [Speicherlimits für Container](DEPLOYMENT.md#speicherlimits-für-container), bevor Sie eines setzen; auf
-einem Mac siehe [Speicher auf einem Mac](INSTALLATION.md#speicher-auf-einem-mac).
 
 ## Der Ablauf
 

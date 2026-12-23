@@ -29,6 +29,7 @@ import torch  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from analyzers import ImageCache  # noqa: E402
+from models.composition_patterns import COMPOSITION_PATTERNS  # noqa: E402
 from processing import multi_pass  # noqa: E402
 from processing.multi_pass import (  # noqa: E402
     FACE_FAILED_KEY, SALIENCY_FAILED_KEY, ChunkedMultiPassProcessor,
@@ -427,57 +428,51 @@ class TestSaliencyPassPassesRebuilders:
 # S8b: SAMP-Net scores the PIL image
 # ---------------------------------------------------------------------------
 
-def _preprocessing_scorer():
-    """A SAMPNetScorer without weights: only ``transform``/``device``, which ``preprocess`` reads."""
-    from torchvision import transforms
+def _recording_scorer():
+    """A SAMPNetScorer without weights that keeps in ``given`` what its network receives."""
     from models.samp_net import SAMPNetScorer
-    scorer = SAMPNetScorer.__new__(SAMPNetScorer)
-    scorer.device = "cpu"
-    scorer.transform = transforms.Compose([
-        transforms.Resize((224, 224)), transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-    ])
+    given = []
+
+    def network(pictures, maps):
+        given.append((pictures, maps))
+        return torch.zeros(len(pictures), 8), torch.full((len(pictures), 5), 0.2)
+
+    with mock.patch.object(SAMPNetScorer, "_load_model", return_value=network):
+        scorer = SAMPNetScorer(device="cpu")
+    scorer.given = given
     return scorer
 
 
-class _SampStub:
-    """Records the tensor the real SAMP-Net preprocess builds from whatever the pass hands over."""
-
-    def __init__(self):
-        self.real = _preprocessing_scorer()
-        self.tensors = []
-
-    def score(self, image):
-        self.tensors.append(self.real.preprocess(image))
-        return {"comp_score": 6.5, "pattern": "rule_of_thirds"}
+def _network_inputs(image):
+    """The picture and the saliency map the network receives for ``image``."""
+    scorer = _recording_scorer()
+    scorer.score(image)
+    return torch.cat([part.flatten() for part in scorer.given[0]])
 
 
 class TestSampNetScoresThePilImage:
     @pytest.mark.parametrize("size", [(64, 48), (333, 211), (48, 640)])
-    def test_pil_and_bgr_routes_give_the_identical_tensor(self, size):
-        scorer = _preprocessing_scorer()
+    def test_pil_and_bgr_routes_give_the_identical_inputs(self, size):
         pil = Image.fromarray(_rgb(size, seed=size[0]))
-        assert torch.equal(scorer.preprocess(pil), scorer.preprocess(pil_to_bgr(pil)))
+        assert torch.equal(_network_inputs(pil), _network_inputs(pil_to_bgr(pil)))
 
-    def test_the_pass_input_gives_the_tensor_the_bgr_route_gave(self, real_config):
+    def test_the_pass_gives_the_inputs_the_bgr_route_gave(self, real_config):
         proc = _processor(real_config)
         pils = [Image.fromarray(_rgb(s, seed=i)) for i, s in enumerate([(64, 48), (333, 211), (48, 640)])]
         images = {f"/p{i}.jpg": _entry(p) for i, p in enumerate(pils)}
         results = {p: {} for p in images}
-        stub = _SampStub()
-        proc._pass_samp_net(stub, images, results)
-        assert len(stub.tensors) == 3
-        reference = _preprocessing_scorer()
-        for tensor, pil in zip(stub.tensors, pils):
-            assert torch.equal(tensor, reference.preprocess(_reference_bgr(pil)))
-        assert all(r["comp_score"] == 6.5 and r["composition_pattern"] == "rule_of_thirds"
+        scorer = _recording_scorer()
+        proc._pass_samp_net(scorer, images, results)
+        assert len(scorer.given) == 3
+        for given, pil in zip(scorer.given, pils):
+            assert torch.equal(torch.cat([part.flatten() for part in given]), _network_inputs(_reference_bgr(pil)))
+        assert all(r == {"comp_score": 5.0, "composition_pattern": COMPOSITION_PATTERNS[0]}
                    for r in results.values())
 
     def test_a_grayscale_input_would_differ(self):
         # What the fault in the pass looks like: guards the tensor comparison itself.
-        scorer = _preprocessing_scorer()
         pil = Image.fromarray(_rgb((64, 48), seed=1))
-        assert not torch.equal(scorer.preprocess(pil), scorer.preprocess(pil.convert("L")))
+        assert not torch.equal(_network_inputs(pil), _network_inputs(pil.convert("L")))
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +585,7 @@ class TestPassesNeverWriteTheKeptPixels:
         tagger_key = multi_pass.VLM_TAGGER_KEYS[0]
         return [
             ("clip", {"model": _Clip(), "preprocess": _Preprocess(), "backend": "open_clip"}),
-            ("samp_net", _SampStub()),
+            ("samp_net", _recording_scorer()),
             ("insightface", _RecordingAnalyzer()),
             ("qrealign", _Aesthetic()),
             (tagger_key, _Tagger()),

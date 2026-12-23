@@ -179,6 +179,8 @@ def _build_category_trail(photo, matched_category, sc):
 
 def _build_category_reason(photo, category, sc):
     """Build structured category reason for i18n on the frontend."""
+    from config.category_filter import photo_tag_set
+
     if photo.get('category_override') == category and category:
         return {'reason_key': 'override', 'category': category,
                 'details': [], 'rejected': []}
@@ -206,8 +208,8 @@ def _build_category_reason(photo, category, sc):
     if filters.get('is_silhouette') and photo.get('is_silhouette'):
         details.append({'key': 'silhouette'})
     if filters.get('required_tags'):
-        tags = photo.get('tags', '') or ''
-        matched = [t for t in filters['required_tags'] if t in tags]
+        tags = photo_tag_set(photo.get('tags'), photo.get('tag_model'))
+        matched = [t for t in filters['required_tags'] if t.lower() in tags]
         if matched:
             details.append({'key': 'tags', 'tags': matched})
     if 'luminance_max' in filters and photo.get('mean_luminance') is not None:
@@ -242,7 +244,7 @@ def _calculate_breakdown(photo, sc, category):
     weights = fold_quality_weight(sc.get_weights(category))
     unavailable = unavailable_for_config(sc)
     weights = weights_for_row(weights, photo, unavailable)
-    vector = build_metric_vector(photo, sc, category, unavailable=unavailable)
+    vector = build_metric_vector(photo, sc, unavailable=unavailable)
     breakdown = []
     for metric_key, value in vector.items():
         weight = weights.get(metric_key, 0)

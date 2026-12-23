@@ -212,8 +212,8 @@ Manche Bereichsfilter treffen nur auf Fotos mit einem Wert zu, daher schließt s
 
 ### Kompositionsmuster
 
-Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sortierung
@@ -245,7 +245,7 @@ Sortierbare Spalten nach Gruppe (aus `viewer.sort_options`):
 
 ### Mein Geschmack
 
-Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`.
+Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`. Die Genauigkeit wird nur an Entscheidungen gemessen, deren Fotos samt den übrigen Aufnahmen ihrer Serien nicht im Training waren. Das Abzeichen erscheint, sobald es „Mein Geschmack“-Werte gibt, und sagt, wenn solche Entscheidungen zum Messen noch zu wenige sind. Schlägt ein Nachtrainieren die aktuelle Bewertung nicht um mindestens 2 Prozentpunkte, ändert sich nur diese Genauigkeit: Ihre vorhandenen „Mein Geschmack“-Werte bleiben, bis ein späteres Training sie ersetzt.
 
 Gesteuert über `viewer.features.show_my_taste` (Standard: `true`). Ranker-Status: `GET /api/ranker/status`.
 
@@ -620,7 +620,7 @@ Starten Sie einen Scan im Browser. Die Scan-Schaltfläche erscheint, wenn **beid
 
 Auf einer offenen Einzelbenutzer-Installation (leeres `viewer.edition_password`, der Standard) kann niemand im Browser scannen. Ausnahme: Unter `viewer.trusted_local_editing` kann eine vertrauenswürdige lokale Browsersitzung oder ein lokaler Assistent mit Token für volle Bearbeitung ohne `show_scan_button` oder Bearbeitungspasswort scannen.
 
-Die leere Galerie bietet **Fotos scannen, um zu beginnen**. **Nach neuen Fotos suchen** steht außerdem bei jeder Breite im globalen Navigationsbereich. Beide öffnen den Scan-Starter. Eine leere Galerie, die geöffnet wird, während ein vom Viewer gestarteter Scan läuft (aus einem anderen Tab oder aus der Menüleiste der macOS-App), öffnet ihn von selbst und zeigt diesen Scan (ein in einem Terminal mit `facet.py` gestarteter Lauf wird nicht angezeigt):
+Die leere Galerie bietet **Fotos scannen, um zu starten**. Kann diese Seite keinen Scan starten, zeigt eine Einzelbenutzer-Installation stattdessen den auszuführenden Befehl, für Docker und für eine Installation ohne Docker, sowie eine Schaltfläche zum Entsperren der Bearbeitung, wenn nur diese fehlt. **Nach neuen Fotos suchen** steht außerdem bei jeder Breite im globalen Navigationsbereich. Beide öffnen den Scan-Starter. Eine leere Galerie, die geöffnet wird, während ein vom Viewer gestarteter Scan läuft (aus einem anderen Tab oder aus der Menüleiste der macOS-App), öffnet ihn von selbst und zeigt diesen Scan (ein in einem Terminal mit `facet.py` gestarteter Lauf wird nicht angezeigt):
 
 - Wählen Sie einen Ordner aus der Liste (zuerst sein Name, darunter sein vollständiger Pfad) und starten Sie den Scan. Ist nur ein Ordner konfiguriert, ist er bereits ausgewählt.
 - Während des Scans zeigt der Dialog dessen drei Phasen (**Suchen**, **Analysieren**, **Ordnen**), was der aktuelle Schritt gerade tut, in einfachen Worten („Hauptmotiv wird gesucht“), wie viele Fotos der Scan umfasst und wie viele davon fertig sind, und wie lange die Analyse ungefähr noch dauert (für die Phase Ordnen gibt es keine Schätzung). Über den Schritten füllen die Fotos, die der Scan der Bibliothek hinzugefügt hat, nach und nach ein kleines Feld, die neuesten zuerst, sodass ein langer erster Scan zeigt, wie Ihre Bibliothek Gestalt annimmt (ein erneuter Scan bereits vorhandener Fotos lässt es leer); das Feld tritt zurück, solange das technische Protokoll offen ist, und bleibt still, wenn das System reduzierte Bewegung verlangt. Die rohen Ausgabezeilen sind unter **Technisches Protokoll** eingeklappt; es hält die neueste Zeile im Blick und öffnet sich von selbst, wenn ein Scan fehlschlägt.
@@ -635,7 +635,7 @@ Um vorhandene Fotos ohne Scan neuer Dateien neu zu bewerten, nutzen Sie `POST /a
 
 ## Semantische Suche
 
-Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten Sie passende Fotos. Die Rangfolge mischt die Ähnlichkeit der CLIP/SigLIP-Embeddings (70 %) mit FTS5-BM25-Textabgleich auf Bildunterschriften und Tags (30 %).
+Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten Sie passende Fotos. Die Rangfolge addiert die Ähnlichkeit der CLIP/SigLIP-Embeddings und den FTS5-BM25-Textabgleich (Bildunterschriften, Tags, Dateiname, Kamera und Objektiv). Der beste Texttreffer zählt so viel wie ein fester Betrag an Ähnlichkeit, der je Modell festgelegt ist. Ein Foto, das das Motiv sehr deutlich zeigt, kann deshalb vor einem stehen, das nur das Wort im Dateinamen hat. Sieht ein Wort der Suche wie ein Dateiname, ein Kamera- oder Objektivmodell oder ein Datum aus (`IMG_0412`, `85mm`, `2024`), stehen alle Texttreffer vor den Bildtreffern. Ein genau passender manueller Tag steht immer an erster Stelle.
 
 - **Voraussetzungen.** Fotos brauchen gespeicherte `clip_embedding`-Daten (beim Bewerten berechnet). Führen Sie `database.py --rebuild-fts` aus, um den Text-Teil für Bildunterschriften/Tags zu aktivieren.
 - **Modell.** Verwendet das Embedding-Modell des aktiven VRAM-Profils (SigLIP 2 für 12gb/16gb/24gb, CLIP ViT-L-14 für legacy/8gb) oder dasjenige von `models.clip`/`clip_legacy`, das zu den gespeicherten Embeddings passt (siehe [CONFIGURATION.md](CONFIGURATION.md)).
@@ -648,7 +648,7 @@ Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten S
 - **Auswahl.** „Alle auswählen“ umfasst nur die geladenen Fotos; die Auswahl der ganzen Ansicht ist hier nicht verfügbar.
 - Gesteuert über `viewer.features.show_semantic_search` (Standard: `true`).
 
-Ergebnisse melden `similarity` (die gemischte Wertung) und `embedding_similarity` (der rohe Kosinus, der gegen den Schwellenwert geprüft wird; bei reinen Texttreffern nicht vorhanden). Die Galerieparameter `semantic_q`, `semantic_threshold` und `sort=relevance` sind in [API.md](../API.md) dokumentiert.
+Ergebnisse melden `similarity` (die Wertung für die Reihenfolge: Sie ordnet eine Ergebnisliste, kann über 1 liegen und ist zwischen Suchen oder Modellen nicht vergleichbar) und `embedding_similarity` (die Nähe des Bildes zur Suche von 0 bis 1, der rohe Kosinus, der gegen den Schwellenwert geprüft wird; bei reinen Texttreffern nicht vorhanden). Die Galerieparameter `semantic_q`, `semantic_threshold` und `sort=relevance` sind in [API.md](../API.md) dokumentiert.
 
 ## Alben
 
@@ -1505,7 +1505,7 @@ Erhöhen Sie `min_photos_for_person`, um Personen mit wenigen Fotos aus der Filt
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

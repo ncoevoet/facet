@@ -13,7 +13,7 @@ performance. Pick the one that fits you.
 | | Docker | Without Docker |
 |---|---|---|
 | Installing | One command: everything comes in the image | `install.sh` (Linux, macOS), the macOS app or the Windows installer builds a Python environment on the machine |
-| Updating | Pull the new image | Update the code and run `install.sh` again, or install the new macOS app or Windows installer |
+| [Updating](#updating) | Pull the new image | Update the code and run `install.sh` again, or install the new macOS app or Windows installer |
 | Performance | A container sits between Facet and your files and graphics card; on Windows it runs inside WSL2 | Facet uses the machine's graphics card and files directly |
 
 | Your situation | Go to |
@@ -30,7 +30,7 @@ change it later.
 
 | Your hardware | Profile | What you get |
 |---------------|---------|--------------|
-| No graphics card | `legacy` | Everything works, just slower. |
+| No graphics card | `legacy` | Scoring, faces, culling and search work, just slower. Written captions, critiques and tags from a vision model need `12gb` or more, or a [remote server](CONFIGURATION.md#vlm-backend). |
 | NVIDIA card, 6–11.5 GB | `8gb` | The `legacy` models, run on the graphics card. |
 | NVIDIA card, 11.5–14 GB | `12gb` | The same models as `16gb`, run in more passes. |
 | NVIDIA card, 14–20 GB | `16gb` | The strongest scoring, plus AI tags and captions. |
@@ -160,7 +160,7 @@ Add these keys to its `viewer` block, beside the `edition_password` already ther
 
 Use the path inside the container (`/data/photos`), not the host path. Run
 `docker compose restart facet` (the viewer reads the file only when it starts), then unlock editing in the user menu with the edition
-password. **Scan photos to get started** then appears on the empty gallery. See
+password (`docker compose logs facet` shows the one printed at the first start). **Scan photos to get started** then appears on the empty gallery. See
 [Scan Trigger](VIEWER.md#scan-trigger).
 
 ## Install without Docker
@@ -315,6 +315,43 @@ default install folder. An old and a new prefix where one lies inside the other 
 `D:\Photos` to `D:\Photos\new`) are refused; go through a temporary prefix.
 
 Docker works on Windows too; for an NVIDIA card, follow the [WSL2 guide](DEPLOYMENT.md#windows-wsl2-with-an-nvidia-gpu).
+
+## Updating
+
+Make a copy of the library first. A new version can change its format, and an older Facet may not
+read it afterwards. Let a running scan finish.
+
+**Docker**, in the `facet` folder:
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # copy the library
+git pull                                                         # new compose files
+docker compose pull                                              # new image
+docker compose up -d                                             # restart on it
+```
+
+- Started with a `-f` list? Give every command the same list, or [set it once in `.env`](#more-photo-folders-and-local-overrides).
+- `git pull` refuses because you edited a compose file, for example its `image:` line? Run
+  `git stash`, then `git pull`, then `git stash pop`.
+
+**Linux or macOS, from a clone.** Stop the viewer, then:
+
+```bash
+venv/bin/python database.py --backup   # copy the library
+git pull
+bash install.sh                        # new packages and gallery
+venv/bin/python viewer.py              # start the gallery
+```
+
+**macOS app.** Choose **Update to Facet …** in its menu ([details](#macos-app)). For a copy, quit
+Facet and duplicate its `library` folder first.
+
+**Windows.** Quit Facet, copy its `data` folder, then run the new installer over the old one
+([details](#windows)).
+
+The copy is written next to the library as `photo_scores_pro.db.backup-<time>`; the last three are
+kept. The first start of a new version can take a few minutes on a large library while it converts
+it: see [Upgrading from 1.33 or earlier](DEPLOYMENT.md#upgrading-from-133-or-earlier).
 
 ## First run: what to expect
 
@@ -827,7 +864,7 @@ Models download on first use into:
 - `~/.cache/huggingface/` (Hugging Face models)
 - `~/.cache/torch/hub/` (PyIQA weights)
 - `~/.insightface/` (face detection/recognition)
-- `pretrained_models/` in the repository root: `samp_net.pth`, `u2netp.pth`,
+- `pretrained_models/` in the repository root: `samp_net.pth`,
   `face_landmarker.task`, and `aesthetic_predictor_weights.pth` (`legacy`/`8gb` only).
   Set `FACET_MODELS_DIR` to keep them somewhere else, for example when the install
   folder is read-only. A configured path that starts with `pretrained_models/`
@@ -848,7 +885,6 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Qwen2-VL-2B (composition) | 4.430 GB | none by default; see note 1 |
 | InsightFace buffalo_l (faces) | 289 MB download / 630 MB on disk (zip kept beside the `.onnx` files) | all |
 | SAMP-Net weights (composition) | 183 MB | all |
-| U2-Net-P (SAMP-Net's saliency sub-model) | 4.7 MB | same as SAMP-Net |
 | BiRefNet_dynamic (subject saliency) | 445 MB | all |
 | TOPIQ NR (aesthetic model) | 181 MB | `12gb`/`16gb`/`24gb` |
 | TOPIQ IAA (supplementary aesthetic) | 508 MB | all |
@@ -857,7 +893,7 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **only when needed** (`true`, a category weight, or commercial mode); also `legacy` with `true` or in commercial mode |
 
 1. Qwen2-VL-2B loads only if you set `composition_model: "qwen2-vl-2b"` **and**
-   `processing.mode: "single-pass"`, replacing SAMP-Net/U2-Net-P. Outside commercial mode
+   `processing.mode: "single-pass"`, replacing SAMP-Net. Outside commercial mode
    this works only on `legacy`/`8gb`: on `12gb`/`16gb`/`24gb` single-pass falls back to multi-pass,
    which has no Qwen2-VL pass.
 

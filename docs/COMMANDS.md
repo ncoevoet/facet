@@ -47,6 +47,7 @@ Supervisors should interpret the status together with the command that ran.
 | `python facet.py /path --force-since 2026-01-01` | Like `--force`, only for photos last scanned before the date |
 | `python facet.py /path --watch` | Re-scan when new photos appear, after 30 s of quiet (`--watch-debounce N`). Also lists the folders every 600 s for photos written on another machine (`--watch-poll N`, `0` = off). `pip install watchdog` to notice local changes at once |
 | `python facet.py /path --force-low-space` | Skip the free-space check before the scan |
+| `python facet.py /path --force-library-lock` | Run even though another job holds the library lock. Unsafe: two jobs writing at once can lose results |
 
 During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit. Every photo that still waits when a scan starts is left out of it and scanned later; this also holds for the first scan and its retries. A failed initial scan is retried the same way and keeps its initial flags, including `--force`.
 
@@ -261,7 +262,9 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--detect-sequences`** finds exposure brackets from EXIF, then panoramas from thumbnail geometry, and moves each burst's lead onto its base exposure. It also runs in `--upgrade-db`. The viewer's **Exposure brackets** / **Panoramas** / **HDR panoramas** culling views and the `hide_brackets` / `hide_panoramas` toggles do nothing until it has run. Each run relabels the whole library, so re-running it (or `--detect-panoramas`) picks a new representative frame after you cull the old one.
 
-**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
+**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces, and sets their composition scores again with simple rules (`--recompute-composition-gpu` brings SAMP-Net's back); original files are never written. HEIF files it cannot read are retried on the next run.
+
+**`--recompute-composition-cpu`** replaces SAMP-Net's scores by simple rules that follow people's ratings less well. On a library scored with SAMP-Net, use `--recompute-composition-gpu`.
 
 **`--recompute-silhouette`** reads only the database, commits per batch and honours `--dry-run`.
 
@@ -445,7 +448,7 @@ Read-only. It prints the mean brightness of each rendering: LibRaw auto-brightne
 
 **`--optimize-weights`** trains on all comparison sources, weighted by reliability. New weights are applied only if they beat the current ones on held-out comparisons (5-fold cross-validation, one-sided McNemar test, p < 0.05, gain of at least 2 percentage points). Applying also re-centres the category's `modifiers.bonus`, so its photos are reordered rather than all shifted. See [SCORING.md](SCORING.md).
 
-**`--train-keeper`** learns from `source='culling'` pairs and is kept only if it beats the auto-cull heuristic on held-out data. It powers auto-cull picks and the "a better shot exists in this group" badge. Until there are enough culling pairs, the heuristic is used. It retrains on the same trigger as `--train-ranker`.
+**`--train-keeper`** learns from `source='culling'` pairs and is kept only if it beats the auto-cull heuristic on held-out data. It powers auto-cull picks and the "a better shot exists in this group" badge. Until there are enough culling pairs, the heuristic is used. It retrains on the same trigger as `--train-ranker`. Both `--train-ranker` and `--train-keeper` are tested only on photos and bursts left out of the training. They stop with "not enough choices yet" when your choices cover fewer than five separate groups of photos or leave fewer than 30 pairs to test; scores and a head saved earlier are kept. From 150 pairs on, if they cover enough separate photos to test it, each `--train-ranker` run also chooses how closely it follows your choices and how much the look of a photo counts beside its scores.
 
 **`--evaluate-models SLOT`** slots: `aesthetic`, `quality`, `faces-detect`, `faces-recognize`, `faces-centroid`, `blink`, `face-quality`, `end-to-end`, `weights`.
 

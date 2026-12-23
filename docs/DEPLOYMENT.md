@@ -725,6 +725,9 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
   `progress` in percent).
 - **Interrupted?** The next start goes on from there.
+- **Composition patterns:** the same step renames `global`, `horizontal`, `vertical` and `triangular` to
+  `top_bottom`, `left_right`, `diagonal_down` and `diagonal_up`, in photos and smart albums. Change a
+  bookmarked filter with an old name yourself: it finds no photo now.
 - **Previews** (`--dry-run`) never move the thumbnails. Those of jobs on photos already in the database,
   such as `--detect-junk` or `--import-sidecars`, stop on an older one and ask for this upgrade first.
   The preview of a scan still adds missing columns, tables and indexes, so copy the database first.
@@ -738,7 +741,7 @@ The first start after upgrading from 1.20 builds missing gallery indexes
 takes a few minutes and adds roughly 130 MB to the database.
 
 **Recommended:** after upgrading, run `python database.py` (Docker:
-`docker compose exec facet python database.py`) once **before** starting the viewer. A
+`docker compose run --rm facet python database.py`) once **before** starting the viewer. A
 `python facet.py` scan also builds them at its start.
 
 If the viewer builds them instead:

@@ -212,8 +212,8 @@ Alcuni filtri a intervallo corrispondono solo alle foto che hanno un valore, qui
 
 ### Modelli compositivi
 
-Filtra per gli 8 modelli rilevati da SAMP-Net (da `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtra per gli 8 modelli rilevati da SAMP-Net (da `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordinamento
@@ -245,7 +245,7 @@ Colonne ordinabili per gruppo (da `viewer.sort_options`):
 
 ### I miei gusti
 
-Ordina per `learned_score` del ranker personale: ciò che ha appreso dai tuoi confronti A/B, dalle valutazioni e dalle decisioni di selezione. Un badge accanto all'ordinamento mostra la copertura (% di foto con un punteggio appreso) e l'accuratezza del ranker su dati tenuti fuori, così puoi giudicare quanto fidarti. Addestra o aggiorna il ranker con `python facet.py --train-ranker`.
+Ordina per `learned_score` del ranker personale: ciò che ha appreso dai tuoi confronti A/B, dalle valutazioni e dalle decisioni di selezione. Un badge accanto all'ordinamento mostra la copertura (% di foto con un punteggio appreso) e l'accuratezza del ranker su dati tenuti fuori, così puoi giudicare quanto fidarti. Addestra o aggiorna il ranker con `python facet.py --train-ranker`. L'accuratezza è misurata solo su scelte le cui foto sono rimaste fuori dall'addestramento, insieme agli altri scatti delle loro raffiche. Il badge compare quando esistono punteggi "I miei gusti" e segnala se queste scelte sono ancora troppo poche per misurarla. Se un riaddestramento non supera il punteggio attuale di almeno 2 punti percentuali, cambia solo questa accuratezza: i punteggi "I miei gusti" che hai già restano finché un addestramento successivo non li sostituisce.
 
 Controllato da `viewer.features.show_my_taste` (predefinito: `true`). Stato del ranker: `GET /api/ranker/status`.
 
@@ -619,7 +619,7 @@ Avvia una scansione dal browser. Il pulsante Scansione compare quando **entrambe
 
 Su un'installazione aperta a utente singolo (`viewer.edition_password` vuota, il valore predefinito), nessuno può avviare scansioni dal browser. Eccezione: con `viewer.trusted_local_editing`, una sessione del browser locale fidata, o un assistente locale con un token di modifica completa, può avviare una scansione senza `show_scan_button` né password di modifica.
 
-La galleria vuota offre **Scansiona le foto per iniziare**. **Scansiona nuove foto** è disponibile anche nell’area di navigazione globale a ogni larghezza. Entrambi aprono l’avvio scansione. Una galleria vuota aperta mentre è in corso una scansione avviata dal visualizzatore (da un'altra scheda, o dalla barra dei menu dell'app macOS) lo apre da sola e mostra quella scansione (una scansione lanciata con `facet.py` in un terminale non viene mostrata):
+La galleria vuota offre **Scansiona le foto per iniziare**. Quando questa pagina non può avviare una scansione, un'installazione a utente singolo mostra invece il comando da eseguire, per Docker e per un'installazione senza, e un pulsante per sbloccare la modifica se è l'unica cosa che manca. **Scansiona nuove foto** è disponibile anche nell’area di navigazione globale a ogni larghezza. Entrambi aprono l’avvio scansione. Una galleria vuota aperta mentre è in corso una scansione avviata dal visualizzatore (da un'altra scheda, o dalla barra dei menu dell'app macOS) lo apre da sola e mostra quella scansione (una scansione lanciata con `facet.py` in un terminale non viene mostrata):
 
 - Scegli una cartella dall'elenco (prima il nome, sotto il percorso completo) e avvia la scansione. Se è configurata una sola cartella, è già selezionata.
 - Durante la scansione, la finestra mostra le sue tre fasi (**Ricerca**, **Analisi**, **Organizzazione**), che cosa sta facendo il passaggio corrente in parole semplici («Ricerca del soggetto principale»), quante foto contiene la scansione e quante sono pronte, e quanto manca all'incirca alla fine dell'analisi (la fase Organizzazione non ha una stima). Sopra i passaggi, le foto che la scansione ha aggiunto alla libreria riempiono un piccolo riquadro man mano che arrivano, a partire dalle più recenti, così una lunga prima scansione mostra la tua libreria che prende forma (una nuova scansione di foto già presenti lo lascia vuoto); il riquadro si fa da parte mentre il registro tecnico è aperto e resta fermo quando il sistema chiede di ridurre il movimento. Le righe di output grezze sono ripiegate sotto **Registro tecnico**, che tiene in vista la riga più recente e si apre da solo quando una scansione fallisce.
@@ -634,7 +634,7 @@ Per rivalutare foto esistenti senza scansionare nuovi file, usa `POST /api/scan/
 
 ## Ricerca semantica
 
-Digita una query come "sunset over mountains" e ottieni le foto corrispondenti. Il ranking combina la somiglianza degli embedding CLIP/SigLIP (70%) con la corrispondenza testuale FTS5 BM25 su didascalie e tag (30%).
+Digita una query come "sunset over mountains" e ottieni le foto corrispondenti. Il ranking somma la somiglianza degli embedding CLIP/SigLIP e la corrispondenza testuale FTS5 BM25 (didascalie, tag, nome del file, fotocamera e obiettivo). La migliore corrispondenza testuale vale una quantità fissa di somiglianza, stabilita per ogni modello: una foto che mostra molto chiaramente il soggetto può quindi venire prima di una che ha solo la parola nel nome del file. Se una parola della ricerca somiglia a un nome di file, a un modello di fotocamera o di obiettivo o a una data (`IMG_0412`, `85mm`, `2024`), tutte le corrispondenze testuali vengono prima di quelle visive. Un tag manuale esatto viene sempre per primo.
 
 - **Requisiti.** Le foto devono avere dati `clip_embedding` memorizzati (calcolati durante la valutazione). Esegui `database.py --rebuild-fts` per abilitare la parte testuale di didascalie/tag.
 - **Modello.** Usa il modello di embedding del profilo VRAM attivo (SigLIP 2 per 12gb/16gb/24gb, CLIP ViT-L-14 per legacy/8gb), o quello tra `models.clip`/`clip_legacy` che corrisponde agli embedding memorizzati (vedi [CONFIGURATION.md](CONFIGURATION.md)).
@@ -647,7 +647,7 @@ Digita una query come "sunset over mountains" e ottieni le foto corrispondenti. 
 - **Selezione.** Seleziona tutto copre solo le foto caricate; l'ambito dell'intera vista qui non è disponibile.
 - Controllato da `viewer.features.show_semantic_search` (predefinito: `true`).
 
-I risultati riportano `similarity` (il punteggio combinato) e `embedding_similarity` (il coseno grezzo verificato rispetto alla soglia, assente nelle corrispondenze solo testo). I parametri della galleria `semantic_q`, `semantic_threshold` e `sort=relevance` sono documentati in [API.md](../API.md).
+I risultati riportano `similarity` (il punteggio di ordinamento: ordina un solo elenco di risultati, può superare 1 e non è confrontabile tra ricerche o modelli) e `embedding_similarity` (la vicinanza dell'immagine alla ricerca da 0 a 1, cioè il coseno grezzo verificato rispetto alla soglia; assente nelle corrispondenze solo testo). I parametri della galleria `semantic_q`, `semantic_threshold` e `sort=relevance` sono documentati in [API.md](../API.md).
 
 ## Album
 
@@ -1504,7 +1504,7 @@ Aumenta `min_photos_for_person` per nascondere dal menu del filtro le persone co
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

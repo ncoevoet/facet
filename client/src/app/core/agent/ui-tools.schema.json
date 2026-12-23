@@ -2117,7 +2117,7 @@
         "readOnlyHint": false,
         "untrustedContentHint": true
       },
-      "description": "Open the darkroom (/culling) on an `auto_cull` plan: the same groups, keep/reject borders, loupe and compare as manual culling, with the plan's keepers pre-selected for the user to flip and confirm. `auto_cull` calls this for you on a dry run; call it yourself only to re-show a plan. The same `plan_digest` as the plan already shown only moves the focus. A different one replaces the plan and is refused with `unsaved_decisions` while the user holds decisions they have not confirmed; `plan_changed` means the library moved since the preview (preview again); `stack_mode_active` refuses culling view tools while Suggested stacks is active. `plan_load_failed` means the tab could not load the plan for any other reason; `navigation_refused` means the tab declined to open /culling. Edition accounts only. Refused with `modal_open` while a dialog, bottom sheet or slideshow is open in the tab; read-only tools are not affected.",
+      "description": "Open the darkroom (/culling) on an `auto_cull` plan: the same groups, keep/reject borders, loupe and compare as manual culling, with the plan's keepers pre-selected for the user to flip and confirm. An `auto_cull` dry run that reports `shown_in_tab` has already called this: call it then only to re-show a plan. The same `plan_digest` as the plan already shown only moves the focus. A different one replaces the plan and is refused with `unsaved_decisions` while the user holds decisions they have not confirmed; `plan_changed` means the library moved since the preview (preview again); `stack_mode_active` refuses culling view tools while Suggested stacks is active. `plan_load_failed` means the tab could not load the plan for any other reason; `navigation_refused` means the tab declined to open /culling. Edition accounts only. Refused with `modal_open` while a dialog, bottom sheet or slideshow is open in the tab; read-only tools are not affected.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2334,5 +2334,5 @@
       "name": "ui_show_comparison"
     }
   ],
-  "version": "d7056c1a92142bbf"
+  "version": "4097e3b455a8a015"
 }

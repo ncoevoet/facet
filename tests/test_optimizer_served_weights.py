@@ -111,7 +111,7 @@ class TestApplyWritesServedWeights:
         row = _row()
         score, category = scorer.calculate_aggregate_logic(dict(row))
         assert category == 'default'
-        vec = build_metric_vector(row, cfg, 'default')
+        vec = build_metric_vector(row, cfg)
         hand = sum(new_w[c] * max(0.0, min(10.0, vec[c])) for c in COMPONENTS)
         hand += cfg.get_weights('default').get('bonus', 0.0)
         assert score == pytest.approx(hand, abs=0.02)

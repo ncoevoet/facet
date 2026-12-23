@@ -147,3 +147,12 @@ the change (or after deliberately changing the scenario in `build_library`, whic
 changes the expected rows). On that pre-change tree the parity tests pass and the
 behaviour tests (atomicity, id order, no decode inside a transaction, compare-and-set)
 fail, which is how the file is known to describe HEAD and not the new code.
+
+## `samp_net_reference.json`
+
+Numbers, not a picture: what the authors' SAMP-Net code
+(<https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB>, `SAMPNet/`, MIT licence,
+retrieved 2026-12-23) returns for the made-up parameters, inputs and picture that
+`tests/test_samp_net_reference.py` builds. `patterns` is its pooling module with one pattern at a
+time, `weights` and `shares` the whole network after the backbone, `saliency` every 30th value of
+its saliency map. Only that code can regenerate them; the port must never be the source.

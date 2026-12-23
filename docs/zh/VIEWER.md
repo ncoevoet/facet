@@ -212,8 +212,8 @@ python database.py --migrate-user-preferences --user alice
 
 ### 构图模式
 
-按 SAMP-Net 检测出的 8 种模式筛选（来自 `models/samp_net.py`）：
-- global、horizontal、vertical、triangular
+按 SAMP-Net 检测出的 8 种模式筛选（来自 `models/composition_patterns.py`）：
+- top_bottom、left_right、diagonal_down、diagonal_up
 - surround、quarter、cross、rule_of_thirds
 
 ## 排序
@@ -245,7 +245,7 @@ python database.py --migrate-user-preferences --user alice
 
 ### 我的偏好
 
-按个人排序模型的 `learned_score` 排序：即它从你的 A/B 比较、评分和选片决定中学到的偏好。排序旁边的徽章显示覆盖率（有学习评分的照片占比）以及模型在留出集上的准确率，方便你判断该在多大程度上信任它。用 `python facet.py --train-ranker` 训练或刷新该模型。
+按个人排序模型的 `learned_score` 排序：即它从你的 A/B 比较、评分和选片决定中学到的偏好。排序旁边的徽章显示覆盖率（有学习评分的照片占比）以及模型在留出集上的准确率，方便你判断该在多大程度上信任它。用 `python facet.py --train-ranker` 训练或刷新该模型。准确率只在照片（连同其连拍中的其他画面）未参与训练的选择上衡量。有了“我的偏好”分数后徽章才会出现；这类选择太少、无法衡量时，徽章会注明。如果重新训练未能比当前评分高出至少 2 个百分点，则只更新这个准确率：已有的“我的偏好”分数会保留，直到之后的训练将其替换。
 
 由 `viewer.features.show_my_taste` 控制（默认：`true`）。模型状态：`GET /api/ranker/status`。
 
@@ -619,7 +619,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 
 在开放的单用户安装上（`viewer.edition_password` 为空，默认值），任何人都不能从浏览器扫描。例外是 `viewer.trusted_local_editing`：受信任的本地浏览器会话，以及持有完全编辑令牌的本地助手，无需 `show_scan_button` 和编辑密码即可扫描。
 
-空照片库提供**扫描照片以开始使用**；所有屏幕宽度的全局导航区也提供**扫描新照片**。两者都会打开扫描启动器。如果在查看器启动的扫描（来自另一个标签页，或来自 macOS 应用的菜单栏）运行期间打开空照片库，它会自动打开扫描启动器并显示该扫描（在终端中用 `facet.py` 运行的扫描不会显示）：
+空照片库提供**扫描照片以开始使用**。当此页面无法启动扫描时，单用户安装会改为显示需要运行的命令（分别针对 Docker 和不使用 Docker 的安装）；如果只差解锁编辑，还会显示一个解锁按钮。所有屏幕宽度的全局导航区也提供**扫描新照片**。两者都会打开扫描启动器。如果在查看器启动的扫描（来自另一个标签页，或来自 macOS 应用的菜单栏）运行期间打开空照片库，它会自动打开扫描启动器并显示该扫描（在终端中用 `facet.py` 运行的扫描不会显示）：
 
 - 从列表中选择一个文件夹（先显示名称，下方显示完整路径）并开始扫描。只配置了一个文件夹时，它已被预先选中。
 - 扫描过程中，对话框会显示扫描的三个阶段（**查找**、**分析**、**整理**）、用通俗的话说明当前步骤在做什么（“正在寻找主体”）、本次扫描包含多少张照片以及已完成多少张，还有分析阶段大致的剩余时间（整理阶段没有估计）。在步骤上方，本次扫描新加入照片库的照片会陆续填入一个小面板，最新的在前，让漫长的首次扫描也能看到你的照片收藏逐渐成形（重新扫描库中已有的照片时面板保持为空）；技术日志展开时它会让到一边，系统要求减少动态效果时它保持静止。原始输出行折叠在**技术日志**下，它会让最新一行始终可见，扫描失败时会自动展开。
@@ -634,7 +634,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 
 ## 语义搜索
 
-输入诸如“群山之上的日落”这样的查询，即可得到匹配的照片。排序综合了 CLIP/SigLIP 嵌入向量相似度（70%）与基于照片描述和标签的 FTS5 BM25 文本匹配（30%）。
+输入诸如“群山之上的日落”这样的查询，即可得到匹配的照片。排序将 CLIP/SigLIP 嵌入向量相似度与 FTS5 BM25 文本匹配（照片描述、标签、文件名、相机和镜头）相加。最佳文本匹配相当于一个固定的相似度数值，该数值按模型设定，因此非常清楚地呈现主体的照片可以排在仅文件名包含该词的照片之前。搜索中有词看起来像文件名、相机或镜头型号或日期时（`IMG_0412`、`85mm`、`2024`），所有文本匹配都排在图像匹配之前。完全匹配的手动标签始终排在最前。
 
 - **要求。** 照片需要已存储的 `clip_embedding` 数据（在评分过程中计算）。运行 `database.py --rebuild-fts` 可启用描述/标签文本部分。
 - **模型。** 使用当前 VRAM 配置档的嵌入模型（12gb/16gb/24gb 用 SigLIP 2，legacy/8gb 用 CLIP ViT-L-14），或 `models.clip`/`clip_legacy` 中与已存储嵌入向量相匹配的那一个（见 [CONFIGURATION.md](CONFIGURATION.md)）。
@@ -647,7 +647,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 - **选择。** 全选只涵盖已加载的照片；此处不提供整个视图的范围。
 - 由 `viewer.features.show_semantic_search` 控制（默认：`true`）。
 
-结果会返回 `similarity`（综合得分）和 `embedding_similarity`（与阈值比较的原始余弦相似度，仅文本命中时缺失）。图库参数 `semantic_q`、`semantic_threshold` 和 `sort=relevance` 记录在 [API.md](../API.md) 中。
+结果会返回 `similarity`（排序得分：只用于排列同一个结果列表，可能大于 1，不同搜索或不同模型之间不可比较）和 `embedding_similarity`（图像与搜索内容的接近程度，范围 0 到 1，即与阈值比较的原始余弦相似度；仅文本命中时缺失）。图库参数 `semantic_q`、`semantic_threshold` 和 `sort=relevance` 记录在 [API.md](../API.md) 中。
 
 ## 相册
 
@@ -1504,7 +1504,7 @@ curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:500
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

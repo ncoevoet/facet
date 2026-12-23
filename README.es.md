@@ -201,8 +201,10 @@ La puntuación estética se basa en modelos y es aproximada; cuenta con ajustar 
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # abre .env y define PHOTOS_DIR con la carpeta de tus fotos
-docker compose up -d      # luego abre http://localhost:5000
+cp .env.example .env                                              # abre .env y define PHOTOS_DIR con la carpeta de tus fotos
+docker compose up -d --wait                                       # inicia Facet
+docker compose exec -u facet facet python facet.py /data/photos   # puntúa las fotos; luego abre http://localhost:5000
+docker compose logs facet                                         # muestra la contraseña que desbloquea la edición
 ```
 
 ¿Tienes una tarjeta NVIDIA? Usa el bloque de su tamaño en

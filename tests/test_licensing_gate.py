@@ -854,19 +854,22 @@ class TestNullHonestFaces:
 # Numeric-domain correction: ISO 6400 now reaches the existing compensation,
 # +0.5*log2(6400/800) = +1.5 sharpness at weight .04, so the default
 # sample gains .06. Other sample values/categories and strict equality remain.
+# Leading lines no longer raise comp_score: outside the portrait categories the composition input
+# loses .30 * 1.77 * 1.0 = .531, so landscape and no_face (weight .11) lose .05841 and default
+# (weight .18) loses .09558.
 GOLDEN_SAMPLES = [
     dict(aesthetic=7.2, face_count=1, face_quality=6.5, eye_sharpness=7.0, face_sharpness=6.0,
          face_ratio=0.22, is_group_portrait=0, is_blink=0, isolation_bonus=1.4, comp=6.1,
          tags='portrait,person', iso=200, f_stop=1.8, want=(6.985, 'portrait')),
     dict(aesthetic=5.5, face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0,
          face_ratio=0, is_group_portrait=0, is_blink=0, isolation_bonus=1.0, comp=7.5,
-         tags='landscape,mountain', iso=100, f_stop=8.0, want=(6.424743333333333, 'landscape')),
+         tags='landscape,mountain', iso=100, f_stop=8.0, want=(6.366333333333333, 'landscape')),
     dict(aesthetic=8.8, face_count=5, face_quality=7.1, eye_sharpness=6.2, face_sharpness=5.5,
          face_ratio=0.3, is_group_portrait=1, is_blink=1, isolation_bonus=1.0, comp=5.0,
          tags='group,people', iso=800, f_stop=4.0, want=(3.6820000000000004, 'group_portrait')),
     dict(aesthetic=3.1, face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0,
          face_ratio=0, is_group_portrait=0, is_blink=0, isolation_bonus=1.0, comp=4.2,
-         tags='', iso=6400, f_stop=None, want=(3.928913333333333, 'default')),
+         tags='', iso=6400, f_stop=None, want=(3.833333333333333, 'default')),
     dict(aesthetic=9.4, face_count=2, face_quality=8.2, eye_sharpness=8.5, face_sharpness=7.7,
          face_ratio=0.08, is_group_portrait=0, is_blink=0, isolation_bonus=2.1, comp=8.0,
          tags='street,city', iso=400, f_stop=2.0, want=(8.395, 'portrait')),
@@ -1351,7 +1354,7 @@ _NO_FACE = dict(
     results=dict(face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0, face_ratio=0,
                  face_confidence=0, is_blink=0, is_group_portrait=0, isolation_bonus=1.0,
                  raw_eye_sharpness=0, face_details=[], tags='landscape,mountain'),
-    stored=dict(aesthetic=7.2, aggregate=7.199743333333334, category='landscape',
+    stored=dict(aesthetic=7.2, aggregate=7.141333333333334, category='landscape',
                 scoring_model='topiq', quality_score=7.2, topiq_score=7.2, face_count=0,
                 face_quality=0.0, eye_sharpness=0.0, face_sharpness=0.0, face_ratio=0.0,
                 face_confidence=0.0, is_blink=0, is_group_portrait=0, isolation_bonus=1.0,

@@ -47,6 +47,7 @@ Os supervisores devem interpretar o status em conjunto com o comando que foi exe
 | `python facet.py /path --force-since 2026-01-01` | Como `--force`, apenas para fotos escaneadas pela última vez antes da data |
 | `python facet.py /path --watch` | Reescaneia quando novas fotos aparecem, após 30 s de calmaria (`--watch-debounce N`). Também lista as pastas a cada 600 s para encontrar fotos gravadas por outra máquina (`--watch-poll N`, `0` = desligado). `pip install watchdog` para perceber na hora as mudanças locais |
 | `python facet.py /path --force-low-space` | Ignora a verificação de espaço livre antes do escaneamento |
+| `python facet.py /path --force-library-lock` | Executa mesmo que outro processo detenha o bloqueio da biblioteca. Não é seguro: dois processos gravando ao mesmo tempo podem perder resultados |
 
 Durante uma importação contínua, um caminho estável por um intervalo inteiro pode iniciar um escaneamento após quatro intervalos (120 segundos por padrão). Um escaneamento iniciado por mudanças que falhar é repetido sem novos eventos, após um e depois dois intervalos, até o limite de três falhas. Toda foto que ainda espera quando um escaneamento começa fica de fora e é escaneada mais tarde; isso vale também para o escaneamento inicial e suas repetições. Um escaneamento inicial que falhar é repetido da mesma forma e mantém as opções iniciais, incluindo `--force`.
 
@@ -261,7 +262,9 @@ Estes comandos atualizam métricas ou derivam novos dados sem reexecutar todo o 
 
 **`--detect-sequences`** encontra bracketings de exposição pelo EXIF, depois panorâmicas pela geometria das miniaturas, e move o líder de cada rajada para a sua exposição base. Também roda em `--upgrade-db`. As visões de triagem **Bracketings de exposição** / **Panoramas** / **Panoramas HDR** do visualizador e os alternadores `hide_brackets` / `hide_panoramas` não fazem nada até ele rodar. Cada execução rotula de novo toda a biblioteca, então rodá-lo de novo (ou `--detect-panoramas`) escolhe um novo quadro representativo depois que você faz a triagem do antigo.
 
-**`--upgrade-db`** migra o esquema e executa: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. É seguro rodar de novo, nunca substitui um valor de composição medido por uma varredura e pula passos pesados como a legendagem. Também endireita as miniaturas HEIF deixadas de lado pelo pillow-heif 1.6, com os seus rostos; os arquivos originais nunca são gravados. Os arquivos HEIF que ele não consegue ler são tentados de novo na execução seguinte.
+**`--upgrade-db`** migra o esquema e executa: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. É seguro rodar de novo, nunca substitui um valor de composição medido por uma varredura e pula passos pesados como a legendagem. Também endireita as miniaturas HEIF deixadas de lado pelo pillow-heif 1.6, com os seus rostos, e recalcula a composição delas com regras simples (`--recompute-composition-gpu` restaura a do SAMP-Net); os arquivos originais nunca são gravados. Os arquivos HEIF que ele não consegue ler são tentados de novo na execução seguinte.
+
+**`--recompute-composition-cpu`** substitui as pontuações do SAMP-Net por regras simples que seguem menos bem as avaliações das pessoas. Em uma biblioteca pontuada com o SAMP-Net, use `--recompute-composition-gpu`.
 
 **`--recompute-silhouette`** lê apenas o banco de dados, faz commit por lote e respeita `--dry-run`.
 
@@ -445,7 +448,7 @@ Somente leitura. Imprime o brilho médio de cada renderização: o auto-brilho d
 
 **`--optimize-weights`** treina com todas as fontes de comparação, ponderadas pela confiabilidade. Os novos pesos só são aplicados se superarem os atuais em comparações retidas (validação cruzada de 5 partes, teste de McNemar unilateral, p < 0.05, ganho de pelo menos 2 pontos percentuais). Aplicar também recentraliza o `modifiers.bonus` da categoria, de modo que as suas fotos são reordenadas em vez de todas deslocadas. Veja [SCORING.md](SCORING.md).
 
-**`--train-keeper`** aprende com os pares `source='culling'` e só é mantido se superar a heurística da seleção automática em dados retidos. Ele alimenta as escolhas da seleção automática e o emblema "existe uma foto melhor neste grupo". Enquanto não há pares de triagem suficientes, a heurística é usada. Retreina sob o mesmo gatilho de `--train-ranker`.
+**`--train-keeper`** aprende com os pares `source='culling'` e só é mantido se superar a heurística da seleção automática em dados retidos. Ele alimenta as escolhas da seleção automática e o emblema "existe uma foto melhor neste grupo". Enquanto não há pares de triagem suficientes, a heurística é usada. Retreina sob o mesmo gatilho de `--train-ranker`. Tanto `--train-ranker` quanto `--train-keeper` são testados apenas em fotos e rajadas deixadas fora do treinamento. Eles param com "not enough choices yet" quando suas escolhas cobrem menos de cinco grupos de fotos separados ou deixam menos de 30 pares para testar; as pontuações e a cabeça salvas antes são mantidas. A partir de 150 pares, se cobrirem fotos separadas suficientes para testar isso, cada execução de `--train-ranker` também escolhe com que fidelidade segue as suas escolhas e quanto a aparência de uma foto conta ao lado das suas pontuações.
 
 **`--evaluate-models SLOT`** slots: `aesthetic`, `quality`, `faces-detect`, `faces-recognize`, `faces-centroid`, `blink`, `face-quality`, `end-to-end`, `weights`.
 

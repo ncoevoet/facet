@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional, get_args
 
 from pydantic import ValidationError
 
-from api.agent.bridge import TabRegistry
+from api.agent.bridge import TabConn, TabRegistry
 from api.agent.internal_client import err
 from api.agent.tokens import ResolvedGrant
 from api.agent.tools_common import SortColumn
@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 # The route's own per-mode floor when the caller gives none (``_MODE_DEFAULT_MIN_SIM``); the
 # tab's own default ('70') differs, so the show always sends the value the route used.
 SIMILAR_DEFAULT_MIN = {"visual": 0.40, "color": 0.40, "person": 0.0}
+CALLER_UNKNOWN = "The call did not say which tab it came from"
 
 
 def not_shown(reason: str, **extra: Any) -> dict:
@@ -83,10 +84,15 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
     """Ask the user's tab to run ``tool``; the bridge's envelope, never a raise.
 
     The one tab relay every server-side tool shares (show, context, selection reads), with
-    the same level and ``max_level`` reach rules as a ``ui_*`` call.
+    the same level and ``max_level`` reach rules as a ``ui_*`` call. An in-page call reaches the tab
+    it came from and no other, whichever tab is focused; without that tab's id it reaches none.
     """
     if not settings["bridge"]:
         return err("no_tab", BRIDGE_DISABLED)
+    if resolved.inpage:
+        if resolved.caller_tab is None:
+            return err("no_tab", CALLER_UNKNOWN)
+        tab_id = resolved.caller_tab
     try:
         return await registry.call(
             resolved.principal, tool, payload, level=resolved.level, tab_id=tab_id,
@@ -97,13 +103,33 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
         return err("upstream_error", "The tab call failed unexpectedly", crashed=True)
 
 
+def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[TabConn]:
+    """The tab a server-side call reaches: the one named, else the focused one."""
+    tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
+    return registry.pick(tabs, tab_id)[0]
+
+
+def reachable_tabs(registry: TabRegistry, resolved: ResolvedGrant) -> set[str]:
+    """The ids of the tabs a call can reach: only its own in the page, else every open one at the grant's level."""
+    if resolved.inpage:
+        return {resolved.caller_tab} if resolved.caller_tab else set()
+    return {tab.tab_id for tab in registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)}
+
+
+def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]:
+    """The id of the tab a call that names none reaches: its own in the page, else the focused one."""
+    if resolved.inpage:
+        return resolved.caller_tab
+    conn = _picked(registry, resolved, None)
+    return None if conn is None else conn.tab_id
+
+
 def tab_route(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[str]:
     """The path the picked tab last reported (the registry tracks each tab's route), else None without a tab.
 
     No frame is sent: the route is the one the tab reported at its last event.
     """
-    tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
-    conn, _ = registry.pick(tabs, tab_id)
+    conn = _picked(registry, resolved, tab_id)
     return None if conn is None else (conn.route.split("?")[0].split("#")[0].rstrip("/") or "/")
 
 

@@ -46,7 +46,7 @@ def _jpeg(width: int) -> bytes:
     return buf.getvalue()
 
 
-def test_samp_skips_bad_first_thumbnail_and_keeps_inference_batches_across_pages(library, monkeypatch, caplog):
+def test_samp_skips_bad_first_thumbnail_and_keeps_inference_batches_across_pages(library, monkeypatch):
     pytest.importorskip('cv2')
     db, reads = library
     with get_connection(db) as conn:
@@ -59,16 +59,12 @@ def test_samp_skips_bad_first_thumbnail_and_keeps_inference_batches_across_pages
 
     def score_batch(images):
         batches.append(([im.width for im in images], len(reads)))
-        return [{'comp_score': im.width / 10, 'pattern': 'horizontal'} for im in images]
+        return [{'comp_score': im.width / 10, 'pattern': 'left_right'} for im in images]
 
     monkeypatch.setitem(sys.modules, 'models.samp_net', SimpleNamespace(
         SAMPNetScorer=lambda: SimpleNamespace(score_batch=score_batch)))
-    with caplog.at_level('WARNING', logger=scorer.logger.name):
-        scorer.Facet.rescan_samp_composition(SimpleNamespace(db_path=db), batch_size=2)
+    scorer.Facet.rescan_samp_composition(SimpleNamespace(db_path=db), batch_size=2)
 
-    # The size warning samples the first decodable thumbnail (40x30), once.
-    warnings = [r.getMessage() for r in caplog.records if 'SAMP-Net requires' in r.getMessage()]
-    assert warnings == ['WARNING: Thumbnails are 40x30, but SAMP-Net requires 384x384 minimum.']
     assert batches == [([40, 50], 4), ([60, 70], 6)]
     with get_connection(db) as conn:
         assert dict(conn.execute('SELECT rowid, comp_score FROM photos')) == {

@@ -13,7 +13,7 @@ desempenho. Escolha o que combina com você.
 | | Docker | Sem Docker |
 |---|---|---|
 | Instalação | Um comando: tudo vem na imagem | `install.sh` (Linux, macOS), o app para macOS ou o instalador do Windows cria um ambiente Python na máquina |
-| Atualização | Baixar a nova imagem | Atualizar o código e rodar `install.sh` de novo, ou instalar o novo app para macOS ou o novo instalador do Windows |
+| [Atualização](#atualização) | Baixar a nova imagem | Atualizar o código e rodar `install.sh` de novo, ou instalar o novo app para macOS ou o novo instalador do Windows |
 | Desempenho | Um container fica entre o Facet e seus arquivos e sua placa de vídeo; no Windows ele roda dentro do WSL2 | O Facet usa diretamente a placa de vídeo e os arquivos da máquina |
 
 | A sua situação | Vá para |
@@ -30,7 +30,7 @@ instalação e pode trocá-lo depois.
 
 | O seu hardware | Perfil | O que você ganha |
 |---------------|---------|--------------|
-| Sem placa de vídeo | `legacy` | Tudo funciona, só que mais devagar. |
+| Sem placa de vídeo | `legacy` | Pontuação, rostos, triagem e busca funcionam, só que mais devagar. Legendas, críticas e tags escritas por um modelo de visão precisam de `12gb` ou mais, ou de um [servidor remoto](CONFIGURATION.md#vlm-backend). |
 | Placa NVIDIA, 6–11,5 GB | `8gb` | Os modelos do `legacy`, executados na placa de vídeo. |
 | Placa NVIDIA, 11,5–14 GB | `12gb` | Os mesmos modelos que `16gb`, executados em mais passagens. |
 | Placa NVIDIA, 14–20 GB | `16gb` | A pontuação mais robusta, além de tags e legendas de IA. |
@@ -161,7 +161,7 @@ Adicione estas chaves ao bloco `viewer` dele, ao lado do `edition_password` que 
 
 Use o caminho dentro do contêiner (`/data/photos`), não o do host. Execute
 `docker compose restart facet` (o visualizador lê o arquivo só quando inicia) e desbloqueie a edição no menu do usuário com a senha de
-edição. **Escaneie fotos para começar** aparece então na galeria vazia. Veja
+edição (`docker compose logs facet` mostra a que foi exibida na primeira inicialização). **Escaneie fotos para começar** aparece então na galeria vazia. Veja
 [Disparo de Varredura](VIEWER.md#disparo-de-varredura).
 
 ## Instalar sem Docker
@@ -321,6 +321,43 @@ outro (por exemplo, `D:\Photos` para `D:\Photos\new`) são recusados; passe por 
 temporário.
 
 O Docker também funciona no Windows; para uma placa NVIDIA, siga o [guia do WSL2](DEPLOYMENT.md#windows-wsl2-com-uma-gpu-nvidia).
+
+## Atualização
+
+Faça antes uma cópia da biblioteca. Uma versão nova pode mudar o formato dela, e um Facet mais
+antigo pode não conseguir lê-la depois. Espere terminar o escaneamento em andamento.
+
+**Docker**, na pasta `facet`:
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # copia a biblioteca
+git pull                                                         # novos arquivos compose
+docker compose pull                                              # nova imagem
+docker compose up -d                                             # reinicia com ela
+```
+
+- Iniciou com uma lista de `-f`? Passe a mesma lista em todos os comandos, ou [defina-a uma vez no `.env`](#mais-pastas-de-fotos-e-overrides-locais).
+- O `git pull` se recusa porque você editou um arquivo compose, por exemplo a linha `image:`? Execute
+  `git stash`, depois `git pull`, depois `git stash pop`.
+
+**Linux ou macOS, a partir de um clone.** Pare o visualizador e então:
+
+```bash
+venv/bin/python database.py --backup   # copia a biblioteca
+git pull
+bash install.sh                        # novos pacotes e galeria
+venv/bin/python viewer.py              # inicia a galeria
+```
+
+**App para macOS.** Escolha **Atualizar para o Facet …** no menu dele ([detalhes](#app-para-macos)). Para ter uma cópia, feche
+o Facet e duplique antes a pasta `library` dele.
+
+**Windows.** Feche o Facet, copie a pasta `data` dele e execute o novo instalador por cima do antigo
+([detalhes](#windows)).
+
+A cópia é gravada ao lado da biblioteca como `photo_scores_pro.db.backup-<time>`; as três últimas são
+mantidas. A primeira inicialização de uma versão nova pode levar alguns minutos em uma biblioteca grande enquanto
+a converte: veja [Atualizar a partir da 1.33 ou anterior](DEPLOYMENT.md#atualizar-a-partir-da-133-ou-anterior).
 
 ## Primeira execução: o que esperar
 
@@ -833,7 +870,7 @@ Os modelos são baixados no primeiro uso para:
 - `~/.cache/huggingface/` (modelos Hugging Face)
 - `~/.cache/torch/hub/` (pesos do PyIQA)
 - `~/.insightface/` (detecção/reconhecimento facial)
-- `pretrained_models/` na raiz do repositório: `samp_net.pth`, `u2netp.pth`,
+- `pretrained_models/` na raiz do repositório: `samp_net.pth`,
   `face_landmarker.task` e `aesthetic_predictor_weights.pth` (somente `legacy`/`8gb`).
   Defina `FACET_MODELS_DIR` para guardá-los em outro lugar, por exemplo quando a pasta de
   instalação é somente leitura. Um caminho configurado que começa com `pretrained_models/`
@@ -854,7 +891,6 @@ Os tamanhos são decimais (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Qwen2-VL-2B (composição) | 4,430 GB | nenhum por padrão; veja a nota 1 |
 | InsightFace buffalo_l (rostos) | 289 MB baixados / 630 MB em disco (o zip é mantido ao lado dos arquivos `.onnx`) | todos |
 | Pesos do SAMP-Net (composição) | 183 MB | todos |
-| U2-Net-P (submodelo de saliência do SAMP-Net) | 4,7 MB | mesmos do SAMP-Net |
 | BiRefNet_dynamic (saliência do sujeito) | 445 MB | todos |
 | TOPIQ NR (modelo estético) | 181 MB | `12gb`/`16gb`/`24gb` |
 | TOPIQ IAA (estética complementar) | 508 MB | todos |
@@ -863,7 +899,7 @@ Os tamanhos são decimais (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **somente quando necessário** (`true`, um peso de categoria ou o modo comercial); com `true` ou no modo comercial também `legacy` |
 
 1. O Qwen2-VL-2B só é carregado se você definir `composition_model: "qwen2-vl-2b"` **e**
-   `processing.mode: "single-pass"`, substituindo SAMP-Net/U2-Net-P. Fora do modo comercial
+   `processing.mode: "single-pass"`, substituindo SAMP-Net. Fora do modo comercial
    isso só funciona em `legacy`/`8gb`: em `12gb`/`16gb`/`24gb` o passo único recorre ao multi-passo,
    que não tem passo do Qwen2-VL.
 

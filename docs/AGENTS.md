@@ -32,7 +32,9 @@ The dialog only offers levels the server will grant:
 - **Act as me** appears only on multi-user installs;
 - **Full editing** appears only in an edition session; on an open install that means a browser on the same computer under `viewer.trusted_local_editing`, or a session logged in with `viewer.edition_password` (the token then edits only from the same computer).
 
-The prompt states the level actually granted. On an open install, opened from another machine without an edition session, the dialog shows "Assistant tokens on an open install can only be managed from the computer running Facet. Set viewer.password to manage them from another machine." instead of the form.
+The prompt states the level actually granted. On a single-user install with a login password (`viewer.password`) where editing is locked, a line under the levels says that unlocking it also offers **Full editing**, with a button that does it.
+
+An open install opened from another machine without an edition session shows no form, because its tokens are managed from the computer running Facet. If `viewer.edition_password` is set, the dialog offers **Unlock** and then shows the form. If not, it asks you to set `viewer.password`.
 
 Scripted alternative (curl):
 
@@ -246,16 +248,16 @@ When an assistant changes photos through a write tool, your open Facet tabs foll
 
 Besides the `/mcp` endpoint, a signed-in tab offers the same `ui_*` tools to agents that run inside the browser, through the W3C [WebMCP](https://webmachinelearning.github.io/webmcp/) API (`document.modelContext`). A browser-native assistant sees exactly the tools listed above, runs them in the tab you are looking at, and needs no token.
 
-- **Secure context only.** Facet registers the tools only on HTTPS or `localhost`. On plain HTTP they are not offered; the token-based connection keeps working.
+- **Secure context only.** Facet registers the tools only on HTTPS or `localhost`. On plain HTTP they are not offered, and the **Connect an assistant** window says so; the token-based connection keeps working.
 - They are registered when `viewer.mcp.enabled` is true and you are signed in, and removed when you sign out.
 - The object is `document.modelContext` (the deprecated `navigator.modelContext` alias is not provided). It is a polyfill, installed only when the browser has no native one, and cannot be uninstalled: it can exist before you sign in with no Facet tools, and stays with an empty tool list after you sign out.
 - The tools do the same things, bounded by the same account level, as in the table above. A browser agent reads the same `actions` list through `ui_get_context`.
-- **Library tools in the page.** The tab also offers the server's own tools (search, ratings, tags, albums, darkroom, reports):
+- **Library tools in the page.** With **Let assistants in this browser use the library tools** on (**Connect an assistant** window; off by default, one choice per browser), the tab also offers the server's own tools (search, ratings, tags, albums, darkroom, reports). The `ui_*` tools do not need this switch.
   - `GET /api/mcp/inpage_tools` lists them, with each tool's schema, its `required_level` and the session's current `level`.
-  - `POST /api/mcp/call` (`{tool, arguments, selection_snapshot?}`) runs one as your signed-in session, through the same wrapper as `/mcp`, so levels, previews, `confirm` values and rate limits behave the same. A failed tool is a normal `ok: false` envelope (HTTP 200). A call also reports `changed` (photos written).
+  - `POST /api/mcp/call` (`{tool, arguments, tab_id?, selection_snapshot?}`) runs one as your signed-in session, through the same wrapper as `/mcp`, so levels, previews, `confirm` values and rate limits behave the same. A failed tool is a normal `ok: false` envelope (HTTP 200). `tab_id` is the calling tab's own id: a tool that reads the page reads that tab only, and none without it. A call also reports `changed` (photos written).
 - **Level.** The lower of your sign-in's level and your live role, read on every call: a demoted account loses its writes at once and a deleted one is refused (401). Below a tool's floor the answer is `forbidden_level` ("This session's level is readonly; set_rating needs edition: unlock edition in Facet"). On a single-password install, writing needs edition unlocked.
 - **Who may call.** Only a signed-in person. An agent's own `/mcp` token is refused on these routes (403), and so is a foreign `Origin`; a cookie alone never authenticates. Every call carries an `X-Facet-Agent-Session` header (1 to 64 letters, digits, `_` or `-`; 400 if missing or malformed). It tells tabs apart, so a `confirm` value issued to one tab is refused in another. The page chooses it, so it separates tabs but does not authenticate.
-- **What is left out.** The image tools (`get_thumbnail`, `contact_sheet`) and `available_actions` (use `ui_get_context`). A tool's `show` argument is always off, because the tab is the caller, and `tab_id` is refused. `status` reports only the server and UI-contract versions. `target: "selection"` uses the `selection_snapshot` the page sends (what `ui_get_selection` returned). `create_album` with `target: "view"` needs the `album_filter_json` and `filters_scopable` that `ui_get_gallery_view` returned (`invalid_input` without them). Destructive actions still follow `viewer.mcp.allow_destructive`.
+- **What is left out.** The image tools (`get_thumbnail`, `contact_sheet`) and `available_actions` (use `ui_get_context`). A tool's `show` argument is always off, because the tab is the caller, and `tab_id` is refused; the descriptions listed for the page leave both out and name the `ui_*` tool to call instead. `status` reports only the server and UI-contract versions. `target: "selection"` uses the `selection_snapshot` the page sends (what `ui_get_selection` returned). `create_album` with `target: "view"` needs the `album_filter_json` and `filters_scopable` that `ui_get_gallery_view` returned (`invalid_input` without them). Destructive actions still follow `viewer.mcp.allow_destructive`.
 - **Taste.** Like any assistant write, a tool call from the page never records comparisons and never arms the retrain.
 - **Switch.** `viewer.mcp.inpage_tools` (default `true`) turns both routes off (404) and clears `features.mcp_inpage` in `/api/auth/status`. `viewer.mcp.enabled: false` turns them off too.
 
@@ -441,7 +443,7 @@ The darkroom tools mirror the `/culling` page. All of them need the `edition` le
   - Showing a plan moves the slider to the plan's strictness; applying a suggested profile stores its strictness.
   - With no reachable tab, it uses the server's `auto_cull.default_strictness`.
   - The result reports what it used as `knobs_from_tab` (`{profile}`, `{strictness}` or both); `ui_get_context.culling_defaults` shows the same pair.
-  - An apply carrying a confirm nonce reuses the preview's knobs (explicit `keep_paths` / `remove_paths` included) and does not re-read the tab. It answers `confirmation_required` when the user's `/culling` page now shows a different plan than at the preview (re-planned or replaced). A tab that is unreachable or shows no plan is not checked.
+  - An apply carrying a confirm nonce reuses the preview's knobs (explicit `keep_paths` / `remove_paths` included) and does not read them from the tab again. It answers `confirmation_required` when the user's `/culling` page shows a plan that is neither the previewed one nor the one that tab showed at the preview (re-planned or replaced). It asks the tab its `tab_id` names and the one the preview used; when neither shows a plan, the focused one. A tab that is unreachable or shows no plan is not checked.
 - Call `ui_show_culling_group` to show a group to the user in their open tab (see [Control your open tab](#control-your-open-tab)).
 
 ## Results, limits and errors
@@ -469,5 +471,5 @@ Every result is a JSON envelope: `{"ok": true, "data": ...}` or `{"ok": false, "
 - Rate limits and failed-authentication counters live in memory in each process; with `viewer.py --workers N` each worker counts separately.
 - The tab registry lives in memory in one process. Use a single worker (`viewer.py --workers 1`, the default) when you rely on `ui_*` tools; with several workers a call can reach a process that does not know your tab and answers `no_tab`.
 - A user can have at most 8 tabs connected; opening a ninth closes the oldest.
-- Nothing is pushed from the tab to an external assistant: it learns about the user's plan progress and activity only by calling `ui_get_context`. The `auto_cull` apply does not read the tab.
+- Nothing is pushed from the tab to an external assistant: it learns about the user's plan progress and activity only by calling `ui_get_context`. The `auto_cull` apply reads only which plan the `/culling` page shows, to refuse one that was replaced.
 - The `auto_cull` state guard keeps 8 plans per user for 15 minutes. The preview memory is separate: 300 seconds, 64 entries across all users. Both live in one process's memory; with several workers an apply can reach a process that holds neither, and the answer then says `state_guard: "unavailable"`.

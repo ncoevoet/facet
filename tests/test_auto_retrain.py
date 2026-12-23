@@ -277,6 +277,16 @@ def test_the_retrain_holds_the_library_lock_while_it_trains(db_path):
     assert library_job_holder(db_path) is None
 
 
+def test_a_prior_only_write_logs_one_line_without_an_accuracy(db_path, caplog):
+    result = {"gated": False, "written": 40, "cv_accuracy": None}
+    with mock.patch("optimization.personal_ranker.train_ranker", return_value=result), \
+            mock.patch("optimization.keeper_head.train_keeper_head", return_value={"error": "too few"}), \
+            caplog.at_level("INFO", logger=ar.logger.name):
+        ar._run_retrain(db_path, None, 25)
+    assert [r.getMessage() for r in caplog.records if "keeper" not in r.getMessage()] == [
+        "Auto-retrain (scope=None) wrote 40 learned_scores (accuracy not measured)."]
+
+
 def test_gated_result_logged_and_lock_released(db_path):
     """A retrain that fails the held-out CV gate writes nothing but releases cleanly."""
     def gated_train(db_path=None, user_id=None, **kwargs):

@@ -212,8 +212,8 @@ Alguns filtros de intervalo só retornam fotos que têm um valor, então até um
 
 ### Padrões de Composição
 
-Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordenação
@@ -245,7 +245,7 @@ Colunas ordenáveis por grupo (de `viewer.sort_options`):
 
 ### Meu Gosto
 
-Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`.
+Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`. A precisão é medida apenas em escolhas cujas fotos ficaram fora do treinamento, junto com os outros quadros das suas rajadas. O selo aparece quando já existem pontuações de "Meu gosto" e avisa se ainda há poucas escolhas desse tipo para medi-la. Se um novo treinamento não superar a pontuação atual em pelo menos 2 pontos percentuais, só essa precisão muda: as pontuações de "Meu gosto" que você já tem permanecem até que um treinamento posterior as substitua.
 
 Controlado por `viewer.features.show_my_taste` (padrão: `true`). Status do ranqueador: `GET /api/ranker/status`.
 
@@ -617,7 +617,7 @@ Inicie uma varredura pelo navegador. O botão Varrer aparece quando **ambas** as
 
 Em uma instalação aberta de usuário único (`viewer.edition_password` vazio, o padrão), ninguém pode varrer pelo navegador. Exceção: sob `viewer.trusted_local_editing`, uma sessão de navegador local confiável, ou um assistente local com token de Edição completa, pode varrer sem `show_scan_button` nem senha de edição.
 
-A galeria vazia oferece **Escaneie as fotos para começar**. **Procurar novas fotos** também está na área de navegação global em qualquer largura. Ambos abrem o iniciador de varredura. Uma galeria vazia aberta enquanto roda uma varredura iniciada pelo visualizador (em outra aba, ou pela barra de menus do app para macOS) abre o iniciador sozinha e mostra essa varredura (uma execução do `facet.py` em um terminal não aparece):
+A galeria vazia oferece **Escaneie fotos para começar**. Quando esta página não pode iniciar um escaneamento, uma instalação de usuário único mostra no lugar o comando a executar, para Docker e para uma instalação sem ele, e um botão para desbloquear a edição se for só isso que falta. **Procurar novas fotos** também está na área de navegação global em qualquer largura. Ambos abrem o iniciador de varredura. Uma galeria vazia aberta enquanto roda uma varredura iniciada pelo visualizador (em outra aba, ou pela barra de menus do app para macOS) abre o iniciador sozinha e mostra essa varredura (uma execução do `facet.py` em um terminal não aparece):
 
 - Escolha uma pasta da lista (primeiro o nome, abaixo o caminho completo) e inicie a varredura. Quando há apenas uma pasta configurada, ela já vem selecionada.
 - Durante a varredura, o diálogo mostra suas três etapas (**Procurar**, **Analisar**, **Organizar**), o que a etapa atual está fazendo em palavras simples ("A procurar o sujeito principal"), quantas fotos a varredura contém e quantas estão prontas, e aproximadamente quanto tempo falta para a análise (a etapa Organizar não tem estimativa). Acima das etapas, as fotos que a varredura adicionou à biblioteca preenchem um pequeno painel à medida que chegam, as mais recentes primeiro, então uma primeira varredura longa mostra a sua biblioteca tomando forma (uma nova varredura de fotos que já estão na biblioteca o deixa vazio); o painel sai do caminho enquanto o log técnico está aberto e fica parado quando o sistema pede movimento reduzido. As linhas de saída brutas ficam recolhidas em **Registo técnico**, que mantém a linha mais recente à vista e se abre sozinho quando uma varredura falha.
@@ -632,7 +632,7 @@ Para repontuar fotos existentes sem varrer arquivos novos, use `POST /api/scan/r
 
 ## Busca Semântica
 
-Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação combina a similaridade de embeddings CLIP/SigLIP (70%) com a correspondência de texto FTS5 BM25 em legendas e tags (30%).
+Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação soma a similaridade de embeddings CLIP/SigLIP e a correspondência de texto FTS5 BM25 (legendas, tags, nome do arquivo, câmera e lente). A melhor correspondência de texto vale uma quantidade fixa de similaridade, definida para cada modelo; assim, uma foto que mostra muito claramente o assunto pode aparecer antes de outra que só tem a palavra no nome do arquivo. Se uma palavra da busca parece um nome de arquivo, um modelo de câmera ou lente ou uma data (`IMG_0412`, `85mm`, `2024`), todas as correspondências de texto aparecem antes das correspondências de imagem. Uma tag manual exata aparece sempre primeiro.
 
 - **Requisitos.** As fotos precisam de dados `clip_embedding` armazenados (calculados durante a pontuação). Execute `database.py --rebuild-fts` para habilitar a parte de texto de legendas/tags.
 - **Modelo.** Usa o modelo de embeddings do perfil de VRAM ativo (SigLIP 2 para 12gb/16gb/24gb, CLIP ViT-L-14 para legacy/8gb), ou o que de `models.clip`/`clip_legacy` corresponder aos embeddings armazenados (veja [CONFIGURATION.md](CONFIGURATION.md)).
@@ -645,7 +645,7 @@ Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos cor
 - **Seleção.** Selecionar todas cobre apenas as fotos carregadas; o escopo de toda a visualização não está disponível aqui.
 - Controlado por `viewer.features.show_semantic_search` (padrão: `true`).
 
-Os resultados informam `similarity` (a pontuação combinada) e `embedding_similarity` (o cosseno bruto testado contra o limiar, ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
+Os resultados informam `similarity` (a pontuação de ordenação: ordena uma única lista de resultados, pode passar de 1 e não é comparável entre buscas ou modelos) e `embedding_similarity` (a proximidade da imagem com a busca, de 0 a 1, ou seja, o cosseno bruto testado contra o limiar; ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
 
 ## Álbuns
 
@@ -1502,7 +1502,7 @@ Aumente `min_photos_for_person` para ocultar da lista suspensa de filtro as pess
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

@@ -717,6 +717,8 @@ photos.yourdomain.com {
   `library_upgrade`（`state`：`waiting`、`running`、`no_space`、`failed` 或 `ready`；
   `progress` 为百分比）。
 - **中断了？** 下一次启动会从中断处继续。
+- **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
+  `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
 - **预览**（`--dry-run`）从不移动缩略图。针对数据库中已有照片的任务，例如 `--detect-junk` 或 `--import-sidecars`，
   其预览遇到较旧的数据库会停止，并要求先完成此升级。扫描的预览仍会添加缺少的列、表和索引，请先复制数据库。
 - **导出的查看器数据库**以同样的方式升级：由它自己的查看器，或运行
@@ -729,7 +731,7 @@ photos.yourdomain.com {
 这需要几分钟，并使数据库增大约 130 MB。
 
 **建议：** 升级后，在启动查看器**之前**运行一次 `python database.py`（Docker：
-`docker compose exec facet python database.py`）。一次
+`docker compose run --rm facet python database.py`）。一次
 `python facet.py` 扫描也会在启动时构建它们。
 
 如果改由查看器来构建：

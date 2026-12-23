@@ -343,7 +343,8 @@ class RankerStatusResponse(BaseModel):
     """``GET /api/ranker/status`` success payload.
 
     The accuracy fields come from the last training run's ``stats_cache``
-    snapshot and stay ``None`` until the ranker has trained at least once.
+    snapshot and stay ``None`` until the ranker has trained at least once,
+    and when it had too few choices to measure them.
     """
 
     trained: bool

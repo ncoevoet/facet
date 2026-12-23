@@ -768,7 +768,7 @@ def _calculate_scoring_penalties(metrics, config):
         config: ScoringConfig instance (or None).
 
     Returns:
-        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines, leading_lines_blend
+        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines
     """
     penalty_settings = config.get_penalty_settings() if config else {}
 
@@ -786,14 +786,12 @@ def _calculate_scoring_penalties(metrics, config):
     oversaturation_penalty = oversat_penalty_amount if mean_saturation > oversat_threshold else 0
 
     leading_lines = min(10.0, _safe_float(metrics.get('leading_lines_score'), 0) * 1.77)
-    leading_lines_blend = penalty_settings.get('leading_lines_blend_percent', 30) / 100
 
     return {
         'noise_penalty': noise_penalty,
         'noise_sigma': noise_sigma,
         'oversaturation_penalty': oversaturation_penalty,
         'leading_lines': leading_lines,
-        'leading_lines_blend': leading_lines_blend,
     }
 
 
@@ -812,7 +810,7 @@ SCORING_METRIC_KEYS = (
 )
 
 
-def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
+def build_metric_vector(m, cfg, penalties=None, unavailable=()):
     """Build the per-metric 0-10 scoring vector (pre-weighting).
 
     Single source of truth for the metric values that feed the weighted
@@ -852,24 +850,15 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
     if penalties is None:
         penalties = _calculate_scoring_penalties(m, cfg)
     noise_sigma = penalties['noise_sigma']
-    leading_lines = penalties['leading_lines']
-    leading_lines_blend = penalties['leading_lines_blend']
 
     aes = safe_float(m.get('aesthetic'), 5.0)
     exp = safe_float(m.get('exposure_score'), 5.0)
     col = safe_float(m.get('color_score'), 5.0)
     if m.get('is_monochrome', 0):
         col = 5.0  # Neutral - don't penalize B&W for low color entropy
-    comp_raw = safe_float(m.get('comp_score'), 5.0)
     contrast = safe_float(m.get('contrast_score'), 5.0)
     face_qual = safe_float(m.get('face_quality'), 5.0)
     eye_sharp = safe_float(m.get('eye_sharpness'), 5.0)
-
-    # Leading-lines bonus only for non-portrait categories
-    if category not in ('portrait', 'group_portrait') and leading_lines > 0:
-        comp = min(10.0, comp_raw + (leading_lines * leading_lines_blend))
-    else:
-        comp = comp_raw
 
     face_sharp = safe_float(m.get('face_sharpness'), 5.0, min_value=0, max_value=None)
     power_point = safe_float(m.get('power_point_score'), 5.0)
@@ -882,9 +871,9 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
         'face_sharpness': face_sharp,
         'eye_sharpness': eye_sharp,
         'tech_sharpness': adjusted_sharpness,
-        'composition': comp,
+        'composition': safe_float(m.get('comp_score'), 5.0),
         'power_point': power_point,
-        'leading_lines': leading_lines,
+        'leading_lines': penalties['leading_lines'],
         'exposure': exp,
         'color': col,
         'contrast': contrast,
@@ -964,7 +953,7 @@ SERVED_ROW_COLUMNS = (
     'path', 'aesthetic', 'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness',
     'face_ratio', 'tech_sharpness', 'color_score', 'exposure_score', 'comp_score',
     'isolation_bonus', 'is_blink', 'iso', 'f_stop', 'focal_length', 'shadow_clipped', 'highlight_clipped',
-    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags',
+    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags', 'tag_model',
     'leading_lines_score', 'histogram_bimodality',
     'raw_sharpness_variance', 'raw_color_entropy', 'raw_eye_sharpness',
     'shutter_speed', 'is_group_portrait', 'mean_luminance', 'scoring_model', 'quality_score',
@@ -1049,7 +1038,7 @@ def build_scoring_metrics(
     subject_sharpness=None, subject_prominence=None,
     subject_placement=None, bg_separation=None,
     form_data=None,
-    scoring_context=None, category_override=None,
+    scoring_context=None, category_override=None, tag_model=None,
 ):
     """Build the metrics dict consumed by :meth:`Facet.calculate_aggregate_logic`.
 
@@ -1078,6 +1067,7 @@ def build_scoring_metrics(
         'exposure_score': histogram_data.get('exposure_score', 5.0),
         'face_ratio': face_ratio,
         'tags': tags,
+        'tag_model': tag_model,
         'isolation_bonus': isolation_bonus,
         'is_blink': is_blink,
         'is_group_portrait': is_group_portrait,
@@ -1280,8 +1270,6 @@ class Facet:
                             model_path=model_path,
                             device=self.device
                         )
-                        # Eagerly load U2-Net-P saliency model to avoid loading during batch workers
-                        self.samp_scorer.ensure_loaded()
                         logger.info("SAMP-Net composition scorer initialized")
                     except Exception as e:
                         licensing.reraise_if_refused()
@@ -1613,7 +1601,7 @@ class Facet:
             try:
                 result = self.samp_scorer.score(img_cv)
                 base_comp_data['score'] = result['comp_score']
-                # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
+                # power_point_score stays the rule-based one: SAMP-Net has none
                 pattern = result.get('pattern', 'unknown')
             except Exception as e:
                 logger.error("SAMP-Net failed: %s", e)
@@ -1669,6 +1657,7 @@ class Facet:
         # Build photo_data dict for config-driven category determination
         photo_data = with_face_defaults({
             'tags': m.get('tags', '') or '',
+            'tag_model': m.get('tag_model'),
             'face_count': int(safe_float(m.get('face_count'), 0, min_value=0, max_value=None)),
             'face_ratio': safe_float(m.get('face_ratio'), 0, min_value=0, max_value=None),
             'is_silhouette': m.get('is_silhouette', 0),
@@ -1733,7 +1722,7 @@ class Facet:
         # DATA-DRIVEN SCORING: weighted sum over the shared metric vector
         # (same feature space used by the weight optimizer for training)
         # =================================================================
-        metric_values = build_metric_vector(m, cfg, category, penalties=penalties,
+        metric_values = build_metric_vector(m, cfg, penalties=penalties,
                                             unavailable=unavailable)
 
         # Get category flags from config (with sensible defaults)
@@ -1865,7 +1854,7 @@ class Facet:
             photo_override = get_photo_scoring_overrides(self.db_path, paths=[resolved_path]).get(resolved_path, {})
 
             # 7. Generate semantic tags from CLIP embedding
-            tags = None
+            tags = tag_model = None
             if self.tagger is not None and clip_embedding is not None:
                 threshold, max_tags = get_tag_params(self.config)
                 tag_list = self.tagger.get_tags_from_embedding(
@@ -1875,13 +1864,12 @@ class Facet:
                 )
                 if tag_list:
                     tags = tags_to_string(tag_list)
+                    tag_model = self.tagger.model_name
 
             # 8. Determine silhouette using shared function (face-aware, pixel-only)
             is_silhouette = detect_silhouette(cache.gray, face_res.get('face_details'))
 
-            # 9. Use base comp_score - leading lines are added in calculate_aggregate_logic
-            # to avoid double-counting (integrate_leading_lines was adding bonus here,
-            # then calculate_aggregate_logic was adding it again via leading_lines_blend)
+            # 9. Leading lines have their own weight, so they stay out of comp_score
             final_comp = comp_data['score']
 
             # Pack ingredients for the score calculation via the shared builder so
@@ -1919,6 +1907,7 @@ class Facet:
                 form_data=form_data,
                 scoring_context=photo_override.get('scoring_context'),
                 category_override=photo_override.get('category_override'),
+                tag_model=tag_model,
             )
 
             # Calculate final aggregate score and category using the centralized logic
@@ -1983,6 +1972,7 @@ class Facet:
                 'color_harmony': form_data.get('color_harmony'),
                 # Semantic tags
                 'tags': tags,
+                'tag_model': tag_model,
                 # Advanced model outputs
                 'quality_score': quality_score,
                 'topiq_score': None,  # Populated by --score-topiq or multi-pass TOPIQ
@@ -2288,8 +2278,7 @@ class Facet:
                 # Get leading lines score
                 leading_lines_data = CompositionAnalyzer.detect_leading_lines(img_cv)
 
-                # Use base comp_score - leading lines are added in calculate_aggregate_logic
-                # to avoid double-counting
+                # Leading lines have their own weight, so they stay out of comp_score
                 new_comp_score = comp_data['score']
                 # None = no subject box: stored as NULL
                 new_power_point = comp_data.get('power_point_score', 5.0)
@@ -2505,12 +2494,8 @@ class Facet:
         """
         Rescan composition scores using SAMP-Net from stored thumbnails.
 
-        This requires:
-        - GPU for SAMP-Net inference
-        - Thumbnails of at least 384x384 (SAMP-Net input size)
-        - SAMP-Net weights (downloaded automatically)
-
-        Updates comp_score, composition_pattern, and power_point_score columns.
+        Runs without a graphics card too, only slower. The weights are downloaded when missing.
+        Updates the comp_score and composition_pattern columns.
         """
         # Load image modules (cv2, Image) - needed even in lightweight mode
         _load_image_modules()
@@ -2518,15 +2503,25 @@ class Facet:
 
         logger.info("Rescanning composition with SAMP-Net from stored thumbnails...")
 
-        # Initialize SAMP-Net scorer (requires GPU)
         scorer = SAMPNetScorer()
 
         with get_connection(self.db_path) as conn:
-            checked_size = False
             updated = 0
             decode_failed = 0
-            batched_paths = []
-            batched_images = []
+            batched_paths: list[str] = []
+            batched_images: list[Any] = []
+
+            def store_scores():
+                """Score and save the collected photos, and return how many there were."""
+                results = scorer.score_batch(batched_images)
+                conn.executemany(
+                    "UPDATE photos SET comp_score = ?, composition_pattern = ? WHERE path = ?",
+                    [(result['comp_score'], result['pattern'], path)
+                     for path, result in zip(batched_paths, results, strict=True)])
+                conn.commit()
+                batched_paths.clear()
+                batched_images.clear()
+                return len(results)
 
             for row in _thumbnail_rows(conn, "Processing SAMP-Net"):
                 path = row['path']
@@ -2546,15 +2541,6 @@ class Facet:
                     decode_failed += 1
                     continue
 
-                # Sample the first decodable thumbnail without decoding it twice.
-                if not checked_size:
-                    checked_size = True
-                    h, w = img_cv.shape[:2]
-                    if min(h, w) < 384:
-                        logger.warning("WARNING: Thumbnails are %sx%s, but SAMP-Net requires 384x384 minimum.", w, h)
-                        logger.info("         Run a full rescan with --force to generate larger thumbnails.")
-                        logger.info("         Proceeding with upscaling (results may be less accurate)...")
-
                 # Convert BGR to RGB for PIL
                 img_rgb = cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB)
                 pil_img = Image.fromarray(img_rgb)
@@ -2564,33 +2550,11 @@ class Facet:
 
                 # Process batch when full
                 if len(batched_images) >= batch_size:
-                    results = scorer.score_batch(batched_images)
-                    for i, result in enumerate(results):
-                        # Only update comp_score and composition_pattern
-                        # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
-                        conn.execute(
-                            """UPDATE photos
-                               SET comp_score = ?, composition_pattern = ?
-                               WHERE path = ?""",
-                            (result['comp_score'], result['pattern'], batched_paths[i])
-                        )
-                        updated += 1
-                    conn.commit()
-                    batched_paths = []
-                    batched_images = []
+                    updated += store_scores()
 
             # Process remaining images
             if batched_images:
-                results = scorer.score_batch(batched_images)
-                for i, result in enumerate(results):
-                    conn.execute(
-                        """UPDATE photos
-                           SET comp_score = ?, composition_pattern = ?
-                           WHERE path = ?""",
-                        (result['comp_score'], result['pattern'], batched_paths[i])
-                    )
-                    updated += 1
-                conn.commit()
+                updated += store_scores()
 
         logger.info("Updated SAMP-Net composition scores for %s photos", updated)
         if decode_failed > 0:
@@ -3080,6 +3044,7 @@ class Facet:
                 res.setdefault('aesthetic_v25', None)
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)
+                res.setdefault('tag_model', None)
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3100,7 +3065,7 @@ class Facet:
                         channel_clip_shadow_pct, channel_clip_highlight_pct,
                         is_silhouette, is_group_portrait, leading_lines_score,
                         face_confidence, is_monochrome, mean_saturation,
-                        dynamic_range_stops, noise_sigma, contrast_score, tags,
+                        dynamic_range_stops, noise_sigma, contrast_score, tags, tag_model,
                         quality_score, topiq_score, composition_explanation, scoring_model, composition_pattern,
                         aesthetic_iaa, face_quality_iqa, liqe_score,
                         qrealign_score, aesthetic_v25, deqa_score,
@@ -3123,7 +3088,7 @@ class Facet:
                         :channel_clip_shadow_pct, :channel_clip_highlight_pct,
                         :is_silhouette, :is_group_portrait, :leading_lines_score,
                         :face_confidence, :is_monochrome, :mean_saturation,
-                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags,
+                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags, :tag_model,
                         :quality_score, :topiq_score, :composition_explanation, :scoring_model, :composition_pattern,
                         :aesthetic_iaa, :face_quality_iqa, :liqe_score,
                         :qrealign_score, :aesthetic_v25, :deqa_score,

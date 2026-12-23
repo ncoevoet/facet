@@ -212,8 +212,8 @@ Certains filtres de plage ne retiennent que les photos qui ont une valeur : mê
 
 ### Motifs de composition
 
-Filtrer par les 8 motifs détectés par SAMP-Net (dans `models/samp_net.py`) :
-- global, horizontal, vertical, triangular
+Filtrer par les 8 motifs détectés par SAMP-Net (dans `models/composition_patterns.py`) :
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Tri
@@ -245,7 +245,7 @@ Colonnes triables par groupe (d'après `viewer.sort_options`) :
 
 ### My Taste
 
-Trie selon le `learned_score` du classeur personnel : ce qu'il a appris de vos comparaisons A/B, de vos notes et de vos décisions de tri. Un badge à côté du tri indique la couverture (% de photos ayant un score appris) et la précision du classeur sur données écartées, pour que vous puissiez juger dans quelle mesure lui faire confiance. Entraînez ou rafraîchissez le classeur avec `python facet.py --train-ranker`.
+Trie selon le `learned_score` du classeur personnel : ce qu'il a appris de vos comparaisons A/B, de vos notes et de vos décisions de tri. Un badge à côté du tri indique la couverture (% de photos ayant un score appris) et la précision du classeur sur données écartées, pour que vous puissiez juger dans quelle mesure lui faire confiance. Entraînez ou rafraîchissez le classeur avec `python facet.py --train-ranker`. La précision est mesurée uniquement sur des choix dont les photos ont été tenues à l'écart de l'entraînement, avec les autres vues de leurs rafales. Le badge apparaît dès que des scores « Mes goûts » existent et indique quand ces choix sont trop peu nombreux pour la mesurer. Si un ré-entraînement ne dépasse pas le score actuel d'au moins 2 points de pourcentage, seule cette précision change : vos scores « Mes goûts » existants restent jusqu'à ce qu'un entraînement ultérieur les remplace.
 
 Contrôlé par `viewer.features.show_my_taste` (par défaut : `true`). État du classeur : `GET /api/ranker/status`.
 
@@ -619,7 +619,7 @@ Lancez un scan depuis le navigateur. Le bouton Scan apparaît quand **les deux**
 
 Sur une installation mono-utilisateur ouverte (`viewer.edition_password` vide, valeur par défaut), personne ne peut lancer de scan depuis le navigateur. Exception : avec `viewer.trusted_local_editing`, une session de navigateur local de confiance, ou un assistant local avec un jeton Édition complète, peut lancer un scan sans `show_scan_button` ni mot de passe d'édition.
 
-La galerie vide propose **Lancer un scan pour commencer**. **Scanner de nouvelles photos** est aussi disponible dans la zone de navigation globale à toute largeur. Les deux ouvrent le lanceur de scan. Une galerie vide ouverte pendant qu'un scan lancé par la visionneuse est en cours (depuis un autre onglet, ou depuis la barre des menus de l'application macOS) l'ouvre d'elle-même et affiche ce scan (un scan lancé avec `facet.py` dans un terminal n'est pas affiché) :
+La galerie vide propose **Lancer un scan pour commencer**. Quand cette page ne peut pas lancer de scan, une installation mono-utilisateur affiche à la place la commande à exécuter, pour Docker et pour une installation sans Docker, ainsi qu'un bouton pour déverrouiller l'édition si c'est tout ce qui manque. **Scanner de nouvelles photos** est aussi disponible dans la zone de navigation globale à toute largeur. Les deux ouvrent le lanceur de scan. Une galerie vide ouverte pendant qu'un scan lancé par la visionneuse est en cours (depuis un autre onglet, ou depuis la barre des menus de l'application macOS) l'ouvre d'elle-même et affiche ce scan (un scan lancé avec `facet.py` dans un terminal n'est pas affiché) :
 
 - Choisissez un dossier dans la liste (son nom d'abord, son chemin complet en dessous) et lancez le scan. Lorsqu'un seul dossier est configuré, il est déjà sélectionné.
 - Pendant le scan, la boîte de dialogue affiche ses trois étapes (**Recherche**, **Analyse**, **Organisation**), ce que fait l'étape en cours en langage courant (« Recherche du sujet principal »), le nombre de photos que contient le scan et le nombre de photos traitées, et une estimation du temps d'analyse restant (l'étape Organisation n'en a pas). Au-dessus des étapes, les photos que le scan a ajoutées à la bibliothèque remplissent un petit panneau au fil de leur arrivée, les plus récentes d'abord, si bien qu'un long premier scan montre votre bibliothèque prendre forme (un nouveau scan de photos déjà présentes le laisse vide) ; le panneau s'efface tant que le journal technique est ouvert et reste immobile quand le système demande de réduire les animations. Les lignes de sortie brutes sont repliées sous **Journal technique**, qui garde la dernière ligne visible et s'ouvre de lui-même si le scan échoue.
@@ -634,7 +634,7 @@ Pour recalculer les scores des photos existantes sans scanner de nouveaux fichie
 
 ## Recherche sémantique
 
-Saisissez une requête comme « coucher de soleil sur des montagnes » et obtenez les photos correspondantes. Le classement mêle la similarité des embeddings CLIP/SigLIP (70 %) à la correspondance textuelle FTS5 BM25 sur les légendes et tags (30 %).
+Saisissez une requête comme « coucher de soleil sur des montagnes » et obtenez les photos correspondantes. Le classement additionne la similarité des embeddings CLIP/SigLIP et la correspondance textuelle FTS5 BM25 (légendes, tags, nom de fichier, appareil et objectif). La meilleure correspondance textuelle vaut une quantité fixe de similarité, propre à chaque modèle : une photo qui montre très clairement le sujet peut donc passer avant une photo qui n'a que le mot dans son nom de fichier. Si un mot de la recherche ressemble à un nom de fichier, à un modèle d'appareil ou d'objectif ou à une date (`IMG_0412`, `85mm`, `2024`), toutes les correspondances textuelles passent avant les correspondances d'image. Un tag manuel exact passe toujours en premier.
 
 - **Prérequis.** Les photos doivent avoir des données `clip_embedding` stockées (calculées pendant la notation). Lancez `database.py --rebuild-fts` pour activer la partie texte légendes/tags.
 - **Modèle.** Utilise le modèle d'embedding du profil VRAM actif (SigLIP 2 pour 12gb/16gb/24gb, CLIP ViT-L-14 pour legacy/8gb), ou celui de `models.clip`/`clip_legacy` qui correspond aux embeddings stockés (voir [CONFIGURATION.md](CONFIGURATION.md)).
@@ -647,7 +647,7 @@ Saisissez une requête comme « coucher de soleil sur des montagnes » et obte
 - **Sélection.** Tout sélectionner ne couvre que les photos chargées ; la portée toute la vue n'est pas disponible ici.
 - Contrôlé par `viewer.features.show_semantic_search` (par défaut : `true`).
 
-Les résultats rapportent `similarity` (le score mêlé) et `embedding_similarity` (le cosinus brut testé par rapport au seuil, absent pour les correspondances texte seul). Les paramètres de galerie `semantic_q`, `semantic_threshold` et `sort=relevance` sont documentés dans [API.md](../API.md).
+Les résultats rapportent `similarity` (le score de classement : il ordonne une liste de résultats, peut dépasser 1 et n'est pas comparable entre recherches ou modèles) et `embedding_similarity` (la proximité de l'image avec la recherche, de 0 à 1, soit le cosinus brut testé par rapport au seuil ; absent pour les correspondances texte seul). Les paramètres de galerie `semantic_q`, `semantic_threshold` et `sort=relevance` sont documentés dans [API.md](../API.md).
 
 ## Albums
 
@@ -1504,7 +1504,7 @@ Augmentez `min_photos_for_person` pour masquer de la liste du filtre les personn
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

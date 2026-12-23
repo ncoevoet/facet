@@ -90,7 +90,7 @@ from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space,
 from db.connection import read_only_uri, select_in_chunks
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
-    ThumbnailMoveError, get_thumbnail, move_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+    ThumbnailMoveError, get_thumbnail, upgrade_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
 )
 
 try:
@@ -1914,7 +1914,7 @@ def _lock_upgraded_library(lock, db_path, upgrade=True):
     """Acquire ``lock`` and bring a library of an older release up to date, or exit with the reason."""
     try:
         lock.acquire()
-        if upgrade and move_pending_at(db_path):
+        if upgrade and upgrade_pending_at(db_path):
             upgrade_library(db_path)
         return lock
     except LibraryLockError as ex:
@@ -3362,6 +3362,7 @@ def main():
     # Train the personal ranker -> learned_scores (lightweight - no GPU needed)
     if args.train_ranker:
         from optimization import train_ranker
+        from optimization.personal_ranker import accuracy_text
         config_path, user_id = _resolve_trainer_cli_context(args)
         init_database(args.db)
         result = train_ranker(
@@ -3374,14 +3375,14 @@ def main():
         if 'error' in result:
             logger.warning("Ranker not trained: %s", result['error'])
         else:
-            logger.info("Ranker: held-out %.1f%% vs aggregate baseline %.1f%% (%+.1f pp); %s %d learned_scores",
-                        result['cv_accuracy'], result['baseline_accuracy'], result['improvement_pp'],
+            logger.info("Ranker: %s; %s %d learned_scores", accuracy_text(result, 'aggregate baseline'),
                         'gated, wrote' if result.get('gated') else 'wrote', result.get('written', 0))
         exit()
 
     # Train the learned keeper-ranking head -> stats_cache snapshot (no GPU needed)
     if args.train_keeper:
         from optimization import train_keeper_head
+        from optimization.personal_ranker import accuracy_text
         config_path, user_id = _resolve_trainer_cli_context(args)
         init_database(args.db)
         result = train_keeper_head(
@@ -3394,8 +3395,7 @@ def main():
         if 'error' in result:
             logger.warning("Keeper head not trained: %s", result['error'])
         else:
-            logger.info("Keeper head: held-out %.1f%% vs heuristic baseline %.1f%% (%+.1f pp); %s",
-                        result['cv_accuracy'], result['baseline_accuracy'], result['improvement_pp'],
+            logger.info("Keeper head: %s; %s", accuracy_text(result, 'heuristic baseline'),
                         'written' if result.get('written')
                         else ('gated, not written' if result.get('gated') else 'not written'))
         exit()
@@ -3819,7 +3819,7 @@ def main():
         scorer.recompute_composition_scores(missing_only=not args.recompute_composition_cpu)
         exit()
 
-    # Recompute composition with SAMP-Net (requires GPU)
+    # Recompute composition with SAMP-Net
     if args.recompute_composition_gpu:
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
         batch_size = scorer.config.get_processing_settings().get('gpu_batch_size', 16)
@@ -4535,7 +4535,7 @@ def main():
                         tag_rows.append((row['path'], tags_to_string(tag_list) if tag_list else None))
                 # Written after the read cursor is drained: an UPDATE of the
                 # table being iterated is avoided rather than relied upon.
-                write_photo_tags(conn, tag_rows)
+                write_photo_tags(conn, tag_rows, scorer.tagger.model_name)
                 updated = len(tag_rows)
                 conn.commit()
             logger.info("Updated tags for %d photos", updated)

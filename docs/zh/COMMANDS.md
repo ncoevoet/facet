@@ -47,6 +47,7 @@
 | `python facet.py /path --force-since 2026-01-01` | 与 `--force` 类似，但只处理最后一次扫描时间早于该日期的照片 |
 | `python facet.py /path --watch` | 出现新照片并安静 30 秒后重新扫描（`--watch-debounce N`）。另外每 600 秒列出一次文件夹，以找到其他机器写入的照片（`--watch-poll N`，`0` = 关闭）。安装 `pip install watchdog` 可立即发现本机的更改 |
 | `python facet.py /path --force-low-space` | 跳过扫描前的可用空间检查 |
+| `python facet.py /path --force-library-lock` | 即使另一个任务持有照片库锁也照常运行。不安全：两个任务同时写入可能丢失结果 |
 
 持续导入时，已经安静了一个完整防抖间隔的路径可在四个间隔后触发扫描（默认 120 秒）。文件变更触发的扫描失败后，无需等新事件，分别在一倍和两倍防抖间隔后重试，仍以连续失败三次为上限。任何扫描开始时仍在等待的照片都会被跳过，稍后再扫描；初始扫描及其重试也是如此。初始扫描失败时也会以同样方式重试，并保留包括 `--force` 在内的初始参数。
 
@@ -261,7 +262,9 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--detect-sequences`** 先根据 EXIF 找出包围曝光，再根据缩略图几何关系找出全景，并把每个连拍分组的代表帧移到其基准曝光帧上。它也会在 `--upgrade-db` 中运行。在它运行之前，查看器的**包围曝光**／**全景**／**HDR 全景**选片视图以及 `hide_brackets` / `hide_panoramas` 开关都不起作用。每次运行都会重新标注整个照片库，因此在你剔除旧的代表帧之后，重新运行它（或 `--detect-panoramas`）会选出新的代表帧。
 
-**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+
+**`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。
 
 **`--recompute-silhouette`** 只读取数据库，按批提交，并遵循 `--dry-run`。
 
@@ -445,7 +448,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--optimize-weights`** 在所有比较来源上训练，并按可靠性加权。只有当新权重在留出比较上优于当前权重时才会应用（5 折交叉验证，单侧 McNemar 检验，p < 0.05，至少高 2 个百分点）。应用时还会重新居中该类别的 `modifiers.bonus`，因此其照片只是重新排序，而不是整体升高或降低。参见 [SCORING.md](SCORING.md)。
 
-**`--train-keeper`** 从 `source='culling'` 的比较对中学习，只有当它在留出数据上胜过自动选片的启发式选择时才会保存。它为自动选片的挑选以及“这一组里还有更好的一张”标记提供支持。在积累到足够的选片比较对之前，使用启发式方法。它与 `--train-ranker` 由同一触发条件重新训练。
+**`--train-keeper`** 从 `source='culling'` 的比较对中学习，只有当它在留出数据上胜过自动选片的启发式选择时才会保存。它为自动选片的挑选以及“这一组里还有更好的一张”标记提供支持。在积累到足够的选片比较对之前，使用启发式方法。它与 `--train-ranker` 由同一触发条件重新训练。`--train-ranker` 与 `--train-keeper` 都只在未参与训练的照片和连拍上检验。如果你的选择涉及的独立照片组少于五个，或可供检验的比较对少于 30 对，它们会以“not enough choices yet”停止；此前保存的分数和排序头会保留。从 150 对起，如果涉及的独立照片足以检验，每次运行 `--train-ranker` 还会自行选择以多大力度贴合你的选择，以及照片外观相对于各项评分占多大分量。
 
 **`--evaluate-models SLOT`** 可用槽位：`aesthetic`、`quality`、`faces-detect`、`faces-recognize`、`faces-centroid`、`blink`、`face-quality`、`end-to-end`、`weights`。
 

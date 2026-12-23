@@ -87,6 +87,7 @@ def test_builder_key_set_matches_the_multipass_feature_space():
         'form_symmetry', 'form_balance', 'form_edge_entropy', 'form_fractal',
         'color_harmony', 'iso', 'f_stop', 'shutter_speed',
         'scoring_context', 'category_override',
+        'tag_model',   # says how many tags decide the category; no metric of the score or of My Taste
     }
     assert set(_call_builder().keys()) == expected
 

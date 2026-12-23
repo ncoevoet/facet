@@ -10,7 +10,35 @@ the details for each.
 
 ## Before you start
 
-### 1. Set an edition password
+### 1. Pick an install path
+
+Docker is the shortest route on Windows, macOS and Linux; a native install is for people
+who prefer no containers. [Which install is for me?](INSTALLATION.md#which-install-is-for-me)
+has the table.
+
+Two things trip people up with containers:
+
+- **Config and file ownership.** The container runs as uid 1000, which rootless Podman maps
+  to a host subuid, so files it creates in `./facet-config` may not be owned by your user. See
+  [Container file ownership](INSTALLATION.md#container-file-ownership).
+- **Paths are the container's, not the host's.** You scan `/data/photos`, not
+  `~/Pictures`. See [Container Path Semantics](DEPLOYMENT.md#container-path-semantics).
+
+### 2. No GPU? Most of it works
+
+On the CPU `legacy` profile, scoring, faces, culling, albums, tags and search all work, only slower.
+Three things need a graphics card with 12 GB or more, or a
+[remote server](CONFIGURATION.md#vlm-backend): written captions, written critiques and tags
+chosen by a vision model. See [No graphics card](INSTALLATION.md#no-graphics-card) and
+[Which profile fits my hardware?](INSTALLATION.md#which-profile-fits-my-hardware).
+
+### 3. Mind the memory
+
+A container with a memory cap can be killed mid-scan on the larger profiles. Check
+[Container Memory Limits](DEPLOYMENT.md#container-memory-limits) before capping one; on a
+Mac see [Memory on a Mac](INSTALLATION.md#memory-on-a-mac).
+
+### 4. Set an edition password
 
 A fresh install is **read-only**. To edit (ratings, culling, faces, albums, tags, Scan),
 set `viewer.edition_password` in `scoring_config.json` and restart the viewer (the config is not hot-reloaded).
@@ -25,32 +53,6 @@ docker compose logs facet
 Then log in as an editor from the gallery. Details: [Single-User Mode](VIEWER.md#single-user-mode-default) and [Docker settings you can change](INSTALLATION.md#docker-settings-you-can-change).
 
 ![Edition login](screenshots/getting-started-edition-login.jpg)
-
-### 2. Pick an install path
-
-Docker is the shortest route on Windows, macOS and Linux; a native install is for people
-who prefer no containers. [Which install is for me?](INSTALLATION.md#which-install-is-for-me)
-has the table.
-
-Two things trip people up with containers:
-
-- **Config and file ownership.** The container runs as uid 1000, which rootless Podman maps
-  to a host subuid, so files it creates in `./facet-config` may not be owned by your user. See
-  [Container file ownership](INSTALLATION.md#container-file-ownership).
-- **Paths are the container's, not the host's.** You scan `/data/photos`, not
-  `~/Pictures`. See [Container Path Semantics](DEPLOYMENT.md#container-path-semantics).
-
-### 3. No GPU? You are fine
-
-Everything works on the CPU `legacy` profile, only slower. See
-[No graphics card](INSTALLATION.md#no-graphics-card) and
-[Which profile fits my hardware?](INSTALLATION.md#which-profile-fits-my-hardware).
-
-### 4. Mind the memory
-
-A container with a memory cap can be killed mid-scan on the larger profiles. Check
-[Container Memory Limits](DEPLOYMENT.md#container-memory-limits) before capping one; on a
-Mac see [Memory on a Mac](INSTALLATION.md#memory-on-a-mac).
 
 ## The workflow
 

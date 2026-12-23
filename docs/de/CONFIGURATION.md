@@ -427,7 +427,6 @@ Bewertungsabzüge für technische Probleme.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -439,7 +438,6 @@ Bewertungsabzüge für technische Probleme.
 | `noise_sigma_threshold` | `4.0` | Rauschen oberhalb dieses Werts löst einen Abzug aus |
 | `noise_max_penalty_points` | `1.5` | Maximaler Rauschabzug |
 | `noise_penalty_per_sigma` | `0.3` | Punkte pro Sigma oberhalb des Schwellenwerts |
-| `leading_lines_blend_percent` | `30` | Einmischung in comp_score |
 | `oversaturation_threshold` | `0.9` | Schwellenwert für mittlere Sättigung |
 | `oversaturation_penalty_points` | `0.5` | Abzug für Übersättigung |
 
@@ -603,6 +601,8 @@ Wählt aus, welche Modelle je VRAM-Profil verwendet werden.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Bilder pro VLM-Inferenz-Batch |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Verschlagwortungsmodell für das Profil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Bilder pro VLM-Inferenz-Batch |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen2.5-vl-7b"` setzt (`vlm_batch_size` `2`). Veraltet: bevorzugen Sie `qwen3.5-2b` oder `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Älteres Verschlagwortungsmodell, verwendet, wenn ein Profil `tagging_model: "qwen3-vl-2b"` setzt, und von `--recompute-tags-vlm` bei den Profilen, die mit CLIP verschlagworten (`legacy`, `8gb`); `vlm_batch_size` `4`. Ebenfalls veraltet |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet-Saliency-Modell |
 | `saliency.resolution` | `1024` | Inferenzauflösung |
 | `saliency.mask_threshold` | `0.3` | Sigmoid-Schwellenwert für die binäre Subjektmaske |
@@ -746,6 +746,9 @@ Einstellungen für die GPU-Batch-Verarbeitung und den Multi-Pass-Modus.
 | `raw_decode_concurrency` | `0` (auto) | Maximale gleichzeitige RAW-Dekodierungen; automatisch aus CPU/RAM bemessen (1–4), `1` = vollständig serialisiert |
 | `raw_decode_timeout_seconds` | `120` | Abbruch einer hängenden RAW-Dekodierung nach dieser Verzögerung (`0` = deaktiviert); der Scan bricht nach wiederholten Hängern schnell ab |
 | `exif_prefetch` | `true` | Single-Pass-Modus: EXIF im Hintergrund vorab laden, statt den GPU-Thread zu blockieren |
+| `bytes_per_photo_estimate` | `256000` | Speicherplatz, den ein Scan je neuem Foto reserviert. Ein Scan startet nicht, wenn auf dem Laufwerk der Datenbank weniger frei ist; `--force-low-space` überspringt die Prüfung |
+| `disk_safety_margin` | `1.2` | Faktor, der auf diese Schätzung angewendet wird |
+| `scan_stale_seconds` | `120` | Ein erfasster Scan, der so lange kein Lebenszeichen gegeben hat, gilt als abgestürzt, sodass `--resume` ihn übernehmen darf |
 | **auto_tuning** | | |
 | `enabled` | `true` | Auto-Tuning aktivieren |
 | `monitor_interval_seconds` | `5` | Intervall der Ressourcenprüfung |
@@ -1247,7 +1250,7 @@ Steuert, welche Modellkomponenten Facet laden darf. Die Lizenztabelle pro Kompon
 | Einstellung | Standard | Zulässige Werte | Beschreibung |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` lädt jedes Modell; `"commercial"` lädt nur kommerziell unbedenkliche Komponenten |
-| `allow_unclear` | `false` | `true` / `false` | Im kommerziellen Modus zusätzlich Komponenten mit *unklarer* Lizenz erlauben (SAMP-Net, U2-Net-P, der LAION-CLIP-MLP-Ästhetik-Head); muss ein JSON-Boolean sein |
+| `allow_unclear` | `false` | `true` / `false` | Im kommerziellen Modus zusätzlich Komponenten mit *unklarer* Lizenz erlauben (SAMP-Net, der LAION-CLIP-MLP-Ästhetik-Head); muss ein JSON-Boolean sein |
 
 Im Modus `"commercial"`:
 
@@ -1605,7 +1608,7 @@ Anzeige und Verhalten der Web-Galerie.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1698,7 +1701,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `excellent` | `8` | Schwelle „Ausgezeichnet“ |
 | `best` | `9` | Schwelle „Beste“ |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Minimum für Top Picks |
+| `top_picks_min_score` | `6.5` | Minimum für Top Picks |
 | `top_picks_min_face_ratio` | `0.2` | Gesichtsanteil für die Gewichtung |
 | `low_light_max_luminance` | `0.2` | Schwelle für wenig Licht |
 | **defaults** | | |
@@ -1721,6 +1724,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `security_headers.content_security_policy` | _(SPA-sicherer Standard)_ | Content-Security-Policy-Header; `""` deaktiviert ihn, oder geben Sie eine strengere Policy an |
 | `security_headers.hsts` | `false` | `Strict-Transport-Security` senden. Nur aktivieren, wenn der Viewer über HTTPS ausgeliefert wird. |
 | **Sonstiges** | | |
+| `scan_directories` | `[]` | Ordner, die der Browser scannen kann, und die Wurzeln, in die Exporte schreiben dürfen. Ist die Liste gesetzt, antwortet der Viewer für ein Foto außerhalb davon mit 404. Verwenden Sie in Docker die Pfade im Container. Im Mehrbenutzermodus kommen alle `users.<name>.directories` und `users.shared_directories` zu dieser Liste hinzu. Siehe [Scan auslösen](VIEWER.md#scan-auslösen) |
 | `cache_ttl_seconds` | `3600` | TTL der In-Memory-Statistik-/Abfrage-Caches; halten Sie sie länger als eine vollständige Statistikberechnung (kann Minuten dauern); ein nicht analysierbarer oder nicht endlicher Wert fällt mit einer Warnung auf `3600` zurück, `0` oder ein negativer Wert lässt Einträge sofort ablaufen |
 | `notification_duration_ms` | `2000` | Dauer der Toast-Benachrichtigung |
 | `moment_confidence_min` | `0` | Moment-Labels unterhalb dieser Konfidenz (0–1) erscheinen abgeblendet mit „(uncertain)“; `0` = nie abblenden |
@@ -2227,7 +2231,7 @@ Automatisch aus Datenbankspalten generiert:
 | `lens` | Objektivmodell |
 | `tag` | Foto-Tags (erfordert die Tabelle `photo_tags`) |
 | `day_of_week` | Wochentag (Sonntag–Samstag) |
-| `composition` | SAMP-Net-Kompositionsmuster (rule_of_thirds, horizontal usw.) |
+| `composition` | SAMP-Net-Kompositionsmuster (rule_of_thirds, left_right usw.) |
 | `focal_range` | Brennweiten-Klassen: Ultraweitwinkel (<24mm), Weitwinkel (24–35mm), Standard (36–70mm), Porträt (71–135mm), Tele (136–300mm), Supertele (300mm+) |
 | `category` | Inhaltskategorie des Fotos (portrait, landscape, street usw.) |
 | `time_of_day` | Zeit-Klassen: goldener Morgen, Morgen, Mittag, Nachmittag, goldener Abend, Nacht |
@@ -2331,7 +2335,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Ein ungültiges `threshold` oder `idle_seconds` fällt auf den JSON-Wert zurück, dann auf den eingebauten Standard. Beide werden beim Start gelesen; Änderungen erfordern einen Neustart.
 - Ein ungültiges `auto_retrain.backend` fällt auf `"external"` zurück (siehe unten).
-- Ein Nachtrainieren, das das aktuelle Modell auf zurückgehaltenen Daten nicht schlägt, speichert nichts.
+- Ein Nachtrainieren, das die aktuelle Bewertung bei zurückgehaltenen Entscheidungen nicht um mindestens 2 Prozentpunkte schlägt, behält Ihre „Mein Geschmack“-Werte und aktualisiert nur die angezeigte Genauigkeit.
 
 ### Externes Lern-Backend
 
@@ -2344,6 +2348,16 @@ Im externen Modus:
 - Die normale Foto-Bewertung und Stimmen bleiben unberührt.
 
 Ein fehlerhafter `auto_retrain`-Block, ein anderes `backend` als `"native"` oder `"external"` oder eine nicht lesbare Konfiguration wählt den externen Modus und protokolliert eine Warnung. Eine gültige Konfiguration ohne `backend`-Schlüssel verwendet den nativen Modus.
+
+### Ausgangspunkt für „Mein Geschmack“
+
+`piaa_prior` startet „Mein Geschmack“ mit einem an vielen Personen trainierten Geschmacksmodell statt bei null. Es ist ausgeschaltet: In unserem Test sagte es nicht besser voraus als ein Start nur mit Ihren eigenen Entscheidungen.
+
+| Einstellung | Standard | Beschreibung |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | Das Ausgangsmodell verwenden |
+| `piaa_prior.shrinkage_k` | `10` | Bei dieser Anzahl von Vergleichen zählen Ihre Entscheidungen und das Ausgangsmodell gleich viel |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Ordner, der `piaa_prior_<dim>.npz` enthält |
 
 ## Genre-spezifische Aussortier-Profile
 
@@ -2468,7 +2482,7 @@ Format von `priors.rules`:
 
 Der VLM-Tie-Break läuft während `--detect-moments` / `--recompute-moments`.
 
-Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
+Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so in der Regel die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
 
 > **Kosten des Caption-Backfills.** Bildunterschrift-Embeddings werden einmal berechnet und gespeichert. Ein Scan kodiert nur seine neuen Bildunterschriften, aber der erste Durchlauf über eine bestehende Bibliothek kodiert jede: schnell auf der GPU, Stunden auf der CPU. Führen Sie `python facet.py --detect-moments` einmal aus (GPU empfohlen); fügen Sie `--limit N` hinzu, um es zuerst an einer Stichprobe zu prüfen.
 
@@ -2550,6 +2564,28 @@ Album-Export (`POST /api/albums/{id}/export`, Modi `copy`/`symlink`) und In-Ordn
 **Fehlersuche bei „Zugriff verweigert“.** Die Web-Oberfläche zeigt einen allgemeinen „Zugriff verweigert“-Hinweis. Um den Grund zu sehen, öffnen Sie den Netzwerk-Tab des Browsers, suchen die fehlgeschlagene Anfrage an `/api/cull/apply` oder `/api/albums/{id}/export` und lesen das Feld `detail`: entweder diese Allowlist oder eine abgelaufene Bearbeitungssitzung. Ein echter Dateisystem-Rechtefehler sieht anders aus: Die Anfrage gelingt, die `errors`-Anzahl in der Antwort ist ungleich null, und das Server-Log enthält einen Traceback pro Datei. Siehe [Deployment — Pfadsemantik im Container](DEPLOYMENT.md#pfadsemantik-im-container) für den Container-Fall.
 
 Siehe [Web-Viewer — In Ordner aussortieren](VIEWER.md#in-ordner-aussortieren) und [Web-Viewer — Editor-Export](VIEWER.md#editor-export).
+
+## Von der Wertung zu Sternen
+
+Der Sidecar-Export kann die Wertung eines Fotos in Sterne umwandeln. Standardmäßig aus: Nur die von Ihnen vergebenen Bewertungen werden geschrieben. Das Lightroom-Manifest enthält die berechneten Sterne immer, in einem eigenen Feld `score_stars` neben Ihrer Bewertung, und verwendet nur `thresholds`.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Einstellung | Standard | Beschreibung |
+|---------|---------|-------------|
+| `enabled` | `false` | Aus der Wertung `aggregate` berechnete Sterne schreiben |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Niedrigste Wertung für 5, 4, 3 und 2 Sterne. Unterhalb der letzten bleibt das Foto ohne Sterne |
+| `only_when_unrated` | `true` | Ein Foto überspringen, das Sie bewertet, als Favorit markiert, behalten oder abgelehnt haben; bei `false` ersetzt die Wertung Ihre Sterne |
 
 ## Social-Export
 

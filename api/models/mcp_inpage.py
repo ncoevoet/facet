@@ -36,7 +36,8 @@ class McpCallRequest(BaseModel):
     tab_id: Optional[str] = Field(
         default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$",
         description="The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, "
-                    "never to this one, which applies `changed_paths` from the response.")
+                    "never to this one, which applies `changed_paths` from the response; a tool that reads "
+                    "the page reads this tab only.")
 
 
 class McpCallResponse(BaseModel):

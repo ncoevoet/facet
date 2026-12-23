@@ -428,7 +428,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -440,7 +439,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 | `noise_sigma_threshold` | `4.0` | 噪点高于此值即触发扣分 |
 | `noise_max_penalty_points` | `1.5` | 噪点扣分的上限 |
 | `noise_penalty_per_sigma` | `0.3` | 超出阈值每个 sigma 扣的分数 |
-| `leading_lines_blend_percent` | `30` | 混入 comp_score 的比例 |
 | `oversaturation_threshold` | `0.9` | 平均饱和度阈值 |
 | `oversaturation_penalty_points` | `0.5` | 过饱和扣分 |
 
@@ -603,6 +601,8 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen3_5_2b.vlm_batch_size` | `4` | 每个 VLM 推理批次的图片数 |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | 24gb 配置档的标签模型 |
 | `qwen3_5_4b.vlm_batch_size` | `2` | 每个 VLM 推理批次的图片数 |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
 | `saliency.resolution` | `1024` | 推理分辨率 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
@@ -745,6 +745,9 @@ GPU 批处理与多遍模式的设置。
 | `raw_decode_concurrency` | `0`（自动） | 同时进行的 RAW 解码数上限；按 CPU/内存自动取值（1-4），`1` = 完全串行 |
 | `raw_decode_timeout_seconds` | `120` | 超过该延时就放弃卡住的 RAW 解码（`0` = 禁用）；反复卡住后扫描会快速失败 |
 | `exif_prefetch` | `true` | 单遍模式：在后台预取 EXIF，而不是阻塞 GPU 线程 |
+| `bytes_per_photo_estimate` | `256000` | 扫描为每张新照片预留的磁盘空间。数据库所在磁盘的可用空间不足时，扫描拒绝启动；`--force-low-space` 可跳过此检查 |
+| `disk_safety_margin` | `1.2` | 应用于该估算值的系数 |
+| `scan_stale_seconds` | `120` | 已记录的扫描超过这么久没有任何活动迹象即视为已崩溃，`--resume` 可以接手 |
 | **auto_tuning** | | |
 | `enabled` | `true` | 启用自动调优 |
 | `monitor_interval_seconds` | `5` | 资源检查间隔 |
@@ -1238,7 +1241,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | 设置 | 默认值 | 可接受的值 | 说明 |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` 加载所有模型；`"commercial"` 只加载适合商业使用的组件 |
-| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、U2-Net-P、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
+| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
 
 在 `"commercial"` 模式下：
 - `pyiqa`（TOPIQ、HyperIQA、LIQE 等）和 InsightFace 绝不会被导入或下载。
@@ -1594,7 +1597,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1687,7 +1690,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `excellent` | `8` | “优秀”阈值 |
 | `best` | `9` | “最佳”阈值 |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | 精选照片的最低分 |
+| `top_picks_min_score` | `6.5` | 精选照片的最低分 |
 | `top_picks_min_face_ratio` | `0.2` | 决定采用哪套权重的人脸占比 |
 | `low_light_max_luminance` | `0.2` | 弱光阈值 |
 | **defaults** | | |
@@ -1710,6 +1713,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `security_headers.content_security_policy` | _（兼容 SPA 的默认值）_ | Content-Security-Policy 头；`""` 表示关闭，或提供更严格的策略 |
 | `security_headers.hsts` | `false` | 发送 `Strict-Transport-Security`。仅在查看器通过 HTTPS 提供服务时才启用。 |
 | **其他** | | |
+| `scan_directories` | `[]` | 浏览器可以扫描的文件夹，同时也是导出允许写入的根目录。一旦设置，查看器对位于其外的照片返回 404。在 Docker 中请使用容器内路径。多用户模式下，所有 `users.<name>.directories` 和 `users.shared_directories` 都会加入此列表。参见[触发扫描](VIEWER.md#触发扫描) |
 | `cache_ttl_seconds` | `3600` | 内存中统计/查询缓存的 TTL；应比一次完整统计计算（可能耗时数分钟）更长；无法解析或非有限的值会带警告回退到 `3600`，`0` 或负值会让条目立即过期 |
 | `notification_duration_ms` | `2000` | 提示条显示时长 |
 | `moment_confidence_min` | `0` | 置信度（0–1）低于此值的时刻标签会变暗并显示“（不确定）”；`0` = 从不变暗 |
@@ -2211,7 +2215,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `lens` | 镜头型号 |
 | `tag` | 照片标签（需要 `photo_tags` 表） |
 | `day_of_week` | 星期（周日–周六） |
-| `composition` | SAMP-Net 构图模式（rule_of_thirds、horizontal 等） |
+| `composition` | SAMP-Net 构图模式（rule_of_thirds、left_right 等） |
 | `focal_range` | 焦距分档：超广角（<24mm）、广角（24–35mm）、标准（36–70mm）、人像（71–135mm）、长焦（136–300mm）、超长焦（300mm 以上） |
 | `category` | 照片内容类别（portrait、landscape、street 等） |
 | `time_of_day` | 时段分档：清晨金色时刻、上午、正午、下午、傍晚金色时刻、夜晚 |
@@ -2315,7 +2319,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - 无效的 `threshold` 或 `idle_seconds` 会回退到 JSON 中的取值，再回退到内置默认值。两者都只在启动时读取；改动需要重启。
 - 无效的 `auto_retrain.backend` 会回退为 `"external"`（见下文）。
-- 一次未能在留出数据上超过当前模型的重训练不会保存任何内容。
+- 如果一次重训练在留出的选择上未能比当前评分高出至少 2 个百分点，已有的“我的偏好”分数会保留，只更新显示的准确率。
 
 ### 外部学习后端
 
@@ -2327,6 +2331,16 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 - 常规的照片评分和投票不受影响。
 
 格式错误的 `auto_retrain` 块、不是 `"native"` 或 `"external"` 的 `backend`，或无法读取的配置，都会选用外部模式并记录一条警告。没有 `backend` 键的有效配置使用原生模式。
+
+### “我的偏好”的起点
+
+`piaa_prior` 让“我的偏好”从一个用许多人的数据训练出的审美模型起步，而不是从零开始。它默认关闭：在我们的测试中，它的预测并不比从你自己的选择起步更好。
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | 使用起始模型 |
+| `piaa_prior.shrinkage_k` | `10` | 达到这个比较次数时，你的选择与起始模型权重相同 |
+| `piaa_prior.models_dir` | `"pretrained_models"` | 存放 `piaa_prior_<dim>.npz` 的文件夹 |
 
 ## 按题材区分的选片配置
 
@@ -2450,7 +2464,7 @@ Facet 会把每张照片的 AI 描述（只编码一次并存储，即 `caption_
 
 VLM 平局裁决在 `--detect-moments` / `--recompute-moments` 期间运行。
 
-每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
+每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片通常会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
 
 > **描述回填的成本。** 描述嵌入只计算一次并存储下来。一次扫描只会编码它新增的描述，但在已有图库上第一次完整跑一遍会编码全部描述：GPU 上很快，CPU 上则要数小时。请运行一次 `python facet.py --detect-moments`（推荐用 GPU）；加上 `--limit N` 可以先在样本上验证。
 
@@ -2531,6 +2545,28 @@ python facet.py --recompute-text   # 重新读取整个图库
 **排查“拒绝访问”。** 网页界面只显示一条通用的“拒绝访问”提示。要了解原因，请打开浏览器的网络面板，找到失败的 `/api/cull/apply` 或 `/api/albums/{id}/export` 请求，读取其 `detail` 字段：要么是这个白名单，要么是编辑会话已过期。真正的文件系统权限错误看起来则不同：请求本身成功，响应中的 `errors` 计数不为零，而且服务器日志中每个文件都有一条栈回溯。容器场景见[部署 — 容器路径语义](DEPLOYMENT.md#容器路径语义)。
 
 见[网页查看器 — 选片后导出／清理](VIEWER.md#选片后导出清理)和[网页查看器 — 导出到后期软件](VIEWER.md#导出到后期软件)。
+
+## 评分转星级
+
+附属文件导出可以把照片的评分换算成星级。默认关闭：只写入你给出的星级。Lightroom 清单始终包含计算出的星级，放在你的星级旁边单独的 `score_stars` 字段中，并且只使用 `thresholds`。
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `enabled` | `false` | 写入根据 `aggregate` 评分计算出的星级 |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | 5、4、3、2 星所需的最低评分。低于最后一个值的照片保持未评星 |
+| `only_when_unrated` | `true` | 跳过你评过星、收藏、保留或淘汰的照片；`false` 则让评分覆盖你的星级 |
 
 ## 社交平台导出
 

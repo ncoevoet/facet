@@ -4578,7 +4578,8 @@ export interface paths {
          *     superadmin). Pass ``?user=<id>`` to read a user's per-user snapshot instead. ``coverage`` is the share of embedded photos that
          *     carry a ``learned_score`` in the requested scope (the sort the gallery
          *     exposes). The accuracy fields come from the last train's ``stats_cache``
-         *     snapshot and are ``null`` until the ranker has trained at least once.
+         *     snapshot and are ``null`` until the ranker has trained at least once,
+         *     and when it had too few choices to measure them.
          */
         get: operations["api_ranker_status_api_ranker_status_get"];
         put?: never;
@@ -8758,7 +8759,7 @@ export interface components {
             } | null;
             /**
              * Tab Id
-             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response.
+             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response; a tool that reads the page reads this tab only.
              */
             tab_id?: string | null;
             /** Tool */
@@ -10289,7 +10290,8 @@ export interface components {
          * @description ``GET /api/ranker/status`` success payload.
          *
          *     The accuracy fields come from the last training run's ``stats_cache``
-         *     snapshot and stay ``None`` until the ranker has trained at least once.
+         *     snapshot and stay ``None`` until the ranker has trained at least once,
+         *     and when it had too few choices to measure them.
          */
         RankerStatusResponse: {
             /** Baseline Accuracy */

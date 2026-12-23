@@ -330,11 +330,12 @@ Configuration:
     comp_group = parser.add_argument_group('Composition analysis')
     comp_group.add_argument('--recompute-composition-cpu', action='store_true',
                         help='Recompute composition, leading lines and power points of every photo with '
-                             'rule-based analysis of the stored thumbnails (CPU only). Replaces the '
-                             'SAMP-Net composition scores; --recompute-composition-gpu brings them back')
+                             'simple rules on the stored thumbnails (CPU only). Replaces the SAMP-Net '
+                             "scores and follows people's ratings less well; on libraries scored with "
+                             'SAMP-Net use --recompute-composition-gpu')
     comp_group.add_argument('--recompute-composition-gpu', action='store_true',
                         help='Recompute the composition score and pattern of every photo with SAMP-Net '
-                             'from the stored thumbnails (slower without a GPU)')
+                             'from the stored thumbnails (faster on a GPU, works without)')
     comp_group.add_argument('--backfill-composition', action='store_true',
                         help='Fill missing composition values from the stored thumbnails and clear old '
                              'power-point placeholders; measured values are kept (part of --upgrade-db)')

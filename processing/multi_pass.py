@@ -36,7 +36,8 @@ from processing.routing import (
 )
 from processing.scorer import build_scoring_metrics
 from utils.device import clear_device_cache, free_card_bytes
-from utils.image_bounds import bound_to_inference_size, shrink_for_composition
+from utils.composition_input import composition_input
+from utils.image_bounds import bound_to_inference_size
 from utils.path_cache import cached_resolve
 from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image
 from utils.prepare_ahead import (
@@ -1672,7 +1673,7 @@ class ChunkedMultiPassProcessor:
         - Perceptual hash computation
         - The shared LANCZOS-1024 image (``'bounded'``) the pyiqa models and Q-ReAlign
           preprocess to anyway, when the pass plan contains one of them
-        - SAMP-Net's 224 px input (``'composition_input'``), when the plan contains it
+        - SAMP-Net's inputs (``'composition_input'``), when the plan contains it
 
         The returned entries keep the photo as one RGB array (``'pixels'``, a
         ``PhotoPixels``; ``RETAINED_BYTES_PER_PX``). A pass that needs the BGR array, the
@@ -1831,8 +1832,7 @@ class ChunkedMultiPassProcessor:
             bounded = self._shrunk(bound_to_inference_size, pil_img, path) if need_bounded else None
             if bounded is pil_img:
                 bounded = None
-            composition_input = (
-                self._shrunk(shrink_for_composition, pil_img, path) if need_composition_input else None)
+            samp_input = self._shrunk(composition_input, pil_img, path) if need_composition_input else None
 
             # Form facet + Matsuda color harmony (CPU, fixed 512px working size)
             form_data = compute_form_metrics(pil_img)
@@ -1849,7 +1849,7 @@ class ChunkedMultiPassProcessor:
                 'height': img_h,
                 'cache': cache,
                 'bounded': bounded,
-                'composition_input': composition_input,
+                'composition_input': samp_input,
                 'composition': composition,
                 # EXIF data
                 'exif': exif_data,
@@ -2068,6 +2068,7 @@ class ChunkedMultiPassProcessor:
                 # post-scan, but now before category and aggregate read `tags`.
                 results[path]['tags'] = tags_to_string(
                     tagger.get_tags_from_embedding(embedding_bytes, threshold, max_tags))
+                results[path]['tag_model'] = tagger.model_name
 
     def _scan_clip_tagger(self, model_dict: Dict, device):
         """The CLIP/SigLIP tagger for this scan's embeddings, or None when it must not tag.
@@ -2223,6 +2224,7 @@ class ChunkedMultiPassProcessor:
             tags_list = tagger.tag_batch(photos, max_tags=max_tags)
             for i, path in enumerate(paths):
                 results[path]['tags'] = tags_to_string(tags_list[i])
+                results[path]['tag_model'] = None
             return
         except Exception as e:
             licensing.reraise_if_refused()
@@ -2237,6 +2239,7 @@ class ChunkedMultiPassProcessor:
         for photo, path in zip(photos, paths):
             try:
                 results[path]['tags'] = tags_to_string(tagger.tag_batch([photo], max_tags=max_tags)[0])
+                results[path]['tag_model'] = None
             except Exception as e:
                 licensing.reraise_if_refused()
                 note_error(e)
@@ -2480,6 +2483,7 @@ class ChunkedMultiPassProcessor:
                 leading_lines_score=data.get('leading_lines_score', 0),
                 is_silhouette=is_silhouette,
                 tags=data.get('tags', ''),
+                tag_model=data.get('tag_model'),
                 iso=exif.get('iso'),
                 f_stop=exif.get('f_stop'),
                 shutter_speed=exif.get('shutter_speed'),
@@ -2647,6 +2651,7 @@ class ChunkedMultiPassProcessor:
                 'thumbnail': img_data.get('thumbnail'),
                 'clip_embedding': data.get('clip_embedding'),
                 'tags': data.get('tags'),
+                'tag_model': data.get('tag_model'),
                 'config_version': self.scorer.config.version_hash,
             }
 

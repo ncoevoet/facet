@@ -258,5 +258,5 @@ def test_pin_null_supplementary_scores_equal_neutral_in_the_aggregate_vector():
     cols = ("aesthetic_iaa", "face_quality_iqa", "liqe_score", "aesthetic_v25")
     nulls = dict(base, **{c: None for c in cols})
     neutral = dict(base, **{c: 5.0 for c in cols})
-    assert (build_metric_vector(nulls, cfg, 'default')
-            == build_metric_vector(neutral, cfg, 'default'))
+    assert (build_metric_vector(nulls, cfg)
+            == build_metric_vector(neutral, cfg))

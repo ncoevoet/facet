@@ -17,8 +17,8 @@ from torchvision import transforms  # noqa: E402
 
 from processing import multi_pass  # noqa: E402
 from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
-from tests.test_scan_retained_bytes import _preprocessing_scorer  # noqa: E402
-from utils.image_bounds import COMPOSITION_INPUT_SIZE, shrink_for_composition  # noqa: E402
+from tests.test_scan_retained_bytes import _network_inputs  # noqa: E402
+from utils.composition_input import composition_input, spectral_saliency  # noqa: E402
 from utils.image_loading import load_image_from_path  # noqa: E402
 from utils.image_transforms import generate_photo_thumbnail  # noqa: E402
 from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image  # noqa: E402
@@ -166,24 +166,27 @@ class TestPhotoPixels:
 
 class TestDecodeWorker:
     @pytest.mark.parametrize("kind", KINDS)
-    def test_it_keeps_the_array_and_the_small_input(self, tmp_path, proc, kind):
+    def test_it_keeps_the_array_and_the_composition_inputs(self, tmp_path, proc, kind):
         path = _write(tmp_path, kind)
         pil, _ = load_image_from_path(path)
         entry = _load(proc, [path])[path]
         assert np.array_equal(entry["pixels"].rgb, np.asarray(pil))
         assert entry["pixels"].info == pil.info
-        assert entry["composition_input"].tobytes() == transforms.Resize((224, 224))(pil).tobytes()
+        picture, saliency = entry["composition_input"]
+        assert picture.tobytes() == transforms.Resize((224, 224))(pil).tobytes()
+        assert np.array_equal(saliency, spectral_saliency(pil))  # of the full photo
 
     def test_no_full_size_pillow_image_is_kept(self, tmp_path, proc):
         # Within the 1024 px bound the shared copy would be the decoded image itself.
         path = _write(tmp_path, "rgb")
         entry = _load(proc, [path])[path]
         kept = [value.size for value in entry.values() if isinstance(value, Image.Image)]
-        assert kept == [COMPOSITION_INPUT_SIZE] and entry["bounded"] is None
+        assert kept == [] and entry["bounded"] is None
+        assert entry["composition_input"].picture.size == (224, 224)
 
     @pytest.mark.parametrize("groups, expected", [
         (None, True), ([["clip"], ["samp_net", "topiq"]], True), ([["clip"], ["topiq"]], False)])
-    def test_the_small_input_is_made_only_for_a_plan_with_samp_net(self, tmp_path, proc, groups, expected):
+    def test_the_composition_inputs_are_made_only_for_a_plan_with_samp_net(self, tmp_path, proc, groups, expected):
         proc.pass_groups = groups
         path = _write(tmp_path, "rgb")
         assert (_load(proc, [path])[path]["composition_input"] is not None) is expected
@@ -195,7 +198,7 @@ class TestDecodeWorker:
         def out_of_memory(img):
             raise MemoryError
 
-        monkeypatch.setattr(multi_pass, "shrink_for_composition", out_of_memory)
+        monkeypatch.setattr(multi_pass, "composition_input", out_of_memory)
         path = _write(tmp_path, "rgb")
         images = _load(proc, [path])
         assert images[path]["composition_input"] is None
@@ -209,19 +212,18 @@ class TestDecodeWorker:
 
 class TestSampNetInput:
     @pytest.mark.parametrize("size", [*SIZES, (224, 224), (3000, 2000), (20000, 1)])
-    def test_the_shrunk_photo_gives_the_tensor_of_the_full_one(self, size):
+    def test_the_prepared_inputs_are_those_of_the_full_photo(self, size):
         image = Image.fromarray(_rgb(size, seed=size[1]))
-        scorer = _preprocessing_scorer()
-        assert torch.equal(scorer.preprocess(shrink_for_composition(image)), scorer.preprocess(image))
+        assert torch.equal(_network_inputs(composition_input(image)), _network_inputs(image))
 
     def test_the_pass_does_not_touch_the_full_photo(self, proc, built):
         images = _images(_photos(2))
-        small = Image.new("RGB", COMPOSITION_INPUT_SIZE)
+        prepared = composition_input(Image.new("RGB", (90, 60)))
         for data in images.values():
-            data["composition_input"] = small
+            data["composition_input"] = prepared
         scorer = mock.Mock(**{"score.return_value": {}})
         proc._pass_samp_net(scorer, images, {path: {} for path in images})
-        assert [call[0][0] for call in scorer.score.call_args_list] == [small, small]
+        assert [call[0][0] for call in scorer.score.call_args_list] == [prepared, prepared]
         assert built.alive == []
 
 

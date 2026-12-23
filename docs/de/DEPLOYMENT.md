@@ -729,6 +729,9 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
   `progress` in Prozent).
 - **Unterbrochen?** Der nächste Start macht dort weiter.
+- **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
+  `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
+  ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.
 - **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
   Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
   zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:
@@ -743,7 +746,7 @@ Der erste Start nach einem Upgrade von 1.20 baut fehlende Galerie-Indizes
 einige Minuten und vergrößert die Datenbank um etwa 130 MB.
 
 **Empfohlen:** Führen Sie nach dem Upgrade einmal `python database.py` (Docker:
-`docker compose exec facet python database.py`) aus, **bevor** Sie den Viewer starten. Auch ein
+`docker compose run --rm facet python database.py`) aus, **bevor** Sie den Viewer starten. Auch ein
 `python facet.py`-Scan baut sie bei seinem Start.
 
 Baut stattdessen der Viewer sie:

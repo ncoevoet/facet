@@ -50,4 +50,4 @@ def with_top_picks_alias(select_cols, needed):
 
 def get_top_picks_threshold():
     """Get the minimum score threshold for top picks."""
-    return VIEWER_CONFIG['photo_types'].get('top_picks_min_score', 7)
+    return VIEWER_CONFIG['photo_types'].get('top_picks_min_score', 6.5)

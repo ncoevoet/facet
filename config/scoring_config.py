@@ -790,12 +790,11 @@ class ScoringConfig:
         })
 
     def get_penalty_settings(self):
-        """Get penalty settings for noise, oversaturation, and leading lines blend."""
+        """Get penalty settings for noise and oversaturation."""
         return self.config.get('penalties', {
             'noise_sigma_threshold': 4.0,
             'noise_max_penalty_points': 1.5,
-            'noise_penalty_per_sigma': 0.3,
-            'leading_lines_blend_percent': 30
+            'noise_penalty_per_sigma': 0.3
         })
 
     def get_analysis_settings(self):

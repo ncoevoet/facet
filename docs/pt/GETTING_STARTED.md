@@ -10,23 +10,7 @@ tags, exportar — e aponta para os detalhes de cada uma.
 
 ## Antes de começar
 
-### 1. Defina uma senha de edição
-
-Uma instalação nova é **somente leitura**. Para editar (avaliações, triagem, rostos, álbuns, tags, Escanear),
-defina `viewer.edition_password` em `scoring_config.json` e reinicie o visualizador (a configuração não é recarregada a quente).
-
-Com o `docker-compose.yml` incluído, a imagem gera uma senha na primeira inicialização e
-a exibe uma única vez:
-
-```bash
-docker compose logs facet
-```
-
-Depois, entre como editor a partir da galeria. Detalhes: [Modo de Usuário Único](VIEWER.md#modo-de-usuário-único-padrão) e [Configurações do Docker que você pode alterar](INSTALLATION.md#configurações-do-docker-que-você-pode-alterar).
-
-![Login de edição](../screenshots/getting-started-edition-login.jpg)
-
-### 2. Escolha um caminho de instalação
+### 1. Escolha um caminho de instalação
 
 O Docker é o caminho mais curto no Windows, macOS e Linux; a instalação nativa é para quem
 prefere não usar contêineres. [Qual instalação é para mim?](INSTALLATION.md#qual-instalação-é-para-mim)
@@ -41,18 +25,36 @@ Duas coisas costumam atrapalhar com contêineres:
 - **Os caminhos são os do contêiner, não os do host.** Você escaneia `/data/photos`, não
   `~/Pictures`. Veja [Semântica de caminhos em contêiner](DEPLOYMENT.md#semântica-de-caminhos-em-contêiner).
 
-### 3. Sem GPU? Tudo bem
+### 2. Sem GPU? Quase tudo funciona
 
-Tudo funciona no perfil `legacy` de CPU, só fica mais lento. Veja
-[Sem placa de vídeo](INSTALLATION.md#sem-placa-de-vídeo) e
+No perfil `legacy` de CPU, a pontuação, os rostos, a triagem, os álbuns, as tags e a busca funcionam, só que mais devagar.
+Três recursos precisam de uma placa de vídeo com 12 GB ou mais, ou de um
+[servidor remoto](CONFIGURATION.md#vlm-backend): legendas escritas, críticas escritas e tags
+escolhidas por um modelo de visão. Veja [Sem placa de vídeo](INSTALLATION.md#sem-placa-de-vídeo) e
 [Qual perfil combina com o meu hardware?](INSTALLATION.md#qual-perfil-combina-com-o-meu-hardware).
 
-### 4. Atenção à memória
+### 3. Atenção à memória
 
 Um contêiner com limite de memória pode ser encerrado no meio de uma varredura nos perfis
 maiores. Consulte
 [Limites de memória do contêiner](DEPLOYMENT.md#limites-de-memória-do-contêiner) antes de limitar um; em um
 Mac, veja [Memória em um Mac](INSTALLATION.md#memória-em-um-mac).
+
+### 4. Defina uma senha de edição
+
+Uma instalação nova é **somente leitura**. Para editar (avaliações, triagem, rostos, álbuns, tags, Escanear),
+defina `viewer.edition_password` em `scoring_config.json` e reinicie o visualizador (a configuração não é recarregada a quente).
+
+Com o `docker-compose.yml` incluído, a imagem gera uma senha na primeira inicialização e
+a exibe uma única vez:
+
+```bash
+docker compose logs facet
+```
+
+Depois, entre como editor a partir da galeria. Detalhes: [Modo de Usuário Único](VIEWER.md#modo-de-usuário-único-padrão) e [Configurações do Docker que você pode alterar](INSTALLATION.md#configurações-do-docker-que-você-pode-alterar).
+
+![Login de edição](../screenshots/getting-started-edition-login.jpg)
 
 ## O fluxo de trabalho
 

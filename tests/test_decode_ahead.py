@@ -996,13 +996,15 @@ class TestReview3:
     def test_entry_bytes_count_three_bytes_per_kept_pixel_and_four_per_pillow_rgb_pixel(self):
         import numpy as np
         from PIL import Image
+        from utils.composition_input import CompositionInput
         from utils.photo_pixels import PhotoPixels
         pixels = PhotoPixels(np.zeros((50, 100, 3), np.uint8))
         small = Image.new('RGB', (10, 10))
         entry = ChunkedMultiPassProcessor._entry_bytes
         assert entry({'pixels': pixels, 'bounded': None, 'thumbnail': b'xy'}) == 100 * 50 * 3 + 2
         assert entry({'pixels': pixels, 'bounded': small}) == 100 * 50 * 3 + 400
-        assert entry({'pixels': pixels, 'composition_input': small}) == 100 * 50 * 3 + 400
+        samp_input = CompositionInput(small, np.zeros((10, 10), np.float32))
+        assert entry({'pixels': pixels, 'composition_input': samp_input}) == 100 * 50 * 3 + 400 + 400
         assert entry({'pixels': None, 'bounded': Image.new('L', (10, 10))}) == 100
 
     def test_chunks_tool_keeps_the_scan_threads_events_inside_an_ahead_span(self, tmp_path):

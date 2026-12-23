@@ -354,12 +354,59 @@ def test_stored_tags_equal_the_post_scan_tagger_output(scan):
 
     with get_connection(db, row_factory=False) as conn:
         scan_tags = dict(conn.execute("SELECT path, tags FROM photos").fetchall())
-        conn.execute("UPDATE photos SET tags = NULL")  # untag; let the post-scan step redo it
+        assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [('ViT-L-14',)]
+        conn.execute("UPDATE photos SET tags = NULL, tag_model = NULL")  # untag; let the post-scan step redo it
         conn.commit()
     assert tag_untagged_photos(db, proc._clip_tagger, *_tag_params(cfg)) == len(paths)
     with get_connection(db, row_factory=False) as conn:
         assert dict(conn.execute("SELECT path, tags FROM photos").fetchall()) == scan_tags
+        assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [('ViT-L-14',)]
     assert {str(Path(p).resolve()) for p in paths} == set(scan_tags)
+
+
+@pytest.mark.parametrize('tag_model, expected', [('ViT-L-14', 'landscape'), (None, 'aerial')])
+def test_the_scan_category_counts_only_the_strongest_clip_tags(scan, tag_model, expected):
+    _cfg, facet, db, paths = scan
+    proc = _processor(facet, [['clip']])
+    images = _load(proc, paths)
+    # "aerial" comes before "landscape" in the shipped order, so it wins wherever it counts.
+    results = {p: {'aesthetic': 5.0, 'tags': 'landscape,mountain,aerial', 'tag_model': tag_model} for p in paths}
+    proc._compute_aggregates(results, images)
+    proc._save_results(results, images)
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT DISTINCT category FROM photos").fetchall() == [(expected,)]
+
+
+class _VlmTagger:
+    """``batch_fails``: the first call raises, so every photo is tagged on its own."""
+
+    def __init__(self, batch_fails):
+        self.fails = batch_fails
+
+    def tag_batch(self, images, max_tags=5):
+        if self.fails:
+            self.fails = False
+            raise RuntimeError('batch refused')
+        return [['landscape'] for _ in images]
+
+
+@pytest.mark.parametrize('batch_fails', [False, True])
+def test_a_vision_model_pass_clears_the_clip_ranking(scan, batch_fails):
+    cfg, facet, db, paths = scan
+    proc = _processor(facet, [['clip']])
+    images = _load(proc, paths)
+    results = {p: {} for p in paths}
+    _run_clip_pass(proc, cfg, images, results)
+    proc._compute_aggregates(results, images)
+    proc._save_results(results, images)
+
+    again = _processor(facet, [['qwen3_5_tagger']], restricted=True)
+    results = {p: {} for p in paths}
+    again._pass_vlm_tagger(_VlmTagger(batch_fails), images, results)
+    again._save_results_restricted(results, images)
+
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT DISTINCT tags, tag_model FROM photos").fetchall() == [('landscape', None)]
 
 
 def _tag_params(cfg):

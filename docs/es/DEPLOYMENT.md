@@ -725,6 +725,9 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` en porcentaje).
 - **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
+- **Patrones de composición:** el mismo paso cambia `global`, `horizontal`, `vertical` y `triangular` por
+  `top_bottom`, `left_right`, `diagonal_down` y `diagonal_up`, en las fotos y en los álbumes inteligentes.
+  Cambia tú mismo un marcador con un nombre antiguo: ahora no encuentra ninguna foto.
 - **Las vistas previas** (`--dry-run`) nunca mueven las miniaturas. Las de tareas sobre fotos que ya están en
   la base de datos, como `--detect-junk` o `--import-sidecars`, se detienen con una más antigua y piden antes
   esta actualización. La vista previa de un escaneo sí añade las columnas, tablas e índices que faltan:
@@ -739,7 +742,7 @@ El primer inicio tras una actualización desde la 1.20 construye los índices de
 esto tarda unos minutos y añade aproximadamente 130 MB a la base de datos.
 
 **Recomendado:** tras actualizar, ejecuta `python database.py` (Docker:
-`docker compose exec facet python database.py`) una vez **antes** de iniciar el visor. Un
+`docker compose run --rm facet python database.py`) una vez **antes** de iniciar el visor. Un
 escaneo `python facet.py` también los construye al iniciar.
 
 Si en cambio los construye el visor:

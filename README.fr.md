@@ -201,8 +201,10 @@ Le score esthétique repose sur un modèle et reste approximatif ; attendez-vou
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # ouvrez .env et définissez PHOTOS_DIR vers votre dossier de photos
-docker compose up -d      # puis ouvrez http://localhost:5000
+cp .env.example .env                                              # ouvrez .env et définissez PHOTOS_DIR vers votre dossier de photos
+docker compose up -d --wait                                       # démarrer Facet
+docker compose exec -u facet facet python facet.py /data/photos   # évaluer les photos, puis ouvrez http://localhost:5000
+docker compose logs facet                                         # affiche le mot de passe qui déverrouille l'édition
 ```
 
 Vous avez une carte NVIDIA ? Utilisez le bloc correspondant à sa taille dans
