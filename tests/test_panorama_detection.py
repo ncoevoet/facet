@@ -374,7 +374,7 @@ class TestDetectPanoramasEndToEnd:
         """The bug the side table exists to prevent.
 
         A correction written into `photos.sequence_*` would be erased by the
-        clear-and-rewrite at the start of the very next pass.
+        very next pass, which makes those columns match its own result.
         """
         db = tmp_path / 'pano.db'
         paths = _seed_sweep(db)

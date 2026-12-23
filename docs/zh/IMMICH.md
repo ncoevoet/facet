@@ -108,7 +108,7 @@ Immich container       /usr/src/app/external/2026/IMG_1.jpg     <- immich_prefix
 
 > **注意：**由其他工具同步的文件夹（Syncthing、icloudpd、Lightroom），在 Facet 容器中要以只读方式挂载。Facet 可能会在照片旁边写入 XMP 附属文件，写在那里的附属文件会扩散到每一台同步该文件夹的机器。
 
-你也可以照常上传到 Immich（手机自动备份、网页上传器），并把 Facet 指向 Immich 的上传目录。只是前缀不同。上传之后请重新运行 Facet 扫描，或者使用 `--watch`。
+你也可以照常上传到 Immich（手机自动备份、网页上传器），并把 Facet 指向 Immich 的上传目录。只是前缀不同。上传之后请重新运行 Facet 扫描，或者使用 `--watch`：它会在 10 分钟内找到其他机器写入的照片（`--watch-poll`）。
 
 ## 第 2 步 —— 创建 API 密钥
 

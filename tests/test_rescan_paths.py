@@ -124,18 +124,14 @@ def _reference(roots):
 @pytest.fixture
 def scan(tmp_path, monkeypatch):
     """Runs a real scan; scoring is replaced by storing the row under the path the scorer would use."""
-    from processing.scorer import Facet
-
     db, config = str(tmp_path / 'library.db'), tmp_path / 'scoring_config.json'
     init_database(db)
     config.write_text('{}', encoding='utf-8')
     run = SimpleNamespace()
 
     class Scorer:
-        filter_unscanned_paths = Facet.filter_unscanned_paths
-
-        def __init__(self, db_path, config_path, multi_pass):
-            self.db_path, self.config = db_path, ScoringConfig(config_path, validate=False)
+        def __init__(self, db_path, config, multi_pass):
+            self.db_path, self.config = db_path, config
 
         def commit(self):
             pass

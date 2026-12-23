@@ -1292,7 +1292,7 @@ Impostazioni di rilevamento dei volti InsightFace.
 | `min_face_size` | `20` | Dimensione minima del volto in pixel (solo InsightFace) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio per il rilevamento del battito di palpebre |
 | `min_faces_for_group` | `4` | Volti minimi per classificare come ritratto di gruppo (ricalcolato con `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~5MB, solo informativo |
+| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~144 MB, solo informativo |
 | `eyes_closed_max` | `4.0` | Punteggio occhi aperti (0–10) pari o inferiore al quale la camera oscura di selezione segnala un battito di ciglia (anelli dei volti, cursore occhi) |
 | `poor_expression_min` | `4.0` | Punteggio sorriso/espressione (0–10) sotto il quale la camera oscura segnala un'espressione debole |
 | `blendshapes.enabled` | `true` | Usa i blendshape MediaPipe per `eyes_open_score` / `smile_score` se installato, altrimenti la geometria dei punti di riferimento |

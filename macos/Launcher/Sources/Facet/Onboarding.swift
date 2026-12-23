@@ -152,7 +152,7 @@ private struct WelcomeStep: View {
 }
 
 private struct ThisMacStep: View {
-    /// The largest model set (17 GB) plus the environment: below this, the first scan can run out.
+    /// The largest model set (16 GB) plus the environment, with some room to spare.
     private static let roomForModelsGB = 25.0
 
     let model: AppModel

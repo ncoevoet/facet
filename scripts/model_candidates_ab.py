@@ -376,15 +376,12 @@ def weight_files(unit_id):
     elif unit_id == "clip_mlp":
         groups = [repo_files(CLIP_L14_REPO),
                   files(Path(pretrained_model_path("aesthetic_predictor_weights.pth")))]
-    elif unit_id == "topiq":               # pyiqa builds the backbone before it loads its own checkpoint
-        groups = [files(torch_hub / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth"),
-                  repo_files("timm/resnet50.a1_in1k")]
+    elif unit_id == "topiq":
+        groups = [files(torch_hub / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth")]
     elif unit_id == "topiq_iaa":
-        groups = [files(torch_hub / "pyiqa" / "cfanet_iaa_ava_swin-393b41b4.pth"),
-                  files(torch_hub / "checkpoints" / "swin_base_patch4_window12_384_22kto1k.pth")]
+        groups = [files(torch_hub / "pyiqa" / "cfanet_iaa_ava_swin-393b41b4.pth")]
     elif unit_id == "liqe":
-        groups = [files(torch_hub / "pyiqa" / "liqe_koniq.pt", torch_hub / "pyiqa" / "liqe_text_feat.pt",
-                        torch_hub / "clip" / "ViT-B-32.pt")]
+        groups = [files(torch_hub / "pyiqa" / "liqe_koniq.pt", torch_hub / "pyiqa" / "liqe_text_feat.pt")]
     elif unit_id in ("qrealign_mini", "qrealign_lite"):
         from models.qrealign_native import MODELS
         groups = [repo_files(MODELS[unit_id.rsplit("_", 1)[1]])]

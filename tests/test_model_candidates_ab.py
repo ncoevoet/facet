@@ -1085,12 +1085,21 @@ def test_weight_bytes_from_a_fake_cache_and_missing_is_never_zero(tmp_path, monk
     checkpoint = tmp_path / "torch" / "hub" / "pyiqa" / "cfanet_nr_koniq_res50-9a73138b.pth"
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_bytes(b"x")
-    assert mc.weight_bytes("topiq") is None                         # its timm backbone is missing
-    resnet = _fake_snapshot(tmp_path, "timm/resnet50.a1_in1k", "abcdef0123", {"model.safetensors": 2})
-    (resnet.parent.parent / "refs").mkdir()
-    (resnet.parent.parent / "refs" / "main").write_text("abcdef0123")
-    assert mc.weight_bytes("topiq") == 3
-    assert mc.weight_sources("topiq") == [checkpoint.name, "timm/resnet50.a1_in1k @ abcdef01"]
+    assert mc.weight_bytes("topiq") == 1                            # pyiqa's checkpoint alone, no timm backbone
+    assert mc.weight_sources("topiq") == [checkpoint.name]
+    (checkpoint.parent / "liqe_koniq.pt").write_bytes(b"xx")
+    assert mc.weight_bytes("liqe") is None                          # its text features are missing
+    (checkpoint.parent / "liqe_text_feat.pt").write_bytes(b"x")
+    assert mc.weight_bytes("liqe") == 3
+    assert mc.weight_sources("liqe") == ["liqe_koniq.pt", "liqe_text_feat.pt"]
+    repo, revision = mc.CLIP_L14_REPO, "abcdef0123"                 # not pinned: refs/main names the snapshot
+    snapshot = _fake_snapshot(tmp_path, repo, revision, {"open_clip_model.safetensors": 5})
+    _fake_snapshot(tmp_path, repo, "0123456789", {"open_clip_model.safetensors": 7})
+    assert mc.weight_bytes("clip_sim") is None
+    (snapshot.parent.parent / "refs").mkdir()
+    (snapshot.parent.parent / "refs" / "main").write_text(revision)
+    assert mc.weight_bytes("clip_sim") == 5
+    assert mc.weight_sources("clip_sim") == [f"{repo} @ {revision[:8]}"]
     run, blocked = mc.preflight_blocked([mc.Job("12gb", "saliency", "birefnet_hr", "candidate"),
                                          mc.Job("8gb", "tagging", "qwen3_5_0_8b", "candidate")])
     assert [j.unit for j in run] == ["birefnet_hr"] and [j.unit for j in blocked] == ["qwen3_5_0_8b"]

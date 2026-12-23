@@ -345,7 +345,7 @@ kein `arm64`-Image. Bauen Sie auf einem ARM-NAS oder einem Raspberry Pi lokal mi
 - Images, entpackt: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 GB ([Image-Größe](#image-größe)).
   `docker pull` überträgt weniger, komprimiert.
-- Modelle: `legacy` 4,69 GB, `8gb` 4,69 GB, `12gb`/`16gb` 12,31 GB, `24gb` 17,09 GB
+- Modelle: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Downloadgrößen](INSTALLATION.md#downloadgrößen)).
 - `docker compose down -v` löscht die Modell-Volumes und erzwingt einen erneuten Download.
 

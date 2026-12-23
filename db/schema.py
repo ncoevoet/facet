@@ -1121,8 +1121,8 @@ PHOTO_FILE_STATE_COLUMNS = [
 ]
 
 # Sticky per-set panorama override — a side table for the same reason as
-# photo_scoring_overrides, and one more: utils.panorama clears and rewrites
-# photos.sequence_* on every pass, so a correction stored there would not
+# photo_scoring_overrides, and one more: utils.panorama makes photos.sequence_*
+# match its own result on every pass, so a correction stored there would not
 # survive its next run. `sequence_kind` NULL suppresses a detected set ("this is
 # not a panorama"); a kind forces one ("these frames are one"). Keyed on the
 # member path, never on sequence_group_id, which is renumbered from 1 each pass:
@@ -1668,7 +1668,7 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         ))
 
         # Create photo_sequence_overrides table for sticky per-set panorama
-        # corrections, which must outlive the detector's clear-and-rewrite pass
+        # corrections, which must outlive the labels the detector writes
         conn.execute(_build_create_table_sql(
             'photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS
         ))

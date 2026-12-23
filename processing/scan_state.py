@@ -340,25 +340,47 @@ def get_failed_paths(db_path, scope='last'):
         return [r[0] for r in rows]
 
 
+def _paths_without_row(db_path, paths, chunk, condition="1", params=()):
+    """The ``paths`` that no ``photos`` row meeting ``condition`` holds.
+
+    Uses chunked IN() probes against the path primary key instead of
+    loading the entire path column into memory, so memory stays O(chunk)
+    regardless of library size.
+    """
+    paths = [str(p) for p in paths]
+    left = set(paths)
+    with get_connection(db_path, row_factory=False) as conn:
+        for i in range(0, len(paths), chunk):
+            batch = paths[i:i + chunk]
+            placeholders = ','.join('?' * len(batch))
+            rows = conn.execute(
+                f"SELECT path FROM photos WHERE path IN ({placeholders}) AND {condition}",
+                [*batch, *params],
+            )
+            left.difference_update(r[0] for r in rows)
+    return left
+
+
+def filter_unscanned_paths(db_path, paths, chunk=900):
+    """Return the subset of paths not yet present in the photos table.
+
+    Args:
+        paths: Iterable of resolved path strings
+        chunk: Paths per query (SQLite parameter limit is 999)
+
+    Returns:
+        Set of paths from the input that are NOT in the database
+    """
+    return _paths_without_row(db_path, paths, chunk)
+
+
 def filter_paths_scanned_before(db_path, paths, before_iso, chunk=450):
     """Return paths last scanned before the given date (or never scanned).
 
     Used by --force-since: everything scanned at/after the date is dropped
     from the worklist.
     """
-    paths = [str(p) for p in paths]
-    keep = set(paths)
-    with get_connection(db_path, row_factory=False) as conn:
-        for i in range(0, len(paths), chunk):
-            batch = paths[i:i + chunk]
-            placeholders = ','.join('?' * len(batch))
-            rows = conn.execute(
-                f"SELECT path FROM photos WHERE path IN ({placeholders}) "
-                f"AND scanned_at >= ?",
-                batch + [before_iso],
-            ).fetchall()
-            keep.difference_update(r[0] for r in rows)
-    return keep
+    return _paths_without_row(db_path, paths, chunk, "scanned_at >= ?", (before_iso,))
 
 
 def filter_paths_scanned_since(db_path, paths, since_iso, config_version, chunk=450):
@@ -368,16 +390,5 @@ def filter_paths_scanned_since(db_path, paths, since_iso, config_version, chunk=
     timestamp; everything else (older, different config, or never scanned)
     stays in the worklist.
     """
-    paths = [str(p) for p in paths]
-    keep = set(paths)
-    with get_connection(db_path, row_factory=False) as conn:
-        for i in range(0, len(paths), chunk):
-            batch = paths[i:i + chunk]
-            placeholders = ','.join('?' * len(batch))
-            rows = conn.execute(
-                f"SELECT path FROM photos WHERE path IN ({placeholders}) "
-                f"AND config_version = ? AND scanned_at >= ?",
-                batch + [config_version, since_iso],
-            ).fetchall()
-            keep.difference_update(r[0] for r in rows)
-    return keep
+    return _paths_without_row(
+        db_path, paths, chunk, "config_version = ? AND scanned_at >= ?", (config_version, since_iso))

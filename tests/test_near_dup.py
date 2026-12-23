@@ -7,9 +7,17 @@ A pair that is a strong pHash candidate but has low embedding cosine must NOT
 be merged; a DB with no embeddings must reproduce the original pHash-only groups.
 """
 
-import numpy as np
+import sqlite3
+import tracemalloc
+from contextlib import closing
 
-from utils.duplicate import _two_stage_union, _build_embedding_matrix
+import numpy as np
+import pytest
+
+from config_resolve import defaults_path
+from db.schema import init_database
+from tests._post_scan_reference_dup import _build_embedding_matrix as reference_matrix
+from utils.duplicate import _build_embedding_matrix, _two_stage_union, detect_duplicates
 from utils.embedding import embedding_to_bytes
 
 
@@ -32,9 +40,12 @@ def _norm(v):
 _HASHES = np.array([0, 0b111, 0xFF << 32, 0x1FFFF << 40], dtype=np.uint64)
 
 
+def _decode(blobs):
+    return _build_embedding_matrix(len(blobs), lambda: enumerate(blobs))
+
+
 def _matrix(vecs):
-    matrix, has_emb = _build_embedding_matrix([embedding_to_bytes(_norm(v)) for v in vecs])
-    return matrix, has_emb
+    return _decode([embedding_to_bytes(_norm(v)) for v in vecs])
 
 
 def test_high_phash_low_cosine_not_merged():
@@ -57,7 +68,7 @@ def test_high_phash_high_cosine_merged():
 def test_missing_embedding_falls_back_to_strict_phash():
     """If either photo lacks an embedding, the strict pHash gate decides."""
     # Only h0 has an embedding; h1 (Hamming 3, strict) and h2 (Hamming 8, loose) lack one.
-    matrix, has_emb = _build_embedding_matrix([
+    matrix, has_emb = _decode([
         embedding_to_bytes(_norm([1, 0, 0, 0])), None, None, None,
     ])
     uf = _two_stage_union(_HASHES, matrix, has_emb, MAX_D, PREFILTER, COS)
@@ -67,7 +78,7 @@ def test_missing_embedding_falls_back_to_strict_phash():
 
 def test_no_embeddings_identical_to_pure_phash():
     """With no embeddings at all, groups match the original pHash-only detector."""
-    matrix, has_emb = _build_embedding_matrix([None, None, None, None])
+    matrix, has_emb = _decode([None, None, None, None])
     assert matrix is None and not has_emb.any()
     uf = _two_stage_union(_HASHES, matrix, has_emb, MAX_D, PREFILTER, COS)
     # Pure pHash <= 6: only h0~h1 (Hamming 3) group together.
@@ -81,9 +92,54 @@ def test_build_embedding_matrix_drops_minority_dim():
     a = embedding_to_bytes(_norm([1, 0, 0, 0]))
     b = embedding_to_bytes(_norm([0, 1, 0, 0]))
     odd = embedding_to_bytes(_norm([1, 2, 3]))   # dim 3, minority
-    matrix, has_emb = _build_embedding_matrix([a, b, odd])
+    matrix, has_emb = _decode([a, b, odd])
     assert matrix.shape == (3, 4)
     assert has_emb.tolist() == [True, True, False]
+
+
+def _assert_same_as_reference(blobs, order):
+    matrix, has_emb = _build_embedding_matrix(len(blobs), lambda: ((idx, blobs[idx]) for idx in order))
+    expected, expected_has = reference_matrix(blobs)
+    assert np.array_equal(matrix, expected) and matrix.dtype == expected.dtype
+    assert np.array_equal(has_emb, expected_has)
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_the_matrix_is_the_one_of_the_whole_list_in_any_read_order(seed):
+    """Bit for bit, with unknown, zero and other-size vectors, whichever dimension is read first."""
+    rng = np.random.default_rng(seed)
+    blobs = []
+    for size in rng.choice([0, 5, 8, 8, 9] if seed % 3 else [5, 8], size=40 + seed):
+        vector = rng.normal(size=size, scale=rng.choice([1e-3, 1, 900])).astype(np.float32)
+        blobs.append(None if size == 0 else embedding_to_bytes(vector * rng.choice([0, 1, 1, 1])))
+    _assert_same_as_reference(blobs, rng.permutation(len(blobs)).tolist())
+
+
+def test_between_two_equally_frequent_sizes_the_lowest_row_decides():
+    blobs = [embedding_to_bytes(np.ones(size)) for size in (9, 5, 5, 9)]
+    _assert_same_as_reference(blobs, [0, 1, 2, 3])
+    _assert_same_as_reference(blobs, [1, 0, 3, 2])
+
+
+def test_the_embeddings_are_never_in_memory_twice(tmp_path):
+    photos, dim = 60, 60_000
+    db_path = str(tmp_path / 'library.db')
+    init_database(db_path)
+    rng = np.random.default_rng(4)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executemany('INSERT INTO photos (path, filename, phash, clip_embedding) VALUES (?, ?, ?, ?)', (
+            (f'/l/{n}.jpg', f'{n}.jpg', f'{int(rng.integers(2 ** 63)):016x}', rng.random(dim, dtype=np.float32).tobytes())
+            for n in range(photos)))
+        conn.commit()
+    detect_duplicates(db_path, defaults_path())  # imports and caches are not part of the measurement
+    tracemalloc.start()
+    try:
+        detect_duplicates(db_path, defaults_path())
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    one_copy = photos * dim * 4
+    assert one_copy < peak < 1.5 * one_copy
 
 
 def test_evaluate_dedup_thresholds_precision_recall():

@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Verificada no fim da configuração",
       "gpu_ok": "Pronta",
       "gpu_cpu": "Indisponível, o Facet vai usar a CPU",
-      "models_note": "A primeira análise também descarrega os modelos do Facet: de 5 a 17 GB, conforme a memória do seu Mac.",
+      "models_note": "A primeira análise também descarrega os modelos do Facet: de 4 a 16 GB, conforme a memória do seu Mac.",
       "low_disk": "Apenas {gb} GB livres: a primeira análise precisa de espaço para os modelos."
     },
     "folders": {
