@@ -9,6 +9,7 @@ import { provideNativeDateAdapter } from '@angular/material/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { SlideshowComponent } from '../../../features/gallery/slideshow.component';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { AppUpdateService } from '../../../core/services/app-update.service';
 import { ApiService } from '../../../core/services/api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
@@ -78,6 +79,7 @@ describe('SharedViewComponent', () => {
         provideNativeDateAdapter(),
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
+        { provide: AppUpdateService, useValue: { waiting: signal(null) } },
         { provide: ApiService, useValue: mockApi },
         { provide: AuthService, useValue: { downloadProfiles: signal([]) } },
         { provide: I18nService, useValue: mockI18n },
