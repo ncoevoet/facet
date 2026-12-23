@@ -545,9 +545,10 @@ agrupa na CPU. A primeira execução baixa os modelos para os volumes nomeados; 
 ### Imagem reproduzível e autônoma
 
 - **Versões fixadas.** A imagem é compilada a partir de `requirements.lock.txt`, um `pip freeze` de um
-  contêiner validado sem `torch`/`torchvision` e `nvidia-*` (a base CUDA os fornece).
+  contêiner validado sem `torch`/`torchvision` e `nvidia-*` (a base CUDA os fornece)
+  e sem as ferramentas de desenvolvimento que o Facet nunca usa.
   O `kornia`, exigido pelo BiRefNet, também está fixado ali. Regenere após uma atualização
-  intencional: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  intencional: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **Agrupamento de rostos em GPU embutido.** O RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permite que os perfis de GPU
   agrupem na GPU (`face_clustering.use_gpu="auto"`). O `legacy`, e hosts sem CUDA,
   agrupam na CPU.

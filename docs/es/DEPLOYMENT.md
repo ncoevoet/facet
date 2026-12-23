@@ -546,8 +546,8 @@ agrupa en CPU. El primer arranque descarga los modelos en los volúmenes con nom
 
 - **Versiones fijadas.** La imagen se compila a partir de `requirements.lock.txt`, un `pip freeze` de un
   contenedor validado sin `torch`/`torchvision` ni `nvidia-*` (la imagen base de CUDA los
-  proporciona). `kornia`, requerido por BiRefNet, también está fijado ahí. Regenera después de una actualización
-  intencionada: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  proporciona) y sin las herramientas de desarrollo que Facet nunca usa. `kornia`, requerido por BiRefNet, también está fijado ahí. Regenera después de una actualización
+  intencionada: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **Agrupación de rostros en GPU incluida.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permite a los perfiles de GPU
   agrupar en la GPU (`face_clustering.use_gpu="auto"`). `legacy`, y los hosts sin CUDA,
   agrupan en CPU.

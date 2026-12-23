@@ -538,8 +538,8 @@ curl -s localhost:5000/health          # -> ok
 
 - **版本被钉死。** 镜像基于 `requirements.lock.txt` 构建，那是一个经过验证的容器的
   `pip freeze`，不含 `torch`/`torchvision` 和 `nvidia-*`（由 CUDA 基础镜像
-  提供）。BiRefNet 需要的 `kornia` 也固定在其中。在有意升级之后重新生成：
-  `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`。
+  提供），也不含 Facet 从不使用的开发工具。BiRefNet 需要的 `kornia` 也固定在其中。在有意升级之后重新生成：
+  `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`。
 - **内置 GPU 人脸聚类。** RAPIDS cuML（`cuml-cu12`，约 5.75 GB）让 GPU 配置档
   在 GPU 上做人脸聚类（`face_clustering.use_gpu="auto"`）。`legacy` 以及没有 CUDA 的宿主机
   在 CPU 上聚类。

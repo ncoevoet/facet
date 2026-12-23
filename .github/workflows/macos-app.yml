@@ -63,8 +63,8 @@ jobs:
           export FACET_HOME="$RUNNER_TEMP/facet-home"
           "$resources/python/bin/python3" -I "$resources/app/macos/facet_mac.py" setup | tail -3
           "$resources/python/bin/python3" -I "$resources/app/macos/facet_mac.py" ready
-          # The app does without pytest, so it is added here, at the version the other builds test.
-          "$resources/bin/uv" pip install --quiet --python "$FACET_HOME/venv/bin/python" -c requirements.lock.txt pytest
+          # The app does without pytest, so it is added here.
+          "$resources/bin/uv" pip install --quiet --python "$FACET_HOME/venv/bin/python" pytest==9.2.0 iniconfig==2.3.1 pluggy==1.7.0
           "$FACET_HOME/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_macos_helper.py
           # Spotlight or a test process can hold the volume a moment longer ("Resource busy").
           hdiutil detach "$mount" || { sleep 5; hdiutil detach -force "$mount"; }

@@ -1,0 +1,28 @@
+# Patterns for grep -ivEf, packages left out of the two Docker lock files. No blank line here, it would match every package.
+# The base image or the Dockerfile provides these
+^pip
+^wheel
+^torch
+^nvidia-
+^triton
+# Developer tools, needed by neither Facet nor any pinned package
+^astunparse
+^cfgv
+^cmake
+^distlib
+^execnet
+^expecttest
+^hypothesis
+^identify
+^iniconfig
+^lintrunner
+^ninja
+^nodeenv
+^pluggy
+^pre[-_]commit
+^pytest
+^python-discovery
+^ruff
+^sortedcontainers
+^types-dataclasses
+^virtualenv
