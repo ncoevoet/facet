@@ -1648,3 +1648,4 @@ Rileggi i metadati di una foto e ricostruisci la sua anteprima senza una nuova s
 - Viene rifiutato mentre è in corso un altro lavoro sulla libreria; riprova più tardi.
 - Ogni foto viene salvata separatamente; il nuovo tentativo elabora i fallimenti.
 - Fino alla successiva scansione, gli istogrammi usano la nuova anteprima e la ricerca per somiglianza di colore salta la foto.
+- Se è cambiata l'immagine stessa, la prossima scansione della sua cartella valuta di nuovo la foto. Fino ad allora non viene mostrata alcuna dimensione del file.

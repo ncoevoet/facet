@@ -28,7 +28,7 @@ Supervisors should interpret the status together with the command that ran.
 | Command | Description |
 |---------|-------------|
 | `python facet.py /path` | Scan a directory (multi-pass, auto VRAM detection) |
-| `python facet.py /path --force` | Re-scan files already processed |
+| `python facet.py /path --force` | Score every file again, also unchanged ones |
 | `python facet.py <file> --ai-edit` | Score only these imported AI edits, put each in its original's burst and caption it; skips the library-wide passes (the AI-edit import runs this) |
 | `python facet.py /path --single-pass` | Load all models at once; `legacy`/`8gb` only (see [Processing Modes](#processing-modes)) |
 | `python facet.py /path --pass quality` | Run TOPIQ quality scoring only |
@@ -49,6 +49,8 @@ Supervisors should interpret the status together with the command that ran.
 | `python facet.py /path --force-low-space` | Skip the free-space check before the scan |
 
 During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit. Every photo that still waits when a scan starts is left out of it and scanned later; this also holds for the first scan and its retries. A failed initial scan is retried the same way and keeps its initial flags, including `--force`.
+
+**Edited and replaced photos.** A scan compares the size of each known file with the stored one. Where it differs, Facet opens the file and compares the picture with the stored thumbnail. If only the metadata changed (ratings or keywords written by Lightroom, digiKam or Facet), the scores stay and only the new size is stored. If the picture changed, the photo is scored again; ratings, favorites, albums, manual tags, captions, manual places and dates and category overrides stay. A file that cannot be read, or that changed in the last 10 seconds, waits for the next scan. After a program wrote metadata into thousands of files, the next scan opens each of them once; you can stop it and scan again later. Not noticed: another picture of exactly the same size in bytes, and photos without a stored size (`--backfill-exif-meta` stores it, which makes only later edits noticeable; for photos edited before that, scan their folder with `--force`). A RAW file counts as changed only when it shows another scene or grew by more than 32 KB, as when a scan met a half-finished copy. `--pass`, `--force-since` and `--retry-failed` skip this check; `--dry-run` only counts the files. On a drive that answers slowly, such as a network folder or a Windows drive used from Linux or Docker, the scan can skip this check for all files and says so; scan the folder with `--force` after editing.
 
 **`--resume`** also recovers a scan killed by a crash, out-of-memory or power loss: a run still marked `running` whose heartbeat is older than `processing.scan_stale_seconds` (default 120). It reuses that run's directories. With `--force`, it skips files already re-scored since the run started (with `--pass`, only the photos that run added). It refuses to start if another scan looks live.
 

@@ -212,10 +212,26 @@ def _may_lead_elsewhere(entry):
         return True
 
 
+# What asking for the file sizes may cost a scan: 2 s for 20,000 files, judged after the first second.
+SIZE_SECONDS_PER_FILE = 2 / 20_000
+SIZE_PATIENCE_SECONDS = 1
+
+
+def _listed_size(entry):
+    """The size of the file ``entry`` stands for, or None when it cannot be asked.
+
+    Windows sends it with the listing; elsewhere, and for a link, it costs one request.
+    """
+    try:
+        return entry.stat().st_size
+    except OSError:
+        return None
+
+
 def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
     """``os.walk(top)`` with the scan's pruning, keeping what each listing says about links.
 
-    Yields ``(folder, [(file name, doubtful)])``. A doubtful file is a link or lies
+    Yields ``(folder, [(directory entry, doubtful)])``. A doubtful file is a link or lies
     below a junction, so its real path may differ from ``folder/name``. Folders and
     files come in the order of ``os.walk``, which enters a junction but no linked
     folder.
@@ -233,7 +249,7 @@ def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
                         is_dir = False
                     doubtful = below_junction or _may_lead_elsewhere(entry)
                     if not is_dir:
-                        files.append((entry.name, doubtful))
+                        files.append((entry, doubtful))
                     elif not entry.is_symlink():
                         dirs[entry.name] = doubtful
         except OSError as error:
@@ -253,17 +269,19 @@ def _has_utf8_form(path_str):
     return True
 
 
-def _gather_scan_files(photo_paths, scanning_settings):
+def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False):
     """Collect scannable image files under ``photo_paths`` (files or directories).
 
     Walk roots are never pruned; only their descendant directories are, by the
     hidden-directory rule and the ``skip_directories`` name globs.
 
-    Returns ``(files, dead_roots, doubtful)``: the second list names every root
+    Returns ``(files, dead_roots, doubtful, sizes)``: the second list names every root
     that is missing or unreadable -- a dead NAS mount must be distinguishable from
     a library that is genuinely empty, or cron and ``--watch`` read a scan that
     never ran as a clean "nothing new". The third is the set of path strings whose
     real path may differ (see ``_walk_scan_folders``) or that have no UTF-8 form.
+    The last maps path strings to file sizes; it is empty unless ``with_sizes`` and when a
+    drive answers too slowly, and a file whose size is unknown is left out.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
     if scanning_settings.get('skip_raw', False):
@@ -273,9 +291,24 @@ def _gather_scan_files(photo_paths, scanning_settings):
     all_files = []
     dead_roots = []
     doubtful = set()
+    sizes = {}
+    asking, waited = with_sizes, 0.0
 
-    def collect(path, may_differ):
+    def collect(path, may_differ, entry):
+        nonlocal asking, waited
         all_files.append(path)
+        if asking:
+            # Right after the listing: a network drive then answers from its cache.
+            start = time.perf_counter()
+            size = _listed_size(entry)
+            waited += time.perf_counter() - start
+            if size is not None:
+                sizes[str(path)] = size
+            if waited > max(SIZE_PATIENCE_SECONDS, len(all_files) * SIZE_SECONDS_PER_FILE):
+                asking = False
+                sizes.clear()  # all files or none, or the result would depend on where it stopped
+                logger.warning("Edited photos were not looked for in this scan: the drive answers too slowly. "
+                               "To score edited photos again, scan their folder with --force.")
         if may_differ or not _has_utf8_form(str(path)):
             doubtful.add(str(path))
 
@@ -294,7 +327,7 @@ def _gather_scan_files(photo_paths, scanning_settings):
             continue
         if is_file:
             if base_path.suffix.lower() in valid_suffixes:
-                collect(base_path, False)
+                collect(base_path, False, base_path)
             else:
                 logger.warning("Unsupported file type: %s", path_str)
         else:
@@ -304,10 +337,10 @@ def _gather_scan_files(photo_paths, scanning_settings):
                 # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
-                for f, may_differ in files:
-                    p = Path(root) / f
+                for entry, may_differ in files:
+                    p = Path(root) / entry.name
                     if p.suffix.lower() in valid_suffixes:
-                        collect(p, may_differ)
+                        collect(p, may_differ, entry)
             if not root_listed:
                 # A root that could not be listed is unreadable, not empty: the
                 # walk swallowed that failure silently before.
@@ -318,7 +351,7 @@ def _gather_scan_files(photo_paths, scanning_settings):
                 # album) loses only that folder, never the whole root.
                 if error.filename is None or Path(error.filename) != base_path:
                     logger.warning("Skipping unreadable folder: %s", error.filename or error)
-    return all_files, dead_roots, doubtful
+    return all_files, dead_roots, doubtful, sizes
 
 
 JPEG_LIKE_EXTENSIONS = JPEG_EXTENSIONS | HEIF_EXTENSIONS
@@ -1279,6 +1312,7 @@ def refresh_thumbnails(db_path, config, workers):
 
     from db.render_version import render_version_for
     from db.stats_cache import refresh_pending_render_stat
+    from processing.edited_photos import shows_another_picture
     from utils import configure_raw_decode_profile, configure_raw_decoding
 
     configure_raw_decode_profile(config.get_raw_decode_settings())
@@ -1323,6 +1357,11 @@ def refresh_thumbnails(db_path, config, workers):
                         conn.execute(
                             "UPDATE photos SET render_version = ? WHERE path = ?",
                             (render_version_for(kind), path))
+                        size_now = os.path.getsize(path) if os.path.exists(path) else None
+                        if shows_another_picture(conn, path, size_now, None, lambda blob=blob: blob, only_named=False):
+                            # With the new thumbnail stored, no scan could see that the scores are of
+                            # another picture.
+                            conn.execute("UPDATE photos SET file_size = 0 WHERE path = ?", (path,))
                         save_thumbnails(conn, [(path, blob)])
                         # The rebuilt thumbnail is a different image but scanned_at is
                         # untouched, so a decline of the old one would still match its
@@ -2158,13 +2197,18 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         init_global_plugin_manager(config=config.config)
         return scorer
 
+    # Only a scan of whatever is new looks for edited photos too. A single pass would
+    # refresh only its own columns of one, and the others name the photos to score.
+    finds_edited = not (args.force or args.force_since or args.retry_failed
+                        or args.single_pass_name or args.ai_edit)
+
     # 1. Gather files recursively from subfolders (or single files)
     if retry_plan is not None:
-        all_files, dead_roots = retry_plan_paths(retry_plan), []
+        all_files, dead_roots, sizes = retry_plan_paths(retry_plan), [], {}
         doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
-        all_files, dead_roots, doubtful = _gather_scan_files(
-            args.photo_paths, config.get_scanning_settings())
+        all_files, dead_roots, doubtful, sizes = _gather_scan_files(
+            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited)
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
@@ -2229,6 +2273,22 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     def _raw_paired_with_jpeg(f):
         return f.suffix.lower() in RAW_EXTENSIONS and _pair_key(f, _resolved(f)) in jpeg_dir_stems
+
+    from utils import (
+        configure_raw_decode_profile,
+        configure_raw_decoding,
+        configure_hdr_pq_tonemap_profile,
+    )
+    _proc = config.get_processing_settings()
+    configure_raw_decoding(
+        concurrency=_proc.get('raw_decode_concurrency', 0),
+        timeout_seconds=_proc.get('raw_decode_timeout_seconds', 120),
+    )
+    configure_raw_decode_profile(config.get_raw_decode_settings())
+    configure_hdr_pq_tonemap_profile(config.get_hdr_pq_tonemap_settings())
+
+    from processing.watcher import read_deferred_watch_paths
+    deferred_paths = read_deferred_watch_paths()
     if args.retry_failed or retry_plan is not None:
         unscanned = {_resolved(f) for f in all_files}
     elif args.force_since:
@@ -2246,10 +2306,14 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             )
     else:
         unscanned = filter_unscanned_paths(args.db, (_resolved(f) for f in all_files))
+        if sizes:
+            from processing.edited_photos import edited_photos
+            unscanned |= edited_photos(args.db, {
+                _resolved(f): sizes[str(f)] for f in all_files
+                if str(f) in sizes and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)
+            }, args.dry_run)
 
-    # Filter the list to only include new or un-scanned files
-    from processing.watcher import read_deferred_watch_paths
-    deferred_paths = read_deferred_watch_paths()
+    # Filter the list to only include new, edited or un-scanned files
     todo_list = [f for f in all_files if _resolved(f) in unscanned
                  and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)]
     # A RAW kept above for its JPEG but scanned after all, for example because
@@ -2287,7 +2351,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 raw_paired_already_rowed,
             )
 
-    logger.info("Found %d total, processing %d new files.", len(all_files), len(todo_list))
+    logger.info("Found %d total, processing %d new or edited files.", len(all_files), len(todo_list))
 
     # Every root gone is not "nothing new": the library was never seen. A
     # non-zero exit is what cron, wrapper scripts and --watch need to tell
@@ -2373,19 +2437,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         exit(ERROR_EXIT_CODE)
 
     # 2. Main Processing Loop
-    from utils import (
-        configure_raw_decode_profile,
-        configure_raw_decoding,
-        configure_hdr_pq_tonemap_profile,
-    )
-    _proc = scorer.config.get_processing_settings()
-    configure_raw_decoding(
-        concurrency=_proc.get('raw_decode_concurrency', 0),
-        timeout_seconds=_proc.get('raw_decode_timeout_seconds', 120),
-    )
-    configure_raw_decode_profile(scorer.config.get_raw_decode_settings())
-    configure_hdr_pq_tonemap_profile(scorer.config.get_hdr_pq_tonemap_settings())
-
     # Concurrency guard: a run with a fresh heartbeat looks genuinely live.
     # Resuming on top of it would double-process, so refuse; a fresh scan only
     # warns (ScanRun.start always inserts a new row, never adopting the live id).

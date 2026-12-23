@@ -33,7 +33,7 @@ from db import init_database, get_connection
 from db.render_version import DISPLAY_RENDER_VERSION
 from db.manual_faces import validate_review_paths, apply_review_states
 from db.embedding_space import SFACE_MODEL, active_embedding_model
-from db.person_carry_over import replace_photo_faces
+from db.person_carry_over import forget_face_places, replace_photo_faces
 from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
@@ -42,6 +42,7 @@ from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean_exif_text
 from processing.progress import emit_progress
+from processing.edited_photos import shows_another_picture
 from processing.scan_state import filter_unscanned_paths
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
@@ -3062,6 +3063,13 @@ class Facet:
         # Phase 3: Fast DB inserts (short transaction)
         from analyzers.form_facet import FORM_METRIC_COLUMNS
         with get_connection(self.db_path, row_factory=False) as conn:
+            # face_details None = faces unknown: the old ones stay, but with the new size and thumbnail
+            # stored below nothing else would tell that their places are in another picture.
+            unknown_faces = {res['path'] for res in results if res.get('face_details', ()) is None}
+            edited_paths = {res['path'] for res in results if shows_another_picture(
+                conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
+                functools.partial(res.get, 'thumbnail'), only_named=res['path'] not in unknown_faces)}
+            forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
             # Batch insert photos
             for res in results:
@@ -3138,13 +3146,13 @@ class Facet:
             # A photo whose face analysis failed (face_details is None) keeps its
             # stored faces: unknown is not "lost all its faces".
             # Named persons keep their faces across the replacement: the new rows
-            # are re-attached by box overlap (db.person_carry_over).
+            # are re-attached by box overlap, or by embedding on an edited photo
+            # (db.person_carry_over).
             replace_photo_faces(
-                conn,
-                [res['path'] for res in results
-                 if not ('face_details' in res and res['face_details'] is None)],
+                conn, [res['path'] for res in results if res['path'] not in unknown_faces],
                 face_records, FACES_UPSERT_SQL,
-                defer_centroids=self._pending_centroid_persons, review_states=review_states)
+                defer_centroids=self._pending_centroid_persons, review_states=review_states,
+                edited_paths=edited_paths)
 
             # Sync clip embeddings to photos_vec for vector search
             vec_records = [
@@ -3196,12 +3204,11 @@ class Facet:
         if not batch:
             return
 
+        def thumbnail(res, photo):
+            return generate_photo_thumbnail(as_pil(thumbnail_source(res['path'], photo)))
+
         new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
-        new_thumbnails = []
-        for res, photo, _ in batch:
-            if res['path'] in new_paths:
-                new_thumbnails.append((res['path'], generate_photo_thumbnail(
-                    as_pil(thumbnail_source(res['path'], photo)))))
+        new_thumbnails = [(res['path'], thumbnail(res, photo)) for res, photo, _ in batch if res['path'] in new_paths]
 
         face_records = []
         if refresh_faces:
@@ -3213,6 +3220,8 @@ class Facet:
 
         review_states = validate_review_paths(self.db_path, [res['path'] for res, _, _ in batch])
         with get_connection(self.db_path, row_factory=False) as conn:
+            edited_paths = {res['path'] for res, photo, _ in batch if refresh_faces and shows_another_picture(
+                conn, res['path'], res.get('file_size'), photo.size, functools.partial(thumbnail, res, photo))}
             apply_review_states(conn, review_states)
             for res, _, computed_columns in batch:
                 # A caller that never read the file metadata binds NULL for it.
@@ -3226,7 +3235,8 @@ class Facet:
                     [res['path'] for res, _, _ in batch
                      if not ('face_details' in res and res['face_details'] is None)],
                     face_records, FACES_UPSERT_SQL,
-                    defer_centroids=self._pending_centroid_persons, review_states=review_states)
+                    defer_centroids=self._pending_centroid_persons, review_states=review_states,
+                    edited_paths=edited_paths)
 
             sync_vec_batch(conn, [
                 (res['path'], res['clip_embedding'])

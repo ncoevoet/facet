@@ -1648,3 +1648,4 @@ Relisez les métadonnées d'une photo et reconstruisez son aperçu sans rescan c
 - Refusé tant qu'un autre travail de bibliothèque s'exécute ; réessayez plus tard.
 - Chaque photo est enregistrée séparément ; un nouvel essai traite les échecs.
 - Jusqu'au prochain rescan, les histogrammes utilisent le nouvel aperçu et la recherche par similarité de couleur ignore la photo.
+- Si l'image elle-même a changé, le prochain scan de son dossier note à nouveau la photo. D'ici là, aucune taille de fichier n'est affichée.

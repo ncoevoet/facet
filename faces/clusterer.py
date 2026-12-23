@@ -6,12 +6,10 @@ HDBSCAN-based clustering of face embeddings into persons.
 
 import sqlite3
 from collections import Counter
-from pathlib import Path
 from db import get_connection
 import numpy as np
 import time
 
-from db.connection import select_in_chunks
 from db.embedding_space import (
     ARCFACE_MODEL, active_embedding_model, expected_dim, model_filter_sql, model_mismatch_sql, tag_matches,
 )
@@ -21,7 +19,7 @@ from db.person_carry_over import (
 )
 from db.person_centroids import recompute_person_centroid
 from utils import (
-    DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS, bytes_to_embedding, crop_face_with_padding,
+    DEFAULT_FACE_THUMBNAIL_QUALITY, bytes_to_embedding, crop_face_with_padding,
     load_image_for_face_crop,
 )
 from faces.processor import FaceProcessor, log_reattached
@@ -810,12 +808,10 @@ def extract_faces_from_existing(scorer, force=False):
     scanned_sizes = {}
     with get_connection(scorer.db_path, row_factory=False) as conn:
         if force:
-            photos = [row[0] for row in conn.execute(
-                f"SELECT path FROM photos WHERE {on_disk_sql()} ORDER BY path")]
-            # file_size sits in the row itself, about 10 KB each: read it for RAW files only.
-            scanned_sizes = dict(select_in_chunks(
-                conn, "SELECT path, file_size FROM photos WHERE path IN ({placeholders})",
-                [path for path in photos if Path(path).suffix.lower() in RAW_EXTENSIONS]))
+            # Read from idx_file_size alone: file_size sits in the row itself, about 10 KB each.
+            scanned_sizes = dict(conn.execute(
+                f"SELECT path, file_size FROM photos WHERE {on_disk_sql()} ORDER BY path"))
+            photos = list(scanned_sizes)
         else:
             # Only photos without existing face records
             cursor = conn.execute("""

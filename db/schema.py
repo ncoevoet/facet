@@ -232,6 +232,7 @@ PHOTOS_COLUMNS = [
     # (exiftool runs with -n); NULL = unknown. file_size is bytes from exiftool's
     # FileSize, or os.stat when the scan fell back to exifread/Pillow; a stored
     # size means some EXIF reader ran (--backfill-exif-meta selects on file_size IS NULL).
+    # 0 = a photo or thumbnail refresh found another picture than the scored one; the next scan scores it.
     ('file_size', 'INTEGER'),
     ('exposure_compensation', 'REAL'),
     ('flash', 'INTEGER'),
@@ -580,6 +581,9 @@ INDEXES = [
     # whole table (12.2s cold on a 126k-photo library). `path` leads so a folder
     # scope seeks instead of scanning.
     ('idx_review_progress', 'photos', f'path, {_GALLERY_COVER_SQL}, is_kept'),
+    # Every scan compares the stored size of each photo with the file on disk
+    # (processing/edited_photos.py); file_size lies behind the embedding in the row.
+    ('idx_file_size', 'photos', 'path, file_size'),
     # Category / type dropdown (the most common filter).
     ('idx_gallery_category', 'photos', f'category, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
     # Camera filter (and the camera+lens pair). `camera_model = ?` is the only

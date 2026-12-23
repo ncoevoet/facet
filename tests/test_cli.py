@@ -1118,7 +1118,7 @@ class TestWatchExitCode:
         monkeypatch.chdir(tmp_path)
         (folders,), options = self._handed_over(monkeypatch, tmp_path, 'library', *flags, '--config', str(config))
         assert folders == [str(library.resolve())]  # Events then spell a path as the listing does.
-        files, unreadable, _ = options['list_photos'](folders)
+        files, unreadable, *_ = options['list_photos'](folders)
         assert sorted(files) == [library.resolve() / '2026' / 'c.jpg', library.resolve() / 'new.jpg']
         assert unreadable == []
         assert options['poll_seconds'] == seconds

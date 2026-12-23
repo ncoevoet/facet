@@ -1649,3 +1649,4 @@ Vuelve a leer los metadatos de una foto y reconstruye su vista previa sin un ree
 - Se rechaza mientras se ejecuta otro trabajo de biblioteca; reinténtalo más tarde.
 - Cada foto se guarda por separado; reintentar procesa los fallos.
 - Hasta el siguiente reescaneo, los histogramas usan la nueva vista previa y la búsqueda por similitud de color omite la foto.
+- Si cambió la propia imagen, el siguiente escaneo de su carpeta vuelve a puntuar la foto. Hasta entonces no se muestra el tamaño del archivo.
