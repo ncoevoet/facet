@@ -564,10 +564,11 @@ lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpost
 ### Immagine riproducibile e autonoma
 
 - **Versioni fissate.** L'immagine si compila da `requirements.lock.txt`, un `pip freeze` di un
-  container validato senza `torch`/`torchvision` e `nvidia-*` (li fornisce la base CUDA).
+  container validato senza `torch`/`torchvision` e `nvidia-*` (li fornisce la base CUDA)
+  e senza gli strumenti di sviluppo che Facet non usa mai.
   Anche `kornia`, richiesto da BiRefNet, è fissato lì; l'immagine CPU aggiunge le due versioni di OpenVINO di
   `requirements.cpu.txt`. Rigenera dopo un aggiornamento
-  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
+  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **Clustering dei volti su GPU incluso.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permette ai profili GPU
   di eseguire il clustering sulla GPU (`face_clustering.use_gpu="auto"`). `legacy` e gli host senza CUDA
   eseguono il clustering su CPU.
