@@ -1,6 +1,7 @@
 """RAW-to-JPEG conversion backends for the download and thumbnail endpoints.
 
-- Display (``/image``) always uses rawpy (``convert_raw_to_jpeg``).
+- Display (``/image``) uses rawpy: the camera's stored JPEG unchanged
+  (``stored_preview_jpeg``) or a conversion (``convert_raw_to_jpeg``).
 - Downloads can use named darktable profiles (``convert_raw_darktable``).
 """
 
@@ -319,6 +320,14 @@ def load_viewer_image(file_path: str, sequence_kind: str | None = None,
     if pil_img is None:
         raise RuntimeError(f"Display decode failed: {file_path}")
     return pil_img
+
+
+def stored_preview_jpeg(file_path: str, sequence_kind: str | None = None) -> bytes | None:
+    """The camera's JPEG unchanged where the viewer would re-encode it, else None."""
+    from utils.image_loading import get_raw_decode_settings, raw_preview_jpeg
+
+    ratio = float(get_raw_decode_settings()['preview_min_sensor_ratio'])
+    return raw_preview_jpeg(file_path, ratio, sequence_kind)
 
 
 def _convert_rawpy(file_path: str, quality: int, sequence_kind: str | None = None) -> bytes:

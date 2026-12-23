@@ -134,6 +134,7 @@ _LIBRAW_AUTO_BRIGHT_MAXIMUM_THR = 0.75
 DISPLAY_PREVIEW_MIN_LONG_EDGE = 640
 
 _EXIF_ORIENTATION_TAG = 274
+_EXIF_COLOR_SPACE_TAG = 0xA001
 
 # Which way the installed pillow-heif's `open_heif` hands back the pixel plane:
 # upright already (it applied the EXIF orientation itself and left the raw
@@ -727,6 +728,15 @@ def _decode_pq_native(photo, settings):
         return None
 
 
+def _draft_to_edge(img, draft_edge):
+    """Let an unloaded JPEG decode at a reduced scale that still covers ``draft_edge``."""
+    width, height = img.size
+    if img.format in ('JPEG', 'MPO') and max(width, height) > draft_edge:
+        # Pillow scales until both sides cover the box, so keep the aspect.
+        scale = draft_edge / max(width, height)
+        img.draft(None, (math.ceil(width * scale), math.ceil(height * scale)))
+
+
 def open_nonraw_image(photo, draft_edge=None):
     """Open a non-RAW image with EXIF orientation and HDR PQ tone mapping.
 
@@ -783,10 +793,8 @@ def open_nonraw_image(photo, draft_edge=None):
                 f"{photo}: {pixel_count} pixels exceeds the "
                 f"MAX_IMAGE_PIXELS limit of {Image.MAX_IMAGE_PIXELS}"
             )
-        if draft_edge and source.format in ('JPEG', 'MPO') and max(width, height) > draft_edge:
-            # Pillow scales until both sides cover the box, so keep the aspect.
-            scale = draft_edge / max(width, height)
-            source.draft(None, (math.ceil(width * scale), math.ceil(height * scale)))
+        if draft_edge:
+            _draft_to_edge(source, draft_edge)
         is_heif_pq = _heif_is_pq(source)
         # Pillow's native AVIF plugin exposes no colour metadata (verified
         # in-session: pil_img.info on a PQ AVIF has no CICP field at all), so
@@ -1004,7 +1012,7 @@ def _upright_preview(pil_img, libraw_flip):
     return pil_img.rotate(angle, expand=True) if angle else pil_img
 
 
-def extract_raw_preview(photo_path, min_long_edge=0, min_sensor_ratio=0.0):
+def extract_raw_preview(photo_path, min_long_edge=0, min_sensor_ratio=0.0, draft_edge=None):
     """Decode the camera-embedded preview of a RAW file, or None if unusable.
 
     The camera preview carries the model's own tone curve, DR modes and
@@ -1020,19 +1028,24 @@ def extract_raw_preview(photo_path, min_long_edge=0, min_sensor_ratio=0.0):
         min_long_edge: Reject a preview whose long edge is under this
         min_sensor_ratio: Reject a preview whose long edge is under this
                           fraction of the sensor's
+        draft_edge: Long edge the caller needs; a larger JPEG preview decodes at
+                    a reduced scale that still covers it. The size gates judge
+                    the stored size either way
     """
     import rawpy
     try:
         with rawpy.imread(str(photo_path)) as raw:
-            read = _read_embedded_preview(raw)
+            read = _read_embedded_preview(raw, draft_edge)
     except Exception as ex:
         logger.debug("No usable embedded preview in %s: %s", os.path.basename(photo_path), ex)
         return None
     return _gate_preview(*read, min_long_edge, min_sensor_ratio)
 
 
-def _read_embedded_preview(raw):
-    """Read and decode the preview of an OPEN rawpy handle: (preview, flip, sensor long edge).
+def _read_embedded_preview(raw, draft_edge=None):
+    """Read and decode the preview of an OPEN rawpy handle.
+
+    Returns (preview, flip, sensor long edge, stored long edge of the preview).
 
     Raises whatever ``extract_thumb`` or the decode raises; the callers decide
     what an unreadable preview means.
@@ -1045,21 +1058,88 @@ def _read_embedded_preview(raw):
     flip = sizes.flip
     if thumb.format == rawpy.ThumbFormat.JPEG:
         preview = Image.open(BytesIO(thumb.data))
+        long_edge = max(preview.size)
+        if draft_edge:
+            _draft_to_edge(preview, draft_edge)
         preview.load()
     else:
         preview = Image.fromarray(np.array(thumb.data))
-    return preview, flip, sensor_long_edge
+        long_edge = max(preview.size)
+    return preview, flip, sensor_long_edge, long_edge
 
 
-def _gate_preview(preview, flip, sensor_long_edge, min_long_edge, min_sensor_ratio):
-    """Rotate a read preview upright and apply the size gates; None when too small."""
-    preview = _upright_preview(preview, flip)
-    long_edge = max(preview.size)
+def _preview_covers(long_edge, sensor_long_edge, min_long_edge, min_sensor_ratio):
+    """Whether a preview is large enough to stand in for the photo."""
     if long_edge < min_long_edge:
+        return False
+    return not (sensor_long_edge > 0 and long_edge < min_sensor_ratio * sensor_long_edge)
+
+
+def _gate_preview(preview, flip, sensor_long_edge, long_edge, min_long_edge, min_sensor_ratio):
+    """Apply the size gates and rotate a read preview upright; None when too small."""
+    if not _preview_covers(long_edge, sensor_long_edge, min_long_edge, min_sensor_ratio):
         return None
-    if sensor_long_edge > 0 and long_edge < min_sensor_ratio * sensor_long_edge:
-        return None
+    preview = _upright_preview(preview, flip)
     return preview if preview.mode == 'RGB' else preview.convert('RGB')
+
+
+def raw_preview_jpeg(photo_path, min_sensor_ratio=0.0, sequence_kind=None):
+    """The camera's stored JPEG of a RAW, byte for byte, or None.
+
+    None whenever a browser could show those bytes differently from the
+    re-encoded display picture, or whenever that is in doubt; the caller then
+    renders as usual. The bytes keep the camera's metadata (GPS, serial
+    numbers), so they are for the library's own users, never for a share link.
+
+    Args:
+        photo_path: Path to a RAW file (str or Path)
+        min_sensor_ratio: Same gate as ``load_display_image``'s
+        sequence_kind: The row's ``photos.sequence_kind``
+    """
+    if not get_raw_decode_settings()['prefer_embedded_preview'] or renders_faithfully(sequence_kind):
+        return None
+    try:
+        import rawpy
+        Image, _ = _ensure_pil()
+        with rawpy.imread(str(photo_path)) as raw:
+            thumb = raw.extract_thumb()
+            if thumb.format != rawpy.ThumbFormat.JPEG:
+                return None
+            data = bytes(thumb.data)
+            flip = raw.sizes.flip
+            sensor_long_edge = max(raw.sizes.width, raw.sizes.height)
+        if not data.rstrip(b'\0').endswith(b'\xff\xd9'):
+            return None
+        with Image.open(BytesIO(data)) as preview:
+            # An ICC profile would change the colours against the thumbnail, which
+            # the re-encode renders without it, and further pictures ("mp") can
+            # be an HDR gain map.
+            if (preview.format != 'JPEG' or preview.mode != 'RGB'
+                    or 'icc_profile' in preview.info or 'mp' in preview.info):
+                return None
+            if not _preview_covers(max(preview.size), sensor_long_edge,
+                                   DISPLAY_PREVIEW_MIN_LONG_EDGE, min_sensor_ratio):
+                return None
+            # Browsers read orientation from the EXIF block only; Pillow also
+            # reads XMP.
+            exif = Image.Exif()
+            exif.load(preview.info.get('exif', b''))
+            orientation = exif.get(_EXIF_ORIENTATION_TAG)
+            if orientation is None:
+                if flip or preview.getexif().get(_EXIF_ORIENTATION_TAG) is not None:
+                    return None
+            elif orientation not in range(1, 9):
+                return None
+            # Some browsers follow an Adobe RGB mark in the EXIF block.
+            if exif.get_ifd(0x8769).get(_EXIF_COLOR_SPACE_TAG, 1) != 1:
+                return None
+            # A 1/8 decode still walks all of the entropy data.
+            preview.draft(None, (preview.width // 8, preview.height // 8))
+            preview.load()
+        return data
+    except Exception as ex:
+        logger.debug("Stored preview of %s not served as is: %s", os.path.basename(str(photo_path)), ex)
+        return None
 
 
 def _preview_from_open_raw(raw, min_long_edge=0, min_sensor_ratio=0.0):
@@ -1284,13 +1364,14 @@ def extract_dng_jxl_preview(photo_path):
         return None
 
 
-def _display_preview(photo_path, min_sensor_ratio):
+def _display_preview(photo_path, min_sensor_ratio, draft_edge=None):
     if not get_raw_decode_settings()['prefer_embedded_preview']:
         return None
     return extract_raw_preview(
         photo_path,
         min_long_edge=DISPLAY_PREVIEW_MIN_LONG_EDGE,
         min_sensor_ratio=min_sensor_ratio,
+        draft_edge=draft_edge,
     )
 
 
@@ -1577,7 +1658,8 @@ def load_display_image(photo_path, min_preview_sensor_ratio=0.0, decode_budget='
                        for the /image endpoint, which must never queue behind it
         sequence_kind: The row's ``photos.sequence_kind``, or None when it
                        belongs to no detected set
-        draft_edge: Long edge the caller needs (JPEG only); None decodes in full
+        draft_edge: Long edge the caller needs (JPEG files and JPEG camera
+                    previews); None decodes in full
 
     Returns:
         PIL Image in RGB, or None on error.
@@ -1588,7 +1670,7 @@ def load_display_image(photo_path, min_preview_sensor_ratio=0.0, decode_budget='
             if renders_faithfully(sequence_kind):
                 return _decode_raw_bounded(photo, decode_budget=decode_budget,
                                            bright=FAITHFUL_BRIGHT)
-            preview = _display_preview(photo, min_preview_sensor_ratio)
+            preview = _display_preview(photo, min_preview_sensor_ratio, draft_edge)
             return preview if preview is not None else _decode_raw_bounded(photo, decode_budget=decode_budget)
         return open_nonraw_image(photo, draft_edge)
     except RuntimeError:
