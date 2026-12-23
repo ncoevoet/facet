@@ -81,6 +81,15 @@ def _date_refusal(ex: UnrestorableDateError, status_code: int) -> JSONResponse:
                         status_code=status_code, headers={'Cache-Control': 'no-store'})
 
 
+def _refused_write(ex: MetadataPreconditionError | DefectiveExifToolError, path: str) -> JSONResponse:
+    """The 412 of a single-photo write that changed nothing."""
+    if isinstance(ex, UnrestorableDateError):
+        logger.warning("Metadata of %s was not written: %s", path, ex)
+        return _date_refusal(ex, 412)
+    raise HTTPException(412, sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE if isinstance(ex, DefectiveExifToolError)
+                        else sidecar_jobs.METADATA_REPAIR_MESSAGE) from ex
+
+
 def _export_preview_response(body, response, user_id):
     from api.export_preview import export_preview
     response.headers['Cache-Control'] = 'no-store'
@@ -1128,13 +1137,8 @@ def api_export_xmp(
     try:
         result = write_metadata(real_disk, _rating_from(row, regions_map),
                                 overwrite=body.overwrite, embed_original=False)
-    except UnrestorableDateError as ex:
-        logger.warning("Metadata of %s was not written: %s", body.path, ex)
-        return _date_refusal(ex, 412)
-    except MetadataPreconditionError as ex:
-        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
-    except DefectiveExifToolError as ex:
-        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
+    except (MetadataPreconditionError, DefectiveExifToolError) as ex:
+        return _refused_write(ex, body.path)
     except (OSError, RuntimeError):
         logger.exception("Failed to write metadata for %s", body.path)
         raise HTTPException(status_code=500, detail="Failed to write metadata")
@@ -1167,13 +1171,8 @@ def api_embed_metadata(
     real_disk = resolve_photo_disk_path(body.path)
     try:
         result = write_metadata(real_disk, _rating_from(row, regions_map), embed_original=True)
-    except UnrestorableDateError as ex:
-        logger.warning("Metadata of %s was not written: %s", body.path, ex)
-        return _date_refusal(ex, 412)
-    except MetadataPreconditionError as ex:
-        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
-    except DefectiveExifToolError as ex:
-        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
+    except (MetadataPreconditionError, DefectiveExifToolError) as ex:
+        return _refused_write(ex, body.path)
     except (OSError, RuntimeError):
         logger.exception("Failed to embed metadata for %s", body.path)
         raise HTTPException(status_code=500, detail="Failed to embed metadata")
