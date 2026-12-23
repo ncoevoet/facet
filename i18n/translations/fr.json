@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet n'a pas pu vérifier si un scan était en cours. Attendez la fin de tous les scans, quittez Facet, puis installez la mise à jour manuellement.",
       "viewer_busy": "Facet démarre ou arrête son visualiseur. Réessayez dans un instant."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet met votre bibliothèque à niveau. Cela n'arrive qu'une fois et prend quelques minutes pour une grande bibliothèque. Cette page ouvrira la galerie à la fin.",
+    "running": "Déplacement des miniatures. Rien n'est perdu si vous arrêtez Facet : il reprendra au prochain démarrage.",
+    "waiting": "Une autre tâche de Facet utilise la bibliothèque. La mise à niveau commencera quand elle sera terminée.",
+    "no_space": "Il n'y a pas assez d'espace disque libre à côté de la base de données. Libérez de l'espace : Facet réessaie toutes les 30 secondes. Le journal indique la quantité nécessaire.",
+    "failed": "La mise à niveau a échoué. Facet réessaie toutes les 30 secondes. Le journal indique la cause."
   }
 }

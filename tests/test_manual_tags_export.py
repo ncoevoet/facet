@@ -14,6 +14,7 @@ from PIL import Image
 
 from db.maintenance import export_viewer_db
 from db.schema import init_database
+from tests.conftest import insert_photo
 from processing import xmp_export as xe
 
 _NS = {
@@ -42,9 +43,8 @@ def _db(tmp_path, name='t.db', photos=(('a.jpg', 'sunset,beach'),), manual=()):
         path = str(tmp_path / fname)
         with open(path, 'wb') as fh:
             fh.write(b'JPEGDATA')
-        conn.execute(
-            "INSERT INTO photos (path, filename, tags, thumbnail, star_rating, is_favorite, is_rejected) "
-            "VALUES (?, ?, ?, ?, 0, 0, 0)", (path, fname, tags, _thumb()))
+        insert_photo(conn, {'path': path, 'filename': fname, 'tags': tags, 'thumbnail': _thumb(),
+                            'star_rating': 0, 'is_favorite': 0, 'is_rejected': 0})
     for fname, tag in manual:
         conn.execute("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')",
                      (str(tmp_path / fname), tag))

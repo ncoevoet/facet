@@ -22,17 +22,7 @@ from PIL import Image
 
 from api import create_app
 from api.auth import CurrentUser, get_optional_user
-
-_SCHEMA = """
-    CREATE TABLE photos (
-        path TEXT PRIMARY KEY,
-        thumbnail BLOB,
-        subject_bbox TEXT,
-        subject_sharpness REAL,
-        subject_prominence REAL
-    );
-"""
-
+from tests.conftest import initialize_photo_database, insert_photo
 
 def _jpeg(pattern: str) -> bytes:
     """Build a 128x128 JPEG thumbnail: 'sharp' = high-contrast checkerboard
@@ -58,13 +48,9 @@ def _cm(conn):
 def _db(photos):
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.executescript(_SCHEMA)
+    initialize_photo_database(conn)
     for p in photos:
-        cols = list(p.keys())
-        conn.execute(
-            f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-            [p[c] for c in cols],
-        )
+        insert_photo(conn, p)
     conn.commit()
     return conn
 

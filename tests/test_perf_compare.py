@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from db.schema import FACES_COLUMNS, PHOTOS_COLUMNS, SCAN_FAILURES_COLUMNS, init_database
+from db.thumbnails import save_thumbnails
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts' / 'perf' / 'compare.py'
@@ -60,7 +61,9 @@ def pair(tmp_path):
     for p in PATHS:
         vals = {c: _value(t, 0) for c, t in PHOTOS_COLUMNS}
         vals['path'] = p
+        thumbnail = vals.pop('thumbnail')
         _insert(conn, 'photos', PHOTOS_COLUMNS, vals)
+        save_thumbnails(conn, [(p, thumbnail)])
     for idx in (0, 1):
         vals = {c: _value(t, 0) for c, t in FACES_COLUMNS if c != 'id'}
         vals.update(photo_path=PATHS[0], face_index=idx, is_manual=0,
@@ -89,6 +92,13 @@ def _exec(db, sql, params=()):
     conn.close()
 
 
+def _store_thumbnail(db, path, blob):
+    conn = sqlite3.connect(str(db))
+    save_thumbnails(conn, [(path, blob)])
+    conn.commit()
+    conn.close()
+
+
 # ----------------------------------------------------------------------------- identical / values
 def test_identical_databases_have_no_difference(pair):
     code, out = _cmp(*pair)
@@ -110,10 +120,10 @@ def test_run_directories_are_accepted(pair, tmp_path):
 
 def test_flipped_thumbnail_byte_is_found(pair):
     a, b = pair
-    _exec(b, 'UPDATE photos SET thumbnail = ? WHERE path = ?', (b'\x01\x03', PATHS[1]))
+    _store_thumbnail(b, PATHS[1], b'\x01\x03')
     code, out = _cmp(a, b)
     assert code == 1
-    assert 'DIFF photos.thumbnail' in out and PATHS[1] in out
+    assert 'DIFF photo_thumbnails.thumbnail' in out and PATHS[1] in out
 
 
 def test_one_ulp_class_change_in_a_non_tolerance_real_fails(pair):
@@ -179,6 +189,7 @@ def test_storage_class_change_fails_even_when_the_numeric_value_matches(tmp_path
         conn.executescript("""
             CREATE TABLE photos (path TEXT PRIMARY KEY, val);
             CREATE TABLE faces (photo_path TEXT, face_index INTEGER, val);
+            CREATE TABLE photo_thumbnails (photo_path TEXT PRIMARY KEY, thumbnail BLOB);
             CREATE TABLE photo_tags (photo_path TEXT, tag TEXT);
             CREATE TABLE scan_failures (scan_run_id INTEGER, path TEXT, stage TEXT, error TEXT, timestamp TEXT);
         """)
@@ -319,6 +330,7 @@ DOCUMENTED_EXCLUDED = {
     'faces': {'id'},
     'scan_failures': {'scan_run_id', 'timestamp'},
     'photo_tags': set(),
+    'photo_thumbnails': set(),
 }
 
 
@@ -341,13 +353,16 @@ def test_excluded_and_tolerance_names_exist_in_the_schema():
 def test_every_photos_column_is_compared_unless_excluded(pair, column):
     a, b = pair
     typedef = dict(PHOTOS_COLUMNS)[column]
-    _exec(b, 'UPDATE photos SET %s = ? WHERE path = ?' % column, (_value(typedef, 1), PATHS[1]))
+    if column == 'thumbnail':
+        _store_thumbnail(b, PATHS[1], _value(typedef, 1))
+    else:
+        _exec(b, 'UPDATE photos SET %s = ? WHERE path = ?' % column, (_value(typedef, 1), PATHS[1]))
     code, out = _cmp(a, b)
     if column in compare.EXCLUDED['photos']:
         assert code == 0, out
     else:
         assert code == 1, '%s was not compared' % column
-        assert 'DIFF photos.%s ' % column in out
+        assert 'DIFF %s.%s ' % ('photo_thumbnails' if column == 'thumbnail' else 'photos', column) in out
 
 
 @pytest.mark.parametrize('column', [c for c, _ in FACES_COLUMNS if c not in ('id', 'photo_path', 'face_index')])
@@ -426,6 +441,7 @@ def test_a_live_wal_database_opens_by_plain_path(tmp_path):
     writer.execute('PRAGMA journal_mode = WAL')
     vals = {c: _value(t, 0) for c, t in PHOTOS_COLUMNS}
     vals['path'] = PATHS[0]
+    del vals['thumbnail']
     _insert(writer, 'photos', PHOTOS_COLUMNS, vals)
     writer.commit()                      # committed to the WAL, writer stays open
     assert (tmp_path / 'a.db-wal').exists()
@@ -467,12 +483,12 @@ def test_real_run_database_self_test(tmp_path):
     code, out = _cmp(a, b, require_faces=False)
     assert code == 0, out
     conn = sqlite3.connect(str(b))
-    path, blob = conn.execute('SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL LIMIT 1').fetchone()
+    path, blob = conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails LIMIT 1').fetchone()
     flipped = bytearray(blob)
     flipped[len(flipped) // 2] ^= 0x01
-    conn.execute('UPDATE photos SET thumbnail = ? WHERE path = ?', (bytes(flipped), path))
+    save_thumbnails(conn, [(path, bytes(flipped))])
     conn.commit()
     conn.close()
     code, out = _cmp(a, b)
     assert code == 1
-    assert 'DIFF photos.thumbnail' in out
+    assert 'DIFF photo_thumbnails.thumbnail' in out

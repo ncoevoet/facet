@@ -7,6 +7,7 @@ import pytest
 
 from api import config, database, read_pool
 from db.schema import init_database
+from db.thumbnails import save_thumbnails
 
 
 def jpeg(color):
@@ -102,7 +103,8 @@ def legacy_crops(crops, monkeypatch):
     client, path, pid, fid, _ = crops
     source = jpeg('red') + uuid4().bytes
     with database.get_db() as conn, conn:
-        conn.execute('UPDATE photos SET thumbnail=?,image_width=100,image_height=100 WHERE path=?', (source, path))
+        save_thumbnails(conn, [(path, source)])
+        conn.execute('UPDATE photos SET image_width=100,image_height=100 WHERE path=?', (path,))
         conn.execute('UPDATE faces SET face_thumbnail=NULL,bbox_x1=5,bbox_y1=5,bbox_x2=50,bbox_y2=60 WHERE id=?', (fid,))
         conn.execute('UPDATE persons SET representative_face_id=? WHERE id=?', (fid, pid))
     opened = []
@@ -135,7 +137,7 @@ def test_legacy_crop_cache_tracks_current_inputs(legacy_crops, monkeypatch, chan
     assert first.status_code == 200
     if change == 'source':
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (jpeg('blue') + uuid4().bytes, path))
+            save_thumbnails(conn, [(path, jpeg('blue') + uuid4().bytes)])
     elif change == 'bbox':
         with database.get_db() as conn, conn:
             conn.execute('UPDATE faces SET bbox_x1=10 WHERE id=?', (fid,))
@@ -159,7 +161,7 @@ def test_large_crop_inputs_are_not_retained(legacy_crops, monkeypatch, oversized
     client, path, _, fid, opened, source = legacy_crops
     if oversized == 'source':
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + b'x' * (128 * 1024), path))
+            save_thumbnails(conn, [(path, source + b'x' * (128 * 1024))])
     else:
         monkeypatch.setitem(thumbnails.VIEWER_CONFIG, 'face_thumbnails', {
             **thumbnails.VIEWER_CONFIG['face_thumbnails'], 'output_size_px': 512,
@@ -173,10 +175,10 @@ def test_legacy_crop_cache_evicts_after_64_distinct_renders(legacy_crops):
     client, path, _, fid, opened, source = legacy_crops
     for index in range(65):
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + index.to_bytes(2, 'big'), path))
+            save_thumbnails(conn, [(path, source + index.to_bytes(2, 'big'))])
         assert client.get(f'/face_thumbnail/{fid}').status_code == 200
     with database.get_db() as conn, conn:
-        conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + (0).to_bytes(2, 'big'), path))
+        save_thumbnails(conn, [(path, source + (0).to_bytes(2, 'big'))])
     assert client.get(f'/face_thumbnail/{fid}').status_code == 200
     assert len(opened) == 66
 

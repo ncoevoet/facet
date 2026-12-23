@@ -72,6 +72,16 @@ def test_personal_star_range_matches_list_count_and_explicit_targets(regular_cli
     assert snapshot() == before
 
 
+@pytest.mark.parametrize(('direction', 'worst'), [('DESC', {'absent', 'zero'}), ('ASC', {'imported', 'personal'})])
+def test_keep_top_percent_ranks_by_the_accounts_own_stars(regular_client, ratings, direction, worst):
+    answer = regular_client.get('/api/photos/select_bottom_percent', params={
+        'keep_percent': '50', 'sort': 'star_rating', 'sort_direction': direction, 'path_prefix': VISIBLE,
+        'hide_blinks': '0', 'hide_bursts': '0', 'hide_duplicates': '0', 'hide_brackets': '0',
+        'hide_panoramas': '0', 'hide_rejected': '0', 'type': ''})
+    assert answer.status_code == 200, answer.text
+    assert set(answer.json()['paths']) == {PATHS[name] for name in worst}
+
+
 def test_unknown_catalog_stars_are_not_reported_as_recorded_zero(regular_client, ratings, monkeypatch):
     from api import db_helpers
     monkeypatch.setattr(db_helpers, 'is_multi_user_enabled', lambda: False)

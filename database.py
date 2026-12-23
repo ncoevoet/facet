@@ -643,7 +643,12 @@ def main():
     elif args.cleanup_missing_photos:
         cleanup_missing_photos(args.db, dry_run=args.dry_run, force=args.force, verbose=True, purge=args.purge)
     elif args.export_viewer_db:
-        export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
+        from db.thumbnails import ThumbnailMoveError
+        try:
+            export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
+        except ThumbnailMoveError as ex:
+            logger.error("%s", ex)
+            sys.exit(1)
     elif args.add_user:
         add_user(args.add_user, args.role, args.display_name)
     elif args.rotate_secret:

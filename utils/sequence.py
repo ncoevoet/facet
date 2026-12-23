@@ -370,7 +370,7 @@ def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: boo
             leads.append(lead['path'])
         # Paths are unique across bursts. Read the whole batch before changing
         # photos so the SELECT never sees its own writes.
-        # A no-op UPDATE still rewrites a photo's inline thumbnail. Usually
+        # A no-op UPDATE still rewrites a photo's inline embeddings. Usually
         # all leads are already correct when detection runs again.
         if leads:
             wanted = "path IN (" + ','.join('?' * len(leads)) + ")"

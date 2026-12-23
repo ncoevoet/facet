@@ -1525,15 +1525,11 @@ def _invalidate_removed_photos(removed_db_paths: set[str]) -> None:
     # committed gone.
     try:
         from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
-        from db.vec import _vec_table_exists
+        from db.vec import _vec_table_exists, delete_vec_rows
         with get_db() as vec_conn:
             load_sqlite_vec(vec_conn)
             if HAS_SQLITE_VEC and _vec_table_exists(vec_conn):
-                placeholders = ",".join("?" * len(removed_db_paths))
-                vec_conn.execute(
-                    f"DELETE FROM photos_vec WHERE path IN ({placeholders})",
-                    list(removed_db_paths),
-                )
+                delete_vec_rows(vec_conn, removed_db_paths)
                 vec_conn.commit()
     except Exception:
         logger.exception(
