@@ -297,7 +297,7 @@ Las herramientas de escritura figuran en la misma lista `/mcp` que las de lectur
 | `list_changes` | `edition` | Los últimos cambios que se pueden deshacer, del más reciente al más antiguo | 50 entradas |
 | `undo_change` | `edition` | Deshace uno de ellos | 1 entrada |
 | `set_caption` | `edition` | Establece el pie de una foto (semántica de conjunto; un pie sin cambios vuelve como `already`) | 1 foto, 2000 caracteres |
-| `get_annotations` | `readonly` | Las superposiciones de plugins guardadas para una foto (todos los plugins o solo `source`): por defecto un resumen sin geometría (fuente, título, leyenda, marco, grupos con número de elementos, rangos); `summary: false` devuelve los payloads, rechazados como `too_large` por encima de `viewer.mcp.max_bytes` | 1 foto |
+| `get_annotations` | `readonly` | Las superposiciones de plugins guardadas para una foto (todos los plugins o solo `source`): por defecto un resumen sin geometría (fuente, título, leyenda, marco, grupos con número de elementos, rangos), acortado y marcado con `truncated: true` si supera `viewer.mcp.max_bytes`; `summary: false` devuelve los payloads, rechazados como `too_large` por encima del mismo límite | 1 foto |
 | `set_annotations` | `edition` | Guarda o reemplaza la superposición de un plugin para una foto (payload v1, ver API.md); `source` es obligatorio | 1 foto, 512 KB |
 | `clear_annotations` | `edition` | Quita la superposición de un plugin de una foto (`removed: false` si no había ninguna); `source` es obligatorio | 1 foto |
 | `export_metadata` | `edition` | Escribe sidecars XMP junto a los archivos | 100 rutas, o `filters`, o `target` |

@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 from PIL import Image
 
-from db.annotations import (MAX_PAYLOAD_BYTES, AnnotationError, delete_annotation,
+from db.annotations import (MAX_ITEMS, MAX_PAYLOAD_BYTES, AnnotationError, delete_annotation,
                             list_annotations, upsert_annotation, validate_payload)
 from db.maintenance import delete_photo_rows, export_viewer_db
 from db.schema import init_database
@@ -67,14 +67,14 @@ class TestValidate:
         {"version": 2}, {"version": "1"}, {"image": {"width": 0, "height": 10}},
         {"image": None}, {"items": {}}, {"groups": "x"}, {"metrics": [{"key": "m"}]},
         {"score": {"min": "a", "max": 1}},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "blob", "x": 1, "y": 1}]},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "point", "x": 1}]},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "circle", "x": 1, "y": 1, "r": 0}]},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "lines", "segments": [[[1, 2]]]}]},
-        {"items": [{"id": "a", "label": "", "group": "g", "shape": "point", "x": 1, "y": 1}]},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "point", "x": 1, "y": 1,
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "blob", "x": 1, "y": 1}]},
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "point", "x": 1}]},
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "circle", "x": 1, "y": 1, "r": 0}]},
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "lines", "segments": [[[1, 2]]]}]},
+        {"items": [{"id": "a", "label": "", "group": "planet", "shape": "point", "x": 1, "y": 1}]},
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "point", "x": 1, "y": 1,
                     "values": {"mag": "bright"}}]},
-        {"items": [{"id": "a", "label": "A", "group": "g", "shape": "point", "x": float("nan"), "y": 1}]},
+        {"items": [{"id": "a", "label": "A", "group": "planet", "shape": "point", "x": float("nan"), "y": 1}]},
         {"title": "\ud800"},  # a lone surrogate has no UTF-8 form
         {"extra": {1, 2}},  # a value JSON has no form for
         {"extra": _nested(100)},  # stored, it could not be answered by the API
@@ -92,6 +92,13 @@ class TestValidate:
         with pytest.raises(AnnotationError, match="exceeds"):
             validate_payload(_payload(legend="x" * (MAX_PAYLOAD_BYTES + 1)))
 
+    def test_rejects_more_than_max_items(self):
+        items = [{"id": str(i), "label": "a", "group": "star", "shape": "point", "x": 1, "y": 1}
+                 for i in range(MAX_ITEMS + 1)]
+        validate_payload(_payload(items=items[:MAX_ITEMS]))
+        with pytest.raises(AnnotationError, match=f"more than {MAX_ITEMS} items"):
+            validate_payload(_payload(items=items))
+
 
 @pytest.fixture()
 def db(tmp_path):
@@ -108,11 +115,25 @@ def db(tmp_path):
 class TestHelper:
     def test_upsert_replaces_the_same_source_and_keeps_others(self, db):
         upsert_annotation(db, "/p/a.jpg", "sky-labels", _payload(title="first"))
-        upsert_annotation(db, "/p/a.jpg", "other", _payload())
+        upsert_annotation(db, "/p/a.jpg", "other", _payload(source="other"))
         upsert_annotation(db, "/p/a.jpg", "sky-labels", _payload(title="second"))
         rows = list_annotations(db, "/p/a.jpg")
         assert [r[0] for r in rows] == ["other", "sky-labels"]
         assert json.loads(rows[1][1])["title"] == "second"
+        assert list_annotations(db, "/p/a.jpg", "sky-labels") == rows[1:]
+
+    @pytest.mark.parametrize("as_text", [False, True])
+    def test_a_payload_that_names_another_source_is_refused(self, db, as_text):
+        payload = json.dumps(_payload()) if as_text else _payload()
+        with pytest.raises(AnnotationError, match="payload.source is 'sky-labels', but .* 'other'"):
+            upsert_annotation(db, "/p/a.jpg", "other", payload)
+        assert list_annotations(db, "/p/a.jpg") == []
+
+    def test_a_payload_without_its_own_source_is_stored(self, db):
+        payload = _payload()
+        del payload["source"]
+        upsert_annotation(db, "/p/a.jpg", "other", payload)
+        assert [source for source, _ in list_annotations(db, "/p/a.jpg")] == ["other"]
 
     def test_json_text_nested_beyond_the_parser_is_refused(self):
         with pytest.raises(AnnotationError):
@@ -210,7 +231,7 @@ def _write(path, source="sky-labels", payload=None, raw=None):
             conn.execute("INSERT OR REPLACE INTO photo_annotations (photo_path, source, payload) "
                          "VALUES (?, ?, ?)", (path, source, raw))
         else:
-            upsert_annotation(conn, path, source, payload or _payload())
+            upsert_annotation(conn, path, source, payload or _payload(source=source))
 
 
 def test_get_returns_each_source_payload(regular_client, photo):
@@ -236,7 +257,8 @@ def test_get_is_empty_without_annotations(regular_client, photo):
 
 def test_get_is_empty_for_an_invisible_photo(regular_client, photo):
     _write(photo)
-    with mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=0", [])):
+    with mock.patch("api.db_helpers.is_multi_user_enabled", return_value=True), \
+            mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=0", [])):
         r = regular_client.get("/api/photo/annotations", params={"path": photo})
     assert r.status_code == 200
     assert r.json() == {"annotations": []}
@@ -245,6 +267,18 @@ def test_get_is_empty_for_an_invisible_photo(regular_client, photo):
 def test_get_is_empty_for_an_unknown_photo(regular_client):
     r = regular_client.get("/api/photo/annotations", params={"path": PREFIX + "missing.jpg"})
     assert r.json() == {"annotations": []}
+
+
+def test_get_is_empty_without_the_table(regular_client, tmp_path, monkeypatch):
+    # The viewer serves on after a start-up migration that failed, so the table can be missing.
+    path = str(tmp_path / "old.db")
+    init_database(path)
+    with sqlite3.connect(path) as conn:
+        insert_photo(conn, {"path": "/p/a.jpg", "filename": "a.jpg"})
+        conn.execute("DROP TABLE photo_annotations")
+    monkeypatch.setattr("api.database.DEFAULT_DB_PATH", path)
+    r = regular_client.get("/api/photo/annotations", params={"path": "/p/a.jpg"})
+    assert (r.status_code, r.json()) == (200, {"annotations": []})
 
 
 def test_get_skips_rows_it_cannot_draw(regular_client, photo):
@@ -290,6 +324,21 @@ def test_put_refuses_a_bad_payload_or_source_with_422(edition_client, photo):
     huge["items"][0]["x"] = 10 ** 400
     r = edition_client.put("/api/photo/annotations", json={"path": photo, "source": "sky-labels", "payload": huge})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
+@pytest.mark.parametrize("place", ["score", "extra"])
+def test_put_refuses_a_number_that_is_not_finite(edition_client, photo, number, place):
+    payload = _payload(extra=0)
+    if place == "score":
+        payload["items"][0]["score"] = "HERE"
+    else:
+        payload["extra"] = "HERE"
+    text = json.dumps({"path": photo, "source": "sky-labels", "payload": payload}).replace('"HERE"', number)
+    r = edition_client.put("/api/photo/annotations", content=text, headers={"Content-Type": "application/json"})
+    assert r.status_code == 422, r.text
+    assert ("items[0].score" if place == "score" else "payload is not serialisable") in r.json()["detail"]
+    assert edition_client.get("/api/photo/annotations", params={"path": photo}).json() == {"annotations": []}
 
 
 def test_put_unknown_photo_is_404(edition_client):
@@ -352,7 +401,7 @@ class TestViewerDbMerge:
         src, out = self._pair(tmp_path)
         a, b = str(tmp_path / "a.jpg"), str(tmp_path / "b.jpg")
         v = sqlite3.connect(out)
-        upsert_annotation(v, b, "viewer-side", _payload(title="kept"))
+        upsert_annotation(v, b, "viewer-side", _payload(source="viewer-side", title="kept"))
         v.commit()
         v.close()
         s = sqlite3.connect(src)
@@ -363,6 +412,17 @@ class TestViewerDbMerge:
         export_viewer_db(src, out, thumbnail_size=64, verbose=False)
         export_viewer_db(src, out, thumbnail_size=64, verbose=False)
         assert self._rows(out) == [(a, "sky-labels", "v2"), (b, "viewer-side", "kept")]
+
+    def test_rerun_keeps_a_newer_viewer_row(self, tmp_path):
+        src, out = self._pair(tmp_path)
+        a = str(tmp_path / "a.jpg")
+        v = sqlite3.connect(out)
+        upsert_annotation(v, a, "sky-labels", _payload(title="viewer"))
+        v.execute("UPDATE photo_annotations SET created_at = '2999-01-01 00:00:00'")
+        v.commit()
+        v.close()
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        assert self._rows(out) == [(a, "sky-labels", "viewer")]
 
     def test_orphan_source_row_is_skipped(self, tmp_path):
         src, out = self._pair(tmp_path)
@@ -432,6 +492,49 @@ class TestValidationEdges:
         with pytest.raises(AnnotationError, match="used twice"):
             validate_payload(payload)
 
+    @pytest.mark.parametrize("name, key, value", [("groups", "id", "planet"), ("metrics", "key", "mag")])
+    def test_duplicate_group_ids_and_metric_keys_are_refused(self, name, key, value):
+        payload = _payload()
+        payload[name].append(dict(payload[name][0]))
+        last = len(payload[name]) - 1
+        with pytest.raises(AnnotationError, match=rf"^{name}\[{last}\]\.{key} '{value}' is used twice$"):
+            validate_payload(payload)
+
+    @pytest.mark.parametrize("direction", ["sideways", None, ["max"]])
+    def test_a_metric_needs_a_known_direction(self, direction):
+        payload = _payload()
+        payload["metrics"][0]["direction"] = direction
+        with pytest.raises(AnnotationError, match=r"^metrics\[0\]\.direction must be one of max, min, not "):
+            validate_payload(payload)
+        del payload["metrics"][0]["direction"]
+        with pytest.raises(AnnotationError, match=r"^metrics\[0\]\.direction .* not None$"):
+            validate_payload(payload)
+        payload["metrics"][0]["direction"] = "min"
+        validate_payload(payload)
+
+    def test_an_item_in_a_group_that_is_not_declared_is_refused(self):
+        payload = _payload()
+        payload["items"][1]["group"] = "comet"
+        with pytest.raises(AnnotationError, match=r"^items\[1\]\.group 'comet' is not declared in payload\.groups$"):
+            validate_payload(payload)
+        payload["groups"] = []
+        with pytest.raises(AnnotationError, match=r"^items\[0\]\.group 'planet' is not declared"):
+            validate_payload(payload)
+        del payload["groups"]
+        validate_payload(payload)
+
+    @pytest.mark.parametrize("version", [True, 2, "1", None])
+    def test_the_version_is_the_number_1(self, version):
+        with pytest.raises(AnnotationError, match=f"^payload.version must be 1, not {version!r}$"):
+            validate_payload(_payload(version=version))
+
+    def test_a_long_refused_value_is_cut_in_the_message(self):
+        payload = _payload()
+        payload["items"][0]["id"] = payload["items"][1]["id"] = "x" * 100_000
+        with pytest.raises(AnnotationError, match="used twice") as refused:
+            validate_payload(payload)
+        assert len(str(refused.value)) < 100
+
     def test_a_point_radius_must_be_a_positive_number(self):
         for r in ("3", 0, -1):
             payload = _payload()
@@ -444,4 +547,5 @@ class TestValidationEdges:
         with pytest.raises(AnnotationError):
             validate_payload(_payload(score={"min": 10, "max": 0}))
         with pytest.raises(AnnotationError):
-            validate_payload(_payload(metrics=[{"key": "mag", "label": "Mag", "min": 0, "max": 6, "step": 0}]))
+            validate_payload(_payload(metrics=[{"key": "mag", "label": "Mag", "min": 0, "max": 6, "step": 0,
+                                                "direction": "max"}]))

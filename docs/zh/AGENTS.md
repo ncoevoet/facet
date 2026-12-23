@@ -297,7 +297,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `list_changes` | `edition` | 最近可撤销的更改，最新的在前 | 50 条 |
 | `undo_change` | `edition` | 撤销其中一项 | 1 条 |
 | `set_caption` | `edition` | 设置照片的说明文字(集合语义;未变化的说明文字返回 `already`) | 1 张照片,2000 个字符 |
-| `get_annotations` | `readonly` | 一张照片已存储的插件叠加层(全部插件,或仅 `source` 指定的插件)：默认返回不含几何数据的摘要(来源、标题、图例、画面尺寸、各组及其条目数、范围),`summary: false` 时返回完整 payload,超过 `viewer.mcp.max_bytes` 时以 `too_large` 拒绝 | 1 张照片 |
+| `get_annotations` | `readonly` | 一张照片已存储的插件叠加层(全部插件,或仅 `source` 指定的插件)：默认返回不含几何数据的摘要(来源、标题、图例、画面尺寸、各组及其条目数、范围),超过 `viewer.mcp.max_bytes` 时会缩短并标记 `truncated: true`;`summary: false` 时返回完整 payload,超过同一上限时以 `too_large` 拒绝 | 1 张照片 |
 | `set_annotations` | `edition` | 为一张照片存储或替换某个插件的叠加层(payload v1,见 API.md);必须提供 `source` | 1 张照片,512 KB |
 | `clear_annotations` | `edition` | 从一张照片移除某个插件的叠加层(若原本没有则返回 `removed: false`);必须提供 `source` | 1 张照片 |
 | `export_metadata` | `edition` | 在文件旁写入 XMP 附属文件 | 100 个路径,或 `filters`,或 `target` |
