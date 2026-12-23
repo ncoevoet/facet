@@ -48,6 +48,18 @@ describe('zero-star quick refinement', () => {
   app.setActive(false);button.click();expect(mockStore.updateFilters).not.toHaveBeenCalled();
  });
 });
+describe('filter chip width',()=>{
+ it('lets a long value truncate instead of widening the chip past its container',()=>{
+  const {fixture,filtersSignal}=createCriteria();
+  filtersSignal.update(filters=>({...filters,path_prefix:'//192.0.2.10/Photos and Videos/holidays/a rather long folder name'}));fixture.detectChanges();
+  const chip=(fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-active-criteria] > div')!;
+  const value=chip.querySelector<HTMLElement>('[title]')!;
+  expect(value.getAttribute('title')).toContain('a rather long folder name');
+  expect(chip.classList).toContain('max-w-full');
+  for (const name of ['min-w-0','truncate']) expect(value.classList).toContain(name);
+  expect(chip.querySelector('button')!.classList).toContain('shrink-0');
+ });
+});
 describe('recent collection visits',()=>{
  it('lets Escape leave a closed inner disclosure so the enclosing mobile menu can close',()=>{
   const {fixture}=createCriteria();fixture.detectChanges();

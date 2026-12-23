@@ -679,7 +679,7 @@ def test_incremental_export_upgrades_destination_gps_schema(tmp_path):
     export_viewer_db(src, out, thumbnail_size=320, verbose=False)
     with sqlite3.connect(out) as conn:
         # Simulate a pre-history schema: its columns had no revision triggers.
-        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'organization_%'").fetchall():
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name='photo_date_corrections_left')").fetchall():
             conn.execute(f'DROP TRIGGER "{trigger}"')
         conn.execute('ALTER TABLE photos DROP COLUMN gps_manually_set')
         conn.execute('DROP TABLE saved_places')
@@ -753,7 +753,7 @@ def test_incremental_old_source_rejection_does_not_override_viewer_keep(tmp_path
     key = 'path' if table == 'photos' else 'photo_path'
     with sqlite3.connect(src) as conn:
         # Simulate a pre-history schema: its columns had no revision triggers.
-        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'organization_%'").fetchall():
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name='photo_date_corrections_left')").fetchall():
             conn.execute(f'DROP TRIGGER "{trigger}"')
         if table == 'photos':
             conn.execute('DROP INDEX IF EXISTS idx_review_progress')
@@ -780,7 +780,7 @@ def test_incremental_preserves_capture_date_pair(tmp_path, old_source):
         conn.execute("UPDATE photos SET date_taken='2000:01:01 00:00:00'")
         if old_source:
             # Simulate a pre-history schema: its columns had no revision triggers.
-            for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'organization_%'").fetchall():
+            for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name='photo_date_corrections_left')").fetchall():
                 conn.execute(f'DROP TRIGGER "{trigger}"')
             conn.execute('ALTER TABLE photos DROP COLUMN date_manually_set')
     export_viewer_db(src, out, thumbnail_size=320, verbose=False)
@@ -798,7 +798,7 @@ def test_export_upgrades_date_schema(tmp_path):
     with sqlite3.connect(out) as conn:
         assert conn.execute('SELECT date_manually_set FROM photos LIMIT 1').fetchone() == (1,)
         # Simulate a pre-history schema: its columns had no revision triggers.
-        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'organization_%'").fetchall():
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name='photo_date_corrections_left')").fetchall():
             conn.execute(f'DROP TRIGGER "{trigger}"')
         conn.execute('ALTER TABLE photos DROP COLUMN date_manually_set')
     export_viewer_db(src, out, thumbnail_size=320, verbose=False)

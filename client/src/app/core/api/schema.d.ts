@@ -3359,9 +3359,10 @@ export interface paths {
          * @description Get a single photo by path (same shape as gallery items). Async.
          *
          *     A request carrying a share ``token`` never receives ``manual_tags`` (they
-         *     are private annotations), whether or not the caller also holds an edition
-         *     session. The token is advisory here, only ever narrowing the response; the
-         *     shared-album list is the primary share surface.
+         *     are private annotations) nor how the capture time was corrected, whether or
+         *     not the caller also holds an edition session. The token is advisory here,
+         *     only ever narrowing the response; the shared-album list is the primary share
+         *     surface.
          */
         get: operations["api_photo_api_photo_get"];
         put?: never;
@@ -3430,6 +3431,34 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photo/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Photo Annotations
+         * @description Every source's annotations for one photo (or ``source``'s only); empty for a photo the caller cannot see.
+         */
+        get: operations["list_photo_annotations_api_photo_annotations_get"];
+        /**
+         * Put Photo Annotation
+         * @description Store (or replace) one source's annotations for a photo; 422 on a payload that fails validation.
+         */
+        put: operations["put_photo_annotation_api_photo_annotations_put"];
+        post?: never;
+        /**
+         * Delete Photo Annotation
+         * @description Remove one source's annotations from a photo (the plugin can write them again).
+         */
+        delete: operations["delete_photo_annotation_api_photo_annotations_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7029,6 +7058,11 @@ export interface components {
         };
         /** CaptureDatePreview */
         CaptureDatePreview: {
+            /**
+             * Already Corrected
+             * @default 0
+             */
+            already_corrected?: number;
             /** Changed */
             changed: number;
             /** Preview Token */
@@ -7065,15 +7099,32 @@ export interface components {
             date_manually_set?: number;
             /** Date Taken */
             date_taken: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /** CaptureDateSample */
         CaptureDateSample: {
+            /**
+             * Already Corrected
+             * @default false
+             */
+            already_corrected?: boolean;
+            /** Camera Date */
+            camera_date?: string | null;
             /** New Date */
             new_date: string;
             /** Old Date */
             old_date: string | null;
             /** Path */
             path: string;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /**
          * CategoryOverrideResponse
@@ -9727,6 +9778,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -9901,6 +9954,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */
@@ -9921,6 +9978,50 @@ export interface components {
             is_smart: boolean;
             /** Name */
             name: string;
+        };
+        /**
+         * PhotoAnnotation
+         * @description One source's overlay for a photo. ``payload`` is the stored v1 JSON object
+         *     (see ``db.annotations``); the viewer does not display it yet.
+         */
+        PhotoAnnotation: {
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Source */
+            source: string;
+        };
+        /** PhotoAnnotationDelete */
+        PhotoAnnotationDelete: {
+            /** Removed */
+            removed: boolean;
+            /** Success */
+            success: boolean;
+        };
+        /**
+         * PhotoAnnotationPut
+         * @description One source's overlay for one photo, replacing any earlier row of that source.
+         */
+        PhotoAnnotationPut: {
+            /** Path */
+            path: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Source */
+            source: string;
+        };
+        /** PhotoAnnotationSaved */
+        PhotoAnnotationSaved: {
+            /** Success */
+            success: boolean;
+        };
+        /** PhotoAnnotationsResponse */
+        PhotoAnnotationsResponse: {
+            /** Annotations */
+            annotations: components["schemas"]["PhotoAnnotation"][];
         };
         /**
          * PhotoAssessmentStates
@@ -11248,6 +11349,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -11419,6 +11522,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */
@@ -17579,7 +17686,7 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
-                /** @description Share token: hides the owner's manual tags */
+                /** @description Share token: hides the owner's manual tags and capture-time correction */
                 token?: string | null;
             };
             header?: never;
@@ -17691,6 +17798,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoAlbum"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_photo_annotations_api_photo_annotations_get: {
+        parameters: {
+            query: {
+                path: string;
+                source?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_photo_annotation_api_photo_annotations_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoAnnotationPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_photo_annotation_api_photo_annotations_delete: {
+        parameters: {
+            query: {
+                path: string;
+                source: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationDelete"];
                 };
             };
             /** @description Validation Error */

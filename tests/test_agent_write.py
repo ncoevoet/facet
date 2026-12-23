@@ -19,7 +19,7 @@ from api import config as api_config
 from api.agent import limits, nonce
 from api.agent.internal_client import ROUTE_ALLOWLIST
 from api.agent.tools_write import WRITE_TOOL_LEVELS
-from tests.conftest import _TEST_DB_FILE, AGENT_DIR, intercept_internal_call
+from tests.conftest import _TEST_DB_FILE, AGENT_DIR, AGENT_MCP_HEADERS, intercept_internal_call
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
 pytestmark = pytest.mark.cross_file
@@ -108,6 +108,10 @@ class TestGrantMatrix:
         "cull_apply": {"action": "copy_keeps", "paths": [P[0]]}, "delete_photos": {"paths": [P[0]]},
         "assign_faces": {"person_id": 999999, "face_ids": [1]},
         "set_caption": {"path": P[0], "caption": "x"}, "export_metadata": {"paths": [P[0]]},
+        "get_annotations": {"path": AGENT_DIR + "nope1.jpg"},
+        "set_annotations": {"path": AGENT_DIR + "nope1.jpg", "source": "test-plugin",
+                            "payload": {"version": 1, "image": {"width": 1, "height": 1}, "items": []}},
+        "clear_annotations": {"path": AGENT_DIR + "nope1.jpg", "source": "test-plugin"},
         "override_sequence": {"paths": [AGENT_DIR + "nope1.jpg", AGENT_DIR + "nope2.jpg"], "kind": "panorama"},
         "clear_sequence_override": {"paths": [AGENT_DIR + "nope1.jpg"]},
         "override_category": {"path": AGENT_DIR + "nope1.jpg", "category": "portrait"},
@@ -126,7 +130,8 @@ class TestGrantMatrix:
     }
     READ_ONLY = ("junk_list", "scan_status", "comparison_status", "group_compare", "cull_report",
                  "explain_score", "category_weights", "preview_weights", "list_weight_snapshots",
-                 "recompute_status", "learned_weights", "misassigned_categories", "list_faces", "list_changes")
+                 "recompute_status", "learned_weights", "misassigned_categories", "list_faces", "list_changes",
+                 "get_annotations")
     DESTRUCTIVE = ("cull_apply", "delete_photos", "merge_persons", "delete_person", "delete_album")
 
     def test_every_write_tool_has_args_and_a_level(self):
@@ -688,6 +693,130 @@ class TestNonceModule:
         with pytest.raises(nonce.NonceCapacityError):
             nonce.issue(1, "act", "h")
         assert nonce._pending == before
+
+
+class TestAnnotations:
+    PAYLOAD = {"version": 1, "image": {"width": 10, "height": 10}, "groups": [{"id": "stars", "label": "Stars"}],
+               "items": [{"id": "s1", "label": "Vega", "group": "stars", "shape": "point", "x": 1, "y": 2}]}
+
+    def teardown_method(self):
+        conn = sqlite3.connect(_TEST_DB_FILE.name)
+        conn.execute("DELETE FROM photo_annotations WHERE photo_path LIKE ?", (AGENT_DIR + "%",))
+        conn.commit()
+        conn.close()
+
+    def test_a_write_without_source_is_invalid_input(self, edition, photos, counting):
+        env, token = edition
+        assert env.call(token, "set_annotations", {"path": P[0], "payload": self.PAYLOAD})["error"] == "invalid_input"
+        assert env.call(token, "clear_annotations", {"path": P[0]})["error"] == "invalid_input"
+        assert "annotations.set" not in counting and "annotations.clear" not in counting
+
+    def test_get_answers_a_summary_unless_the_payloads_are_asked(self, edition, photos):
+        env, token = edition
+        assert env.call(token, "set_annotations", {"path": P[0], "source": "sky-labels", "payload": self.PAYLOAD})["ok"]
+        assert env.call(token, "set_annotations", {"path": P[0], "source": "other", "payload": self.PAYLOAD})["ok"]
+        summary = env.call(token, "get_annotations", {"path": P[0], "source": "sky-labels"})["data"]
+        assert "annotations" not in summary
+        assert summary["summary"] == [{"source": "sky-labels", "version": 1, "title": None, "legend": None,
+                                       "image": {"width": 10, "height": 10},
+                                       "groups": [{"id": "stars", "label": "Stars", "count": 1}],
+                                       "metrics": [], "score": None, "items": 1}]
+        every = env.call(token, "get_annotations", {"path": P[0]})["data"]["summary"]
+        assert [s["source"] for s in every] == ["other", "sky-labels"]
+        full = env.call(token, "get_annotations", {"path": P[0], "source": "sky-labels", "summary": False})["data"]
+        assert [a["source"] for a in full["annotations"]] == ["sky-labels"]
+        assert full["annotations"][0]["payload"]["items"][0]["label"] == "Vega"
+        assert env.call(token, "clear_annotations", {"path": P[0], "source": "sky-labels"})["data"]["removed"] is True
+
+    def test_an_overlay_over_the_result_cap_still_has_a_summary(self, edition, photos):
+        env, token = edition
+        items = [{**self.PAYLOAD["items"][0], "id": f"star-{i}"} for i in range(900)]
+        named = {"path": P[0], "source": "sky-labels"}
+        assert env.call(token, "set_annotations", {**named, "payload": {**self.PAYLOAD, "items": items}})["ok"]
+        assert env.call(token, "get_annotations", named)["data"]["summary"][0]["items"] == 900
+        assert env.call(token, "get_annotations", {**named, "summary": False})["error"] == "too_large"
+
+    def test_a_summary_stays_small_when_the_metadata_is_large(self, edition, photos):
+        env, token = edition
+        payload = {**self.PAYLOAD, "title": "t" * 60_000, "image": {"width": 1, "height": 1, "note": "n" * 60_000},
+                   "groups": [{"id": f"g{i}", "label": "l" * 500} for i in range(399)] + self.PAYLOAD["groups"]}
+        named = {"path": P[0], "source": "sky-labels"}
+        assert env.call(token, "set_annotations", {**named, "payload": payload})["ok"]
+        [summary] = env.call(token, "get_annotations", named)["data"]["summary"]
+        assert len(summary["title"]) < 300 and summary["image"] == {"width": 1, "height": 1}
+        assert len(summary["groups"]) == 30 and summary["group_total"] == 400
+
+    def test_a_summary_over_the_result_cap_is_shortened_and_says_so(self, edition, photos):
+        env, token = edition
+        long_text = "\u661f" * 200  # 3 bytes a character
+        payload = {**self.PAYLOAD, "title": long_text,
+                   "groups": [{"id": f"g{i}" + long_text, "label": long_text} for i in range(40)] + self.PAYLOAD["groups"],
+                   "metrics": [{"key": f"m{i}" + long_text, "label": long_text, "min": 0, "max": 1, "direction": "max"}
+                               for i in range(40)]}
+        named = {"path": P[0], "source": "sky-labels"}
+        assert env.call(token, "set_annotations", {**named, "payload": payload})["ok"]
+        answer = env.call(token, "get_annotations", named)
+        assert answer["ok"] and answer["truncated"] is True and limits.encoded_size(answer) <= 60000
+        [summary] = answer["data"]["summary"]
+        assert (len(summary["groups"]), summary["group_total"], summary["metric_total"]) == (10, 41, 40)
+        assert summary["title"] == "\u661f" * 60 + "..." and "source_total" not in answer["data"]
+
+    def test_sources_that_do_not_fit_the_summary_are_counted(self, agent_app, photos):
+        env = agent_app("legacy", max_bytes=4000)
+        token = env.token(env.login(edition=True), "edition")
+        payload = {**self.PAYLOAD, "title": "t" * 500, "legend": "l" * 500}
+        for i in range(30):
+            named = {"path": P[0], "source": f"source-{i:02}"}
+            assert env.call(token, "set_annotations", {**named, "payload": payload})["ok"]
+        answer = env.call(token, "get_annotations", {"path": P[0]})
+        assert answer["ok"] and answer["truncated"] is True and limits.encoded_size(answer) <= 4000
+        listed = [s["source"] for s in answer["data"]["summary"]]
+        assert 0 < len(listed) < 30 and listed == [f"source-{i:02}" for i in range(len(listed))]
+        assert answer["data"]["source_total"] == 30
+
+    @pytest.mark.parametrize("number", ["NaN", "Infinity", "1e999"])
+    @pytest.mark.parametrize("field", ["score", "extra"])
+    def test_a_number_that_is_not_finite_is_invalid_input(self, edition, photos, counting, number, field):
+        env, token = edition
+        arguments = {"path": P[0], "source": "sky-labels", "payload": {**self.PAYLOAD, field: "HERE"}}
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "set_annotations", "arguments": arguments}}
+        value = '{"min": 0, "max": %s}' % number if field == "score" else number
+        resp = env.client.post("/mcp", content=json.dumps(body).replace('"HERE"', value),
+                               headers={**AGENT_MCP_HEADERS, "Authorization": "Bearer " + token,
+                                        "Content-Type": "application/json"})
+        answer = json.loads(resp.json()["result"]["content"][0]["text"])
+        assert answer["error"] == "invalid_input", answer
+        assert ("payload.score" if field == "score" else "payload is not serialisable") in answer["message"]
+        assert "annotations.set" not in counting
+
+    def test_a_payload_that_names_another_source_is_invalid_input(self, edition, photos):
+        env, token = edition
+        answer = env.call(token, "set_annotations", {"path": P[0], "source": "sky-labels",
+                                                     "payload": {**self.PAYLOAD, "source": "other"}})
+        assert answer["error"] == "invalid_input" and "payload.source is 'other'" in answer["message"]
+
+    def test_a_payload_built_from_the_description_is_accepted(self, edition, photos):
+        env, token = edition
+        tools = env.rpc(token, "tools/list").json()["result"]["tools"]
+        text = next(t["description"] for t in tools if t["name"] == "set_annotations")
+        for field in ("version", "image", "width", "height", "items", "id", "label", "group", "shape", "segments",
+                      "groups", "metrics", "direction", "score"):
+            assert field in text, field
+        payload = {"version": 1, "image": {"width": 10, "height": 10},
+                   "items": [{"id": "a", "label": "A", "group": "g", "shape": "point", "x": 1, "y": 1},
+                             {"id": "b", "label": "B", "group": "g", "shape": "circle", "x": 1, "y": 1, "r": 2},
+                             {"id": "c", "label": "C", "group": "g", "shape": "lines", "segments": [[[1, 1], [2, 2]]]}],
+                   "groups": [{"id": "g"}], "metrics": [{"key": "m", "min": 0, "max": 1, "direction": "min"}],
+                   "score": {"min": 0, "max": 1}}
+        stored = env.call(token, "set_annotations", {"path": P[0], "source": "sky-labels", "payload": payload})
+        assert stored["ok"] and stored["data"]["items"] == 3
+
+    def test_overlay_writes_send_no_live_update(self):
+        # An overlay changes no photo row: neither write may make an open tab reload its view.
+        from api.agent.live_updates import frame_for
+        assert frame_for("annotations.set", {"path": P[0], "source": "s", "payload": {}}, {"success": True}) is None
+        assert frame_for("annotations.clear", None, {"success": True, "removed": True}) is None
 
 
 class TestSetCaption:

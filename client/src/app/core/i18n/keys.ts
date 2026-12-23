@@ -4103,6 +4103,8 @@ export interface I18nKeys {
       readonly remove_tags: "assistant_activity.tools.remove_tags";
       readonly restore_weight_snapshot: "assistant_activity.tools.restore_weight_snapshot";
       readonly set_caption: "assistant_activity.tools.set_caption";
+      readonly set_annotations: "assistant_activity.tools.set_annotations";
+      readonly clear_annotations: "assistant_activity.tools.clear_annotations";
       readonly set_favorite: "assistant_activity.tools.set_favorite";
       readonly set_rating: "assistant_activity.tools.set_rating";
       readonly set_rejected: "assistant_activity.tools.set_rejected";
@@ -4183,6 +4185,12 @@ export interface I18nKeys {
     readonly exact_label_set: "capture_date.exact_label_set";
     readonly invalid_set: "capture_date.invalid_set";
     readonly summary_set: "capture_date.summary_set";
+    readonly corrected_time: "capture_date.corrected_time";
+    readonly camera_time: "capture_date.camera_time";
+    readonly camera_time_unknown: "capture_date.camera_time_unknown";
+    readonly offset_tooltip: "capture_date.offset_tooltip";
+    readonly already_corrected: "capture_date.already_corrected";
+    readonly already_corrected_one: "capture_date.already_corrected_one";
   };
   readonly organization_history: {
     readonly title: "organization_history.title";
@@ -8170,6 +8178,8 @@ recompute_scores
 remove_tags
 restore_weight_snapshot
 set_caption
+set_annotations
+clear_annotations
 set_favorite
 set_rating
 set_rejected
@@ -8242,7 +8252,13 @@ exact_label
 reference
 exact_label_set
 invalid_set
-summary_set}
+summary_set
+corrected_time
+camera_time
+camera_time_unknown
+offset_tooltip
+already_corrected
+already_corrected_one}
 organization_history{title
 hint
 gps

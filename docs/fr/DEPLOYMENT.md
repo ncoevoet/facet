@@ -206,8 +206,8 @@ Les exports sont incrémentaux : seules les photos nouvelles et modifiées sont
 python database.py --export-viewer-db --force-export
 ```
 
-> **Avertissement :** `--force-export` supprime les notes, les positions, les tags manuels, les marques de tags d'album, les marques de corbeille et de déplacement et les lieux
-> privés enregistrés ou récents définis dans la galerie sur le NAS. Seul un export incrémental les conserve.
+> **Avertissement :** `--force-export` supprime les notes, les positions, les tags manuels, les surcouches de plugins, les marques de tags d'album, les marques de corbeille et de déplacement et les lieux privés enregistrés ou récents
+> définis dans la galerie sur le NAS. Seul un export incrémental les conserve.
 
 **Achèvement et nouvelle tentative.** Un export complet est préparé dans un répertoire temporaire réservé au propriétaire à côté de la destination, débarrassé de l'état privé de la source, compacté et vérifié pour la cohérence SQLite et des clés étrangères avant publication. Une nouvelle sortie n'apparaît que lorsqu'elle est prête. Le remplacement d'une sortie existante utilise la transaction de sauvegarde de SQLite, en préservant son inode pour les lecteurs ouverts et les connexions WAL ; en cas d'échec, la base précédente est conservée. Une sortie existante que SQLite ne peut pas ouvrir, parce qu'elle n'est pas une base ou qu'elle est corrompue, est remplacée comme un fichier. Les nouvelles sorties et les instantanés de sauvegarde exigent un système de fichiers qui prend en charge les liens physiques. Sinon, la commande échoue sans publier de fichier partiel ; choisissez un répertoire de sortie compatible.
 
@@ -231,6 +231,14 @@ de scoring pour cela.
 - La limite de 50 tags par photo n'est pas appliquée lors de la fusion : une photo peut donc la dépasser.
 - Les marques de [tag d'album](VIEWER.md#tags-dalbum) fonctionnent de la même façon. Pour en retirer une, démarquez le tag sur les
   deux machines, ou sur la machine de scoring avant un `--force-export`.
+
+**Surcouches de plugins.** L'export embarque les [surcouches](../../plugins/examples/README.md#photo-annotations) que les plugins stockent pour les photos
+(`photo_annotations`). Un export incrémental les fusionne :
+
+- Si les deux côtés ont une surcouche du même plugin pour une photo, la plus récente reste.
+- Une surcouche stockée seulement sur le NAS y reste. Elle n'est jamais recopiée vers la base de scoring.
+- Une surcouche retirée sur le NAS revient si la base de scoring la possède encore.
+- Une surcouche retirée sur la machine de scoring reste sur le NAS jusqu'à `--force-export`.
 
 ### Synchroniser les fichiers
 

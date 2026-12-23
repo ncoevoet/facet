@@ -28,6 +28,7 @@ import {
   DISPLAY_OPTIONS_KEY,
   TOOLTIP_MODES,
   PANEL_ACTIVATIONS,
+  resolveAlbumId,
 } from './gallery-filters.util';
 
 function filters(overrides: Partial<GalleryFilters> = {}): GalleryFilters {
@@ -787,5 +788,13 @@ describe('missing capture date scope', () => {
     const restored = applyQueryParams(datedAlbum, buildSyncParams(missingInstead, undefined));
     expect(restored).toMatchObject({ no_capture_date: '1', date_from: '', date_to: '' });
     expect(buildApiParams(restored, true, undefined)).not.toHaveProperty('date_from');
+  });
+});
+
+describe('resolveAlbumId', () => {
+  it.each<[string | undefined, string | null, string]>([
+    ['7', null, '7'], ['', '3', '3'], [undefined, '3', '3'], ['7', '3', '7'], ['0', '3', ''], ['', null, ''], [undefined, null, ''],
+  ])('query %s over path %s opens "%s"', (query, path, expected) => {
+    expect(resolveAlbumId(query, path)).toBe(expected);
   });
 });

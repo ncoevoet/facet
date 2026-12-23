@@ -384,6 +384,29 @@
       ]
     },
     {
+      "id": "photo_overlays",
+      "summary": "Read, store or remove the overlay data a plugin keeps for a photo (sky labels, for example); not displayed yet",
+      "tools": [
+        {
+          "name": "get_annotations",
+          "required_level": "readonly"
+        },
+        {
+          "name": "set_annotations",
+          "required_level": "edition"
+        },
+        {
+          "name": "clear_annotations",
+          "required_level": "edition"
+        }
+      ],
+      "when": [
+        "detail",
+        "gallery",
+        "selection"
+      ]
+    },
+    {
       "id": "junk_sweep",
       "summary": "Review junk-sweep candidates (shown on the junk page with show=true) and reject or keep them",
       "tools": [

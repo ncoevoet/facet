@@ -1400,6 +1400,29 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     if 'photo_file_state' in dest_tables:
         reassign_removed_leads(dest_conn, gone_lead_paths(dest_conn, 'main'))
 
+    # --- Merge photo_camera_dates (the camera time kept beside a corrected date) ---
+    # The camera row follows whichever date the viewer photo ended up with (the date
+    # merge above): when the viewer took the source's date_taken, the source's camera row
+    # replaces the viewer's (a "Use file date" in the source refreshed it); when the
+    # viewer kept its own hand-set date, its own camera row stays and the source's only
+    # fills a gap. The photo join keeps the FK satisfied.
+    if 'photo_camera_dates' in dest_tables and 'photo_camera_dates' in src_tables:
+        dest_conn.execute(
+            "INSERT INTO main.photo_camera_dates (photo_path, camera_date, recorded_at) "
+            "SELECT s.photo_path, s.camera_date, s.recorded_at FROM src.photo_camera_dates s "
+            "JOIN main.photos m ON m.path = s.photo_path WHERE 1 "
+            "ON CONFLICT(photo_path) DO UPDATE SET camera_date = excluded.camera_date, "
+            "recorded_at = excluded.recorded_at "
+            "WHERE (SELECT date_taken FROM main.photos WHERE path = excluded.photo_path) "
+            "IS (SELECT date_taken FROM src.photos WHERE path = excluded.photo_path)"
+        )
+    if 'photo_date_corrections' in dest_tables and 'photo_date_corrections' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_date_corrections (photo_path, corrected_date) "
+            "SELECT s.photo_path, s.corrected_date FROM src.photo_date_corrections s "
+            "JOIN main.photos m ON m.path = s.photo_path"
+        )
+
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
     # must not be copied (it would collide with the destination's own), so a row
@@ -1422,6 +1445,24 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             if verbose:
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_objects").fetchone()[0]
                 logger.info("  Merged marked objects (%d rows)", count)
+
+    # --- Merge photo_annotations (plugin overlays; one row per photo and source) ---
+    # The scan side is where plugins write, so a source row replaces the destination's
+    # row of the same (photo, source) when it is at least as new (a plugin re-run lands on
+    # the viewer deployment); a row that exists only on the viewer side is kept. The photo
+    # guard keeps an orphan source row from tripping the FK.
+    if 'photo_annotations' in dest_tables and 'photo_annotations' in src_tables:
+        dest_conn.execute(
+            "INSERT INTO main.photo_annotations (photo_path, source, payload, created_at) "
+            "SELECT photo_path, source, payload, created_at FROM src.photo_annotations "
+            "WHERE photo_path IN (SELECT path FROM main.photos) "
+            "ON CONFLICT(photo_path, source) DO UPDATE SET "
+            "payload = excluded.payload, created_at = excluded.created_at "
+            "WHERE COALESCE(excluded.created_at, '') >= COALESCE(photo_annotations.created_at, '')"
+        )
+        if verbose:
+            count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_annotations").fetchone()[0]
+            logger.info("  Merged photo annotations (%d rows)", count)
 
     if hierarchy_sync is not None:
         try:

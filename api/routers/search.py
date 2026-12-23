@@ -39,6 +39,7 @@ from db.connection import HAS_SQLITE_VEC, read_only_uri
 from db.embedding_revision import GENERATION_SQL, TRIGGER_NAMES, generation
 from db.file_state import path_on_disk_sql
 from db.manual_tags import ManualTagError, normalize_manual_tag
+from db.camera_dates import attach_capture_times_async
 
 router = APIRouter(tags=["search"])
 logger = logging.getLogger(__name__)
@@ -1080,6 +1081,7 @@ async def api_search(
 
             tags_limit = VIEWER_CONFIG['display']['tags_per_photo']
             photos = split_photo_tags(rows, tags_limit)
+            await attach_capture_times_async(conn, photos)
             for photo in photos:
                 photo['date_formatted'] = format_date(photo.get('date_taken'))
                 photo['similarity'] = round(scores.get(photo['path'], 0), 4)

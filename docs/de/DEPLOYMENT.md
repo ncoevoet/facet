@@ -211,7 +211,7 @@ python database.py --export-viewer-db --force-export
 ```
 
 > **Warnung:** `--force-export` verwirft im Viewer auf dem NAS gesetzte Bewertungen, Standorte,
-> manuelle Tags, Album-Tag-Markierungen, Papierkorb- und Verschiebe-Markierungen und private gespeicherte oder zuletzt verwendete Orte. Nur ein inkrementeller Export behält sie.
+> manuelle Tags, Plugin-Overlays, Album-Tag-Markierungen, Papierkorb- und Verschiebe-Markierungen und private gespeicherte oder zuletzt verwendete Orte. Nur ein inkrementeller Export behält sie.
 
 **Abschluss und Wiederholung.** Ein vollständiger Export wird in einem nur für den Eigentümer lesbaren temporären Verzeichnis neben dem Ziel vorbereitet, vom privaten Quellzustand befreit, verdichtet und vor der Veröffentlichung auf SQLite- und Fremdschlüssel-Konsistenz geprüft. Eine neue Ausgabe erscheint erst, wenn sie fertig ist. Das Ersetzen einer vorhandenen Ausgabe nutzt die Backup-Transaktion von SQLite und erhält ihren Inode für offene Leser und WAL-Verbindungen; bei einem Fehler bleibt die vorherige Datenbank erhalten. Eine vorhandene Ausgabe, die SQLite nicht öffnen kann, weil sie keine Datenbank oder beschädigt ist, wird als Datei ersetzt. Neue Ausgaben und Backup-Snapshots erfordern ein Dateisystem mit Hardlink-Unterstützung. Ohne diese schlägt der Befehl fehl, ohne eine unvollständige Datei zu veröffentlichen; wählen Sie dann ein kompatibles Ausgabeverzeichnis.
 
@@ -235,6 +235,14 @@ dafür die Bewertungsmaschine.
 - Die Obergrenze von 50 Tags pro Foto wird beim Zusammenführen nicht erzwungen, ein Foto kann sie also überschreiten.
 - Für [Album-Tag](VIEWER.md#album-tags)-Markierungen gilt dasselbe. Um eine zu entfernen, heben Sie die Markierung des Tags auf beiden
   Rechnern auf, oder nur auf dem Scoring-Rechner vor einem `--force-export`.
+
+**Plugin-Overlays.** Der Export enthält die [Overlays](../../plugins/examples/README.md#photo-annotations), die Plugins für Fotos speichern
+(`photo_annotations`). Ein inkrementeller Export führt sie zusammen:
+
+- Haben beide Seiten für ein Foto ein Overlay desselben Plugins, bleibt das neuere.
+- Ein nur auf dem NAS gespeichertes Overlay bleibt dort. Es wird nie zurückkopiert.
+- Ein auf dem NAS entferntes Overlay kehrt zurück, wenn die Scoring-Datenbank es noch hat.
+- Ein auf dem Scoring-Rechner entferntes Overlay bleibt auf dem NAS bis `--force-export`.
 
 ### Dateien synchronisieren
 

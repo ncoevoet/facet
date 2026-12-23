@@ -145,7 +145,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   切勿重新决定已确认的分组。已确认的连拍或相似分组会离开下一次预览。已确认的场景分组不会被记录在任何地方，可能再次被提出，因此请在下一次试运行及其应用中把 `changed` 作为 `keep_paths` / `remove_paths` 传入。`auto_cull` 只从自己的参数读取日期：下一次试运行时请把 `culling.scope` 的日期与 `culling.changed` 一起传入（新方案会替换当前显示的方案）。拖动滑块或更改日期范围会重新规划，因此请在下一次试运行之前重新读取 `ui_get_context`。
 - **选片默认值。** `ui_get_context` 还会返回 `culling_defaults`，即 `{profile, strictness}`：`auto_cull` 在两者都未给出时所用的设置（参见[暗房](#暗房选片分组)下的**取自标签页的设置**）。它们按浏览器保存，因此两个标签页共用。`culling_defaults.strictness` 是滑块当前保存的实时值：仅保存了配置时为 `null`，两者都未保存时为 100。同时给出配置和 `strictness` 的方案会把两者都保存。在方案模式之外拖动滑块会清除已保存的配置（自定义组合）；在方案模式中则保留它。
 - **日期。** 选片工具（`auto_cull`、`list_culling_groups`、`suggest_culling_profile`）接受 ISO 日期（`2026-06-01`）、ISO 日期时间（`2026-06-01T08:30:00` 或用空格分隔）或 EXIF 形式（`2026:06:01 08:30:00`）。仅有日期的 `date_to` 覆盖整天。按天粒度的工具（`library_stats`、`possible_faces`、`cull_report` 的计数和暗房集合）只接受日期，带时间会以 `invalid_input` 拒绝。
-- 每行包含相机、镜头、光圈、快门速度、ISO、焦距和 `is_monochrome`。三个搜索工具上的 `fields` 可添加任何其他照片列（图像和嵌入数据除外），例如 `leading_lines_score`。`learned_score` 仅在按其排序时才有值。字节上限截短行数时，结果会增加 `returned`（以及 `next_offset` 或 `suggested_per_page`）。
+- 每行包含相机、镜头、光圈、快门速度、ISO、焦距和 `is_monochrome`。三个搜索工具上的 `fields` 可添加任何其他照片列（图像和嵌入数据除外），例如 `leading_lines_score`，还可添加 `date_taken_camera`（相机自身的拍摄时间）、`time_correction`（手动校正的文本，如 `+3m`）和 `time_correction_seconds`（同一校正，以秒为单位）；当 `date_manually_set` 为 1 时，`date_taken` 本身就是校正后的时间。这些都是本地时间，时区未知。`learned_score` 仅在按其排序时才有值。字节上限截短行数时，结果会增加 `returned`（以及 `next_offset` 或 `suggested_per_page`）。
 - `library_stats` 接受 `kind`（默认 `overview`：规模、各类型数量和评分概览）。概览的 `basis` 说明每个总数的统计口径。`total_photos` 统计在 `date_from`/`date_to` 和类别范围内您可见的照片（未指定时为所有照片），忽略隐藏开关并包含已拒绝的照片。`type_counts` 应用隐藏开关并忽略日期和类别。其他取值均为只读，返回统计页面的数据；过长的列表会在 50 项处截断并带 `truncated: true`：
 
 | kind 取值 | 数据 |
@@ -297,6 +297,9 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `list_changes` | `edition` | 最近可撤销的更改，最新的在前 | 50 条 |
 | `undo_change` | `edition` | 撤销其中一项 | 1 条 |
 | `set_caption` | `edition` | 设置照片的说明文字(集合语义;未变化的说明文字返回 `already`) | 1 张照片,2000 个字符 |
+| `get_annotations` | `readonly` | 一张照片已存储的插件叠加层(全部插件,或仅 `source` 指定的插件)：默认返回不含几何数据的摘要(来源、标题、图例、画面尺寸、各组及其条目数、范围),超过 `viewer.mcp.max_bytes` 时会缩短并标记 `truncated: true`;`summary: false` 时返回完整 payload,超过同一上限时以 `too_large` 拒绝 | 1 张照片 |
+| `set_annotations` | `edition` | 为一张照片存储或替换某个插件的叠加层(payload v1,见 API.md);必须提供 `source` | 1 张照片,512 KB |
+| `clear_annotations` | `edition` | 从一张照片移除某个插件的叠加层(若原本没有则返回 `removed: false`);必须提供 `source` | 1 张照片 |
 | `export_metadata` | `edition` | 在文件旁写入 XMP 附属文件 | 100 个路径,或 `filters`,或 `target` |
 | `junk_list` | `readonly` | 列出废片清理的候选，可只列某一种 `kind`;`show: true` 会在 `/junk` 上打开该 `kind` | 每页 100 条 |
 | `junk_reject` | `edition` | 淘汰废片清理的候选（与 `batch_set_rejected` 相同） | 1000 个路径,或 `target: "selection"`(仅限图库页面) |

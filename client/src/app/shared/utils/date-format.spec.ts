@@ -1,4 +1,4 @@
-import { formatDisplayDate, toIsoDateString, plainScopeDate } from './date-format';
+import { formatCaptureDate, formatDisplayDate, toIsoDateString, plainScopeDate } from './date-format';
 
 describe('toIsoDateString', () => {
   it('returns an empty string for null', () => {
@@ -58,5 +58,14 @@ describe('plainScopeDate', () => {
     expect(plainScopeDate('2025-04-14', 'from')).toBe('2025-04-14');
     expect(plainScopeDate(null, 'to')).toBeNull();
     expect(plainScopeDate(undefined, 'to')).toBeNull();
+  });
+});
+
+describe('formatCaptureDate', () => {
+  it('shows seconds only when asked, so a sub-minute correction reads as two times', () => {
+    expect(formatCaptureDate('2024:12:20 21:03:10', 'en')).toMatch(/21:03$/);
+    expect(formatCaptureDate('2024:12:20 21:03:10', 'en', true)).toMatch(/21:03:10$/);
+    expect(formatCaptureDate('2024:12:20 21:03', 'en', true)).toMatch(/21:03:00$/);
+    expect(formatCaptureDate('2024:12:20', 'en', true)).not.toMatch(/:/);
   });
 });

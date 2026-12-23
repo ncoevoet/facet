@@ -4063,6 +4063,8 @@
       "remove_tags": "Etiquetas removidas",
       "restore_weight_snapshot": "Pesos restaurados",
       "set_caption": "Legenda definida",
+      "set_annotations": "Sobreposição salva",
+      "clear_annotations": "Sobreposição removida",
       "set_favorite": "Favoritos alterados",
       "set_rating": "Avaliação",
       "set_rejected": "Rejeição",
@@ -4120,7 +4122,7 @@
     "use_file": "Usar data do ficheiro",
     "preview": "Pré-visualizar",
     "apply": "Aplicar correção ({count})",
-    "hint": "Desloca a hora local da câmara sem deduzir fuso horário ou horário de verão. Os originais só mudam com a exportação explícita dos metadados.",
+    "hint": "Desloca a hora de captura; a hora da câmara é mantida ao lado da correção. Sem deduzir fuso horário ou horário de verão. Os originais só mudam com a exportação explícita dos metadados.",
     "mode_shift": "Deslocar",
     "mode_exact": "Hora exata",
     "mode": "Modo de correção",
@@ -4142,7 +4144,13 @@
     "reference": "Foto de referência:",
     "exact_label_set": "Data e hora da captura",
     "invalid_set": "Introduza uma data e hora válidas; selecione no máximo 1000 fotos.",
-    "summary_set": "Definir como {amount} as fotos sem data de captura; as fotos com data mantêm a sua"
+    "summary_set": "Definir como {amount} as fotos sem data de captura; as fotos com data mantêm a sua",
+    "corrected_time": "Hora corrigida",
+    "camera_time": "Hora da câmara",
+    "camera_time_unknown": "não registada",
+    "offset_tooltip": "Correção aplicada à hora da câmara",
+    "already_corrected": "{count} fotos já têm uma hora corrigida: o deslocamento soma-se a ela.",
+    "already_corrected_one": "1 foto já tem uma hora corrigida: o deslocamento soma-se a ela."
   },
   "organization_history": {
     "title": "Histórico de organização",
