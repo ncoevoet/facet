@@ -16,18 +16,19 @@ from api.agent import actions
 from api.agent import show as relay
 from api.agent.images import MAX_SHEET_PATHS, contact_sheet_result, thumbnail_result
 from api.agent.bridge import TabRegistry
-from api.agent.internal_client import InternalClient, err, ok
+from api.agent.internal_client import InternalClient, err, ok, unavailable
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
-    FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue,
-    RowId, SortColumn, OPTIONAL_TAB_ID, hidden_tools, over_mcp, register_tool, unavailable_tools,
+    CATEGORY_NAMES, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber,
+    FilterTrue, FilterValue, RowId, SortColumn, OPTIONAL_TAB_ID, configured_type, hidden_tools, known_type, over_mcp, person_ids,
+    refuse_reversed_dates, register_tool,
+    unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery, query_value
 from api.routers.face_matches import FACE_SCAN_TIMEOUT_S
 from api.routers.gallery import COLOR_TEMPS, EXIF_RANGE_COLUMNS, QUALITY_TIERS
-from api.types import TYPE_FILTERS
 from api.config import CORRELATION_X_AXES, CORRELATION_Y_METRICS, VIEWER_CONFIG
 from api.db_helpers import PHOTO_BASE_COLS, PHOTO_OPTIONAL_COLS, to_day_granularity
 from metric_columns import SCORE_RANGE_COLUMNS
@@ -55,18 +56,15 @@ def _filter_type(key: str) -> Any:
     return FilterNumber if key.startswith(("min_", "max_")) else FilterValue
 
 
-def _known_type(value: str) -> str:
-    if value and value not in TYPE_FILTERS:
-        raise ValueError("not a configured category or photo type; see the facet://categories resource")
-    return value
-
-
 _FILTER_FIELDS: dict[str, Any] = {key: (_filter_type(key), None) for key in MCP_FILTER_KEYS}
 _FILTER_FIELDS["album_id"] = (Optional[RowId], None)
-# One id, or several separated by commas; the gallery itself refuses any other text.
-_FILTER_FIELDS["person"] = (Optional[Union[RowId, Annotated[str, Field(max_length=FILTER_STRING_MAX_LENGTH)]]], None)
+# One id, or several separated by commas.
+_FILTER_FIELDS["person"] = (Optional[Union[RowId, Annotated[
+    str, Field(max_length=FILTER_STRING_MAX_LENGTH), AfterValidator(person_ids)]]], None)
+_FILTER_FIELDS["category"] = (Optional[Annotated[
+    str, Field(max_length=FILTER_STRING_MAX_LENGTH), AfterValidator(configured_type)]], None)
 _FILTER_FIELDS["min_rating"] = (Optional[Annotated[int, Field(ge=0, le=5)]], None)
-_FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(_known_type)]], None)
+_FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(known_type)]], None)
 _FILTER_FIELDS["color_temp"] = (Optional[Literal[COLOR_TEMPS]], None)
 _FILTER_FIELDS["quality_tier"] = (Optional[Literal[QUALITY_TIERS]], None)
 _FILTER_FIELDS["date_from"] = _FILTER_FIELDS["date_to"] = (
@@ -99,6 +97,11 @@ class _FilterRules(BaseModel):
         circle = [getattr(self, key) is None for key in ("gps_lat", "gps_lng", "gps_radius_km")]
         if any(circle) and not all(circle):
             raise ValueError("gps_lat, gps_lng and gps_radius_km only work together")
+        return self
+
+    @model_validator(mode="after")
+    def _dates_in_order(self) -> "_FilterRules":
+        refuse_reversed_dates(getattr(self, "date_from"), getattr(self, "date_to"))
         return self
 
 
@@ -148,6 +151,17 @@ SHOW_RULE = over_mcp(
     "The call shows nothing in the tab: when the user should see the photos, pass their paths to `ui_show_photos`.")
 
 
+NEXT_PAGE_RULE = ("When `has_more` is true, call again with the next `page` and the same arguments. A `truncated` answer "
+                  "was cut short: go on with its `suggested_per_page` as `limit` and its `next_page` as `page`, or from "
+                  "page 1 when it names none. ")
+# Why a similar search is empty: the route's machine code, in words.
+CANNOT_COMPARE = {
+    "no_visual_features": "This photo has no visual data to compare: it needs a scan. The library may still hold similar photos.",
+    "no_histogram": "This photo has no colour data to compare: it needs a scan. The library may still hold similar photos.",
+}
+OBJECTS_NOT_READ = "The boxes drawn on this photo could not be read, so `objects` is missing: call again to see them."
+
+
 def _show_page_rule(route: str) -> str:
     return over_mcp(
         f"With show=true (default false) the {route} page opens in the user's tab with exactly this name search "
@@ -189,9 +203,12 @@ FILTER_OPTION_LIMIT = 200
 
 
 def _day_window(date_from: Optional[str], date_to: Optional[str]) -> tuple[Optional[str], Optional[str]]:
-    """Both bounds as ``YYYY-MM-DD`` (the stats and face routes compare whole days); ``ValueError`` on a time."""
-    return (to_day_granularity(date_from) if date_from is not None else None,
-            to_day_granularity(date_to) if date_to is not None else None)
+    """Both bounds as ``YYYY-MM-DD`` (the stats and face routes compare whole days); ``ValueError`` on a time
+    or on an end before the start."""
+    since = to_day_granularity(date_from) if date_from is not None else None
+    until = to_day_granularity(date_to) if date_to is not None else None
+    refuse_reversed_dates(since, until)
+    return since, until
 
 
 def compact_photo(photo: dict, extra_fields: tuple = ()) -> dict:
@@ -222,8 +239,17 @@ def _list_result(upstream: dict, extra_fields: tuple = ()) -> dict:
         if key in body:
             data[key] = body[key]
     if body.get("error"):
-        return err("upstream_error", str(body["error"]))
+        return unavailable(str(body["error"]))
     return ok(data)
+
+
+def _name_the_categories(result: dict, category: Optional[str], total: Any) -> None:
+    """Say so when nothing (no ``total``) matched a category the configuration does not have.
+
+    Never a refusal: photos keep the category of an older configuration until they are scored again.
+    """
+    if category and category not in CATEGORY_NAMES and result["ok"] and not total:
+        result["note"] = f"{category!r} is not a configured category. The configured ones are: {', '.join(CATEGORY_NAMES)}."
 
 
 def _attach_similarity(rows: list[dict], similarity: dict) -> None:
@@ -312,6 +338,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             upstream = await client.call(grant, "search_photos", query=query,
                                          timeout=settings["call_timeout_s"])
             result = _list_result(upstream, tuple(fields or ()))
+            _name_the_categories(result, merged.get("category"), result.get("data", {}).get("total"))
             if show:
                 await show_result(result, resolved, settings, tab_id, first_page=page == 1,
                                   patch_or_reason=relay.search_patch(merged, sort, sort_direction),
@@ -357,7 +384,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                 return upstream
             body = upstream["data"] or {}
             if body.get("error"):
-                return err("upstream_error", str(body["error"]))
+                return unavailable(str(body["error"]))
             hits = body.get("photos", [])
             similarity = {p["path"]: p.get("similarity") for p in hits}
             candidates = len(hits)
@@ -385,6 +412,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             _attach_similarity(result["data"]["rows"], similarity)
             result["data"]["candidates"] = candidates
             result["data"]["filtered_out"] = candidates - len(kept)
+            _name_the_categories(result, getattr(filters, "category"), len(kept))
             if candidates >= SEMANTIC_CANDIDATES and len(kept) < limit:
                 result["data"]["note"] = (
                     f"Only the {SEMANTIC_CANDIDATES} best semantic matches were filtered; more matching "
@@ -429,6 +457,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                                            timeout=settings["call_timeout_s"])
                 if marked["ok"] and isinstance(marked["data"], dict):
                     upstream["data"]["objects"] = marked["data"].get("objects", [])
+                else:
+                    upstream["note"] = OBJECTS_NOT_READ
+                upstream["data"] = {key: value for key, value in upstream["data"].items() if value is not None}
             return with_target(upstream, meta)
         return await run_tool(ctx, "get_photo", handler)
 
@@ -498,6 +529,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             result = ok({"rows": [compact_photo(p, extra) | {"similarity": p.get("similarity")} for p in photos],
                          "total": body.get("total", len(photos)), "offset": offset,
                          "has_more": bool(body.get("has_more"))})
+            if body.get("message") in CANNOT_COMPARE:
+                result["note"] = CANNOT_COMPARE[body["message"]]
             if show:
                 await show_result(result, resolved, settings, tab_id, first_page=offset == 0,
                                   patch_or_reason=(relay.similar_patch(path, mode, min_similarity), None),
@@ -529,13 +562,15 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         ctx: Context,
         query: Annotated[Optional[str], Field(max_length=100)] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 48,
+        page: Annotated[int, Field(ge=1, le=100000)] = 1,
         include_hidden: bool = False,
         show: Annotated[bool, Field(description=SHOW_LIST_DESCRIPTION)] = False,
         tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
+            size = min(limit, settings["max_rows"])
             upstream = await client.call(grant, "list_persons", query={
-                "search": query or "", "per_page": limit, "include_hidden": include_hidden},
+                "search": query or "", "page": page, "per_page": size, "include_hidden": include_hidden},
                 timeout=settings["call_timeout_s"])
             if not upstream["ok"]:
                 return upstream
@@ -543,10 +578,13 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             rows = [{k: p.get(k) for k in ("id", "name", "face_count")}
                     | ({"hidden": bool(p.get("is_hidden"))} if include_hidden else {})
                     for p in body.get("persons", [])]
-            result = ok({"rows": rows, "total": body.get("total", len(rows))})
+            total = body.get("total", len(rows))
+            result = ok({"rows": rows, "total": total, "page": page, "per_page": size,
+                         "has_more": page * size < total})
             if show:
                 await show_list(registry, result, resolved, settings, tab_id, "/persons",
-                                {"search": query or "", **({"include_hidden": True} if include_hidden else {})})
+                                {"search": query or "", **({"include_hidden": True} if include_hidden else {})},
+                                first_page=page == 1)
             return result
         return await run_tool(ctx, "list_persons", handler)
 
@@ -554,20 +592,25 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
 
     async def list_albums(
         ctx: Context, query: Annotated[Optional[str], Field(max_length=100)] = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 100,
+        page: Annotated[int, Field(ge=1, le=100000)] = 1,
         show: Annotated[bool, Field(description=SHOW_LIST_DESCRIPTION)] = False,
         tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
+            size = min(limit, settings["max_rows"])
             upstream = await client.call(grant, "list_albums", query={
-                "search": query or "", "per_page": 100}, timeout=settings["call_timeout_s"])
+                "search": query or "", "page": page, "per_page": size}, timeout=settings["call_timeout_s"])
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}
             rows = [{k: a.get(k) for k in ("id", "name", "description", "is_smart", "photo_count")}
                     for a in body.get("albums", [])]
-            result = ok({"rows": rows, "total": body.get("total", len(rows))})
+            result = ok({"rows": rows, "total": body.get("total", len(rows)), "page": page, "per_page": size,
+                         "has_more": bool(body.get("has_more"))})
             if show:
-                await show_list(registry, result, resolved, settings, tab_id, "/albums", {"search": query or ""})
+                await show_list(registry, result, resolved, settings, tab_id, "/albums", {"search": query or ""},
+                                first_page=page == 1)
             return result
         return await run_tool(ctx, "list_albums", handler)
 
@@ -588,7 +631,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]
-            given = {"date_from": date_from, "date_to": date_to, "category": category, "year": year,
+            given = {"date_from": date_from, "date_to": date_to,
+                     "category": None if category is None else configured_type(category), "year": year,
                      "month": month, "x": x, "y": y, "group_by": group_by, "min_samples": min_samples}
             refused = [key for key, value in given.items()
                        if value is not None and key not in STATS_KIND_PARAMS[kind]]
@@ -612,7 +656,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                 basis = {"total_photos": "photos you can see within date_from/date_to and category (every date and category when none is given); hide toggles ignored, rejected photos included",
                          "type_counts": "hide toggles applied (rejected, bursts ... hidden); date_from/date_to "
                                         "and category are ignored"}
-                return ok({"type_counts": counts["data"], "overview": {**overview["data"], "basis": basis}})
+                result = ok({"type_counts": counts["data"], "overview": {**overview["data"], "basis": basis}})
+                _name_the_categories(result, given["category"], overview["data"].get("total_photos"))
+                return result
             bad = _stats_params_error(kind, year, x, y, group_by)
             if bad is not None:
                 return bad
@@ -620,7 +666,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             upstream = await client.call(grant, f"library_stats.{kind}", query=query, timeout=timeout)
             if not upstream["ok"]:
                 return upstream
-            return _stats_result(upstream["data"])
+            result = _stats_result(upstream["data"])
+            _name_the_categories(result, given["category"], _holds_rows(result["data"]))
+            return result
         return await run_tool(ctx, "library_stats", handler)
 
     library_stats.__annotations__["kind"] = StatsKind
@@ -718,7 +766,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
     add(get_photo, "get_photo",
         "Full detail of one photo by its path, including `objects`: the labelled boxes the user drew "
         "on it to point at something (for example label \"remove\"), as [x1, y1, x2, y2] fractions of the "
-        "image. " + READ_SELECTION_RULE.format(
+        "image. A key that is missing has no value for this photo, unless a `note` says it could not be read. " + READ_SELECTION_RULE.format(
             what="`path`", how="exactly one photo must be selected"))
     add(get_thumbnail, "get_thumbnail",
         "Look at one photo: its thumbnail as an image (size 160 to 640, default 512; a smaller size is "
@@ -742,7 +790,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         " A person with no centroid yet answers invalid_input.")
     add(similar_photos, "similar_photos",
         "Photos similar to one photo (visual or colour); pass `offset` to page when has_more is true. "
-        "`min_similarity` (0 to 1) sets the floor" + over_mcp(" the route and the shown view both use") + ". " + SHOW_RULE)
+        "`min_similarity` (0 to 1) sets the floor" + over_mcp(" the route and the shown view both use") + ". A `note` "
+        "says when this photo cannot be compared at all. " + SHOW_RULE)
     add(filter_options, "filter_options",
         "List the vocabulary a filter accepts (cameras, lenses, tags, persons, patterns, "
         "categories, narrative_moments, junk_kinds, metric_ranges). `query` narrows the "
@@ -752,10 +801,10 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "dropdown cap. That cap alone does not set the flag on unfiltered lists; "
         "the tool still flags results it trims to its own limits.")
     add(list_persons, "list_persons",
-        "Recognised people, optionally filtered by name. " + _show_page_rule("/persons")
+        "Recognised people, optionally filtered by name. " + NEXT_PAGE_RULE + _show_page_rule("/persons")
         + " The page takes `include_hidden` too.")
     add(list_albums, "list_albums",
-        "Albums the token's owner can see. " + _show_page_rule("/albums") + " To open one album, use ui_open_album.")
+        "Albums the token's owner can see. " + NEXT_PAGE_RULE + _show_page_rule("/albums") + " To open one album, use ui_open_album.")
     add(library_stats, "library_stats",
         "Library statistics, read-only. kind='overview' (default) is the size, type counts and score "
         "overview; the other kinds are the Stats page's data: " + ", ".join(STATS_KINDS[1:]) + ". "
@@ -824,6 +873,18 @@ def _cut_lists(value: Any, depth: int = 0) -> tuple[Any, bool]:
             cut = cut or inner
         return out_dict, cut
     return value, False
+
+
+def _holds_rows(data: Any) -> bool:
+    """Whether a statistics answer found anything: its ``labels`` when it has them, else an entry in any list.
+
+    A grouped correlation gives the metric names back in a list even when it found nothing.
+    """
+    if isinstance(data, dict):
+        if "labels" in data:
+            return bool(data["labels"])
+        return any(_holds_rows(item) for item in data.values())
+    return isinstance(data, list) and bool(data)
 
 
 def _stats_result(data: Any) -> dict:

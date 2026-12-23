@@ -65,9 +65,16 @@ def _history_row(entry: dict) -> dict:
             "undoable": not (entry["reverted"] or entry["superseded"])}
 
 
+# A shifted photo can enter the next part's dates; that part would then move it again.
+SPLIT_A_SHIFT = ("split by `path_prefix` or `camera`, which a shift does not change. By dates, each day in "
+                 "one part only (`date_from` and `date_to` both count), each part once and in this order: the latest "
+                 "part first when `offset_seconds` is positive, the earliest first when it is negative; otherwise a "
+                 "photo is shifted twice")
+
+
 def register_organize_tools(server: MCPServer, client: InternalClient, registry: TabRegistry) -> None:
     async def previewed(grant, resolved, settings, tool: str, change: dict, scope: dict, *, dry_run: bool,
-                        confirm: Optional[str], preview_flag: Optional[dict] = None) -> dict:
+                        confirm: Optional[str], preview_flag: Optional[dict] = None, split_how: str = "") -> dict:
         """The dry run or the confirmed real run of one of the viewer's preview-then-apply batch routes."""
         refusal, body, meta = await resolve_target(client, registry, grant, resolved, settings, path_cap=BATCH_CAP, **scope)
         if refusal is not None:
@@ -76,7 +83,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         chosen = (scope["expected_count"] - len(set(scope["exclude"] or ())) if scope["filters"] is not None
                   else (meta or {}).get("count"))
         if isinstance(chosen, int) and chosen > BATCH_CAP:
-            return _too_large(chosen, BATCH_CAP)
+            return _too_large(chosen, BATCH_CAP, split_how)
         timeout = settings["call_timeout_s"]
         body = {**body, **change}
         preview = await client.call(grant, f"{tool}.preview", json={**body, **(preview_flag or {})}, timeout=timeout)
@@ -138,7 +145,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                 grant, resolved, settings, "set_capture_dates", change,
                 {"paths": paths, "filters": filters, "exclude": exclude, "expected_count": expected_count,
                  "target": target, "tab_id": tab_id},
-                dry_run=dry_run, confirm=confirm)
+                dry_run=dry_run, confirm=confirm, split_how=f": {SPLIT_A_SHIFT}" if set_date is None else "")
         return await run_tool(ctx, "set_capture_dates", handler, write=True)
 
     async def reset_from_file(ctx: Context, path: PhotoPath,
@@ -227,7 +234,8 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
     add_write_tool(server, set_capture_dates, "set_capture_dates",
                    "Correct when photos were taken. `offset_seconds` shifts every dated photo (a camera clock one "
                    "hour slow: 3600). `set_date` (YYYY-MM-DD HH:MM:SS) fills photos with no usable date and never "
-                   "replaces one. The image files are not touched." + undo + scope
+                   "replaces one. The image files are not touched. More photos than one call takes: " + SPLIT_A_SHIFT + "."
+                   + undo + scope
                    + destructive_note("the counts and `samples`", "the photos change"), filtered=True)
     add_write_tool(server, reset_from_file, "reset_from_file",
                    "Drop one photo's hand-set `location` or `capture_date` and read it from the image file again; a "

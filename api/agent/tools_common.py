@@ -8,7 +8,8 @@ from pydantic import AfterValidator, Field
 from typing_extensions import TypeAliasType
 
 from api.models.common import SQLITE_MAX_INT
-from api.models.gallery import GalleryParams
+from api.models.gallery import PERSON_FILTER_LIMIT, GalleryParams, person_filter_ids
+from api.types import TYPE_FILTERS
 
 # The id of a person, face, album or snapshot. SQLite cannot take a larger one.
 RowId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
@@ -48,6 +49,37 @@ CORE_TOOLS = frozenset({
 
 
 _INPAGE_TEXT: dict[str, str] = {}
+
+
+def refuse_reversed_dates(date_from: Optional[str], date_to: Optional[str]) -> None:
+    """``ValueError`` when the range ends before it starts: the routes answer it with zeros."""
+    if date_from and date_to and date_from > date_to:
+        raise ValueError(f"date_from ({date_from}) is after date_to ({date_to})")
+
+
+_CONFIGURED_TYPES = {name.casefold(): name for name in TYPE_FILTERS}
+CATEGORY_NAMES = tuple(name for name, rule in TYPE_FILTERS.items() if "category" in rule)
+
+
+def configured_type(value: str) -> str:
+    """The configured spelling of a category or photo type: the gallery compares them exactly."""
+    return _CONFIGURED_TYPES.get(value.casefold(), value)
+
+
+def known_type(value: str) -> str:
+    name = configured_type(value)
+    if name and name not in TYPE_FILTERS:
+        raise ValueError(f"not a configured category or photo type; use one of: {', '.join(TYPE_FILTERS)}")
+    return name
+
+
+def person_ids(value: str) -> str:
+    try:
+        person_filter_ids(value)
+    except ValueError:
+        raise ValueError(f"takes a person's id, or up to {PERSON_FILTER_LIMIT} separated by commas, never a name; "
+                         "list_persons finds the id of a name") from None
+    return value
 
 
 def over_mcp(text: str, inpage: str = "") -> str:

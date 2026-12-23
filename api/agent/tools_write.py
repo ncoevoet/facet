@@ -88,8 +88,8 @@ TabId = Annotated[Optional[str], Field(pattern=TAB_ID_PATTERN)]
 NO_PATHS_ERROR = "Name at least one path"
 
 
-def _too_large(count: int, cap: int) -> dict:
-    return err("too_large", f"{count} paths exceeds the cap of {cap} for this tool; split the call")
+def _too_large(count: int, cap: int, how: str = "") -> dict:
+    return err("too_large", f"{count} paths exceeds the cap of {cap} for this tool; split the call{how}")
 
 
 def _scope_filters(filters: Any) -> dict:
@@ -514,7 +514,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "album and fills it in the same call (`added`, `skipped`: paths not in the library). A smart album stores no "
         "hide toggles (the album page applies the viewer's own), only filters the gallery sidebar has a field for "
         "(`unsupported_filters` names the rest), and the result's `photo_count` is its true size now; "
-        "`list_albums` reports 0 for smart albums.", filtered=True, idempotent=False)
+        "`list_albums` reports `photo_count` null for smart albums.", filtered=True, idempotent=False)
     add(album_add_photos, "album_add_photos",
         f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection" +
         OR_TAB_ID + "). Already-present photos are ignored.")
