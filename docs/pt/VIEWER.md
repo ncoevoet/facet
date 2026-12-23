@@ -1598,10 +1598,14 @@ Corrija um relógio de câmera errado. No modo de edição, escolha **Corrigir d
 **O que muda.**
 
 - A hora da câmera é deslocada como está: sem lógica de fuso horário nem de horário de verão.
+- A hora própria da câmera é mantida. Antes da primeira correção de uma foto, o Facet a copia à parte; uma correção posterior nunca a sobrescreve. Na própria página, uma foto corrigida mostra **Hora corrigida** com a correção, como **(+3m)**, e abaixo **Hora da câmara** (**não registada** para uma foto corrigida antes de o Facet a guardar, até que uma nova varredura a obtenha do arquivo). Se uma foto assim foi corrigida duas vezes antes da atualização, e **Gravar metadados no arquivo** foi executado entre as duas, o arquivo contém a primeira correção e a nova varredura a registra como hora da câmera: o Facet não consegue distinguir as duas. A tabela de prévia lista a hora da câmera de cada foto.
+- A ordenação, os filtros, a linha do tempo, as cenas e as rajadas usam a hora corrigida.
 - Só são suportadas datas completas `YYYY:MM:DD HH:MM:SS` ou `YYYY-MM-DD[T ou espaço]HH:MM:SS`. Um deslocamento ignora datas desconhecidas, só com a data, com fuso/subsegundos e inválidas; uma hora exata definida sem referência preenche apenas essas e ignora toda foto com data.
 - As datas corrigidas sobrevivem a novas varreduras e a exportações incrementais do banco de dados do visualizador.
-- **Usar a data do arquivo** remove a correção e relê o arquivo. Sem data no arquivo, a data de captura fica desconhecida.
+- **Usar data do ficheiro** remove a correção e relê o arquivo. Sem data no arquivo, a data de captura fica desconhecida. Quando o arquivo contém uma das correções da foto, porque **Gravar metadados no arquivo** a colocou lá, a foto recebe em vez disso a hora da câmera registrada.
+- Um deslocamento soma-se à hora que a foto tem agora. Quando algumas fotos selecionadas já têm uma correção, a prévia informa quantas, porque o deslocamento se soma à correção anterior. Uma hora exata informada para uma única foto substitui a hora dela, por isso não mostra esse aviso.
 - Aplicar uma correção nunca grava o original nem altera o horário do arquivo. A exportação XMP grava `exif:DateTimeOriginal`; **Gravar metadados no arquivo** também atualiza o EXIF `DateTimeOriginal` nos formatos suportados.
+- Todas as horas de captura são horas locais, com fuso horário desconhecido.
 - Os grupos de rajada e de sequência não são recalculados; execute a detecção de novo se precisar reagrupar.
 
 Endpoints: `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — veja [API.md](../API.md).

@@ -150,12 +150,17 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
   });
 
   it('says when a shift adds to photos that already carry a correction', async () => {
-    await create(); await flushPreview();
+    await create();
+    const status = root.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    await flushPreview();
     expect(root.querySelector('[data-already-corrected]')).toBeNull();
     await type(unit('minutes'), '5'); await settle();
     await flushPreview({ ...preview, already_corrected: 1 });
     expect(root.querySelector('[data-already-corrected]')?.textContent?.trim())
       .toBe('1 photo already has a corrected time: the shift adds to it.');
+    expect(root.querySelector('[role="status"]')).toBe(status);
+    expect(status!.contains(root.querySelector('[data-already-corrected]'))).toBe(true);
     await type(unit('minutes'), '6'); await settle();
     await flushPreview({ ...preview, already_corrected: 2 });
     expect(root.querySelector('[data-already-corrected]')?.textContent?.trim())
@@ -169,6 +174,15 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
     await flushPreview({ ...preview, already_corrected: 1 });
     expect(root.querySelector('table')).not.toBeNull();
     expect(root.querySelector('[data-already-corrected]')).toBeNull();
+  });
+
+  it('says a batch corrected from a reference photo adds to earlier corrections', async () => {
+    await create({ paths: ['/photo.jpg', '/b.jpg'], count: 2, reference: single.reference });
+    await flushPreview();
+    (root.querySelector('[data-mode="exact"]') as HTMLButtonElement).click(); await settle();
+    await type(root.querySelector('[data-exact]') as HTMLInputElement, '2024-01-01T00:03:00');
+    await flushPreview({ ...preview, already_corrected: 1 });
+    expect(root.querySelector('[data-already-corrected]')).not.toBeNull();
   });
 
   it('aborts a preview still in flight when the shift changes', async () => {

@@ -1601,10 +1601,14 @@ Beheben Sie eine falsch gehende Kamerauhr. Wählen Sie im Bearbeitungsmodus **Au
 **Was sich ändert.**
 
 - Die Kamerazeit wird unverändert verschoben: keine Zeitzonen- oder Sommerzeitlogik.
+- Die eigene Zeit der Kamera bleibt erhalten. Vor der ersten Korrektur eines Fotos legt Facet sie beiseite; eine spätere Korrektur überschreibt sie nie. Auf seiner eigenen Seite zeigt ein korrigiertes Foto **Korrigierte Zeit** mit der Korrektur, etwa **(+3m)**, und darunter **Kamerazeit** (**nicht erfasst** bei einem Foto, das korrigiert wurde, bevor Facet sie aufbewahrte, bis ein erneuter Scan sie aus der Datei ergänzt). Wurde ein solches Foto vor dem Upgrade zweimal korrigiert und dazwischen **Metadaten in Datei schreiben** ausgeführt, enthält die Datei die erste Korrektur, und der erneute Scan erfasst diese als Kamerazeit: Facet kann beide nicht unterscheiden. Die Vorschautabelle listet die Kamerazeit jedes Fotos auf.
+- Sortierung, Filter, Zeitleiste, Szenen und Serien verwenden die korrigierte Zeit.
 - Nur vollständige Daten der Form `YYYY:MM:DD HH:MM:SS` oder `YYYY-MM-DD[T oder Leerzeichen]HH:MM:SS` werden unterstützt. Eine Verschiebung überspringt unbekannte, reine Datums-, Zeitzonen-/Subsekunden- und ungültige Daten; eine genaue Zeit ohne Referenz füllt nur diese aus und überspringt jedes datierte Foto.
 - Korrigierte Daten überstehen erneute Scans und inkrementelle Exporte der Viewer-Datenbank.
-- **Dateidatum verwenden** entfernt die Korrektur und liest die Datei neu ein. Kein Dateidatum bedeutet ein unbekanntes Aufnahmedatum.
+- **Dateidatum verwenden** entfernt die Korrektur und liest die Datei neu ein. Kein Dateidatum bedeutet ein unbekanntes Aufnahmedatum. Enthält die Datei eine der Korrekturen des Fotos, weil **Metadaten in Datei schreiben** sie dort eingetragen hat, erhält das Foto stattdessen die erfasste Kamerazeit.
+- Eine Verschiebung wird zu der Zeit addiert, die ein Foto jetzt hat. Haben einige ausgewählte Fotos bereits eine Korrektur, nennt die Vorschau ihre Anzahl, weil die Verschiebung zur früheren Korrektur hinzukommt. Eine für ein einzelnes Foto eingegebene genaue Zeit ersetzt dessen Zeit und zeigt daher keinen solchen Hinweis.
 - Das Anwenden einer Korrektur schreibt nie das Original und ändert nicht dessen Dateizeit. Der XMP-Export schreibt `exif:DateTimeOriginal`; **Metadaten in Datei schreiben** aktualisiert in unterstützten Formaten auch EXIF `DateTimeOriginal`.
+- Alle Aufnahmezeiten sind lokale Uhrzeiten mit unbekannter Zeitzone.
 - Serien- und Sequenzgruppen werden nicht neu berechnet; führen Sie die Erkennung erneut aus, wenn Sie eine neue Gruppierung brauchen.
 
 Endpunkte: `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — siehe [API.md](../API.md).

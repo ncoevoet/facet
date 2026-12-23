@@ -126,12 +126,17 @@ function splitOffset(abs: number): OffsetParts {
           {{ reference.date }} → {{ referenceAfter() ?? '—' }}
         </p>
       }
-      @if (result(); as preview) {
-        <p role="status" class="my-3">{{ I18N.capture_date.counts | translate:{ changed: preview.changed, skipped: preview.skipped } }}</p>
-        @if (preview.already_corrected && warnsOfAddedShift()) {
-          <!-- A shift adds to the time a photo has now, so on a corrected photo it adds to the earlier correction. -->
-          <p class="text-sm mb-2 text-[var(--mat-sys-tertiary)]" data-already-corrected>{{ preview.already_corrected | pluralKey:I18N.capture_date.already_corrected_one:I18N.capture_date.already_corrected | translate:{ count: preview.already_corrected } }}</p>
+      <!-- One live region, rendered before its content changes, so the warning is announced with the counts. -->
+      <div role="status">
+        @if (result(); as preview) {
+          <p class="my-3">{{ I18N.capture_date.counts | translate:{ changed: preview.changed, skipped: preview.skipped } }}</p>
+          @if (preview.already_corrected && warnsOfAddedShift()) {
+            <!-- A shift adds to the time a photo has now, so on a corrected photo it adds to the earlier correction. -->
+            <p class="text-sm mb-2 text-[var(--mat-sys-tertiary)]" data-already-corrected>{{ preview.already_corrected | pluralKey:I18N.capture_date.already_corrected_one:I18N.capture_date.already_corrected | translate:{ count: preview.already_corrected } }}</p>
+          }
         }
+      </div>
+      @if (result(); as preview) {
         <p class="text-sm mb-2">{{ I18N.capture_date.samples | translate }}</p>
         <div class="overflow-x-auto"><table class="w-full text-sm">
           <thead><tr><th scope="col" class="text-left p-1">{{ I18N.capture_date.photo | translate }}</th><th scope="col" class="text-left p-1">{{ I18N.capture_date.camera_time | translate }}</th><th scope="col" class="text-left p-1">{{ I18N.capture_date.before | translate }}</th><th scope="col" class="text-left p-1">{{ I18N.capture_date.after | translate }}</th></tr></thead>

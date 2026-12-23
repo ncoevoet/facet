@@ -59,6 +59,7 @@ from db.camera_dates import attach_capture_times_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
+from api.shared_assets import CAPTURE_EDIT_FIELDS
 from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram, unpack_histograms
 from utils.sequence import BRACKET as BRACKET_KIND
 
@@ -960,15 +961,17 @@ async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared
 @router.get("/api/photo", response_model=Photo, response_model_exclude_unset=True)
 async def api_photo(
     path: str = Query(...),
-    token: Optional[str] = Query(None, description="Share token: hides the owner's manual tags"),
+    token: Optional[str] = Query(
+        None, description="Share token: hides the owner's manual tags and capture-time correction"),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Get a single photo by path (same shape as gallery items). Async.
 
     A request carrying a share ``token`` never receives ``manual_tags`` (they
-    are private annotations), whether or not the caller also holds an edition
-    session. The token is advisory here, only ever narrowing the response; the
-    shared-album list is the primary share surface.
+    are private annotations) nor how the capture time was corrected, whether or
+    not the caller also holds an edition session. The token is advisory here,
+    only ever narrowing the response; the shared-album list is the primary share
+    surface.
     """
     try:
         async with get_async_db() as conn:
@@ -1000,7 +1003,11 @@ async def api_photo(
             await cur.close()
             photo['category_override'] = override['category_override'] if override else None
             await attach_ai_edit_sources_async(conn, [photo])
-            await attach_capture_times_async(conn, [photo])
+            if token is None:
+                await attach_capture_times_async(conn, [photo])
+            else:
+                for key in CAPTURE_EDIT_FIELDS:
+                    photo.pop(key, None)
 
             # A deliberate model decline is evidence only for the stored scan
             # fingerprint, never a guess based on face_count or a NULL score.

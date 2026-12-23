@@ -38,7 +38,7 @@ from db.person_carry_over import forget_face_places, replace_photo_faces
 from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
-from db.camera_dates import fill_camera_dates
+from db.camera_dates import dates_after_reset, fill_camera_dates
 from db.tags import sync_photo_tags
 from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
@@ -3045,8 +3045,14 @@ class Facet:
                 functools.partial(res.get, 'thumbnail'), only_named=res['path'] not in unknown_faces)}
             forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
+            # A file can still hold a correction its photo no longer has: such a photo keeps its
+            # camera time. Known before the save, so that the stored date does not change twice,
+            # which would block an undo of an earlier date change.
+            kept_dates = dates_after_reset(conn, {res['path']: res.get('date_taken') for res in results})
             # Batch insert photos
             for res in results:
+                if res['path'] in kept_dates:
+                    res['date_taken'] = kept_dates[res['path']]
                 # Optional extended-IQA columns default to NULL for callers/passes
                 # that did not compute them (named-param INSERT needs every key).
                 res.setdefault('qrealign_score', None)

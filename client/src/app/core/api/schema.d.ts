@@ -3297,9 +3297,10 @@ export interface paths {
          * @description Get a single photo by path (same shape as gallery items). Async.
          *
          *     A request carrying a share ``token`` never receives ``manual_tags`` (they
-         *     are private annotations), whether or not the caller also holds an edition
-         *     session. The token is advisory here, only ever narrowing the response; the
-         *     shared-album list is the primary share surface.
+         *     are private annotations) nor how the capture time was corrected, whether or
+         *     not the caller also holds an edition session. The token is advisory here,
+         *     only ever narrowing the response; the shared-album list is the primary share
+         *     surface.
          */
         get: operations["api_photo_api_photo_get"];
         put?: never;
@@ -17401,7 +17402,7 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
-                /** @description Share token: hides the owner's manual tags */
+                /** @description Share token: hides the owner's manual tags and capture-time correction */
                 token?: string | null;
             };
             header?: never;

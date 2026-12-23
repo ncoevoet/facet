@@ -30,6 +30,7 @@ from api.routers.gallery import COLOR_TEMPS, EXIF_RANGE_COLUMNS, QUALITY_TIERS
 from api.types import TYPE_FILTERS
 from api.config import CORRELATION_X_AXES, CORRELATION_Y_METRICS, VIEWER_CONFIG
 from api.db_helpers import PHOTO_BASE_COLS, PHOTO_OPTIONAL_COLS, to_day_granularity
+from db import camera_dates
 from metric_columns import SCORE_RANGE_COLUMNS
 
 HIDE_DEFAULT_KEYS = ("hide_blinks", "hide_bursts", "hide_duplicates", "hide_brackets", "hide_panoramas",
@@ -120,7 +121,7 @@ PHOTO_FIELDS = tuple(dict.fromkeys(
     c for c in (*PHOTO_BASE_COLS, *PHOTO_OPTIONAL_COLS, "learned_score")
     if c not in COMPACT_KEYS and c not in TRIMMED_KEYS and c not in BLOB_COLUMNS))
 # Keys the gallery routes compute per row rather than select (db/camera_dates.py).
-DERIVED_FIELDS = ("date_taken_camera", "time_correction", "time_correction_seconds")
+DERIVED_FIELDS = tuple(camera_dates.EMPTY)
 # Row keys are accepted as no-ops so an agent that lists them is not refused.
 ACCEPTED_FIELDS = (*PHOTO_FIELDS, *DERIVED_FIELDS, *COMPACT_KEYS, *TRIMMED_KEYS)
 MetricField: Any = operator.getitem(Literal, ACCEPTED_FIELDS)
