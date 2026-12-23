@@ -688,6 +688,30 @@ inutilizable).
 > advertencia pero no puede impedirlo: ejecuta los trabajos de biblioteca desde una sola máquina a la vez. NFS entre
 > clientes Linux no se ve afectado.
 
+### Actualizar desde la 1.33 o anterior
+
+Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo o
+`python database.py` que abre una base de datos anterior las traslada, una sola vez. Con 127.000 fotos
+(15 GB) tardó 2 min 15 s en un SSD; un disco duro o una unidad de red tardan más.
+
+1. **Detén todos los visores y escaneos** que usan la base de datos, en todas las máquinas.
+2. **Copia la base de datos.** Un Facet anterior ya no puede escanear una biblioteca actualizada y la muestra
+   sin miniaturas, así que para volver atrás hace falta esa copia.
+3. Ejecuta `python database.py` o inicia el nuevo visor.
+
+- **Espacio en disco:** junto a la base de datos deben quedar libres 30 KB por foto más 256 MB. Con menos,
+  no se mueve ninguna miniatura y el registro indica cuánto hace falta.
+- **Mientras tanto** el visor muestra una página de progreso y no responde a nada más. `/health` informa de
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
+  `progress` en porcentaje).
+- **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
+- **Las vistas previas** (`--dry-run`) nunca mueven las miniaturas. Las de tareas sobre fotos que ya están en
+  la base de datos, como `--detect-junk` o `--import-sidecars`, se detienen con una más antigua y piden antes
+  esta actualización. La vista previa de un escaneo sí añade las columnas, tablas e índices que faltan:
+  copia antes la base de datos.
+- **Las bases de datos exportadas para el visor** se actualizan igual, con su propio visor o con
+  `python database.py --db <archivo>`. Hasta entonces, un `--export-viewer-db` incremental las rechaza.
+
 ### Arranque del visor e índices de la galería
 
 El primer inicio tras una actualización desde la 1.20 construye los índices de la galería que faltan
@@ -713,9 +737,7 @@ Si en cambio los construye el visor:
 - Con `--workers N`, un worker construye y los demás sirven.
 - En Docker, el `start_period` de 30 s del healthcheck no necesita cambios: `/health` responde durante la construcción.
 
-En un SQLite anterior a la 3.48.0 (la imagen de CPU incluye la 3.46.1), la detección de panorámicas no puede leer
-solo del nuevo índice; no se midió su rapidez ahí. En un SQLite distinto de la 3.51,
-las fotos con marcas de tiempo idénticas pueden agruparse de otro modo en la primera pasada de ráfagas tras
+En un SQLite distinto de la 3.51, las fotos con marcas de tiempo idénticas pueden agruparse de otro modo en la primera pasada de ráfagas tras
 la actualización (consulta el CHANGELOG).
 
 > **Advertencia:** copia o reemplaza la base de datos solo después de detener el visor. Mientras se ejecuta,

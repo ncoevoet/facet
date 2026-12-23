@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet konnte nicht prüfen, ob ein Scan läuft. Warten Sie auf das Ende aller Scans, beenden Sie Facet und installieren Sie das Update manuell.",
       "viewer_busy": "Facet startet oder beendet gerade seinen Viewer. Versuchen Sie es gleich noch einmal."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet aktualisiert Ihre Bibliothek. Das geschieht einmal und dauert bei einer großen Bibliothek einige Minuten. Danach öffnet diese Seite die Galerie.",
+    "running": "Die Vorschaubilder werden verschoben. Es geht nichts verloren, wenn Sie Facet beenden: Beim nächsten Start geht es dort weiter.",
+    "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
+    "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
+    "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."
   }
 }

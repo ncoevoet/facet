@@ -1,7 +1,7 @@
 """How a photo page is ordered and read, so the index of the sort does the work.
 
-``photos`` holds each thumbnail inline, so every row read or sorted that is not on the page
-is expensive. Ties are broken by whatever the sort's own index holds next, and the number of
+``photos`` holds the embeddings inline, so every row read or sorted that is not on the page
+costs pages of its own. Ties are broken by whatever the sort's own index holds next, and the number of
 matching photos decides whether that index or a filter's index is read.
 """
 import re

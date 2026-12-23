@@ -25,6 +25,7 @@ from api.config import VIEWER_CONFIG
 from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.path_validation import resolve_photo_disk_path
 from api.read_pool import get_read_db
+from db.thumbnails import get_thumbnail as stored_thumbnail, thumbnail_sql
 from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
 from utils.image_transforms import padded_face_bbox
 
@@ -328,7 +329,8 @@ def get_thumbnail(
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
     with get_read_db() as conn:
         row = conn.execute(
-            f"SELECT thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
+            f"SELECT {thumbnail_sql()} AS thumbnail, sequence_kind, preview_revision "
+            f"FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
 
@@ -401,7 +403,7 @@ def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
     with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2,
-                   f.face_thumbnail, p.thumbnail,
+                   f.face_thumbnail, {thumbnail_sql('p')} AS thumbnail,
                    COALESCE(f.manual_width, p.image_width) AS frame_width,
                    COALESCE(f.manual_height, p.image_height) AS frame_height
             FROM faces f
@@ -486,9 +488,9 @@ def person_thumbnail(
 def _stored_thumbnail_response(path, request, vary_accept=False):
     """Serve the stored thumbnail as a stand-in for an unavailable original."""
     with get_read_db() as conn:
-        row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
-    if row and row['thumbnail']:
-        return _cached_image_response(row['thumbnail'], request, vary_accept=vary_accept)
+        thumbnail = stored_thumbnail(conn, path)
+    if thumbnail:
+        return _cached_image_response(thumbnail, request, vary_accept=vary_accept)
     return Response(content="Not found", status_code=404, headers=_private_image_headers(vary_accept=vary_accept))
 
 

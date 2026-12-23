@@ -56,7 +56,7 @@ EXPECTED_REGISTRY = {
     # post-scan reads' columns ride after the cover tuple); see test_post_scan_indexes.py.
     'idx_date_asc_cover':
         f"date_taken ASC, path, {_C}, camera_model, focal_length, f_stop, shutter_speed, iso, "
-        "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, length(thumbnail)",
+        "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, thumbnail_bytes",
     'idx_gallery_category': f"category, aggregate DESC, path, {_C}",
     'idx_gallery_camera': f"camera_model, aggregate DESC, path, {_C}, lens_model",
     'idx_star_rating_path': "star_rating DESC, path",

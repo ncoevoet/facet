@@ -688,6 +688,30 @@ inutilisable).
 > avertissement mais ne peut pas l'empêcher : lancez les travaux de bibliothèque depuis une seule machine à la fois. NFS entre
 > clients Linux n'est pas concerné.
 
+### Mise à niveau depuis la 1.33 ou une version antérieure
+
+Les miniatures ont désormais leur propre table. Le premier démarrage de la visionneuse, scan ou
+`python database.py` qui ouvre une base plus ancienne les déplace, une seule fois. Pour 127 000 photos
+(15 Go), cela a pris 2 min 15 s sur un SSD ; un disque dur ou un lecteur réseau prend plus de temps.
+
+1. **Arrêtez toutes les visionneuses et tous les scans** qui utilisent la base, sur toutes les machines.
+2. **Copiez la base de données.** Un Facet plus ancien ne peut plus scanner une bibliothèque mise à niveau et
+   l'affiche sans miniatures : revenir en arrière demande cette copie.
+3. Lancez `python database.py`, ou démarrez la nouvelle visionneuse.
+
+- **Espace disque :** 30 Ko par photo plus 256 Mo doivent être libres à côté de la base. Avec moins,
+  aucune miniature n'est déplacée et le journal indique ce qu'il faut.
+- **Pendant ce temps**, la visionneuse affiche une page de progression et ne répond à rien d'autre. `/health`
+  renvoie `library_upgrade` (`state` : `waiting`, `running`, `no_space`, `failed` ou `ready` ;
+  `progress` en pourcentage).
+- **Interrompue ?** Le démarrage suivant reprend où elle en était.
+- **Les aperçus** (`--dry-run`) ne déplacent jamais les miniatures. Ceux des tâches sur des photos déjà dans
+  la base, comme `--detect-junk` ou `--import-sidecars`, s'arrêtent avec une base plus ancienne et demandent
+  d'abord cette mise à niveau. L'aperçu d'un scan ajoute toujours les colonnes, tables et index manquants :
+  copiez la base avant.
+- **Les bases exportées pour la visionneuse** sont mises à niveau de la même façon, par leur propre visionneuse
+  ou par `python database.py --db <fichier>`. D'ici là, un `--export-viewer-db` incrémental les refuse.
+
 ### Démarrage de la visionneuse et index de la galerie
 
 Le premier démarrage après une mise à niveau depuis la 1.20 construit les index de galerie manquants
@@ -713,9 +737,7 @@ Si la visionneuse les construit à la place :
 - Avec `--workers N`, un worker construit et les autres servent.
 - Sous Docker, le `start_period` de 30 s du healthcheck n'a pas besoin d'être modifié : `/health` répond pendant la construction.
 
-Sur un SQLite antérieur à 3.48.0 (l'image CPU embarque 3.46.1), la détection de panoramas ne peut pas lire
-depuis le nouvel index seul ; sa vitesse n'y a pas été mesurée. Sur un SQLite autre que 3.51,
-des photos portant des horodatages identiques peuvent être groupées autrement lors de la première passe de rafales après
+Sur un SQLite autre que 3.51, des photos portant des horodatages identiques peuvent être groupées autrement lors de la première passe de rafales après
 la mise à niveau (voir le CHANGELOG).
 
 > **Avertissement :** ne copiez ou ne remplacez la base qu'après avoir arrêté la visionneuse. Tant qu'elle tourne,

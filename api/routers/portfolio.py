@@ -22,6 +22,7 @@ from api.db_helpers import get_visibility_clause
 from api.path_validation import resolve_photo_disk_path
 from api.routers.albums import _check_album_access
 from api.routers.export import _validate_target_dir_required
+from db.thumbnails import thumbnail_sql
 from processing.portfolio_export import PortfolioOptions, export_portfolio
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def _album_photo_rows(conn, album_id, user_id):
     scope_sql, params = _album_photo_scope(album_id, user_id)
     return conn.execute(
         "SELECT photos.path AS path, photos.caption AS caption, "
-        "photos.date_taken AS date_taken, photos.thumbnail AS thumbnail "
+        f"photos.date_taken AS date_taken, {thumbnail_sql()} AS thumbnail "
         f"{scope_sql} "
         "ORDER BY ap.position ASC",
         params,

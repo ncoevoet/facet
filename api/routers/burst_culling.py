@@ -44,6 +44,7 @@ from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBod
 from processing.burst_score import burst_weights_from_config, compute_burst_score
 from db.stats_cache import cache_stats_best_effort
 from utils.date_utils import parse_date
+from db.thumbnails import thumbnail_sql
 from db.sequence_overrides import (
     clear_sequence_overrides, existing_group_key, set_sequence_overrides,
 )
@@ -1664,7 +1665,7 @@ def api_culling_group_subjects(
         vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
-            f"SELECT path, thumbnail, subject_bbox, subject_sharpness, subject_prominence "
+            f"SELECT path, {thumbnail_sql()} AS thumbnail, subject_bbox, subject_sharpness, subject_prominence "
             f"FROM photos WHERE path IN ({{placeholders}}) AND {vis_sql}",
             paths, after=vis_params,
         ))

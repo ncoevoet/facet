@@ -24,6 +24,7 @@ from api.database import get_db
 from api.path_validation import resolve_photo_disk_path
 from api.token_auth import TokenFailureLimiter, require_static_token_throttled
 from api.types import JUNK_NOT_JUNK
+from db.thumbnails import thumbnail_sql
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ _ID_SEP = "."
 _BEARER_SCHEME = "bearer"
 
 _META_COLS = "rowid, caption, date_taken, image_width, image_height, preview_revision"
-_RENDER_COLS = "rowid, path, thumbnail, image_width, image_height"
+_RENDER_COLS = f"rowid, path, {thumbnail_sql()} AS thumbnail, image_width, image_height"
 
 _IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
@@ -193,7 +194,7 @@ def _sample(cfg: dict, count: int, columns: str):
     where, params = _curation_clause(cfg)
     pool = max(count, count * _POOL_MULTIPLIER)
     sql = (
-        f"SELECT {columns} FROM ("
+        f"SELECT * FROM ("
         f" SELECT {columns} FROM photos WHERE {where}"
         f" ORDER BY aggregate DESC LIMIT ?"
         f") ORDER BY RANDOM() LIMIT ?"
@@ -291,7 +292,7 @@ def frame_image(
     where, params = _curation_clause(cfg)
     with get_db() as conn:
         row = conn.execute(
-            f"SELECT path, thumbnail FROM photos WHERE rowid = ? AND {where}",
+            f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE rowid = ? AND {where}",
             (rowid, *params),
         ).fetchone()
     if not row:

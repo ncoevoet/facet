@@ -4,7 +4,7 @@ A stored thumbnail is a *baked* artifact. When the RAW display profile changed
 (camera-embedded preview first, faithful demosaic as fallback — see
 ``utils.image_loading.load_display_image``), every thumbnail already in the
 database stayed on the old, exposure-equalizing rendering. ``/image`` renders on
-the fly and self-corrects; the gallery grid reads ``photos.thumbnail`` and does
+the fly and self-corrects; the gallery grid reads ``photo_thumbnails`` and does
 not. This column says which rows are still on the wrong rendering, so the
 migration can be reported and resumed instead of forcing a full rescan.
 
