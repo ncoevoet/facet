@@ -1554,7 +1554,7 @@ _existing_columns_cache = None
 _existing_columns_lock = threading.Lock()
 
 # Cache for photo type counts: {(hide toggles, account, scope): (expires, types)}
-_photo_types_cache = {'data': {}}
+_photo_types_cache: dict[str, dict[tuple, tuple[float, list]]] = {'data': {}}
 _photo_types_lock = threading.Lock()
 
 # Cache for COUNT query results (avoids repeated full-table scans)
