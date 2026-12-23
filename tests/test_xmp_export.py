@@ -546,7 +546,7 @@ class TestExiftoolVersionGuard:
 
         monkeypatch.setattr(xe.subprocess, 'run', probe)
         monkeypatch.setattr(xe, '_read_export_state',
-                            lambda *args, **kwargs: xe.ExportState({}, [], [], False, None))
+                            lambda *args, **kwargs: xe.ExportState({}, [], [], None))
         rating = XmpRating(star_rating=4, regions=[FaceRegion.from_bbox('Ada', 1, 1, 4, 4, 10, 10)])
         target = str(tmp_path / 'new.xmp')
         first = xe._exiftool_write_args(target, rating, '/same/exiftool', timeout=1)

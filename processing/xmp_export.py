@@ -230,6 +230,8 @@ class XmpRating:
     date_manually_set: bool = False
     # The camera's own capture time (equals date_taken while not corrected).
     date_taken_camera: str | None = None
+    # The hand corrections an uncorrected photo had before, as this library knows them.
+    past_corrections: list[str] = field(default_factory=list)
     gps_manually_set: bool = False
     gps_latitude: float | None = None
     gps_longitude: float | None = None
@@ -263,6 +265,7 @@ class XmpRating:
             date_taken=data.get("date_taken"),
             date_manually_set=bool(data.get("date_manually_set") or 0),
             date_taken_camera=data.get("date_taken_camera"),
+            past_corrections=list(data.get("past_corrections") or []),
             gps_manually_set=bool(data.get("gps_manually_set") or 0),
             gps_latitude=data.get("gps_latitude"),
             gps_longitude=data.get("gps_longitude"),
@@ -444,43 +447,167 @@ def _owns_date_created(existing: str | None, written: str | None) -> bool:
     return date is not None and date == parse_capture_date(written)
 
 
-class ForeignDates(NamedTuple):
-    """Another tool's dates in a target: ``photoshop:DateCreated`` and ``exif:DateTimeOriginal``."""
+class TargetDates(NamedTuple):
+    """The capture-time fields a target holds before the write (as ExifTool prints them, or as in the XML)."""
+    # ``photoshop:DateCreated`` and ``facet:DateCreatedWritten`` (_owns_date_created).
     created: str | None = None
+    created_written: str | None = None
+    # ``exif:DateTimeOriginal``, the other tool's value Facet's own replaced there, and
+    # ``facet:DateTimeOriginalWritten`` (_is_edited_date).
     taken: str | None = None
+    taken_replaced: str | None = None
+    taken_written: str | None = None
+    # ``facet:CameraDateTimeOriginal`` and ``facet:TimeCorrection``.
+    camera: str | None = None
+    correction: str | None = None
+    # ``facet:DateState``: ``set`` marks ``exif:DateTimeOriginal`` as Facet's.
+    state: str | None = None
+    # The IPTC date and time created, which an image can hold and a sidecar cannot. Only read.
+    iptc: str | None = None
 
 
-def _foreign_dates(sidecar: str) -> ForeignDates:
-    """Another tool's dates in a sidecar about to be rebuilt.
+# The ExifTool tag of each TargetDates field, in its order.
+_TARGET_DATE_TAGS = (
+    "XMP-photoshop:DateCreated", "XMP-facet:DateCreatedWritten",
+    "XMP-exif:DateTimeOriginal", "XMP-facet:DateTimeOriginalReplaced", "XMP-facet:DateTimeOriginalWritten",
+    "XMP-facet:CameraDateTimeOriginal", "XMP-facet:TimeCorrection", "XMP-facet:DateState",
+    "Composite:FacetIPTCDateCreated")
+
+_XML_NAMESPACES = {"XMP-photoshop": NS_PHOTOSHOP, "XMP-exif": NS_EXIF, "XMP-facet": NS_FACET}
+
+
+def _target_dates(record: dict) -> TargetDates:
+    return TargetDates(*(str(record.get(tag.partition(":")[2]) or "").strip() or None for tag in _TARGET_DATE_TAGS))
+
+
+def _xml_name(tag: str) -> str | None:
+    """The XML name of an ExifTool XMP tag, or ``None`` for a tag no sidecar holds."""
+    group, _, name = tag.partition(":")
+    return f"{{{_XML_NAMESPACES[group]}}}{name}" if group in _XML_NAMESPACES else None
+
+
+def _is_past_correction(rating: XmpRating, dates: TargetDates) -> bool:
+    """Whether this library had the correction the target carries, so that its absence now is a reset.
+
+    A rebuilt or a second library has no such record. For an undated scan the correction can be
+    the only date there is, so those fields stay in the file then.
+    """
+    taken = dates.taken_written or (dates.taken if dates.state == "set" else None)
+    return any(is_same_walltime(past, held) for held in (taken, dates.created_written) if held
+               for past in rating.past_corrections)
+
+
+def _is_other_iptc_date(iptc: str | None, date: str) -> bool:
+    """Whether an IPTC date created disagrees with ``date`` (ISO); one without a time is compared by day."""
+    return bool(iptc) and iptc != date[:10].replace("-", ":") and not is_same_walltime(iptc, date)
+
+
+def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None]:
+    """The capture-time fields of a target to set or to remove (``None``), by TargetDates name.
+
+    Shared by the ExifTool and the plain-XML writer. A field that is not named stays as it is.
+    """
+    date = rating.manual_date()
+    if date is None and not _is_past_correction(rating, dates):
+        return {}
+    changes: dict[str, str | None] = {"state": "set" if date else None}
+    # The marker records that the target's date is Facet's, so a reset to the file date takes
+    # it out -- never a capture time another tool wrote. One that Facet's date replaces is kept
+    # in facet:DateTimeOriginalReplaced and put back by that reset: in a file without an EXIF
+    # date it can be the only one there is.
+    facets = dates.state == "set"
+    if facets and _is_edited_date(dates.taken, dates.taken_written):
+        # Another editor's date by now: a new correction replaces and keeps it, a reset leaves it.
+        facets = False
+        if date is None and dates.taken_replaced:
+            changes["taken_replaced"] = None
+    if date is not None:
+        changes["taken"] = changes["taken_written"] = date
+        if not facets and dates.taken:
+            changes["taken_replaced"] = dates.taken
+    elif facets:
+        changes["taken"] = dates.taken_replaced
+        if dates.taken_replaced:
+            changes["taken_replaced"] = None
+    if date is None and dates.taken_written:
+        changes["taken_written"] = None
+    # photoshop:DateCreated carries the same full date and time (MWG pairs the two), but
+    # only where there is none or the target holds Facet's own: another tool's value may be
+    # the only true date a scan has, so it is neither replaced nor removed. MWG readers also
+    # prefer it to the IPTC date, so it is not added beside a different one.
+    owned_created = _owns_date_created(dates.created, dates.created_written)
+    if date is not None and (owned_created or not dates.created) and not _is_other_iptc_date(dates.iptc, date):
+        changes["created"] = changes["created_written"] = date
+    else:
+        if owned_created:
+            changes["created"] = None
+        if dates.created_written:
+            changes["created_written"] = None
+    # Camera time and correction describe a corrected photo. A camera time this library does
+    # not know stays, and so does one that is not the photo's date after the reset.
+    if date is not None:
+        camera = rating.camera_date() or dates.camera
+        correction = time_correction(camera, date)
+        if camera:
+            changes["camera"] = camera
+        if correction or dates.correction:
+            changes["correction"] = correction
+    else:
+        if dates.camera and (dates.camera == rating.date_taken or is_same_walltime(dates.camera, rating.date_taken)):
+            changes["camera"] = None
+        if dates.correction:
+            changes["correction"] = None
+    return changes
+
+
+# The dates ExifTool writes back exactly as it read them: a year, a month, a day or a walltime
+# to the minute or second, the latter with an optional fraction and zone.
+_EXACT_DATE = re.compile(
+    r"[0-9]{4}(?:([:-])(?:0[1-9]|1[0-2])(?:\1(?:0[1-9]|[12][0-9]|3[01])"
+    r"(?:[ T](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?)?)?)?")
+
+
+def _date_args(rating: XmpRating, dates: TargetDates) -> list[str]:
+    """The ExifTool arguments for :func:`_date_changes`.
+
+    ExifTool cuts or rejects a date in a form it does not know ("circa 1950" becomes "1950"), so
+    another tool's date in such a form could never be put back: the export is refused instead.
+    """
+    changes = _date_changes(rating, dates)
+    # The value a correction is about to replace, or the one a reset is about to put back.
+    replaced = changes.get("taken_replaced") if changes.get("state") else changes.get("taken")
+    if replaced and not _EXACT_DATE.fullmatch(replaced):
+        raise MetadataPreconditionError(
+            f'The capture date "{replaced}" written by another program has a form Facet could not put back later; '
+            "change or remove exif:DateTimeOriginal in that program before exporting")
+    tags = dict(zip(TargetDates._fields, _TARGET_DATE_TAGS))
+    return [f"-{tags[name]}={value or ''}" for name, value in changes.items()]
+
+
+def _sidecar_dates(sidecar: str) -> TargetDates:
+    """The capture-time fields of a sidecar about to be rebuilt.
 
     For the plain-XML writer, which replaces the whole file and must carry them over. A sidecar
-    that cannot be opened is refused, because it may hold such a date. One that is no XML holds
-    none any reader could find, and is replaced like any other the caller chose to overwrite.
+    that cannot be opened is refused, because it may hold another tool's date. One that is no XML
+    holds none any reader could find, and is replaced like any other the caller chose to overwrite.
     """
     try:
         root = _parse_xmp(sidecar)
     except (FileNotFoundError, ET.ParseError):
-        return ForeignDates()
+        return TargetDates()
     except (OSError, LookupError, ValueError) as ex:  # the last two: an encoding the parser cannot decode
         raise MetadataPreconditionError(f"Cannot read {sidecar}; make it readable before exporting") from ex
 
-    def value(namespace: str, name: str) -> str | None:
-        tag = f"{{{namespace}}}{name}"
-        for desc in root.iter(f"{{{NS_RDF}}}Description"):
-            text = (desc.get(tag) or desc.findtext(tag) or "").strip()
+    def value(name: str | None) -> str | None:
+        for desc in root.iter(f"{{{NS_RDF}}}Description") if name else ():
+            text = (desc.get(name) or desc.findtext(name) or "").strip()
             if text:
                 return text
         return None
-    created = value(NS_PHOTOSHOP, "DateCreated")
-    taken = value(NS_EXIF, "DateTimeOriginal")
-    facet_dated = (value(NS_FACET, "DateState") == "set"
-                   and not _is_edited_date(taken, value(NS_FACET, "DateTimeOriginalWritten")))
-    return ForeignDates(
-        None if _owns_date_created(created, value(NS_FACET, "DateCreatedWritten")) else created,
-        value(NS_FACET, "DateTimeOriginalReplaced") if facet_dated else taken)
+    return TargetDates(*(value(_xml_name(tag)) for tag in _TARGET_DATE_TAGS))
 
 
-def _apply_facet_nodes(desc, rating: XmpRating, foreign: ForeignDates = ForeignDates()) -> None:
+def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates()) -> None:
     """Populate Facet's fields onto a fresh ``rdf:Description`` element.
 
     Used only by the pure-Python fallback writer (``build_xmp``). The exiftool
@@ -500,25 +627,10 @@ def _apply_facet_nodes(desc, rating: XmpRating, foreign: ForeignDates = ForeignD
         desc.set(f"{{{NS_XMP}}}Label", label)
     desc.set(f"{{{NS_XMP}}}MetadataDate", now)
     desc.set(f"{{{NS_FACET}}}ReviewDecision", rating.review_decision())
-    manual_date = rating.manual_date()
-    if manual_date is not None:
-        desc.set(f"{{{NS_FACET}}}DateState", "set")
-        desc.set(f"{{{NS_EXIF}}}DateTimeOriginal", manual_date)
-        desc.set(f"{{{NS_FACET}}}DateTimeOriginalWritten", manual_date)
-        if foreign.taken:
-            desc.set(f"{{{NS_FACET}}}DateTimeOriginalReplaced", foreign.taken)
-    elif foreign.taken:
-        desc.set(f"{{{NS_EXIF}}}DateTimeOriginal", foreign.taken)
-    if foreign.created:
-        desc.set(f"{{{NS_PHOTOSHOP}}}DateCreated", foreign.created)
-    elif manual_date is not None:
-        desc.set(f"{{{NS_PHOTOSHOP}}}DateCreated", manual_date)
-        desc.set(f"{{{NS_FACET}}}DateCreatedWritten", manual_date)
-    camera_date, correction = rating.camera_date(), rating.time_correction()
-    if camera_date is not None:
-        desc.set(f"{{{NS_FACET}}}CameraDateTimeOriginal", camera_date)
-    if correction is not None:
-        desc.set(f"{{{NS_FACET}}}TimeCorrection", correction)
+    for tag, value in zip(_TARGET_DATE_TAGS, held._replace(**_date_changes(rating, held))):
+        name = _xml_name(tag)
+        if name and value:
+            desc.set(name, value)
     state = rating.gps_state()
     if state:
         desc.set(f"{{{NS_FACET}}}GPSState", state)
@@ -564,13 +676,13 @@ def _serialize(xmpmeta) -> str:
     return _XPACKET_HEADER + body + _XPACKET_FOOTER
 
 
-def build_xmp(rating: XmpRating, foreign: ForeignDates = ForeignDates()) -> str:
+def build_xmp(rating: XmpRating, held: TargetDates = TargetDates()) -> str:
     """Render the XMP packet for ``rating`` as a UTF-8 XML string.
 
-    ``foreign`` holds another tool's dates, which stay in the packet.
+    ``held`` are the capture-time fields of the sidecar it replaces.
     """
     xmpmeta, desc = _new_description()
-    _apply_facet_nodes(desc, rating, foreign)
+    _apply_facet_nodes(desc, rating, held)
     return _serialize(xmpmeta)
 
 
@@ -587,7 +699,7 @@ def write_sidecar(image_path: str, rating: XmpRating, *, overwrite: bool = False
     """
     target = sidecar_path(image_path, overwrite=overwrite)
     overwrote = os.path.exists(target)
-    xml = build_xmp(rating, _foreign_dates(target))
+    xml = build_xmp(rating, _sidecar_dates(target))
     # Atomic-ish write: write to a temp file in the same dir then replace, so a
     # crash mid-write can't leave a half-written sidecar that an editor reads.
     tmp = target + ".tmp"
@@ -903,34 +1015,8 @@ def _union(*lists: list[str]) -> list[str]:
     return merged
 
 
-class TargetDates(NamedTuple):
-    """The capture-time fields a target holds before the write, as ExifTool prints them."""
-    # ``photoshop:DateCreated`` and ``facet:DateCreatedWritten`` (_owns_date_created).
-    created: str | None = None
-    created_written: str | None = None
-    # ``exif:DateTimeOriginal``, the other tool's value Facet's own replaced there, and
-    # ``facet:DateTimeOriginalWritten`` (_is_edited_date).
-    taken: str | None = None
-    taken_replaced: str | None = None
-    taken_written: str | None = None
-    # ``facet:CameraDateTimeOriginal`` and ``facet:TimeCorrection``.
-    camera: str | None = None
-    correction: str | None = None
-
-
-# The ExifTool tag of each TargetDates field, in its order.
-_TARGET_DATE_TAGS = (
-    "XMP-photoshop:DateCreated", "XMP-facet:DateCreatedWritten",
-    "XMP-exif:DateTimeOriginal", "XMP-facet:DateTimeOriginalReplaced", "XMP-facet:DateTimeOriginalWritten",
-    "XMP-facet:CameraDateTimeOriginal", "XMP-facet:TimeCorrection")
-
-
-def _target_dates(record: dict) -> TargetDates:
-    return TargetDates(*(str(record.get(tag.partition(":")[2]) or "").strip() or None for tag in _TARGET_DATE_TAGS))
-
-
 def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
-                       existing_hier: list[str], facet_dated: bool = False, *,
+                       existing_hier: list[str], *,
                        keyword_state=None, hierarchy_state=None, reconcile=False,
                        dates: TargetDates = TargetDates()) -> list[str]:
     """Build the exiftool ``-Tag=value`` args for ``rating`` (no exe, no target).
@@ -948,45 +1034,7 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     xmp_rating, label = rating.xmp_values()
     args = [f"-XMP:Rating={xmp_rating}", f"-XMP:Label={label}",
             f"-XMP-facet:ReviewDecision={rating.review_decision()}"]
-    date = rating.manual_date()
-    # The marker records that the target's date is Facet's, so a reset to the file date takes
-    # it out -- never a capture time another tool wrote. One that Facet's date replaces is kept
-    # in facet:DateTimeOriginalReplaced and put back by that reset: in a file without an EXIF
-    # date it can be the only one there is.
-    args.append(f"-XMP-facet:DateState={'set' if date else ''}")
-    if facet_dated and _is_edited_date(dates.taken, dates.taken_written):
-        # Another editor's date by now: a new correction replaces and keeps it, a reset leaves it.
-        facet_dated = False
-        if date is None and dates.taken_replaced:
-            args.append("-XMP-facet:DateTimeOriginalReplaced=")
-    if date is not None:
-        args += [f"-XMP-exif:DateTimeOriginal={date}", f"-XMP-facet:DateTimeOriginalWritten={date}"]
-        if not facet_dated and (dates.taken or dates.taken_replaced):
-            args.append(f"-XMP-facet:DateTimeOriginalReplaced={dates.taken or ''}")
-    elif facet_dated:
-        args.append(f"-XMP-exif:DateTimeOriginal={dates.taken_replaced or ''}")
-        if dates.taken_replaced:
-            args.append("-XMP-facet:DateTimeOriginalReplaced=")
-    if date is None and dates.taken_written:
-        args.append("-XMP-facet:DateTimeOriginalWritten=")
-    # photoshop:DateCreated carries the same full date and time (MWG pairs the two), but
-    # only where there is none or the target holds Facet's own: another tool's value may be
-    # the only true date a scan has, so it is neither replaced nor removed.
-    owned_created = _owns_date_created(dates.created, dates.created_written)
-    if date is not None and (owned_created or not dates.created):
-        args += [f"-XMP-photoshop:DateCreated={date}", f"-XMP-facet:DateCreatedWritten={date}"]
-    else:
-        if owned_created:
-            args.append("-XMP-photoshop:DateCreated=")
-        if dates.created_written:
-            args.append("-XMP-facet:DateCreatedWritten=")
-    # Camera time and correction exist only for a corrected photo. A value is written when
-    # known; an empty value (a clear) only when the target holds the field, so an export
-    # of an uncorrected photo leaves a sidecar without them untouched.
-    for name, value, held in (("CameraDateTimeOriginal", rating.camera_date(), dates.camera),
-                              ("TimeCorrection", rating.time_correction(), dates.correction)):
-        if value is not None or held:
-            args.append(f"-XMP-facet:{name}={value or ''}")
+    args += _date_args(rating, dates)
     state = rating.gps_state()
     # A reset to file GPS must drop the marker an earlier export left in the
     # sidecar, or the next import restores the reverted manual location.
@@ -1160,14 +1208,13 @@ class ExportState(NamedTuple):
     """Everything one pre-write state read yields, from a single ExifTool command.
 
     ``regions`` and both ownership markers fail closed (a precondition error / an
-    ownership refusal); ``flat``/``hier``/``facet_dated`` follow the keyword
+    ownership refusal); ``flat``/``hier`` follow the keyword
     read's own contract — an existing file whose keywords cannot be read never
     gets them cleared, so non-strict callers receive empty lists instead.
     """
     regions: dict
     flat: list[str]
     hier: list[str]
-    facet_dated: bool
     keyword_state: dict | None
     hierarchy_state: dict | None = None
     dates: TargetDates = TargetDates()
@@ -1184,7 +1231,7 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
     is what the separate reads converged on for unreadable files anyway.
     """
     if not os.path.exists(target):
-        return ExportState({}, [], [], False, None)
+        return ExportState({}, [], [], None)
     config = _exiftool_config()
     try:
         if target.lower().endswith(".xmp"):
@@ -1192,7 +1239,7 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
         result = run_exiftool_process(
             [exe, "-config", config, "-q", "-m", "-struct", "-json",
              "-XMP-mwg-rs:RegionInfo", "-XMP-dc:Subject", "-IPTC:Keywords",
-             "-XMP-lr:HierarchicalSubject", "-XMP-facet:DateState",
+             "-XMP-lr:HierarchicalSubject",
              "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState",
              *(f"-{tag}" for tag in _TARGET_DATE_TAGS), target],
             timeout=timeout,
@@ -1210,14 +1257,14 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
         except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
             raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
         try:
-            flat, hier, facet_dated = _keywords_from_record(record, target, exe, timeout=timeout)
+            flat, hier, _ = _keywords_from_record(record, target, exe, timeout=timeout)
         except (subprocess.TimeoutExpired, OSError, RuntimeError) as ex:
             if strict_keywords:
                 raise RuntimeError('Cannot read existing keywords; export refused before clearing metadata') from ex
-            flat, hier, facet_dated = [], [], False
+            flat, hier = [], []
         state = _keyword_state_from_record(record)
         hierarchy_state = _keyword_state_from_record(record, 'HierarchyState')
-        return ExportState(regions, flat, hier, facet_dated, state, hierarchy_state, _target_dates(record))
+        return ExportState(regions, flat, hier, state, hierarchy_state, _target_dates(record))
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
         raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
 
@@ -1232,9 +1279,9 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
     state = _read_export_state(target, exe, timeout=timeout,
                                strict_keywords=os.path.exists(target))
     existing_regions = state.regions
-    existing_flat, existing_hier, facet_dated = state.flat, state.hier, state.facet_dated
+    existing_flat, existing_hier = state.flat, state.hier
     keyword_state, hierarchy_state = state.keyword_state, state.hierarchy_state
-    tag_args = _exiftool_tag_args(rating, existing_flat, existing_hier, facet_dated,
+    tag_args = _exiftool_tag_args(rating, existing_flat, existing_hier,
                                   keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile,
                                   dates=state.dates)
     version = _exiftool_version(exe)
@@ -1374,7 +1421,7 @@ def write_confirmed_metadata(image_path: str, rating: XmpRating, *, target: str,
         return
     if writer != 'xml' or exiftool_available():
         raise MetadataPreconditionError('Metadata writer changed')
-    xml = build_xmp(rating, _foreign_dates(target))
+    xml = build_xmp(rating, _sidecar_dates(target))
     ET.fromstring(xml)
     descriptor, temporary = tempfile.mkstemp(prefix='.facet-export-', suffix='.xmp.tmp', dir=os.path.dirname(target))
     try:

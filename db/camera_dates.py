@@ -27,6 +27,7 @@ undo or redo of ``date_taken`` can never leave a stale one behind.
 import sqlite3
 from typing import Any, Iterable, Mapping
 
+from db.connection import select_in_chunks
 from utils.capture_dates import format_time_correction, time_correction_seconds
 
 _IN_CHUNK = 500
@@ -158,11 +159,28 @@ async def attach_capture_times_async(conn, photos: list[dict]) -> None:
 
 
 def attach_capture_times(conn: sqlite3.Connection, rows: list[dict]) -> None:
-    """Synchronous :func:`attach_capture_times_async` for export rows (plain dicts)."""
+    """Synchronous :func:`attach_capture_times_async` for export rows (plain dicts).
+
+    An uncorrected row also gets ``past_corrections``: a file can still carry one, and only a
+    library that had it may take it out.
+    """
     corrected = [row['path'] for row in rows if row.get('date_manually_set')]
     recorded = camera_dates(conn, corrected) if corrected else {}
+    past = _past_corrections_of(conn, [row['path'] for row in rows if not row.get('date_manually_set')])
     for row in rows:
-        row.update(_row_capture_times(row, recorded))
+        row.update(_row_capture_times(row, recorded), past_corrections=past.get(row['path'], []))
+
+
+def _past_corrections_of(conn: sqlite3.Connection, paths: list[str]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    try:
+        for path, date in select_in_chunks(
+                conn, 'SELECT photo_path, corrected_date FROM photo_date_corrections WHERE photo_path IN ({placeholders})', paths):
+            found.setdefault(path, []).append(date)
+    except sqlite3.OperationalError as exc:
+        if not _no_table(exc):
+            raise
+    return found
 
 
 def _row_capture_times(row: Mapping[str, Any], recorded: Mapping[str, str | None]) -> dict[str, Any]:

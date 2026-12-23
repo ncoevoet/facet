@@ -49,6 +49,7 @@ class ExportMetadata(BaseModel):
     is_kept: bool
     date_taken: str | None
     date_taken_camera: str | None = None
+    past_corrections: list[str] = Field(default_factory=list)
     date_manually_set: bool
     gps_manually_set: bool
     gps_latitude: float | None

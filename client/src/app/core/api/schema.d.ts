@@ -7686,6 +7686,8 @@ export interface components {
             manual_date: string | null;
             /** Manual Tags */
             manual_tags: string[];
+            /** Past Corrections */
+            past_corrections?: string[];
             /** Person Names */
             person_names: string[];
             provenance: components["schemas"]["PhotoProvenance"];

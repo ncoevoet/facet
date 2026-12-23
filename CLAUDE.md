@@ -428,7 +428,9 @@ only what reading those two will NOT tell you.
   only fills a missing row); the correction is derived on read, never stored, so a history undo
   cannot leave it stale. An export never writes an original's EXIF `DateTimeOriginal`. It changes or
   removes `photoshop:DateCreated` only while it equals `facet:DateCreatedWritten`, and keeps an
-  `exif:DateTimeOriginal` it replaces in `facet:DateTimeOriginalReplaced` until the reset.
+  `exif:DateTimeOriginal` it replaces in `facet:DateTimeOriginalReplaced` until the reset; a value
+  ExifTool could not write back exactly (`_EXACT_DATE`) refuses the export. An uncorrected photo's export
+  touches these fields only when `photo_date_corrections` has the correction in the file.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
   `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the

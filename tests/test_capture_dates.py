@@ -273,7 +273,7 @@ def test_reset_export_clears_only_facets_sidecar_date(tmp_path, foreign):
         subprocess.run([exe, '-overwrite_original', '-XMP-exif:DateTimeOriginal=2010:05:05 05:05:05', sidecar], check=True, capture_output=True)
     else:
         sidecar = write_metadata(str(image), XmpRating.from_row(dict(date_taken='2024:02:29 01:02:03', date_manually_set=1)))['sidecar']
-    write_metadata(str(image), XmpRating.from_row(dict(date_taken='2000:01:01 00:00:00')))
+    write_metadata(str(image), XmpRating.from_row(dict(date_taken='2000:01:01 00:00:00', past_corrections=['2024:02:29 01:02:03'])))
     result = json.loads(subprocess.check_output([exe, '-json', '-XMP-exif:DateTimeOriginal', '-G1', sidecar]))[0]
     assert result.get('XMP-exif:DateTimeOriginal') == ('2010:05:05 05:05:05' if foreign else None)
 
