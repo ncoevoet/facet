@@ -4,12 +4,15 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from api.models.addons import AddonId
+
 TokenLevel = Literal['readonly', 'user', 'edition']
 
 
 class McpTokenCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     level: TokenLevel = 'readonly'
+    addon_id: Optional[AddonId] = Field(None, description="Mint it for this add-on, held to its manifest's permissions.")
 
     @field_validator('name')
     @classmethod
@@ -35,6 +38,8 @@ class McpTokenItem(BaseModel):
     last_used_at: Optional[str] = None
     revoked: int
     revoked_at: Optional[str] = None
+    # The add-on the token was minted for; null for an assistant's.
+    addon_id: Optional[str] = None
 
 
 class McpTokenCreated(McpTokenItem):

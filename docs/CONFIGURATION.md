@@ -37,6 +37,7 @@ Every setting ships in `config/scoring_config.default.json`. Your own `scoring_c
 - [Performance](#performance)
 - [Storage](#storage)
 - [Plugins](#plugins)
+- [Add-ons](#add-ons)
 - [Capsules](#capsules)
 - [Similarity Groups](#similarity-groups)
 - [Scenes](#scenes)
@@ -2128,6 +2129,24 @@ Webhook options: `url` (required), `events` (list of event names), `min_score` (
 |--------|------|-------------|
 | `GET` | `/api/plugins` | List loaded plugins, webhooks, and actions |
 | `POST` | `/api/plugins/test-webhook` | Send a test payload to a webhook URL |
+
+---
+
+## Add-ons
+
+Programs of their own that work with the library through `/mcp`, each with a token limited to the permissions in its manifest. See [Add-ons](AGENTS.md#add-ons).
+
+```json
+{
+  "addons": {
+    "enabled": false
+  }
+}
+```
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `enabled` | `false` | Accept the add-ons in the `addons` folder beside the database. `viewer.mcp.enabled` must be on too. Restart the viewer after a change |
 
 ---
 

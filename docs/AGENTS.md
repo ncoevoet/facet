@@ -60,6 +60,49 @@ On an open install (no `viewer.password`) these routes also refuse any request t
 
 Run the recipe above on the Facet host (over SSH on a NAS; in Docker, `docker compose exec facet python -c "import urllib.request ..."`, because the image has no curl), or set `viewer.password`. A session logged in with `viewer.edition_password` is accepted from any machine. A reverse proxy must send `X-Forwarded-For` or `Forwarded`, or it is treated as the local machine.
 
+## Add-ons
+
+An add-on is a program of its own that works with your library, such as a tool that finds where photos were taken. Its token reaches only the tools it asked for, while an assistant's token reaches every tool of its level. Facet does not start, install or contact an add-on: the add-on runs by itself and calls `/mcp`.
+
+1. Set `addons.enabled` and `viewer.mcp.enabled` to `true` in `scoring_config.json` and restart the viewer.
+2. Create `addons/<id>/addon.json` in the folder that holds the database. An add-on's installer may do this for you:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Check that Facet accepts it. The answer lists the usable add-ons, and the refused ones with the reason (`$TOKEN` as [above](#mint-a-token)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Read what it asks for, then mint its token and give it to the add-on:
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Permission | Tools | Token level |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | always `readonly` when it is the only permission |
+| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition` |
+
+- **`photos.read` shows everything about a photo that these tools return**, including people's names, file paths and GPS positions, for the photos the token's owner can see.
+- **Everything else is refused**: the other tools, the prompts, the resources, your open tab, and `/api`, the images and the token routes.
+- **Without `viewer.password` the limit covers `/mcp` only.** Anyone who can reach such an install can read the library through `/api` without any token, and so can an add-on.
+- **The manifest is read on every call.** The add-on may do what both its token and its manifest allow. Removing a permission from the manifest takes effect at once; adding one needs a new token.
+- **To stop an add-on**, revoke its token, delete its folder or set `addons.enabled` to `false` (which needs a restart).
+- `id` must equal the folder's name: 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. The file may be up to 64 KB. Unknown keys have no effect and are listed in `ignored_keys`; an unknown permission refuses the manifest.
+
+> **Warning:** The permissions limit the token, not the program. An add-on runs on your computer with your rights and can read files that Facet never gave it. Install only add-ons you trust. Before you go back to an older Facet, revoke the add-on tokens: a version without add-ons treats them as ordinary assistant tokens.
+
 ## Connect your assistant
 
 The dialog's prompt holds everything an assistant needs: the server name `facet`, the URL (`http://<host>/mcp`), the transport (Streamable HTTP), the header `Authorization: Bearer fct_...`, the granted level, and a call to the `status` tool to check the connection. Paste it into your assistant, or add the server to your MCP client yourself. Use HTTPS when the viewer is reachable beyond your machine: the token travels in a header on every call.

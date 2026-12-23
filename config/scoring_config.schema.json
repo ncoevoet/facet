@@ -5,6 +5,12 @@
   "type": "object",
   "required": ["categories"],
   "properties": {
+    "addons": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" }
+      }
+    },
     "scanning": {
       "type": "object",
       "properties": {

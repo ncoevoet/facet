@@ -1026,6 +1026,9 @@ MCP_TOKENS_COLUMNS = [
     ('revoked_at', 'TEXT'),
     # Level of the session that minted the token; NULL (pre-column rows) counts as readonly.
     ('minted_level', 'TEXT'),
+    # An add-on's token: the add-on's id and the permissions it was minted with (a JSON list). NULL for an assistant's.
+    ('addon_id', 'TEXT'),
+    ('addon_permissions', 'TEXT'),
 ]
 
 MCP_TOKENS_INDEXES = [

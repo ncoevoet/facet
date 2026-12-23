@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 # tab's own default ('70') differs, so the show always sends the value the route used.
 SIMILAR_DEFAULT_MIN = {"visual": 0.40, "color": 0.40, "person": 0.0}
 CALLER_UNKNOWN = "The call did not say which tab it came from"
+ADDON_NO_TAB = "An add-on cannot read or change the user's open tab"
 
 
 def not_shown(reason: str, **extra: Any) -> dict:
@@ -86,9 +87,12 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
     The one tab relay every server-side tool shares (show, context, selection reads), with
     the same level and ``max_level`` reach rules as a ``ui_*`` call. An in-page call reaches the tab
     it came from and no other, whichever tab is focused; without that tab's id it reaches none.
+    An add-on reaches none at all.
     """
     if not settings["bridge"]:
         return err("no_tab", BRIDGE_DISABLED)
+    if resolved.allowed_tools is not None:
+        return err("no_tab", ADDON_NO_TAB)
     if resolved.inpage:
         if resolved.caller_tab is None:
             return err("no_tab", CALLER_UNKNOWN)
@@ -104,7 +108,9 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
 
 
 def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[TabConn]:
-    """The tab a server-side call reaches: the one named, else the focused one."""
+    """The tab a server-side call reaches: the one named, else the focused one. None for an add-on."""
+    if resolved.allowed_tools is not None:
+        return None
     tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
     return registry.pick(tabs, tab_id)[0]
 

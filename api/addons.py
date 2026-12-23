@@ -1,0 +1,152 @@
+"""Out-of-process add-ons: a manifest on disk names a tool, and an add-on token limits it over ``/mcp``.
+
+The operator (or the add-on's own installer) places ``<facet data>/addons/<id>/addon.json``; Facet only
+reads it. *Facet data* is the folder that holds the database. Facet starts nothing and connects to nothing
+here: the add-on runs by itself and calls ``/mcp`` with a token minted for it.
+
+A token carries the permissions its manifest asked for when it was minted. On every call it may do what
+BOTH the token and the manifest allow, so an edited manifest can narrow a token but never widen it, and a
+removed one ends it. Manifests are read when they are needed and never cached, so there is nothing to
+reload. Everything fails closed: a manifest that breaks a rule is refused as a whole, with its reason.
+"""
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from typing import Collection, Mapping, Optional
+
+from db.connection import DEFAULT_DB_PATH
+
+FACET_API = 1
+MANIFEST_NAME = "addon.json"
+MAX_MANIFEST_BYTES = 64 * 1024
+# The id is also the folder name: no separator, no leading dot, so it can never name another folder.
+ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+MAX_NAME_LENGTH = 64
+MAX_VERSION_LENGTH = 32
+_KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
+
+# What each manifest permission lets an add-on call. The one table: a tool that is not named here is out of
+# reach for every add-on. Never name a destructive tool, nor one that reads or drives the user's open tab.
+PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
+    "photos.read": frozenset({"status", "search_photos", "get_photo", "filter_options", "list_albums",
+                              "get_thumbnail", "contact_sheet"}),
+    "gps.write": frozenset({"status", "set_location"}),
+}
+WRITE_PERMISSIONS = frozenset({"gps.write"})
+
+
+class ManifestError(ValueError):
+    """Why a manifest was refused, in words for the person who placed it."""
+
+
+@dataclass(frozen=True)
+class Addon:
+    """One valid manifest."""
+
+    id: str
+    name: str
+    version: str
+    permissions: tuple[str, ...]
+    # Keys this version does not know. They have no effect and do not refuse the manifest.
+    ignored_keys: tuple[str, ...] = ()
+
+    @property
+    def writes(self) -> bool:
+        return not WRITE_PERMISSIONS.isdisjoint(self.permissions)
+
+
+def addons_enabled() -> bool:
+    """The operator's switch, ``addons.enabled`` (default false)."""
+    from api.config import _FULL_CONFIG
+    block = _FULL_CONFIG.get("addons")
+    return isinstance(block, dict) and block.get("enabled") is True
+
+
+def addons_dir() -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(DEFAULT_DB_PATH)), "addons")
+
+
+def _text(data: dict, key: str, limit: int) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or not value.isprintable():
+        raise ManifestError(f"{key} must be printable text of 1 to {limit} characters")
+    return value.strip()
+
+
+def _parse(data: object, folder: str) -> Addon:
+    if not isinstance(data, dict):
+        raise ManifestError("the manifest must be a JSON object")
+    addon_id = data.get("id")
+    if not isinstance(addon_id, str) or not ID_RE.fullmatch(addon_id):
+        raise ManifestError("id must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-', starting with a letter or digit")
+    if addon_id != folder:
+        raise ManifestError("id must equal the name of the folder")
+    api = data.get("facet_api")
+    if not isinstance(api, int) or isinstance(api, bool) or not 1 <= api <= FACET_API:
+        raise ManifestError(f"facet_api must be {FACET_API}, the version this Facet speaks")
+    permissions = data.get("permissions")
+    if not isinstance(permissions, list) or not permissions or not all(isinstance(p, str) for p in permissions):
+        raise ManifestError("permissions must be a list with at least one permission")
+    if not set(permissions) <= PERMISSION_TOOLS.keys():
+        raise ManifestError("permissions may only hold " + ", ".join(sorted(PERMISSION_TOOLS)))
+    ignored = sorted(key[:MAX_NAME_LENGTH] for key in data.keys() - _KEYS if key.isprintable())
+    return Addon(addon_id, _text(data, "name", MAX_NAME_LENGTH), _text(data, "version", MAX_VERSION_LENGTH),
+                 tuple(sorted(set(permissions))), tuple(ignored))
+
+
+def read_manifest(folder: str) -> Addon:
+    """The manifest in ``<add-ons folder>/<folder>``; :class:`ManifestError` says why there is none."""
+    try:
+        with open(os.path.join(addons_dir(), folder, MANIFEST_NAME), "rb") as handle:
+            raw = handle.read(MAX_MANIFEST_BYTES + 1)
+    except FileNotFoundError:
+        raise ManifestError(f"there is no {MANIFEST_NAME}") from None
+    except OSError as ex:
+        raise ManifestError(f"{MANIFEST_NAME} cannot be read ({ex.strerror})") from ex
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ManifestError(f"{MANIFEST_NAME} is larger than {MAX_MANIFEST_BYTES // 1024} KB")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except json.JSONDecodeError as ex:
+        raise ManifestError(f"{MANIFEST_NAME} is not valid JSON (line {ex.lineno})") from ex
+    except (ValueError, RecursionError) as ex:  # not UTF-8, a number too long to read, or nested too deeply
+        raise ManifestError(f"{MANIFEST_NAME} is not valid JSON") from ex
+    return _parse(data, folder)
+
+
+def get_addon(addon_id: object) -> Optional[Addon]:
+    """The usable add-on called ``addon_id``, or None: switched off, not installed, or its manifest is refused."""
+    if not isinstance(addon_id, str) or not ID_RE.fullmatch(addon_id) or not addons_enabled():
+        return None
+    try:
+        return read_manifest(addon_id)
+    except ManifestError:
+        return None
+
+
+def list_addons() -> tuple[list[Addon], list[dict[str, str]]]:
+    """``(usable, refused)``: every folder in the add-ons folder, the refused ones as ``{folder, reason}``."""
+    try:
+        with os.scandir(addons_dir()) as entries:
+            folders = sorted(entry.name for entry in entries if entry.is_dir())
+    except OSError:
+        return [], []
+    usable: list[Addon] = []
+    refused: list[dict[str, str]] = []
+    for folder in folders:
+        try:
+            usable.append(read_manifest(folder))
+        except ManifestError as ex:
+            # A folder name need not be valid Unicode, and the response has to be.
+            refused.append({"folder": folder.encode("utf-8", "replace").decode("utf-8"), "reason": str(ex)})
+    return usable, refused
+
+
+def tools_for(addon_id: str, token_permissions: Collection[str]) -> Optional[frozenset[str]]:
+    """The tools a token of ``addon_id`` may call now, or None when the add-on is not usable."""
+    addon = get_addon(addon_id)
+    if addon is None:
+        return None
+    return frozenset().union(*(PERMISSION_TOOLS[p] for p in addon.permissions if p in token_permissions))

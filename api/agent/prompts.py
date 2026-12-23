@@ -199,6 +199,8 @@ def visible_tools(resolved: tokens.ResolvedGrant, settings: dict) -> frozenset:
 
 
 def visible_prompts(resolved: tokens.ResolvedGrant, settings: dict) -> list[PromptSpec]:
+    if resolved.allowed_tools is not None:
+        return []  # prompts are for an assistant that talks to the user, not for an add-on
     seen = visible_tools(resolved, settings)
     return [spec for spec in PROMPT_SPECS if set(spec.required) <= seen]
 

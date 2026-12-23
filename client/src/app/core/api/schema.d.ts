@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Addons
+         * @description The usable add-ons, and the folders whose manifest was refused with the reason.
+         */
+        get: operations["list_addons_api_addons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/albums": {
         parameters: {
             query?: never;
@@ -2761,6 +2781,9 @@ export interface paths {
         /**
          * Create Token
          * @description Mint a token. The plaintext is in this response and nowhere else, ever.
+         *
+         *     With ``addon_id`` the token is that add-on's: it stops at the tools the manifest's permissions name, and
+         *     is `readonly` unless one of them writes.
          */
         post: operations["create_token_api_mcp_tokens_post"];
         delete?: never;
@@ -6134,6 +6157,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddonItem */
+        AddonItem: {
+            /** Id */
+            id: string;
+            /** Ignored Keys */
+            ignored_keys: string[];
+            /** Name */
+            name: string;
+            /** Permissions */
+            permissions: ("photos.read" | "gps.write")[];
+            /** Version */
+            version: string;
+        };
+        /** AddonList */
+        AddonList: {
+            /** Addons */
+            addons: components["schemas"]["AddonItem"][];
+            /** Refused */
+            refused: components["schemas"]["RefusedAddon"][];
+        };
         /** AiEdit */
         AiEdit: {
             /** Created At */
@@ -8921,6 +8964,11 @@ export interface components {
         /** McpTokenCreate */
         McpTokenCreate: {
             /**
+             * Addon Id
+             * @description Mint it for this add-on, held to its manifest's permissions.
+             */
+            addon_id?: string | null;
+            /**
              * Level
              * @default readonly
              * @enum {string}
@@ -8934,6 +8982,8 @@ export interface components {
          * @description The one response that carries the plaintext token.
          */
         McpTokenCreated: {
+            /** Addon Id */
+            addon_id?: string | null;
             /** Created At */
             created_at: string;
             /** Id */
@@ -8965,6 +9015,8 @@ export interface components {
          *     ``revoked`` is int-typed because SQLite has no boolean: the wire carries 0/1.
          */
         McpTokenItem: {
+            /** Addon Id */
+            addon_id?: string | null;
             /** Created At */
             created_at: string;
             /** Id */
@@ -10485,6 +10537,13 @@ export interface components {
             total_files?: number | null;
             /** Viewer Job Id */
             viewer_job_id?: string | null;
+        };
+        /** RefusedAddon */
+        RefusedAddon: {
+            /** Folder */
+            folder: string;
+            /** Reason */
+            reason: string;
         };
         /** RejectMergeRequest */
         RejectMergeRequest: {
@@ -12347,6 +12406,47 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_addons_api_addons_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonList"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used, or the install is open and the request is not local. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Add-ons (addons.enabled) or the agent endpoint (viewer.mcp.enabled) are disabled. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_albums_api_albums_get: {
         parameters: {
             query?: {
@@ -16507,7 +16607,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled), or `addon_id` names no usable add-on. */
             404: {
                 headers: {
                     [name: string]: unknown;
