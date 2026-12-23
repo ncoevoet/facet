@@ -148,6 +148,7 @@ describe('GalleryComponent', () => {
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
       photos: signal([]),
+      listedAlbumId: signal<string | null>(''),
       clearListing: vi.fn(() => {
         mockStore.photos.set([]);
         mockStore.total.set(0);
@@ -2211,6 +2212,7 @@ describe('GalleryComponent', () => {
       routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
       routeMock.snapshot.queryParams = {};
       mockStore.currentAlbum.set(shown);
+      mockStore.listedAlbumId.set(String(shown?.id ?? ''));
       mockStore.photos.set([{ path: '/other-album/a.jpg' }]);
       mockStore.total.set(586);
       let releaseConfig!: () => void;
@@ -2230,6 +2232,7 @@ describe('GalleryComponent', () => {
       routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? '3' : null));
       routeMock.snapshot.queryParams = {};
       mockStore.currentAlbum.set({ id: 3 });
+      mockStore.listedAlbumId.set('3');
       mockStore.photos.set([{ path: '/a.jpg' }]);
       await component.ngOnInit();
       expect(mockStore.clearListing).not.toHaveBeenCalled();
@@ -2241,10 +2244,37 @@ describe('GalleryComponent', () => {
       expect(mockStore.photos()).toEqual([{ path: '/a.jpg' }]);
     });
 
+    it.each<[string, string, string | null, string, boolean]>([
+      ['the same album by query', '3', null, '3', true],
+      ['another album by query', '4', null, '3', false],
+      ['the same album by query over another route', '3', '4', '3', true],
+      ['no album (0) over the listed album route', '0', '3', '3', false],
+      ['no album (0) after the plain gallery', '0', null, '', true],
+    ])('opening %s decides on the rows by the album that will load', async (_case, query, routeAlbum, listed, kept) => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+      routeMock.snapshot.queryParams = { album_id: query };
+      mockStore.currentAlbum.set(listed ? { id: +listed } : null);
+      mockStore.listedAlbumId.set(listed);
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toHaveLength(kept ? 1 : 0);
+    });
+
+    it('drops the rows of an album whose own details could not be read', () => {
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set(null);
+      mockStore.listedAlbumId.set('7');
+      mockStore.photos.set([{ path: '/album-7/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
     describe('while the first page of a visit is in flight', () => {
-      function renderPending(routeAlbum: string | null) {
+      function renderPending(routeAlbum: string | null, queryParams: Record<string, string> = {}) {
         routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
-        routeMock.snapshot.queryParams = {};
+        routeMock.snapshot.queryParams = queryParams;
         mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
         const fixture = TestBed.createComponent(GalleryComponent);
         fixture.detectChanges();
@@ -2267,10 +2297,11 @@ describe('GalleryComponent', () => {
       });
 
       it.each([
-        ['an album route', '7', I18N.gallery.loading_photos],
-        ['the plain gallery', null, I18N.gallery.all_photos],
-      ])('titles %s without naming a view it is not showing', (_case, routeAlbum, title) => {
-        const { root } = renderPending(routeAlbum);
+        ['an album route', '7', {}, I18N.gallery.loading_photos],
+        ['an album by query', null, { album_id: '7' }, I18N.gallery.loading_photos],
+        ['the plain gallery', null, {}, I18N.gallery.all_photos],
+      ])('titles %s without naming a view it is not showing', (_case, routeAlbum, query, title) => {
+        const { root } = renderPending(routeAlbum, query as Record<string, string>);
         expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(title);
       });
     });

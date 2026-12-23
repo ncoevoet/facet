@@ -2153,8 +2153,15 @@ export class GalleryComponent implements OnInit, OnDestroy {
   protected readonly firstPagePending = computed(() => this.store.initializing() && !this.store.photos().length);
   /** The album's name; while an album route is still reading it, a neutral title rather than the plain gallery's. */
   protected readonly collectionTitle = computed(() => this.store.currentAlbum()?.name
-    || this.i18n.t(this.firstPagePending() && this.route.snapshot.paramMap.get('albumId')
+    || this.i18n.t(this.firstPagePending() && this.targetAlbumId()
       ? I18N.gallery.loading_photos : I18N.gallery.all_photos));
+
+  /** The album this address opens, '' for none: the query wins over the path, and its '0' means no album. */
+  private targetAlbumId(): string {
+    const { queryParams, paramMap } = this.route.snapshot;
+    const id = queryParams['album_id'] || paramMap.get('albumId') || '';
+    return id === '0' ? '' : id;
+  }
 
   async ngOnInit(): Promise<void> {
     this.store.galleryMounts.update(n => n + 1);
@@ -2192,7 +2199,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (!setScope && !this.revisit && this.tryRestoreView()) return;
     // The root store still holds the rows of the view shown last. This visit reloads them, but only
     // after the config and album reads: until then they would show, and open, under another album.
-    if (String(this.store.currentAlbum()?.id ?? '') !== (routeAlbumId ?? '')) this.store.clearListing();
+    if (this.store.listedAlbumId() !== this.targetAlbumId()) this.store.clearListing();
     // Reset album state to avoid stale singleton data; loadConfig() resets filters from scratch
     this.store.currentAlbum.set(null);
     this.store.initializing.set(true);

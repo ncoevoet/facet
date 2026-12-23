@@ -139,6 +139,32 @@ describe('GalleryStore', () => {
     expect(store.hiddenSummary().total).toBe(0);
   });
 
+  it.each(['paths', 'view'] as const)('clearListing drops a selection of %s with the rows, and says why', async scope => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    await store.loadPhotos();
+    snackOpen.mockClear();
+    store.selectedPaths.set(new Set(['/a.jpg']));
+    store.selectionScope.set(scope);
+
+    store.clearListing();
+
+    expect(store.selectedPaths().size).toBe(0);
+    expect(store.selectionCount()).toBe(0);
+    expect(store.selectionScope()).toBe('paths');
+    expect(snackOpen).toHaveBeenCalledExactlyOnceWith(I18N.gallery.selection.cleared_by_view, '', expect.anything());
+  });
+
+  it('knows which album its rows are of, also when the filters were replaced since', async () => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    store.filters.update(f => ({ ...f, album_id: '7' }));
+    await store.loadPhotos();
+    store.filters.update(f => ({ ...f, album_id: '' }));
+    expect(store.listedAlbumId()).toBe('7');
+    store.filters.update(f => ({ ...f, album_id: '0' }));
+    await store.loadPhotos();
+    expect(store.listedAlbumId()).toBe('');
+  });
+
   describe('filter drawer restore', () => {
     const restoreWith = (wide: boolean): boolean => {
       localStorage.setItem('facet_filter_drawer_open', 'true');
