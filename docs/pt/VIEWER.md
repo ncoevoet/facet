@@ -632,7 +632,7 @@ Para repontuar fotos existentes sem varrer arquivos novos, use `POST /api/scan/r
 
 ## Busca Semântica
 
-Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação combina a similaridade de embeddings CLIP/SigLIP (70%) com a correspondência de texto FTS5 BM25 em legendas e tags (30%).
+Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação soma a similaridade de embeddings CLIP/SigLIP e a correspondência de texto FTS5 BM25 (legendas, tags, nome do arquivo, câmera e lente). A melhor correspondência de texto vale uma quantidade fixa de similaridade, definida para cada modelo; assim, uma foto que mostra muito claramente o assunto pode aparecer antes de outra que só tem a palavra no nome do arquivo. Se uma palavra da busca parece um nome de arquivo, um modelo de câmera ou lente ou uma data (`IMG_0412`, `85mm`, `2024`), todas as correspondências de texto aparecem antes das correspondências de imagem. Uma tag manual exata aparece sempre primeiro.
 
 - **Requisitos.** As fotos precisam de dados `clip_embedding` armazenados (calculados durante a pontuação). Execute `database.py --rebuild-fts` para habilitar a parte de texto de legendas/tags.
 - **Modelo.** Usa o modelo de embeddings do perfil de VRAM ativo (SigLIP 2 para 12gb/16gb/24gb, CLIP ViT-L-14 para legacy/8gb), ou o que de `models.clip`/`clip_legacy` corresponder aos embeddings armazenados (veja [CONFIGURATION.md](CONFIGURATION.md)).
@@ -645,7 +645,7 @@ Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos cor
 - **Seleção.** Selecionar todas cobre apenas as fotos carregadas; o escopo de toda a visualização não está disponível aqui.
 - Controlado por `viewer.features.show_semantic_search` (padrão: `true`).
 
-Os resultados informam `similarity` (a pontuação combinada) e `embedding_similarity` (o cosseno bruto testado contra o limiar, ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
+Os resultados informam `similarity` (a pontuação de ordenação: ordena uma única lista de resultados, pode passar de 1 e não é comparável entre buscas ou modelos) e `embedding_similarity` (a proximidade da imagem com a busca, de 0 a 1, ou seja, o cosseno bruto testado contra o limiar; ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
 
 ## Álbuns
 

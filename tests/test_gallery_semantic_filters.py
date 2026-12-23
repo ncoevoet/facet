@@ -8,7 +8,6 @@ embedding is ``(cos, sin, 0, ...)`` so its similarity to the query is exactly ``
 from __future__ import annotations
 
 import asyncio
-import math
 import sqlite3
 from unittest import mock
 
@@ -20,6 +19,7 @@ from api.model_cache import AcceleratorBusy
 from api.routers import gallery, search
 from db import DEFAULT_DB_PATH, file_state
 from db.connection import HAS_SQLITE_VEC, get_connection
+from tests._search_helpers import photos_vec_table, unit_vector
 
 DIM = 8
 PREFIX = "/semf/"
@@ -30,19 +30,6 @@ QUERY = "red sunset"
 
 HIDE_OFF = {"hide_blinks": "0", "hide_bursts": "0", "hide_duplicates": "0", "hide_brackets": "0",
             "hide_panoramas": "0", "hide_rejected": "0", "type": "", "per_page": "100"}
-
-
-def _vector(cos: float, dim: int = DIM) -> np.ndarray:
-    vec = np.zeros(dim, dtype=np.float32)
-    vec[0] = cos
-    vec[1] = math.sqrt(1.0 - cos * cos)
-    return vec
-
-
-def _query_vector(dim: int = DIM) -> np.ndarray:
-    vec = np.zeros(dim, dtype=np.float32)
-    vec[0] = 1.0
-    return vec
 
 
 def _cos(i: int) -> float:
@@ -58,7 +45,7 @@ def _row(i: int) -> dict:
         "path": _path(i), "filename": f"p{i:02d}.jpg", "aggregate": 5.0 + (i % 5),
         # Reversed against similarity, so a date sort and a similarity sort disagree.
         "date_taken": f"2026:01:{TOTAL - i:02d} 10:00:00",
-        "clip_embedding": _vector(_cos(i)).tobytes(),
+        "clip_embedding": unit_vector(_cos(i), DIM).tobytes(),
         "is_favorite": 1 if i % 3 == 0 else 0,
         "is_rejected": 1 if i % 4 == 1 else 0,
         "tags": "alpine" if i % 5 == 0 else None,
@@ -98,7 +85,7 @@ def _fresh_search_state():
 
 @pytest.fixture()
 def encoder():
-    with mock.patch("api.routers.search._encode_text", return_value=_query_vector()) as stub:
+    with mock.patch("api.routers.search._encode_text", return_value=unit_vector(1.0, DIM)) as stub:
         yield stub
 
 
@@ -141,7 +128,8 @@ class TestIntersectionWithEveryFilterFamily:
         by_path = {p["path"]: p for p in body["photos"]}
         top = by_path[_path(0)]
         assert top["embedding_similarity"] == pytest.approx(0.9, abs=1e-3)
-        assert top["similarity"] == pytest.approx(0.9 * 0.7, abs=1e-3)
+        floor = min(THRESHOLD, search.search_threshold_default())
+        assert top["similarity"] == pytest.approx(0.9 - floor, abs=1e-3)
 
     def test_hide_toggles_and_hide_rejected(self, edition_client, library, encoder):
         kept = [i for i in GATED if i % 6 != 5]
@@ -251,8 +239,8 @@ class TestRelevanceSort:
         assert resp.status_code == 200
         with sqlite3.connect(DEFAULT_DB_PATH) as conn:
             plan = " ".join(r[3] for r in conn.execute(
-                f"EXPLAIN QUERY PLAN SELECT photos.path FROM {gallery._RELEVANCE_FROM}photos "
-                f"WHERE {gallery._RELEVANCE_CLAUSE} ORDER BY sem.pos ASC LIMIT 5", ['["a"]']))
+                f"EXPLAIN QUERY PLAN SELECT photos.path FROM {gallery.RELEVANCE_FROM}photos "
+                f"WHERE {gallery.RELEVANCE_CLAUSE} ORDER BY sem.pos ASC LIMIT 5", ['["a"]']))
         assert "SEARCH photos" in plan and "SCAN photos" not in plan and "TEMP B-TREE" not in plan
 
 
@@ -343,7 +331,7 @@ def _big_cos(i: int) -> float:
 def big_library(seed_photos_prefix):
     seed_photos_prefix(BIG_PREFIX, [
         {"path": f"{BIG_PREFIX}p{i:05d}.jpg", "filename": f"p{i:05d}.jpg",
-         "clip_embedding": _vector(_big_cos(i)).tobytes()}
+         "clip_embedding": unit_vector(_big_cos(i), DIM).tobytes()}
         for i in range(BIG)])
     return {f"{BIG_PREFIX}p{i:05d}.jpg" for i in range(BIG_PASSING)}
 
@@ -353,19 +341,8 @@ def vec_table(big_library):
     """``photos_vec`` over the big library, dropped again on teardown."""
     if not HAS_SQLITE_VEC:
         pytest.skip("sqlite-vec is not installed")
-    with get_connection(DEFAULT_DB_PATH, row_factory=False) as conn:
-        assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'photos_vec'").fetchone() is None
-        conn.execute(f"CREATE VIRTUAL TABLE photos_vec USING vec0("
-                     f"path TEXT PRIMARY KEY, embedding float[{DIM}] distance_metric=cosine)")
-        conn.executemany(
-            "INSERT INTO photos_vec (path, embedding) VALUES (?, ?)",
-            conn.execute("SELECT path, clip_embedding FROM photos WHERE path LIKE ?",
-                         (BIG_PREFIX + "%",)).fetchall())
-        conn.commit()
-    yield
-    with get_connection(DEFAULT_DB_PATH, row_factory=False) as conn:
-        conn.execute("DROP TABLE IF EXISTS photos_vec")
-        conn.commit()
+    with photos_vec_table(BIG_PREFIX, DIM):
+        yield
 
 
 def _candidates(q="zzqq", threshold=0.2, user_id=None):
@@ -441,12 +418,73 @@ class TestSemanticCandidates:
         expected = {p for i, p in enumerate(sorted(big_library)) if _big_cos(i) >= 0.85}
         assert set(found.embedding) == expected and 0 < len(expected) < 4096
 
+    @pytest.mark.skipif(not HAS_SQLITE_VEC, reason="sqlite-vec is not installed")
+    @pytest.mark.parametrize("knn_size", [4096, TOTAL + 1, 10])
+    @pytest.mark.parametrize("threshold", [0.1, THRESHOLD, 0.875])
+    def test_a_vector_without_a_distance_is_left_out(self, library, encoder, monkeypatch, knn_size, threshold):
+        """A zero or NaN vector has no distance: more rows than the index holds, a few of them inside
+        a full KNN result, and a KNN result that is full of nearer photos."""
+        monkeypatch.setattr(search, "_VEC_KNN_MAX_K", knn_size)
+        with photos_vec_table(PREFIX, DIM), \
+                mock.patch("api.routers.search._check_vec_available", mock.AsyncMock(return_value=True)):
+            with get_connection(DEFAULT_DB_PATH, row_factory=False) as conn:
+                conn.executemany("INSERT INTO photos_vec (path, embedding) VALUES (?, ?)", [
+                    (PREFIX + f"broken{i}.jpg", np.full(DIM, value, dtype=np.float32).tobytes())
+                    for i, value in enumerate((0.0, 0.0, np.nan))])
+                conn.commit()
+            found = _candidates(threshold=threshold)
+        assert set(found.embedding) == _paths(i for i in ALL if _cos(i) >= threshold)
+
+    @pytest.mark.skipif(not HAS_SQLITE_VEC, reason="sqlite-vec is not installed")
+    @pytest.mark.parametrize("limits_knn", [True, False])
+    @pytest.mark.parametrize("value", [0.0, np.nan])
+    def test_a_broken_vector_that_starts_a_chunk_hides_no_photo(self, encoder, monkeypatch, value, limits_knn):
+        """vec0 stores 1024 rows per chunk; the broken vector is the first row of the first one."""
+        if not limits_knn:
+            monkeypatch.setattr(search, "_vec_limits_knn", mock.AsyncMock(return_value=False))
+        cosines = {f"{PREFIX}p{i:04d}.jpg": 0.9 if i % 15 == 0 else -0.2 + 0.0001 * i for i in range(1, 6000)}
+        with photos_vec_table(PREFIX, DIM), \
+                mock.patch("api.routers.search._check_vec_available", mock.AsyncMock(return_value=True)):
+            with get_connection(DEFAULT_DB_PATH, row_factory=False) as conn:
+                conn.executemany("INSERT INTO photos_vec (path, embedding) VALUES (?, ?)", [
+                    (PREFIX + "broken.jpg", np.full(DIM, value, dtype=np.float32).tobytes()),
+                    *((path, unit_vector(cos, DIM).tobytes()) for path, cos in cosines.items())])
+                conn.commit()
+            found = _candidates(threshold=THRESHOLD)
+        assert set(found.embedding) == {path for path, cos in cosines.items() if cos >= THRESHOLD}
+
+    @pytest.mark.parametrize("version,limits", [
+        ("v0.1.6", False), ("v0.1.7", True), ("v0.1.10", True), ("v1.0.0", True), ("v0.1.10-alpha.3", False)])
+    def test_only_a_known_version_is_trusted_to_limit_the_knn(self, version, limits):
+        conn = mock.AsyncMock()
+        conn.execute.return_value.fetchone.return_value = (version,)
+        assert asyncio.run(search._vec_limits_knn(conn)) is limits
+
+    def test_the_mix_and_the_first_sort_run_off_the_event_loop(self, library, encoder):
+        on_loop = []
+
+        def recorded(function):
+            def run(*args):
+                try:
+                    asyncio.get_running_loop()
+                    on_loop.append((function.__name__, True))
+                except RuntimeError:
+                    on_loop.append((function.__name__, False))
+                return function(*args)
+            return run
+
+        with mock.patch("api.routers.search._check_vec_available", mock.AsyncMock(return_value=False)), \
+                mock.patch.object(search, "_mix", recorded(search._mix)), \
+                mock.patch.object(search.Candidates, "ordered_json", recorded(search.Candidates.ordered_json)):
+            _candidates(threshold=THRESHOLD)
+        assert on_loop == [("_mix", False), ("ordered_json", False)]
+
     def test_a_dimension_mismatch_is_an_empty_set_on_the_vec_path(self, vec_table, big_library):
-        with mock.patch("api.routers.search._encode_text", return_value=_query_vector(4)):
+        with mock.patch("api.routers.search._encode_text", return_value=unit_vector(1.0, 4)):
             assert _candidates().embedding == {}
 
     def test_a_dimension_mismatch_is_an_empty_set_on_the_numpy_path(self, big_library):
-        with mock.patch("api.routers.search._encode_text", return_value=_query_vector(4)), \
+        with mock.patch("api.routers.search._encode_text", return_value=unit_vector(1.0, 4)), \
                 mock.patch("api.routers.search._check_vec_available", mock.AsyncMock(return_value=False)):
             assert _candidates().embedding == {}
 
@@ -462,7 +500,7 @@ class TestSemanticCandidates:
                 conn.execute("DELETE FROM photo_manual_tags WHERE photo_path LIKE ?", (BIG_PREFIX + "%",))
         tagged = f"{BIG_PREFIX}p04199.jpg"
         assert tagged in found.blended and tagged not in found.embedding
-        assert found.blended[tagged] == pytest.approx(0.3)
+        assert found.blended[tagged] > max(score for path, score in found.blended.items() if path != tagged)
 
 
 class TestCandidatesCache:

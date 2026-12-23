@@ -634,7 +634,7 @@ Pour recalculer les scores des photos existantes sans scanner de nouveaux fichie
 
 ## Recherche sémantique
 
-Saisissez une requête comme « coucher de soleil sur des montagnes » et obtenez les photos correspondantes. Le classement mêle la similarité des embeddings CLIP/SigLIP (70 %) à la correspondance textuelle FTS5 BM25 sur les légendes et tags (30 %).
+Saisissez une requête comme « coucher de soleil sur des montagnes » et obtenez les photos correspondantes. Le classement additionne la similarité des embeddings CLIP/SigLIP et la correspondance textuelle FTS5 BM25 (légendes, tags, nom de fichier, appareil et objectif). La meilleure correspondance textuelle vaut une quantité fixe de similarité, propre à chaque modèle : une photo qui montre très clairement le sujet peut donc passer avant une photo qui n'a que le mot dans son nom de fichier. Si un mot de la recherche ressemble à un nom de fichier, à un modèle d'appareil ou d'objectif ou à une date (`IMG_0412`, `85mm`, `2024`), toutes les correspondances textuelles passent avant les correspondances d'image. Un tag manuel exact passe toujours en premier.
 
 - **Prérequis.** Les photos doivent avoir des données `clip_embedding` stockées (calculées pendant la notation). Lancez `database.py --rebuild-fts` pour activer la partie texte légendes/tags.
 - **Modèle.** Utilise le modèle d'embedding du profil VRAM actif (SigLIP 2 pour 12gb/16gb/24gb, CLIP ViT-L-14 pour legacy/8gb), ou celui de `models.clip`/`clip_legacy` qui correspond aux embeddings stockés (voir [CONFIGURATION.md](CONFIGURATION.md)).
@@ -647,7 +647,7 @@ Saisissez une requête comme « coucher de soleil sur des montagnes » et obte
 - **Sélection.** Tout sélectionner ne couvre que les photos chargées ; la portée toute la vue n'est pas disponible ici.
 - Contrôlé par `viewer.features.show_semantic_search` (par défaut : `true`).
 
-Les résultats rapportent `similarity` (le score mêlé) et `embedding_similarity` (le cosinus brut testé par rapport au seuil, absent pour les correspondances texte seul). Les paramètres de galerie `semantic_q`, `semantic_threshold` et `sort=relevance` sont documentés dans [API.md](../API.md).
+Les résultats rapportent `similarity` (le score de classement : il ordonne une liste de résultats, peut dépasser 1 et n'est pas comparable entre recherches ou modèles) et `embedding_similarity` (la proximité de l'image avec la recherche, de 0 à 1, soit le cosinus brut testé par rapport au seuil ; absent pour les correspondances texte seul). Les paramètres de galerie `semantic_q`, `semantic_threshold` et `sort=relevance` sont documentés dans [API.md](../API.md).
 
 ## Albums
 

@@ -635,7 +635,7 @@ Para repuntuar fotos existentes sin escanear archivos nuevos, usa `POST /api/sca
 
 ## Búsqueda semántica
 
-Escribe una consulta como "atardecer sobre montañas" y obtén las fotos que coinciden. El ranking combina la similitud de embeddings CLIP/SigLIP (70 %) con la coincidencia de texto FTS5 BM25 sobre leyendas y etiquetas (30 %).
+Escribe una consulta como "atardecer sobre montañas" y obtén las fotos que coinciden. El ranking suma la similitud de embeddings CLIP/SigLIP y la coincidencia de texto FTS5 BM25 (leyendas, etiquetas, nombre de archivo, cámara y objetivo). La mejor coincidencia de texto vale una cantidad fija de similitud, definida para cada modelo, así que una foto que muestra muy claramente el motivo puede aparecer antes que otra que solo tiene la palabra en el nombre de archivo. Si una palabra de la búsqueda parece un nombre de archivo, un modelo de cámara u objetivo o una fecha (`IMG_0412`, `85mm`, `2024`), todas las coincidencias de texto aparecen antes que las de imagen. Una etiqueta manual exacta aparece siempre primero.
 
 - **Requisitos.** Las fotos necesitan datos `clip_embedding` almacenados (calculados durante la puntuación). Ejecuta `database.py --rebuild-fts` para activar la parte de texto de leyendas/etiquetas.
 - **Modelo.** Usa el modelo de embeddings del perfil de VRAM activo (SigLIP 2 para 12gb/16gb/24gb, CLIP ViT-L-14 para legacy/8gb), o el de `models.clip`/`clip_legacy` que coincida con los embeddings almacenados (ver [CONFIGURATION.md](CONFIGURATION.md)).
@@ -648,7 +648,7 @@ Escribe una consulta como "atardecer sobre montañas" y obtén las fotos que coi
 - **Selección.** Seleccionar todo cubre solo las fotos cargadas; aquí no está disponible el ámbito de toda la vista.
 - Se controla con `viewer.features.show_semantic_search` (por defecto: `true`).
 
-Los resultados informan `similarity` (la puntuación combinada) y `embedding_similarity` (el coseno bruto comparado con el umbral, ausente en los resultados solo de texto). Los parámetros de galería `semantic_q`, `semantic_threshold` y `sort=relevance` están documentados en [API.md](../API.md).
+Los resultados informan `similarity` (la puntuación de orden: ordena una sola lista de resultados, puede ser mayor que 1 y no es comparable entre búsquedas ni modelos) y `embedding_similarity` (la cercanía de la imagen a la búsqueda, de 0 a 1, es decir, el coseno bruto comparado con el umbral; ausente en los resultados solo de texto). Los parámetros de galería `semantic_q`, `semantic_threshold` y `sort=relevance` están documentados en [API.md](../API.md).
 
 ## Álbumes
 
