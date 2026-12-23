@@ -568,10 +568,10 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
             @if (photo().iso) { ISO {{ photo().iso }} }
           </div>
           @if (navigationTags().length) {
-            <div class="flex gap-0.5 flex-wrap mt-0.5">
+            <div class="relative -top-[1.5px] flex gap-0.5 flex-wrap mt-0.5">
               @for (tag of navigationTags(); track tag) {
                 @if (filterLinks()) {
-                  <button type="button" data-tag-chip class="px-1.5 py-0.5 bg-[var(--facet-accent-badge)] text-[var(--facet-accent-text)] rounded text-[11px] cursor-pointer hover:bg-[var(--facet-accent-dim)] transition-colors"
+                  <button type="button" data-tag-chip class="relative after:absolute after:inset-x-0 after:-top-[1.5px] after:-bottom-[3.5px] after:content-[''] px-1.5 py-0.5 bg-[var(--facet-accent-badge)] text-[var(--facet-accent-text)] rounded text-[11px] cursor-pointer hover:bg-[var(--facet-accent-dim)] transition-colors"
                         role="button"
                         [attr.tabindex]="tabStop() ? 0 : -1"
                         [matMenuTriggerFor]="tagMenu" [matMenuTriggerData]="{ tag: tag }"
