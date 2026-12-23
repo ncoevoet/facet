@@ -699,14 +699,16 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
    l'affiche sans miniatures : revenir en arrière demande cette copie.
 3. Lancez `python database.py`, ou démarrez la nouvelle visionneuse.
 
-- **Espace disque :** 15 % de la taille de la base plus 256 Mo doivent être libres à côté d'elle. Avec moins,
-  rien n'est modifié et le journal indique ce qu'il faut.
+- **Espace disque :** 30 Ko par photo plus 256 Mo doivent être libres à côté de la base. Avec moins,
+  aucune miniature n'est déplacée et le journal indique ce qu'il faut.
 - **Pendant ce temps**, la visionneuse affiche une page de progression et ne répond à rien d'autre. `/health`
   renvoie `library_upgrade` (`state` : `waiting`, `running`, `no_space`, `failed` ou `ready` ;
   `progress` en pourcentage).
 - **Interrompue ?** Le démarrage suivant reprend où elle en était.
-- **Les aperçus** (`--dry-run`) ne modifient jamais une base. Avec une base plus ancienne, ils s'arrêtent et
-  demandent d'abord cette mise à niveau.
+- **Les aperçus** (`--dry-run`) ne déplacent jamais les miniatures. Ceux des tâches sur des photos déjà dans
+  la base, comme `--detect-junk` ou `--import-sidecars`, s'arrêtent avec une base plus ancienne et demandent
+  d'abord cette mise à niveau. L'aperçu d'un scan ajoute toujours les colonnes, tables et index manquants :
+  copiez la base avant.
 - **Les bases exportées pour la visionneuse** sont mises à niveau de la même façon, par leur propre visionneuse
   ou par `python database.py --db <fichier>`. D'ici là, un `--export-viewer-db` incrémental les refuse.
 

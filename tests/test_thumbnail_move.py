@@ -6,7 +6,7 @@ from collections import namedtuple
 
 import pytest
 
-from db import thumbnails
+from db import maintenance, thumbnails
 from db.schema import create_photo_indexes, init_database
 from tests._released_library import PHOTOS, connect, make_released_library, photo_path, thumbnail
 
@@ -132,6 +132,17 @@ class TestMovingAReleasedLibrary:
         with sqlite3.connect(library) as conn:
             assert conn.execute('SELECT COUNT(thumbnail) FROM photos').fetchone() == (20,)
 
+    def test_the_room_it_asks_for_does_not_follow_the_size_of_the_thumbnails(self, library, monkeypatch):
+        """An export with small thumbnails copies as much per photo as a library with large ones."""
+        asked = []
+        monkeypatch.setattr(maintenance, 'check_disk_space', lambda path, needed, margin: asked.append(needed) or (True, 0, 0))
+        with connect(library) as conn:
+            thumbnails._check_free_space(conn)
+            conn.execute('UPDATE photos SET thumbnail = zeroblob(500000)')
+            conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            thumbnails._check_free_space(conn)
+        assert asked == [thumbnails._FREE_SPACE_FLOOR_BYTES + PHOTOS * thumbnails._FREE_SPACE_BYTES_PER_PHOTO] * 2
+
     def test_a_photo_deleted_between_two_moves_is_left_out(self, library):
         assert not thumbnails.upgrade_library(library, should_stop=_stop_at(library, -4))
         with connect(library) as conn:
@@ -156,6 +167,34 @@ class TestALibraryThatHoldsNone:
         with sqlite3.connect(library) as conn, sqlite3.connect(tmp_path / 'new.db') as new:
             assert _objects(conn, 'trigger') == _objects(new, 'trigger')
             assert _objects(conn, 'index') == _objects(new, 'index')
+
+    @pytest.mark.parametrize('created', range(5))
+    def test_a_first_start_stopped_between_two_triggers_is_completed_by_the_next(self, tmp_path, created):
+        class Stopped(sqlite3.Connection):
+            left = created
+
+            def execute(self, sql, *args):
+                if sql.startswith('CREATE TRIGGER'):
+                    if not self.left:
+                        raise KeyboardInterrupt
+                    self.left -= 1
+                return super().execute(sql, *args)
+
+        db = tmp_path / 'new.db'
+        init_database(db)
+        with sqlite3.connect(db) as conn:
+            triggers = _objects(conn, 'trigger')
+            ours = [name for name in triggers if name in {**thumbnails._GUARDS, **thumbnails._THUMBNAIL_TRIGGERS}]
+            assert len(ours) == 5
+            for name in ours:
+                conn.execute(f'DROP TRIGGER {name}')
+        with sqlite3.connect(db, factory=Stopped) as conn, pytest.raises(KeyboardInterrupt):
+            thumbnails.finish_if_nothing_to_move(conn)
+
+        init_database(db)
+
+        with sqlite3.connect(db) as conn:
+            assert _objects(conn, 'trigger') == triggers
 
     def test_a_missing_file_is_not_pending(self, tmp_path):
         assert not thumbnails.move_pending_at(tmp_path / 'absent.db')

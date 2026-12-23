@@ -57,7 +57,7 @@ def _seed(db_path, aggregates):
 
 
 def _seed_all_metrics(db_path, count=2000):
-    """Fill every metric column plus a fat thumbnail BLOB, as production rows are."""
+    """Fill every metric column and store a thumbnail, as production photos have."""
     conn = sqlite3.connect(db_path)
     blob = b"\x00" * 1024
     random.seed(66)
@@ -97,7 +97,7 @@ def test_no_statement_scans_the_photos_table(tmp_path):
     """Every emitted SELECT must ride a covering index, never bare ``SCAN photos``.
 
     This is the issue-#66 regression: reading the metrics through row data pulls
-    the inline thumbnail BLOBs (55+ minutes on a 120k-photo library).
+    the inline BLOBs (55+ minutes on a 120k-photo library at the time).
     """
     db_path = str(tmp_path / "plans.db")
     init_database(db_path)

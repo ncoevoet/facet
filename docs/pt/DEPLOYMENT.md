@@ -699,14 +699,15 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
    sem miniaturas; para voltar atrás é preciso essa cópia.
 3. Execute `python database.py` ou inicie o novo visualizador.
 
-- **Espaço em disco:** ao lado do banco de dados devem estar livres 15 % do seu tamanho mais 256 MB. Com menos,
-  nada é alterado e o log diz quanto é necessário.
+- **Espaço em disco:** ao lado do banco de dados devem estar livres 30 KB por foto mais 256 MB. Com menos,
+  nenhuma miniatura é movida e o log diz quanto é necessário.
 - **Enquanto isso**, o visualizador mostra uma página de progresso e não responde a mais nada. `/health` informa
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` ou `ready`;
   `progress` em porcentagem).
 - **Foi interrompido?** A inicialização seguinte continua dali.
-- **As prévias** (`--dry-run`) nunca alteram um banco de dados. Com um mais antigo, elas param e pedem
-  antes esta atualização.
+- **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
+  dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
+  A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.
 - **Os bancos de dados exportados para o visualizador** são atualizados da mesma forma, pelo próprio visualizador
   ou com `python database.py --db <arquivo>`. Até lá, um `--export-viewer-db` incremental os recusa.
 

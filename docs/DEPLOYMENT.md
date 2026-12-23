@@ -699,14 +699,15 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
    without thumbnails, so going back needs that copy.
 3. Run `python database.py`, or start the new viewer.
 
-- **Disk space:** 15 % of the database's size plus 256 MB must be free beside it. With less,
-  nothing is changed and the log says how much is needed.
+- **Disk space:** 30 KB per photo plus 256 MB must be free beside the database. With less,
+  no thumbnail is moved and the log says how much is needed.
 - **Meanwhile** the viewer shows a progress page and answers nothing else. `/health` reports
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
   `progress` in percent).
 - **Interrupted?** The next start goes on from there.
-- **Previews** (`--dry-run`) never change a database, so on an older one they stop and ask for
-  this upgrade first.
+- **Previews** (`--dry-run`) never move the thumbnails. Those of jobs on photos already in the database,
+  such as `--detect-junk` or `--import-sidecars`, stop on an older one and ask for this upgrade first.
+  The preview of a scan still adds missing columns, tables and indexes, so copy the database first.
 - **Exported viewer databases** are upgraded the same way, by their own viewer or by
   `python database.py --db <file>`. Until then an incremental `--export-viewer-db` refuses them.
 

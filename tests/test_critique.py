@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import CurrentUser, get_optional_user
-from db.schema import PHOTOS_COLUMNS, _build_create_table_sql
+from db.schema import init_database
+from tests.conftest import insert_photo
 
 
 # Columns selected by the critique endpoint (must all exist in the test DB).
@@ -39,25 +40,16 @@ _CRITIQUE_COLS = [
 ]
 
 
-_CRITIQUE_SCHEMA = _build_create_table_sql('photos', PHOTOS_COLUMNS) + ";"
-
-
 _VLM_TEST_COLS = set(_CRITIQUE_COLS) | {'thumbnail', 'vlm_critique', 'vlm_critique_translated'}
 
 
 def _make_db(path, photos):
+    init_database(path, build_photo_indexes=False)
     conn = sqlite3.connect(path)
-    conn.executescript(_CRITIQUE_SCHEMA)
-    conn.execute("CREATE TABLE stats_cache(key TEXT PRIMARY KEY,value TEXT,updated_at REAL)")
     conn.execute("INSERT INTO stats_cache VALUES('percentiles_snapshot',?,0)",
                  (json.dumps({'percentiles': {}, 'category_percentiles': {}, 'target_percentile': 95}),))
     for p in photos:
-        cols = list(p.keys())
-        placeholders = ", ".join("?" for _ in cols)
-        conn.execute(
-            f"INSERT INTO photos ({', '.join(cols)}) VALUES ({placeholders})",
-            [p[c] for c in cols],
-        )
+        insert_photo(conn, p)
     conn.commit()
     conn.close()
 

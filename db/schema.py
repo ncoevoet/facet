@@ -433,7 +433,7 @@ INDEXES = [
     ('idx_camera_lens', 'photos', 'camera_model, lens_model'),
     # Duplicate detection indexes
     # Covers the burst feed's count and the similar feed's lone-frame pass
-    # (both group every burst frame): these flags are stored after the thumbnail.
+    # (both group every burst frame): these flags are stored after the embedding.
     ('idx_burst_members', 'photos', 'burst_group_id, burst_reviewed, is_rejected, sequence_kind'),
     ('idx_burst_reviewed', 'photos', 'burst_reviewed, burst_group_id'),
     ('idx_similarity_reviewed', 'photos', 'similarity_reviewed'),

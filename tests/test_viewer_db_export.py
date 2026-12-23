@@ -1054,10 +1054,11 @@ def test_full_export_of_a_released_library_carries_its_thumbnails_and_leaves_it_
     assert move_pending_at(src)
 
 
-def test_incremental_export_refuses_an_output_that_was_never_upgraded(tmp_path):
+@pytest.mark.parametrize('released', ['source', 'output'])
+def test_incremental_export_refuses_a_database_that_was_never_upgraded(tmp_path, released):
     src, out = str(tmp_path / 'scan.db'), str(tmp_path / 'viewer.db')
-    _make_source_db(src)
-    make_released_library(out)
+    (make_released_library if released == 'source' else _make_source_db)(src)
+    (make_released_library if released == 'output' else _make_source_db)(out)
     before = Path(out).read_bytes()
     with pytest.raises(ThumbnailMoveError):
         export_viewer_db(src, out, verbose=False)

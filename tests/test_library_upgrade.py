@@ -9,10 +9,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import api.config as api_config
 import facet
 from api import create_app, schema_startup
+from api.db_helpers import get_existing_columns
 from api.schema_startup import INTERRUPTED, PhotoIndexBuild
 from db import thumbnails
 from db.schema import missing_photo_indexes
@@ -77,6 +79,9 @@ class TestTheViewer:
                 assert int(answer.headers['retry-after']) > 0
             assert client.get('/api/i18n/en').json()['library_upgrade']['running']
             assert client.get('/api/scan/status').status_code != 503
+            with pytest.raises(WebSocketDisconnect) as closed, client.websocket_connect('/api/mcp/bridge'):
+                pass
+            assert closed.value.code == 1013
             held_upgrade.set()
             _wait_for(client, state='ready')
             assert client.get('/thumbnail', params={'path': photo_path(1)}).content == thumbnail(1)
@@ -94,6 +99,7 @@ class TestTheViewer:
             assert page.headers['refresh'] == '3' and page.headers['cache-control'] == 'no-store'
             assert '<html lang="de">' in page.text and 'Die Vorschaubilder werden verschoben.' in page.text
             assert '<p>41 %</p>' in page.text
+            held_upgrade.set()
 
     def test_it_waits_for_another_job_and_says_so_once(self, server, library, monkeypatch, caplog):
         refusals = itertools.count(1)
@@ -109,11 +115,18 @@ class TestTheViewer:
             _wait_for(client, state='ready')
         assert ['busy for' in record.getMessage() for record in caplog.records].count(True) == 1
 
-    def test_a_second_viewer_process_reports_the_upgrade_of_the_first(self, server, library):
+    def test_a_second_viewer_process_reports_the_upgrade_of_the_first(self, server, library, caplog):
         with LibraryLock(library, kind=LIBRARY_JOB_MAINTENANCE, origin=facet.JOB_ORIGIN_VIEWER):
             with TestClient(server) as client:
+                wait_until(lambda: 'has to wait' in caplog.text, timeout=30)
                 _wait_for(client, state='running')
                 assert ' %' not in client.get('/', headers=BROWSER).text
+
+    def test_a_scan_started_from_the_viewer_is_another_job(self, server, library, caplog):
+        with LibraryLock(library, kind=facet.LIBRARY_JOB_SCAN, origin=facet.JOB_ORIGIN_VIEWER):
+            with TestClient(server) as client:
+                wait_until(lambda: 'has to wait' in caplog.text, timeout=30)
+                _wait_for(client, state='waiting')
 
     @pytest.mark.parametrize('error, state', [
         (thumbnails.ThumbnailMoveError('2 GB needed'), 'no_space'), (sqlite3.OperationalError('disk I/O error'), 'failed')])
@@ -134,6 +147,51 @@ class TestTheViewer:
             _wait_for(client, state='ready')
         assert not thumbnails.move_pending_at(library)
         assert [str(error) in record.getMessage() for record in caplog.records].count(True) == 1
+
+    def test_a_library_that_cannot_be_read_is_not_opened(self, server, library, monkeypatch):
+        readable = threading.Event()
+
+        def when_readable(real):
+            def call(*args):
+                if not readable.is_set():
+                    raise sqlite3.OperationalError('disk I/O error')
+                return real(*args)
+            return call
+
+        for name in ('move_pending_at', 'upgrade_library'):
+            monkeypatch.setattr(thumbnails, name, when_readable(getattr(thumbnails, name)))
+        with TestClient(server) as client:
+            _wait_for(client, state='failed')
+            assert client.get('/api/photos').status_code == 503
+            readable.set()
+            _wait_for(client, state='ready')
+        assert not thumbnails.move_pending_at(library)
+
+    def test_the_columns_the_upgrade_adds_are_read_at_once(self, server, held_upgrade, monkeypatch):
+        """Another program held the library while the viewer started, so its own migration did nothing."""
+        monkeypatch.setattr(schema_startup, 'migrate_schema_at_startup', lambda db_path: False)
+        with TestClient(server) as client:
+            _wait_for(client, state='running', progress=41)
+            assert 'thumbnail_bytes' not in get_existing_columns()
+            held_upgrade.set()
+            _wait_for(client, state='ready')
+            assert 'thumbnail_bytes' in get_existing_columns()
+
+    def test_a_shutdown_interrupts_the_statement_that_runs(self, library, monkeypatch):
+        """One statement of the move takes a minute on a large library."""
+        monkeypatch.setattr(schema_startup, '_upgrade', dict(schema_startup._upgrade))
+        monkeypatch.setattr(schema_startup, '_status', dict(schema_startup._status))
+        started = threading.Event()
+
+        def endless(conn, should_stop, on_progress):
+            started.set()
+            conn.execute('WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000000) '
+                         'SELECT COUNT(*) FROM n').fetchone()
+
+        monkeypatch.setattr(thumbnails, 'move_thumbnails', endless)
+        build = PhotoIndexBuild(library).start()
+        assert started.wait(30)
+        assert build.stop(timeout=15) and build.result == INTERRUPTED
 
     def test_a_shutdown_stops_it_and_the_next_start_completes_it(self, library, monkeypatch):
         monkeypatch.setattr(thumbnails, 'MOVE_BATCH_PHOTOS', 1)
@@ -169,7 +227,7 @@ class TestTheCommandLine:
         def refuse(db_path):
             raise thumbnails.ThumbnailMoveError('2 GB needed')
 
-        monkeypatch.setattr(thumbnails, 'upgrade_library', refuse)
+        monkeypatch.setattr(facet, 'upgrade_library', refuse)
         with pytest.raises(SystemExit) as ended:
             facet.hold_library_lock_or_exit(library, LIBRARY_JOB_MAINTENANCE)
         assert ended.value.code == 1 and '2 GB needed' in caplog.text

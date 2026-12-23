@@ -93,12 +93,12 @@ def _set_upgrade(state, progress=None):
 
 
 def _upgrade_pending(db_path) -> bool:
+    """True also for a library that cannot be read: the upgrade then fails, says why and is tried again."""
     from db.thumbnails import move_pending_at
     try:
         return move_pending_at(db_path)
     except sqlite3.Error:
-        logger.warning("Cannot tell whether %s needs an upgrade", db_path, exc_info=True)
-        return False
+        return True
 
 
 def migrate_schema_at_startup(db_path) -> bool:
@@ -263,6 +263,7 @@ class PhotoIndexBuild:
         The library cannot be shown before that, so a failure is tried again: the disk may
         have been full, or another program may have been using the file.
         """
+        from api.db_helpers import invalidate_existing_columns_cache
         from db.thumbnails import ThumbnailMoveError, upgrade_library
         from facet import (
             JOB_ORIGIN_VIEWER, LIBRARY_JOB_MAINTENANCE, LibraryLock, LibraryLockError, LibraryLockUnusableError,
@@ -275,13 +276,15 @@ class PhotoIndexBuild:
             try:
                 with lock:
                     _set_upgrade(UPGRADE_RUNNING, 0)
-                    upgrade_library(self.db_path, self._stop.is_set,
-                                    lambda share: _set_upgrade(UPGRADE_RUNNING, int(share * 100)), self._hold)
-                pause = 0
+                    if upgrade_library(self.db_path, self._stop.is_set,
+                                       lambda share: _set_upgrade(UPGRADE_RUNNING, int(share * 100)), self._hold):
+                        break
             except LibraryLockUnusableError as ex:
                 state, problem = UPGRADE_FAILED, ex
             except LibraryLockError as ex:
-                sibling = (ex.holder or {}).get('origin') == JOB_ORIGIN_VIEWER
+                # A scan started from the viewer has the same origin.
+                holder = ex.holder or {}
+                sibling = (holder.get('origin'), holder.get('kind')) == (JOB_ORIGIN_VIEWER, LIBRARY_JOB_MAINTENANCE)
                 state, problem, pause = UPGRADE_RUNNING if sibling else UPGRADE_WAITING, ex, _UPGRADE_WAIT_SECONDS
             except ThumbnailMoveError as ex:
                 state, problem = UPGRADE_NO_SPACE, ex
@@ -290,18 +293,19 @@ class PhotoIndexBuild:
             if self._stop.is_set():
                 logger.info("Library upgrade stopped by shutdown; the next start goes on from there")
                 return False
-            if pause:
-                _set_upgrade(state)
-                # A refusal by another job says for how long that job has been running.
-                holder = getattr(problem, 'holder', None)
-                cause = (state, holder.get('pid') if holder else str(problem))
-                if cause != reported:
-                    reported = cause
-                    logger.warning("The library upgrade has to wait: %s", problem,
-                                   exc_info=problem if state == UPGRADE_FAILED else None)
-                self._stop.wait(pause)
+            _set_upgrade(state)
+            # A refusal by another job says for how long that job has been running.
+            holder = getattr(problem, 'holder', None)
+            cause = (state, holder.get('pid') if holder else str(problem))
+            if cause != reported:
+                reported = cause
+                logger.warning("The library upgrade has to wait: %s", problem,
+                               exc_info=problem if state == UPGRADE_FAILED else None)
+            self._stop.wait(pause)
+        # The upgrade also adds the columns that a start-up migration refused by a lock left out.
+        invalidate_existing_columns_cache()
         _set_upgrade(UPGRADE_READY)
-        return not self._stop.is_set()
+        return True
 
     def _build(self) -> str:
         from db.schema import (

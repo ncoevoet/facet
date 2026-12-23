@@ -703,14 +703,16 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
    und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie.
 3. Führen Sie `python database.py` aus oder starten Sie den neuen Viewer.
 
-- **Speicherplatz:** Neben der Datenbank müssen 15 % ihrer Größe plus 256 MB frei sein. Ist es weniger,
-  wird nichts geändert und das Protokoll nennt den Bedarf.
+- **Speicherplatz:** Neben der Datenbank müssen 30 KB pro Foto plus 256 MB frei sein. Ist es weniger,
+  wird kein Vorschaubild verschoben und das Protokoll nennt den Bedarf.
 - **Währenddessen** zeigt der Viewer eine Fortschrittsseite und beantwortet sonst nichts. `/health` meldet
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
   `progress` in Prozent).
 - **Unterbrochen?** Der nächste Start macht dort weiter.
-- **Vorschauen** (`--dry-run`) ändern eine Datenbank nie. Bei einer älteren brechen sie deshalb ab und
-  verlangen zuerst dieses Upgrade.
+- **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
+  Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
+  zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:
+  Kopieren Sie die Datenbank vorher.
 - **Exportierte Viewer-Datenbanken** werden genauso aktualisiert, von ihrem eigenen Viewer oder mit
   `python database.py --db <Datei>`. Bis dahin lehnt ein inkrementelles `--export-viewer-db` sie ab.
 

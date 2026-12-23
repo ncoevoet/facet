@@ -12,6 +12,7 @@ pillow_heif = pytest.importorskip('pillow_heif')
 from db import init_database  # noqa: E402
 from db.thumbnails import save_thumbnails, thumbnail_sql  # noqa: E402
 from processing import scorer  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 
 
 def _write_source_heif(path, orientation=8):
@@ -33,12 +34,10 @@ def _sideways_thumbnail(orientation=8, *, comment=b''):
 
 def _seed_photo(conn, path, scanned_at, *, orientation=8, blob=None):
     blob = _sideways_thumbnail(orientation) if blob is None else blob
-    conn.execute(
-        'INSERT INTO photos(path,filename,scanned_at,image_width,image_height,'
-        'subject_sharpness,subject_prominence,subject_placement,bg_separation,subject_bbox) '
-        'VALUES (?,?,?,800,600,5,5,5,5,?)',
-        (str(path), path.name, scanned_at, '[0.1,0.2,0.3,0.4]'))
-    save_thumbnails(conn, [(str(path), blob)])
+    insert_photo(conn, {
+        'path': str(path), 'filename': path.name, 'scanned_at': scanned_at, 'image_width': 800, 'image_height': 600,
+        'subject_sharpness': 5, 'subject_prominence': 5, 'subject_placement': 5, 'bg_separation': 5,
+        'subject_bbox': '[0.1,0.2,0.3,0.4]', 'thumbnail': blob})
     box, point = ((200, 400, 300, 500), (250, 450)) if orientation == 8 else ((500, 100, 600, 200), (550, 150))
     conn.execute(
         'INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2,'

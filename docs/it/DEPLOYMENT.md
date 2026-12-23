@@ -699,14 +699,16 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
    senza miniature: per tornare indietro serve quella copia.
 3. Esegui `python database.py`, oppure avvia il nuovo viewer.
 
-- **Spazio su disco:** accanto al database devono essere liberi il 15 % della sua dimensione più 256 MB. Con meno,
-  non viene modificato nulla e il log indica quanto serve.
+- **Spazio su disco:** accanto al database devono essere liberi 30 KB per foto più 256 MB. Con meno,
+  non viene spostata alcuna miniatura e il log indica quanto serve.
 - **Nel frattempo** il viewer mostra una pagina di avanzamento e non risponde ad altro. `/health` riporta
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` in percentuale).
 - **Interrotto?** Il prossimo avvio riprende da lì.
-- **Le anteprime** (`--dry-run`) non modificano mai un database. Con uno più vecchio si fermano e chiedono
-  prima questo aggiornamento.
+- **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
+  come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
+  aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:
+  copia prima il database.
 - **I database esportati per il viewer** si aggiornano allo stesso modo, dal proprio viewer o con
   `python database.py --db <file>`. Fino ad allora un `--export-viewer-db` incrementale li rifiuta.
 

@@ -58,7 +58,6 @@ def database(path, *, extended=False, empty=False):
                 if extended:
                     values.update(aesthetic_v25=None, deqa_score='retained text',
                                   composition_pattern='rule_of_thirds')
-                if extended:
                     insert_photo(conn, values)
                     continue
                 columns = list(values)

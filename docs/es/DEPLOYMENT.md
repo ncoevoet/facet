@@ -699,14 +699,16 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
    sin miniaturas, así que para volver atrás hace falta esa copia.
 3. Ejecuta `python database.py` o inicia el nuevo visor.
 
-- **Espacio en disco:** junto a la base de datos debe quedar libre el 15 % de su tamaño más 256 MB. Con menos,
-  no se cambia nada y el registro indica cuánto hace falta.
+- **Espacio en disco:** junto a la base de datos deben quedar libres 30 KB por foto más 256 MB. Con menos,
+  no se mueve ninguna miniatura y el registro indica cuánto hace falta.
 - **Mientras tanto** el visor muestra una página de progreso y no responde a nada más. `/health` informa de
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` en porcentaje).
 - **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
-- **Las vistas previas** (`--dry-run`) nunca modifican una base de datos. Con una más antigua se detienen
-  y piden antes esta actualización.
+- **Las vistas previas** (`--dry-run`) nunca mueven las miniaturas. Las de tareas sobre fotos que ya están en
+  la base de datos, como `--detect-junk` o `--import-sidecars`, se detienen con una más antigua y piden antes
+  esta actualización. La vista previa de un escaneo sí añade las columnas, tablas e índices que faltan:
+  copia antes la base de datos.
 - **Las bases de datos exportadas para el visor** se actualizan igual, con su propio visor o con
   `python database.py --db <archivo>`. Hasta entonces, un `--export-viewer-db` incremental las rechaza.
 

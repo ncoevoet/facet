@@ -22,7 +22,6 @@ reads them. The triggers also say that a library has been converted.
 
 import logging
 import os
-import shutil
 import sqlite3
 import time
 from collections.abc import Callable, Iterable
@@ -39,8 +38,9 @@ _SAVE_SQL = (
 # Photos moved per commit: about 10 MB, so a writer that waits is not kept waiting long.
 MOVE_BATCH_PHOTOS = 200
 _COPY_BATCH_PHOTOS = 2000
-# A rehearsal on a 15.7 GB library needed 1.7 GB for a while.
-_FREE_SPACE_SHARE = 0.15
+# The copy of a photo without its thumbnail, its indexes and the WAL: 7 KB in a viewer export without vectors,
+# 13 KB with one 768-dimension vector, 27 KB with two of 1152.
+_FREE_SPACE_BYTES_PER_PHOTO = 30_000
 _FREE_SPACE_FLOOR_BYTES = 256 * 1024 * 1024
 # What on_progress reports when photos is copied and only the thumbnails remain.
 _COPY_SHARE = 0.4
@@ -142,17 +142,21 @@ def finish_if_nothing_to_move(conn) -> None:
             "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'photos'").fetchall():
         if _OLD_INDEX_TERM in (sql or ''):
             conn.execute(f'DROP INDEX {name}')
-    _create_triggers(conn, _GUARDS)
+    # move_pending looks for _GUARD_TRIGGER, so that one comes last: a start stopped in between
+    # is completed by the next.
     _create_triggers(conn, _THUMBNAIL_TRIGGERS)
+    _create_triggers(conn, _GUARDS)
 
 
 def _check_free_space(conn) -> None:
     db_path = conn.execute('PRAGMA database_list').fetchone()[2]
     if not db_path:
         return
-    needed = _FREE_SPACE_FLOOR_BYTES + int(os.path.getsize(db_path) * _FREE_SPACE_SHARE)
-    free = shutil.disk_usage(os.path.dirname(os.path.abspath(db_path))).free
-    if free < needed:
+    from db.maintenance import check_disk_space  # it imports this module
+    photos, = conn.execute('SELECT COUNT(*) FROM photos').fetchone()
+    ok, free, needed = check_disk_space(
+        db_path, _FREE_SPACE_FLOOR_BYTES + photos * _FREE_SPACE_BYTES_PER_PHOTO, margin=1)
+    if not ok:
         raise ThumbnailMoveError(
             f"not enough free disk space next to the database: {needed / 1e9:.1f} GB needed, "
             f"{free / 1e9:.1f} GB free")
@@ -213,8 +217,8 @@ def _rewrite_photos(conn, should_stop, on_progress) -> None:
     """Replace ``photos`` by a copy without thumbnails and keep the old table as ``_OLD_TABLE``.
 
     Row ids stay: photo frames and the full-text index refer to them. The two pragmas keep
-    the other tables' references and triggers on the name ``photos`` through the renames;
-    neither can change inside a transaction.
+    the other tables' references and triggers on the name ``photos`` through the renames.
+    They are set before the transaction because ``foreign_keys`` cannot change inside one.
     """
     conn.execute('PRAGMA foreign_keys = OFF')
     conn.execute('PRAGMA legacy_alter_table = ON')

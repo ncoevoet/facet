@@ -88,7 +88,9 @@ from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
 from db.connection import read_only_uri
 from db.render_version import raw_path_predicate
-from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
+from db.thumbnails import (
+    ThumbnailMoveError, get_thumbnail, move_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+)
 
 try:
     from tqdm import tqdm
@@ -1712,15 +1714,15 @@ def _acquire_library_lock(args, kind):
     """
     if args.dry_run:
         _require_moved_or_exit(args.db)
-    return _lock_upgraded_library(LibraryLock(args.db, kind=kind, force=args.force_library_lock), args.db)
+    lock = LibraryLock(args.db, kind=kind, force=args.force_library_lock)
+    return _lock_upgraded_library(lock, args.db, upgrade=not args.dry_run)
 
 
-def _lock_upgraded_library(lock, db_path):
+def _lock_upgraded_library(lock, db_path, upgrade=True):
     """Acquire ``lock`` and bring a library of an older release up to date, or exit with the reason."""
-    from db.thumbnails import ThumbnailMoveError, move_pending_at, upgrade_library
     try:
         lock.acquire()
-        if move_pending_at(db_path):
+        if upgrade and move_pending_at(db_path):
             upgrade_library(db_path)
         return lock
     except LibraryLockError as ex:
@@ -1744,13 +1746,14 @@ def hold_library_lock_or_exit(db_path, kind):
 
 
 def _require_moved_or_exit(db_path):
-    """Exit when a command that writes nothing would read thumbnails no upgrade has moved yet."""
-    from db.thumbnails import ThumbnailMoveError, require_moved
+    """Exit when a command that writes nothing is given a library that still needs the thumbnail upgrade."""
     try:
         require_moved(db_path)
     except ThumbnailMoveError as ex:
         logger.error("%s", ex)
         sys.exit(ERROR_EXIT_CODE)
+    except sqlite3.Error:
+        pass  # the command opens the same file next and says what is wrong with it
 
 
 def _library_job_requested(args):

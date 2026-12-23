@@ -75,9 +75,10 @@ with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name)) as _conn:
 
 
 def insert_photo(conn, row):
-    """Insert one photo from a dict of its columns, plus ``thumbnail`` for its stored thumbnail."""
+    """Save one photo from a dict of its columns, plus ``thumbnail`` for its stored thumbnail."""
     columns = {name: value for name, value in row.items() if name != 'thumbnail'}
-    conn.execute(f"INSERT OR REPLACE INTO photos ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+    conn.execute(f"INSERT INTO photos ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))}) "
+                 f"ON CONFLICT(path) DO UPDATE SET {', '.join(f'{name} = excluded.{name}' for name in columns)}",
                  list(columns.values()))
     if row.get('thumbnail') is not None:
         save_thumbnails(conn, [(row['path'], row['thumbnail'])])
@@ -428,6 +429,7 @@ def seed_photos_prefix():
     instead of each hand-rolling "seed under a prefix, delete the prefix".
     """
     conn = sqlite3.connect(_TEST_DB_FILE.name)
+    conn.execute('PRAGMA foreign_keys = ON')  # deleting a photo takes its thumbnail with it
     prefixes: list[str] = []
 
     def seed(prefix, rows):

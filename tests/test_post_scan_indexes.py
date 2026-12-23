@@ -3,8 +3,7 @@
 Pinned here:
 
 * the exact column list of ``idx_post_scan`` and ``idx_date_asc_cover`` (read back with
-  ``PRAGMA index_xinfo``: the ``length(thumbnail)`` expression column reports ``name=None``),
-  that the viewer's narrower ``idx_gallery_date_asc`` is gone, and that ``panorama_run_cache``
+  ``PRAGMA index_xinfo``), that the viewer's narrower ``idx_gallery_date_asc`` is gone, and that ``panorama_run_cache``
   has its four columns;
 * the build: a library that holds rows, lacks the two indexes and still carries the narrow one
   gets them and loses it, one INFO line per built index, a ``sqlite_stat1`` row for each (the
@@ -450,7 +449,7 @@ def test_the_thumbnail_size_is_covered(analyzed_library):
     sqlite3.sqlite_version_info < MIN_COVERING_SQLITE,
     reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
 def test_the_lookalike_pair_reads_seek_indexes_instead_of_the_thumbnail_row(analyzed_library):
-    # These columns sit after the thumbnail BLOB: read through the table they walk the overflow pages.
+    # These columns sit after the embedding: read through the table they walk the overflow pages.
     from api.lookalike_pairs import _REVIEWED_SQL, pair_columns_sql
     plan = _plan(analyzed_library, pair_columns_sql(3).replace('?', 'NULL'))
     assert any("SEARCH photos USING COVERING INDEX idx_date_asc_cover" in line for line in plan), plan
@@ -463,7 +462,7 @@ def test_the_lookalike_pair_reads_seek_indexes_instead_of_the_thumbnail_row(anal
     reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
 def test_the_burst_frame_passes_read_idx_burst_members_alone(analyzed_library, monkeypatch):
     """The burst feed's count and the similar feed's lone-frame pass both group every burst frame;
-    the flags they test sit after the thumbnail, so neither may read a photo row."""
+    the flags they test sit after the embedding, so neither may read a photo row."""
     from api import config
     from api.routers.burst_culling import _count_unreviewed_burst_groups
     from api.similarity_groups import _lone_in_burst_sql
