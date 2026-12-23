@@ -882,7 +882,7 @@ Augmenter `bright` éclaircit tous les rendus. Les métriques d'exposition suive
 Une photo dont le `sequence_kind` est `bracket` ou `hdr_panorama` s'affiche sans aperçu du boîtier et sans gain `bright`. Les deux écrêteraient les hautes lumières que vous jugez dans un bracketing. Un simple `panorama` n'est pas concerné.
 
 Où cela s'applique :
-- `/image` (vue détail, loupe de comparaison, loupe de tri), rendu à la volée.
+- `/image` (vue détail agrandie, loupe de comparaison, loupe de tri) et `/thumbnail?size=1920` (vue détail à la taille ajustée), rendus à la volée.
 - Les vignettes de la galerie et la grille de comparaison, après `--refresh-thumbnails`.
 - `GET /api/download` avec `type=original`.
 
@@ -904,7 +904,7 @@ Deux actions seulement mettent à jour les miniatures stockées :
 - **Un nouveau scan** réécrit la miniature et l'histogramme, et marque toujours `1`.
 - **`--refresh-thumbnails`** réécrit les miniatures RAW et marque `1` ou `2` d'après le `sequence_kind` actuel. Il reconstruit chaque ligne : relancez-le après un changement de `bright` ou une passe `--detect-sequences`.
 
-La vue détail (`/image`) est toujours à jour ; la grille de la galerie ne change qu'après l'une de ces deux actions.
+La vue détail est toujours à jour ; la grille de la galerie ne change qu'après l'une de ces deux actions.
 
 La galerie affiche une bannière que l'on peut fermer et qui compte les photos encore sur l'ancien rendu. Elle peut avoir jusqu'à une heure de retard ; `python database.py --refresh-stats` la met à jour aussitôt.
 
@@ -1982,7 +1982,8 @@ Réglages de performance de la base de données.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1993,6 +1994,7 @@ Réglages de performance de la base de données.
 | `cache_size_mb` | `128` | Taille du cache SQLite |
 | `wal_checkpoint_minutes` | `30` | Optionnel (absent du fichier livré). Minutes entre les checkpoints WAL d'arrière-plan de la visionneuse ; `0` les désactive |
 | `slow_request_ms` | `1000` | Journalise les requêtes de l'API de la visionneuse plus lentes que cette valeur (WARNING, marqueur `SLOW`) ; `0` désactive |
+| `viewer_model_idle_minutes` | `30` | Minutes sans utilisation après lesquelles la visionneuse abandonne un modèle chargé pour la recherche, les légendes, les critiques ou le calque du sujet, et libère sa mémoire. Lancer un scan depuis la visionneuse abandonne aussitôt ceux qui ne servent pas. L'utilisation suivante recharge le modèle (quelques secondes). `0` garde tous les modèles chargés, même au lancement d'un scan. Avec plusieurs `--workers`, chaque processus a ses propres modèles et un scan ne libère que ceux du processus qui le lance |
 
 Le checkpoint périodique (`PRAGMA wal_checkpoint(TRUNCATE)`) garde le fichier WAL petit sur les installations de longue durée ; un checkpoint s'exécute aussi à l'arrêt propre.
 

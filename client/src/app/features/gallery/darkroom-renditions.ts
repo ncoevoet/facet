@@ -1,3 +1,4 @@
+import { abortImage } from '../../shared/utils/abort-image';
 import { imageRetryUrl } from '../../shared/utils/image-retry-url';
 import { randomUuid } from '../../shared/utils/random-uuid';
 import { DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
@@ -179,7 +180,7 @@ export class DarkroomRenditions {
     const next = new Map<string, HTMLImageElement>();
     for (const [url, img] of sink) {
       if (retained.has(url)) next.set(url, img);
-      else this.abortImage(img);
+      else abortImage(img);
     }
     for (const url of urls) {
       if (next.has(url)) continue;
@@ -193,14 +194,8 @@ export class DarkroomRenditions {
   }
 
   private abortPrefetch(sink: Map<string, HTMLImageElement>): void {
-    for (const img of sink.values()) this.abortImage(img);
+    for (const img of sink.values()) abortImage(img);
     sink.clear();
-  }
-
-  private abortImage(img: HTMLImageElement): void {
-    img.onload = null;
-    img.onerror = null;
-    img.src = '';
   }
 
   /** Frame path → the edge map already built for it and the source it came from. */
@@ -374,7 +369,7 @@ export class DarkroomRenditions {
       this.preloadDevelopedPreview(photo.path, style);
       onCleanup(() => {
         if (this.previewImg) {
-          this.previewImg.onload = null; this.previewImg.onerror = null; this.previewImg.src = ''; this.previewImg = null;
+          abortImage(this.previewImg); this.previewImg = null;
         }
       });
     });

@@ -883,7 +883,7 @@ Raising `bright` brightens every rendering. Exposure metrics move with it: re-ru
 A photo whose `sequence_kind` is `bracket` or `hdr_panorama` is shown with no camera preview and no `bright` gain. Both would clip the highlights you are judging in a bracket. A plain `panorama` is not affected.
 
 Where it applies:
-- `/image` (detail view, comparison loupe, culling loupe), rendered on the fly.
+- `/image` (detail view when enlarged, comparison loupe, culling loupe) and `/thumbnail?size=1920` (detail view at Fit), rendered on the fly.
 - Gallery tiles and the comparison grid, after `--refresh-thumbnails`.
 - `GET /api/download` with `type=original`.
 
@@ -905,7 +905,7 @@ Only two things update stored thumbnails:
 - **A rescan** rewrites the thumbnail and histogram, and always stamps `1`.
 - **`--refresh-thumbnails`** rewrites RAW thumbnails and stamps `1` or `2` from the current `sequence_kind`. It rebuilds every row, so re-run it after a `bright` change or a `--detect-sequences` pass.
 
-The detail view (`/image`) is always current; the gallery grid only changes after one of the two above.
+The detail view is always current; the gallery grid only changes after one of the two above.
 
 The gallery shows a dismissible banner counting photos still on the old rendering. It can lag up to an hour; `python database.py --refresh-stats` updates it at once.
 
@@ -1982,7 +1982,8 @@ Database performance settings.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1993,6 +1994,7 @@ Database performance settings.
 | `cache_size_mb` | `128` | SQLite cache size |
 | `wal_checkpoint_minutes` | `30` | Optional (not in the shipped file). Minutes between the viewer's background WAL checkpoints; `0` disables them |
 | `slow_request_ms` | `1000` | Log viewer API requests slower than this (WARNING, `SLOW` marker); `0` disables |
+| `viewer_model_idle_minutes` | `30` | Minutes without use after which the viewer drops a model it loaded for search, captions, critiques or the subject overlay, and frees its memory. Starting a scan from the viewer drops the unused ones at once. The next use loads the model again (a few seconds). `0` keeps every model loaded, also when a scan starts. With several `--workers`, each process holds its own models and a scan only frees those of the process that starts it |
 
 The periodic checkpoint (`PRAGMA wal_checkpoint(TRUNCATE)`) keeps the WAL file small on long-running installs; a checkpoint also runs on clean shutdown.
 

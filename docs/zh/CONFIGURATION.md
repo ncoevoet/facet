@@ -881,7 +881,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 `sequence_kind` 为 `bracket` 或 `hdr_panorama` 的照片在显示时既没有相机预览，也没有 `bright` 增益。这两项都会压缩你在包围曝光中要判断的高光。普通的 `panorama` 不受影响。
 
 适用范围：
-- `/image`（详情视图、比较放大镜、选片放大镜），即时渲染。
+- `/image`（放大后的详情视图、比较放大镜、选片放大镜）和 `/thumbnail?size=1920`（适应窗口的详情视图），即时渲染。
 - 照片库图块和比较网格，在 `--refresh-thumbnails` 之后。
 - `type=original` 的 `GET /api/download`。
 
@@ -903,7 +903,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 - **重新扫描**会改写缩略图和直方图，并且总是标记为 `1`。
 - **`--refresh-thumbnails`** 会改写 RAW 缩略图，并按当前的 `sequence_kind` 标记为 `1` 或 `2`。它会重建每一行，因此在改动 `bright` 或跑完 `--detect-sequences` 之后请再运行一次。
 
-详情视图（`/image`）始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
+详情视图始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
 
 照片库会显示一条可关闭的横幅，统计仍停留在旧渲染上的照片数。它最多可能滞后一小时；`python database.py --refresh-stats` 会立即更新它。
 
@@ -1979,7 +1979,8 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1990,6 +1991,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 | `cache_size_mb` | `128` | SQLite 缓存大小 |
 | `wal_checkpoint_minutes` | `30` | 可选（随附文件中没有）。查看器后台 WAL 检查点之间的间隔（分钟）；`0` 表示禁用 |
 | `slow_request_ms` | `1000` | 查看器 API 请求耗时超过这么多毫秒时记入日志（WARNING 级别，带 `SLOW` 标记）；`0` 表示禁用 |
+| `viewer_model_idle_minutes` | `30` | 查看器为搜索、图片说明、点评或主体叠加层加载的模型，闲置超过这么多分钟后即被卸载并释放内存。从查看器启动扫描时，会立即卸载未在使用的模型。下次使用时重新加载（几秒钟）。`0` 表示始终保留所有模型，启动扫描时也不例外。使用多个 `--workers` 时，每个进程各有自己的模型，扫描只会释放启动它的那个进程的模型 |
 
 周期性检查点（`PRAGMA wal_checkpoint(TRUNCATE)`）可让长期运行的安装保持较小的 WAL 文件；正常关闭时也会执行一次检查点。
 

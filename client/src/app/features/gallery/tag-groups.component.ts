@@ -77,7 +77,7 @@ export class TagGroupsComponent {
   protected readonly suggestions = computed((): Record<TagQueryGroup, FilterOption[]> => {
     const groups = this.groups();
     const drafts = this.drafts();
-    const tags = this.store.tags();
+    const tags = this.store.shownTags();
     return Object.fromEntries(TAG_QUERY_GROUPS.map(id => {
       const query = drafts[id].trim().toLowerCase();
       const taken = new Set(groups?.[id] ?? []);

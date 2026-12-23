@@ -37,7 +37,7 @@ describe('rendered literal tag rule editor', () => {
         { path: '', component: EmptyPage },
         { path: 'photo', component: EmptyPage, canActivate: [() => new Promise<boolean | UrlTree>(resolve => { resolveNavigation = resolve; })] },
       ]),
-      { provide: GalleryStore, useValue: { filters, tags: signal([{ value: 'coast,ridge', count: 2 }]), updateFilter: update } },
+      { provide: GalleryStore, useValue: { filters, tags: signal([{ value: 'library only', count: 9 }]), shownTags: signal([{ value: 'coast,ridge', count: 2 }]), updateFilter: update } },
       { provide: AuthService, useValue: { identity, status, isEdition: () => false, get token() { return token; } } },
       { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), currentLang: signal('en') } },
     ] });

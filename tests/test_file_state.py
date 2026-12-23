@@ -453,7 +453,7 @@ class TestLibraryCountsLeaveOutGonePhotos:
         import api.types as types
 
         def totals():
-            monkeypatch.setattr(types, '_photo_types_cache', {'data': {}, 'expires': 0})
+            monkeypatch.setattr(types, '_photo_types_cache', {'data': {}})
             type_counts = self._json(edition_client, '/api/type_counts')['types']
             return (self._json(edition_client, '/api/photos/map/count')['count'],
                     next(t['count'] for t in type_counts if t['id'] == ''))
