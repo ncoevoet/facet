@@ -2506,8 +2506,20 @@ class Facet:
         with get_connection(self.db_path) as conn:
             updated = 0
             decode_failed = 0
-            batched_paths = []
-            batched_images = []
+            batched_paths: list[str] = []
+            batched_images: list[Any] = []
+
+            def store_scores():
+                """Score and save the collected photos, and return how many there were."""
+                results = scorer.score_batch(batched_images)
+                conn.executemany(
+                    "UPDATE photos SET comp_score = ?, composition_pattern = ? WHERE path = ?",
+                    [(result['comp_score'], result['pattern'], path)
+                     for path, result in zip(batched_paths, results, strict=True)])
+                conn.commit()
+                batched_paths.clear()
+                batched_images.clear()
+                return len(results)
 
             for row in _thumbnail_rows(conn, "Processing SAMP-Net"):
                 path = row['path']
@@ -2536,31 +2548,11 @@ class Facet:
 
                 # Process batch when full
                 if len(batched_images) >= batch_size:
-                    results = scorer.score_batch(batched_images)
-                    for i, result in enumerate(results):
-                        conn.execute(
-                            """UPDATE photos
-                               SET comp_score = ?, composition_pattern = ?
-                               WHERE path = ?""",
-                            (result['comp_score'], result['pattern'], batched_paths[i])
-                        )
-                        updated += 1
-                    conn.commit()
-                    batched_paths = []
-                    batched_images = []
+                    updated += store_scores()
 
             # Process remaining images
             if batched_images:
-                results = scorer.score_batch(batched_images)
-                for i, result in enumerate(results):
-                    conn.execute(
-                        """UPDATE photos
-                           SET comp_score = ?, composition_pattern = ?
-                           WHERE path = ?""",
-                        (result['comp_score'], result['pattern'], batched_paths[i])
-                    )
-                    updated += 1
-                conn.commit()
+                updated += store_scores()
 
         logger.info("Updated SAMP-Net composition scores for %s photos", updated)
         if decode_failed > 0:

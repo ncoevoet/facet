@@ -19,46 +19,12 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import get_optional_user
-from db.schema import PHOTO_FILE_STATE_COLUMNS, _build_create_table_sql
+from db.schema import init_database
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-_PHOTOS_SCHEMA = """
-    CREATE TABLE photos (
-        path TEXT PRIMARY KEY, filename TEXT, date_taken TEXT,
-        camera_model TEXT, lens_model TEXT, iso REAL,
-        f_stop REAL, shutter_speed TEXT, focal_length REAL,
-        focal_length_35mm REAL,
-        aesthetic REAL, face_count INTEGER, face_quality REAL,
-        eye_sharpness REAL, face_sharpness REAL, face_ratio REAL,
-        tech_sharpness REAL, color_score REAL, exposure_score REAL,
-        comp_score REAL, isolation_bonus REAL, is_blink INTEGER,
-        phash TEXT, is_burst_lead INTEGER, is_sequence_lead INTEGER DEFAULT 0, aggregate REAL,
-        category TEXT, image_width INTEGER, image_height INTEGER,
-        tags TEXT, composition_pattern TEXT, person_id INTEGER,
-        is_monochrome INTEGER, dynamic_range_stops REAL,
-        noise_sigma REAL, contrast_score REAL,
-        mean_saturation REAL, quality_score REAL,
-        power_point_score REAL, leading_lines_score REAL,
-        face_confidence REAL,
-        aesthetic_iaa REAL, face_quality_iqa REAL, liqe_score REAL,
-        subject_sharpness REAL, subject_prominence REAL, subject_placement REAL,
-        bg_separation REAL,
-        is_silhouette INTEGER DEFAULT 0, is_group_portrait INTEGER DEFAULT 0,
-        mean_luminance REAL
-    );
-    CREATE TABLE faces (
-        id INTEGER PRIMARY KEY, photo_path TEXT, face_index INTEGER,
-        person_id INTEGER, confidence REAL
-    );
-    CREATE TABLE persons (
-        id INTEGER PRIMARY KEY, name TEXT, representative_face_id INTEGER,
-        face_count INTEGER, face_thumbnail BLOB
-    );
-"""
 
 _DEFAULTS = {
     "filename": "photo.jpg",
@@ -80,10 +46,9 @@ def _photo(path, **overrides):
 
 
 def _make_stats_db(db_path, photos):
-    """Create a photos table and insert rows."""
+    """Create the database and insert rows."""
+    init_database(db_path)
     conn = sqlite3.connect(db_path)
-    conn.executescript(_PHOTOS_SCHEMA)
-    conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
     for p in photos:
         cols = list(p.keys())
         placeholders = ", ".join("?" for _ in cols)
