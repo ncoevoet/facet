@@ -443,7 +443,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   - 显示方案会把滑块移到方案的严格程度；应用建议的配置会保存其严格程度。
   - 没有可达的标签页时，使用服务器的 `auto_cull.default_strictness`。
   - 结果以 `knobs_from_tab`（`{profile}`、`{strictness}` 或两者）报告所用设置；`ui_get_context.culling_defaults` 显示同一对值。
-  - 带有确认 nonce 的应用沿用预览的设置（包括显式给出的 `keep_paths` / `remove_paths`），并且不会再次从标签页读取这些设置。当用户的 `/culling` 页面显示的方案既不是预览的方案，也不是预览时已在屏幕上的方案（已重新规划或被替换）时，它会返回 `confirmation_required`。它会查询其 `tab_id` 指定的标签页和预览所用的标签页；两者都未显示方案时，查询当前获得焦点的标签页。无法访问或未显示方案的标签页不做检查。
+  - 带有确认 nonce 的应用沿用预览的设置（包括显式给出的 `keep_paths` / `remove_paths`），并且不会再次从标签页读取这些设置。当用户的 `/culling` 页面显示的方案既不是预览的方案，也不是该标签页在预览时显示的方案（已重新规划或被替换）时，它会返回 `confirmation_required`。它会查询其 `tab_id` 指定的标签页和预览所用的标签页；两者都未显示方案时，查询当前获得焦点的标签页。无法访问或未显示方案的标签页不做检查。
 - 调用 `ui_show_culling_group` 可在用户已打开的标签页中向其展示某个分组（参见[控制已打开的标签页](#控制已打开的标签页)）。
 
 ## 结果、限制与错误

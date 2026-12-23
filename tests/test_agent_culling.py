@@ -935,9 +935,7 @@ class TestApplyRefusedWhenThePageReplanned:
         assert r.state["pin"] is None
         first = r.env.call(r.token, "auto_cull", self.args(show=False))
         r.state["pin"] = "f" * 64
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert not result["ok"] and result["error"] == "confirmation_required"
-        assert self.applied(r) == []
+        self.refused(r, first["confirm"])
 
     def test_an_unreachable_tab_lets_the_apply_through(self, rig):
         r = rig
@@ -985,6 +983,12 @@ class TestApplyRefusedWhenThePageReplanned:
         fake_tab(r.env, r.jwt, tab_id="tab-2")
         r.state["pin"] = "f" * 64
         self.refused(r, first["confirm"])
+
+    def test_an_unshown_preview_is_checked_in_the_tab_it_named(self, rig, fake_tab):
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2")
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False, tab_id="tab-1"))
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"])
 
     @staticmethod
     def replanned(rig, fake_tab, **tab):
@@ -1036,18 +1040,63 @@ class TestApplyRefusedWhenThePageReplanned:
         assert result["ok"], result
         assert len(self.applied(rig)) == 1
 
-    def test_silent_tabs_hold_an_apply_up_for_one_timeout_only(self, rig, fake_tab, monkeypatch):
+    def test_a_plan_another_tab_showed_at_the_preview_is_a_replan_in_the_preview_tab(self, rig, fake_tab):
+        self.replanned(rig, fake_tab)
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"])
+
+    @pytest.mark.parametrize("named", [True, False])
+    def test_an_older_plan_in_a_tab_without_the_focus_at_the_preview_lets_the_apply_through(self, rig, fake_tab, named):
+        """The tab gets the focus, or the apply names it, only after the preview."""
+        rig.tab.send_later({"type": "state", "route": "/culling", "focused": True})
+        wait_until(lambda: rig.env.call(rig.token, "status")["data"]["tabs"][0]["focused"])
+        self.replanned(rig, fake_tab, focused=False)
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False))
+        rig.tab.stop()
+        result = rig.env.call(rig.token, "auto_cull", self.args(
+            dry_run=False, confirm=first["confirm"], **({"tab_id": "tab-2"} if named else {})))
+        assert result["ok"], result
+        assert len(self.applied(rig)) == 1
+
+    def test_silent_tabs_are_asked_at_the_same_time(self, rig, fake_tab, monkeypatch):
         from api import config as api_config
         first = rig.env.call(rig.token, "auto_cull", self.args())
-        rig.tab.reply = lambda call: None
+        asked = {}
+
+        def silent(tab_id):
+            def reply(call):
+                asked[tab_id] = time.monotonic()
+            return reply
+        rig.tab.reply = silent("tab-1")
         for tab_id in ("tab-2", "tab-3"):
-            fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=lambda call: None)
-        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 1)
-        started = time.monotonic()
+            fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=silent(tab_id))
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 2)
         result = rig.env.call(rig.token, "auto_cull",
                               self.args(dry_run=False, confirm=first["confirm"], tab_id="tab-2"))
         assert result["ok"], result
-        assert 1 <= time.monotonic() - started < 2
+        assert sorted(asked) == ["tab-1", "tab-2", "tab-3"]
+        assert max(asked.values()) - min(asked.values()) < 2, "one tab was asked after another's timeout"
+
+    def test_a_silent_tab_holds_a_preview_up_for_the_short_wait_only(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        from api.agent import tools_culling
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: None)
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 10)
+        monkeypatch.setattr(tools_culling, "SEEN_TIMEOUT_S", 0.2)
+        started = time.monotonic()
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        assert first["confirm"] and time.monotonic() - started < 10
+
+    def test_a_silent_focused_tab_does_not_hold_up_an_apply_the_preview_tab_answers(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: None)
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 10)
+        started = time.monotonic()
+        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        assert result["ok"], result
+        assert time.monotonic() - started < 10
 
     def test_an_unshown_preview_is_refused_once_the_pin_moved(self, rig):
         r = rig

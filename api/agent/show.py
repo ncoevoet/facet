@@ -109,6 +109,13 @@ def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str
     return registry.pick(tabs, tab_id)[0]
 
 
+def reachable_tabs(registry: TabRegistry, resolved: ResolvedGrant) -> set[str]:
+    """The ids of the tabs a call can reach: only its own in the page, else every open one at the grant's level."""
+    if resolved.inpage:
+        return {resolved.caller_tab} if resolved.caller_tab else set()
+    return {tab.tab_id for tab in registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)}
+
+
 def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]:
     """The id of the tab a call that names none reaches: its own in the page, else the focused one."""
     if resolved.inpage:
