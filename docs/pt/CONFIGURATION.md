@@ -1430,6 +1430,8 @@ Configurações gerais de tagging. O modelo de tagging é configurado por perfil
 | `enabled` | `true` | Ativa o tagging |
 | `max_tags` | `5` | Máximo de tags por foto |
 
+Os vetores de texto do vocabulário de tags são guardados em `pretrained_models/tag_vectors_*.pt` e reutilizados pelos scans seguintes na CPU e em GPUs CUDA (não no Apple MPS). O Facet volta a calculá-los quando mudam o vocabulário, o tokenizador, o modelo, o tipo de dispositivo ou a versão de `torch`, `open_clip` ou `transformers`, ou quando um ficheiro está danificado; os ficheiros podem ser apagados sem risco.
+
 
 **Nota:** o limiar de tags do CLIP/SigLIP é `tag_threshold_percent` no bloco do perfil ativo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. A antiga chave `similarity_threshold_percent` não é mais lida. Se você a personalizou, copie o valor para `tag_threshold_percent`; o carregamento da configuração e `python facet.py --doctor` sinalizam a chave antiga.
 

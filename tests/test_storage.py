@@ -1,17 +1,22 @@
 """Tests for storage backends and migration (storage/__init__.py, storage/migrate.py)."""
 
 import hashlib
+import sqlite3
+from contextlib import closing
 from unittest import mock
 from unittest.mock import MagicMock
 
 import pytest
 
+from db.schema import init_database
+from db.thumbnails import get_thumbnail
 from storage import (
     DatabaseStorage,
     FilesystemStorage,
     StorageBackend,
     get_storage,
 )
+from tests.conftest import insert_photo
 
 
 # ---------------------------------------------------------------------------
@@ -236,23 +241,15 @@ class TestMigrateToDatabase:
         fs.store_thumbnail("/photo1.jpg", b"thumb1")
         fs.store_embedding("/photo1.jpg", b"embed1")
 
-        mock_conn = MagicMock()
-        mock_conn.__enter__ = MagicMock(return_value=mock_conn)
-        mock_conn.__exit__ = MagicMock(return_value=False)
-        mock_cursor = MagicMock()
-        mock_cursor.__iter__ = MagicMock(return_value=iter([("/photo1.jpg",)]))
-        mock_conn.execute.return_value = mock_cursor
+        db = str(tmp_path / "library.db")
+        init_database(db, build_photo_indexes=False)
+        with closing(sqlite3.connect(db)) as conn, conn:
+            insert_photo(conn, {"path": "/photo1.jpg"})
 
-        with mock.patch("storage.migrate.get_connection", return_value=mock_conn):
-            count = migrate_to_database("/fake.db", fs_path)
-
-        assert count == 1
-        # Verify UPDATE was called for thumbnail and embedding
-        update_calls = [
-            c for c in mock_conn.execute.call_args_list
-            if len(c.args) >= 1 and isinstance(c.args[0], str) and "UPDATE" in c.args[0]
-        ]
-        assert len(update_calls) == 2  # one for thumb, one for embed
+        assert migrate_to_database(db, fs_path) == 1
+        with closing(sqlite3.connect(db)) as conn:
+            assert get_thumbnail(conn, "/photo1.jpg") == b"thumb1"
+            assert conn.execute("SELECT clip_embedding FROM photos").fetchall() == [(b"embed1",)]
 
     def test_returns_zero_when_no_photos(self, tmp_path):
         from storage.migrate import migrate_to_database

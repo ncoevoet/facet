@@ -15,7 +15,8 @@ from PIL import Image
 from db import connection, relink
 from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
 from db.schema import init_database
-from tests.conftest import admin_share_or_skip, symlink_or_skip
+from db.thumbnails import get_thumbnail
+from tests.conftest import admin_share_or_skip, insert_photo, symlink_or_skip
 from utils import manual_face_frame
 
 
@@ -39,8 +40,8 @@ def library(tmp_path):
     init_database(db)
     with closing(sqlite3.connect(db)) as conn:
         conn.execute('PRAGMA foreign_keys=ON')
-        conn.execute('INSERT INTO photos(path,filename,image_width,image_height,thumbnail,star_rating,is_kept) '
-                     'VALUES (?,?,?,?,?,?,?)', (old, 'a.jpg', 40, 30, b'thumbnail', 5, 1))
+        insert_photo(conn, {'path': old, 'filename': 'a.jpg', 'image_width': 40, 'image_height': 30,
+                            'thumbnail': b'thumbnail', 'star_rating': 5, 'is_kept': 1})
         conn.commit()
     config = {'viewer': {'scan_directories': [str(root)]}, 'users': {}}
     return db, old, new, config
@@ -120,7 +121,8 @@ def test_all_current_associations_survive_and_manual_marks_require_review(librar
     with sqlite3.connect(db) as conn:
         conn.execute('PRAGMA foreign_keys=ON')
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-        assert conn.execute('SELECT rowid,filename,star_rating,is_kept,thumbnail FROM photos WHERE path=?', (new,)).fetchone() == (rowid, 'renamed.jpg', 5, 1, b'thumbnail')
+        assert conn.execute('SELECT rowid,filename,star_rating,is_kept FROM photos WHERE path=?', (new,)).fetchone() == (rowid, 'renamed.jpg', 5, 1)
+        assert get_thumbnail(conn, new) == b'thumbnail'
         for (table, col), count in expected.items():
             if table == 'organization_revisions':
                 # Existing path-change triggers invalidate private revision caches,

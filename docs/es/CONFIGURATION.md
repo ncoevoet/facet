@@ -1436,6 +1436,8 @@ Ajustes generales de etiquetado. El modelo de etiquetado se configura por perfil
 | `enabled` | `true` | Activar el etiquetado |
 | `max_tags` | `5` | Máximo de etiquetas por foto |
 
+Los vectores de texto del vocabulario de etiquetas se guardan en `pretrained_models/tag_vectors_*.pt` y los reutilizan los escaneos posteriores en la CPU y en las GPU CUDA (no en Apple MPS). Facet los vuelve a calcular cuando cambian el vocabulario, el tokenizador, el modelo, el tipo de dispositivo o la versión de `torch`, `open_clip` o `transformers`, o si un archivo está dañado; se pueden borrar sin riesgo.
+
 **Nota:** El umbral de etiquetas de CLIP/SigLIP es `tag_threshold_percent` en el bloque del perfil activo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. La antigua clave `similarity_threshold_percent` ya no se lee. Si la habías personalizado, copia el valor a `tag_threshold_percent`; la carga de la configuración y `python facet.py --doctor` señalan la clave antigua.
 
 Al final de un escaneo, el paso de etiquetado se omite (con una línea de registro) cuando `enabled` es `false` o ninguna foto tiene a la vez un embedding y una lista de etiquetas vacía. Las fotos que ninguna etiqueta llega a coincidir siguen pendientes, así que el modelo se carga igualmente en cada escaneo. `python tag_existing.py` (con o sin `--force`) y `python facet.py --tag-untagged` siempre se ejecutan.

@@ -133,6 +133,24 @@ def _cross_process_job_env():
     return child_process_env({JOB_ORIGIN_ENV_VAR: JOB_ORIGIN_VIEWER})
 
 
+def _record_stopped_scan(proc):
+    """Close the records of a scan that ended on a requested Stop.
+
+    Runs before the viewer reports the scan as over, so the next one finds them
+    closed. Never raises: the reader still has to publish the exit.
+    """
+    with _scan_lock:
+        if _scan_state.get('process') is not proc or not _scan_state.get('cancel_requested'):
+            return
+        job_id, started_at = _scan_state['job_id'], _scan_state['started_at']
+    from db.connection import DEFAULT_DB_PATH
+    from processing.scan_state import interrupt_stopped_job
+    try:
+        interrupt_stopped_job(DEFAULT_DB_PATH, job_id, started_at)
+    except Exception:
+        logger.exception('Could not record that the scan was stopped')
+
+
 def _read_scan_output(proc, cleanup=None, on_exit=None):
     """Background thread to read subprocess output.
 
@@ -151,6 +169,7 @@ def _read_scan_output(proc, cleanup=None, on_exit=None):
                 else:
                     _scan_state['output_lines'].append(line)
         proc.wait()
+        _record_stopped_scan(proc)
         with _scan_lock:
             if _scan_state.get('process') is not proc:
                 return
@@ -206,6 +225,7 @@ def _spawn_scan(cmd, directories, cleanup=None, *, kind=JOB_KIND_SCAN, job_id=No
     from processing.scan_state import VIEWER_JOB_ID_ENV
     env[VIEWER_JOB_ID_ENV] = job_id
     ready = threading.Event()
+    started_at = time.time()  # Before the spawn: no record of this scan can be older.
     proc = None
 
     def observe():
@@ -239,7 +259,7 @@ def _spawn_scan(cmd, directories, cleanup=None, *, kind=JOB_KIND_SCAN, job_id=No
             logger.warning('Could not close scan input after accepted spawn')
         _scan_state.update(
             running=True, kind=kind, process=proc,
-            output_lines=deque(maxlen=500), started_at=time.time(), directories=directories,
+            output_lines=deque(maxlen=500), started_at=started_at, directories=directories,
             exit_code=None, progress=None, scope=None, job_id=job_id, cancel_requested=False,
         )
         return {

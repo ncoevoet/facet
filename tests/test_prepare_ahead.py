@@ -474,7 +474,7 @@ HIDDEN = {
     "EXIF from Pillow": lambda patch, fails: (patch("PIL.Image.open", fails), _exif()),
     "vector index": lambda patch, fails: (
         patch("db.vec.HAS_SQLITE_VEC", True), patch("db.vec._vec_table_exists", lambda conn: True),
-        sync_vec_batch(mock.Mock(execute=fails), [("a.jpg", b"")])),
+        sync_vec_batch(mock.Mock(executemany=fails), [("a.jpg", b"")])),
 }
 
 
@@ -985,6 +985,13 @@ class TestSaliency:
             assert _workers() == []
             resized.append(len(scorer.threads))
         assert resized == [4, 8, 10] and scorer.threads == [False] * 10
+
+    def test_openvino_gets_no_worker_either(self):
+        scorer, photos = _scorer(device="cpu", batch=1), []
+        scorer.model, scorer._openvino = None, lambda batch: photos.append(len(batch)) or np.ones((1, 1, 8, 8), np.float32)
+        for masks in scorer.iter_mask_batches(_photos(3)):
+            assert _workers() == [] and len(scorer.threads) == len(photos) and masks[0].all()
+        assert photos == [1, 1, 1] and scorer.threads == [False] * 3
 
     def test_out_of_memory_halves_the_batch(self, device_moves):
         scorer = _scorer(_Net(oom_above=2))

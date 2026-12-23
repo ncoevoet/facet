@@ -1434,6 +1434,8 @@ Réglages généraux d'étiquetage. Le modèle d'étiquetage est configuré par 
 | `enabled` | `true` | Activer l'étiquetage |
 | `max_tags` | `5` | Nombre maximal d'étiquettes par photo |
 
+Les vecteurs de texte du vocabulaire d'étiquettes sont conservés dans `pretrained_models/tag_vectors_*.pt` et réutilisés par les scans suivants sur le processeur et les GPU CUDA (pas sur Apple MPS). Facet les recalcule quand le vocabulaire, le tokeniseur, le modèle, le type d'appareil ou la version de `torch`, `open_clip` ou `transformers` change, ou quand un fichier est endommagé ; les fichiers peuvent être supprimés sans risque.
+
 **Remarque :** Le seuil de tag CLIP/SigLIP est `tag_threshold_percent` dans le bloc du profil actif : `models.clip` pour `12gb`/`16gb`/`24gb`, `models.clip_legacy` pour `legacy`/`8gb`. L'ancienne clé `similarity_threshold_percent` n'est plus lue. Si vous l'aviez personnalisée, copiez la valeur dans `tag_threshold_percent` ; le chargement de la configuration et `python facet.py --doctor` signalent l'ancienne clé.
 
 À la fin d'un scan, l'étape de tagging est ignorée (avec une ligne de journal) lorsque `enabled` vaut `false` ou qu'aucune photo n'a à la fois un embedding et une liste de tags vide. Les photos qu'aucun tag ne correspond jamais restent en attente, donc le modèle se charge encore à chaque scan. `python tag_existing.py` (avec ou sans `--force`) et `python facet.py --tag-untagged` s'exécutent toujours.

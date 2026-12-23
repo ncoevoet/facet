@@ -575,6 +575,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. Install the rest in one go so pip resolves the whole graph
 pip install -r requirements.txt -r requirements.restricted.txt
+# No graphics card (x86-64 Windows or Linux): also add OpenVINO, for a much faster subject detection:
+# pip install -r requirements.cpu.txt
 
 # 4. CUDA only, AFTER step 3: swap in the GPU ONNX Runtime (match your PyTorch CUDA build)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -613,7 +615,7 @@ Errors? See [Troubleshooting dependency conflicts](#troubleshooting-dependency-c
 
 1. checks Node.js 24.15.0+ (24.x) and npm unless `--skip-client` is set, then finds a Python 3.10+ and creates the `venv`;
 2. detects the OS and GPU (Apple Silicon → Metal, otherwise `nvidia-smi` → matching CUDA build);
-3. installs PyTorch, `requirements.txt`, `transformers` and `accelerate`;
+3. installs PyTorch, `requirements.txt`, `transformers` and `accelerate`, plus `requirements.cpu.txt` with the CPU build of PyTorch;
 4. swaps in the right [ONNX Runtime](#onnx-runtime-for-face-detection) and the
    [headless OpenCV build](#opencv-headless-build);
 5. checks for `exiftool`, builds the Angular client and verifies every import (exit status 1 if one fails).
@@ -925,6 +927,7 @@ Each unlocks a feature; without it the feature is skipped or a fallback is used.
 | `rawpy` | RAW decode (CR2/CR3/NEF/ARW/…), already in `requirements.txt` | RAW files skipped |
 | `cuml`, `cupy` | GPU face clustering (conda + CUDA) | Clustering on CPU via `hdbscan` (default) |
 | `onnxruntime-gpu` | GPU face detection, **instead of** `onnxruntime` ([details](#onnx-runtime-for-face-detection)) | CPU `onnxruntime` (slower) |
+| `openvino` | Much faster subject detection without a graphics card (x86-64 Windows and Linux, AVX2, Python 3.11+): `pip install -r requirements.cpu.txt` ([details](COMMANDS.md#subject-saliency)) | PyTorch (slower) |
 | `aesthetic-predictor-v2-5` | `aesthetic_v25` scorer (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, off by default). **Deprecated** (AGPL-3.0, unmaintained since 2024-12-18); prefer `qrealign`, which needs no extra package | `aesthetic_v25` unavailable |
 | `darktable-cli` (system) | RAW/darktable profile export from the viewer | Only original/embedded download offered |
 | `exiftool` (system) | Best EXIF/GPS extraction | Falls back to `exifread`, then PIL |

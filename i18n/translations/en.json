@@ -3351,13 +3351,13 @@
     "best_face_quality_title": "Best Face Quality",
     "save_as_album": "Save as album",
     "saved_as_album": "Saved as album",
-    "save_album_error": "Failed to save album",
     "load_error": "Failed to load capsule photos",
     "seeded_time_title": "Around {date}",
     "seeded_similar_title": "Visually Similar",
     "seeded_person_title": "More of {name}",
     "seeded_tag_title": "{tag} Collection",
     "seeded_location_title": "Nearby Places",
+    "seeded_location_place_title": "Near {place}",
     "seeded_mood_title": "Color Mood",
     "progress_title": "Your Photography is Improving",
     "color_palette_title": "{mood} — {date}",
@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet could not verify whether a scan is running. Wait for all scans to finish, quit Facet, then install the update manually.",
       "viewer_busy": "Facet is starting or stopping its viewer. Try again in a moment."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet is upgrading your library. This happens once and takes a few minutes for a large library. This page opens the gallery when it is done.",
+    "running": "Moving the thumbnails. Nothing is lost if you stop Facet: it goes on from there at the next start.",
+    "waiting": "Another Facet job is using the library. The upgrade starts when that job ends.",
+    "no_space": "There is not enough free disk space next to the database. Free some space: Facet tries again every 30 seconds. The log says how much it needs.",
+    "failed": "The upgrade did not work. Facet tries again every 30 seconds. The log says what went wrong."
   }
 }

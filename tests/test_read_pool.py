@@ -106,6 +106,8 @@ def test_shutdown_leaves_no_wal_behind(library):
     from api import create_app
     with TestClient(create_app()) as client:
         client.get("/thumbnail", params={"path": "/a.jpg"})
+        # SQLite fails an UPDATE that is prepared while the build changes the schema.
+        client.app.state.index_build.wait()
         writer = sqlite3.connect(library)
         writer.execute("UPDATE photos SET filename = 'new'")
         writer.commit()

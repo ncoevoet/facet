@@ -147,11 +147,11 @@ def iter_batches(conn, sql, params, size=_FETCH_BATCH):
 def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
     """Feed every visible candidate's features to the collectors that want them.
 
-    ``phash`` is stored after the inline thumbnail BLOB, so reading it from the
-    table walks each row's overflow chain (~2 s on a 127k-photo library). When
+    ``phash`` is stored after the inline ``clip_embedding``, so reading it from the
+    table walks each row's overflow chain. When
     the ``idx_post_scan`` covering index exists -- the viewer builds it at
     startup -- pHashes come from it and the embeddings from a second, cheap
-    table pass (``clip_embedding`` precedes the thumbnail). Without the index a
+    table pass. Without the index a
     single table pass serves both, so that walk is paid once, not twice.
     """
     params = [photo_path] + vis_params

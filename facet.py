@@ -13,6 +13,7 @@ import functools
 import math
 import os
 import signal
+import stat
 import sys
 import threading
 import time
@@ -88,6 +89,9 @@ from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
 from db.connection import read_only_uri
 from db.render_version import raw_path_predicate
+from db.thumbnails import (
+    ThumbnailMoveError, get_thumbnail, move_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+)
 
 try:
     from tqdm import tqdm
@@ -186,10 +190,67 @@ def _scan_skip_globs(scanning_settings):
 
 
 def _prune_scan_dirs(dirs, skip_hidden, skip_globs):
-    """Return the directory names an os.walk should still descend into."""
+    """Return the directory names the scan walk should still descend into."""
     return [d for d in dirs
             if not (skip_hidden and d.startswith('.'))
             and not any(fnmatch.fnmatchcase(d, g) for g in skip_globs)]
+
+
+def _may_lead_elsewhere(entry):
+    """Whether the listing leaves a doubt that ``entry`` is where its name says.
+
+    Needs no request of its own: Windows sends the attributes with the listing, and
+    a POSIX file system that reports no entry type was already asked by ``is_dir()``.
+    On Windows every reparse point counts: links and junctions, but also a cloud
+    placeholder or a deduplicated file.
+    """
+    if sys.platform == 'win32':
+        return bool(entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return True
+
+
+def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
+    """``os.walk(top)`` with the scan's pruning, keeping what each listing says about links.
+
+    Yields ``(folder, [(file name, doubtful)])``. A doubtful file is a link or lies
+    below a junction, so its real path may differ from ``folder/name``. Folders and
+    files come in the order of ``os.walk``, which enters a junction but no linked
+    folder.
+    """
+    stack = [(os.fspath(top), False)]
+    while stack:
+        folder, below_junction = stack.pop()
+        dirs, files = {}, []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    doubtful = below_junction or _may_lead_elsewhere(entry)
+                    if not is_dir:
+                        files.append((entry.name, doubtful))
+                    elif not entry.is_symlink():
+                        dirs[entry.name] = doubtful
+        except OSError as error:
+            onerror(error)
+            continue
+        yield folder, files
+        for name in reversed(_prune_scan_dirs(dirs, skip_hidden, skip_globs)):
+            stack.append((os.path.join(folder, name), dirs[name]))
+
+
+def _has_utf8_form(path_str):
+    """False for the name of a file whose bytes are not text: SQLite cannot be asked about it."""
+    try:
+        path_str.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _gather_scan_files(photo_paths, scanning_settings):
@@ -198,10 +259,11 @@ def _gather_scan_files(photo_paths, scanning_settings):
     Walk roots are never pruned; only their descendant directories are, by the
     hidden-directory rule and the ``skip_directories`` name globs.
 
-    Returns ``(files, dead_roots)``: the second list names every root that is
-    missing or unreadable -- a dead NAS mount must be distinguishable from a
-    library that is genuinely empty, or cron and ``--watch`` read a scan that
-    never ran as a clean "nothing new".
+    Returns ``(files, dead_roots, doubtful)``: the second list names every root
+    that is missing or unreadable -- a dead NAS mount must be distinguishable from
+    a library that is genuinely empty, or cron and ``--watch`` read a scan that
+    never ran as a clean "nothing new". The third is the set of path strings whose
+    real path may differ (see ``_walk_scan_folders``) or that have no UTF-8 form.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
     if scanning_settings.get('skip_raw', False):
@@ -210,6 +272,13 @@ def _gather_scan_files(photo_paths, scanning_settings):
     skip_globs = _scan_skip_globs(scanning_settings)
     all_files = []
     dead_roots = []
+    doubtful = set()
+
+    def collect(path, may_differ):
+        all_files.append(path)
+        if may_differ or not _has_utf8_form(str(path)):
+            doubtful.add(str(path))
+
     for path_str in photo_paths:
         try:
             base_path = Path(path_str).resolve()
@@ -225,21 +294,20 @@ def _gather_scan_files(photo_paths, scanning_settings):
             continue
         if is_file:
             if base_path.suffix.lower() in valid_suffixes:
-                all_files.append(base_path)
+                collect(base_path, False)
             else:
                 logger.warning("Unsupported file type: %s", path_str)
         else:
             walk_errors = []
             root_listed = False
-            for root, dirs, files in os.walk(base_path, onerror=walk_errors.append):
-                # os.walk yields a directory only once it listed it, so the root
+            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append):
+                # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
-                dirs[:] = _prune_scan_dirs(dirs, skip_hidden, skip_globs)
-                for f in files:
+                for f, may_differ in files:
                     p = Path(root) / f
                     if p.suffix.lower() in valid_suffixes:
-                        all_files.append(p)
+                        collect(p, may_differ)
             if not root_listed:
                 # A root that could not be listed is unreadable, not empty: the
                 # walk swallowed that failure silently before.
@@ -250,7 +318,29 @@ def _gather_scan_files(photo_paths, scanning_settings):
                 # album) loses only that folder, never the whole root.
                 if error.filename is None or Path(error.filename) != base_path:
                     logger.warning("Skipping unreadable folder: %s", error.filename or error)
-    return all_files, dead_roots
+    return all_files, dead_roots, doubtful
+
+
+JPEG_LIKE_EXTENSIONS = JPEG_EXTENSIONS | HEIF_EXTENSIONS
+
+
+def _pair_key(path, path_str):
+    """What a RAW and the JPEG/HEIF it is skipped for share: the folder and the stem in any case."""
+    return os.path.dirname(path_str), path.stem.lower()
+
+
+def _raws_beside_known_jpegs(files, must_resolve, doubtful):
+    """The strings of ``must_resolve`` that need no resolve() because of the JPEG/HEIF beside them.
+
+    A RAW skipped for its JPEG never gets a row, so the library cannot vouch for it.
+    The JPEG can: its stored string proves the folder they share. A RAW the listing
+    has a doubt about, or one beside a JPEG that must be resolved itself, stays.
+    """
+    known = {_pair_key(f, str(f)) for f in files
+             if f.suffix.lower() in JPEG_LIKE_EXTENSIONS and str(f) not in must_resolve}
+    return {str(f) for f in files
+            if f.suffix.lower() in RAW_EXTENSIONS and str(f) in must_resolve and str(f) not in doubtful
+            and _pair_key(f, str(f)) in known}
 
 
 def _watch_scan_args(args):
@@ -317,9 +407,10 @@ def _print_scan_summary(db_path, todo_list, raw_paired_skipped):
     Chunks the IN-list to stay under SQLite's variable-binding limit.
     """
     import sqlite3
+    from utils.path_cache import cached_resolve
     if not todo_list:
         return
-    paths = [str(f.resolve()) for f in todo_list]
+    paths = [cached_resolve(f) for f in todo_list]
     scored = blinks = bursts_non_lead = duplicates_non_lead = 0
     CHUNK = 500
     try:
@@ -415,7 +506,7 @@ def _saliency_recompute_where(force: bool) -> str:
     beside a non-NULL ``subject_sharpness`` is the neutral 5.0 versions before
     #184 stored for a no-subject photo, which one more run rewrites to NULL.
     """
-    where = "thumbnail IS NOT NULL"
+    where = "thumbnail_bytes IS NOT NULL"
     if not force:
         where += (" AND subject_bbox IS NULL"
                   " AND (subject_prominence IS NULL OR subject_prominence > 0"
@@ -600,7 +691,7 @@ def _moment_vlm_tiebreak(db_path, config, model_manager, candidates, moments):
     placeholders = ",".join("?" * len(paths))
     with get_connection(db_path) as conn:
         thumbs = {r['path']: r['thumbnail'] for r in conn.execute(
-            f"SELECT path, thumbnail FROM photos WHERE path IN ({placeholders})", paths,
+            f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE path IN ({placeholders})", paths,
         ).fetchall()}
 
     result = {}
@@ -1165,8 +1256,9 @@ def refresh_thumbnails(db_path, config, workers):
                             failed += 1
                             continue
                         conn.execute(
-                            "UPDATE photos SET thumbnail = ?, render_version = ? WHERE path = ?",
-                            (blob, render_version_for(kind), path))
+                            "UPDATE photos SET render_version = ? WHERE path = ?",
+                            (render_version_for(kind), path))
+                        save_thumbnails(conn, [(path, blob)])
                         # The rebuilt thumbnail is a different image but scanned_at is
                         # untouched, so a decline of the old one would still match its
                         # fingerprint whenever the byte length happens to agree.
@@ -1705,14 +1797,29 @@ def _acquire_library_lock(args, kind):
 
     A lock held by another job exits ``LIBRARY_LOCK_HELD_EXIT_CODE``, which the
     viewer answers 503 ``library_busy`` for the jobs it spawns; an unusable lock
-    file exits 1.
+    file exits 1. A ``--dry-run`` writes nothing, so it refuses a library that
+    needs the thumbnail upgrade instead of upgrading it.
     """
+    if args.dry_run:
+        _require_moved_or_exit(args.db)
     lock = LibraryLock(args.db, kind=kind, force=args.force_library_lock)
+    return _lock_upgraded_library(lock, args.db, upgrade=not args.dry_run)
+
+
+def _lock_upgraded_library(lock, db_path, upgrade=True):
+    """Acquire ``lock`` and bring a library of an older release up to date, or exit with the reason."""
     try:
-        return lock.acquire()
+        lock.acquire()
+        if upgrade and move_pending_at(db_path):
+            upgrade_library(db_path)
+        return lock
     except LibraryLockError as ex:
         logger.error("%s", ex)
-        exit(_library_lock_exit_code(ex))
+        sys.exit(_library_lock_exit_code(ex))
+    except ThumbnailMoveError as ex:
+        lock.release()
+        logger.error("Cannot upgrade %s: %s", db_path, ex)
+        sys.exit(ERROR_EXIT_CODE)
 
 
 def hold_library_lock_or_exit(db_path, kind):
@@ -1723,11 +1830,18 @@ def hold_library_lock_or_exit(db_path, kind):
     writer in exactly the same way and belong under the same mutex. They are
     short-lived, so the lock's own atexit hook is what releases it.
     """
+    return _lock_upgraded_library(LibraryLock(db_path, kind=kind), db_path)
+
+
+def _require_moved_or_exit(db_path):
+    """Exit when a command that writes nothing is given a library that still needs the thumbnail upgrade."""
     try:
-        return LibraryLock(db_path, kind=kind).acquire()
-    except LibraryLockError as ex:
+        require_moved(db_path)
+    except ThumbnailMoveError as ex:
         logger.error("%s", ex)
-        sys.exit(_library_lock_exit_code(ex))
+        sys.exit(ERROR_EXIT_CODE)
+    except sqlite3.Error:
+        pass  # the command opens the same file next and says what is wrong with it
 
 
 def _library_job_requested(args):
@@ -1800,9 +1914,9 @@ def _upgrade_db_schema(args, db_path):
     long transaction fails them and aborts the upgrade at step 0. So the lock is
     scoped to the migration alone and dropped before the chain starts.
     """
+    before_columns = _get_photo_column_count(db_path)
     lock = _acquire_library_lock(args, LIBRARY_JOB_MAINTENANCE)
     try:
-        before_columns = _get_photo_column_count(db_path)
         init_database(db_path)
         return _get_photo_column_count(db_path) - before_columns
     finally:
@@ -1849,6 +1963,39 @@ def _clear_found_file_state(db_path, found_paths, dry_run):
             conn.commit()
 
 
+def _recorded_root(path):
+    """The real path of a scan root, or the path as given when a dead share cannot be read."""
+    try:
+        return os.path.realpath(str(path))
+    except OSError:
+        return str(path)
+
+
+def _interrupted_message(args):
+    """The line for Ctrl+C during scoring: what is left, and which command does it.
+
+    Every sentence has to be true for the command that was stopped, so it follows
+    how ``_run_scan_pipeline`` builds the next worklist from the same options.
+    """
+    kept = "Interrupted: photos already saved are kept."
+    if args.ai_edit or args.retry_plan:
+        return kept
+    if args.retry_failed:
+        again = "Scan again with --retry-failed all: it tries every recorded failure again"
+    elif args.single_pass_name and (args.force or args.force_since):
+        again = "Scan again with the same options: the pass starts from the beginning"
+    elif args.force_since:
+        again = "Scan again with the same --force-since: it scores the photos that are left"
+    elif args.force and args.resume:
+        again = "Scan again with --force --resume: it skips only the photos scored by this run, not those scored before it"
+    elif args.force:
+        again = "Scan again with --force --resume: it scores the photos that are left"
+    else:
+        again = "Scan again: it scores the photos that are left"
+    return (f"{kept} The library-wide steps (bursts, sequences, tags, moments, junk, vectors) did not run. "
+            f"{again}, then runs these steps.")
+
+
 def _run_scan_pipeline(args, resumed_run, lifecycle):
     """Enumerate, score and post-process a scan, under the library lock.
 
@@ -1857,7 +2004,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     junk, the vec population) -- sits inside one held ``LibraryLock``.
     ``scan_run.finish('completed')`` fires before that tail, so a lock
     scoped to the scoring loop alone would leave those whole-library
-    writers racing a ``--recompute-average``.
+    writers racing a ``--recompute-average``. A scan that saves nothing runs
+    the tail alone when an earlier scan stopped before the end of it.
 
     ``main`` takes the lock before calling this, ahead of any directory
     enumeration, so a conflict costs nothing on a large library -- except for
@@ -1873,6 +2021,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # otherwise shows no phase at all for the several seconds they take.
     from processing.progress import emit_progress
     emit_progress('gather', force=True)
+
+    def report_progress(phase, *values, **options):
+        lifecycle.progress(phase)
+        emit_progress(phase, *values, **options)
+
     # The lock is already held here. Revalidate BEFORE constructing Facet:
     # its constructor initializes the schema and may load heavy models.
     retry_plan = None
@@ -1886,7 +2039,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             logger.error('%s', exc)
             raise SystemExit(USAGE_EXIT_CODE) from exc
 
-    from processing.scorer import Facet, process_bursts, process_single_photo
+    from processing.scorer import Facet, process_single_photo
     from processing.stage_timing import PhaseLedger
     from config import ScoringConfig
 
@@ -1924,8 +2077,10 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # 1. Gather files recursively from subfolders (or single files)
     if retry_plan is not None:
         all_files, dead_roots = retry_plan_paths(retry_plan), []
+        doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
-        all_files, dead_roots = _gather_scan_files(args.photo_paths, scorer.config.get_scanning_settings())
+        all_files, dead_roots, doubtful = _gather_scan_files(
+            args.photo_paths, scorer.config.get_scanning_settings())
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
@@ -1935,13 +2090,18 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     # Deduplicate (needed for case-insensitive filesystems like Windows).
     #
-    # resolve() is a filesystem round-trip, and on a UNC/NAS library it is the
-    # dominant startup cost -- the same paths were resolved three times over:
-    # here, again to build the unscanned set, and a third time to filter the
-    # todo list. Measured against an SMB library of 153,574 files: ~3.9 ms cold
-    # and ~2 ms warm per call, so two of those passes were minutes of pure
-    # latency before a single photo was read. Resolve once and let every later
-    # caller take the string from _resolved().
+    # resolve() is a filesystem round-trip: measured against an SMB library of
+    # 153,574 files, ~3.9 ms cold and ~2 ms warm per call, so 5 to 10 minutes when
+    # every file is asked. A file the library already holds under exactly the
+    # string the walk built is not asked: an earlier scan stored that string as
+    # the file's resolved path, and the listing says it is still no link. Nor is a
+    # RAW skipped for such a JPEG, which never gets a row of its own. That leaves
+    # the new files, whose string becomes their key, and the doubtful ones.
+    # New files must be asked because a listing can hide a link: Samba follows its
+    # own and reports a plain file, then answers resolve() with the target. One
+    # such case is accepted: a RAW that is a link only the server knows, added
+    # beside a stored JPEG, is skipped as that JPEG's RAW, not taken for its target.
+    # Every later caller takes the string from _resolved().
     _resolved_cache = {}
 
     def _resolved(path):
@@ -1952,11 +2112,15 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             _resolved_cache[path] = cached
         return cached
 
+    must_resolve = doubtful | scorer.filter_unscanned_paths(
+        s for s in map(str, all_files) if s not in doubtful)
+    vouched_raws = _raws_beside_known_jpegs(all_files, must_resolve, doubtful)
+    must_resolve -= vouched_raws
     deduplicated = {}
     for f in all_files:
         # Keyed on the resolved Path, not its string: Path equality is
         # case-insensitive on Windows, which is what makes this a dedup.
-        resolved = f.resolve()
+        resolved = f.resolve() if str(f) in must_resolve else f
         _resolved_cache[f] = str(resolved)
         deduplicated.setdefault(resolved, f)
     all_files = list(deduplicated.values())
@@ -1975,15 +2139,12 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # is keyed on (resolved parent dir, stem) so a JPEG only suppresses a RAW that
     # sits beside it: an unrelated same-stem JPEG in another folder no longer hides
     # the RAW library-wide.
-    jpeg_like = JPEG_EXTENSIONS | HEIF_EXTENSIONS
     jpeg_dir_stems = {
-        (os.path.dirname(_resolved(f)), f.stem.lower())
-        for f in all_files if f.suffix.lower() in jpeg_like
+        _pair_key(f, _resolved(f)) for f in all_files if f.suffix.lower() in JPEG_LIKE_EXTENSIONS
     }
 
     def _raw_paired_with_jpeg(f):
-        return (f.suffix.lower() in RAW_EXTENSIONS
-                and (os.path.dirname(_resolved(f)), f.stem.lower()) in jpeg_dir_stems)
+        return f.suffix.lower() in RAW_EXTENSIONS and _pair_key(f, _resolved(f)) in jpeg_dir_stems
     if args.retry_failed or retry_plan is not None:
         unscanned = {_resolved(f) for f in all_files}
     elif args.force_since:
@@ -2007,6 +2168,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     deferred_paths = read_deferred_watch_paths()
     todo_list = [f for f in all_files if _resolved(f) in unscanned
                  and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)]
+    # A RAW kept above for its JPEG but scanned after all, for example because
+    # --retry-failed names it: its string becomes a key, so ask as for any new file.
+    for f in todo_list:
+        if _resolved(f) in vouched_raws:
+            _resolved_cache[f] = str(f.resolve())
     # The pipelines resolve each path again (EXIF lookup, chunk lookups, override
     # lookup, result dict); hand them the answers the walk above already paid for.
     from utils.path_cache import seed_resolved
@@ -2039,20 +2205,31 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     logger.info("Found %d total, processing %d new files.", len(all_files), len(todo_list))
 
+    # Every root gone is not "nothing new": the library was never seen. A
+    # non-zero exit is what cron, wrapper scripts and --watch need to tell
+    # a dead mount from a clean, empty run.
+    # --retry-failed still walks the roots, but its worklist comes from
+    # scan_failures, so dead roots must not turn it into a failure.
+    if not todo_list and dead_roots and len(dead_roots) == len(args.photo_paths) and not args.retry_failed:
+        logger.error(
+            "Scan did not run: all %d scan root(s) are missing or unreadable: %s. "
+            "If these live on a network mount, check that it is mounted.",
+            len(dead_roots), ', '.join(str(r) for r in dead_roots))
+        raise SystemExit(SCAN_DID_NOT_RUN_EXIT_CODE)
+
+    from processing.scan_state import ScanRun, scan_in_progress
+    recorded_args = {
+        'directories': [_recorded_root(p) for p in args.photo_paths], 'force': args.force,
+    }
+    if retry_plan is not None:
+        recorded_args.update(retry_of=retry_plan['run_id'], finalization=retry_plan['finalization'])
+    elif args.ai_edit:
+        recorded_args['finalization'] = 'skip_library_passes'
+
     if not todo_list:
-        # Every root gone is not "nothing new": the library was never seen. A
-        # non-zero exit is what cron, wrapper scripts and --watch need to tell
-        # a dead mount from a clean, empty run.
-        # --retry-failed still walks the roots, but its worklist comes from
-        # scan_failures, so dead roots must not turn it into a failure.
-        if dead_roots and len(dead_roots) == len(args.photo_paths) and not args.retry_failed:
-            logger.error(
-                "Scan did not run: all %d scan root(s) are missing or unreadable: %s. "
-                "If these live on a network mount, check that it is mounted.",
-                len(dead_roots), ', '.join(str(r) for r in dead_roots))
-            raise SystemExit(SCAN_DID_NOT_RUN_EXIT_CODE)
         logger.info("No new files to process.")
-        emit_progress('done', extra={'saved': 0}, force=True)
+        if not _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+            emit_progress('done', extra={'saved': 0}, force=True)
         return True
 
     # Dry-run mode - score sample photos without saving to database
@@ -2114,12 +2291,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         configure_raw_decoding,
         configure_hdr_pq_tonemap_profile,
     )
-    from processing.scan_state import ScanRun, scan_in_progress
-    from processing.progress import emit_progress
-
-    def report_progress(phase, *values, **options):
-        lifecycle.progress(phase)
-        emit_progress(phase, *values, **options)
     _proc = scorer.config.get_processing_settings()
     configure_raw_decoding(
         concurrency=_proc.get('raw_decode_concurrency', 0),
@@ -2140,11 +2311,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         logger.warning("A scan appears to be running concurrently; starting a separate run.")
 
     route, scan_mode = _scan_route(args, single_pass)
-    recorded_args = {
-        'directories': [os.path.realpath(str(p)) for p in args.photo_paths], 'force': args.force,
-    }
-    if retry_plan is not None:
-        recorded_args.update(retry_of=retry_plan['run_id'], finalization=retry_plan['finalization'])
     scan_run = ScanRun.start(
         args.db, scan_mode,
         recorded_args,
@@ -2317,7 +2483,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 processor.process_files(todo_paths)
 
     except KeyboardInterrupt:
-        logger.info("Interrupted; skipping post-processing. Re-run to finalize.")
+        logger.info(_interrupted_message(args))
         scorer.commit()
         scan_run.finish('interrupted')
         return False
@@ -2344,8 +2510,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         if saved_nothing and not gpu_died:
             logger.error("Scan failed: saved 0 of %d photos (see the model load and pass "
                          "errors above, or `--retry-failed` after fixing them).", len(todo_list))
-            exit(SAVED_NOTHING_EXIT_CODE)
-        if retry_plan is not None:
+        elif retry_plan is not None:
             # Clear only this confirmed source run's old records. Preserve
             # failures in every other run, including the newly recorded retry.
             retried = {_resolved(f) for f in todo_list}
@@ -2376,6 +2541,14 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         fast_load.prefer_local_hub = False
         ledger.end('scoring')
 
+    if saved_nothing:
+        # A photo that fails every time is new to every scan: without this, the
+        # library-wide steps an earlier scan left undone would never run.
+        if _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+            lifecycle.finish('completed')
+            lifecycle.attach(None)  # The exit code below is this scan's, not the outcome of the steps.
+        exit(SAVED_NOTHING_EXIT_CODE)
+
     # 3. Finalization
     ledger.begin('finalize')
     scorer.commit()
@@ -2390,6 +2563,50 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     'moment, junk and vector finalization were not run.')
         return True
 
+    return _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, report_progress, done_extra)
+
+
+def _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+    """Run the library-wide steps an earlier scan left undone; True when they ran.
+
+    For a scan that has nothing of its own to finish: no new files, or none it could save.
+    The steps get their own ``post-scan`` row, which ``lifecycle`` then follows.
+    """
+    from processing.scan_state import POST_SCAN_MODE, ScanRun, unfinished_post_scan_run, viewer_job_id
+    if args.dry_run or 'finalization' in recorded_args:
+        return False
+    current = lifecycle.run  # The scan that saved nothing; None without new files.
+    unfinished = unfinished_post_scan_run(args.db, current and current.run_id)
+    if not unfinished:
+        return False
+    if (unfinished['mode'] == POST_SCAN_MODE and unfinished['job_status'] != 'interrupted'
+            and not args.resume):
+        # One automatic attempt per unfinished scan: a step that fails every time
+        # must not fail every rescan (--watch gives up after three in a row).
+        logger.warning(
+            "The library-wide steps of an earlier scan are still not finished: run #%d tried again "
+            "and stopped in '%s'. Fix the cause shown in its log, then run this once: "
+            "facet.py <folders> --resume. A scan that saves new photos also runs them.",
+            unfinished['id'], unfinished['job_phase'])
+        return False
+    logger.info("Scan run #%d stopped in '%s' before its library-wide steps were done; running them now.",
+                unfinished['id'], unfinished['job_phase'])
+    if current:
+        lifecycle.finish('failed')
+    # The viewer looks a job up by its id, so only one row may carry it.
+    scan_run = ScanRun.start(args.db, POST_SCAN_MODE, recorded_args, 0, job_id=None if current else viewer_job_id())
+    lifecycle.attach(scan_run)
+    scan_run.finish('completed')
+    return _run_library_steps(args, scorer, [], 0, ledger, report_progress, None if current else {'saved': 0})
+
+
+def _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, report_progress, done_extra):
+    """The steps after scoring, over the whole library; ``todo_list`` is what this run scored.
+
+    It is empty when the run only finishes the steps an earlier scan left undone.
+    """
+    from processing.scorer import process_bursts
+
     # 3b. Caption newly scanned AI edits: the original's caption plus "AI: <note>".
     from db.ai_edits import apply_ai_edit_captions, join_ai_edits_to_original_sets
     with sqlite3.connect(scorer.db_path) as conn:
@@ -2401,7 +2618,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     if args.ai_edit:
         # The scanned files, resolved the way the scan stored them: a relative argument or a
         # folder would otherwise match no edit_path and place nothing.
-        scanned = [_resolved(f) for f in todo_list]
+        from utils.path_cache import cached_resolve
+        scanned = [cached_resolve(f) for f in todo_list]
         with sqlite3.connect(scorer.db_path) as conn:
             placed = join_ai_edits_to_original_sets(conn, scanned)
             conn.commit()
@@ -3507,10 +3725,7 @@ def main():
             batch_paths, batch_pil, batch_cv = [], [], []
             pending = 0
             for path in tqdm(paths, desc="Saliency"):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                blob = row['thumbnail'] if row else None
+                blob = get_thumbnail(read_conn, path)
                 if not blob:
                     continue
                 try:
@@ -3553,7 +3768,7 @@ def main():
         # of the BLOBs holds the whole library's thumbnails in RAM (OOM at 100k+).
         with get_connection(args.db) as conn:
             paths = [row['path'] for row in conn.execute(
-                "SELECT path FROM photos WHERE thumbnail IS NOT NULL"
+                "SELECT path FROM photos WHERE thumbnail_bytes IS NOT NULL"
             ).fetchall()]
 
         logger.info("Scoring %d photos with TOPIQ...", len(paths))
@@ -3564,10 +3779,7 @@ def main():
 
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             for path in tqdm(paths, desc="TOPIQ scoring"):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                thumbnail_blob = row['thumbnail'] if row else None
+                thumbnail_blob = get_thumbnail(read_conn, path)
                 if not thumbnail_blob:
                     continue
 
@@ -3617,7 +3829,7 @@ def main():
     def _recompute_from_thumbnails(desc, compute, extra_where=None):
         import io
         from PIL import Image
-        where = "thumbnail IS NOT NULL"
+        where = "thumbnail_bytes IS NOT NULL"
         if extra_where:
             where += f" AND {extra_where}"
         # Fetch paths up front but each thumbnail BLOB one at a time (a full
@@ -3630,10 +3842,7 @@ def main():
         pending = 0
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             for path in tqdm(paths, desc=desc):
-                row = read_conn.execute(
-                    "SELECT thumbnail FROM photos WHERE path = ?", (path,)
-                ).fetchone()
-                blob = row['thumbnail'] if row else None
+                blob = get_thumbnail(read_conn, path)
                 if not blob:
                     continue
                 try:
@@ -3917,7 +4126,8 @@ def main():
             total = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {where_caption}", gate_params).fetchone()[0]
             logger.info("Generating captions for %d photos...", total)
             vlm.load()
-            cursor = conn.execute(f"SELECT path, thumbnail FROM photos WHERE {where_caption}", gate_params)
+            cursor = conn.execute(
+                f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE {where_caption}", gate_params)
             batch_size = 100
             with tqdm(total=total, desc="Captioning") as pbar:
                 while True:
@@ -4204,7 +4414,8 @@ def main():
 
                 with get_connection(args.db) as conn:
                     cursor = conn.execute(
-                        "SELECT path, thumbnail FROM photos WHERE clip_embedding IS NOT NULL"
+                        f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos "
+                        "WHERE clip_embedding IS NOT NULL"
                     )
                     tag_rows = []
                     for row in tqdm(cursor, desc="Tagging (thumbnail)", total=photo_count):
