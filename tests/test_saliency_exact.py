@@ -26,6 +26,8 @@ import models.saliency_scorer as ss  # noqa: E402
 from models.saliency_scorer import SaliencyScorer, bbox_from_mask  # noqa: E402
 from tests._saliency_reference import ReferenceSaliency, reference_bbox_from_mask  # noqa: E402
 
+ss._ensure_cv2()  # Loaded with the first scored mask otherwise; some tests here call a helper directly.
+
 KEYS = ['subject_sharpness', 'subject_prominence', 'subject_placement', 'bg_separation', 'subject_bbox']
 
 
