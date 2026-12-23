@@ -267,7 +267,6 @@ Ajoutez `viewer.performance` à `scoring_config.json` sur le NAS :
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }

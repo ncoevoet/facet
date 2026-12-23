@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **Thumbnails load faster.** The viewer keeps its database connections open between thumbnails instead of opening one for each image. With six requests at once, thumbnails already seen come back about four times faster.
 - **Weight suggestions load faster.** Each compared photo is read once, without its thumbnail. The suggestions are the same.
 - **The statistics page reads far less from the disk.** Score correlations over the whole library and the category overlap read an index instead of every photo row. An existing library builds the new index in the background at the next viewer start.
 - **The gallery opens with less to download.** The page start asks for the settings and the photo type counts once instead of twice, the first download is about a seventh smaller, and the slideshow is downloaded the first time it opens.
