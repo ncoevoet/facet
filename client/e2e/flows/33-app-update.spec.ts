@@ -5,7 +5,8 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
 
 // After a server upgrade the service worker kept serving the old build until the "new version"
-// snackbar was clicked. The app now moves to the new build by itself, unless the user is busy.
+// snackbar was clicked. The app now moves to the new build by itself while nobody has touched the
+// page, and otherwise at the next change of page through the main menu.
 //
 // No second `ng build`: the worker tells builds apart by ngsw.json, so the flow marks the served
 // index.html and updates its hash there, as a rebuild that changed the shell would. Both files are
@@ -14,7 +15,6 @@ const DIST = path.resolve(__dirname, '..', '..', 'dist', 'client', 'browser');
 const INDEX = path.join(DIST, 'index.html');
 const MANIFEST = path.join(DIST, 'ngsw.json');
 const MARKER = 'facet-e2e-build';
-const WAITING = 'Facet will reload when you are done';
 
 /** Serve "build N": the original shell with a marker, and a manifest whose hash agrees with it. */
 function serveBuild(n: number, index: Buffer, manifest: Buffer): void {
@@ -32,7 +32,7 @@ const shownBuild = (page: Page) => page.evaluate((marker) =>
 /** What the app sees when its tab is shown again: it asks the worker for a newer build. */
 const showTab = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
-test('a new app build is applied without a click, and waits while the user is typing', async ({ page }) => {
+test('a new app build is applied without a click, and never under a page in use', async ({ page }) => {
   test.setTimeout(120_000);
   const index = fs.readFileSync(INDEX);
   const manifest = fs.readFileSync(MANIFEST);
@@ -61,43 +61,38 @@ test('a new app build is applied without a click, and waits while the user is ty
     });
 
     const search = page.getByRole('searchbox', { name: /^Search/ });
+    const reloadButton = page.getByRole('button', { name: 'A new version is available. Reload' });
+    const menu = page.getByRole('navigation', { name: 'Navigation' });
 
-    await test.step('3. With the cursor in the search field, build 3 waits and says so', async () => {
+    await test.step('3. The page is in use: build 3 waits, and the header offers the reload', async () => {
       await search.click();
-      await search.pressSequentially('sunset');
+      await search.pressSequentially('IMG');
+      await search.blur();
       serveBuild(3, index, manifest);
       await showTab(page);
-      await expect(page.getByText(WAITING)).toBeVisible({ timeout: 30_000 });
-      // That nothing happens needs a wait: past one look at whether the page is idle (5 s).
-      await page.waitForTimeout(6_500);
+      await expect(reloadButton).toBeVisible({ timeout: 30_000 });
+      await showTab(page);
+      // That nothing happens needs a wait.
+      await page.waitForTimeout(3_000);
       expect(await shownBuild(page)).toBe('2');
-      await expect(search).toHaveValue('sunset');
+      await expect(search).toHaveValue('IMG');
     });
 
-    await test.step('4. Leaving the field lets the reload through; the applied search is kept', async () => {
-      await expect(page).toHaveURL(/[?&]search=sunset/);
-      await search.blur();
+    await test.step('4. Going to another page through the menu applies it', async () => {
+      // The snackbar goes by itself; it holds the reload back while it is on screen.
+      await expect(page.locator('mat-snack-bar-container')).toHaveCount(0, { timeout: 25_000 });
+      await expect(reloadButton).toBeVisible();
+      await menu.getByRole('link', { name: 'Albums' }).click();
       await expect.poll(() => shownBuild(page), { timeout: 20_000 }).toBe('3');
-      await expect(search).toHaveValue('sunset');
+      await expect(page).toHaveURL(/\/albums/);
+      await expect(reloadButton).toHaveCount(0);
     });
 
-    await test.step('5. Typed text nothing has used yet holds build 4 back, until it is gone', async () => {
-      // The gallery applies its fields as they are typed, so the flow brings a plain note field.
-      await page.evaluate(() => {
-        const field = document.createElement('textarea');
-        field.setAttribute('aria-label', 'e2e note');
-        document.body.prepend(field);
-      });
-      const note = page.getByRole('textbox', { name: 'e2e note' });
-      await note.pressSequentially('half a thought');
-      await note.blur();
+    await test.step('5. The header button applies build 4 at once', async () => {
+      await page.locator('main').click({ position: { x: 5, y: 5 } });
       serveBuild(4, index, manifest);
       await showTab(page);
-      await expect(page.getByText(WAITING)).toBeVisible({ timeout: 30_000 });
-      await page.waitForTimeout(6_500);
-      expect(await shownBuild(page)).toBe('3');
-      await note.fill('');
-      await note.blur();
+      await reloadButton.click({ timeout: 30_000 });
       await expect.poll(() => shownBuild(page), { timeout: 20_000 }).toBe('4');
     });
   } finally {

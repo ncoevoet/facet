@@ -3897,7 +3897,6 @@ export interface I18nKeys {
   };
   readonly pwa: {
     readonly update_available: "pwa.update_available";
-    readonly update_when_idle: "pwa.update_when_idle";
     readonly reload: "pwa.reload";
   };
   readonly moments: {
@@ -7988,7 +7987,6 @@ unassigned
 stack_hint
 keymap_title}
 pwa{update_available
-update_when_idle
 reload}
 moments{uncertain}
 proofing{load_error

@@ -3857,7 +3857,6 @@
   },
   "pwa": {
     "update_available": "Uma nova versão está disponível",
-    "update_when_idle": "Uma nova versão está disponível. O Facet será recarregado quando você terminar",
     "reload": "Recarregar"
   },
   "moments": {

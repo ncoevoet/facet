@@ -495,7 +495,7 @@ describe('App', () => {
       const loadStatus = vi.fn(() => firstValueFrom(status));
       const { app, mockStore } = createApp('/culling', [
         { provide: AuthService, useValue: {
-          loadStatus, status: signal(null), session: () => '0|',
+          loadStatus, status: signal(null), identity: () => '0|', session: () => '0|',
           hasFeature: () => false, isMultiUser: () => false, isEdition: () => false,
           editionPasswordRequired: () => false, loginPasswordRequired: () => false,
         } },

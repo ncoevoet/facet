@@ -25,7 +25,7 @@ import { StalenessGuardFactory } from './core/services/staleness-guard.service';
 import { AuthService } from './core/services/auth.service';
 import { ScanService } from './core/services/scan.service';
 import { I18nService } from './core/services/i18n.service';
-import { AppUpdateService } from './core/services/app-update.service';
+import { AppUpdateService, MENU_NAVIGATION } from './core/services/app-update.service';
 import { ThemeService } from './core/services/theme.service';
 import { PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
 import { PageHelpService } from './core/services/page-help.service';
@@ -37,6 +37,7 @@ import { PersonsFiltersService } from './features/persons/persons-filters.servic
 import { CompareFiltersService } from './features/comparison/compare-filters.service';
 import { CapsuleFiltersService } from './features/capsules/capsule-filters.service';
 import { TranslatePipe } from './shared/pipes/translate.pipe';
+import { AppUpdateButtonComponent } from './shared/components/app-update-button/app-update-button.component';
 import { copyText } from './shared/utils/clipboard';
 import { AlbumTypeIconPipe } from './features/albums/album-type-icon.pipe';
 import { openEditionDialog } from './shared/components/edition-dialog/edition-dialog.component';
@@ -71,6 +72,7 @@ interface ReleaseCheck {
 @Component({
   selector: 'app-root',
   imports: [
+    AppUpdateButtonComponent,
     AssistantActivityChipComponent,
     RouterOutlet,
     RouterLink,
@@ -304,6 +306,8 @@ export class App implements OnInit {
 
   private readonly snackBar = inject(MatSnackBar);
   private readonly appUpdate = inject(AppUpdateService);
+  /** Marks the main menu's links, so that a waiting app update can use the change of page. */
+  protected readonly menuNavigation = MENU_NAVIGATION;
 
   /**
    * Mention once a week that a newer Facet has been released.
