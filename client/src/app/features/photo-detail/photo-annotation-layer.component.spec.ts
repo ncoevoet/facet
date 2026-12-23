@@ -298,17 +298,23 @@ describe('photo annotations layer and panel', () => {
     expect(fixture.componentInstance.state.available()).toBe(false);
   });
 
-  it('drops a response for a photo the user already left', async () => {
-    const slow = new Subject<unknown>();
+  it('cancels the read of a photo the user leaves, by stepping on or closing the page', async () => {
+    const reads: Subject<unknown>[] = [];
     TestBed.resetTestingModule();
-    api = { get: vi.fn(() => slow) };
+    api = { get: vi.fn(() => { reads.push(new Subject()); return reads.at(-1)!; }) };
     TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }, PhotoAnnotationsState] });
     const state = TestBed.inject(PhotoAnnotationsState);
+    state.enabled.set(true);
     const first = state.load('/a.jpg');
-    void state.load(null);
-    slow.next({ annotations: [{ source: 'sky-labels', payload }] });
-    slow.complete();
+    expect(reads[0].observed).toBe(true);
+    const second = state.load('/b.jpg');
+    expect(reads.map((read) => read.observed)).toEqual([false, true]);
     await first;
-    expect(state.available()).toBe(false);
+    expect(state.canRetry()).toBe(false); // a cancelled read is not a failed one
+    TestBed.resetTestingModule();
+    expect(reads.map((read) => read.observed)).toEqual([false, false]);
+    await second;
+    expect(state.canRetry()).toBe(false);
+    expect(api.get).toHaveBeenCalledTimes(2);
   });
 });

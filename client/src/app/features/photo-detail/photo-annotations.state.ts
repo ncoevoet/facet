@@ -1,5 +1,5 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Subject, firstValueFrom, takeUntil } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import type { components } from '../../core/api/schema';
 import {
@@ -72,9 +72,11 @@ function sliderStep(min: number, max: number, step?: number): number {
  * control panel, which sit in different parts of the page, share one state.
  */
 @Injectable()
-export class PhotoAnnotationsState {
+export class PhotoAnnotationsState implements OnDestroy {
   private readonly api = inject(ApiService);
   private request = 0;
+  /** Cancels the read in flight. */
+  private readonly left = new Subject<void>();
   private path: string | null = null;
   private readonly failed = signal(false);
 
@@ -140,9 +142,10 @@ export class PhotoAnnotationsState {
     });
   });
 
-  /** Read the photo's annotations; a response for an earlier photo is dropped. */
+  /** Read the photo's annotations; a read still open for an earlier photo is cancelled. */
   async load(path: string | null): Promise<void> {
     const request = ++this.request;
+    this.left.next();
     this.annotations.set([]);
     this.hovered.set(null);
     this.tapped.set(null);
@@ -150,7 +153,7 @@ export class PhotoAnnotationsState {
     this.path = path;
     if (!path) return;
     try {
-      const res = await firstValueFrom(this.api.get<AnnotationsResponse>('/photo/annotations', { path }));
+      const res = await firstValueFrom(this.api.get<AnnotationsResponse>('/photo/annotations', { path }).pipe(takeUntil(this.left)));
       if (request !== this.request) return;
       const list = (res?.annotations ?? [])
         .filter((a) => isDrawablePayload(a.payload))
@@ -163,6 +166,10 @@ export class PhotoAnnotationsState {
     } catch {
       if (request === this.request) this.failed.set(true);
     }
+  }
+
+  ngOnDestroy(): void {
+    void this.load(null);
   }
 
   retry(): Promise<void> {
