@@ -352,7 +352,7 @@ Les embeddings alimentent l'étiquetage, la détection de doublons, la recherche
 | Commande | Description |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Extrait les visages des nouvelles photos (GPU, parallèle) |
-| `python facet.py --extract-faces-gpu-force` | Supprime tous les visages et les réextrait (GPU ; les personnes nommées sont conservées ; extracteur permissif en mode commercial) |
+| `python facet.py --extract-faces-gpu-force` | Réextrait les visages de toutes les photos ; ceux d'une photo ne sont remplacés qu'une fois sa nouvelle détection réussie (GPU ; les personnes nommées sont conservées ; extracteur permissif en mode commercial) |
 | `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserve toutes les personnes (CPU) |
 | `python facet.py --cluster-faces-incremental-named` | Clustering, conserve uniquement les personnes nommées (CPU) |
 | `python facet.py --cluster-faces-force` | Re-clustering complet, supprime toutes les personnes (CPU) |

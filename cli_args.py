@@ -291,9 +291,10 @@ Configuration:
     face_group.add_argument('--extract-faces-gpu-incremental', action='store_true',
                         help='Extract faces only for photos not yet processed (requires GPU)')
     face_group.add_argument('--extract-faces-gpu-force', action='store_true',
-                        help='Delete all faces and re-extract from all photos with the active face model '
-                             '(InsightFace, or the permissive YuNet+SFace pipeline in commercial mode); '
-                             'named persons are carried over')
+                        help="Re-extract every photo's faces with the active face model; a photo's faces "
+                             "are replaced only after its new detection succeeded. The model is "
+                             "InsightFace, or the permissive YuNet+SFace pipeline in commercial mode; "
+                             "named persons are carried over")
     face_group.add_argument('--cluster-faces-incremental', action='store_true',
                         help='Run HDBSCAN clustering preserving all existing persons')
     face_group.add_argument('--cluster-faces-incremental-named', action='store_true',

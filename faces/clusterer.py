@@ -6,21 +6,25 @@ HDBSCAN-based clustering of face embeddings into persons.
 
 import sqlite3
 from collections import Counter
+from pathlib import Path
 from db import get_connection
 import numpy as np
 import time
 
+from db.connection import select_in_chunks
 from db.embedding_space import (
     ARCFACE_MODEL, active_embedding_model, expected_dim, model_filter_sql, model_mismatch_sql, tag_matches,
 )
+from db.file_state import on_disk_sql
 from db.person_carry_over import (
-    persist_named_snapshot, repair_preserved_representatives, replay_persisted_snapshot,
+    repair_preserved_representatives, replay_persisted_snapshot,
 )
 from db.person_centroids import recompute_person_centroid
 from utils import (
-    DEFAULT_FACE_THUMBNAIL_QUALITY, bytes_to_embedding, crop_face_with_padding, load_image_for_face_crop,
+    DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS, bytes_to_embedding, crop_face_with_padding,
+    load_image_for_face_crop,
 )
-from faces.processor import FaceProcessor
+from faces.processor import FaceProcessor, log_reattached
 
 import logging
 
@@ -781,7 +785,9 @@ def extract_faces_from_existing(scorer, force=False):
 
     Args:
         scorer: Facet instance with initialized face analyzer
-        force: If True, delete all existing faces first and re-extract all.
+        force: If True, re-extract every photo and replace its faces once it has been
+               analysed; a photo that cannot be read keeps them. Photos with a
+               ``photo_file_state`` row (trashed, moved, missing) are left out.
                If False (default), only extract for photos not yet in faces table.
     """
     # Get face processing settings
@@ -791,37 +797,32 @@ def extract_faces_from_existing(scorer, force=False):
     crop_padding = face_processing.get('crop_padding', 0.3)
 
     if force:
-        # Before anything is deleted: an analyzer whose models cannot load would
-        # otherwise leave the library with no faces at all.
-        ensure_models = getattr(scorer.face_analyzer, 'ensure_models', None)
-        if ensure_models is not None and not ensure_models():
+        # An analyzer whose models cannot load reports "no face" for every photo,
+        # which would replace every stored face with nothing.
+        analyzer = scorer.face_analyzer
+        ensure_models = getattr(analyzer, 'ensure_models', None)
+        if not getattr(analyzer, 'available', True) or (ensure_models is not None and not ensure_models()):
             raise RuntimeError(
-                "The face models could not be loaded, so nothing was deleted -- the "
-                "first run downloads them into pretrained_models/, so check the network "
-                "connection, or this OpenCV build lacks FaceDetectorYN/FaceRecognizerSF.")
+                "The face models could not be loaded, so nothing was deleted. The warning "
+                "above says why; the first run downloads the models, so check the "
+                "network connection.")
 
+    scanned_sizes = {}
     with get_connection(scorer.db_path, row_factory=False) as conn:
         if force:
-            # Named persons outlive the delete only if we remember which boxes
-            # were theirs. The memory is a table written in the SAME transaction
-            # as the delete: the extraction below runs for hours, and a crash in
-            # it must not orphan the named persons for good.
-            remembered = persist_named_snapshot(conn)
-            deleted = conn.execute("DELETE FROM faces WHERE is_manual=0").rowcount
-            conn.commit()
-            if deleted > 0:
-                logger.info("Deleted %s existing face records (%d named-person faces remembered).",
-                            deleted, remembered)
-
-            # Get ALL photos
-            cursor = conn.execute("SELECT path FROM photos")
+            photos = [row[0] for row in conn.execute(
+                f"SELECT path FROM photos WHERE {on_disk_sql()} ORDER BY path")]
+            # file_size sits in the row itself, about 10 KB each: read it for RAW files only.
+            scanned_sizes = dict(select_in_chunks(
+                conn, "SELECT path, file_size FROM photos WHERE path IN ({placeholders})",
+                [path for path in photos if Path(path).suffix.lower() in RAW_EXTENSIONS]))
         else:
             # Only photos without existing face records
             cursor = conn.execute("""
                 SELECT path FROM photos
                 WHERE path NOT IN (SELECT DISTINCT photo_path FROM faces WHERE is_manual=0)
             """)
-        photos = [row[0] for row in cursor.fetchall()]
+            photos = [row[0] for row in cursor.fetchall()]
 
     if photos:
         logger.info("Extracting faces from %s photos...", len(photos))
@@ -834,20 +835,20 @@ def extract_faces_from_existing(scorer, force=False):
             batch_size=batch_size,
             mode='extract',
             face_analyzer=scorer.face_analyzer,
-            crop_padding=crop_padding
+            crop_padding=crop_padding,
+            replace=force,
+            scanned_sizes=scanned_sizes,
         )
 
         processor.run(photos, desc="Extracting faces")
     else:
         logger.info("No photos in database.")
 
-    # Also replays what an earlier run that died after its delete left behind.
+    # Named-person boxes still waiting in face_reextract_snapshot go back to their photos' faces.
     with get_connection(scorer.db_path, row_factory=False) as conn:
         stats = replay_persisted_snapshot(conn)
     if stats:
-        logger.info("Re-attached %d face(s) to named persons; %d previously named face(s) "
-                    "found no matching detection (re-run clustering to place them).",
-                    stats['reattached'], stats['unmatched'])
+        log_reattached(stats)
 
 
 def refill_face_thumbnails(db_path, config, force=False):

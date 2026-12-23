@@ -729,7 +729,7 @@ class ChunkedMultiPassProcessor:
             try:
                 self.model_manager.unload_all(keep_cached=self.keep_cached_after_scan)
             finally:
-                flush_centroids_safely(self.scorer)
+                flush_centroids_safely(self.scorer.flush_person_centroids)
 
         self.metrics['total_time'] = time.perf_counter() - start_time
         self.metrics['stages'] = stage_timing.build_stages(self.metrics, self.load_workers)

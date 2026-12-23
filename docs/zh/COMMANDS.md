@@ -352,7 +352,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | 命令 | 说明 |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | 为新照片提取人脸（GPU，并行） |
-| `python facet.py --extract-faces-gpu-force` | 删除全部人脸并重新提取（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
+| `python facet.py --extract-faces-gpu-force` | 重新提取所有照片的人脸；某张照片的人脸只有在其新的检测成功后才会被替换（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
 | `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留所有人物（CPU） |
 | `python facet.py --cluster-faces-incremental-named` | 聚类，仅保留已命名的人物（CPU） |
 | `python facet.py --cluster-faces-force` | 完整重新聚类，删除所有人物（CPU） |

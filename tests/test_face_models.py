@@ -23,7 +23,7 @@ from db.embedding_space import (
 from db.person_centroids import load_person_centroids, recompute_person_centroid
 from db.schema import FACES_UPSERT_SQL, face_upsert_row, init_database
 from db.person_carry_over import (
-    persist_named_snapshot, reattach_named_persons, replay_persisted_snapshot,
+    reattach_named_persons, replay_persisted_snapshot,
     snapshot_named_person_faces,
 )
 from faces.clusterer import FaceClusterer
@@ -345,31 +345,6 @@ class TestPersonCarryOver:
             owners = dict(conn.execute("SELECT id, person_id FROM faces").fetchall())
         assert owners[both] == alice and owners[twin] is None
         assert stats['reattached'] == 1
-
-    def test_force_extraction_snapshots_before_and_reattaches_after(self, tmp_path):
-        from config.scoring_config import ScoringConfig
-        from config_resolve import defaults_path
-        from faces import clusterer
-        db = _db(tmp_path)
-        with sqlite3.connect(db) as conn:
-            _add_photo(conn, "g.jpg")
-            alice = _add_person(conn, "Alice")
-            _add_face(conn, "g.jpg", 0, _vec(512, 0), ARCFACE_MODEL, alice, (0, 0, 100, 100))
-
-        class _Processor:
-            def __init__(self, db_path, **kwargs):
-                self.db_path = db_path
-
-            def run(self, photos, desc=""):
-                with sqlite3.connect(self.db_path) as conn:
-                    _add_face(conn, "g.jpg", 0, _vec(512, 3), ARCFACE_MODEL, None, (4, 4, 104, 104))
-
-        scorer = SimpleNamespace(db_path=db, face_analyzer=object(),
-                                 config=ScoringConfig(defaults_path(), validate=False))
-        with mock.patch.object(clusterer, 'FaceProcessor', _Processor):
-            clusterer.extract_faces_from_existing(scorer, force=True)
-        with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT person_id FROM faces").fetchall() == [(alice,)]
 
 
 # ---------------------------------------------------------------------------
@@ -822,7 +797,7 @@ class TestCentroidsAreRebuiltOncePerScan:
     def test_two_batches_recompute_each_person_once_and_match_a_direct_recompute(
             self, tmp_path, monkeypatch, commercial):
         import db.person_carry_over as carry
-        import processing.scorer as scorer_mod
+        import db.person_centroids as centroids
         from db.person_centroids import recompute_person_centroid
 
         calls = []
@@ -833,7 +808,7 @@ class TestCentroidsAreRebuiltOncePerScan:
             return real(conn, person_id, active)
 
         monkeypatch.setattr(carry, 'recompute_person_centroid', counting)
-        monkeypatch.setattr(scorer_mod, 'recompute_person_centroid', counting)
+        monkeypatch.setattr(centroids, 'recompute_person_centroid', counting)
 
         db, photos, alice = self._library(tmp_path, "deferred")
         facet = self._facet(db)
@@ -874,8 +849,14 @@ class TestCentroidsAreRebuiltOncePerScan:
 
 
 # ---------------------------------------------------------------------------
-# The re-extraction snapshot survives a crash
+# Boxes held in face_reextract_snapshot go back to their person
 # ---------------------------------------------------------------------------
+
+def _hold(conn, photo_path, box, person_id):
+    conn.execute(
+        "INSERT INTO face_reextract_snapshot (photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, person_id) "
+        "VALUES (?,?,?,?,?,?)", (photo_path, *box, person_id))
+
 
 class TestPersistedSnapshot:
     def _library(self, tmp_path):
@@ -893,90 +874,39 @@ class TestPersistedSnapshot:
         from config_resolve import defaults_path
         return ScoringConfig(defaults_path(), validate=False)
 
-    def test_the_snapshot_is_in_the_database_before_the_extraction_starts(self, tmp_path):
+    @pytest.mark.parametrize('force', [False, True])
+    def test_a_held_box_waits_until_its_photo_has_faces(self, tmp_path, force):
         from faces import clusterer
         db, alice, scorer = self._library(tmp_path)
-        seen = {}
-
-        class Dies:
-            def __init__(self, *a, **k):
-                pass
-
-            def run(self, items, desc=""):
-                with sqlite3.connect(db) as conn:
-                    seen['faces'] = conn.execute("SELECT COUNT(*) FROM faces").fetchone()[0]
-                    seen['snap'] = conn.execute(
-                        "SELECT person_id FROM face_reextract_snapshot").fetchall()
-                raise KeyboardInterrupt
-
-        with mock.patch.object(clusterer, 'FaceProcessor', Dies), pytest.raises(KeyboardInterrupt):
-            clusterer.extract_faces_from_existing(scorer, force=True)
-        assert seen == {'faces': 0, 'snap': [(alice,)]}      # deleted AND remembered, atomically
-
-    def test_the_next_run_replays_what_the_dead_run_left(self, tmp_path):
-        from faces import clusterer
-        db, alice, scorer = self._library(tmp_path)
-
-        class Dies:
-            def __init__(self, *a, **k):
-                pass
-
-            def run(self, items, desc=""):
-                raise KeyboardInterrupt
-
-        with mock.patch.object(clusterer, 'FaceProcessor', Dies), pytest.raises(KeyboardInterrupt):
-            clusterer.extract_faces_from_existing(scorer, force=True)
-
-        class Finishes:
-            def __init__(self, *a, **k):
-                pass
-
-            def run(self, items, desc=""):
-                with sqlite3.connect(db) as conn:
-                    _add_face(conn, "g.jpg", 0, _vec(128, 0), SFACE_MODEL, None, (3, 3, 103, 103))
-
-        with mock.patch.object(clusterer, 'FaceProcessor', Finishes):
-            clusterer.extract_faces_from_existing(scorer, force=False)
         with sqlite3.connect(db) as conn:
+            _add_photo(conn, "skipped.jpg")
+            conn.execute("DELETE FROM faces")
+            _hold(conn, "g.jpg", (0, 0, 100, 100), alice)
+            _hold(conn, "skipped.jpg", (0, 0, 50, 50), alice)
+
+        def reads(path, box):
+            class Processor:
+                def __init__(self, *a, **k):
+                    pass
+
+                def run(self, items, desc=""):
+                    with sqlite3.connect(db) as conn:
+                        _add_face(conn, path, 0, _vec(128, 0), SFACE_MODEL, None, box)
+
+            with mock.patch.object(clusterer, 'FaceProcessor', Processor):
+                clusterer.extract_faces_from_existing(scorer, force=force)
+
+        reads("g.jpg", (3, 3, 103, 103))
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT photo_path FROM face_reextract_snapshot").fetchall() \
+                == [("skipped.jpg",)]
             assert conn.execute("SELECT person_id FROM faces").fetchall() == [(alice,)]
+
+        reads("skipped.jpg", (2, 2, 52, 52))
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT person_id FROM faces").fetchall() == [(alice,)] * 2
             assert conn.execute("SELECT COUNT(*) FROM face_reextract_snapshot").fetchone()[0] == 0
-            assert conn.execute("SELECT face_count FROM persons").fetchone()[0] == 1
-
-    def test_a_skipped_photo_keeps_its_snapshot_for_the_next_run(self, tmp_path):
-        """A photo the extraction produced nothing for must stay re-attachable."""
-        from faces import clusterer
-        db, alice, scorer = self._library(tmp_path)
-        with sqlite3.connect(db) as conn:
-            _add_face(conn, "skipped.jpg", 0, _vec(512, 1), ARCFACE_MODEL, alice, (0, 0, 50, 50))
-
-        class ReadsOnlyOne:
-            def __init__(self, *a, **k):
-                pass
-
-            def run(self, items, desc=""):
-                with sqlite3.connect(db) as conn:
-                    _add_face(conn, "g.jpg", 0, _vec(128, 0), SFACE_MODEL, None, (3, 3, 103, 103))
-
-        with mock.patch.object(clusterer, 'FaceProcessor', ReadsOnlyOne):
-            clusterer.extract_faces_from_existing(scorer, force=True)
-        with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT photo_path FROM face_reextract_snapshot").fetchall()                 == [("skipped.jpg",)]
-            assert conn.execute("SELECT person_id FROM faces WHERE photo_path = 'g.jpg'")                 .fetchall() == [(alice,)]
-
-        # The next run reads the photo; the kept row finds its detection.
-        class ReadsTheRest:
-            def __init__(self, *a, **k):
-                pass
-
-            def run(self, items, desc=""):
-                with sqlite3.connect(db) as conn:
-                    _add_face(conn, "skipped.jpg", 0, _vec(128, 1), SFACE_MODEL, None, (2, 2, 52, 52))
-
-        with mock.patch.object(clusterer, 'FaceProcessor', ReadsTheRest):
-            clusterer.extract_faces_from_existing(scorer, force=False)
-        with sqlite3.connect(db) as conn:
-            assert conn.execute("SELECT person_id FROM faces WHERE photo_path = 'skipped.jpg'")                 .fetchall() == [(alice,)]
-            assert conn.execute("SELECT COUNT(*) FROM face_reextract_snapshot").fetchone()[0] == 0
+            assert conn.execute("SELECT face_count FROM persons").fetchone()[0] == 2
 
     def test_an_unmatched_row_of_a_re_extracted_photo_is_cleared(self, tmp_path):
         """Re-extracted but no overlapping detection: nothing left to wait for."""
@@ -984,8 +914,8 @@ class TestPersistedSnapshot:
         with sqlite3.connect(db) as conn:
             alice = _add_person(conn, "Alice")
             _add_face(conn, "g.jpg", 0, _vec(512, 0), ARCFACE_MODEL, alice, (0, 0, 100, 100))
-            persist_named_snapshot(conn)
             conn.execute("DELETE FROM faces")
+            _hold(conn, "g.jpg", (0, 0, 100, 100), alice)
             _add_face(conn, "g.jpg", 0, _vec(128, 0), SFACE_MODEL, None, (500, 500, 600, 600))
             assert replay_persisted_snapshot(conn) == {'reattached': 0, 'unmatched': 1}
             assert conn.execute("SELECT COUNT(*) FROM face_reextract_snapshot").fetchone()[0] == 0
@@ -1010,7 +940,7 @@ class TestPersistedSnapshot:
         with sqlite3.connect(db) as conn:
             alice = _add_person(conn, "Alice")
             _add_face(conn, "g.jpg", 0, _vec(512, 0), ARCFACE_MODEL, alice, (0, 0, 100, 100))
-            assert persist_named_snapshot(conn) == 1
+            _hold(conn, "g.jpg", (0, 0, 100, 100), alice)
             conn.execute("DELETE FROM faces")
             conn.execute("DELETE FROM persons")
             _add_face(conn, "g.jpg", 0, _vec(128, 0), SFACE_MODEL, None, (0, 0, 100, 100))

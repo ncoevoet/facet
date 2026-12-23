@@ -24,7 +24,7 @@ Pour les photos existantes sans visages :
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Nouvelles photos uniquement
-python facet.py --extract-faces-gpu-force        # Toutes les photos (supprime l'existant)
+python facet.py --extract-faces-gpu-force        # Toutes les photos (remplace les visages photo par photo)
 ```
 
 ### Étape 2 : Regrouper les visages
@@ -348,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Les deux commandes utilisent le traitement parallèle pour plus de rapidité. L'extraction des visages et la régénération des miniatures enregistrent leurs résultats par lots. Une erreur d'écriture dans la base de données arrête la tâche et annule le lot en échec, tandis que les lots déjà validés restent dans la bibliothèque. Pour reprendre, relancez `--extract-faces-gpu-incremental` après une extraction ou `--refill-face-thumbnails-incremental` pour les miniatures manquantes. `--refill-face-thumbnails-force` reprend depuis le début ; un visage dont la photo est illisible garde sa miniature actuelle. Un fichier RAW nettement plus petit que lors du scan, par exemple une copie interrompue, compte comme illisible.
+Les deux commandes utilisent le traitement parallèle pour plus de rapidité. L'extraction des visages et la régénération des miniatures enregistrent leurs résultats par lots. Une erreur d'écriture dans la base de données arrête la tâche et annule le lot en échec, tandis que les lots déjà validés restent dans la bibliothèque. Pour reprendre, relancez la même commande après une extraction, ou `--refill-face-thumbnails-incremental` pour les miniatures manquantes. `--refill-face-thumbnails-force` reprend depuis le début ; un visage dont la photo est illisible garde sa miniature actuelle. Un fichier RAW nettement plus petit que lors du scan, par exemple une copie interrompue, compte comme illisible.
+
+`--extract-faces-gpu-force` remplace les visages d'une photo, en une seule transaction, seulement après la réussite de sa nouvelle détection, y compris lorsqu'elle ne trouve aucun visage. Une exécution arrêtée laisse donc chaque photo avec ses anciens ou ses nouveaux visages ; la relancer recommence à la première photo. Une photo impossible à lire ou à analyser (disque hors ligne, fichier endommagé, RAW tronqué comme ci-dessus, décodage entièrement noir) garde ses visages ; elle est comptée et nommée à la fin de l'exécution. Les photos que Facet a mises à la corbeille ou déplacées, ou qui sont marquées comme manquantes, sont laissées de côté et gardent leurs visages.
 
 ## Schéma de base de données
 
@@ -475,7 +477,7 @@ AdaFace (meilleur regroupement des visages flous ou candides) n'est **pas encore
   - `--cluster-faces-force` efface toutes les affectations de visages et supprime toutes les personnes, nommées comprises, quel que soit le modèle.
   - Pour faire passer une bibliothèque au modèle actif, lancez `--extract-faces-gpu-force` (extracteur permissif en mode commercial ; les personnes nommées sont conservées), puis `--cluster-faces-incremental`.
 - **Avertissements.** Un scan avertit quand des visages stockés utilisent un autre modèle que l'actif, et `--doctor` le signale aussi. En mode commercial, `--doctor` liste ce qu'un scan charge réellement (YuNet, SFace, Q-ReAlign, plus OFIQ lorsque `python-ofiq` est installé). Sur CUDA, un scan avertit une fois quand InsightFace tourne sur le CPU ; voir la section ONNX Runtime de `--doctor` et [Installation › ONNX Runtime pour la détection de visages](INSTALLATION.md#onnx-runtime-pour-la-détection-de-visages).
-- **Les personnes nommées survivent à la ré-extraction.** `--extract-faces-gpu-force` rend chaque visage re-détecté à la personne nommée dont l'ancienne boîte de visage le recouvre (IoU >= 0,5, un pour un). Les visages sans correspondance attendent le prochain regroupement. Une exécution interrompue reprend à l'extraction suivante. Rescanner une photo conserve ses personnes nommées de la même façon.
+- **Les personnes nommées survivent à la ré-extraction.** `--extract-faces-gpu-force` rend chaque visage re-détecté à la personne nommée dont l'ancienne boîte de visage le recouvre (IoU >= 0,5, un pour un). Les visages sans correspondance attendent le prochain regroupement. L'attribution est déplacée dans la même transaction que les visages : une exécution arrêtée n'en perd aucune. Rescanner une photo conserve ses personnes nommées de la même façon.
 - **Inconnu n'est pas zéro.** Sans MediaPipe, l'analyseur permissif ne peut pas mesurer les yeux, le sourire ni les clignements, ils sont donc stockés à NULL ; les filtres et pénalités de clignement traitent NULL comme « pas un clignement ». Si la passe visages d'une photo échoue, `face_count`, `face_ratio` et `is_group_portrait` sont NULL et ses visages stockés sont conservés ; elle est notée comme sans visage jusqu'à son prochain scan.
 
 ## Dépannage

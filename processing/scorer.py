@@ -34,7 +34,7 @@ from db.render_version import DISPLAY_RENDER_VERSION
 from db.manual_faces import validate_review_paths, apply_review_states
 from db.embedding_space import SFACE_MODEL, active_embedding_model
 from db.person_carry_over import replace_photo_faces
-from db.person_centroids import recompute_person_centroid
+from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
 from db.tags import sync_photo_tags
@@ -3222,11 +3222,9 @@ class Facet:
         pending = self._pending_centroid_persons
         if not pending:
             return 0
-        person_ids = sorted(pending)
+        person_ids = set(pending)
         with get_connection(self.db_path, row_factory=False) as conn:
-            for person_id in person_ids:
-                recompute_person_centroid(conn, person_id)
-            conn.commit()
+            recompute_person_centroids(conn, person_ids)
         pending.difference_update(person_ids)
         return len(person_ids)
 

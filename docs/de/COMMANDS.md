@@ -352,7 +352,7 @@ Embeddings treiben Verschlagwortung, Duplikaterkennung, Ähnliche-Fotos-Suche un
 | Befehl | Beschreibung |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Gesichter für neue Fotos extrahieren (GPU, parallel) |
-| `python facet.py --extract-faces-gpu-force` | Alle Gesichter löschen und neu extrahieren (GPU; benannte Personen bleiben erhalten; im kommerziellen Modus permissiver Extraktor) |
+| `python facet.py --extract-faces-gpu-force` | Gesichter aller Fotos neu extrahieren; die Gesichter eines Fotos werden erst ersetzt, wenn seine neue Erkennung gelungen ist (GPU; benannte Personen bleiben erhalten; im kommerziellen Modus permissiver Extraktor) |
 | `python facet.py --cluster-faces-incremental` | HDBSCAN-Clustering, behält alle Personen bei (CPU) |
 | `python facet.py --cluster-faces-incremental-named` | Clustering, behält nur benannte Personen bei (CPU) |
 | `python facet.py --cluster-faces-force` | Vollständiges Re-Clustering, löscht alle Personen (CPU) |
