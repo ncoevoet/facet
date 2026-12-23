@@ -103,6 +103,19 @@ describe('ManagePersonsComponent', () => {
       expect(router.navigate).not.toHaveBeenCalled();
     });
 
+    it('shows the hidden people when the query asks for them, with or without a search', () => {
+      const router = TestBed.inject(Router) as unknown as { navigate: Mock };
+      navigated('/persons?search=anna&include_hidden=true');
+      expect(filters().search()).toBe('anna');
+      expect(filters().showHidden()).toBe(true);
+      expect(router.navigate).toHaveBeenCalledWith(['/persons'], {
+        queryParams: { search: null, include_hidden: null }, queryParamsHandling: 'merge', replaceUrl: true,
+      });
+      navigated('/persons?include_hidden=false');
+      expect(filters().search()).toBe('');
+      expect(filters().showHidden()).toBe(false);
+    });
+
     it('clears a previous search when the query is empty', () => {
       filters().search.set('old');
       navigated('/persons?search=');

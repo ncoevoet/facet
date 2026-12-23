@@ -87,7 +87,7 @@ class TestGrantMatrix:
         "create_photo_stack": {"paths": [P[0]] , "cover_path": P[0]},
         "update_photo_stack": {"stack_id": "invalid", "paths": [], "expected_revision": 1},
         "unstack_photos": {"stack_id": "invalid", "expected_revision": 1},
-        "list_changes": {}, "undo_change": {"entry_id": 0},
+        "list_changes": {}, "undo_change": {"entry_id": 999999999},
         "list_faces": {"path": P[0]}, "update_person": {"person_id": 999999, "name": "x"},
         "create_person": {"name": "x", "face_ids": [999999999]}, "unassign_faces": {"face_ids": [999999999]},
         "merge_persons": {"source_id": 999998, "target_id": 999999}, "delete_person": {"person_id": 999999},

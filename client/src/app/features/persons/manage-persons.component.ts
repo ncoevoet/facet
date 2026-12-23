@@ -652,11 +652,12 @@ export class ManagePersonsComponent implements OnInit {
       tab: this.auth.isEdition() ? this.tab() : 'named',
     }));
     // The assistant's `list_persons show=true` sends the search every time: the page takes exactly that query.
-    onPageQuery('/persons', ['search'], query => {
+    onPageQuery('/persons', ['search', 'include_hidden'], query => {
       const search = query.get('search');
-      if (search === null) return;
-      this.personsFilters.search.set(search);
-      this.personsFilters.showHidden.set(false);
+      const hidden = query.get('include_hidden');
+      if (search === null && hidden === null) return;
+      this.personsFilters.search.set(search ?? '');
+      this.personsFilters.showHidden.set(hidden === 'true');
       this.personsFilters.sort.set('count');
       this.personsFilters.sortDirection.set('desc');
     });

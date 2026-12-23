@@ -545,7 +545,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                     for p in body.get("persons", [])]
             result = ok({"rows": rows, "total": body.get("total", len(rows))})
             if show:
-                await show_list(registry, result, resolved, settings, tab_id, "/persons", {"search": query or ""})
+                await show_list(registry, result, resolved, settings, tab_id, "/persons",
+                                {"search": query or "", **({"include_hidden": True} if include_hidden else {})})
             return result
         return await run_tool(ctx, "list_persons", handler)
 
@@ -751,7 +752,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "dropdown cap. That cap alone does not set the flag on unfiltered lists; "
         "the tool still flags results it trims to its own limits.")
     add(list_persons, "list_persons",
-        "Recognised people, optionally filtered by name. " + _show_page_rule("/persons"))
+        "Recognised people, optionally filtered by name. " + _show_page_rule("/persons")
+        + " The page takes `include_hidden` too.")
     add(list_albums, "list_albums",
         "Albums the token's owner can see. " + _show_page_rule("/albums") + " To open one album, use ui_open_album.")
     add(library_stats, "library_stats",
