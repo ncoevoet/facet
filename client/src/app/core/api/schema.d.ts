@@ -5964,7 +5964,10 @@ export interface paths {
         };
         /**
          * Image
-         * @description Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+         * @description Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+         *
+         *     A RAW whose stored camera JPEG looks the same in a browser is answered with
+         *     that JPEG unchanged, metadata included.
          *
          *     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
          *     404/500 when the original is unavailable (e.g. an offline volume) or fails to

@@ -859,7 +859,7 @@ Comment les fichiers RAW sont convertis en pixels. Facet utilise deux profils :
 |---------|--------|-------------|
 | `bright` | `1.62` | Gain d'exposition fixe pour chaque dématriçage (`1.0` = niveau propre de LibRaw ; `1.62` ≈ +0,7 IL de darktable) |
 | `prefer_embedded_preview` | `true` | Afficher l'aperçu du boîtier lorsqu'il y en a un ; `false` dématrice tout (plus lent, sans la courbe de tons du boîtier) |
-| `preview_min_sensor_ratio` | `0.5` | Part du capteur qu'un aperçu doit couvrir pour que `/image` l'utilise au lieu de dématricer |
+| `preview_min_sensor_ratio` | `0.5` | Part du capteur qu'un aperçu doit couvrir pour que `/image` et le `/thumbnail` de 1920 px l'utilisent au lieu de dématricer ; les vignettes stockées l'ignorent. Quand un aperçu JPEG passe et qu'un navigateur l'affiche comme l'image que Facet encoderait, `/image` envoie le fichier de l'appareil tel quel, avec ses métadonnées ; les albums partagés sont toujours réencodés |
 | `viewer_concurrency` | `3` | Nombre maximal de dématriçages RAW simultanés pour `/image` et `/thumbnail` de la visionneuse, distinct de `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Afficher les vues d'un bracketing sans aucune correction (ni aperçu, ni gain `bright`) ; voir [plus bas](#les-vues-dun-bracketing-saffichent-sans-correction) |
 
@@ -1668,7 +1668,7 @@ Affichage et comportement de la galerie web.
 | `tags_per_photo` | `4` | Étiquettes affichées sur les cartes |
 | `card_width_px` | `168` | Largeur de la carte |
 | `image_width_px` | `160` | Largeur de l'image |
-| `image_jpeg_quality` | `96` | Qualité JPEG pour la conversion RAW/HEIF dans `/api/download` et `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | Qualité JPEG pour la conversion RAW/HEIF dans `/api/download` et `/image` (1–100). Elle ne s'applique pas quand `/image` envoie tel quel l'aperçu de l'appareil d'un fichier RAW (voir `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Taille minimale de vignette (px) |
 | `thumbnail_slider.max_px` | `400` | Taille maximale de vignette (px) |
 | `thumbnail_slider.default_px` | `168` | Taille de vignette par défaut (px) |

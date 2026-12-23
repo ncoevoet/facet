@@ -17,6 +17,7 @@ import jwt as pyjwt
 import pytest
 
 from api.config import JWT_SECRET, VIEWER_CONFIG
+from tests.conftest import shared_asset
 
 DB_PATH = os.environ["DB_PATH"]
 SHARE_TOKEN = "proofing-share-token-abc123"
@@ -100,11 +101,7 @@ def _mint(client, album_id, token=SHARE_TOKEN, pin="", client_name=""):
 
 
 def _asset(albums, path=PHOTO_IN_ALBUM):
-    from api.shared_assets import shared_asset_reference
-
-    with _connect() as conn:
-        row_id = conn.execute('SELECT rowid FROM photos WHERE path=?', (path,)).fetchone()[0]
-    return shared_asset_reference(albums['manual_id'], SHARE_TOKEN, row_id, path)
+    return shared_asset(albums['manual_id'], SHARE_TOKEN, path)
 
 
 def _bearer(session_token):

@@ -858,7 +858,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 |---------|---------|-------------|
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
-| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，`/image` 才会使用它而不去马赛克 |
+| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
 | `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
@@ -1665,7 +1665,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `tags_per_photo` | `4` | 卡片上显示的标签数 |
 | `card_width_px` | `168` | 卡片宽度 |
 | `image_width_px` | `160` | 图像宽度 |
-| `image_jpeg_quality` | `96` | `/api/download` 和 `/api/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100） |
+| `image_jpeg_quality` | `96` | `/api/download` 和 `/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100）。当 `/image` 原样发送 RAW 文件的相机预览图时不适用（见 `preview_min_sensor_ratio`） |
 | `thumbnail_slider.min_px` | `120` | 缩略图最小尺寸（像素） |
 | `thumbnail_slider.max_px` | `400` | 缩略图最大尺寸（像素） |
 | `thumbnail_slider.default_px` | `168` | 缩略图默认尺寸（像素） |
