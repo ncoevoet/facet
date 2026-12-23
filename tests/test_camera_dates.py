@@ -384,6 +384,24 @@ def test_a_partial_date_can_be_corrected_and_comes_back(edition_client, files):
     assert stored(paths) == [(('1987:06:01', 0), '1987:06:01')]
 
 
+def test_a_year_alone_is_a_number_to_exiftool_and_comes_back(edition_client, seed_photos_prefix, tmp_path):
+    import shutil
+    import subprocess
+    from PIL import Image
+    from exiftool.exiftool_batch import get_exif_batch
+    if not shutil.which('exiftool'):
+        pytest.skip('ExifTool is unavailable')
+    path = str(tmp_path / 'scan.jpg')
+    Image.new('RGB', (12, 12)).save(path)
+    subprocess.run(['exiftool', '-q', '-overwrite_original', '-XMP-exif:DateTimeOriginal=1987', path], check=True)
+    assert get_exif_batch([path])[path]['date_taken'] == 1987
+    seed_photos_prefix(str(tmp_path), [dict(path=path, filename='scan.jpg', date_taken='1987')])
+    apply(edition_client, photo_paths=[path], set_date='1987:06:01 10:00:00')
+    answer = _reset(edition_client, path)
+    assert (answer['date_taken'], answer['date_taken_camera']) == ('1987', '1987')
+    assert stored([path]) == [(('1987', 0), '1987')]
+
+
 def test_a_date_changed_in_the_file_by_another_program_is_read_and_recorded(edition_client, files):
     paths, in_file = files(CAMERA[:1])
     apply(edition_client, photo_paths=paths, offset_seconds=60)
