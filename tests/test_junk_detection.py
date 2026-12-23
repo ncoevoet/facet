@@ -109,14 +109,14 @@ def test_scores_dict_aligned_to_labels():
 
 def test_backend_selects_its_thresholds(monkeypatch):
     # __init__ picks the per-backend gate; a single fake prompt row per label.
-    def _fake_encode(model, model_name, backend, device, prompts):
-        class _T:
-            def detach(self): return self
-            def cpu(self): return self
-            def numpy(self): return np.ones((len(prompts), 4), dtype=np.float32)
-        return _T()
+    class _Vectors:
+        def __init__(self, texts): self.rows = len(texts)
+        def detach(self): return self
+        def cpu(self): return self
+        def numpy(self): return np.ones((self.rows, 4), dtype=np.float32)
 
-    monkeypatch.setattr('models.junk_classifier.encode_text_prompts', _fake_encode)
+    monkeypatch.setattr('models.prompt_scorer.encode_vocabulary',
+                        lambda model, model_name, backend, device, name, text_lists: map(_Vectors, text_lists))
 
     class _Cfg:
         def get_junk_sweep_config(self): return {'enabled': True, 'pooling': 'max'}

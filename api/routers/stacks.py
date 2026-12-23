@@ -6,13 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from api.auth import CurrentUser, is_multi_user_enabled, require_authenticated, require_edition
 from api.database import get_db
-from api.db_helpers import after_commit, get_visibility_clause, is_locked_error, retry_on_locked, select_in_chunks
+from api.db_helpers import after_commit, get_visibility_clause, is_locked_error, retry_on_locked
 from api.models.stacks import (CreateStack, PhotoStack, StackMutation, UpdateStack,
                                StackRegroupApply, StackRegroupMutation, StackRegroupPreview,
                                StackRegroupPreviewRequest,
                                StackSuggestionDismissal, StackSuggestionsRequest,
                                StackSuggestionsResponse)
 from db import stack_regroup, stack_suggestions as suggestion_store, stacks
+from db.connection import select_in_chunks
 from db.maintenance import evict_derived_stats_cache
 
 router = APIRouter(tags=['stacks'])

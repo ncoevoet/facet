@@ -30,9 +30,10 @@ from pydantic import BaseModel, Field
 from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG
 from api.database import get_db
-from api.db_helpers import get_visibility_clause, normalized_face_box, select_in_chunks
+from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.models.media import MediaFaceMarkersResponse
 from api.subject_bbox import parse_subject_bbox
+from db.connection import select_in_chunks
 from db.schema import person_not_hidden_clause
 from db.thumbnails import thumbnail_sql
 

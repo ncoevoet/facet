@@ -23,9 +23,10 @@ from api.db_helpers import (
     update_person_face_count, record_label_origin, snapshot_labels, clear_label_origin_for_scope, trigger_auto_retrain, get_visibility_clause,
     get_preference_columns, read_labels, REJECT_SET,
     assert_faces_visible, assert_photo_visible, repair_stale_representative,
-    is_locked_error, normalized_face_box, retry_on_locked, select_in_chunks,
+    is_locked_error, normalized_face_box, retry_on_locked,
 )
 from api.types import JUNK_NOT_JUNK
+from db.connection import select_in_chunks
 from db.person_centroids import recompute_person_centroid
 from api.models.culling import (
     PersonFaceBoxesResponse, PersonFacesResponse, PhotoFacesResponse, ToggleFavoriteResponse,

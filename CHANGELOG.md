@@ -40,6 +40,9 @@ All notable changes to Facet are documented in this file.
 - **A rescan of a library on a network drive starts much sooner.** Facet asked the server for the real path of every file it found, also for photos it already knew. At the 2 to 3.9 ms per file measured on a network library of 153,574 files, that is 5 to 10 minutes before any work. It now asks only for new photos and for links; the stored paths stay the same.
 - **The viewer starts about a second sooner.** SciPy is now loaded when weights are tuned, not at every start.
 - **Opening the gallery again downloads less.** The browser keeps the scripts and styles of an installed version instead of fetching them again, and checks the page itself every time, so an update still shows at once.
+- **A scan with no photo to label no longer loads the text model.** The moment and junk steps look at the library first and stop there: about 0.02 s instead of 5 s with CLIP on a 6-core CPU, and instead of 3 s with SigLIP 2 on a CUDA card (measured with the model not yet in memory).
+- **Labelling moments and junk is faster on the CPU and needs less memory.** The prompts of both steps are encoded once and kept in `pretrained_models/` like the tag vocabulary (not on Apple MPS). With CLIP on a 6-core CPU both steps take 1 s instead of 5 s for 63 photos; on a CUDA card the gain is too small to show in the total. The stored vectors are read in blocks: for 130,000 photos with CLIP vectors, labelling moments adds 0.55 GiB of memory instead of 1.2 GiB, and junk 0.1 GiB instead of 0.5 GiB. Labels are unchanged.
+- **A scan no longer loads the viewer's web server code.** Its first look-up of the scoring overrides loaded it, which took about 0.6 s and 19 MiB of memory per scan on a 6-core PC, and wrote `.facet_secret` where there was none.
 
 ### Fixed
 

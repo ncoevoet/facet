@@ -15,9 +15,10 @@ from api.config import VIEWER_CONFIG, config_number, invalidate_stats_cache
 from api.database import get_async_db, get_db
 from api.db_helpers import (
     assert_faces_visible, get_visibility_clause, reassign_faces_to_person, person_visibility_exists,
-    person_unnamed_clause, select_in_chunks, is_locked_error, retry_on_locked,
+    person_unnamed_clause, is_locked_error, retry_on_locked,
 )
 from db import person_not_hidden_clause
+from db.connection import select_in_chunks
 from db.embedding_space import ARCFACE_MODEL, active_embedding_model, tag_matches
 from db.person_centroids import recompute_person_centroid
 from db.face_identity import face_identity_token

@@ -36,6 +36,7 @@ from api.change_token import db_change_token
 from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
+from db.connection import select_in_chunks
 from db.file_state import on_disk_sql, path_on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
@@ -1212,28 +1213,6 @@ def paginate(total: int, page: int, per_page: int) -> tuple[int, int]:
     total_pages = max(1, math.ceil(total / per_page))
     offset = (page - 1) * per_page
     return total_pages, offset
-
-
-def select_in_chunks(conn, sql_format, keys, before=(), after=(), chunk=900):
-    """Yield rows for a ``... IN (<keys>) ...`` query, chunked under SQLite's
-    variable limit.
-
-    ``sql_format`` is a format string carrying a single ``{placeholders}`` field,
-    filled with the ``?`` list for each chunk of ``keys``. Per-chunk bind
-    parameters are ``before`` (binds appearing before the IN list, e.g. a JOIN
-    ``ON up.user_id = ?``) + the chunk keys + ``after`` (binds after the IN list,
-    e.g. a visibility clause). Consolidates the copy-pasted 900-key IN loop.
-    """
-    keys = list(keys)
-    before = list(before)
-    after = list(after)
-    for start in range(0, len(keys), chunk):
-        piece = keys[start:start + chunk]
-        placeholders = ','.join('?' * len(piece))
-        yield from conn.execute(
-            sql_format.format(placeholders=placeholders),
-            before + piece + after,
-        )
 
 
 def sanitize_float_values(data):
