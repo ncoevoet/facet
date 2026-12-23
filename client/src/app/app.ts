@@ -8,7 +8,6 @@ import { Router, RouterOutlet, RouterLink, NavigationEnd } from '@angular/router
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map, firstValueFrom } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { SwUpdate, VersionReadyEvent } from '@angular/service-worker';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatIconModule } from '@angular/material/icon';
@@ -26,6 +25,7 @@ import { StalenessGuardFactory } from './core/services/staleness-guard.service';
 import { AuthService } from './core/services/auth.service';
 import { ScanService } from './core/services/scan.service';
 import { I18nService } from './core/services/i18n.service';
+import { AppUpdateService } from './core/services/app-update.service';
 import { ThemeService } from './core/services/theme.service';
 import { PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
 import { PageHelpService } from './core/services/page-help.service';
@@ -303,26 +303,13 @@ export class App implements OnInit {
   }
 
   private readonly snackBar = inject(MatSnackBar);
-  private readonly swUpdate = inject(SwUpdate, { optional: true });
-
-  /** Offer a reload when the service worker has installed a new version. */
-  private setupUpdateNotifications(): void {
-    if (!this.swUpdate?.isEnabled) return;
-    this.swUpdate.versionUpdates
-      .pipe(filter((e): e is VersionReadyEvent => e.type === 'VERSION_READY'))
-      .subscribe(() => {
-        const ref = this.snackBar.open(
-          this.i18n.t(I18N.pwa.update_available), this.i18n.t(I18N.pwa.reload),
-        );
-        ref.onAction().subscribe(() => location.reload());
-      });
-  }
+  private readonly appUpdate = inject(AppUpdateService);
 
   /**
    * Mention once a week that a newer Facet has been released.
    *
-   * Separate from the service worker's notice above, which reloads the page onto
-   * a bundle already downloaded; this one is about a release nobody has installed
+   * Separate from AppUpdateService, which reloads the page onto a bundle
+   * already downloaded; this one is about a release nobody has installed
    * yet. Only edition users see it — upgrading is an operator's job, and telling
    * anyone else would be nagging them about something they cannot act on.
    *
@@ -418,7 +405,7 @@ export class App implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
-    this.setupUpdateNotifications();
+    this.appUpdate.start();
     await this.i18n.loadLanguages();
     await this.i18n.load();
     try {

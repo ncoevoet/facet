@@ -80,6 +80,7 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `28-portfolio-export` | Export portfolio waits for a target folder (allow-listed in the seed config) and writes the album's static site there |
 | `29-capsules-date-range` | Setting and clearing the last date filter reloads the capsule grid with page 1 and no stale date parameter |
 | `30-photo-source-readout` | At Fit the photo page asks for the preview only, never the original; desktop and phone source-information preference, persistence, floating zoom/Fit bounds and source-failure retry while hidden |
+| `33-app-update` | With the service worker on, a new build is applied by a reload without a click once the tab is shown again; it waits while a text field has focus or still holds typed text. The flow marks the served `index.html` as a new build and restores `dist/` afterwards |
 
 Not covered yet: merge suggestions and the other persons tabs (the unnamed seed cluster does not reach "Needs naming"),
 starting a scan (it would run the scoring models), the library export, and settings beyond the Display switches.
