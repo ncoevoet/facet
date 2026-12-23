@@ -397,7 +397,7 @@ L’indicateur de position sur l’image identifie la collection. Les sections r
 
 Sur téléphone, le nom du fichier occupe sa propre ligne pleine largeur, sur deux lignes au maximum. Les noms très longs gardent leur début et leur fin distinctive. L’indicateur étroit conserve le type d’image visible ; les dimensions qui ne tiennent pas restent accessibles aux lecteurs d’écran. Les textes de chargement et d’erreur restent visibles. Favori, zoom et icônes d’en-tête offrent des cibles d’au moins 44 pixels avec un pointeur grossier.
 
-Focalisez l’image : +/− zoome, les flèches déplacent l’image agrandie et Début l’ajuste. À la taille ajustée, les flèches reprennent la navigation ; Tab quitte l’image. Un seul nom d’image est annoncé lors des changements de rendu. Les miniatures de pile marquent le membre actif et utilisent le nom du fichier, sans chemin serveur. La collection n’a qu’un arrêt Tab ; `↑`/`↓`, Début et Fin ouvrent la photo atteinte. Sur téléphone, le début et la fin distinctive des noms longs restent visibles. Les commandes de révision viennent en premier ; la date de prise de vue et la catégorie les suivent, avec une mention explicite de date manquante. **Analyse** dans l’en-tête et **Pourquoi ce score ?** sur la ligne du score IA ouvrent tous deux l’explication du score. Les étiquettes longues passent à la ligne. Les petits indicateurs gardent le type d’image ; les dimensions masquées restent accessibles aux lecteurs d’écran.
+Focalisez l’image : +/− zoome, les flèches déplacent l’image agrandie et Début l’ajuste. À la taille ajustée, la page montre un rendu jusqu’à 1920 px ; l’image en taille réelle se charge au zoom, ou tout de suite sur un écran qui peut afficher plus de pixels et pour un GIF, WebP ou AVIF, qui peut être animé. Sur un écran HDR, l’image en taille réelle d’un JPEG remplace le rendu dès qu’elle est chargée. À la taille ajustée, les flèches reprennent la navigation ; Tab quitte l’image. Un seul nom d’image est annoncé lors des changements de rendu. Les miniatures de pile marquent le membre actif et utilisent le nom du fichier, sans chemin serveur. La collection n’a qu’un arrêt Tab ; `↑`/`↓`, Début et Fin ouvrent la photo atteinte. Sur téléphone, le début et la fin distinctive des noms longs restent visibles. Les commandes de révision viennent en premier ; la date de prise de vue et la catégorie les suivent, avec une mention explicite de date manquante. **Analyse** dans l’en-tête et **Pourquoi ce score ?** sur la ligne du score IA ouvrent tous deux l’explication du score. Les étiquettes longues passent à la ligne. Les petits indicateurs gardent le type d’image ; les dimensions masquées restent accessibles aux lecteurs d’écran.
 
 L’inspection agrandie réserve les gestes tactiles au déplacement de l’image ; Ajuster rétablit le défilement de la page. Les limites suivent l’image ajustée dans chaque direction pour atteindre tous les bords à fort grossissement et rester dans les limites au dézoom. Les légendes et noms longs passent à la ligne dans le panneau.
 
@@ -910,7 +910,7 @@ Parcourez par répertoire sur `/folders`.
 
 La section **Dossier** de la barre latérale de filtres a **Choisir un dossier…**, un sélecteur qui parcourt l'arborescence. L'appliquer restreint la galerie à ce dossier **et à ses sous-dossiers**. Il s'affiche comme une puce, se combine avec les autres filtres, survit à un rechargement (paramètre d'URL `path_prefix`) et s'enregistre dans les albums intelligents.
 
-Il ne réduit que la grille de photos. Les listes déroulantes de la barre latérale, les compteurs de types, les statistiques, la chronologie, la carte et la recherche restent sur toute la bibliothèque.
+Il réduit la grille de photos, les compteurs de types et les listes d'appareils, d'objectifs, d'étiquettes, de personnes, de motifs de composition et de couleurs de la barre latérale, qui montrent alors le contenu du dossier. Les nombres des listes comptent toutes les photos du dossier, avant les options de masquage, comme ceux de la bibliothèque ; les compteurs de types suivent les options de masquage. Une personne est proposée quand vous pouvez voir assez de ses photos dans toute la bibliothèque (`min_photos_for_person`) et qu'au moins une est dans le dossier. Les statistiques, la chronologie, la carte, la recherche et les curseurs restent sur toute la bibliothèque.
 
 ## Boîte de dialogue Filtre GPS
 
@@ -1412,7 +1412,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (ou `204 No Content` en cas d'écrasement) signifie que le fichier a atteint le dépôt ; `--watch` le note peu après.
+`201 Created` (ou `204 No Content` en cas d'écrasement) signifie que le fichier a atteint le dépôt ; `--watch` le note peu après. Sans `watchdog`, comme dans l’image Docker, ou si la visionneuse tourne sur une autre machine, `--watch` le trouve la prochaine fois qu’il liste les dossiers, dans les 10 minutes ([`--watch-poll`](COMMANDS.md#analyse)).
 
 ## Configuration
 
@@ -1553,7 +1553,7 @@ La référence de l'API HTTP se trouve dans [API.md](../API.md). La documentatio
 
 Facet analyse le JPEG XL (`.jxl`) grâce à la dépendance principale `imagecodecs`, incluse dans les installations standard et Docker. Aucun paquet supplémentaire n'est nécessaire ; les scans n'ignorent `.jxl` que si ce codec est indisponible.
 
-- **Affichage.** Les navigateurs qui acceptent `image/jxl` reçoivent le fichier original ; les autres reçoivent un JPEG. Les miniatures de la galerie sont des JPEG.
+- **Affichage.** Pour l’image en taille réelle, les navigateurs qui acceptent `image/jxl` reçoivent le fichier original ; les autres reçoivent un JPEG. Les miniatures de la galerie et l’image ajustée de la page photo sont des JPEG.
 - **Métadonnées.** Les originaux restent en `.jxl`. Les modifications de revue vont dans des sidecars, pas dans le fichier.
 - **Animations.** Seule la première image est utilisée.
 - **Couleur.** Un JXL qui reconstruit un JPEG conserve son profil ICC et les aperçus sont convertis en sRGB. Pour un JXL natif, le profil de couleur intégré n'est pas disponible, donc les scores et aperçus de fichiers à gamut étendu ou HDR peuvent ne pas être fidèles en couleurs. Les téléchargements d'originaux conservent leur profondeur et leur profil.

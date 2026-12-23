@@ -14,18 +14,19 @@ import os
 
 from models.weights import pretrained_model_path
 from utils import bytes_to_embedding
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.tagger")
 
 _tokenizer_cache: dict[tuple[Any, Any], Any] = {}
 
-# Part of the tag vector cache key. Raise it when the text forward or the
+# Part of the text vector cache key. Raise it when the text forward or the
 # normalisation in _encode_tokens changes: the vectors kept on disk are then stale.
 TEXT_VECTORS_REVISION = 1
 
 # Prompts per CLIP (open_clip) text forward on CPU and CUDA. The whole tag
 # vocabulary in one was the memory peak of a scan on small cards. SigLIP 2 keeps
-# one forward: in fp16, parts changed a tag. Part of the tag vector cache key.
+# one forward: in fp16, parts changed a tag. Part of the text vector cache key.
 TEXT_ENCODE_BATCH = 64
 
 
@@ -116,12 +117,33 @@ def _vector_digest(vectors):
     return hashlib.sha256(header + _tensor_bytes(vectors)).hexdigest()
 
 
-def _vocabulary_key(model, model_name, backend, device, tokens):
-    """Digest of everything the text vectors of ``tokens`` depend on.
+def _weight_sum(value):
+    """Sum of all bytes of a tensor as 64-bit integers, on its device.
 
-    The tokens stand for the vocabulary, its order and the tokenizer. The weights
-    are sampled (16 values of every tensor), which tells checkpoints apart without
-    hashing gigabytes.
+    Integers, because the rounding of a float sum depends on the number of threads.
+    64-bit, because torch first copies a tensor of narrower ones to that size. The last
+    bytes are filled up with zeros to one more integer.
+    """
+    import torch
+
+    data = value.detach().contiguous().flatten().view(torch.uint8)
+    if data.storage_offset() % 8:   # part of a larger tensor: torch reads int64 at multiples of 8 only
+        data = data.clone()
+    words = len(data) // 8 * 8
+    total = data[:words].view(torch.int64).sum()
+    if words < len(data):   # rare, and these steps for every tensor double the time on a graphics card
+        tail = data.new_zeros(8)
+        tail[:len(data) - words] = data[words:]
+        total = total + tail.view(torch.int64).sum()
+    return total
+
+
+def _vocabulary_key(model, model_name, backend, device, token_lists):
+    """Digest of everything the text vectors of ``token_lists`` depend on.
+
+    The tokens stand for the vocabulary, its order and the tokenizer, their shapes
+    for what is encoded together. Every weight of the text side counts through one
+    sum per tensor, so a checkpoint that differs in a single value is told apart.
     """
     import torch
 
@@ -132,15 +154,13 @@ def _vocabulary_key(model, model_name, backend, device, tokens):
         torch.device(device).type,
         [(name, tuple(value.shape), str(value.dtype)) for name, value in state.items()],
     )).encode('utf-8'))
-    for name, value in (sorted(tokens.items()) if backend == 'transformers' else [('ids', tokens)]):
-        digest.update(repr((name, tuple(value.shape))).encode('utf-8'))
-        digest.update(_tensor_bytes(value))
-    # Joined per dtype: one read from the card, not one per tensor.
-    samples: dict[Any, list] = {}
-    for value in state.values():
-        samples.setdefault(value.dtype, []).append(value.detach().flatten()[:16])
-    for group in samples.values():
-        digest.update(_tensor_bytes(torch.cat(group)))
+    for tokens in token_lists:
+        for name, value in (sorted(tokens.items()) if backend == 'transformers' else [('ids', tokens)]):
+            digest.update(repr((name, tuple(value.shape))).encode('utf-8'))
+            digest.update(_tensor_bytes(value))
+    # Stacked: one read from the card, not one per tensor. `visual.` is CLIP's image side.
+    sums = [_weight_sum(value) for name, value in state.items() if not name.startswith('visual.')]
+    digest.update(_tensor_bytes(torch.stack(sums)))
     return digest.hexdigest()
 
 
@@ -156,11 +176,12 @@ def _read_vectors(path, key, rows, device):
         if (vectors.ndim == 2 and len(vectors) == rows and vectors.is_floating_point()
                 and _vector_digest(vectors) == stored['sha256']):
             return vectors
-        logger.warning("Ignoring the damaged tag vector cache %s", path)
+        logger.warning("Ignoring the damaged text vector cache %s", path)
     except FileNotFoundError:
         pass
     except Exception as e:
-        logger.warning("Ignoring the unreadable tag vector cache %s: %s", path, e)
+        note_error(e)
+        logger.warning("Ignoring the unreadable text vector cache %s: %s", path, e)
     return None
 
 
@@ -177,40 +198,50 @@ def _write_vectors(path, key, vectors):
             torch.save({'key': key, 'vectors': stored, 'sha256': _vector_digest(stored)}, out)
         os.replace(temp_path, path)
     except Exception as e:
-        logger.debug("Tag vector cache not written to %s: %s", path, e)
+        note_error(e)
+        logger.debug("Text vector cache not written to %s: %s", path, e)
         try:
             os.remove(temp_path)
         except OSError:
             pass  # never created, or held by another program
 
 
-def encode_vocabulary(model, model_name, backend, device, texts):
-    """``encode_text_prompts`` for the tag vocabulary, kept on disk between runs.
+def encode_vocabulary(model, model_name, backend, device, name, text_lists):
+    """``encode_text_prompts`` of each of ``text_lists``, kept on disk between runs.
 
     Encoding a few hundred prompts takes CLIP ViT-L-14 about 14 s on a 6-core
-    CPU, in every scan. One file per model, replaced when its key changes. A
-    cache that cannot be read or written only costs the encode. CPU and CUDA
-    only: nobody has tried it on Apple MPS.
+    CPU, in every scan. One file per vocabulary (``name``) and model, replaced
+    when its key changes. Each list is encoded by itself, because the last digits
+    of a vector depend on what is encoded with it. A cache that cannot be read or
+    written only costs the encode. CPU and CUDA only: nobody has tried it on
+    Apple MPS.
     """
     import torch
 
     if not isinstance(model, torch.nn.Module) or torch.device(device).type not in ('cpu', 'cuda'):
-        return encode_text_prompts(model, model_name, backend, device, texts)
+        return (encode_text_prompts(model, model_name, backend, device, texts) for texts in text_lists)
 
-    tokens = _tokenize(model_name, backend, texts)
+    rows = [len(texts) for texts in text_lists]
+    token_lists = [_tokenize(model_name, backend, texts) for texts in text_lists]
+
+    def encode():
+        return torch.cat([_encode_tokens(model, backend, device, tokens, count)
+                          for tokens, count in zip(token_lists, rows)])
+
     try:
-        key = _vocabulary_key(model, model_name, backend, device, tokens)
+        key = _vocabulary_key(model, model_name, backend, device, token_lists)
         slug = ''.join(c if c.isalnum() else '_' for c in f'{backend}_{model_name}')
-        path = pretrained_model_path(f'tag_vectors_{slug}.pt')
+        path = pretrained_model_path(f'{name}_vectors_{slug}.pt')
     except Exception as e:
-        logger.warning("Tag vector cache not used: %s", e)
-        return _encode_tokens(model, backend, device, tokens, len(texts))
+        note_error(e)
+        logger.warning("Text vector cache not used: %s", e)
+        return encode().split(rows)
 
-    vectors = _read_vectors(path, key, len(texts), device)
+    vectors = _read_vectors(path, key, sum(rows), device)
     if vectors is None:
-        vectors = _encode_tokens(model, backend, device, tokens, len(texts))
+        vectors = encode()
         _write_vectors(path, key, vectors)
-    return vectors
+    return vectors.split(rows)
 
 
 class CLIPTagger:
@@ -274,8 +305,8 @@ class CLIPTagger:
                 self.tag_names.append(tag_name)
                 all_texts.append(f"a photo of {desc}")
 
-        self.text_embeddings = encode_vocabulary(
-            self.model, self.model_name, self.backend, self.device, all_texts)
+        [self.text_embeddings] = encode_vocabulary(
+            self.model, self.model_name, self.backend, self.device, 'tag', [all_texts])
 
     def get_tags_from_embedding(self, clip_embedding_bytes, threshold=0.25, max_tags=5):
         """

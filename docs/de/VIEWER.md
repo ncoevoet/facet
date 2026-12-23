@@ -398,7 +398,7 @@ Auf dem Handy erhält der Dateiname eine eigene Zeile über die gesamte Breite m
 
 Beim Vergrößern eines Vergleichsbilds zeigt eine kleine Übersicht das ganze Foto mit einem roten Rahmen um den sichtbaren Bereich. Der Rahmen folgt Schwenken und Zoomen, auch bei gekoppelten Ansichten, und verschwindet bei „Einpassen“.
 
-Fokussieren Sie die Bildfläche: +/− zoomt, Pfeiltasten verschieben das vergrößerte Bild und Pos1 passt es ein. Bei eingepasstem Bild wechseln die Pfeile wieder das Foto; Tab verlässt die Bildfläche. Beim Wechsel der Darstellung wird nur ein Bildname vorgelesen. Stapelminiaturen markieren das aktive Mitglied und nennen Dateinamen statt Serverpfaden. Die Sammlungsminiaturen haben einen Tab-Stopp; `↑`/`↓`, Pos1 und Ende öffnen das erreichte Foto. Auf dem Handy bleiben Anfang und unterscheidendes Ende langer Dateinamen sichtbar. Die Prüfelemente stehen zuerst; Aufnahmedatum und Kategorie folgen, fehlende Daten werden benannt. **Analyse** in der Kopfzeile und **Warum diese Bewertung?** in der KI-Bewertungszeile öffnen beide die Bewertungserklärung. Lange Tags umbrechen im Panel. Kleine Bildanzeigen behalten die Quellenbezeichnung; nicht sichtbare Abmessungen bleiben für Screenreader verfügbar.
+Fokussieren Sie die Bildfläche: +/− zoomt, Pfeiltasten verschieben das vergrößerte Bild und Pos1 passt es ein. Eingepasst zeigt die Seite ein Rendering mit bis zu 1920 px; das Bild in voller Größe lädt beim Zoomen, oder sofort auf einem Bildschirm, der mehr Pixel zeigen kann, und bei GIF, WebP oder AVIF, die animiert sein können. Auf einem HDR-Bildschirm ersetzt bei einem JPEG das Bild in voller Größe das Rendering, sobald es geladen ist. Bei eingepasstem Bild wechseln die Pfeile wieder das Foto; Tab verlässt die Bildfläche. Beim Wechsel der Darstellung wird nur ein Bildname vorgelesen. Stapelminiaturen markieren das aktive Mitglied und nennen Dateinamen statt Serverpfaden. Die Sammlungsminiaturen haben einen Tab-Stopp; `↑`/`↓`, Pos1 und Ende öffnen das erreichte Foto. Auf dem Handy bleiben Anfang und unterscheidendes Ende langer Dateinamen sichtbar. Die Prüfelemente stehen zuerst; Aufnahmedatum und Kategorie folgen, fehlende Daten werden benannt. **Analyse** in der Kopfzeile und **Warum diese Bewertung?** in der KI-Bewertungszeile öffnen beide die Bewertungserklärung. Lange Tags umbrechen im Panel. Kleine Bildanzeigen behalten die Quellenbezeichnung; nicht sichtbare Abmessungen bleiben für Screenreader verfügbar.
 
 Bei vergrößerter Ansicht verschieben Touch-Gesten das Bild; Einpassen stellt normales Seitenscrollen wieder her. Verschiebegrenzen folgen dem eingepassten Bild in jeder Richtung, damit bei starker Vergrößerung alle Ränder erreichbar bleiben und Herauszoomen die Grenzen einhält. Lange Bildunterschriften und Personennamen umbrechen im Detailbereich.
 
@@ -911,7 +911,7 @@ Durchsuchen Sie nach Verzeichnis unter `/folders`.
 
 Der Abschnitt **Ordner** der Filter-Seitenleiste hat **Ordner wählen…**, eine Auswahl, die den Baum durchläuft. Das Anwenden beschränkt die Galerie auf diesen Ordner **und seine Unterordner**. Er erscheint als Chip, lässt sich mit anderen Filtern kombinieren, übersteht ein Neuladen (URL-Parameter `path_prefix`) und wird in intelligenten Alben gespeichert.
 
-Er grenzt nur das Fotoraster ein. Auswahllisten der Seitenleiste, Typzähler, Statistiken, Zeitleiste, Karte und Suche bleiben bibliotheksweit.
+Er grenzt das Fotoraster, die Typzähler und die Listen für Kameras, Objektive, Tags, Personen, Kompositionsmuster und Farben in der Seitenleiste ein, die dann den Inhalt des Ordners zeigen. Die Zahlen in den Listen zählen alle Fotos des Ordners, vor den Ausblendoptionen, wie die Bibliothekszahlen; die Typzähler folgen den Ausblendoptionen. Eine Person wird angeboten, wenn Sie in der gesamten Bibliothek genug ihrer Fotos sehen können (`min_photos_for_person`) und mindestens eines im Ordner liegt. Statistiken, Zeitleiste, Karte, Suche und Schieberegler bleiben bibliotheksweit.
 
 ## GPS-Filterdialog
 
@@ -1413,7 +1413,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (oder `204 No Content` beim Überschreiben) bedeutet, dass die Datei das Eingangsverzeichnis erreicht hat; `--watch` bewertet sie kurz darauf.
+`201 Created` (oder `204 No Content` beim Überschreiben) bedeutet, dass die Datei das Eingangsverzeichnis erreicht hat; `--watch` bewertet sie kurz darauf. Ohne `watchdog`, wie im Docker-Image, oder wenn der Viewer auf einem anderen Rechner läuft, findet `--watch` sie beim nächsten Auflisten der Ordner, innerhalb von 10 Minuten ([`--watch-poll`](COMMANDS.md#scannen)).
 
 ## Konfiguration
 
@@ -1554,7 +1554,7 @@ Die Referenz der HTTP-API steht in [API.md](../API.md). Interaktive Dokumentatio
 
 Facet scannt JPEG XL (`.jxl`) mit der Kernabhängigkeit `imagecodecs`, die in Standardinstallationen und Docker enthalten ist. Es ist kein Zusatzpaket nötig; Scans überspringen `.jxl` nur, wenn dieser Codec fehlt.
 
-- **Anzeige.** Browser, die `image/jxl` akzeptieren, erhalten die Originaldatei, andere ein JPEG. Galerie-Vorschaubilder sind JPEGs.
+- **Anzeige.** Für das Bild in voller Größe erhalten Browser, die `image/jxl` akzeptieren, die Originaldatei, andere ein JPEG. Galerie-Vorschaubilder und das eingepasste Bild der Fotoseite sind JPEGs.
 - **Metadaten.** Originale bleiben `.jxl`. Bewertungsänderungen gehen in Sidecars, nicht in die Datei.
 - **Animationen.** Nur das erste Bild wird verwendet.
 - **Farbe.** Eine JXL, die ein JPEG rekonstruiert, behält ihr ICC-Profil, und Vorschauen werden nach sRGB konvertiert. Bei nativem JXL ist das eingebettete Farbprofil nicht verfügbar, sodass Bewertungen und Vorschauen von Wide-Gamut- oder HDR-Dateien farblich ungenau sein können. Original-Downloads behalten Bittiefe und Profil.

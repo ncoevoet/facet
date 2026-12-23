@@ -121,6 +121,25 @@
         "chroma_preserve": { "enum": ["per_channel", "max_channel"] }
       }
     },
+    "models": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "keep_loaded": {
+                "type": "array",
+                "items": {
+                  "enum": ["samp_net", "insightface", "saliency", "topiq_iaa", "topiq_nr_face", "liqe"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "processing": { "type": "object" },
     "scoring": { "type": "object" },
     "thresholds": { "type": "object" },

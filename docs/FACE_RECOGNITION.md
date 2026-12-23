@@ -24,7 +24,7 @@ For existing photos without faces:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # New photos only
-python facet.py --extract-faces-gpu-force        # All photos (deletes existing)
+python facet.py --extract-faces-gpu-force        # All photos (replaces faces photo by photo)
 ```
 
 ### Step 2: Cluster Faces
@@ -348,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Both commands use parallel processing for speed. Face extraction and thumbnail regeneration both save results in batches. A database write error stops the job and rolls back the failing batch, while earlier committed batches remain in the library. To resume, re-run `--extract-faces-gpu-incremental` for an extraction or `--refill-face-thumbnails-incremental` for thumbnails.
+Both commands use parallel processing for speed. Face extraction and thumbnail regeneration both save results in batches. A database write error stops the job and rolls back the failing batch, while earlier committed batches remain in the library. To resume, re-run the extraction command you used, or `--refill-face-thumbnails-incremental` for missing thumbnails. `--refill-face-thumbnails-force` starts again from the beginning; a face whose photo cannot be read keeps its current thumbnail. A RAW file that is clearly smaller than when it was scanned, such as a half-finished copy, counts as unreadable.
+
+`--extract-faces-gpu-force` replaces a photo's faces, in one transaction, only after its new detection succeeded, also when it finds no face. A stopped run therefore leaves every photo with either its old or its new faces; running it again starts from the first photo. A photo that cannot be read or analysed (offline drive, damaged file, a RAW file cut as above, an all-black decode) keeps its faces and is counted and named at the end of the run. Photos that Facet trashed or moved, or that are marked missing, are left out and keep their faces.
 
 ## Database Schema
 
@@ -479,7 +481,7 @@ AdaFace (better clustering of blurry or candid faces) is **not implemented yet**
   - `--cluster-faces-force` clears every face assignment and deletes every person, named ones included, whatever the model.
   - To move a library to the active model, run `--extract-faces-gpu-force` (permissive extractor in commercial mode; named persons are kept), then `--cluster-faces-incremental`.
 - **Warnings.** A scan warns when stored faces use a model other than the active one, and `--doctor` reports it too. In commercial mode `--doctor` lists what a scan actually loads (YuNet, SFace, Q-ReAlign, plus OFIQ when `python-ofiq` is installed). On CUDA, a scan warns once when InsightFace runs on the CPU; see the `--doctor` ONNX Runtime section and [Installation › ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection).
-- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. An interrupted run resumes on the next extraction. Rescanning a photo keeps its named persons the same way.
+- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. The assignment moves in the same transaction as the faces, so a stopped run loses none. Rescanning a photo keeps its named persons the same way.
 - **Unknown is not zero.** Without MediaPipe, the permissive analyzer cannot measure eyes, smile or blinks, so they are stored as NULL; blink filters and penalties treat NULL as "not a blink". If a photo's face pass fails, `face_count`, `face_ratio` and `is_group_portrait` are NULL and its stored faces are kept; it scores as having no face until rescanned.
 
 ## Troubleshooting

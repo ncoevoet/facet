@@ -194,7 +194,7 @@ Facet 的安装设置，之后让照片库在后台持续运行。
 **首次打开。** 打开磁盘映像，把 Facet 拖进“应用程序”。该应用未经公证，因此 macOS 会阻止下载来的副本：
 先打开一次，然后在“系统设置”的“隐私与安全性”中选择**仍要打开**。随后会有一个窗口引导你完成设置。
 它会下载 Facet 所需的软件包（约 450 MB，安装后 1.5 GB），询问你的照片文件夹并检查 GPU。
-首次扫描还会下载模型，视 Mac 的内存大小为 5 到 20 GB。
+首次扫描还会下载模型，视 Mac 的内存大小为 4 到 16 GB。
 
 | 文件夹 | 内容 |
 |---|---|
@@ -306,8 +306,8 @@ Docker 同样可以在 Windows 上使用；如需使用 NVIDIA 显卡，请按 [
 
 ## 首次运行会遇到什么
 
-- **一次下载。** 首次扫描会拉取你所选配置档的模型：`legacy` 约 4.7 GB、
-  `8gb` 约 6.9 GB、`12gb`/`16gb` 约 14.6 GB、`24gb` 约 19.3 GB
+- **一次下载。** 首次扫描会拉取你所选配置档的模型：`legacy` 约 3.8 GB、
+  `8gb` 约 3.8 GB、`12gb`/`16gb` 约 11.4 GB、`24gb` 约 16.2 GB
   （[下载体积](#下载体积)）。这只发生一次。
 - **扫描无需设置。** Facet 会在首次扫描时创建数据库。
 - **设置密码之前为只读。** 若要编辑（评分、选片、相册、人物），请在 `scoring_config.json` 中设置
@@ -826,10 +826,9 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | U2-Net-P（SAMP-Net 的显著性子模型） | 4.7 MB | 与 SAMP-Net 相同 |
 | BiRefNet_dynamic（主体显著性） | 445 MB | 全部 |
 | TOPIQ NR（美学模型） | 181 MB | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA（补充美学评分） | 873 MB | 全部 |
-| TOPIQ NR-Face（补充人脸画质） | 376 MB | 全部 |
-| LIQE（补充画质/失真诊断） | 708 MB | 全部 |
-| timm resnet50.a1_in1k（PyIQA 共用骨干网络） | 102 MB | 全部 |
+| TOPIQ IAA（补充美学评分） | 508 MB | 全部 |
+| TOPIQ NR-Face（补充人脸画质） | 291 MB | 全部 |
+| LIQE（补充画质/失真诊断） | 354 MB | 全部 |
 | Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式）；设为 `true` 或处于商业模式时，`legacy` 也会使用 |
 
 1. 只有当你设置 `composition_model: "qwen2-vl-2b"` **并且**
@@ -837,8 +836,8 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
    这只在 `legacy`/`8gb` 上可行：在 `12gb`/`16gb`/`24gb` 上单阶段会回退到多阶段，
    而多阶段没有 Qwen2-VL 阶段。
 
-各配置档的下载总量：`legacy` 4.69 GB · `8gb` 4.69 GB · `12gb`/`16gb` 12.31 GB ·
-`24gb` 17.09 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1；已含 Q-ReAlign）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
+各配置档的下载总量：`legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
+`24gb` 16.18 GB · `24gb` 搭配 Qwen2-VL 构图约为 11.3 GB（仅限商业模式，见注 1；包括 SigLIP 2、Qwen2-VL、Q-ReAlign 和商用人脸模型）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
 Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
 `latest-cuda` 为 13.1 GB、`latest-cuda-legacy` 为 13.8 GB
@@ -897,7 +896,7 @@ SAMP-Net 权重来自
 
 | 软件包 | 解锁的功能 | 没有它时 |
 |---------|----------|-----------|
-| `watchdog` | 监视模式（`--watch`）；**不在 `requirements.txt` 中**，请用 `pip install .[watch]` 安装 | `--watch` 不可用 |
+| `watchdog` | 监视模式（`--watch`）可立即发现新照片；**不在 `requirements.txt` 中**，请用 `pip install .[watch]` 安装 | `--watch` 只会每 10 分钟列出一次文件夹（`--watch-poll`） |
 | `pillow-heif` | HEIF/HEIC 解码 | 跳过 HEIF/HEIC 文件 |
 | `rawpy` | RAW 解码（CR2/CR3/NEF/ARW/……），已包含在 `requirements.txt` 中 | 跳过 RAW 文件 |
 | `cuml`、`cupy` | GPU 人脸聚类（conda + CUDA） | 聚类通过 `hdbscan` 在 CPU 上运行（默认） |
@@ -930,7 +929,7 @@ Facet 的大部分功能在哪里都能跑（CPU、任意配置档）。少数�
 | 人脸聚类（HDBSCAN） | 否（CPU） | 任意 | — | `cuml`/`cupy`（可选的 GPU 加速） |
 | 语义搜索 | 否 | 任意 | — | `sqlite-vec`（可回退到 NumPy） |
 | RAW / HEIF 解码 | 否 | 任意 | — | `rawpy` / `pillow-heif` |
-| 监视模式（`--watch`） | 否 | 任意 | — | `watchdog` |
+| 监视模式（`--watch`） | 否 | 任意 | — | `watchdog`（否则只列出文件夹） |
 | GPS 提取 / darktable 导出 | 否 | 任意 | — | `exiftool` / `darktable-cli` |
 | 星级、收藏、人脸与人物编辑、选片 | 否 | 任意 | 编辑模式 | — |
 | 从网页界面触发扫描 | 否 | 任意 | 编辑（单用户）/ 超级管理员（多用户） | — |

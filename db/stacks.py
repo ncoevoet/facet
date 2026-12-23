@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 from db import organization_history as history
+from db.connection import select_in_chunks
 
 MAX_MEMBERS = 1000
 # SQLite before 3.32 caps a statement at 999 bound variables; the supported floor
@@ -117,7 +118,6 @@ def transaction(conn: sqlite3.Connection) -> None:
 
 def visible_paths(conn: sqlite3.Connection, paths: list[str], visibility_sql: str,
                   visibility_params: tuple | list) -> set[str]:
-    from api.db_helpers import select_in_chunks
     return {r[0] for r in select_in_chunks(
         conn, f'SELECT photos.path FROM photos WHERE photos.path IN ({{placeholders}}) AND ({visibility_sql})',
         paths, after=visibility_params, chunk=visibility_chunk_size(len(visibility_params)))}
@@ -154,7 +154,6 @@ def _validate(conn, owner, paths, cover_path, stack_id, visibility_sql, visibili
         raise StackError('Cover must be a member', 422)
     if len(visible_paths(conn, paths, visibility_sql, visibility_params)) != len(paths):
         raise StackError()
-    from api.db_helpers import select_in_chunks
     if next(select_in_chunks(
             conn, 'SELECT 1 FROM photo_stack_members WHERE owner=? AND photo_path IN ({placeholders}) '
             'AND stack_id!=? LIMIT 1', paths, before=[owner], after=[stack_id], chunk=IN_CHUNK), None):

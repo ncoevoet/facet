@@ -24,7 +24,7 @@ Per le foto esistenti senza volti:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Solo foto nuove
-python facet.py --extract-faces-gpu-force        # Tutte le foto (elimina quelle esistenti)
+python facet.py --extract-faces-gpu-force        # Tutte le foto (sostituisce i volti foto per foto)
 ```
 
 ### Passo 2: Raggruppare i volti
@@ -348,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui `--extract-faces-gpu-incremental` dopo un'estrazione oppure `--refill-face-thumbnails-incremental` per le miniature.
+Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui lo stesso comando dopo un'estrazione, oppure `--refill-face-thumbnails-incremental` per le miniature mancanti. `--refill-face-thumbnails-force` ricomincia da capo; un volto la cui foto non è leggibile mantiene la miniatura attuale. Un file RAW nettamente più piccolo rispetto alla scansione, per esempio una copia interrotta, conta come non leggibile.
+
+`--extract-faces-gpu-force` sostituisce i volti di una foto, in un'unica transazione, solo dopo che il suo nuovo rilevamento è riuscito, anche quando non trova alcun volto. Un'esecuzione fermata lascia quindi ogni foto con i volti vecchi o con quelli nuovi; rieseguendolo si riparte dalla prima foto. Una foto che non si può leggere o analizzare (unità scollegata, file danneggiato, un RAW troncato come sopra, una decodifica completamente nera) mantiene i suoi volti e viene contata e nominata al termine dell'esecuzione. Le foto che Facet ha cestinato o spostato, o che sono contrassegnate come mancanti, vengono escluse e mantengono i loro volti.
 
 ## Schema del database
 
@@ -479,7 +481,7 @@ AdaFace (miglior raggruppamento dei volti sfocati o spontanei) **non è ancora i
   - `--cluster-faces-force` azzera ogni assegnazione di volto ed elimina tutte le persone, comprese quelle con nome, qualunque sia il modello.
   - Per portare una libreria sul modello attivo, esegui `--extract-faces-gpu-force` (estrattore permissivo in modalità commerciale; le persone con nome vengono conservate), poi `--cluster-faces-incremental`.
 - **Avvisi.** Una scansione avvisa quando i volti salvati usano un modello diverso da quello attivo, e anche `--doctor` lo segnala. In modalità commerciale `--doctor` elenca ciò che una scansione carica davvero (YuNet, SFace, Q-ReAlign, più OFIQ quando `python-ofiq` è installato). Su CUDA, una scansione avvisa una sola volta quando InsightFace gira sulla CPU; vedi la sezione ONNX Runtime di `--doctor` e [Installazione › ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti).
-- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. Un'esecuzione interrotta riprende all'estrazione successiva. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome.
+- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome.
 - **Sconosciuto non è zero.** Senza MediaPipe l'analizzatore permissivo non può misurare occhi, sorriso e ammiccamenti, quindi sono salvati come NULL; i filtri e le penalità di ammiccamento trattano NULL come «non è un ammiccamento». Se la passata sui volti di una foto fallisce, `face_count`, `face_ratio` e `is_group_portrait` sono NULL e i suoi volti salvati vengono mantenuti; il punteggio la tratta come senza volti finché non viene riscansionata.
 
 ## Risoluzione dei problemi

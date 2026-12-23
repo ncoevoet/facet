@@ -16,8 +16,8 @@ from db.embedding_space import ARCFACE_MODEL, active_embedding_model, expected_d
 logger = logging.getLogger("facet.person_centroids")
 
 
-def flush_centroids_safely(scorer):
-    """Run ``scorer.flush_person_centroids()`` from a scan's ``finally`` block.
+def flush_centroids_safely(flush):
+    """Run ``flush``, a deferred centroid rebuild, from a ``finally`` block.
 
     When an exception is already propagating, a failing flush is logged and
     swallowed so the original error is not masked; otherwise the flush error
@@ -25,11 +25,22 @@ def flush_centroids_safely(scorer):
     """
     in_flight = sys.exc_info()[1] is not None
     try:
-        scorer.flush_person_centroids()
+        flush()
     except Exception:
         if not in_flight:
             raise
         logger.exception("Person-centroid flush failed while another error was propagating")
+
+
+def recompute_person_centroids(conn, person_ids):
+    """Rebuild each person's centroid and commit after each one.
+
+    A person can hold thousands of faces: the commit leaves the write lock free
+    while the next person's faces are read.
+    """
+    for person_id in sorted(person_ids):
+        recompute_person_centroid(conn, person_id)
+        conn.commit()
 
 
 def person_centroid_model(conn, person_id, active=None):

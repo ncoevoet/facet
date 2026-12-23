@@ -234,7 +234,8 @@ Column and table definitions live in `db/schema.py` (`PHOTOS_COLUMNS`, the `*_CO
 lists and `init_database`), which is the only source that cannot drift. Read it rather
 than a copy. The semantics you cannot read off a column name:
 
-- **`photos` is rewritten on rescan** (an UPSERT that overwrites every column the scorer saves), so anything the user
+- **`photos` is rewritten on rescan** (an UPSERT that overwrites every column the scorer saves,
+  bar the exceptions in the invariant list), so anything the user
   set by hand belongs in a side table — see the invariant list under Viewer API Routes.
 - **Sentinels are meaningful:** `junk_kind='not_junk'` and `narrative_moment='other'` mean
   *evaluated and clean*, NULL means *never evaluated*. The detect passes scope on that
@@ -370,7 +371,8 @@ The cache is stored in the `stats_cache` table with a 5-minute TTL. Run `--stats
 "performance": {
   "mmap_size_mb": 2048,
   "cache_size_mb": 128,
-  "slow_request_ms": 1000
+  "slow_request_ms": 1000,
+  "viewer_model_idle_minutes": 30
 }
 ```
 
@@ -421,6 +423,9 @@ only what reading those two will NOT tell you.
   `DELETE /api/photo/capture_date` and honoured by the same two upserts and the viewer-DB export.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
+  `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the
+  run and the photo's `phash` and `file_size` are unchanged (`QREALIGN_KEEP_SET`; a stored row without a
+  `file_size` is compared by `phash` only).
   **Any new writer of `gps_latitude` / `gps_longitude` or `date_taken` must skip or preserve rows
   where the matching flag is 1.**
 - **Review-field writes stamp their own edit clock.** The `metadata_review_*` triggers
@@ -533,15 +538,21 @@ only what reading those two will NOT tell you.
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)
   abort the whole viewer inside Metal with no Python traceback. Take a model's own lock first and
   this one second; on CUDA and CPU it is a no-op.
+- **A cached viewer model is loaded and run inside its `IdleModel.use()`** (`api/model_cache.py`).
+  A timer (`performance.viewer_model_idle_minutes`) and every scan started from the viewer drop the
+  models nobody is using, so code that keeps a model past its `use()` block keeps its memory too, and
+  a new cached model must be registered with `register_idle_model`. The caption translator, which
+  runs on the CPU, is the one exception.
 - **`/api/frame/*` ids are signed rowids, never filesystem paths**, and `/dav` authenticates with
   HTTP Basic against `upload.*` — never a user session or JWT — with every path realpath-contained
   to `upload.inbox_dir`.
 - **`not_junk` and `other` are stored sentinels, not absences.** They mark a photo as *evaluated
   and clean*, which is what lets `--detect-junk` / `--detect-moments` scope to genuinely
   unevaluated rows instead of re-reading the whole library each run.
-- **Known limitation — `path_prefix` scopes the photo list only.** `/api/filter_options/*`,
-  `/api/type_counts`, `/api/stats/*`, `/api/timeline`, `/api/search` and the map stay
-  library-wide.
+- **Known limitation — `path_prefix` does not scope everything.** It narrows the photo list,
+  `/api/type_counts` and the camera, lens, tag, person, pattern and colour lists of
+  `/api/filter_options/*`. `/api/stats/*`, `/api/timeline`, `/api/search`, the map and the sidebar
+  sliders (apertures, focal lengths, metric ranges) stay library-wide.
 - **Known limitation — `api/types.py` builds the gallery type dropdown at import time**, so a
   category-priority reorder only restyles its ordering after a server restart. Filtering itself
   is unaffected.

@@ -68,17 +68,13 @@ class _FakeFacet:
     surface for facet.main()'s file-collection/pairing logic to run without
     loading any real model."""
 
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
-        from config import ScoringConfig
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
 
     def preflight_models(self):
         pass
-
-    def filter_unscanned_paths(self, paths):
-        return set(paths)
 
     def commit(self):
         pass

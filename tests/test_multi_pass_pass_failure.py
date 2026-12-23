@@ -100,6 +100,35 @@ def test_required_pass_failure_records_and_excludes(tmp_path, monkeypatch):
 
 
 @pytest.mark.timeout(30)
+def test_a_chunk_without_a_readable_photo_runs_no_pass(tmp_path, monkeypatch):
+    loads, errors = [], []
+
+    class _RecordingManager(_StubModelManager):
+        def load_model_only(self, name):
+            loads.append(name)
+            return object()
+
+    scorer = _StubScorer(str(tmp_path / "scan.db"))
+    proc = ChunkedMultiPassProcessor(scorer, _RecordingManager(), {},
+                                     on_error=lambda *a: errors.append(a))
+    proc.pass_groups = [["insightface"], ["clip"]]
+    path = str(tmp_path / "broken.jpg")
+
+    def load_images(paths):
+        proc.on_error(path, "load", "failed to load image")
+        return {}
+
+    monkeypatch.setattr(proc, "_load_images", load_images)
+    monkeypatch.setattr(proc, "_run_model_pass", lambda *a: pytest.fail("a pass ran"))
+
+    proc._process_chunk([path], 0, 1)
+
+    assert loads == []
+    assert errors == [(path, "load", "failed to load image")]
+    assert scorer.saved == []
+
+
+@pytest.mark.timeout(30)
 def test_required_model_load_failure_records_instead_of_aborting(tmp_path, monkeypatch):
     db_path = str(tmp_path / "scan.db")
     init_database(db_path)

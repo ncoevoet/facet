@@ -8,7 +8,7 @@ _determine_photo_category` is the single choke point that reads these
 overrides.
 """
 
-from db.connection import get_connection, DEFAULT_DB_PATH
+from db.connection import get_connection, select_in_chunks, DEFAULT_DB_PATH
 
 _CLEARABLE_FIELDS = ('scoring_context', 'category_override')
 
@@ -45,7 +45,6 @@ def get_photo_scoring_overrides(db, paths=None):
         paths = list(paths)
         if not paths:
             return {}
-        from api.db_helpers import select_in_chunks
         query = f"{_SELECT_SQL} WHERE photo_path IN ({{placeholders}})"
         if hasattr(db, 'execute'):
             rows = list(select_in_chunks(db, query, paths))

@@ -1,5 +1,5 @@
 import type { Navigation } from '@angular/router';
-import { PhotoStackService } from '../../core/services/photo-stack.service';
+import { PhotoStack, PhotoStackService } from '../../core/services/photo-stack.service';
 import { TimelineFeedCache } from '../timeline/timeline-feed-cache.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { GALLERY_REVISIT } from '../../core/gallery-reuse.strategy';
@@ -1386,6 +1386,342 @@ describe('PhotoDetailComponent', () => {
     });
   });
 
+  describe('the picture it asks for', () => {
+    const wide = makePhoto({ path: '/a.jpg', image_width: 6000, image_height: 4000 });
+    let box = { width: 900, height: 600 };
+    let images: { src: string; fetchPriority?: string; onload: (() => void) | null; onerror: (() => void) | null }[];
+    // Other parts of the page make images too; only the preload asks at low priority.
+    const preloads = () => images.filter(image => image.fetchPriority === 'low');
+
+    beforeEach(() => {
+      box = { width: 900, height: 600 };
+      images = [];
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => box.width);
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(() => box.height);
+      vi.stubGlobal('Image', class { src = ''; onload = null; onerror = null; constructor() { images.push(this); } });
+    });
+    afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+    function open(photo = wide, others: typeof wide[] = []) {
+      // Angular calls ngOnInit past the spy: with no address it loads nothing over the photo under test.
+      mockRoute.snapshot.queryParamMap.get.mockReturnValue(null);
+      const fixture = renderDetail();
+      TestBed.inject(GalleryStore).photos.set(others.length ? others : [photo]);
+      const component: any = fixture.componentInstance;
+      const root = fixture.nativeElement as HTMLElement;
+      const show = (next: typeof wide) => { component.photo.set(next); fixture.detectChanges(); TestBed.tick(); fixture.detectChanges(); };
+      show(photo);
+      const pictures = () => [...root.querySelectorAll<HTMLImageElement>('[data-photo-canvas] > img')];
+      const requested = () => pictures().slice(2).map(img => img.getAttribute('src'));
+      const settle = (index: 1 | 2 | 3, type: 'load' | 'error', width = 1920, height = 1280) => {
+        const img = pictures()[index];
+        Object.defineProperties(img, { complete: { configurable: true, value: true },
+          naturalWidth: { configurable: true, value: width }, naturalHeight: { configurable: true, value: height } });
+        img.dispatchEvent(new Event(type));
+        TestBed.tick(); fixture.detectChanges();
+      };
+      const readout = () => root.querySelector('[data-image-readout]')!.textContent!.replace(/\s+/g, ' ');
+      const zoomIn = () => {
+        root.querySelector<HTMLButtonElement>('app-rendition-readout button[aria-label="gallery.compare.rendition.zoom_in"]')!.click();
+        fixture.detectChanges(); TestBed.tick(); fixture.detectChanges();
+      };
+      return { fixture, component, show, requested, settle, readout, zoomIn, preview: () => pictures()[2] };
+    }
+    const preview = (path: string) => expect.stringMatching(new RegExp(`^/thumbnail\\?path=${encodeURIComponent(path)}&size=1920&`));
+    const original = (path: string) => `/image?path=${encodeURIComponent(path)}`;
+
+    it('asks for the preview alone at fit, and for the original at the first zoom step', () => {
+      const page = open();
+      expect(page.requested()).toEqual([preview('/a.jpg'), null]);
+      page.settle(2, 'load');
+      page.zoomIn();
+      expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+    });
+
+    it.each([
+      ['a wide picture area', { width: 2400, height: 1600 }, 1],
+      ['a dense screen', { width: 1200, height: 800 }, 2],
+    ])('asks for the original at once on %s', (_name, size, dpr) => {
+      box = size;
+      vi.stubGlobal('devicePixelRatio', dpr);
+      expect(open().requested()).toEqual([null, original('/a.jpg')]);
+    });
+
+    it('measures the fitted picture, not the area around it', () => {
+      box = { width: 2400, height: 1200 };
+      expect(open().requested()).toEqual([preview('/a.jpg'), null]);
+    });
+
+    it('asks for the original when a resize makes the fitted picture outgrow the preview', () => {
+      const page = open();
+      box = { width: 2400, height: 1600 };
+      window.dispatchEvent(new Event('resize'));
+      TestBed.tick(); page.fixture.detectChanges();
+      expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+    });
+
+    it('follows a picture area that changes size alone, until the page is left', () => {
+      const observers: { resized: () => void; observe: Mock; disconnect: Mock }[] = [];
+      vi.stubGlobal('ResizeObserver', class {
+        disconnect = vi.fn(); observe = vi.fn(); unobserve = vi.fn();
+        constructor(readonly resized: () => void) { observers.push(this); }
+      });
+      const page = open();
+      const canvas = page.fixture.nativeElement.querySelector('[data-photo-canvas]');
+      const [observer] = observers.filter(({ observe }) => observe.mock.calls.some(([element]) => element === canvas));
+      box = { width: 2400, height: 1600 };
+      observer.resized();
+      TestBed.tick(); page.fixture.detectChanges();
+      expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+      page.fixture.destroy();
+      expect(observer.disconnect).toHaveBeenCalledOnce();
+    });
+
+    it.each(['/loop.gif', '/loop.WEBP', '/loop.avif'])('asks for the original of %s at once: it may be animated', path => {
+      expect(open(makePhoto({ path, image_width: 800, image_height: 600 })).requested()).toEqual([null, original(path)]);
+    });
+
+    it('lets the original of a JPEG follow its preview on an HDR screen', () => {
+      const media = window.matchMedia;
+      vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...media(query), matches: query === '(dynamic-range: high)' }));
+      const page = open();
+      expect(page.requested()).toEqual([preview('/a.jpg'), null]);
+      page.settle(2, 'load');
+      expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+      expect(page.readout()).toContain('gallery.compare.rendition.preview');
+      page.show(makePhoto({ path: '/b.nef', image_width: 6000, image_height: 4000 }));
+      page.settle(2, 'load');
+      expect(page.requested()).toEqual([preview('/b.nef'), null]);
+    });
+
+    it('falls back to the original when the preview fails', () => {
+      const page = open();
+      page.settle(2, 'error', 0, 0);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+    });
+
+    it('falls back to the original when the answer is the stored thumbnail', () => {
+      const page = open();
+      page.settle(2, 'load', 640, 427);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(page.readout()).toContain('rendition.pending');
+      expect(page.readout()).not.toContain('rendition.preview');
+    });
+
+    it('knows a stored thumbnail that is larger than 640 px', () => {
+      const page = open();
+      page.settle(1, 'load', 1024, 683);
+      page.settle(2, 'load', 1024, 683);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+    });
+
+    it('drops a stored thumbnail that arrived as the preview before the thumbnail itself', () => {
+      const page = open();
+      page.settle(2, 'load', 1024, 683);
+      expect(page.requested()[1]).toBeNull();
+      page.settle(1, 'load', 1024, 683);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(page.preview().className).toContain('opacity-0');
+      expect(page.readout()).not.toContain('gallery.compare.rendition.preview');
+    });
+
+    it('takes a 640 px answer for the stored thumbnail when the size of the photo is unknown', () => {
+      const page = open(makePhoto({ path: '/a.jpg', image_width: null, image_height: null }));
+      page.settle(2, 'load', 640, 427);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+    });
+
+    it('ignores an answer for another address or another account', () => {
+      const page = open();
+      const late = page.preview();
+      page.component.photo.set({ ...wide, preview_revision: 'newer' });
+      page.component.onPreviewState({ target: late } as unknown as Event, true);
+      expect(page.component.originalRequested()).toBe(false);
+
+      page.show(wide);
+      mockAuth.status.set({ user_id: 'bob' });
+      page.component.onPreviewState({ target: page.preview() } as unknown as Event, true);
+      expect(page.component.originalRequested()).toBe(false);
+    });
+
+    it('keeps a 640 px answer for a photo that is no larger', () => {
+      const page = open(makePhoto({ path: '/small.jpg', image_width: 640, image_height: 427 }));
+      page.settle(2, 'load', 640, 427);
+      expect(page.requested()[1]).toBeNull();
+    });
+
+    it('does not carry a zoom or an asked original over to the next photo', () => {
+      const next = makePhoto({ path: '/b.jpg', image_width: 6000, image_height: 4000 });
+      const page = open(wide, [wide, next]);
+      page.zoomIn();
+      page.show(next);
+      expect(page.requested()).toEqual([preview('/b.jpg'), null]);
+    });
+
+    it('reports the preview, then the original that was asked for', () => {
+      const page = open();
+      expect(page.readout()).toContain('rendition.pending');
+      page.settle(2, 'load');
+      expect(page.readout()).toContain('gallery.compare.rendition.preview');
+      expect(page.readout()).toContain('1920 × 1280');
+      expect(page.readout()).not.toContain('rendition.pending');
+      expect(page.readout()).not.toContain('rendition.loading');
+
+      page.zoomIn();
+      expect(page.readout()).toContain('gallery.compare.rendition.preview');
+      expect(page.readout()).toContain('rendition.pending');
+
+      page.settle(3, 'error', 0, 0);
+      expect(page.readout()).toContain('rendition.source_failed');
+      expect(page.readout()).not.toContain('rendition.pending');
+
+      page.fixture.nativeElement.querySelector('[data-rendition-retry]').click();
+      page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      expect(page.readout()).toContain('rendition.pending');
+      page.settle(3, 'load', 6000, 4000);
+      expect(page.readout()).toContain('gallery.compare.rendition.source');
+      expect(page.readout()).toContain('6000 × 4000');
+      expect(page.readout()).not.toContain('rendition.pending');
+    });
+
+    describe('neighbours', () => {
+      const [before, current, after, last] = ['/before.jpg', '/a.jpg', '/after.jpg', '/last.jpg']
+        .map(path => makePhoto({ path, image_width: 6000, image_height: 4000 }));
+      const opened = () => { vi.useFakeTimers(); return open(current, [before, current, after, last]); };
+
+      it('fetches next then previous, one at a time, once the picture is shown and the page rests', () => {
+        const page = opened();
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(149);
+        expect(preloads()).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(preloads().map(i => i.src)).toEqual([preview('/after.jpg')]);
+        preloads()[0].onload!();
+        expect(preloads().map(i => i.src)).toEqual([preview('/after.jpg'), preview('/before.jpg')]);
+      });
+
+      it('goes on to the previous photo when the next one fails', () => {
+        const page = opened();
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(150);
+        preloads()[0].onerror!();
+        expect(preloads().map(i => i.src)).toEqual([preview('/after.jpg'), preview('/before.jpg')]);
+      });
+
+      it('fetches them after the original stood in for a failed preview', () => {
+        const page = opened();
+        page.settle(2, 'error', 0, 0);
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+        page.settle(3, 'load', 6000, 4000);
+        vi.advanceTimersByTime(150);
+        expect(preloads().map(i => i.src)).toEqual([preview('/after.jpg')]);
+      });
+
+      it('skips a neighbour that will ask for its original', () => {
+        vi.useFakeTimers();
+        box = { width: 2400, height: 1300 };
+        const tall = (path: string) => makePhoto({ path, image_width: 4000, image_height: 6000 });
+        const page = open(tall('/a.jpg'), [tall('/before.jpg'), tall('/a.jpg'), after]);
+        page.settle(2, 'load', 1280, 1920);
+        vi.advanceTimersByTime(150);
+        expect(preloads().map(i => i.src)).toEqual([preview('/before.jpg')]);
+      });
+
+      it('fetches the timeline neighbours under the address their page asks for', () => {
+        history.replaceState({ photoOrigin: 'timeline' }, '', location.href);
+        vi.useFakeTimers();
+        const page = open(current, [current, last]);
+        TestBed.inject(TimelineFeedCache).capturePhotos([{ date: '2026-11-01', count: 3,
+          photos: [before, current, { ...after, preview_revision: 'r2' }] }]);
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(150);
+        preloads()[0].onload!();
+        expect(preloads().map(i => i.src)).toEqual([expect.stringContaining('/thumbnail?path=%2Fafter.jpg&size=1920&preview=r2&'), preview('/before.jpg')]);
+      });
+
+      it('fetches the frames of the set that the arrows open, once the set is known', async () => {
+        vi.useFakeTimers();
+        const set$ = new Subject<unknown>();
+        mockApi.get.mockImplementation((url: string) => url === '/photo/set' ? set$ : of({}));
+        const frame = (path: string) => ({ path, ev_offset: null, ai_edit_of: null, is_blink: false, preview_revision: 'r3' });
+        const lead = { ...current, burst_group_id: 7 };
+        const page = open(lead, [before, lead, after]);
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+        set$.next({ kind: 'burst', group_id: 7, count: 2, ev_span: null, members: [frame('/a.jpg'), frame('/second.jpg')] }); set$.complete();
+        await vi.advanceTimersByTimeAsync(0);
+        TestBed.tick();
+        vi.advanceTimersByTime(150);
+        preloads()[0].onload!();
+        expect(preloads().map(i => i.src)).toEqual([expect.stringContaining('/thumbnail?path=%2Fsecond.jpg&size=1920&preview=r3&'), preview('/before.jpg')]);
+      });
+
+      it('fetches the members of a folded stack that the arrows open, once the stack is known', () => {
+        vi.useFakeTimers();
+        const stack$ = new Subject<PhotoStack | null>();
+        vi.mocked(PhotoStackService.prototype.byPhoto).mockReturnValue(stack$);
+        const cover = { ...current, stack_id: 's4' };
+        const page = open(cover, [before, cover, after]);
+        TestBed.inject(GalleryStore).collapseStacks.set(true);
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+        stack$.next({ id: 's4', editable: false, members: [{ path: '/a.jpg' }, { path: '/member.jpg', preview_revision: 'r4' }] } as unknown as PhotoStack);
+        TestBed.tick();
+        vi.advanceTimersByTime(150);
+        preloads()[0].onload!();
+        expect(preloads().map(i => i.src)).toEqual([expect.stringContaining('/thumbnail?path=%2Fmember.jpg&size=1920&preview=r4&'), preview('/before.jpg')]);
+      });
+
+      it('does not start over when a neighbour is only rated', () => {
+        const page = opened();
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(150);
+        TestBed.inject(GalleryStore).photos.set([before, current, { ...after, star_rating: 4 }, last]);
+        TestBed.tick();
+        vi.advanceTimersByTime(1000);
+        expect(preloads().map(i => i.src)).toEqual([preview('/after.jpg')]);
+      });
+
+      it('fetches nothing while the photo keeps changing, and cancels what it started', () => {
+        const page = opened();
+        for (const photo of [after, current, after]) {
+          page.settle(2, 'load');
+          vi.advanceTimersByTime(100);
+          page.show(photo);
+        }
+        expect(preloads()).toEqual([]);
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(150);
+        const [started] = preloads();
+        expect(preloads()).toHaveLength(1);
+        page.show(current);
+        expect(started.src).toBe('');
+        expect(started.onload).toBeNull();
+      });
+
+      it('fetches nothing after the page is left', () => {
+        const page = opened();
+        page.settle(2, 'load');
+        page.fixture.destroy();
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+      });
+
+      it('fetches nothing when the browser saves data', () => {
+        vi.stubGlobal('navigator', { connection: { saveData: true }, userAgent: navigator.userAgent, platform: navigator.platform, language: 'en' });
+        const page = opened();
+        page.settle(2, 'load');
+        vi.advanceTimersByTime(1000);
+        expect(preloads()).toEqual([]);
+      });
+    });
+  });
+
   describe('hasExif', () => {
     it('should return true when EXIF data exists', () => {
       createComponent();
@@ -1517,14 +1853,15 @@ describe('PhotoDetailComponent', () => {
       fixture.componentInstance.photo.set(samplePhoto as never);
       fixture.detectChanges();
       const before = [...fixture.nativeElement.querySelectorAll('div.cursor-grab > img')];
-      expect(before).toHaveLength(3);
+      expect(before).toHaveLength(4);
       fixture.componentInstance.photo.set({ ...samplePhoto, path: '/new.jpg' } as never);
       fixture.detectChanges();
       const after = [...fixture.nativeElement.querySelectorAll('div.cursor-grab > img')];
-      expect(after).toHaveLength(3);
+      expect(after).toHaveLength(4);
       expect(after[0]).not.toBe(before[0]);
       expect(after[1]).not.toBe(before[1]);
       expect(after[2]).not.toBe(before[2]);
+      expect(after[3]).not.toBe(before[3]);
       fixture.destroy();
     });
 

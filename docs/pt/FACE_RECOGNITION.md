@@ -24,7 +24,7 @@ Para fotos existentes sem rostos:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # New photos only
-python facet.py --extract-faces-gpu-force        # All photos (deletes existing)
+python facet.py --extract-faces-gpu-force        # Todas as fotos (substitui os rostos foto a foto)
 ```
 
 ### Passo 2: Agrupar rostos
@@ -348,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Ambos os comandos usam processamento paralelo para maior velocidade. A extração de rostos e a regeneração de miniaturas guardam os resultados em lotes. Um erro de escrita na base de dados interrompe a tarefa e reverte o lote que falhou, enquanto os lotes já confirmados permanecem na biblioteca. Para retomar, execute novamente `--extract-faces-gpu-incremental` numa extração ou `--refill-face-thumbnails-incremental` para as miniaturas.
+Ambos os comandos usam processamento paralelo para maior velocidade. A extração de rostos e a regeneração de miniaturas guardam os resultados em lotes. Um erro de escrita na base de dados interrompe a tarefa e reverte o lote que falhou, enquanto os lotes já confirmados permanecem na biblioteca. Para retomar, execute novamente o mesmo comando numa extração, ou `--refill-face-thumbnails-incremental` para as miniaturas que faltam. `--refill-face-thumbnails-force` recomeça do início; um rosto cuja foto não pode ser lida mantém a miniatura atual. Um arquivo RAW claramente menor do que na varredura, por exemplo uma cópia interrompida, conta como ilegível.
+
+`--extract-faces-gpu-force` substitui os rostos de uma foto, numa única transação, somente depois de a sua nova detecção ter êxito, também quando não encontra nenhum rosto. Por isso, uma execução parada deixa cada foto com os rostos antigos ou com os novos; executá-lo de novo recomeça na primeira foto. Uma foto que não pode ser lida ou analisada (unidade desconectada, arquivo danificado, um RAW cortado como acima, uma decodificação totalmente preta) mantém os seus rostos e é contada e nomeada no fim da execução. As fotos que o Facet enviou para o lixo ou moveu, ou que estão marcadas como ausentes, ficam de fora e mantêm os seus rostos.
 
 ## Esquema do banco de dados
 
@@ -479,7 +481,7 @@ O AdaFace (melhor agrupamento de rostos borrados ou espontâneos) **ainda não e
   - `--cluster-faces-force` limpa todas as atribuições de rosto e apaga todas as pessoas, inclusive as nomeadas, seja qual for o modelo.
   - Para passar uma biblioteca ao modelo ativo, execute `--extract-faces-gpu-force` (extrator permissivo no modo comercial; as pessoas nomeadas são preservadas) e depois `--cluster-faces-incremental`.
 - **Avisos.** Uma varredura avisa quando os rostos armazenados usam um modelo diferente do ativo, e `--doctor` também o informa. No modo comercial, `--doctor` lista o que uma varredura realmente carrega (YuNet, SFace, Q-ReAlign, mais OFIQ quando `python-ofiq` está instalado). Em CUDA, uma varredura avisa uma única vez quando o InsightFace roda na CPU; veja a seção ONNX Runtime do `--doctor` e [Instalação › ONNX Runtime para detecção de faces](INSTALLATION.md#onnx-runtime-para-detecção-de-faces).
-- **As pessoas nomeadas sobrevivem à reextração.** `--extract-faces-gpu-force` devolve cada rosto redetectado à pessoa nomeada cuja caixa antiga o sobrepõe (IoU >= 0,5, um para um). Rostos sem correspondência esperam a próxima execução de agrupamento. Uma execução interrompida é retomada na extração seguinte. Reescanear uma foto preserva as suas pessoas nomeadas da mesma forma.
+- **As pessoas nomeadas sobrevivem à reextração.** `--extract-faces-gpu-force` devolve cada rosto redetectado à pessoa nomeada cuja caixa antiga o sobrepõe (IoU >= 0,5, um para um). Rostos sem correspondência esperam a próxima execução de agrupamento. A atribuição passa na mesma transação que os rostos, portanto uma execução parada não perde nenhuma. Reescanear uma foto preserva as suas pessoas nomeadas da mesma forma.
 - **Desconhecido não é zero.** Sem o MediaPipe, o analisador permissivo não consegue medir olhos, sorriso nem piscadas, então eles são guardados como NULL; os filtros e as penalidades de piscada tratam NULL como «não é uma piscada». Se a passagem de rostos de uma foto falhar, `face_count`, `face_ratio` e `is_group_portrait` ficam NULL e os rostos armazenados são mantidos; ela é pontuada como sem rosto até ser reescaneada.
 
 ## Solução de problemas

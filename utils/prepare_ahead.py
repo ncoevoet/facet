@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import errno
 import logging
 import subprocess
+import threading
 from typing import Any
 
 from PIL import UnidentifiedImageError
@@ -73,21 +75,64 @@ def _is_out_of_memory(error: BaseException) -> bool:
     return any(part in text.lower() for part in OUT_OF_MEMORY_TEXTS)
 
 
+def _count_error(error: BaseException) -> bool:
+    """Count ``error`` if it is a lack of memory, and say whether it is."""
+    global _noted_errors
+    out_of_memory = _is_out_of_memory(error)
+    _noted_errors += out_of_memory
+    return out_of_memory
+
+
 def note_error(error: BaseException) -> None:
     """Count ``error`` if a step failed for lack of memory; that closes the gate of a running scan.
 
     Called where a step of a scan catches an error and goes on without the photo, the value or the model.
+    Inside ``stop_at_out_of_memory`` it raises ``StoppedForRoom``, so it comes after any cleanup.
     """
-    global _noted_errors
-    if _is_out_of_memory(error):
-        _noted_errors += 1
+    out_of_memory = _count_error(error)
+    allowed = getattr(_this_thread, 'torch_errors', None)
+    if (allowed is not None and isinstance(error, Exception)  # never in place of a Ctrl-C
+            and (out_of_memory or _torch_memory_errors() > allowed)):
+        _this_thread.torch_errors = None
+        raise StoppedForRoom
 
 
-def _out_of_memory_errors() -> int:
-    """The noted errors plus those PyTorch raised on any GPU, whoever caught them."""
+class StoppedForRoom(BaseException):
+    """Leaves a model pass at once; a ``BaseException`` so that no scorer takes it for a failed photo."""
+
+
+_this_thread = threading.local()
+
+
+@contextmanager
+def stop_at_out_of_memory():
+    """Leave the block with ``StoppedForRoom`` at the first out-of-memory error this thread notes in it.
+
+    For a caller that can make room and run the block again, before a scorer retries with a smaller
+    batch or gives up on a photo. Errors noted on other threads do not stop it. PyTorch's own count
+    is read too, at every noted error and at the end: cuDNN can report a lack of memory as
+    ``unable to find an engine``, and a scorer may note nothing.
+    """
+    allowed = _this_thread.torch_errors = _torch_memory_errors()
+    try:
+        yield
+        if _torch_memory_errors() > allowed:
+            raise StoppedForRoom
+    except Exception as error:
+        note_error(error)
+        raise
+    finally:
+        _this_thread.torch_errors = None
+
+
+def _torch_memory_errors() -> int:
     import torch
-    return _noted_errors + sum(torch.cuda.memory_stats(gpu).get('num_ooms', 0)
-                               for gpu in range(torch.cuda.device_count()))
+    return sum(torch.cuda.memory_stats(gpu).get('num_ooms', 0) for gpu in range(torch.cuda.device_count()))
+
+
+def out_of_memory_errors() -> int:
+    """The noted errors plus those PyTorch raised on any GPU, whoever caught them."""
+    return _noted_errors + _torch_memory_errors()
 
 
 class AheadGate:
@@ -100,13 +145,13 @@ class AheadGate:
 
     def __init__(self, free_bytes: Callable[[], int]):
         self._free_bytes = free_bytes
-        self._errors_before = _out_of_memory_errors()
+        self._errors_before = out_of_memory_errors()
         self._open = True
         self._largest_need = 0
 
     @property
     def is_open(self) -> bool:
-        if self._open and _out_of_memory_errors() > self._errors_before:
+        if self._open and out_of_memory_errors() > self._errors_before:
             self.close("a step ran out of memory or a model did not load")
         return self._open
 
@@ -136,6 +181,8 @@ class PrepareAhead:
     the caller runs its model on batch ``i`` meanwhile. A batch that was not prepared ahead is
     prepared inside its own ``take``, and so is one whose preparation failed on the worker: only
     an error on the calling thread comes out, from the ``take`` of its own batch.
+    Inside ``stop_at_out_of_memory`` a lack of memory on the worker raises ``StoppedForRoom``
+    instead, from the ``take`` of that batch or at the end of the block.
 
     ``prepare`` must stay on the CPU: the caller moves the result to its ``device``.
 
@@ -186,11 +233,15 @@ class PrepareAhead:
         return None
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        if exc is not None:
-            note_error(exc)
         if self._executor is not None:
             self._executor.shutdown(wait=True, cancel_futures=True)
+        if exc is not None:
+            note_error(exc)
         if self._ahead is not None and not self._ahead[1].cancelled():  # started, but never taken
             error = self._ahead[1].exception()
-            if error is not None:
+            if error is not None and (exc is None or isinstance(exc, Exception)):
                 note_error(error)
+            elif error is not None:
+                # Only counted, never raised in place of a Ctrl-C. A generator closed around this block
+                # shows GeneratorExit, whatever error closed it, so that one is treated the same.
+                _count_error(error)

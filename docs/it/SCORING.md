@@ -236,7 +236,7 @@ Usa `subject_sharpness_percent` e `bg_separation_percent` per ritratti/fauna sel
 
 - I filtri di intervallo della galleria saltano un NULL (`min_subject_sharpness=0` non restituisce una foto senza soggetto). Le statistiche lo escludono dalle medie e l'interfaccia lo mostra come assente.
 - Gli ingressi di salienza NULL seguono la regola dei valori mancanti sopra; i pesi predefiniti restano invariati.
-- Le versioni precedenti memorizzavano un 5.0 neutro. Le righe esistenti lo mantengono finché `--recompute-saliency` e `--recompute-composition-cpu` non le riscrivono.
+- Le versioni precedenti memorizzavano un 5.0 neutro. Le righe esistenti lo mantengono finché `--recompute-saliency` non lo riscrive; per `power_point_score`, `--backfill-composition` lo cancella, tranne in una foto aggiornata nel frattempo da un'esecuzione con `--pass`: lo mantiene fino a una nuova scansione completa.
 
 **Quando la salienza fallisce**, non viene scritto nulla; Facet non memorizza mai un numero neutro per un risultato fallito. Una foto mai valutata mantiene NULL in tutte e cinque le colonne di salienza (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), come una foto scansionata prima che esistesse la salienza. Regole di ripetizione e dimensione del batch: [Salienza del soggetto](COMMANDS.md#salienza-del-soggetto).
 

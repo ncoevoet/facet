@@ -11,6 +11,8 @@ for (const [name, viewport] of [
 ] as const) {
   test(`the photo source readout can be hidden and restored on ${name}`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
+    const originals: string[] = [];
+    page.on('request', request => { if (new URL(request.url()).pathname === '/image') originals.push(request.url()); });
     await page.goto(folderUrl('review'));
     await page.getByRole('button', { name: 'IMG_0300.jpg', exact: true }).dblclick();
     await expect(page).toHaveURL(url => url.pathname === '/photo');
@@ -24,8 +26,10 @@ for (const [name, viewport] of [
       return page.getByRole('menuitemcheckbox', { name: setting, exact: true });
     };
 
-    await test.step('1. Source information is shown by default', async () => {
-      await expect(readout.getByRole('status')).toContainText('Source image');
+    await test.step('1. Source information is shown by default: at fit, the preview alone', async () => {
+      await expect(readout.getByRole('status')).toContainText('Preview');
+      await expect(readout).not.toContainText('Requested rendition loading');
+      expect(originals).toEqual([]);
     });
 
     await test.step('2. Hide the row: zoom controls float inside the image', async () => {
@@ -59,7 +63,8 @@ for (const [name, viewport] of [
       const toggle = await openSetting();
       await expect(toggle).toHaveAttribute('aria-checked', 'false');
       await toggle.click();
-      await expect(readout.getByRole('status')).toContainText('Source image');
+      // Step 2 zoomed this photo before the reload; a fresh page at fit has the preview again.
+      await expect(readout.getByRole('status')).toContainText('Preview');
     });
   });
 }
@@ -86,6 +91,11 @@ test('a hidden source readout still reports a failed image and retries it', asyn
   });
   await page.goto(photoUrl);
   const readout = page.locator('[data-image-readout]');
+  await expect.poll(() => page.locator('[data-photo-canvas] > img[src*="size=1920"]')
+    .evaluateAll(images => images.some(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await expect(readout.getByRole('status')).toHaveCount(0);
+  expect(attempts).toBe(0);
+  await readout.getByRole('button', { name: 'Zoom in', exact: true }).click();
   await expect(readout).toContainText('Source image unavailable');
   await readout.getByRole('button', { name: 'Retry', exact: true }).click();
   try {

@@ -628,6 +628,15 @@ def fake_cgroup(monkeypatch, tmp_path):
     return point
 
 
+def shared_asset(album_id, token, path):
+    """The opaque id a share link of ``album_id`` uses for ``path``."""
+    from api.shared_assets import shared_asset_reference
+
+    with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name)) as conn:
+        row_id = conn.execute('SELECT rowid FROM photos WHERE path=?', (path,)).fetchone()[0]
+    return shared_asset_reference(album_id, token, row_id, path)
+
+
 def symlink_or_skip(link, target):
     """Create ``link`` -> ``target``, or skip where the platform will not allow it.
 
@@ -1034,6 +1043,16 @@ def added_region(args):
     """The first ``-XMP-mwg-rs:RegionList+=`` JSON value in an exiftool argv, decoded."""
     addition = next(arg for arg in args if arg.startswith('-XMP-mwg-rs:RegionList+='))
     return json.loads(addition.split('=', 1)[1])
+
+
+@pytest.fixture()
+def ooms(monkeypatch):
+    """PyTorch's count of CUDA out-of-memory errors: append to raise it by one."""
+    import torch
+    errors = []
+    monkeypatch.setattr(torch.cuda, 'device_count', lambda: 1)
+    monkeypatch.setattr(torch.cuda, 'memory_stats', lambda gpu: {'num_ooms': len(errors)})
+    return errors
 
 
 @pytest.fixture(autouse=True)

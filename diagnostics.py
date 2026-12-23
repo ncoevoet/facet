@@ -48,7 +48,9 @@ _TORCH_PACKAGES = '"torch<2.16" "torchvision<0.30"'
 
 def _torch_is_too_new(version):
     """True when a ``torch.__version__`` string is at or above ``_TORCH_TOO_NEW``."""
-    return tuple(int(part) for part in str(version).split("+")[0].split(".")[:2] if part.isdigit()) >= _TORCH_TOO_NEW
+    from utils.version import parse_version
+
+    return parse_version(version)[:2] >= _TORCH_TOO_NEW
 
 
 def _torch_index_url(build):
@@ -144,7 +146,7 @@ def _components_in_use(cfg, profile_name, pol):
     profile_name = profile_name or 'legacy'
     profile = cfg.get('models', {}).get('profiles', {}).get(profile_name, {})
     extended_cfg = cfg.get('iqa_extended', {})
-    extended = {'qrealign': resolve_qrealign(cfg, profile_name, pol),
+    extended = {'qrealign': resolve_qrealign(cfg, lambda: profile_name, pol),
                 'aesthetic_v25': bool(extended_cfg.get('aesthetic_v25', False)),
                 'deqa': bool(extended_cfg.get('deqa', False))}
 

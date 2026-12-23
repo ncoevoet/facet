@@ -287,7 +287,7 @@ class TestPermissiveDetectorDefaults:
 
 DEFAULT_UPGRADE_FLAGS = [
     "--extract-gps", "--detect-duplicates", "--recompute-iqa", "--recompute-saliency",
-    "--recompute-composition-cpu", "--recompute-burst", "--detect-sequences",
+    "--backfill-composition", "--recompute-burst", "--detect-sequences",
     "--recompute-blinks", "--recompute-eyes-expression", "--recompute-face-signals",
     "--recompute-average",
 ]

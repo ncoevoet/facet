@@ -36,6 +36,7 @@ from models.deqa_scorer import DeQAScorer  # noqa: E402
 from models.model_manager import ModelManager  # noqa: E402
 from models.pyiqa_scorer import PyIQAScorer  # noqa: E402
 from models.saliency_scorer import SaliencyScorer  # noqa: E402
+from models.tagger import _read_vectors, _write_vectors, encode_vocabulary  # noqa: E402
 from models.vlm_tagger import VLMTagger  # noqa: E402
 from processing.multi_pass import ExifPrefetcher  # noqa: E402
 from processing.scorer import Facet  # noqa: E402
@@ -99,15 +100,6 @@ def device_moves(monkeypatch):
     return moves
 
 
-@pytest.fixture
-def ooms(monkeypatch):
-    """PyTorch's count of CUDA out-of-memory errors: append to raise it by one."""
-    errors = []
-    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr(torch.cuda, "memory_stats", lambda gpu: {"num_ooms": len(errors)})
-    return errors
-
-
 class _Batch(str):
     """A batch whose prepared size and photos the memory estimate can read."""
 
@@ -167,12 +159,17 @@ class TestPrepareAhead:
     def test_take_waits_in_slices(self, monkeypatch):
         """Ctrl-C reaches the calling thread on Windows only between two waits."""
         slices, prepare = [], _Prepare(block="b")
+
+        def observed_wait(futures, timeout=None):
+            slices.append(timeout)
+            if len(slices) == 2:
+                prepare.release.set()
+            return wait(futures, timeout)
+
         monkeypatch.setattr("utils.prepare_ahead.WAIT_SLICE_SECONDS", 0.005)
-        monkeypatch.setattr("utils.prepare_ahead.wait",
-                            lambda futures, timeout=None: slices.append(timeout) or wait(futures, timeout))
+        monkeypatch.setattr("utils.prepare_ahead.wait", observed_wait)
         with PrepareAhead(_batches("ab"), prepare, device=GPU, gate=_gate()) as ahead:
             ahead.take(0)
-            threading.Timer(0.05, prepare.release.set).start()
             assert ahead.take(1) == "ready b"
         assert len(slices) > 1 and set(slices) == {0.005}
 
@@ -468,6 +465,15 @@ HIDDEN = {
     "DeQA": lambda patch, fails: _ready(DeQAScorer, model=mock.Mock(score=fails)).score_batch([PHOTO]),
     "DeQA photo": lambda patch, fails: _ready(DeQAScorer, _predict_mos=fails).score_batch([PHOTO]),
     "remote tagger": lambda patch, fails: _ready(VLMTagger, tag_image=fails)._tag_batch_remote([PHOTO], 5),
+    "key of the tag vectors": lambda patch, fails: (
+        patch("models.tagger._tokenize", mock.Mock()),
+        patch("models.tagger._encode_tokens", lambda *args: torch.zeros(args[-1], 1)),
+        patch("models.tagger._vocabulary_key", fails),
+        encode_vocabulary(torch.nn.Module(), "model", "open_clip", "cpu", "tag", [["a"], ["b", "c"]])),
+    "reading the tag vectors": lambda patch, fails: (
+        patch("torch.load", fails), _read_vectors("a.pt", "key", 1, "cpu")),
+    "writing the tag vectors": lambda patch, fails: _write_vectors(
+        mock.Mock(**{"parent.mkdir": fails}), "key", None),
     "face thumbnail": lambda patch, fails: (
         patch("cv2.imencode", fails), crop_face_with_padding(CROP, (1, 1, 7, 7))),
     "EXIF read ahead": lambda patch, fails: ExifPrefetcher(fails)._run(
@@ -992,7 +998,37 @@ class TestSaliency:
             resized.append(len(scorer.threads))
         assert resized == [4, 8, 10] and scorer.threads == [False] * 10
 
-    def test_openvino_gets_no_worker_either(self):
+    @pytest.mark.parametrize("device", [GPU, *NO_WORKER])
+    def test_no_cpu_copy_of_a_batch_stays_while_the_model_runs(self, monkeypatch, device_moves, device):
+        """On a Mac that copy would share memory with the model."""
+        copies, to = [], torch.Tensor.to
+
+        class Net(_Net):
+            def __call__(self, batch):
+                wait_until(lambda: copies[len(self.batches)]() is None)
+                return super().__call__(batch)
+
+        def tracked(chunk):
+            batch = prepare(chunk)
+            copies.append(weakref.ref(batch))
+            return batch
+
+        monkeypatch.setattr(torch.Tensor, "to", lambda self, *a, **k: self.clone() if a else to(self, **k))
+        scorer = _scorer(Net(), device=device)
+        prepare, scorer._prepare_chunk = scorer._prepare_chunk, tracked
+        assert len(scorer.get_saliency_masks(_photos(10))) == 10
+        assert scorer.get_saliency_soft(_photos(1)[0]).shape == (6, 8)
+        assert len(copies) == len(scorer.model.batches) == 4
+
+    def test_a_photo_openvino_fails_on_is_not_prepared_again_for_pytorch(self, monkeypatch, device_moves):
+        monkeypatch.setattr("models.saliency_openvino._gave_up", False)
+        scorer = _scorer(device="cpu", batch=1)
+        net, scorer.model, scorer._openvino = scorer.model, None, mock.Mock(side_effect=RuntimeError("no kernel"))
+        scorer._read_model = lambda: net
+        assert len(scorer.get_saliency_masks(_photos(3))) == 3
+        assert net.batches == [[1], [2], [3]] and scorer.threads == [False] * 3
+
+    def test_openvino_gets_no_worker_either(self, device_moves):
         scorer, photos = _scorer(device="cpu", batch=1), []
         scorer.model, scorer._openvino = None, lambda batch: photos.append(len(batch)) or np.ones((1, 1, 8, 8), np.float32)
         for masks in scorer.iter_mask_batches(_photos(3)):

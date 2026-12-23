@@ -1553,8 +1553,8 @@ def get_comparison_mode_settings():
 _existing_columns_cache = None
 _existing_columns_lock = threading.Lock()
 
-# Cache for photo type counts (keyed by hide_blinks/hide_bursts/hide_duplicates combination)
-_photo_types_cache = {'data': {}, 'expires': 0}
+# Cache for photo type counts: {(hide toggles, account, scope): (expires, types)}
+_photo_types_cache: dict[str, dict[tuple, tuple[float, list]]] = {'data': {}}
 _photo_types_lock = threading.Lock()
 
 # Cache for COUNT query results (avoids repeated full-table scans)

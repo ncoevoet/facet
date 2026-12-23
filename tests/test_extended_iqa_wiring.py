@@ -141,6 +141,19 @@ def test_qrealign_explicit_bool_overrides_the_profile(tmp_path):
     assert _settings(tmp_path, {"qrealign": False}, profile="16gb")["qrealign"] is False
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_explicit_qrealign_does_not_look_for_a_gpu(tmp_path, monkeypatch, on):
+    """Detecting the profile imports torch, and an explicit setting does not depend on it."""
+    from config import ScoringConfig
+
+    searches = []
+    monkeypatch.setattr(ScoringConfig, "detect_gpu_vram_gb", lambda *_: searches.append(1) or 16.0)
+    assert _settings(tmp_path, {"qrealign": on}, profile="auto")["qrealign"] is on
+    assert not searches
+    assert _settings(tmp_path, {"qrealign": "auto"}, profile="auto", weight=5)["qrealign"] is True
+    assert searches
+
+
 def test_extended_iqa_settings_are_plain_bools(tmp_path):
     """Downstream gating is `if ext.get(k)` — never a variant string to re-parse."""
     s = _settings(tmp_path, {"qrealign": "auto", "aesthetic_v25": True}, profile="16gb")

@@ -275,6 +275,14 @@ class TestApplyWritesConfigKeys:
         opt.apply_optimized_weights({"aesthetic": 1.0}, category="portrait", backup=False)
         assert json.loads(cfg.read_text())["categories"][0]["weights"]["qrealign_percent"] == 10
 
+    def test_apply_zeroes_a_qrealign_weight_that_auto_does_not_serve(self, tmp_path):
+        cfg = tmp_path / "cfg.json"
+        cfg.write_text(json.dumps({"models": {"vram_profile": "legacy"}, "categories": [
+            {"name": "portrait", "weights": {"aesthetic_percent": 90, "qrealign_percent": 10}}]}))
+        WeightOptimizer("unused.db", str(cfg)).apply_optimized_weights(
+            {"aesthetic": 1.0}, category="portrait", backup=False)
+        assert json.loads(cfg.read_text())["categories"][0]["weights"]["qrealign_percent"] == 0
+
     def test_apply_keeps_a_zero_qrealign_weight_while_auto_is_off(self, tmp_path):
         cfg = tmp_path / "cfg.json"
         cfg.write_text(json.dumps({"categories": [{"name": "portrait", "weights": {

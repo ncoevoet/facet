@@ -1,15 +1,19 @@
-"""The tag vocabulary's text vectors are kept on disk and reused only when still valid."""
+"""The text vectors of the tag, moment, junk and distortion prompts are kept on disk and reused only when still valid."""
 
 import logging
 import os
 import sys
 import types
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 
 from models import tagger  # noqa: E402
+from models.distortion_classifier import (  # noqa: E402
+    BUILTIN_ATTRIBUTES, DistortionClassifier, NEGATIVE_TEMPLATE, POSITIVE_TEMPLATE)
+from models.prompt_scorer import build_prompt_matrix  # noqa: E402
 
 TEXTS = ("a photo of sea", "a photo of hills")
 FILE_NAME = "tag_vectors_open_clip_ViT_L_14.pt"
@@ -43,8 +47,9 @@ def cache_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _encode(model, texts=TEXTS):
-    return tagger.encode_vocabulary(model, "ViT-L-14", "open_clip", "cpu", list(texts))
+def _encode(model, texts=TEXTS, name="tag"):
+    [vectors] = tagger.encode_vocabulary(model, "ViT-L-14", "open_clip", "cpu", name, [list(texts)])
+    return vectors
 
 
 def _fresh(model, texts=TEXTS):
@@ -71,14 +76,18 @@ def test_second_run_reads_the_stored_vectors(cache_dir, caplog):
 
 
 @pytest.mark.parametrize("change", [
-    "vocabulary", "order", "tokenizer", "weights", "dtype", "library", "torch", "revision", "part size"])
+    "vocabulary", "order", "tokenizer", "weights", "one late weight", "dtype", "library", "torch", "revision",
+    "part size"])
 def test_a_changed_input_is_encoded_again(cache_dir, monkeypatch, change):
     _encode(_Encoder())
     model = _Encoder(seed=1 if change == "weights" else 0,
                      buffer_dtype=torch.int32 if change == "dtype" else torch.float32)
     texts = {"vocabulary": ("a photo of sea", "a photo of a forest"),
              "order": TEXTS[::-1]}.get(change, TEXTS)
-    if change == "tokenizer":
+    if change == "one late weight":
+        with torch.no_grad():
+            model.table[-1, -1] += 1e-6
+    elif change == "tokenizer":
         monkeypatch.setattr(tagger, "_get_tokenizer", _tokenizer(offset=1))
     elif change == "library":
         sys.modules["open_clip"].__version__ = "2.0"
@@ -93,6 +102,41 @@ def test_a_changed_input_is_encoded_again(cache_dir, monkeypatch, change):
     assert torch.equal(result, _fresh(model, texts))
 
 
+def test_the_image_side_does_not_count(cache_dir):
+    model = _Encoder()
+    model.visual = torch.nn.Linear(2, 2)
+    first = _encode(model)
+    with torch.no_grad():
+        model.visual.weight += 1
+    assert torch.equal(_encode(model), first)
+    assert model.calls == 1
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.int64, torch.uint8, torch.bool])
+@pytest.mark.parametrize("shape", [(), (3,), (5, 3), (4, 16)])
+def test_every_value_moves_the_weight_sum(dtype, shape):
+    value = torch.zeros(shape, dtype=dtype)
+    zero = tagger._weight_sum(value)
+    for index in np.ndindex(shape):
+        changed = value.clone()
+        changed[index] = 1
+        assert tagger._weight_sum(changed) != zero, index
+
+
+def test_a_swap_in_the_last_bytes_moves_the_weight_sum():
+    first, swapped = (torch.tensor(v, dtype=torch.float16) for v in ([1, 2, 3], [3, 2, 1]))
+    assert tagger._weight_sum(first) != tagger._weight_sum(swapped)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.bool])
+@pytest.mark.parametrize("view", [
+    lambda base: base[1:9], lambda base: base[1:16].view(3, 5).T, lambda base: base[3:3]],
+    ids=["offset", "transposed", "empty"])
+def test_a_view_has_the_weight_sum_of_its_copy(dtype, view):
+    value = view((torch.arange(20) % 3).to(dtype))
+    assert tagger._weight_sum(value) == tagger._weight_sum(value.clone())
+
+
 def test_the_key_tells_devices_and_attention_masks_apart(cache_dir, monkeypatch):
     transformers = types.ModuleType("transformers")
     transformers.__version__ = "1.0"
@@ -101,7 +145,7 @@ def test_the_key_tells_devices_and_attention_masks_apart(cache_dir, monkeypatch)
 
     def key(device, mask):
         tokens = {"input_ids": torch.tensor([[1, 2]]), "attention_mask": torch.tensor([mask])}
-        return tagger._vocabulary_key(model, "m", "transformers", device, tokens)
+        return tagger._vocabulary_key(model, "m", "transformers", device, [tokens])
 
     assert key("cpu", [1, 1]) == key("cpu", [1, 1])
     assert key("cpu", [1, 1]) != key("cuda", [1, 1])
@@ -109,8 +153,84 @@ def test_the_key_tells_devices_and_attention_masks_apart(cache_dir, monkeypatch)
 
 
 def test_apple_mps_is_not_cached(cache_dir, monkeypatch):
-    monkeypatch.setattr(tagger, "_encode_tokens", lambda *_: torch.ones(2, 4))
-    tagger.encode_vocabulary(_Encoder(), "ViT-L-14", "open_clip", "mps", list(TEXTS))
+    monkeypatch.setattr(tagger, "_encode_tokens", lambda *args: torch.ones(args[-1], 4))
+    vectors = tagger.encode_vocabulary(_Encoder(), "ViT-L-14", "open_clip", "mps", "moment", [["a"], ["b", "c"]])
+    assert [len(part) for part in vectors] == [1, 2]
+    assert list(cache_dir.iterdir()) == []
+
+
+def test_each_vocabulary_has_its_own_file(cache_dir):
+    names = ("tag", "moment", "junk")
+    first = [_encode(_Encoder(), (f"a {name}", *TEXTS), name) for name in names]
+    again = _Encoder()
+    for name, vectors in zip(names, first):
+        assert torch.equal(_encode(again, (f"a {name}", *TEXTS), name), vectors)
+    assert again.calls == 0
+    assert {p.name for p in cache_dir.iterdir()} == {f"{name}_vectors_open_clip_ViT_L_14.pt" for name in names}
+
+
+class _BatchEncoder(_Encoder):
+    """What is encoded together shifts each vector, as in a real text tower."""
+
+    def encode_text(self, tokens):
+        return super().encode_text(tokens) + tokens.sum() / 100
+
+
+VOCABULARY = {"sea": ["sea", "a beach"], "empty": [], "hills": ["hills"]}
+
+
+def _matrix(model, vocabulary=VOCABULARY, template="a photo of {desc}"):
+    return build_prompt_matrix("moment", model, "ViT-L-14", "open_clip", "cpu", 4,
+                               list(vocabulary), vocabulary, template)
+
+
+def _label_by_label(vocabulary, template, seed=0):
+    return np.concatenate([_fresh(_BatchEncoder(seed), [template.format(desc=d) for d in descriptions]).numpy()
+                           for descriptions in vocabulary.values() if descriptions])
+
+
+def test_prompts_are_stored_as_encoded_label_by_label(cache_dir):
+    expected = _label_by_label(VOCABULARY, "a photo of {desc}")
+    for model, calls in ((_BatchEncoder(), 2), (_BatchEncoder(), 0)):
+        matrix, label_idx = _matrix(model)
+        assert model.calls == calls
+        assert matrix.dtype == np.float32 and matrix.tobytes() == expected.tobytes()
+        assert label_idx.tolist() == [0, 0, 2]
+
+
+@pytest.mark.parametrize("change, vocabulary, template, seed", [
+    ("grouping", {"sea": ["sea"], "empty": [], "hills": ["a beach", "hills"]}, "a photo of {desc}", 0),
+    ("vocabulary", {"sea": ["sea", "a harbour"], "empty": [], "hills": ["hills"]}, "a photo of {desc}", 0),
+    ("template", VOCABULARY, "{desc}", 0),
+    ("model", VOCABULARY, "a photo of {desc}", 1),
+])
+def test_changed_prompts_are_encoded_again(cache_dir, change, vocabulary, template, seed):
+    _matrix(_BatchEncoder())
+    model = _BatchEncoder(seed)
+    matrix, _ = _matrix(model, vocabulary, template)
+    assert model.calls == 2
+    assert matrix.tobytes() == _label_by_label(vocabulary, template, seed).tobytes()
+
+
+def test_distortion_prompts_are_encoded_once_with_the_same_vectors(cache_dir):
+    phrases = list(BUILTIN_ATTRIBUTES.values())
+    expected = _fresh(_BatchEncoder(), [template.format(a=phrase) for template in (POSITIVE_TEMPLATE, NEGATIVE_TEMPLATE)
+                                        for phrase in phrases]).numpy()
+    photo = np.array([0.3, -0.2, 0.9, 0.1], dtype=np.float32).tobytes()
+    labels = []
+    for model, calls in ((_BatchEncoder(), 1), (_BatchEncoder(), 0), (_BatchEncoder(seed=1), 1)):
+        found = DistortionClassifier(model, "cpu", types.SimpleNamespace(config={}), "ViT-L-14", "open_clip", 4)
+        assert model.calls == calls
+        same = np.concatenate([found.pos_matrix, found.neg_matrix]).tobytes() == expected.tobytes()
+        labels.append((same, found.classify(photo)))
+    assert labels[0] == labels[1] and labels[0][0] and labels[0][1]
+    assert not labels[2][0]   # another model
+    assert [p.name for p in cache_dir.iterdir()] == ["distortion_vectors_open_clip_ViT_L_14.pt"]
+
+
+def test_no_prompts_give_an_empty_matrix(cache_dir):
+    matrix, label_idx = _matrix(_Encoder(), {"sea": []})
+    assert matrix.shape == (0, 4) and label_idx.shape == (0,)
     assert list(cache_dir.iterdir()) == []
 
 
@@ -272,7 +392,8 @@ def test_siglip_vectors_are_written_and_read_back(cache_dir, monkeypatch):
         input_ids=ids(texts), attention_mask=torch.ones(len(texts))))
 
     def encode(model):
-        return tagger.encode_vocabulary(model, "org/siglip", "transformers", "cpu", list(TEXTS))
+        [vectors] = tagger.encode_vocabulary(model, "org/siglip", "transformers", "cpu", "tag", [list(TEXTS)])
+        return vectors
 
     first = encode(_TextTower())
     again = _TextTower()

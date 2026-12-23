@@ -108,7 +108,7 @@ No se duplica ningún archivo en disco.
 
 > **Advertencia:** Monta en solo lectura, en el contenedor de Facet, toda carpeta que otra herramienta sincronice (Syncthing, icloudpd, Lightroom). Facet puede escribir sidecars XMP junto a las fotos, y un sidecar escrito ahí se propaga a todas las máquinas que sincronizan la carpeta.
 
-También puedes subir a Immich de forma normal (copia de seguridad automática móvil, el subidor web) y apuntar Facet al directorio de subida de Immich. Solo cambian los prefijos. Vuelve a ejecutar el escaneo de Facet después de las subidas, o usa `--watch`.
+También puedes subir a Immich de forma normal (copia de seguridad automática móvil, el subidor web) y apuntar Facet al directorio de subida de Immich. Solo cambian los prefijos. Vuelve a ejecutar el escaneo de Facet después de las subidas, o usa `--watch`: encuentra las fotos escritas desde otro equipo en 10 minutos como máximo (`--watch-poll`).
 
 ## Paso 2 — crea una clave de API
 

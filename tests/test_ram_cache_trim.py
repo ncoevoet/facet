@@ -333,7 +333,7 @@ class TestNextUseOrder:
             self, monkeypatch):
         proc = _processor(_TrimManager(0), [['a'], ['b'], ['c']], monkeypatch)
         seen = []
-        monkeypatch.setattr(proc, '_load_images', lambda paths: {})
+        monkeypatch.setattr(proc, '_load_images', lambda paths: {p: {} for p in paths})
         monkeypatch.setattr(proc, '_load_pass_models',
                             lambda group, supp, failed: {n: object() for n in group})
         monkeypatch.setattr(proc, '_run_model_pass',

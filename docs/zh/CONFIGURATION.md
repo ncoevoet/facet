@@ -503,6 +503,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -512,6 +513,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -521,6 +523,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -584,6 +587,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `ram_cache_reserve_gb` | `4.0`（可选，随附文件中没有） | 在 `"auto"` 下，缓存一个模型时要为主机留出的可用内存（GB） |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | 本配置档要运行的 PyIQA 模型（四个配置档都运行完整集合） |
 | `profiles.*.saliency_enabled` | `true`（所有配置档） | 本配置档是否运行 BiRefNet 主体显著性 |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb），`["insightface"]`（8gb）；legacy 和 24gb 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex 嵌入模型（12gb/16gb/24gb） |
 | `clip.backend` | `"transformers"` | `"transformers"`（SigLIP 2 NaFlex）或 `"open_clip"`（旧版） |
 | `clip.embedding_dim` | `1152` | 嵌入维度（SigLIP 2 为 1152） |
@@ -607,6 +611,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 
 说明：
 - **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。在 CUDA GPU 上，该大小是模型在显卡上占用的权重大小；在 CPU 和 Apple MPS 上，则是模型在那里运行所需的内存。Q-ReAlign 在 CUDA GPU 上会保留；在 CPU 和 MPS 上仅在商业许可模式下保留。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
+- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。如果某一步在这些模型旁边运行时内存或显存不足，会在卸载它们后重新运行。两种方式的评分相同。
 - **标签阈值与搜索阈值：** `tag_threshold_percent` 控制打标签（扫描、`--recompute-tags`、`tag_existing.py`）。`search_threshold_percent` 是照片库 0-50% 搜索滑块的默认值（`/api/config` 中的 `search_threshold_default`）。SigLIP 的默认值 `5` 偏向召回：在 34 张照片的样本上，它保留了全部 21 个真实匹配，同时放过了 13 个非匹配中的 3 个。
 
 **语义搜索与在不同配置档下建立索引的照片库：** `GET /api/search` 会根据与*已存储*嵌入维度匹配的 `clip` / `clip_legacy` 来选择文本编码器及其 `search_threshold_percent`，而不是当前生效的 `vram_profile`。因此，用 768 维 CLIP 建立索引、却在 16gb 机器上浏览的照片库，会使用 `clip_legacy` 搜索。如果已存储的维度与两个配置块都不匹配，则使用当前生效配置档的配置块。
@@ -773,7 +778,7 @@ GPU 批处理与多遍模式的设置。
 多遍模式不是一次加载全部模型，而是：
 
 1. 按内存分块加载图片（`ram_chunk_size` 默认为 32）
-2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型
+2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型（在有足够空闲显存的 CUDA GPU 上，`keep_loaded` 中的模型保持加载）
 3. 在最后的聚合遍次中合并结果
 
 每张图片在每个分块中只解码一次并由所有遍次共享。各遍次会按可用显存分组，因此较大的 VLM 即使在小显存的显卡上也能运行。
@@ -859,7 +864,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 |---------|---------|-------------|
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
-| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，`/image` 才会使用它而不去马赛克 |
+| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
 | `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
@@ -882,7 +887,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 `sequence_kind` 为 `bracket` 或 `hdr_panorama` 的照片在显示时既没有相机预览，也没有 `bright` 增益。这两项都会压缩你在包围曝光中要判断的高光。普通的 `panorama` 不受影响。
 
 适用范围：
-- `/image`（详情视图、比较放大镜、选片放大镜），即时渲染。
+- `/image`（放大后的详情视图、比较放大镜、选片放大镜）和 `/thumbnail?size=1920`（适应窗口的详情视图），即时渲染。
 - 照片库图块和比较网格，在 `--refresh-thumbnails` 之后。
 - `type=original` 的 `GET /api/download`。
 
@@ -904,7 +909,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 - **重新扫描**会改写缩略图和直方图，并且总是标记为 `1`。
 - **`--refresh-thumbnails`** 会改写 RAW 缩略图，并按当前的 `sequence_kind` 标记为 `1` 或 `2`。它会重建每一行，因此在改动 `bright` 或跑完 `--detect-sequences` 之后请再运行一次。
 
-详情视图（`/image`）始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
+详情视图始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
 
 照片库会显示一条可关闭的横幅，统计仍停留在旧渲染上的照片数。它最多可能滞后一小时；`python database.py --refresh-stats` 会立即更新它。
 
@@ -1286,7 +1291,7 @@ InsightFace 人脸检测设置。
 | `min_face_size` | `20` | 最小人脸尺寸（像素）（仅 InsightFace） |
 | `blink_ear_threshold` | `0.28` | 用于闭眼检测的眼睛纵横比 |
 | `min_faces_for_group` | `4` | 判定为合影所需的最少人脸数（在 `--recompute-average` 时重新计算） |
-| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 5MB，仅供参考 |
+| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 144 MB，仅供参考 |
 | `eyes_closed_max` | `4.0` | 睁眼评分（0–10），低于或等于此值时选片暗房会标记眨眼（人脸圈、睁眼滑块） |
 | `poor_expression_min` | `4.0` | 微笑/表情评分（0–10），低于此值时暗房会标记表情欠佳 |
 | `blendshapes.enabled` | `true` | 安装了 MediaPipe 时，用其混合形状得到 `eyes_open_score` / `smile_score`，否则使用关键点几何 |
@@ -1431,7 +1436,7 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用打标签 |
 | `max_tags` | `5` | 每张照片最多的标签数 |
 
-标签词汇表的文本向量保存在 `pretrained_models/tag_vectors_*.pt` 中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（Apple MPS 上不使用）。当词汇表、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
+标签词汇表以及叙事时刻、废片清理和成像缺陷的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`、`distortion_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（成像缺陷的向量由之后的 `--recompute-distortions` 使用；Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
 
 **注意：** CLIP/SigLIP 的标签阈值是当前配置档所在块中的 `tag_threshold_percent`：`12gb`/`16gb`/`24gb` 用 `models.clip`，`legacy`/`8gb` 用 `models.clip_legacy`。旧键 `similarity_threshold_percent` 已不再读取。如果你自定义过它，请把值复制到 `tag_threshold_percent`；加载配置时和 `python facet.py --doctor` 都会点名这个旧键。
 
@@ -1666,7 +1671,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `tags_per_photo` | `4` | 卡片上显示的标签数 |
 | `card_width_px` | `168` | 卡片宽度 |
 | `image_width_px` | `160` | 图像宽度 |
-| `image_jpeg_quality` | `96` | `/api/download` 和 `/api/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100） |
+| `image_jpeg_quality` | `96` | `/api/download` 和 `/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100）。当 `/image` 原样发送 RAW 文件的相机预览图时不适用（见 `preview_min_sensor_ratio`） |
 | `thumbnail_slider.min_px` | `120` | 缩略图最小尺寸（像素） |
 | `thumbnail_slider.max_px` | `400` | 缩略图最大尺寸（像素） |
 | `thumbnail_slider.default_px` | `168` | 缩略图默认尺寸（像素） |
@@ -1980,7 +1985,8 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1991,6 +1997,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 | `cache_size_mb` | `128` | SQLite 缓存大小 |
 | `wal_checkpoint_minutes` | `30` | 可选（随附文件中没有）。查看器后台 WAL 检查点之间的间隔（分钟）；`0` 表示禁用 |
 | `slow_request_ms` | `1000` | 查看器 API 请求耗时超过这么多毫秒时记入日志（WARNING 级别，带 `SLOW` 标记）；`0` 表示禁用 |
+| `viewer_model_idle_minutes` | `30` | 查看器为搜索、图片说明、点评或主体叠加层加载的模型，闲置超过这么多分钟后即被卸载并释放内存。从查看器启动扫描时，会立即卸载未在使用的模型。下次使用时重新加载（几秒钟）。`0` 表示始终保留所有模型，启动扫描时也不例外。使用多个 `--workers` 时，每个进程各有自己的模型，扫描只会释放启动它的那个进程的模型 |
 
 周期性检查点（`PRAGMA wal_checkpoint(TRUNCATE)`）可让长期运行的安装保持较小的 WAL 文件；正常关闭时也会执行一次检查点。
 
@@ -2442,6 +2449,8 @@ Facet 会把每张照片的 AI 描述（只编码一次并存储，即 `caption_
 - `boost`：`{moment: amount}`。当前词表中没有的时刻会被跳过。
 
 VLM 平局裁决在 `--detect-moments` / `--recompute-moments` 期间运行。
+
+每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
 
 > **描述回填的成本。** 描述嵌入只计算一次并存储下来。一次扫描只会编码它新增的描述，但在已有图库上第一次完整跑一遍会编码全部描述：GPU 上很快，CPU 上则要数小时。请运行一次 `python facet.py --detect-moments`（推荐用 GPU）；加上 `--limit N` 可以先在样本上验证。
 

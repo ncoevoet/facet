@@ -1437,8 +1437,8 @@ export interface paths {
          *     moving subject are the same measurement, so a residual error rate is
          *     inherent and this is how it is corrected. The correction lands in
          *     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-         *     clears and rewrites ``photos.sequence_*`` at the start of every run and
-         *     would erase it.
+         *     makes ``photos.sequence_*`` match its own result on every run and would
+         *     erase it.
          *
          *     A forced ``bracket`` is gated here on the same ladder rule the detection
          *     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs
@@ -2176,6 +2176,11 @@ export interface paths {
          *     `ids` is a comma list of person IDs (deduplicated, at most
          *     ``PERSON_FILTER_LIMIT`` of them); anything else is a 422. `query` narrows the
          *     ranked list to names containing it — forced ids stay forced, whatever their name.
+         *
+         *     With ``path_prefix`` the number is the person's photo count in that folder. The
+         *     folder never changes who qualifies: ``min_photos_for_person`` still reads the
+         *     count over everything this account may see, and a forced id seen there is
+         *     returned even with 0 photos in the folder.
          */
         get: operations["persons_api_filter_options_persons_get"];
         put?: never;
@@ -5875,7 +5880,7 @@ export interface paths {
         };
         /**
          * Api Type Counts
-         * @description Get photo type counts for sidebar.
+         * @description Get photo type counts for sidebar, of one folder when ``path_prefix`` is set.
          */
         get: operations["api_type_counts_api_type_counts_get"];
         put?: never;
@@ -5964,7 +5969,10 @@ export interface paths {
         };
         /**
          * Image
-         * @description Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+         * @description Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+         *
+         *     A RAW whose stored camera JPEG looks the same in a browser is answered with
+         *     that JPEG unchanged, metadata included.
          *
          *     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
          *     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -15046,6 +15054,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15106,7 +15115,9 @@ export interface operations {
     };
     colors_api_filter_options_colors_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15120,6 +15131,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -15168,6 +15188,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15282,6 +15303,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15314,6 +15336,7 @@ export interface operations {
             query?: {
                 ids?: string;
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15345,6 +15368,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21193,6 +21217,7 @@ export interface operations {
     api_type_counts_api_type_counts_get: {
         parameters: {
             query?: {
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

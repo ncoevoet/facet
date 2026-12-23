@@ -6,6 +6,7 @@ Fully migrated to aiosqlite per the R7 closure batch.
 """
 
 import asyncio
+import gc
 import hashlib
 import json
 import logging
@@ -14,7 +15,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -32,7 +33,7 @@ from api.db_helpers import (
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
 )
-from api.model_cache import AcceleratorBusy, accelerator_lock
+from api.model_cache import AcceleratorBusy, accelerator_lock, register_idle_model
 from api.models.discovery import PhotoSearchResponse
 from db.connection import HAS_SQLITE_VEC, read_only_uri
 from db.embedding_revision import GENERATION_SQL, TRIGGER_NAMES, generation
@@ -47,8 +48,13 @@ _text_encoder = None
 # searches would each load the model. Inference is serialized separately, on
 # MPS only, by api.model_cache.accelerator_lock.
 _text_encoder_lock = threading.Lock()
-# Total MPS lock-wait budget, including a cold encoder waiting for its load lock.
+# MPS lock-wait budget of one encoding, including a cold encoder waiting for its
+# load lock. Leaving a full card, and the encoding after it, each start a new one.
 _MPS_WAIT_SECONDS = 15
+# Search moves to the CPU when the graphics card has no room for its encoder, and
+# tries the card again after this long.
+_CARD_RETRY_SECONDS = 300
+_card_full_until = None  # time.monotonic() of that next try; None while the card has room.
 # (stored embedding dim, torch-free resolved models.clip[_legacy] block). Keyed
 # rather than bare, which is what lets the embedding-less answer be cached too --
 # see _resolve_clip_config.
@@ -203,9 +209,11 @@ def _reset_clip_config_cache():
 def _reset_text_encoder_cache():
     """Clear the loaded text encoder, the resolved-config cache and the candidate cache together.
 
-    Must be called wherever `_text_encoder` itself is reset, so a
+    Must be called wherever the next encoder may be another model, so a
     `_resolve_clip_config()` answer, or a candidate set ranked by the old
-    encoder, never outlives the encoder it was resolved for.
+    encoder, never outlives the encoder it was resolved for. Giving back the
+    memory of an idle encoder, or leaving a full graphics card, loads the same
+    model again and keeps both caches.
     """
     global _text_encoder
     with _text_encoder_lock:
@@ -327,54 +335,103 @@ def search_threshold_default() -> float:
     return min(max(percent, 0.0), 100.0) / 100
 
 
+def _build_text_encoder(clip_config, device):
+    """Load the text encoder that ``clip_config`` names onto ``device``."""
+    import torch
+
+    from utils.device import clear_device_cache
+    from utils.system_memory import release_freed_heap
+    backend = clip_config.get('backend', 'open_clip')
+    model_name = clip_config.get('model_name')
+    if backend == 'transformers':
+        # The text half only, as the scan loads it, but in fp32: moving search
+        # to the scan's fp16 needs its ranking measured again first.
+        from utils.siglip import load_siglip_text_encoder
+        logger.info(f"Loading SigLIP text encoder: {model_name}")
+        model = load_siglip_text_encoder(model_name, device, dtype=torch.float32)
+    else:
+        backend = 'open_clip'
+        import open_clip
+        pretrained = clip_config.get('pretrained', 'openai')
+        logger.info(f"Loading CLIP text encoder: {model_name}")
+        model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained, device=device)
+        model.eval()
+        # A query only uses the text half. Dropped after the load rather than
+        # built on the CPU first, which would hold model and checkpoint in RAM.
+        del model.visual
+        clear_device_cache(device)
+        # A second load takes its tensors from the heap, where the dropped half would stay.
+        release_freed_heap()
+    return {'backend': backend, 'model': model, 'model_name': model_name, 'device': device}
+
+
 def _load_text_encoder(mps_deadline=None):
     """Load and cache the text encoder matching the stored embeddings."""
-    global _text_encoder
-    if _text_encoder is not None:
+    global _text_encoder, _card_full_until
+    card_full = _card_full_until is not None and time.monotonic() < _card_full_until
+    if _text_encoder is not None and (card_full or _card_full_until is None):
         return _text_encoder
-
-    import torch
 
     clip_config = _resolve_clip_config()
 
-    from utils.device import get_device
-    device = get_device()
-    backend = clip_config.get('backend', 'open_clip')
-    model_name = clip_config.get('model_name')
+    from utils.device import get_device, is_out_of_memory_error
+    device = 'cpu' if card_full else get_device()
+    kept = _text_encoder  # The CPU encoder that works, when the card is only tried again.
 
     wait = _MPS_WAIT_SECONDS if mps_deadline is None else max(0, mps_deadline - time.monotonic())
-    with accelerator_lock(device, wait):
-        if backend == 'transformers':
-            # Deliberately fp32 and NOT routed through utils.siglip
-            # (which loads fp16 on CUDA): this is the text-only query encoder, it
-            # lives for the API process outside the scan's VRAM planner, and it
-            # must be re-measured against search ranking before it is ever moved
-            # onto the shared helper. The single-site test in
-            # tests/test_siglip_loader.py allow-lists this file for that reason.
-            from transformers import AutoModel
-            logger.info(f"Loading SigLIP text encoder: {model_name}")
-            model = AutoModel.from_pretrained(model_name, dtype=torch.float32).to(device)
-            model.eval()
-            _text_encoder = {
-                'backend': 'transformers',
-                'model': model,
-                'model_name': model_name,
-                'device': device,
-            }
-        else:
-            import open_clip
-            pretrained = clip_config.get('pretrained', 'openai')
-            logger.info(f"Loading CLIP text encoder: {model_name}")
-            model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained, device=device)
-            model.eval()
-            _text_encoder = {
-                'backend': 'open_clip',
-                'model': model,
-                'model_name': model_name,
-                'device': device,
-            }
-
+    try:
+        with accelerator_lock(device, 0 if kept else wait):
+            try:
+                _text_encoder = _build_text_encoder(clip_config, device)
+                if not card_full:
+                    _card_full_until = None
+                return _text_encoder
+            except Exception as ex:
+                if kept is None and (device == 'cpu' or not is_out_of_memory_error(ex)):
+                    raise
+                _use_cpu_for_a_while(device, ex)
+            # After the except block, which drops the exception and the half-loaded model with it.
+            _clear_card(device)
+            if kept is None:
+                _text_encoder = _build_text_encoder(clip_config, 'cpu')
+    except AcceleratorBusy:
+        if kept is None:
+            raise
     return _text_encoder
+
+
+def _use_cpu_for_a_while(device, reason):
+    """Leave the card alone until ``_CARD_RETRY_SECONDS`` have passed."""
+    global _card_full_until
+    _card_full_until = time.monotonic() + _CARD_RETRY_SECONDS
+    # Formatted here: a log record that kept the exception would keep the model it was raised in.
+    logger.warning(f"The search encoder cannot use {device} now, using the CPU: {reason}")
+
+
+def _clear_card(device):
+    """Give back what an encoder held on ``device``, also if reference cycles still hold it."""
+    from utils.device import clear_device_cache
+    gc.collect()
+    clear_device_cache(device)
+
+
+def _leave_full_card(device, reason):
+    """Drop an encoder that ran out of memory on ``device``; the next load takes the CPU."""
+    global _text_encoder
+    with _text_encoder_lock, accelerator_lock(device, _MPS_WAIT_SECONDS):
+        if _text_encoder is not None and _text_encoder['device'] == device:
+            _use_cpu_for_a_while(device, reason)
+            _text_encoder = None
+        _clear_card(device)
+
+
+def _drop_text_encoder():
+    global _text_encoder
+    _text_encoder = None
+
+
+text_encoder_model = register_idle_model(
+    'search encoder', lambda: _text_encoder and _text_encoder['device'], _drop_text_encoder)
 
 
 def _encode_text(query: str) -> np.ndarray:
@@ -382,6 +439,7 @@ def _encode_text(query: str) -> np.ndarray:
     return _encode_texts([query])[0]
 
 
+@text_encoder_model.use()
 def _encode_texts(queries: list[str]) -> np.ndarray:
     """Encode a batch of text queries into normalized embeddings.
 
@@ -391,7 +449,31 @@ def _encode_texts(queries: list[str]) -> np.ndarray:
     similarities to noise) is allowed to live, per that function's own
     docstring. No partial re-implementation is kept here "for speed."
     """
-    from models.tagger import encode_text_prompts
+    from utils.device import is_out_of_memory_error
+
+    enc, deadline = _ready_text_encoder()
+    device = enc['device']
+    embeddings = reason = None
+    try:
+        embeddings = _run_text_encoder(enc, queries, deadline)
+    except Exception as ex:
+        if device == 'cpu' or not is_out_of_memory_error(ex):
+            raise
+        reason = str(ex)
+    # After the except block, which drops the exception and its hold on the encoder.
+    del enc
+    if embeddings is None:
+        _leave_full_card(device, reason)
+        return _encode_texts(queries)
+    if device != 'cpu' and _card_full_until is not None:
+        # Another search left the card meanwhile: only now can its memory be given back.
+        with suppress(AcceleratorBusy), accelerator_lock(device, _MPS_WAIT_SECONDS):
+            _clear_card(device)
+    return embeddings
+
+
+def _ready_text_encoder():
+    """The loaded encoder, and until when its caller may wait for MPS (None: no limit yet)."""
     from utils.device import get_device
 
     cached = _text_encoder
@@ -401,9 +483,14 @@ def _encode_texts(queries: list[str]) -> np.ndarray:
     if not _text_encoder_lock.acquire(timeout=wait):
         raise AcceleratorBusy('MPS is busy loading the search encoder')
     try:
-        enc = _load_text_encoder(deadline)
+        return _load_text_encoder(deadline), deadline
     finally:
         _text_encoder_lock.release()
+
+
+def _run_text_encoder(enc, queries, deadline):
+    from models.tagger import encode_text_prompts
+
     wait = _MPS_WAIT_SECONDS if deadline is None else max(0, deadline - time.monotonic())
     with accelerator_lock(enc['device'], wait):
         text_features = encode_text_prompts(

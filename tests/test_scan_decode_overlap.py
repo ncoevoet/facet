@@ -678,6 +678,20 @@ class TestDecodeFailure:
         assert not [t for t in threading.enumerate() if t.name.startswith('test-decode')]
         assert not [e for e in proc._test_log if isinstance(e, tuple) and e[0] == 'infer']
 
+    def test_a_chunk_without_a_readable_photo_unloads_group_zero_and_runs_no_pass(
+            self, monkeypatch):
+        manager = _Manager()
+        proc = _processor(manager, [['clip'], ['insightface']], monkeypatch, chunk=2)
+        monkeypatch.setattr(proc, '_load_images',
+                            lambda paths, stop_event=None, report_error=None: {})
+
+        proc.process_directory(PATHS[:2], show_progress=False)
+
+        events = manager.events
+        assert ('load', 'insightface') not in events
+        assert events.index(('unload', 'clip')) < events.index(('unload_all',))
+        assert not [e for e in proc._test_log if isinstance(e, tuple) and e[0] == 'infer']
+
     def test_the_decode_executor_is_shut_down_and_its_thread_ends_after_a_normal_scan(
             self, monkeypatch):
         manager = _Manager()

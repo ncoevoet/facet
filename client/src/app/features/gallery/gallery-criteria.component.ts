@@ -424,7 +424,7 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.person_id) {
       const ids = f.person_id.split(',').filter(Boolean);
       for (const pid of ids) {
-        const person = this.store.persons().find(p => String(p.id) === pid);
+        const person = this.store.knownPersons().find(p => String(p.id) === pid);
         const name = person?.name || `#${pid}`;
         chips.push({ id: `person_${pid}`, labelKey: 'gallery.person', value: name, clearKeys: [`person_${pid}`], personId: Number(pid) });
       }

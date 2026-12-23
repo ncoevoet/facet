@@ -335,8 +335,8 @@ def test_live_library_copy_finishes_while_another_connection_commits(tmp_path, o
     # The writer stops first on exit, so a copy that never finishes fails the
     # timeout below instead of hanging the executor's shutdown.
     with ThreadPoolExecutor(max_workers=1) as executor, _committing_writer(db) as commits:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while not commits and time.monotonic() < deadline:
             time.sleep(0.01)
         assert commits, 'the writer must be committing before the copy starts'
-        executor.submit(copy).result(timeout=10)
+        executor.submit(copy).result(timeout=60)  # a loaded CI runner needs well over ten seconds

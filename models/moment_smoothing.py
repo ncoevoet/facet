@@ -12,7 +12,7 @@ import numpy as np
 from scipy.special import logsumexp
 
 _EPS = 1e-9
-_DEFAULT_SEGMENT_GAP_SECONDS = 6 * 3600
+SEGMENT_GAP_SECONDS = 6 * 3600
 
 
 def _transition_matrix(n, stay_prob, forward_bias, floor=0.01):
@@ -25,13 +25,16 @@ def _transition_matrix(n, stay_prob, forward_bias, floor=0.01):
     return matrix / matrix.sum(axis=1, keepdims=True)
 
 
-def _segment_ranges(timestamps, gap_seconds):
-    """Split the timeline into (start, end) ranges on large capture-time gaps."""
+def segment_ranges(timestamps, gap_seconds=SEGMENT_GAP_SECONDS):
+    """Split the timeline into (start, end) ranges on large capture-time gaps.
+
+    Nothing says how far a frame without a timestamp is from a dated one, so they never share a range.
+    """
     ranges = []
     start = 0
     for i in range(1, len(timestamps)):
         a, b = timestamps[i - 1], timestamps[i]
-        if a is not None and b is not None and (b - a).total_seconds() > gap_seconds:
+        if (a is None) != (b is None) or (a is not None and (b - a).total_seconds() > gap_seconds):
             ranges.append((start, i))
             start = i
     ranges.append((start, len(timestamps)))
@@ -82,7 +85,7 @@ def _viterbi(log_emit, log_trans):
     return path
 
 
-def smooth(prob_vectors, timestamps, transitions, segment_gap_seconds=_DEFAULT_SEGMENT_GAP_SECONDS):
+def smooth(prob_vectors, timestamps, transitions, segment_gap_seconds=SEGMENT_GAP_SECONDS):
     """Viterbi-smooth per-frame moment probabilities along the timeline.
 
     Args:
@@ -93,7 +96,8 @@ def smooth(prob_vectors, timestamps, transitions, segment_gap_seconds=_DEFAULT_S
             ``weight``. ``weight=0`` makes the output identical to per-frame
             argmax (transitions contribute nothing).
         segment_gap_seconds: shoots separated by a gap this large are smoothed
-            independently so one event's order can't bleed into another's.
+            independently so one event's order can't bleed into another's, and so
+            are frames without a timestamp.
 
     Returns:
         list parallel to the input: ``(moment_index, confidence)`` for usable
@@ -115,7 +119,7 @@ def smooth(prob_vectors, timestamps, transitions, segment_gap_seconds=_DEFAULT_S
     weight = float(transitions.get('weight', 0.5))
     log_trans = weight * np.log(_transition_matrix(m, stay, forward) + _EPS)
 
-    for start, end in _segment_ranges(timestamps, segment_gap_seconds):
+    for start, end in segment_ranges(timestamps, segment_gap_seconds):
         idxs = [i for i in range(start, end) if prob_vectors[i] is not None]
         if not idxs:
             continue
