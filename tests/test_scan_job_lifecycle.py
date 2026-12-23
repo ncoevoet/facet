@@ -337,7 +337,7 @@ def library(pipeline, tmp_path, monkeypatch):
             conn.commit()
 
     def save(scorer, paths, on_conflict):
-        saved = [p for p in paths[:lib.saves] if os.path.basename(p) != 'damaged.jpg']
+        saved = [p for p in sorted(paths)[:lib.saves] if os.path.basename(p) != 'damaged.jpg']
         sql("INSERT INTO photos (path, filename, config_version, scanned_at) VALUES (?, ?, ?, datetime('now')) "
             f"ON CONFLICT(path) DO {on_conflict}",
             [(os.path.realpath(p), os.path.basename(p), scorer.config.version_hash) for p in saved])
@@ -623,11 +623,7 @@ def test_a_finishing_run_stopped_with_ctrl_c_is_tried_again(library):
     (('--force',), ('--force', '--resume'), 'Scan again with --force --resume: it scores the photos that are left'),
     (('--force', '--resume'), ('--force', '--resume'),
      'Scan again with --force --resume: it skips only the photos scored by this run, not those scored before it'),
-    (FORCE_SINCE, FORCE_SINCE, 'Scan again with the same --force-since: it scores the photos that are left'),
-    (('--pass', 'faces', '--force'), ('--pass', 'faces', '--force'),
-     'Scan again with the same options: the pass starts from the beginning'),
-    (('--pass', 'faces', *FORCE_SINCE), ('--pass', 'faces', *FORCE_SINCE),
-     'Scan again with the same options: the pass starts from the beginning'),
+    (FORCE_SINCE, FORCE_SINCE, 'Scan again with the same options: it takes the photos never scanned or last scanned before the --force-since date'),
     (('--retry-failed',), ('--retry-failed', 'all'),
      'Scan again with --retry-failed all: it tries every recorded failure again'),
     (('--ai-edit',), None, None),
@@ -659,7 +655,31 @@ def test_the_scan_the_interrupt_message_names_does_what_it_promises(library, mon
     library.saves = None
     library.scan(*again)
     both = {'a.jpg', 'b.jpg'}
-    assert set(library.scored) == (both if promise.endswith(('beginning', 'again')) else both - first)
+    assert set(library.scored) == (both if promise.endswith('again') else both - first)
+    assert library.steps == LIBRARY_STEPS
+
+
+@pytest.mark.parametrize('options, promise', [
+    (('--force',), 'the pass starts from the beginning'),
+    (('--force', '--resume'), 'the pass skips only the photos this run added to the library'),
+    (FORCE_SINCE, 'it takes the photos never scanned or last scanned before the --force-since date'),
+    (('--force', '--resume', *FORCE_SINCE), 'it takes the photos never scanned or last scanned before the --force-since date'),
+], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else '')
+def test_a_stopped_pass_over_old_and_new_photos_does_what_its_message_says(library, caplog, options, promise):
+    scanned_before(library)
+    library.add('c.jpg', 'd.jpg')
+    library.saves = 3  # The two photos the library has already, and a new one.
+    options = ('--pass', 'faces', *options)
+    with caplog.at_level('INFO', logger='facet'):
+        library.stopped_scan('scoring', KeyboardInterrupt, *options)
+    line, = [m for m in caplog.messages if m.startswith('Interrupted')]
+    assert library.scored == ['a.jpg', 'b.jpg', 'c.jpg']
+
+    library.saves = None
+    library.scan(*options)
+    # Only a pass that starts over does the new photo again.
+    assert library.scored == ['a.jpg', 'b.jpg', *['c.jpg'] * ('from the beginning' in line), 'd.jpg']
+    assert line.endswith(f'did not run. Scan again with the same options: {promise}, then runs these steps.')
     assert library.steps == LIBRARY_STEPS
 
 
@@ -685,6 +705,19 @@ def test_a_scan_that_saves_nothing_finishes_the_steps_too_and_still_exits_4(libr
     assert library.exit_code() == SAVED_NOTHING_EXIT_CODE
     assert library.steps == []
     assert library.runs()[3:] == [SAVED_NOTHING]
+
+
+@pytest.mark.parametrize('damaged', [False, True], ids=['no new files', 'saved nothing'])
+def test_finished_steps_whose_outcome_cannot_be_stored_exit_1(library, monkeypatch, caplog, damaged):
+    if damaged:
+        library.add('damaged.jpg')
+    library.stopped_scan('bursts')
+    with monkeypatch.context() as patch:
+        patch.setattr(ScanRun, 'finish_job', lambda run, status: False)
+        assert library.exit_code() == ERROR_EXIT_CODE == 1
+    assert library.steps == LIBRARY_STEPS
+    assert 'Scan job outcome could not be reliably recorded' in caplog.text
+    assert library.runs()[-1] == ('post-scan', 0, 'completed', 'running', 'done')
 
 
 def test_a_scan_that_saves_nothing_after_a_completed_one_only_exits_4(library, caplog):

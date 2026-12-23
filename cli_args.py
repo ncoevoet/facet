@@ -118,7 +118,7 @@ Configuration:
     scan_group.add_argument('--resume', action='store_true',
                         help='Resume an interrupted/failed scan run (without paths, use the latest run '
                              'with reusable directories; with --force, skip files already re-scored since '
-                             'that run started)')
+                             'that run started, or with --pass only the photos it added)')
     from processing.scan_retry import retry_scope
     scan_group.add_argument('--retry-failed', nargs='?', const='last', type=retry_scope, metavar='last|all|RUN_ID',
                         help='Re-process failed files from the last run, all runs, or an exact run ID; '

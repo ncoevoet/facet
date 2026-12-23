@@ -1845,6 +1845,13 @@ def _scan_writes_to_library(args):
     return not args.dry_run
 
 
+def _record_outcome(lifecycle, status):
+    """Close the job; an outcome that cannot be stored is a failure (exit 1)."""
+    if not lifecycle.finish(status):
+        logger.error('Scan job outcome could not be reliably recorded')
+        raise SystemExit(ERROR_EXIT_CODE)
+
+
 def _run_scan(args, resumed_run):
     """Track the complete pipeline while the caller holds LibraryLock."""
     from processing.scan_state import ScanJobLifecycle
@@ -1855,9 +1862,7 @@ def _run_scan(args, resumed_run):
     except BaseException as exc:
         lifecycle.finish('interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed')
         raise
-    if not lifecycle.finish('completed' if completed else 'interrupted'):
-        logger.error('Scan job outcome could not be reliably recorded')
-        raise SystemExit(ERROR_EXIT_CODE)
+    _record_outcome(lifecycle, 'completed' if completed else 'interrupted')
     return completed
 
 
@@ -1894,10 +1899,14 @@ def _interrupted_message(args):
         return kept
     if args.retry_failed:
         again = "Scan again with --retry-failed all: it tries every recorded failure again"
-    elif args.single_pass_name and (args.force or args.force_since):
-        again = "Scan again with the same options: the pass starts from the beginning"
     elif args.force_since:
-        again = "Scan again with the same --force-since: it scores the photos that are left"
+        again = ("Scan again with the same options: it takes the photos never scanned "
+                 "or last scanned before the --force-since date")
+    elif args.single_pass_name and args.force and args.resume:
+        # A pass keeps the scanned_at of photos that have a row already, so --resume does those again.
+        again = "Scan again with the same options: the pass skips only the photos this run added to the library"
+    elif args.single_pass_name and args.force:
+        again = "Scan again with the same options: the pass starts from the beginning"
     elif args.force and args.resume:
         again = "Scan again with --force --resume: it skips only the photos scored by this run, not those scored before it"
     elif args.force:
@@ -2444,7 +2453,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         # A photo that fails every time is new to every scan: without this, the
         # library-wide steps an earlier scan left undone would never run.
         if _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
-            lifecycle.finish('completed')
+            _record_outcome(lifecycle, 'completed')
             lifecycle.attach(None)  # The exit code below is this scan's, not the outcome of the steps.
         exit(SAVED_NOTHING_EXIT_CODE)
 
