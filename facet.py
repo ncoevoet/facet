@@ -1075,6 +1075,7 @@ LIBRARY_JOB_ARGS = (
     'apply_recommendations',
     'backfill_clipping',
     'backfill_exif_meta',
+    'backfill_composition',
     'backfill_focal_35mm',
     'cluster_faces_force',
     'cluster_faces_incremental',
@@ -3717,7 +3718,7 @@ def main():
             ("--detect-duplicates", "Duplicate detection (pHash)"),
             iqa_step,
             ("--recompute-saliency", "Subject saliency (BiRefNet)"),
-            ("--recompute-composition-cpu", "Rule-based composition"),
+            ("--backfill-composition", "Missing composition values"),
             ("--recompute-burst", "Burst detection grouping"),
             ("--detect-sequences", "Exposure-bracket sets from stored EXIF"),
             ("--recompute-blinks", "Blink detection from landmarks"),
@@ -3757,10 +3758,10 @@ def main():
         logger.info("Face extraction complete.")
         exit()
 
-    # Recompute composition scores using rule-based analysis (CPU only)
-    if args.recompute_composition_cpu:
+    # Rule-based composition (CPU only): rewrite every photo, or fill the gaps only
+    if args.recompute_composition_cpu or args.backfill_composition:
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
-        scorer.recompute_composition_scores()
+        scorer.recompute_composition_scores(missing_only=not args.recompute_composition_cpu)
         exit()
 
     # Recompute composition with SAMP-Net (requires GPU)

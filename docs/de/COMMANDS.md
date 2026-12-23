@@ -205,8 +205,9 @@ Diese Befehle aktualisieren Metriken oder leiten neue Daten ab, ohne die vollst�
 | `python facet.py --detect-junk` | Screenshots, Dokumente, Belege, Memes und Folien kennzeichnen (läuft nach jedem Scan) |
 | `python facet.py --recompute-junk` | `junk_kind` für die gesamte Bibliothek neu bewerten |
 | `python facet.py --recompute-saliency [Pfade]` | `[GPU]` Motiv-Salienz aus gespeicherten Thumbnails neu berechnen; `--force` wiederholt alle. Pfade (Dateien oder Ordner) beschränken die Neuberechnung auf die darunter gespeicherten Fotos |
-| `python facet.py --recompute-composition-cpu` | Komposition regelbasiert neu berechnen (CPU, beliebiges Profil) |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` Komposition mit SAMP-Net neu berechnen |
+| `python facet.py --recompute-composition-cpu` | Kompositionswert, Führungslinien und Kraftpunkte aller Fotos regelbasiert aus den gespeicherten Thumbnails neu berechnen (CPU, beliebiges Profil). **Ersetzt die Kompositionswerte von SAMP-Net**; `--recompute-composition-gpu` stellt sie wieder her |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` Kompositionswert und -muster aller Fotos mit SAMP-Net aus den gespeicherten Thumbnails neu berechnen; läuft auch auf der CPU, langsamer. Führungslinien und Kraftpunkte bleiben unverändert |
+| `python facet.py --backfill-composition` | Fehlende Kompositionswerte aus den gespeicherten Thumbnails ergänzen; ein von einem Scan gemessener Wert wird nie ersetzt. Läuft in `--upgrade-db` |
 | `python facet.py --recompute-iqa` | `[GPU]` Fehlende TOPIQ-IAA-, NR-Face- und LIQE-Scores aus gespeicherten Thumbnails füllen. Läuft auf allen Profilen; auf der CPU (`legacy`) deutlich langsamer. Verarbeitet in Batches, der Speicherbedarf bleibt auch bei großen Bibliotheken konstant; kann gefahrlos unterbrochen und erneut gestartet werden. Füllt auch Q-ReAlign, wenn [`iqa_extended.qrealign` eingeschaltet ist](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Text im Bild in `ocr_text` lesen, damit die Suche ihn findet (optional, siehe Hinweis) |
 | `python facet.py --recompute-text` | OCR für die gesamte Bibliothek erneut ausführen |
@@ -258,7 +259,7 @@ Diese Befehle aktualisieren Metriken oder leiten neue Daten ab, ohne die vollst�
 
 **`--detect-sequences`** findet Belichtungsreihen anhand von EXIF, dann Panoramen anhand der Thumbnail-Geometrie, und setzt das Leitbild jeder Serie auf die Basisbelichtung. Es läuft auch in `--upgrade-db`. Die Culling-Ansichten **Belichtungsreihen** / **Panoramen** / **HDR-Panoramen** des Viewers und die Schalter `hide_brackets` / `hide_panoramas` bewirken nichts, bis es gelaufen ist. Jeder Lauf kennzeichnet die gesamte Bibliothek neu; ein erneuter Aufruf (oder `--detect-panoramas`) wählt daher ein neues repräsentatives Bild, nachdem Sie das alte aussortiert haben.
 
-**`--upgrade-db`** migriert das Schema und führt aus: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. Es ist gefahrlos wiederholbar und überspringt schwere Schritte wie Captioning. Außerdem dreht es HEIF-Thumbnails zurück, die pillow-heif 1.6 quer gelegt hat, samt ihrer Gesichter; Originaldateien werden nie beschrieben. HEIF-Dateien, die es nicht lesen kann, werden beim nächsten Lauf erneut versucht.
+**`--upgrade-db`** migriert das Schema und führt aus: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. Es ist gefahrlos wiederholbar, ersetzt nie einen von einem Scan gemessenen Kompositionswert und überspringt schwere Schritte wie Captioning. Außerdem dreht es HEIF-Thumbnails zurück, die pillow-heif 1.6 quer gelegt hat, samt ihrer Gesichter; Originaldateien werden nie beschrieben. HEIF-Dateien, die es nicht lesen kann, werden beim nächsten Lauf erneut versucht.
 
 **`--recompute-silhouette`** liest nur die Datenbank, committet pro Batch und berücksichtigt `--dry-run`.
 
@@ -317,7 +318,7 @@ Die Salienz läuft auf allen Profilen; `legacy` führt sie langsamer auf der CPU
 
 - **Ein fehlgeschlagenes Foto** wird als ERROR protokolliert, und es wird nichts geschrieben. Ein nie bewertetes Foto bleibt NULL und wird vom nächsten `--recompute-saliency` erneut aufgegriffen; eines, das bereits Salienz hatte, behält seine Werte, auch unter `--recompute-saliency --force`. Ein vollständiger Neuscan (etwa `python facet.py --force`) speichert dafür NULL.
 - **Ein Foto ohne Motiv** speichert NULL für Schärfe, Platzierung und Trennung, Prominenz 0.0 und ein NULL-`subject_bbox` (sowie ein NULL-`power_point_score` aus dem Kompositionsschritt). Das ist endgültig; es wird nicht erneut gemessen.
-- **Ältere Zeilen** speicherten stattdessen eine neutrale 5.0. `--recompute-saliency` und `--recompute-composition-cpu` schreiben sie um. `--recompute-saliency` greift auch Fotos auf, die bewertet wurden, bevor `subject_bbox` existierte.
+- **Ältere Zeilen** speicherten stattdessen eine neutrale 5.0. `--recompute-saliency` schreibt sie um, und `--backfill-composition` löscht die der Kraftpunkte, außer bei einem Foto, das seither ein `--pass`-Lauf aktualisiert hat: Es behält sie bis zu einem vollständigen erneuten Scan. `--recompute-saliency` greift auch Fotos auf, die bewertet wurden, bevor `subject_bbox` existierte.
 - Eine optionale NULL-Metrik wird aus dem Gesamtwert ausgeschlossen und ihr Gewicht auf die vorhandenen Metriken verteilt; nur wenn alle fehlen, gilt der neutrale Wert 5.0. Siehe [Bewertungssystem](SCORING.md).
 
 ### Verschlagwortungsmodelle

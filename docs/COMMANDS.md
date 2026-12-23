@@ -205,8 +205,9 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --detect-junk` | Flag screenshots, documents, receipts, memes and slides (runs after every scan) |
 | `python facet.py --recompute-junk` | Re-evaluate `junk_kind` for the whole library |
 | `python facet.py --recompute-saliency [paths]` | `[GPU]` Recompute subject saliency from stored thumbnails; `--force` redoes all. Paths (files or folders) limit the recompute to the photos stored under them |
-| `python facet.py --recompute-composition-cpu` | Recompute composition, rule-based (CPU, any profile) |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` Recompute composition with SAMP-Net |
+| `python facet.py --recompute-composition-cpu` | Recompute the composition score, leading lines and power points of every photo from the stored thumbnails, rule-based (CPU, any profile). **Replaces the SAMP-Net composition scores**; `--recompute-composition-gpu` brings them back |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` Recompute the composition score and pattern of every photo with SAMP-Net from the stored thumbnails; also runs on the CPU, slower. Leading lines and power points stay as they are |
+| `python facet.py --backfill-composition` | Fill missing composition values from the stored thumbnails; a value a scan measured is never replaced. Runs in `--upgrade-db` |
 | `python facet.py --recompute-iqa` | `[GPU]` Fill missing TOPIQ IAA, NR-Face and LIQE scores from stored thumbnails. Runs on every profile; on CPU (`legacy`) it is much slower. Streams in batches, so memory stays flat on large libraries; safe to interrupt and re-run. Also fills Q-ReAlign when [`iqa_extended.qrealign` resolves on](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Read in-image text into `ocr_text` so search finds it (opt-in, see note) |
 | `python facet.py --recompute-text` | Re-run OCR over the whole library |
@@ -258,7 +259,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--detect-sequences`** finds exposure brackets from EXIF, then panoramas from thumbnail geometry, and moves each burst's lead onto its base exposure. It also runs in `--upgrade-db`. The viewer's **Exposure brackets** / **Panoramas** / **HDR panoramas** culling views and the `hide_brackets` / `hide_panoramas` toggles do nothing until it has run. Each run relabels the whole library, so re-running it (or `--detect-panoramas`) picks a new representative frame after you cull the old one.
 
-**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
+**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
 
 **`--recompute-silhouette`** reads only the database, commits per batch and honours `--dry-run`.
 
@@ -317,7 +318,7 @@ Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-sa
 
 - **A failed photo** is logged as an ERROR and nothing is written. A never-scored photo stays NULL and is picked up by the next `--recompute-saliency`; one that already had saliency keeps its values, even under `--recompute-saliency --force`. A full rescan (for example `python facet.py --force`) stores NULL for it.
 - **A photo with no subject** stores NULL sharpness, placement and separation, prominence 0.0, and a NULL `subject_bbox` (and NULL `power_point_score` from the composition step). This is final; it is not measured again.
-- **Older rows** stored a neutral 5.0 instead. `--recompute-saliency` and `--recompute-composition-cpu` rewrite them. `--recompute-saliency` also picks up photos scored before `subject_bbox` existed.
+- **Older rows** stored a neutral 5.0 instead. `--recompute-saliency` rewrites them, and `--backfill-composition` clears the power-point one, except in a photo that a `--pass` run has updated since: it keeps it until a full rescan. `--recompute-saliency` also picks up photos scored before `subject_bbox` existed.
 - A NULL optional metric is left out of the aggregate and its weight is redistributed over the metrics that are present; only when all of them are missing does the aggregate fall back to a neutral 5.0. See [Scoring System](SCORING.md).
 
 ### Tagging Models

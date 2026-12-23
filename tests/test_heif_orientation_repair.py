@@ -26,6 +26,9 @@ ROTATED_HIF = str(__import__('pathlib').Path(__file__).parent / 'fixtures' / 'ca
 UPRIGHT_HIF = str(__import__('pathlib').Path(__file__).parent / 'fixtures' / 'canon_eos_r8_hdr_pq.hif')
 
 
+COMPOSITION = ('comp_score', 'power_point_score', 'leading_lines_score', 'composition_pattern')
+
+
 def _sideways_blob():
     """What the broken decode stored: an upright portrait turned by the extra
     ROTATE_90 (counterclockwise), i.e. lying on its side. White on top, black
@@ -47,12 +50,13 @@ def _seed(db_path):
         'path': ROTATED_HIF, 'filename': 'rotated.hif', 'scanned_at': '2026-01-01 10:00:00',
         'image_width': 800, 'image_height': 600, 'thumbnail': _sideways_blob(),
         'subject_sharpness': 5.0, 'subject_prominence': 5.0, 'subject_placement': 5.0, 'bg_separation': 5.0,
-        'subject_bbox': '[0.1, 0.1, 0.9, 0.9]'})
+        'subject_bbox': '[0.1, 0.1, 0.9, 0.9]', **dict.fromkeys(COMPOSITION, 5.0)})
     # An upright-in-file landscape frame: sideways in the size predicate but
     # nothing wrong with it -- it must be examined and left untouched.
     insert_photo(conn, {
         'path': UPRIGHT_HIF, 'filename': 'upright.hif', 'scanned_at': '2026-02-01 10:00:00',
-        'image_width': 600, 'image_height': 400, 'thumbnail': _sideways_blob(), 'subject_prominence': 4.0})
+        'image_width': 600, 'image_height': 400, 'thumbnail': _sideways_blob(), 'subject_prominence': 4.0,
+        **dict.fromkeys(COMPOSITION, 4.0)})
     # Already upright in the DB (repaired, or scanned correctly): excluded.
     insert_photo(conn, {
         'path': '/x/portrait.hif', 'filename': 'portrait.hif', 'scanned_at': '2026-03-01 10:00:00',
@@ -67,7 +71,7 @@ def _row(db_path, path):
     try:
         row = conn.execute(
             f"SELECT {thumbnail_sql()} AS thumbnail, image_width, image_height, subject_sharpness, subject_prominence, "
-            "subject_placement, bg_separation, subject_bbox FROM photos WHERE path = ?",
+            f"subject_placement, bg_separation, subject_bbox, {', '.join(COMPOSITION)} FROM photos WHERE path = ?",
             (path,)).fetchone()
         return dict(row) if row else None
     finally:
@@ -95,6 +99,33 @@ def test_repairs_the_sideways_row_from_its_thumbnail_alone(tmp_path):
     # Subject metrics scored from the sideways frame are handed to --recompute-saliency.
     assert [after[k] for k in ('subject_sharpness', 'subject_prominence', 'subject_placement',
                                'bg_separation', 'subject_bbox')] == [None] * 5
+    # So are the composition values, to --backfill-composition.
+    assert [after[k] for k in COMPOSITION] == [None] * 4
+
+
+def test_the_backfill_rescores_the_repaired_row_and_the_log_names_the_way_back(tmp_path, caplog):
+    pytest.importorskip("torch")
+    from config.scoring_config import ScoringConfig
+    from config_resolve import defaults_path
+    from processing.scorer import Facet
+
+    db = str(tmp_path / 't.db')
+    _seed(db)
+    with caplog.at_level('INFO', logger='facet.scorer'):
+        fix_double_transposed_heif_thumbnails(db)
+        hints = [r.getMessage() for r in caplog.records if '--recompute-composition-gpu' in r.getMessage()]
+        assert len(hints) == 1 and '--recompute-average' in hints[0]
+        fix_double_transposed_heif_thumbnails(db)   # nothing repaired: no second hint
+    assert len([r for r in caplog.records if '--recompute-composition-gpu' in r.getMessage()]) == 1
+
+    facet = Facet.__new__(Facet)   # bypass the model-loading __init__
+    facet.db_path, facet.config = db, ScoringConfig(defaults_path(), validate=False)
+    facet.recompute_composition_scores(missing_only=True)
+    after = _row(db, ROTATED_HIF)
+    # Two flat halves: no subject box and no line, as a rule-based scan scores them. SAMP-Net's
+    # pattern was read from the sideways frame and stays empty.
+    assert [after[k] for k in COMPOSITION] == [7.0, None, 0.0, None]
+    assert [_row(db, UPRIGHT_HIF)[k] for k in COMPOSITION] == [4.0, 4.0, 4.0, '4.0']
 
 
 def test_leaves_an_upright_in_file_landscape_untouched(tmp_path):
@@ -106,6 +137,7 @@ def test_leaves_an_upright_in_file_landscape_untouched(tmp_path):
     assert after['thumbnail'] == before['thumbnail']
     assert (after['image_width'], after['image_height']) == (600, 400)
     assert after['subject_prominence'] is not None  # untouched row keeps its scores
+    assert None not in [after[k] for k in COMPOSITION]
 
 
 def test_watermark_makes_the_second_run_a_noop(tmp_path):

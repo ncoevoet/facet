@@ -205,8 +205,9 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --detect-junk` | Segnala screenshot, documenti, ricevute, meme e diapositive (eseguito dopo ogni scansione) |
 | `python facet.py --recompute-junk` | Rivaluta `junk_kind` per l'intera libreria |
 | `python facet.py --recompute-saliency [percorsi]` | `[GPU]` Ricalcola la salienza del soggetto dalle miniature memorizzate; `--force` rifà tutto. I percorsi (file o cartelle) limitano il ricalcolo alle foto memorizzate al loro interno |
-| `python facet.py --recompute-composition-cpu` | Ricalcola la composizione, basata su regole (CPU, qualsiasi profilo) |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` Ricalcola la composizione con SAMP-Net |
+| `python facet.py --recompute-composition-cpu` | Ricalcola il punteggio di composizione, le linee guida e i punti di forza di ogni foto dalle miniature memorizzate, basato su regole (CPU, qualsiasi profilo). **Sostituisce i punteggi di composizione di SAMP-Net**; `--recompute-composition-gpu` li ripristina |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` Ricalcola il punteggio e lo schema di composizione di ogni foto con SAMP-Net dalle miniature memorizzate; funziona anche sulla CPU, più lentamente. Le linee guida e i punti di forza restano invariati |
+| `python facet.py --backfill-composition` | Completa i valori di composizione mancanti dalle miniature memorizzate; un valore misurato da una scansione non viene mai sostituito. Viene eseguito in `--upgrade-db` |
 | `python facet.py --recompute-iqa` | `[GPU]` Riempie i punteggi mancanti di TOPIQ IAA, NR-Face e LIQE dalle miniature memorizzate. Attivo su ogni profilo; su CPU (`legacy`) è molto più lento. Elabora per lotti, quindi la memoria resta stabile sulle librerie grandi; si può interrompere e rieseguire in sicurezza. Riempie anche Q-ReAlign quando [`iqa_extended.qrealign` è attivo](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Legge il testo presente nell'immagine in `ocr_text` perché la ricerca lo trovi (opzionale, vedi nota) |
 | `python facet.py --recompute-text` | Riesegue l'OCR sull'intera libreria |
@@ -258,7 +259,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 
 **`--detect-sequences`** trova i bracketing di esposizione dagli EXIF, poi i panorami dalla geometria delle miniature, e porta lo scatto principale di ogni raffica sulla sua esposizione di base. Viene eseguito anche in `--upgrade-db`. Le viste di selezione **Bracketing di esposizione** / **Panorami** / **Panorami HDR** del visualizzatore e gli interruttori `hide_brackets` / `hide_panoramas` non fanno nulla finché non è stato eseguito. Ogni esecuzione rietichetta l'intera libreria, quindi rilanciarlo (o `--detect-panoramas`) sceglie un nuovo fotogramma rappresentativo dopo che hai selezionato il vecchio.
 
-**`--upgrade-db`** migra lo schema ed esegue: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. È sicuro da rieseguire e salta i passaggi pesanti come le didascalie. Raddrizza anche le miniature HEIF lasciate di lato da pillow-heif 1.6, insieme ai loro volti; i file originali non vengono mai scritti. I file HEIF che non riesce a leggere vengono ritentati all'esecuzione successiva.
+**`--upgrade-db`** migra lo schema ed esegue: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. È sicuro da rieseguire, non sostituisce mai un valore di composizione misurato da una scansione e salta i passaggi pesanti come le didascalie. Raddrizza anche le miniature HEIF lasciate di lato da pillow-heif 1.6, insieme ai loro volti; i file originali non vengono mai scritti. I file HEIF che non riesce a leggere vengono ritentati all'esecuzione successiva.
 
 **`--recompute-silhouette`** legge solo il database, conferma a lotti e rispetta `--dry-run`.
 
@@ -317,7 +318,7 @@ La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `-
 
 - **Una foto fallita** viene registrata come ERROR e non viene scritto nulla. Una foto mai valutata resta NULL e viene ripresa dal successivo `--recompute-saliency`; una che aveva già la salienza mantiene i suoi valori, anche con `--recompute-saliency --force`. Una nuova scansione completa (ad esempio `python facet.py --force`) memorizza NULL per essa.
 - **Una foto senza soggetto** memorizza NULL per nitidezza, posizionamento e separazione, prominenza 0.0 e un `subject_bbox` NULL (e `power_point_score` NULL dal passaggio di composizione). È un risultato definitivo; non viene misurata di nuovo.
-- **Le righe più vecchie** memorizzavano invece un 5.0 neutro. `--recompute-saliency` e `--recompute-composition-cpu` le riscrivono. `--recompute-saliency` riprende anche le foto valutate prima che esistesse `subject_bbox`.
+- **Le righe più vecchie** memorizzavano invece un 5.0 neutro. `--recompute-saliency` le riscrive, e `--backfill-composition` cancella quello dei punti di forza, tranne in una foto aggiornata nel frattempo da un'esecuzione con `--pass`: lo mantiene fino a una nuova scansione completa. `--recompute-saliency` riprende anche le foto valutate prima che esistesse `subject_bbox`.
 - Una metrica facoltativa NULL è esclusa dall'aggregato e il suo peso viene redistribuito alle metriche presenti; solo se mancano tutte, l'aggregato usa il valore neutro 5.0. Vedi [Sistema di punteggio](SCORING.md).
 
 ### Modelli di tagging
