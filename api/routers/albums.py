@@ -13,7 +13,7 @@ import time
 from typing import Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from db.preview_versions import attach_preview_versions
 from api.auth import CurrentUser, get_optional_user, require_authenticated, require_edition
@@ -25,7 +25,7 @@ from api.db_helpers import (
     split_photo_tags, attach_person_data_async, format_date, paginate,
     is_access_controlled_install, resolve_hide_defaults, get_preference_columns,
 )
-from api.models.albums import AlbumPhotosResponse, PhotoAlbum, SharedAlbumResponse
+from api.models.albums import AlbumName, AlbumPhotosResponse, PhotoAlbum, SharedAlbumResponse
 from api.models.gallery import BY_PATHS_MISSING_CAP
 from api.page_query import (
     COMPUTED_SORT_COLS, expanded_order_by, page_builder, page_order_by, plan_page, read_steps,
@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 # --- Request models ---
 
 class CreateAlbumRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
+    name: AlbumName
     description: str = ''
     is_smart: bool = False
     smart_filter_json: Optional[str] = None
