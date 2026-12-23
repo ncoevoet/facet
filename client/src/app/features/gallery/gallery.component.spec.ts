@@ -8416,6 +8416,14 @@ describe('GalleryComponent', () => {
       expect((mockStore.viewSnapshot() as { scrollTop: number } | null)?.scrollTop).toBe(640);
     });
 
+    it('snapshots the last scrolled position when the page is destroyed with its DOM already detached', () => {
+      const measure = vi.spyOn(content, 'measureScrollOffset').mockReturnValue(640);
+      (content as unknown as MatSidenavContent).getElementRef().nativeElement.dispatchEvent(new Event('scroll'));
+      measure.mockReturnValue(0);
+      fixture.destroy();
+      expect((mockStore.viewSnapshot() as { scrollTop: number } | null)?.scrollTop).toBe(640);
+    });
+
     it('ignores another gallery being detached', () => {
       mockStore.parkListingReads.mockClear();
       outletMock.detachEvents.next({});

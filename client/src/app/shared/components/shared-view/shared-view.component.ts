@@ -42,6 +42,7 @@ import { PluralKeyPipe } from '../../pipes/plural-key.pipe';
 import { I18N, i18nKeys } from '../../../core/i18n/keys';
 import type { ViewerConfig, SortOption } from '../../../features/gallery/gallery.store';
 import { MarkTonePipe } from '../../pipes/mark-tone.pipe';
+import { AppUpdateButtonComponent } from '../app-update-button/app-update-button.component';
 
 interface FilterOption {
   value: string;
@@ -103,7 +104,7 @@ const HIDE_TOGGLE_KEYS = ['hide_blinks', 'hide_bursts', 'hide_duplicates'] as co
   standalone: true,
   host: { class: 'block h-full' },
   imports: [
-    MarkTonePipe,
+    AppUpdateButtonComponent, MarkTonePipe,
     NgTemplateOutlet, NgClass,
     MatIconModule, MatButtonModule, MatProgressSpinnerModule, MatMenuModule,
     MatSelectModule, MatFormFieldModule, MatSnackBarModule, MatTooltipModule,
@@ -166,6 +167,7 @@ const HIDE_TOGGLE_KEYS = ['hide_blinks', 'hide_bursts', 'hide_duplicates'] as co
             <button mat-icon-button class="shrink-0 ml-auto" (click)="slideshowActive.set(true)" [matTooltip]="I18N.slideshow.start | translate" [attr.aria-label]="I18N.slideshow.start | translate">
               <mat-icon>slideshow</mat-icon>
             </button>
+            <app-update-button />
           </div>
         </div>
       </div>

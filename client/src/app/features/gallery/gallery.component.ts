@@ -1206,6 +1206,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly photoMenu = viewChild(GalleryPhotoMenuComponent);
   private readonly cards = viewChildren(PhotoCardComponent);
 
+  /** Kept from the scroll events: when the page is destroyed its DOM is already detached and measures 0. */
+  private lastScrollTop = 0;
   /** True once the gallery content is scrolled far enough to show the scroll-to-top button. */
   protected readonly showScrollTop = signal(false);
   /** The scroll-to-top FAB applies: scrolled down with no selection card in its corner. */
@@ -2488,7 +2490,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private saveViewSnapshot(): void {
     if (!this.store.photos().length) return;
     this.store.viewSnapshot.set({
-      scrollTop: this.parked ? this.returnTo?.scroll ?? 0 : this.scrollContent()?.measureScrollOffset('top') ?? 0,
+      scrollTop: this.parked ? this.returnTo?.scroll ?? 0 : this.lastScrollTop,
       albumId: this.route.snapshot.paramMap.get('albumId'),
       filterKey: this.store.addressKey(),
       photoSession: this.photoSession,
@@ -3640,7 +3642,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     content.elementScrolled()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
-        this.showScrollTop.set(content.measureScrollOffset('top') > 800);
+        this.lastScrollTop = content.measureScrollOffset('top');
+        this.showScrollTop.set(this.lastScrollTop > 800);
         this.saveCurrentHistoryPosition();
         if (!rafPending) {
           rafPending = true;
