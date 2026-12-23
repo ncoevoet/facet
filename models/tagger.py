@@ -14,6 +14,7 @@ import os
 
 from models.weights import pretrained_model_path
 from utils import bytes_to_embedding
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.tagger")
 
@@ -160,6 +161,7 @@ def _read_vectors(path, key, rows, device):
     except FileNotFoundError:
         pass
     except Exception as e:
+        note_error(e)
         logger.warning("Ignoring the unreadable tag vector cache %s: %s", path, e)
     return None
 
@@ -177,6 +179,7 @@ def _write_vectors(path, key, vectors):
             torch.save({'key': key, 'vectors': stored, 'sha256': _vector_digest(stored)}, out)
         os.replace(temp_path, path)
     except Exception as e:
+        note_error(e)
         logger.debug("Tag vector cache not written to %s: %s", path, e)
         try:
             os.remove(temp_path)
@@ -203,6 +206,7 @@ def encode_vocabulary(model, model_name, backend, device, texts):
         slug = ''.join(c if c.isalnum() else '_' for c in f'{backend}_{model_name}')
         path = pretrained_model_path(f'tag_vectors_{slug}.pt')
     except Exception as e:
+        note_error(e)
         logger.warning("Tag vector cache not used: %s", e)
         return _encode_tokens(model, backend, device, tokens, len(texts))
 
