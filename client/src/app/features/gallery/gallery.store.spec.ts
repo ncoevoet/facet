@@ -1899,6 +1899,31 @@ describe('GalleryStore', () => {
   });
 
   describe('scopeToSet()', () => {
+    it.each([['read', false], ['unreadable', true]])('leaves the hide choice of a newly loaded address alone (config %s)', async (_case, fails) => {
+      const config = () => (fails ? throwError(() => new Error('down')) : of(makeConfig()));
+      apiGet.mockImplementation((path: string) => path === '/config' ? config() : of(makePhotosResponse()));
+      store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+      await store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+      queryParams['hide_bursts'] = 'false';
+
+      await store.loadConfig();
+
+      expect(store.filters().hide_bursts).toBe(false);
+      expect(store.galleryQueryParams()['hide_bursts']).toBe('false');
+      expect(store.takeTransientRestore()).toEqual({});
+    });
+
+    it('keeps the release when a config load is refused', async () => {
+      apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+      store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+      await store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+      let accepted = true;
+      const load = store.loadConfig(() => accepted);
+      accepted = false;
+      expect(await load).toBe(false);
+      expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
+    });
+
     beforeEach(() => {
       apiGet.mockReturnValue(of(makePhotosResponse()));
     });

@@ -1158,14 +1158,20 @@ export class GalleryStore {
       // Overlay query params
       const params = this.route.snapshot.queryParams;
       const merged = applyQueryParams(base, params);
-      this.filters.set(merged);
+      this.replaceFilters(merged);
     } catch {
       // An obsolete failure must not replace a newer visit with defaults.
       if (!current()) return false;
       const params = this.route.snapshot.queryParams;
-      this.filters.set(applyQueryParams({ ...DEFAULT_FILTERS }, params));
+      this.replaceFilters(applyQueryParams({ ...DEFAULT_FILTERS }, params));
     }
     return true;
+  }
+
+  /** Install the filters of another visit. The old one's lift goes: restoring it would write over their own choice. */
+  private replaceFilters(filters: GalleryFilters): void {
+    this.transientDisplay = null;
+    this.filters.set(filters);
   }
 
   private syncReadOwner(owner = this.auth.identity()): void {
