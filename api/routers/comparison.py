@@ -1029,7 +1029,9 @@ def api_comparison_suggest_filters(
 
     config = server_scoring_config()
 
-    # Build photo_data dict for filter evaluation
+    mean_luminance = metrics.get('mean_luminance')
+
+    # Build photo_data dict for filter evaluation (unknown values count as in scoring)
     photo_data = {
         'tags': metrics.get('tags', '') or '',
         'face_count': metrics.get('face_count', 0) or 0,
@@ -1037,7 +1039,7 @@ def api_comparison_suggest_filters(
         'is_silhouette': metrics.get('is_silhouette', 0),
         'is_group_portrait': metrics.get('is_group_portrait', 0),
         'is_monochrome': metrics.get('is_monochrome', 0),
-        'mean_luminance': metrics.get('mean_luminance', 0.5),
+        'mean_luminance': 0.5 if mean_luminance is None else mean_luminance,
         'iso': metrics.get('iso'),
         'shutter_speed': metrics.get('shutter_speed'),
         'focal_length': metrics.get('focal_length'),
@@ -1215,14 +1217,15 @@ def api_comparison_suggest_filters(
                 'message': f'Remove from excluded_tags: {", ".join(found_excluded)}',
             })
 
-    # Format photo values for display
+    # Format photo values for display; a NULL column stays null
+    face_ratio = metrics.get('face_ratio')
+    flags = {key: None if photo_data[key] is None else bool(photo_data[key])
+             for key in ('is_monochrome', 'is_silhouette', 'is_group_portrait')}
     photo_values = {
-        'face_ratio': round(photo_data.get('face_ratio', 0), 4),
-        'face_count': photo_data.get('face_count', 0),
-        'is_monochrome': bool(photo_data.get('is_monochrome', 0)),
-        'is_silhouette': bool(photo_data.get('is_silhouette', 0)),
-        'is_group_portrait': bool(photo_data.get('is_group_portrait', 0)),
-        'mean_luminance': round(photo_data.get('mean_luminance', 0), 4),
+        'face_ratio': None if face_ratio is None else round(face_ratio, 4),
+        'face_count': metrics.get('face_count'),
+        **flags,
+        'mean_luminance': None if mean_luminance is None else round(mean_luminance, 4),
         'iso': photo_data.get('iso'),
         'shutter_speed': photo_data.get('shutter_speed'),
         'focal_length': photo_data.get('focal_length'),

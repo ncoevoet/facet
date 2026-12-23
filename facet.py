@@ -2259,7 +2259,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             _resolved_cache[f] = str(f.resolve())
     # The pipelines resolve each path again (EXIF lookup, chunk lookups, override
     # lookup, result dict); hand them the answers the walk above already paid for.
-    from utils.path_cache import seed_resolved
+    from utils.path_cache import cached_resolve, seed_resolved
     todo_paths = [str(f) for f in todo_list]
     seed_resolved({p: _resolved(f) for p, f in zip(todo_paths, todo_list)})
     raw_paired_files = [f for f in all_files if _raw_paired_with_jpeg(f)]
@@ -2407,6 +2407,10 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     lifecycle.attach(scan_run)
     _scan_t0 = time.time()
 
+    def _on_photo_error(path, stage, error):
+        # Under the path the photo is saved with: a linked folder is walked under another one.
+        scan_run.record_failure(cached_resolve(path), stage, error)
+
     def _on_scan_progress(processed, total):
         scan_run.update_progress(processed)
         elapsed = time.time() - _scan_t0
@@ -2477,7 +2481,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 batch_size=current_settings['batch_size'],
                 num_workers=current_settings['num_workers'],
                 config=scorer.config.config,
-                on_error=scan_run.record_failure,
+                on_error=_on_photo_error,
                 on_progress=_on_scan_progress,
             )
 
@@ -2520,7 +2524,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     num_workers=current_settings['num_workers'],
                     prefetch_multiplier=current_settings.get('prefetch_queue_multiplier', 2),
                     config=scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 processor.process_stream(
@@ -2543,7 +2547,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             if route == 'multi':
                 processor = ChunkedMultiPassProcessor(
                     scorer, model_manager, scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 # The moment and junk steps below encode text prompts. Hand them this
@@ -2564,7 +2568,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     batch_size=proc_settings.get('gpu_batch_size', 16),
                     num_workers=proc_settings.get('num_workers', 4),
                     config=scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 processor.process_files(todo_paths)
@@ -2587,7 +2591,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         gpu_died = bool(calibration_unprocessed) or bool(metrics.get('gpu_thread_died'))
         if gpu_died:
             for path in unprocessed:
-                scan_run.record_failure(path, 'gpu_thread', 'GPU thread exited before this photo was scored')
+                _on_photo_error(path, 'gpu_thread', 'GPU thread exited before this photo was scored')
         recorded = scan_run.finish('failed' if (saved_nothing or gpu_died) else 'completed')
         if not recorded:
             scorer.commit()
@@ -2598,8 +2602,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             logger.error("Scan failed: saved 0 of %d photos (see the model load and pass "
                          "errors above, or `--retry-failed` after fixing them).", len(todo_list))
         elif retry_plan is not None:
-            # Clear only this confirmed source run's old records. Preserve
-            # failures in every other run, including the newly recorded retry.
+            # Clear only this confirmed source run's old records. finish() has cleared
+            # those of the photos saved now; a photo that failed again keeps its others.
             retried = {_resolved(f) for f in todo_list}
             with get_connection(scorer.db_path) as conn:
                 conn.executemany(

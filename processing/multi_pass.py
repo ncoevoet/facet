@@ -839,6 +839,16 @@ class ChunkedMultiPassProcessor:
         self._record_chunk_pixels(images)
         self._submit_decode_ahead(chunk_idx)
 
+        # No readable photo: the loader has reported each one, and a pass would only
+        # fail on the empty batch. A group loaded beside the decode goes back.
+        if not images:
+            if preloaded is not None:
+                unload_start = time.perf_counter()
+                stay = self._keep_loaded if self._keeping and len(self.pass_groups) == 1 else frozenset()
+                self._unload_group(first_group, preloaded, stay)
+                self.metrics['model_unload_time'] += time.perf_counter() - unload_start
+            return
+
         # Track results for each photo
         results: dict[str, dict[str, Any]] = {path: {} for path in paths}
 
