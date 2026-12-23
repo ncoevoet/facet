@@ -1027,7 +1027,7 @@ class TestSmartAlbumParity:
     @pytest.mark.parametrize("filters", [
         {"exclude_tags": "x"}, {"require_tags": "x"}, {"is_silhouette": True}, {"junk_kind": "blurry"},
         {"narrative_moment": "other"}, {"min_rating": 3}, {"min_aggregate": 5},
-        {"hide_bursts": False}, {"hide_rejected": True}, {"gps_lat": 1.0}, {"album_id": 5},
+        {"hide_bursts": False}, {"hide_rejected": True}, {"gps_lat": 1.0, "gps_lng": 2.0, "gps_radius_km": 5}, {"album_id": 5},
     ])
     def test_unsupported_filters_are_refused_and_create_nothing(self, edition, album_photos, filters):
         env, token = edition

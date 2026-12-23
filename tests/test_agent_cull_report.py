@@ -141,7 +141,8 @@ def test_cull_report_basis_names_what_each_block_covers(world):
 def test_cull_report_time_of_day_is_refused_on_the_day_granular_counts(world):
     env, token, _ = world
     result = env.call(token, "cull_report", {"filters": {**SCOPE, "date_from": "1996-06-06 10:00:00"}})
-    assert result["error"] == "invalid_input" and "YYYY-MM-DD" in result["message"]
+    assert result["error"] == "invalid_input"
+    assert [i["field"] for i in result["issues"]] == ["filters.date_from"] and "YYYY-MM-DD" in result["issues"][0]["message"]
 
 
 def test_cull_report_iso_dates_scope_the_totals_and_the_sets_alike(world):
