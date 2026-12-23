@@ -236,6 +236,7 @@ Diese Befehle aktualisieren Metriken oder leiten neue Daten ab, ohne die vollst�
 | `python facet.py --backfill-exif-meta` | Liest Dateigröße, Belichtungskorrektur, Blitz, Weißabgleich, Messmodus, Künstler und Copyright per exiftool neu ein, für Fotos, deren Dateigröße noch leer ist, ohne neue Bewertung. Erfordert exiftool; fortsetzbar (Commit alle 500 Fotos); Dateien, die exiftool nicht lesen kann, bleiben leer und werden gezählt (siehe `python database.py --cleanup-missing-photos`) |
 | `python facet.py --backfill-focal-35mm` | 35-mm-äquivalente Brennweite aus EXIF nachfüllen, wo sie fehlt |
 | `python facet.py --backfill-clipping` | Beschnitt-Prozentsätze pro Kanal aus gespeicherten Histogrammen ableiten (fortsetzbar) |
+| `python facet.py --backfill-raw-companions [PATH]` | Erfasst, neben welchen JPEG/HEIF-Fotos eine gleichnamige RAW-Datei liegt (der Galeriefilter *Mit RAW-Begleitdatei*). Listet jeden Ordner einmal auf und dekodiert kein Bild. Mit PATH nur Fotos in diesem Ordner oder darunter (ein relativer Pfad funktioniert). Eine bestehende Bibliothek braucht einen Scan oder diesen Befehl, bevor der Filter etwas findet |
 | `python facet.py --recompute-silhouette` | `is_silhouette` mit der gesichtsbezogenen Regel neu ableiten (siehe Hinweis) |
 | `python facet.py --repair-int-columns` | Gebrochene Werte runden, die ein externer EXIF-Schreiber in Ganzzahlspalten (etwa ISO) gespeichert hat |
 | `python facet.py --repair-neutral-iqa` | Die vor 1.20 gespeicherten falschen neutralen 5.0-IQA-Scores löschen (siehe Hinweis) |

@@ -10,7 +10,7 @@ from typing_extensions import TypeAliasType
 
 from api.models.common import SQLITE_MAX_INT
 from api.models.gallery import GalleryParams
-from utils.file_types import FILE_TYPES, RAW_COMPANION_VALUES
+from utils.file_types import FILE_TYPES, RAW_COMPANION_VALUES, parse_file_types
 
 # The id of a person, face, album or snapshot. SQLite cannot take a larger one.
 RowId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
@@ -154,7 +154,7 @@ FilterTrue = TypeAliasType("FilterTrue", Optional[Annotated[
 def _known_file_types(value: str) -> str:
     if value and not all(token.strip().lower() in FILE_TYPES for token in value.split(",")):
         raise ValueError(f"not a comma-separated list of {', '.join(FILE_TYPES)}")
-    return value
+    return ",".join(parse_file_types(value))
 
 
 # The gallery ignores a value of these two it does not know and lists everything, so both filter models refuse it.

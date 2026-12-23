@@ -63,6 +63,12 @@ describe('PhotoMetricsTabsComponent', () => {
     expect(row?.textContent).toContain('DSC07625.ARW');
   });
 
+  it('shows the EXIF tab for a photo whose only EXIF fact is its RAW companion', () => {
+    render(makePhoto({ ...NO_EXIF, raw_companion: 'DSC1.ARW' }));
+    expect(fixture.nativeElement.querySelector('app-photo-metric-section[kind="exif"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-test="raw-companion"]')?.textContent).toContain('DSC1.ARW');
+  });
+
   it('says only that there is a RAW companion when its name is withheld', () => {
     localStorage.setItem(TAB_KEY, 'exif');
     render(makePhoto({ camera_model: 'ILCE-7M4', raw_companion: 'yes' }));

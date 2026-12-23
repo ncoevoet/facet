@@ -58,6 +58,7 @@ EXPECTED_REGISTRY = {
         f"date_taken ASC, path, {_C}, camera_model, focal_length, f_stop, shutter_speed, iso, "
         "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, thumbnail_bytes",
     'idx_gallery_category': f"category, aggregate DESC, path, {_C}",
+    'idx_gallery_raw_companion': f"raw_companion, aggregate DESC, path, {_C}",
     'idx_gallery_camera': f"camera_model, aggregate DESC, path, {_C}, lens_model",
     'idx_star_rating_path': "star_rating DESC, path",
     'idx_gallery_iaa_asc': f"(aesthetic_iaa IS NULL), aesthetic_iaa, path, {_C}",

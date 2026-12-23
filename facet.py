@@ -111,6 +111,7 @@ from metric_columns import JSON_LEGACY_SCORE_COLUMNS, JSON_SCORE_COLUMNS
 from utils.image_loading import (
     RAW_EXTENSIONS, HEIF_EXTENSIONS, JPEG_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS,
 )
+from utils.file_types import find_raw_companions, read_listing, record_raw_companions
 from utils.exit_codes import (
     SUCCESS_EXIT_CODE, ERROR_EXIT_CODE, USAGE_EXIT_CODE, COPY_KEEPERS_FAILED_EXIT_CODE,
     LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE,
@@ -269,7 +270,7 @@ def _has_utf8_form(path_str):
     return True
 
 
-def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False):
+def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listings=None):
     """Collect scannable image files under ``photo_paths`` (files or directories).
 
     Walk roots are never pruned; only their descendant directories are, by the
@@ -282,6 +283,9 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False):
     real path may differ (see ``_walk_scan_folders``) or that have no UTF-8 form.
     The last maps path strings to file sizes; it is empty unless ``with_sizes`` and when a
     drive answers too slowly, and a file whose size is unknown is left out.
+
+    ``listings``, a dict of the caller's, receives the ``FolderListing`` of every folder walked.
+    It also names the RAWs that ``skip_raw`` keeps out of ``files``.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
     if scanning_settings.get('skip_raw', False):
@@ -337,6 +341,8 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False):
                 # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
+                if listings is not None:
+                    listings[root] = read_listing(entry for entry, _ in files)
                 for entry, may_differ in files:
                     p = Path(root) / entry.name
                     if p.suffix.lower() in valid_suffixes:
@@ -427,12 +433,12 @@ def _maybe_detect_duplicates(scorer):
         logger.warning("Duplicate detection failed (non-fatal)", exc_info=True)
 
 
-def _record_scan_raw_companions(all_files, resolved, args):
+def _record_scan_raw_companions(all_files, resolved, args, listings):
     """Record each scanned JPEG/HEIF's same-stem RAW companion (``photos.raw_companion``).
 
-    Taken here, beside the RAW+JPEG pairing decision, from a listing of each
-    folder (``utils.file_types.find_raw_companions``) rather than from
-    ``all_files``: a single-file or ``--retry-failed`` scan does not hold the
+    Taken from the listings of the walk (``_gather_scan_files``) rather than from
+    ``all_files``, which lacks the RAWs under ``skip_raw``. A folder the walk did not
+    list is listed now: a single-file or ``--retry-failed`` scan does not hold the
     folder's RAWs. Rows that already exist are updated now -- a RAW added or
     deleted since their scan is picked up even when nothing new is scored --
     and the values are returned for the scorer, so a new row is inserted with its
@@ -440,13 +446,12 @@ def _record_scan_raw_companions(all_files, resolved, args):
     """
     if args.dry_run:
         return {}
-    from utils.file_types import find_raw_companions, record_raw_companions
-    companions = find_raw_companions(path for path in map(resolved, all_files) if _has_utf8_form(path))
+    companions = find_raw_companions(
+        (path for path in map(resolved, all_files) if _has_utf8_form(path)), listings)
     if not companions:
         return {}
     with get_connection(args.db, row_factory=False) as conn:
         changed = record_raw_companions(conn, companions)
-        conn.commit()
     with_raw = sum(1 for v in companions.values() if v)
     logger.info("RAW companions: %d of %d JPEG/HEIF files have a RAW beside them (%d rows updated).",
                 with_raw, len(companions), changed)
@@ -2230,12 +2235,13 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                         or args.single_pass_name or args.ai_edit)
 
     # 1. Gather files recursively from subfolders (or single files)
+    listings = {}
     if retry_plan is not None:
         all_files, dead_roots, sizes = retry_plan_paths(retry_plan), [], {}
         doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
         all_files, dead_roots, doubtful, sizes = _gather_scan_files(
-            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited)
+            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited, listings=listings)
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
@@ -2378,7 +2384,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 raw_paired_already_rowed,
             )
 
-    raw_companions = _record_scan_raw_companions(all_files, _resolved, args)
+    raw_companions = _record_scan_raw_companions(all_files, _resolved, args, listings)
 
     logger.info("Found %d total, processing %d new or edited files.", len(all_files), len(todo_list))
 
@@ -3577,12 +3583,12 @@ def main():
         exit()
 
     # Record same-stem RAW companions of JPEG/HEIF rows (folder listings only)
-    # (bare flag = the whole library, True; with a value = that path prefix)
+    # (bare flag = the whole library, True; with a value = at or under that folder)
     if args.backfill_raw_companions:
         from utils.file_types import backfill_raw_companions
         init_database(args.db)
-        prefix = '' if args.backfill_raw_companions is True else args.backfill_raw_companions
-        backfill_raw_companions(args.db, path_prefix=prefix)
+        folder = '' if args.backfill_raw_companions is True else args.backfill_raw_companions
+        backfill_raw_companions(args.db, folder)
         exit()
 
     # Re-derive the face-aware silhouette flag from stored thumbnails + face boxes

@@ -1517,7 +1517,7 @@
         "quality_tier": "Nivel de calidad derivado de la puntuación agregada: excelente, buena, aceptable o baja.",
         "color_temp": "Dominante de color general de la foto: cálida, fría o neutra.",
         "hue_bucket": "Tono dominante de la foto, agrupado en ocho familias de color.",
-        "file_type": "El formato del archivo, leído de su extensión. Elija varios para mostrar cualquiera de ellos.",
+        "file_type": "El formato del archivo, leído de su extensión. Elige varios para mostrar cualquiera de ellos.",
         "raw_companion": "Fotos JPEG y HEIF con un RAW del mismo nombre en la misma carpeta (el escaneo solo puntúa el JPEG/HEIF y omite ese RAW). Las fotos aún no comprobadas no coinciden con ninguna opción hasta que su carpeta se vuelva a escanear o se ejecute --backfill-raw-companions."
       },
       "count_scope": "Qué significan los recuentos",

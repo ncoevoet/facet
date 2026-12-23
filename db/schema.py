@@ -38,7 +38,8 @@ PHOTOS_COLUMNS = [
     # The file name of a same-stem RAW beside a JPEG/HEIF row (the scan scores
     # the JPEG/HEIF and skips that RAW). Derived from disk, rewritten by every
     # scan of the folder and by --backfill-raw-companions: NULL = unknown (never
-    # checked, folder unreachable, or not a JPEG/HEIF row), '' = checked, none.
+    # checked, folder unreachable or without the photo, or not a JPEG/HEIF row),
+    # '' = checked, none.
     # See utils/file_types.py.
     ('raw_companion', 'TEXT'),
     ('image_width', 'INTEGER'),
@@ -490,8 +491,6 @@ INDEXES = [
     # Color facet filters (hue bucket + warm/cool/neutral classification)
     ('idx_dominant_hue', 'photos', 'dominant_hue'),
     ('idx_color_temp', 'photos', 'color_temp'),
-    # Has-RAW-companion gallery filter (yes = non-empty, no = '').
-    ('idx_raw_companion', 'photos', 'raw_companion'),
     # Narrative-moment confidence sort. Without this the "Moment Confidence" sort
     # full-sorts 126k+ rows (~1.5s/page). Standalone (not a (is_burst_lead, …)
     # composite) so the planner scans it in sort order and residual-filters the
@@ -595,6 +594,9 @@ INDEXES = [
     ('idx_file_size', 'photos', 'path, file_size'),
     # Category / type dropdown (the most common filter).
     ('idx_gallery_category', 'photos', f'category, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
+    # Has-RAW-companion filter and its count. Every scan also reads all stored names from it
+    # (utils/file_types.py): on an upgraded library the column lies behind the embedding.
+    ('idx_gallery_raw_companion', 'photos', f'raw_companion, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
     # Camera filter (and the camera+lens pair). `camera_model = ?` is the only
     # sargable term (the lens filter is a LIKE, never a seek), so the sort columns
     # follow it directly and the page reads `aggregate DESC, path` off the index;

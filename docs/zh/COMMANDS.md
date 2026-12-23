@@ -236,6 +236,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --backfill-exif-meta` | 用 exiftool 为文件大小仍为空的照片重新读取文件大小、曝光补偿、闪光灯、白平衡、测光模式、作者和版权，不重新评分。需要 exiftool；可续跑（每 500 张照片提交一次）；exiftool 无法读取的文件保持为空并被计数（参见 `python database.py --cleanup-missing-photos`） |
 | `python facet.py --backfill-focal-35mm` | 为缺少等效 35mm 焦距的照片从 EXIF 回填该值 |
 | `python facet.py --backfill-clipping` | 从已存储的直方图推导各通道的溢出百分比（可续跑） |
+| `python facet.py --backfill-raw-companions [PATH]` | 记录哪些 JPEG/HEIF 照片旁边有同名 RAW（图库的*有 RAW 配对文件*筛选）。每个文件夹只列一次，不解码任何图像。指定 PATH 时，只处理该文件夹及其下级中的照片（可用相对路径）。已有的图库需要扫描一次或运行此命令后，该筛选才能匹配到照片 |
 | `python facet.py --recompute-silhouette` | 用基于人脸的规则重新推导 `is_silhouette`（见说明） |
 | `python facet.py --repair-int-columns` | 对外部 EXIF 写入工具存入整数列（例如 ISO）的小数值取整 |
 | `python facet.py --repair-neutral-iqa` | 清除 1.20 之前存入的虚假中性 5.0 IQA 评分（见说明） |

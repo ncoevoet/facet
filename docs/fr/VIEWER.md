@@ -184,6 +184,8 @@ Dans la fenêtre Tri, la décision et chaque série (par exemple Doublons) est u
 | **Type de photo** | Coups de cœur, Portraits, Personnes en scène, Paysages, Architecture, Nature, Animaux, Art & statues, Noir & blanc, Faible luminosité, Silhouettes, Macro, Astrophotographie, Rue, Pose longue, Aérien & drone, Concerts |
 | **Niveau de qualité** | Bon (6+), Très bon (7+), Excellent (8+), Meilleur (9+) |
 | **Appareil & objectif** | Filtrage basé sur l'équipement |
+| **Type de fichier** | JPEG, RAW, HEIF ou autre, d'après l'extension du fichier ; choisissez-en plusieurs pour afficher l'un ou l'autre (dans le panneau Équipement) |
+| **Avec RAW associé** | Oui / Non : les photos JPEG et HEIF accompagnées d'un RAW du même nom dans le même dossier. L'analyse ne note que le JPEG/HEIF et ignore ce RAW ; ce filtre permet donc de retrouver les prises de vue que vous avez aussi en RAW. L'onglet EXIF du panneau de détail nomme le fichier RAW ; avec plusieurs comptes utilisateur, il indique seulement Oui. Un lien partagé ne reçoit ni l'un ni l'autre, et un lien de partage ne permet pas de filtrer par RAW associé. Comme pour l'appariement fait par l'analyse, le nom est comparé sans tenir compte de la casse (`img_1.jpg` et `IMG_1.ARW`). Sur un système de fichiers sensible à la casse, comme sous Linux, le téléchargement du RAW depuis la page photo exige la même casse dans le nom et peut donc manquer une telle paire. Une photo pas encore vérifiée ne correspond à aucune des deux réponses. Dans une bibliothèque existante, le filtre ne trouve rien tant que vous n'avez pas réanalysé vos dossiers ou lancé une fois `python facet.py --backfill-raw-companions` |
 | **Personne** | Filtrer par personne reconnue |
 | **Catégorie** | Filtrer par catégorie de photo |
 

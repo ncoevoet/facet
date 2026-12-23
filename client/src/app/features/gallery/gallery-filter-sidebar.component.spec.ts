@@ -766,6 +766,16 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(root.querySelector('#metric-help-raw_companion')).toBeTruthy();
     });
 
+    it('stores the file types and the Has RAW companion choice picked in the selects', () => {
+      fixture.componentInstance.selectTab('source'); fixture.componentInstance.onSectionToggle('equipment', true); settle();
+      const pick = (testId: string, value: unknown) =>
+        fixture.debugElement.query(By.css(`[data-test="${testId}"] mat-select`)).triggerEventHandler('selectionChange', { value });
+      pick('file-type-filter', ['jpeg', 'raw']);
+      expect(store['updateFilter']).toHaveBeenCalledWith('file_type', 'jpeg,raw');
+      pick('raw-companion-filter', 'no');
+      expect(store['updateFilter']).toHaveBeenCalledWith('raw_companion', 'no');
+    });
+
     it('selects the file types of a hand-written URL value', async () => {
       fixture.componentInstance.selectTab('source'); fixture.componentInstance.onSectionToggle('equipment', true);
       setFilters({ file_type: 'raw, JPEG' });

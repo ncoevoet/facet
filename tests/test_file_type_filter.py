@@ -9,13 +9,20 @@
 import json
 import os
 import sqlite3
+import sys
+from contextlib import closing
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
+import facet
+import plugins
+from processing.xmp_export import build_root_filter
+from tests.conftest import symlink_or_skip
+from tests.test_retry_failed_cleanup import _FakeFacet, _stub_scan
 from utils.file_types import (
-    BACKFILL_SELECT, FILE_TYPES, backfill_raw_companions, file_type_clause, find_raw_companions,
+    FILE_TYPES, STORED_SELECT, backfill_raw_companions, file_type_clause, find_raw_companions,
     parse_file_types, raw_companion_clause, record_raw_companions,
 )
 
@@ -70,18 +77,16 @@ def test_clauses_for_nothing_are_none():
     assert raw_companion_clause('maybe') == (None, [])
 
 
-def test_file_type_sql_partitions_paths_in_sqlite():
+def test_file_type_sql_partitions_paths_in_sqlite(tmp_path):
     """Every path matches exactly one type, case-insensitively, through the real SQL."""
-    conn = sqlite3.connect(':memory:')
-    conn.execute('CREATE TABLE photos (path TEXT PRIMARY KEY)')
-    conn.executemany('INSERT INTO photos VALUES (?)', [(PREFIX + n,) for n in EXPECTED_TYPE])
     seen = {}
-    for t in FILE_TYPES:
-        sql, params = file_type_clause([t])
-        for (path,) in conn.execute(f'SELECT path FROM photos WHERE {sql}', params):
-            assert path not in seen, f'{path} matched {seen.get(path)} and {t}'
-            seen[path] = t
-    assert {p[len(PREFIX):]: t for p, t in seen.items()} == EXPECTED_TYPE
+    with closing(sqlite3.connect(_db(tmp_path, EXPECTED_TYPE))) as conn:
+        for t in FILE_TYPES:
+            sql, params = file_type_clause([t])
+            for (path,) in conn.execute(f'SELECT path FROM photos WHERE {sql}', params):
+                assert path not in seen, f'{path} matched {seen.get(path)} and {t}'
+                seen[path] = t
+    assert {os.path.basename(p): t for p, t in seen.items()} == EXPECTED_TYPE
 
 
 # --- the gallery endpoint ----------------------------------------------------- #
@@ -203,6 +208,32 @@ def test_unlistable_folder_is_unknown_never_none_found(tmp_path):
     assert find_raw_companions([str(missing)]) == {str(missing): None}
 
 
+def test_a_folder_without_the_photo_says_nothing_about_it(tmp_path):
+    """A mount point whose drive is not mounted is an empty folder that lists fine."""
+    _touch(tmp_path, 'here.JPG', 'gone.ARW')
+    here, gone = str(tmp_path / 'here.JPG'), str(tmp_path / 'gone.jpg')
+    assert find_raw_companions([here, gone]) == {here: '', gone: None}
+
+
+def test_backfill_keeps_the_names_of_an_empty_mount_point(tmp_path):
+    db_path = _db(tmp_path, ['a.jpg'], companion='A.ARW')
+    counts = backfill_raw_companions(db_path, verbose=False)
+    assert counts == {'checked': 1, 'with_raw': 0, 'without_raw': 0, 'unknown': 1, 'updated': 0}
+    assert _stored(db_path) == {'a.jpg': 'A.ARW'}
+
+
+def test_the_raw_named_is_the_raw_downloaded(tmp_path, monkeypatch):
+    """With two RAWs of one name, the badge and the download take the same one."""
+    from api import raw_processing
+    _touch(tmp_path, 'a.jpg', 'a.DNG', 'a.ARW')
+    # The order of the frozenset changes from one process to the next.
+    monkeypatch.setattr('utils.image_loading.RAW_EXTENSIONS', ('.dng', '.arw'))
+    monkeypatch.setattr(raw_processing, '_companion_raw_cache', {})
+    photo = str(tmp_path / 'a.jpg')
+    assert find_raw_companions([photo]) == {photo: 'a.ARW'}
+    assert raw_processing.find_companion_raw(photo) == str(tmp_path / 'a.ARW')
+
+
 def _db(tmp_path, names, companion=None):
     from db.schema import init_database
     db_path = str(tmp_path / 'lib.db')
@@ -229,9 +260,30 @@ def test_record_never_writes_unknown_over_known(tmp_path):
     assert record_raw_companions(conn, {str(tmp_path / 'a.jpg'): None}) == 0
     assert record_raw_companions(conn, {str(tmp_path / 'a.jpg'): 'A.ARW'}) == 0  # unchanged: no write
     assert record_raw_companions(conn, {str(tmp_path / 'a.jpg'): ''}) == 1
-    conn.commit()
     conn.close()
     assert _stored(db_path) == {'a.jpg': ''}
+
+
+def test_record_without_a_change_needs_no_write_lock(tmp_path):
+    db_path = _db(tmp_path, ['a.jpg'], companion='A.ARW')
+    with closing(sqlite3.connect(db_path)) as writer, closing(sqlite3.connect(db_path, timeout=0)) as conn:
+        writer.execute('BEGIN IMMEDIATE')
+        assert record_raw_companions(conn, {str(tmp_path / 'a.jpg'): 'A.ARW'}) == 0
+        with pytest.raises(sqlite3.OperationalError, match='locked'):
+            record_raw_companions(conn, {str(tmp_path / 'a.jpg'): ''})
+
+
+def test_record_commits_after_every_batch(tmp_path, monkeypatch):
+    """A rating saved in the viewer waits for one batch, not for the whole library."""
+    monkeypatch.setattr('utils.file_types.BATCH_PHOTOS', 2)
+    names = [f'{i}.jpg' for i in range(5)]
+    db_path = _db(tmp_path, names)
+    statements = []
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.set_trace_callback(statements.append)
+        assert record_raw_companions(conn, {str(tmp_path / name): '' for name in names}) == 5
+    assert statements.count('COMMIT') == 3
+    assert _stored(db_path) == dict.fromkeys(names, '')
 
 
 def test_backfill_fills_and_is_idempotent(tmp_path):
@@ -247,7 +299,8 @@ def test_backfill_fills_and_is_idempotent(tmp_path):
     assert _stored(db_path)['DSC1.JPG'] == ''
 
 
-def test_backfill_lists_a_folder_once_and_still_writes_in_batches(tmp_path):
+def test_backfill_lists_a_folder_once_and_still_writes_in_batches(tmp_path, monkeypatch):
+    monkeypatch.setattr('utils.file_types.BATCH_PHOTOS', 3)
     folders = [tmp_path / 'big', tmp_path / 'small', tmp_path / 'tiny']
     names = []
     for folder, count in zip(folders, (5, 2, 1)):
@@ -258,76 +311,163 @@ def test_backfill_lists_a_folder_once_and_still_writes_in_batches(tmp_path):
     db_path = _db(tmp_path, names[::2] + names[1::2])
     with mock.patch('utils.file_types.os.scandir', wraps=os.scandir) as scandir, \
             mock.patch('utils.file_types.record_raw_companions', wraps=record_raw_companions) as record:
-        counts = backfill_raw_companions(db_path, batch_size=2, verbose=False)
+        counts = backfill_raw_companions(db_path, verbose=False)
     assert sorted(call.args[0] for call in scandir.call_args_list) == [str(folder) for folder in folders]
-    assert [len(call.args[1]) for call in record.call_args_list] == [2, 2, 2, 2]
+    assert [len(call.args[1]) for call in record.call_args_list] == [5, 3]
     assert counts == {'checked': 8, 'with_raw': 3, 'without_raw': 5, 'unknown': 0, 'updated': 8}
     assert _stored(db_path)['big0.jpg'] == 'big0.arw' and _stored(db_path)['big4.jpg'] == ''
 
 
-def test_backfill_path_prefix_is_literal(tmp_path):
-    for name in ('a', 'archive'):
-        (tmp_path / name).mkdir()
-        _touch(tmp_path / name, f'{name}.jpg')
-    db_path = _db(tmp_path, [os.path.join('a', 'a.jpg'), os.path.join('archive', 'archive.jpg')])
-    folder = str(tmp_path / 'a')
-    assert backfill_raw_companions(db_path, path_prefix=folder, verbose=False)['checked'] == 2
-    assert backfill_raw_companions(db_path, path_prefix=folder + os.sep, verbose=False)['checked'] == 1
+@pytest.mark.parametrize('folder, filled', [
+    (None, {'a.jpg', 'sub.jpg', 'old.jpg'}),
+    ('2024', {'a.jpg', 'sub.jpg'}),                     # relative, as typed in the photo folder
+    ('2024' + os.sep, {'a.jpg', 'sub.jpg'}),
+    (os.path.join('2024', 'sub'), {'sub.jpg'}),
+])
+def test_the_backfill_command_fills_the_photos_at_or_under_the_folder(tmp_path, monkeypatch, folder, filled):
+    names = [os.path.join('2024', 'a.jpg'), os.path.join('2024', 'sub', 'sub.jpg'), os.path.join('2024-old', 'old.jpg')]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        _touch(tmp_path, name, name.replace('.jpg', '.nef'))
+    db_path = _db(tmp_path, names)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, 'argv', [
+        'facet.py', '--db', db_path, '--backfill-raw-companions', *([] if folder is None else [folder])])
+    with pytest.raises(SystemExit) as ended:
+        facet.main()
+    assert not ended.value.code
+    assert _stored(db_path) == {
+        name: name.replace('.jpg', '.nef') if name in filled else None for name in ('a.jpg', 'sub.jpg', 'old.jpg')}
 
 
-def test_backfill_path_prefix_limits_the_rows(tmp_path):
-    (tmp_path / 'one').mkdir()
-    (tmp_path / 'two').mkdir()
-    _touch(tmp_path / 'one', 'a.jpg', 'a.nef')
-    _touch(tmp_path / 'two', 'b.jpg', 'b.nef')
-    db_path = _db(tmp_path, [os.path.join('one', 'a.jpg'), os.path.join('two', 'b.jpg')])
-    counts = backfill_raw_companions(db_path, path_prefix=str(tmp_path / 'one'), verbose=False)
-    assert counts['checked'] == 1
-    assert _stored(db_path) == {'a.jpg': 'a.nef', 'b.jpg': None}
+def test_the_backfill_flag_takes_the_library_lock():
+    assert 'backfill_raw_companions' in facet.LIBRARY_JOB_ARGS
 
 
-def test_backfill_read_is_covered_by_the_primary_key_index(tmp_path):
-    """The one library-wide read never walks the BLOB columns (CLAUDE.md covering-index rule)."""
-    db_path = _db(tmp_path, [])
-    conn = sqlite3.connect(db_path)
-    plan = ' '.join(row[-1] for row in conn.execute('EXPLAIN QUERY PLAN ' + BACKFILL_SELECT))
-    conn.close()
-    assert 'COVERING INDEX' in plan, plan
+def test_reading_the_stored_names_never_walks_the_photos_table(tmp_path):
+    """Every scan does it, and the column lies behind the embedding on an upgraded library."""
+    where, params = build_root_filter(str(tmp_path))
+    with closing(sqlite3.connect(_db(tmp_path, []))) as conn:
+        for sql, binds in ((STORED_SELECT, ()), (f'{STORED_SELECT} {where}', params)):
+            plan = ' '.join(row[-1] for row in conn.execute('EXPLAIN QUERY PLAN ' + sql, binds))
+            assert 'COVERING INDEX idx_gallery_raw_companion' in plan, plan
+
+
+@pytest.fixture
+def scan(tmp_path, monkeypatch):
+    """``scan(*names, config={})`` runs ``facet.main`` on names in ``photos``; one photo, DSC1.JPG, has a row.
+
+    Returns the companions given to the scorer (None when nothing was new) and the folders listed.
+    """
+    folder = tmp_path / 'photos'
+    folder.mkdir()
+    _touch(folder, 'DSC1.JPG')
+    db_path = _db(tmp_path, [os.path.join('photos', 'DSC1.JPG')])
+    _stub_scan(monkeypatch)
+
+    def run(*names, config=None):
+        (tmp_path / 'config.json').write_text(json.dumps(config or {}), encoding='utf-8')
+        scorers, listed = [], []
+
+        class Scorer(_FakeFacet):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                scorers.append(self)
+
+        def scandir(path='.', list_folder=os.scandir):
+            listed.append(str(path))
+            return list_folder(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr('processing.scorer.Facet', Scorer)
+            patch.setattr(os, 'scandir', scandir)
+            patch.setattr(sys, 'argv', ['facet.py', *(str(folder / name) for name in names or ('',)), '--db', db_path,
+                                        '--config', str(tmp_path / 'config.json')])
+            facet.main()
+        return SimpleNamespace(hints=scorers[0].raw_companion_hints if scorers else None,
+                               listed=listed.count(str(folder)))
+
+    run.folder, run.db = folder, db_path
+    return run
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize('names, config', [
+    ((), None), ((), {'scanning': {'skip_raw': True}}), (('DSC1.JPG',), None),
+], ids=['folder', 'folder without its RAWs', 'single file'])
+def test_a_scan_with_nothing_new_records_a_raw_added_or_deleted(scan, names, config):
+    for change, stored in ((lambda: None, ''),
+                           (lambda: _touch(scan.folder, 'DSC1.ARW'), 'DSC1.ARW'),
+                           ((scan.folder / 'DSC1.ARW').unlink, ''),
+                           ((scan.folder / 'DSC1.ARW').mkdir, '')):   # a folder named like a RAW
+        change()
+        result = scan(*names, config=config)
+        assert _stored(scan.db) == {'DSC1.JPG': stored}
+        assert result.hints is None
+        assert result.listed == 1   # by the walk, or for a single file by the companion check
+
+
+@pytest.mark.timeout(60)
+def test_a_scan_gives_the_scorer_the_companion_of_a_new_photo(scan):
+    _touch(scan.folder, 'DSC2.JPG', 'DSC2.ARW', 'DSC3.HIF')
+    assert scan().hints == {str(scan.folder / 'DSC1.JPG'): '', str(scan.folder / 'DSC2.JPG'): 'DSC2.ARW',
+                            str(scan.folder / 'DSC3.HIF'): ''}
+
+
+@pytest.mark.timeout(60)
+def test_a_linked_photo_takes_the_raw_beside_the_real_file(scan, tmp_path):
+    """The row is the real file's, so its folder counts, though the walk listed the link's."""
+    real = tmp_path / 'elsewhere'
+    real.mkdir()
+    _touch(real, 'DSC9.JPG', 'DSC9.ARW')
+    symlink_or_skip(scan.folder / 'link.JPG', real / 'DSC9.JPG')
+    assert scan().hints[str(real / 'DSC9.JPG')] == 'DSC9.ARW'
 
 
 def test_scan_records_existing_rows_and_returns_hints_for_the_save(tmp_path):
-    import facet
     _touch(tmp_path, 'DSC1.JPG', 'DSC1.ARW', 'DSC2.JPG')
     db_path = _db(tmp_path, ['DSC1.JPG'])  # DSC2 is new: no row yet
     files = [tmp_path / 'DSC1.JPG', tmp_path / 'DSC1.ARW', tmp_path / 'DSC2.JPG']
-    hints = facet._record_scan_raw_companions(files, str, SimpleNamespace(dry_run=False, db=db_path))
+    hints = facet._record_scan_raw_companions(files, str, SimpleNamespace(dry_run=False, db=db_path), {})
     assert _stored(db_path) == {'DSC1.JPG': 'DSC1.ARW'}
     assert hints == {str(tmp_path / 'DSC1.JPG'): 'DSC1.ARW', str(tmp_path / 'DSC2.JPG'): ''}
 
 
 def test_scan_dry_run_records_nothing(tmp_path):
-    import facet
     _touch(tmp_path, 'DSC1.JPG', 'DSC1.ARW')
     db_path = _db(tmp_path, ['DSC1.JPG'])
     assert facet._record_scan_raw_companions(
-        [tmp_path / 'DSC1.JPG'], str, SimpleNamespace(dry_run=True, db=db_path)) == {}
+        [tmp_path / 'DSC1.JPG'], str, SimpleNamespace(dry_run=True, db=db_path), {}) == {}
     assert _stored(db_path) == {'DSC1.JPG': None}
 
 
-def test_save_photos_batch_writes_the_companion(tmp_path):
-    """A new row is inserted with its value; a rescan rewrites it when the disk changed."""
+def test_save_photos_partial_inserts_the_companion(tmp_path):
+    """A single pass over a new file writes the row, so also its companion."""
+    from PIL import Image
     from tests import thumbnail_inputs as ti
     _touch(tmp_path, 'DSC1.JPG', 'DSC1.ARW')
     db_path = str(tmp_path / 'scan.db')
-    facet = ti.make_facet(db_path)
+    path = str(tmp_path / 'DSC1.JPG')
+    res = {**ti.base_result(path), 'path': path}
+    ti.make_facet(db_path).save_photos_partial(
+        [(res, Image.new('RGB', (64, 48)), ('aggregate',))], refresh_faces=False)
+    assert _stored(db_path) == {'DSC1.JPG': 'DSC1.ARW'}
+
+
+def test_save_photos_batch_writes_the_companion(tmp_path, monkeypatch):
+    """A new row is inserted with its value; a rescan rewrites it when the disk changed."""
+    from tests import thumbnail_inputs as ti
+    monkeypatch.setattr(plugins, 'get_plugin_manager', lambda: None)
+    _touch(tmp_path, 'DSC1.JPG', 'DSC1.ARW')
+    db_path = str(tmp_path / 'scan.db')
+    scorer = ti.make_facet(db_path)
     path = str(tmp_path / 'DSC1.JPG')
 
     def save():
         res = ti.base_result(path)
         res['path'] = path
         res['thumbnail'] = b'\xff\xd8thumb'
-        with mock.patch('processing.scorer.get_plugin_manager', return_value=None, create=True):
-            facet.save_photos_batch([res])
+        scorer.save_photos_batch([res])
 
     save()
     assert _stored(db_path) == {'DSC1.JPG': 'DSC1.ARW'}

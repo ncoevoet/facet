@@ -681,14 +681,15 @@ class TestUiTools:
         assert tab.calls[0]["args"] == {
             "patch": {"min_aesthetic": 8, "camera": None, "sort": "aesthetic"}, "replace": False}
 
-    @pytest.mark.parametrize("patch", [
-        {"file_type": "jpeg,raw", "raw_companion": "yes"}, {"file_type": "raw, JPEG"},
-        {"file_type": None, "raw_companion": None}])
-    def test_set_filters_takes_known_file_filters_and_null(self, agent_app, fake_tab, patch):
+    @pytest.mark.parametrize("patch, sent", [
+        ({"file_type": "jpeg,raw", "raw_companion": "yes"}, {"file_type": "jpeg,raw", "raw_companion": "yes"}),
+        ({"file_type": "raw, JPEG"}, {"file_type": "jpeg,raw"}),
+        ({"file_type": None, "raw_companion": None}, {"file_type": None, "raw_companion": None})])
+    def test_set_filters_takes_known_file_filters_and_null(self, agent_app, fake_tab, patch, sent):
         env = agent_app("open")
         tab = fake_tab(env, None)
         assert env.call(env.token(env.login()), "ui_set_gallery_filters", {"patch": patch})["ok"] is True
-        assert tab.calls[0]["args"]["patch"] == patch
+        assert tab.calls[0]["args"]["patch"] == sent
 
     def test_select_view_and_paths_forwarding(self, agent_app, fake_tab):
         env = agent_app("open")
