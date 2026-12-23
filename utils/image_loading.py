@@ -872,6 +872,8 @@ def open_nonraw_image(photo, draft_edge=None):
         background.paste(pil_img, mask=alpha_channel)
         if Path(photo).suffix.lower() in KNOWN_JXL_EXTENSIONS:
             background.info.update(pil_img.info)
+        elif pil_img.info.get('icc_profile'):
+            background.info['icc_profile'] = pil_img.info['icc_profile']
         pil_img = background
 
     return pil_img
