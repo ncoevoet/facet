@@ -399,6 +399,8 @@ No telefone, o nome ocupa uma linha de largura total, com até duas linhas de te
 
 Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Ajustada, a página mostra uma renderização de até 1920 px; a imagem em tamanho real carrega ao ampliar, ou logo num ecrã que consegue mostrar mais píxeis e para um GIF, WebP ou AVIF, que pode ser animado. Num ecrã HDR, a imagem em tamanho real de um JPEG substitui a renderização assim que carrega. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
 
+Quando ao lado de uma foto de outro formato (JPEG, HEIF, TIFF, PNG, etc.) existe um RAW com o mesmo nome, um seletor no canto superior direito da imagem (**JPG | RAW**, com o formato da própria foto primeiro) mostra um ou outro arquivo. O RAW aparece como o Facet mostra qualquer RAW: a pré-visualização em tamanho real da câmera quando o arquivo a contém, senão uma conversão, conforme definido em [Decodificação RAW](CONFIGURATION.md#decodificação-raw). Cada foto abre no seu próprio arquivo. As caixas de rostos e objetos ficam ocultas sobre um RAW enquadrado de forma diferente da foto, por exemplo após um corte na câmera. O menu **Baixar** da página da foto também oferece o arquivo RAW. Com várias contas, o RAW só é oferecido quando é ele próprio uma foto da biblioteca que a conta pode ver.
+
 A inspeção ampliada reserva os arrastos táteis para deslocar a imagem; Ajustar restaura o deslocamento da página. Os limites seguem a imagem ajustada em cada direção para alcançar todos os bordos com grande ampliação e respeitar os limites ao reduzir. Legendas e nomes longos quebram dentro do painel.
 
 ### Manter Top N%
@@ -957,7 +959,7 @@ Baixe fotos pelo detalhe da foto ou pela barra de seleção. O menu de download 
 - **darktable** (`darktable`) — o RAW acompanhante convertido com um perfil darktable nomeado. Recorre ao original se não houver RAW acompanhante.
 - **RAW** (`raw`) — o arquivo RAW acompanhante como está. Não disponível em álbuns compartilhados.
 
-Um ficheiro RAW associado recém-adicionado pode demorar até cinco minutos a aparecer neste menu.
+Um ficheiro RAW associado recém-adicionado pode demorar até cinco minutos a aparecer neste menu e no seletor JPG | RAW da página da foto.
 
 O download de várias fotos selecionadas — na galeria ou em um álbum compartilhado — mostra uma notificação com a contagem em andamento, uma barra de progresso e **Cancelar**, e depois uma mensagem quando o último arquivo é salvo. Uma foto que falha (erro de renderização do darktable, arquivo que não está mais no disco) é ignorada e contada, e as demais continuam sendo baixadas. Uma conexão ou sessão perdida, ou três falhas seguidas (um link compartilhado revogado, um servidor fora do ar), interrompem o lote. A mensagem final espera que uma oferta de **Desfazer** ainda na tela desapareça em vez de substituí-la.
 
@@ -1288,7 +1290,7 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 
 **Na página da foto**, `1`–`5`, a tecla de favorito e a tecla de rejeição (`F` e `X` por padrão; `0` também rejeita) agem sobre a foto aberta, no modo de edição com `viewer.features.show_rating_controls` ligado. Avaliações e favoritos mantêm a foto atual. Manter/Rejeitar numa fila de revisão da galeria atualiza a fila e abre a próxima foto disponível, ou volta à galeria se não restar nenhuma. As fotos da linha do tempo não avançam assim. Use `←` `→` para navegar manualmente (fora da Linha do tempo, percorrem primeiro o grupo ou a pilha da foto aberta), ou `↑` `↓` em ecrãs largos. A referência `?` as lista em *Visão da foto*.
 
-Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo. São copiados os pixels, não o arquivo original ou seus metadados; use Baixar para obter o original. A área de transferência exige um navegador compatível e uma conexão segura.
+Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo. São copiados os pixels, não o arquivo original ou seus metadados; use Baixar para obter o original. Enquanto o RAW é mostrado, é copiada a versão do RAW. A área de transferência exige um navegador compatível e uma conexão segura.
 
 ## Desfazer
 

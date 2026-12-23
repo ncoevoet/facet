@@ -410,7 +410,7 @@ function inDetectedSet(photo: Photo): boolean {
               class="absolute right-2 top-2 z-20 flex overflow-hidden rounded-full bg-black/60 text-xs font-medium text-white"
               (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
               @for (choice of [{ label: own, raw: false }, { label: 'RAW', raw: true }]; track choice.raw) {
-                <button type="button" class="min-h-9 min-w-11 pointer-coarse:min-h-11 cursor-pointer px-3 hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+                <button type="button" class="min-h-9 min-w-11 pointer-coarse:min-h-11 cursor-pointer px-3 hover:bg-white/15 focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-current"
                   [class.!bg-white]="showingRaw() === choice.raw" [class.!text-black]="showingRaw() === choice.raw"
                   [attr.aria-pressed]="showingRaw() === choice.raw" (click)="showRaw(choice.raw)">{{ choice.label }}</button>
               }
@@ -1520,7 +1520,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.copyingPhoto.set(true);
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Clipboard unavailable');
-      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision))).then(async blob => {
+      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision, !!this.shownRawSize()))).then(async blob => {
         if (!current()) throw new Error('Photo changed');
         const bitmap = await createImageBitmap(blob);
         try {

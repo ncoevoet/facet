@@ -1482,8 +1482,11 @@ describe('PhotoDetailComponent', () => {
       });
 
       it('offers no switch for a photo that is itself a RAW', async () => {
-        offerRaw('jpg');
+        offerRaw('cr2');
         const page = await openSettled();
+        page.show({ ...wide, path: '/a.CR2' });
+        page.component.downloadOptions.set([{ type: 'raw', label: 'raw', extension: 'cr2' }]);
+        page.fixture.detectChanges();
         expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
       });
 
@@ -1502,16 +1505,44 @@ describe('PhotoDetailComponent', () => {
         expect(zoom.imageSize()).toBeNull();
       });
 
+      const hiddenLayers = (page: ReturnType<typeof open>) => ['app-photo-face-layer', 'app-photo-object-layer']
+        .map(layer => page.fixture.nativeElement.querySelector(layer).classList.contains('invisible'));
+
       it('hides the face and object boxes over a RAW framed differently from the photo', async () => {
         offerRaw();
         const page = await openSettled();
-        const hidden = () => page.fixture.nativeElement.querySelector('app-photo-face-layer').classList.contains('invisible');
         switchTo(page, 'RAW');
-        expect(hidden()).toBe(false);
+        expect(hiddenLayers(page)).toEqual([false, false]);
         page.settle(3, 'load', 6000, 6000);
-        expect(hidden()).toBe(true);
+        expect(hiddenLayers(page)).toEqual([true, true]);
         switchTo(page, 'JPG');
-        expect(hidden()).toBe(false);
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      it('keeps the face and object boxes over a RAW framed like the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 6000, 4000);
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      it('copies the RAW while it is on screen, else the photo', async () => {
+        vi.stubGlobal('ClipboardItem', class { constructor(readonly items: unknown) {} });
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: vi.fn(async () => undefined) } });
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('not decoded here'); }));
+        offerRaw();
+        const page = await openSettled();
+        const copy = () => (page.component as unknown as { copyPhoto(path: string): Promise<void> }).copyPhoto('/a.jpg');
+        switchTo(page, 'RAW');
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(original('/a.jpg'));
+        page.settle(3, 'load', 6000, 4000);
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(raw('/a.jpg'));
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
       });
     });
 

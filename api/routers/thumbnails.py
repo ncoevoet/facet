@@ -50,8 +50,6 @@ _render_slots = threading.BoundedSemaphore(_RENDER_SLOTS)
 # Keep one slot available to JPEGs while slower formats decode.
 _nonjpeg_render_slots = threading.BoundedSemaphore(_RENDER_SLOTS - 1)
 _RENDER_WAIT_SECONDS = 5
-# A full-size RAW conversion alone can take longer than that.
-_RAW_WAIT_SECONDS = 60
 
 # Native browser images need stable types even without an OS MIME registry.
 _BROWSER_IMAGE_MEDIA_TYPES = {
@@ -258,7 +256,7 @@ _render_inflight_lock = threading.Lock()
 
 
 def _coalesced_image(key: tuple, render: Callable[[], Optional[bytes]],
-                     wait: Optional[float] = None) -> Optional[bytes]:
+                     bounded: bool = True) -> Optional[bytes]:
     """Publish cached work before dropping its flight; followers own no slot."""
     with _render_inflight_lock:
         future = _render_inflight.get(key)
@@ -268,7 +266,7 @@ def _coalesced_image(key: tuple, render: Callable[[], Optional[bytes]],
             _render_inflight[key] = future
     assert future is not None
     if not leader:
-        return future.result(timeout=_RENDER_WAIT_SECONDS if wait is None else wait)
+        return future.result(timeout=_RENDER_WAIT_SECONDS if bounded else None)
     try:
         result = render()
         future.set_result(result)
@@ -303,7 +301,8 @@ def _coalesced_jpegxl_conversion(file_path: str, mtime: float, quality: int, rev
 
 def _coalesced_raw_conversion(*key) -> bytes:
     """`_convert_raw_cached` once for the requests that ask for the same picture together."""
-    result = _coalesced_image(('raw-full', *key), lambda: _convert_raw_cached(*key), _RAW_WAIT_SECONDS)
+    # A full-size conversion can take any time: a follower waits for it rather than failing.
+    result = _coalesced_image(('raw-full', *key), lambda: _convert_raw_cached(*key), bounded=False)
     assert result is not None
     return result
 
@@ -580,7 +579,7 @@ def _companion_raw_response(request: Request, row, user: Optional[CurrentUser]) 
         return Response(content="Not found", status_code=404)
     try:
         return _raw_response(request, real_raw, row, camera_bytes=True)
-    except (OSError, ValueError, RuntimeError, FuturesTimeoutError):
+    except (OSError, ValueError, RuntimeError):
         logger.exception("Failed to convert RAW file: %s", real_raw)
         return Response(content="Failed to convert RAW file", status_code=500)
 
@@ -602,7 +601,7 @@ def _image_response(request: Request, path: str, fallback: str, row, *, camera_b
     if Path(real_disk).suffix.lower() in RAW_EXTENSIONS:
         try:
             return _raw_response(request, real_disk, row, camera_bytes)
-        except (OSError, ValueError, RuntimeError, FuturesTimeoutError):
+        except (OSError, ValueError, RuntimeError):
             logger.exception("Failed to convert RAW file: %s", real_disk)
             if want_fallback:
                 return _stored_thumbnail_response(path, request)

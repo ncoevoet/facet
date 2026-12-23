@@ -19,7 +19,8 @@ def shoot(tmp_path, seed_photos_prefix, monkeypatch):
         (tmp_path / name).write_bytes(b'original ' + name.encode())
     monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
     seed_photos_prefix(str(tmp_path) + os.sep, [
-        dict(path=str(tmp_path / name), filename=name) for name in ('pair.jpg', 'alone.jpg', 'own.CR2', 'edit.tif')])
+        dict(path=str(tmp_path / name), filename=name) for name in ('alone.jpg', 'own.CR2', 'edit.tif')
+    ] + [dict(path=str(tmp_path / 'pair.jpg'), filename='pair.jpg', sequence_kind='bracket', preview_revision='r1')])
     converted = []
 
     def convert(path, *args):
@@ -31,6 +32,20 @@ def shoot(tmp_path, seed_photos_prefix, monkeypatch):
 
 def _image(client, path, **params):
     return client.get('/image', params={'path': str(path), **params})
+
+
+def test_the_raw_beside_a_photo_renders_like_a_library_raw(regular_client, shoot, monkeypatch):
+    folder, _ = shoot
+    calls = []
+
+    def convert(*args):
+        calls.append(args)
+        return RENDER
+    monkeypatch.setattr(thumbnails, '_convert_raw_cached', convert)
+    assert _image(regular_client, folder / 'pair.jpg', variant='raw').status_code == 200
+    (path, mtime, _quality, sequence_kind, revision, camera_bytes), = calls
+    assert (os.path.basename(path), mtime) == ('pair.CR2', os.path.getmtime(folder / 'pair.CR2'))
+    assert (sequence_kind, revision, camera_bytes) == ('bracket', 'r1', True)
 
 
 def test_the_raw_variant_shows_the_raw_and_the_photo_stays_the_default(regular_client, shoot):
@@ -83,30 +98,51 @@ def test_a_raw_beside_a_tiff_is_shown_too(regular_client, shoot):
     assert converted == ['edit.CR2']
 
 
-def test_requests_for_the_same_raw_at_once_share_one_conversion(regular_client, shoot, monkeypatch):
-    folder, _ = shoot
+def _ask_together(client, path, monkeypatch, outcome):
+    """Three requests for one RAW; the conversion ends as `outcome` once the others have waited for it."""
     started, release, conversions = threading.Event(), threading.Event(), []
 
-    def convert(path, *args):
-        conversions.append(os.path.basename(path))
+    def convert(converting, *args):
+        conversions.append(os.path.basename(converting))
         started.set()
         assert release.wait(10)
-        return RENDER
+        return outcome()
     monkeypatch.setattr(thumbnails, '_convert_raw_cached', convert)
+    # The limit of the other renders must not apply to a RAW.
+    monkeypatch.setattr(thumbnails, '_RENDER_WAIT_SECONDS', 0.05)
     joined = threading.Semaphore(0)
     shared = thumbnails._coalesced_image
 
-    def count(*args):
+    def count(*args, **kwargs):
         joined.release()
-        return shared(*args)
+        return shared(*args, **kwargs)
     monkeypatch.setattr(thumbnails, '_coalesced_image', count)
     with ThreadPoolExecutor(3) as pool:
-        answers = [pool.submit(_image, regular_client, folder / 'pair.jpg', variant='raw') for _ in range(3)]
+        answers = [pool.submit(_image, client, path, variant='raw') for _ in range(3)]
         assert started.wait(10)
         for _ in answers:
             assert joined.acquire(timeout=10)
-        time.sleep(0.2)
+        time.sleep(0.3)
         release.set()
-        assert [answer.result().content for answer in answers] == [RENDER] * 3
-    assert conversions == ['pair.CR2']
+        responses = [answer.result() for answer in answers]
     assert not thumbnails._render_inflight
+    return responses, conversions
+
+
+def test_requests_for_the_same_raw_at_once_share_one_conversion(regular_client, shoot, monkeypatch):
+    folder, _ = shoot
+    responses, conversions = _ask_together(regular_client, folder / 'pair.jpg', monkeypatch, lambda: RENDER)
+    assert [(response.status_code, response.content) for response in responses] == [(200, RENDER)] * 3
+    assert conversions == ['pair.CR2']
+
+
+def test_a_shared_conversion_that_fails_fails_for_all_and_is_tried_again(regular_client, shoot, monkeypatch):
+    folder, _ = shoot
+
+    def fail():
+        raise RuntimeError('unreadable')
+    responses, conversions = _ask_together(regular_client, folder / 'pair.jpg', monkeypatch, fail)
+    assert [response.status_code for response in responses] == [500] * 3
+    assert conversions == ['pair.CR2']
+    monkeypatch.setattr(thumbnails, '_convert_raw_cached', lambda *args: RENDER)
+    assert _image(regular_client, folder / 'pair.jpg', variant='raw').content == RENDER

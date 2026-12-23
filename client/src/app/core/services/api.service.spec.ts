@@ -193,5 +193,11 @@ describe('ApiService', () => {
         path: '/photos/file#1&2.jpg', v: '3', 'ngsw-bypass': '1', session: expect.stringMatching(/^[a-f0-9]{32}$/),
       });
     });
+
+    it('asks for the RAW beside the photo only when told to', () => {
+      const variant = (url: string) => new URL(url, 'http://facet.test').searchParams.get('variant');
+      expect(variant(service.imageUrl('/p.jpg', null, true))).toBe('raw');
+      expect(variant(service.imageUrl('/p.jpg'))).toBeNull();
+    });
   });
 });

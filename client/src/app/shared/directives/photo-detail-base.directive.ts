@@ -48,7 +48,7 @@ export abstract class PhotoDetailBase {
     if (!p) return '';
     const scope = this.sharedAlbumMedia();
     const src = scope ? sharedAlbumMediaUrl(scope, 'image', p.path, undefined, p.preview_revision)
-      : this.showingRaw() ? this.api.imageUrl(p.path, p.preview_revision, true) : this.api.imageUrl(p.path, p.preview_revision);
+      : this.api.imageUrl(p.path, p.preview_revision, this.showingRaw());
     if (!this.imageAttempt()) return src;
     return imageRetryUrl(src, `${this.imageSession}-${this.imageAttempt()}`);
   });

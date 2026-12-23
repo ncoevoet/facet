@@ -400,6 +400,8 @@ Al ampliar una imagen en la comparación, una miniatura muestra la foto completa
 
 Enfoca la imagen para usar +/−, desplazarla ampliada con las flechas y ajustarla con Inicio. Ajustada, la página muestra un renderizado de hasta 1920 px; la imagen a tamaño completo se carga al ampliar, o de inmediato en una pantalla que puede mostrar más píxeles y con un GIF, WebP o AVIF, que puede estar animado. En una pantalla HDR, la imagen a tamaño completo de un JPEG sustituye al renderizado en cuanto se carga. Una vez ajustada, las flechas vuelven a navegar; Tab sale de la imagen. Solo se anuncia un nombre de imagen al cambiar la representación. Las miniaturas de pila marcan el miembro activo y usan nombres de archivo, no rutas del servidor. La colección tiene una sola parada de Tab; `↑`/`↓`, Inicio y Fin abren la foto a la que llegan. En móviles se conservan el inicio y el sufijo distintivo de nombres largos. Los controles de revisión van primero; la fecha de captura y la categoría los siguen, con una indicación explícita de fecha ausente. **Análisis** en la cabecera y **¿Por qué esta puntuación?** en la línea de la puntuación IA abren la explicación de la puntuación. Las etiquetas largas se ajustan al panel. La lectura pequeña conserva el tipo de imagen; las dimensiones que no caben siguen disponibles para lectores de pantalla.
 
+Cuando junto a una foto de otro formato (JPEG, HEIF, TIFF, PNG, etc.) hay un RAW con el mismo nombre, un selector en la esquina superior derecha de la imagen (**JPG | RAW**, con el formato propio de la foto primero) muestra uno u otro archivo. El RAW se ve como Facet muestra cualquier RAW: la vista previa a tamaño completo de la cámara si el archivo la contiene, o si no una conversión, según lo configurado en [Decodificación RAW](CONFIGURATION.md#decodificación-raw). Cada foto se abre con su propio archivo. Los recuadros de caras y objetos se ocultan sobre un RAW encuadrado de forma distinta a la foto, por ejemplo tras un recorte en la cámara. El menú **Descargar** de la página de la foto también ofrece el archivo RAW. Con varias cuentas, el RAW solo se ofrece cuando es en sí una foto de la biblioteca que la cuenta puede ver.
+
 La imagen ampliada reserva los arrastres táctiles para desplazarla; Ajustar restaura el desplazamiento de la página. Los límites siguen la imagen ajustada en cada dirección para alcanzar todos los bordes con gran aumento y mantenerla dentro de los límites al reducir. Las descripciones y nombres largos se ajustan al panel.
 
 ### Conservar el N% superior
@@ -960,7 +962,7 @@ Descarga fotos desde el detalle de la foto o la barra de selección. El menú de
 - **darktable** (`darktable`): el RAW acompañante convertido con un perfil darktable con nombre. Recurre al original si no hay RAW acompañante.
 - **RAW** (`raw`): el archivo RAW acompañante tal cual. No disponible en álbumes compartidos.
 
-Un archivo RAW acompañante recién añadido puede tardar hasta cinco minutos en aparecer en este menú.
+Un archivo RAW acompañante recién añadido puede tardar hasta cinco minutos en aparecer en este menú y en el selector JPG | RAW de la página de la foto.
 
 La descarga de varias fotos seleccionadas, en la galería o en un álbum compartido, muestra una notificación con el recuento en curso, una barra de progreso y **Cancelar**, y luego un mensaje cuando se guarda el último archivo. Una foto que falla (un error de renderizado de darktable, un archivo que ya no está en el disco) se omite y se cuenta, y el resto se sigue descargando. Una conexión o sesión perdida, o tres fallos seguidos (un enlace compartido revocado, un servidor caído), detienen la descarga. El mensaje final espera a que desaparezca una oferta de **Deshacer** que siga en pantalla en lugar de reemplazarla.
 
@@ -1291,7 +1293,7 @@ Los atajos de una sola tecla están inactivos mientras el foco está en un campo
 
 **En la página de la foto**, `1`–`5`, la tecla de favorito y la de rechazo (`F` y `X` por defecto; `0` también rechaza) actúan sobre la foto abierta, en modo de edición con `viewer.features.show_rating_controls` activado. Las puntuaciones y favoritos mantienen la foto actual. Conservar/Rechazar en una cola de revisión de la galería actualiza la cola y abre la siguiente foto disponible, o vuelve a la galería si no queda ninguna. Las fotos de la línea de tiempo no avanzan así. Usa `←` `→` para navegar manualmente (fuera de la Línea de tiempo recorren primero el grupo o la pila de la foto abierta), o `↑` `↓` en pantallas anchas. La referencia `?` los lista en *Vista de foto*.
 
-Usa **Copiar imagen** para copiar una representación PNG y pegarla en otra aplicación. Se copian los píxeles, no el archivo original ni sus metadatos; usa Descargar para obtener el original. El portapapeles requiere un navegador compatible y una conexión segura.
+Usa **Copiar imagen** para copiar una representación PNG y pegarla en otra aplicación. Se copian los píxeles, no el archivo original ni sus metadatos; usa Descargar para obtener el original. Mientras se muestra el RAW, se copia la representación del RAW. El portapapeles requiere un navegador compatible y una conexión segura.
 
 ## Deshacer
 
