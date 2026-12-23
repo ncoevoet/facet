@@ -104,7 +104,7 @@ def _processor(facet, pass_groups, restricted=True):
 
 
 def _images(path):
-    return {path: {'pil': _IMG, 'width': 64, 'height': 64, 'exif': {}, 'phash': 'seedhash',
+    return {path: {'pixels': _IMG, 'width': 64, 'height': 64, 'exif': {}, 'phash': 'seedhash',
                   'thumbnail': b'thumb'}}
 
 
@@ -195,7 +195,7 @@ def test_faces_refreshed_when_pass_is_insightface(seeded):
     }
     results = {path: {
         'face_count': 1, 'face_quality': 6.0, 'eye_sharpness': 5.0,
-        'face_sharpness': 5.0, 'is_blink': 0, 'is_group_portrait': 0,
+        'face_sharpness': 5.0, 'is_blink': 0, 'eyes_open_score': 5.0, 'is_group_portrait': 0,
         'face_confidence': 0.8, 'raw_eye_sharpness': 90.0, 'face_ratio': 0.25,
         'isolation_bonus': 1.0, 'face_details': [new_face],
     }}
@@ -205,11 +205,12 @@ def test_faces_refreshed_when_pass_is_insightface(seeded):
     with get_connection(db, row_factory=True) as conn:
         # Non-face columns are untouched by the face pass.
         row = conn.execute(
-            "SELECT aesthetic, tags, clip_embedding FROM photos WHERE path=?", (path,),
+            "SELECT aesthetic, tags, clip_embedding, eyes_open_score FROM photos WHERE path=?", (path,),
         ).fetchone()
         assert row['aesthetic'] == 8.2
         assert row['tags'] == '["portrait"]'
         assert row['clip_embedding'] == _EMBED
+        assert row['eyes_open_score'] == 5.0
         # The face row is refreshed to the newly-detected face.
         faces = conn.execute(
             "SELECT embedding FROM faces WHERE photo_path=?", (path,),
@@ -248,6 +249,13 @@ def test_full_scan_path_stores_a_computed_aesthetic(seeded):
     with get_connection(db, row_factory=True) as conn:
         assert conn.execute(
             "SELECT aesthetic FROM photos WHERE path=?", (path,)).fetchone()['aesthetic'] == 7.25
+
+
+def test_full_save_stores_the_eyes_open_value(seeded):
+    path, facet, db = seeded
+    facet.save_photos_batch([{**_scored_result(path), 'eyes_open_score': 3.5}])
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT eyes_open_score FROM photos WHERE path=?", (path,)).fetchone() == (3.5,)
 
 
 def test_full_save_without_aesthetic_or_face_pass_stores_unknown(seeded):

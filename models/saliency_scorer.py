@@ -15,6 +15,7 @@ import threading
 import numpy as np
 from typing import Optional
 
+from utils.photo_pixels import as_pil
 from utils.prepare_ahead import PrepareAhead, note_error
 from utils.system_memory import BYTES_PER_GB
 
@@ -108,6 +109,10 @@ def _ensure_imports():
         cv2 = _cv2
 
 
+class OpenVINOFailed(RuntimeError):
+    """The converted model failed and is gone, and the caller loads another scorer (``switches_itself``)."""
+
+
 class SaliencyScorer:
     """Wrapper around BiRefNet for subject saliency detection."""
 
@@ -153,6 +158,8 @@ class SaliencyScorer:
         self.min_subject_pixels = min_subject_pixels if min_subject_pixels is not None else self.DEFAULT_MIN_SUBJECT_PIXELS
         self.model = None
         self._openvino = None
+        # Whether it reads the PyTorch model itself when OpenVINO fails, or raises OpenVINOFailed.
+        self.switches_itself = True
         # Held for a photo on OpenVINO, for the switch to PyTorch and by unload().
         self._openvino_lock = threading.Lock()
         self.transform = None
@@ -189,7 +196,7 @@ class SaliencyScorer:
 
         self._openvino = saliency_openvino.load(self.device, self.model_name, self.resolution, self._read_model)
         if self._openvino is None:
-            self.model = self._read_model()
+            self.model = self._pytorch_model()
 
         self.transform = T.Compose([
             T.Resize((self.resolution, self.resolution)),
@@ -200,6 +207,21 @@ class SaliencyScorer:
         self._loaded = True
         logger.info("BiRefNet saliency model loaded on %s%s: %s", self.device,
                     " (OpenVINO)" if self._openvino is not None else "", self.model_name)
+
+    def _pytorch_model(self):
+        """The model as PyTorch runs it. OpenVINO converts the one of :meth:`_read_model` instead."""
+        from models import saliency_openvino
+        from models.birefnet_cpu import optimize_for_cpu
+
+        model = self._read_model()
+        if not saliency_openvino.applies(self.device):
+            return model
+        try:
+            optimize_for_cpu(model)
+        except Exception as ex:
+            logger.warning("BiRefNet runs without Facet's changes for the CPU, which is slower: %s", ex)
+            return self._read_model()  # the failed one may be half changed
+        return model
 
     def _read_model(self):
         """The PyTorch model on ``self.device``."""
@@ -356,7 +378,7 @@ class SaliencyScorer:
 
     def _prepare_chunk(self, chunk):
         """The model input of ``chunk``, on the CPU; may run on the preparation worker."""
-        return torch.stack([self.transform(img) for img in chunk])
+        return torch.stack([self.transform(as_pil(img)) for img in chunk])
 
     def _forward(self, take):
         """One forward pass over the batch ``take()`` gives: a 0..1 subject map per image, at the model's resolution.
@@ -373,8 +395,10 @@ class SaliencyScorer:
                     subject_map = self._forward_openvino(batch_tensor)
                     if subject_map is not None:
                         return subject_map
+                if self.model is None and not self.switches_itself:
+                    raise OpenVINOFailed("OpenVINO failed; a scorer loaded from now on runs on PyTorch")
                 if self.model is None:
-                    self.model = self._read_model()
+                    self.model = self._pytorch_model()
                 model = self.model
 
         batch_tensor = batch_tensor.to(self.device, dtype=next(model.parameters()).dtype)
@@ -662,12 +686,12 @@ class SaliencyScorer:
         """Score a list of images, one forward sub-batch at a time.
 
         Args:
-            pil_images: List of PIL Images
+            pil_images: List of ``PhotoPixels`` or PIL images
             cv_images: One entry per image: an OpenCV BGR array, a 2-D gray plane, or a
                 zero-argument callable returning either. A callable is invoked only when
                 that image has a mask, immediately before it is scored, and its result is
-                dropped right after, so a caller that rebuilds the plane from the retained
-                PIL image never holds more than one at a time.
+                dropped right after, so a caller that rebuilds the plane from the kept
+                pixels never holds more than one at a time.
 
         Masks are scored as each sub-batch arrives and released before the next forward
         pass, so at most one sub-batch of masks is alive.

@@ -1,19 +1,16 @@
-"""A multi-pass chunk no longer retains the BGR array, the gray plane or the mask list (S9, S8b).
+"""A multi-pass chunk retains one RGB array per photo, no BGR array, gray plane or mask list.
 
-``_load_images`` used to keep, per photo, the PIL image (4 B/px), the BGR array (3 B/px) and the
-gray plane of its ``ImageCache`` (1 B/px) for the whole chunk, and the saliency pass held every
-mask of the chunk at once.  Both planes are pure functions of the retained PIL image (the BGR is
-``pil_to_bgr(pil)``, the gray ``bgr_to_gray`` of that), so now:
+Both planes are pure functions of the kept ``PhotoPixels`` (tests/test_photo_pixels.py), so:
 
 * ``_load_images`` returns neither ``'cv'`` nor ``cache.gray``;
 * the face pass rebuilds ONE BGR array per photo and drops it before the next;
 * the saliency pass hands the scorer zero-argument callables that rebuild the gray plane for one
   photo at a time;
-* SAMP-Net scores the PIL image (its preprocess gives the identical tensor);
+* SAMP-Net scores an RGB image (its preprocess gives the tensor of the BGR route);
 * ``ChunkedMultiPassProcessor.RETAINED_BYTES_PER_PX`` is a measured upper bound of what is left.
 
-Every rebuild must give exactly the arrays the load path used to retain, and no pass may mutate the
-PIL image the rebuilds depend on.
+Every rebuild must give exactly the arrays of the load path, and no pass may write the pixels the
+rebuilds depend on.
 """
 import hashlib
 import time
@@ -32,11 +29,14 @@ import torch  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from analyzers import ImageCache  # noqa: E402
+from models.composition_patterns import COMPOSITION_PATTERNS  # noqa: E402
 from processing import multi_pass  # noqa: E402
 from processing.multi_pass import (  # noqa: E402
     FACE_FAILED_KEY, SALIENCY_FAILED_KEY, ChunkedMultiPassProcessor,
 )
+from utils import photo_pixels  # noqa: E402
 from utils.image_loading import bgr_to_gray, load_image_from_path, pil_to_bgr  # noqa: E402
+from utils.photo_pixels import PhotoPixels  # noqa: E402
 
 SIZES = [(1, 1), (7, 5), (64, 48), (333, 211), (48, 640), (1024, 700)]
 
@@ -91,7 +91,7 @@ def _processor(real_config, load_workers=1, errors=None):
 def _entry(pil, **extra):
     """What the passes read from one ``_load_images`` entry (no cv, no gray)."""
     data = {
-        "pil": pil, "bounded": None, "path": "/p.jpg", "width": pil.width, "height": pil.height,
+        "pixels": PhotoPixels(np.array(pil)), "bounded": None, "path": "/p.jpg", "width": pil.width, "height": pil.height,
         "cache": SimpleNamespace(laplacian_variance=40.0, gray=None, hsv=None),
     }
     data.update(extra)
@@ -170,7 +170,7 @@ class TestLoadImagesRetainsNoPlanes:
         for entry in images.values():
             variance = entry["cache"].laplacian_variance
             assert isinstance(variance, float) and variance > 0
-            assert variance == ImageCache(pil_to_bgr(entry["pil"])).laplacian_variance
+            assert variance == ImageCache(entry["pixels"].bgr()).laplacian_variance
 
     def test_the_hoisted_composition_still_sees_the_gray_plane(self, tmp_path, real_config):
         # Dropping the gray plane must come AFTER the composition hoist that reads it.
@@ -179,7 +179,7 @@ class TestLoadImagesRetainsNoPlanes:
         images = _load(_processor(real_config), paths)
         assert len(images) == len(paths)
         for entry in images.values():
-            img_cv = pil_to_bgr(entry["pil"])
+            img_cv = entry["pixels"].bgr()
             cache = ImageCache(img_cv)
             lines = CompositionAnalyzer.detect_leading_lines(img_cv, cache=cache)
             assert entry["composition"]["leading_lines_score"] == lines.get("leading_lines_score", 0)
@@ -228,7 +228,7 @@ class TestFacePassRebuildsBgr:
         assert len(analyzer.copies) == len(images)
         for seen, entry in zip(analyzer.copies, images.values()):
             assert seen.dtype == np.uint8 and seen.shape == (entry["height"], entry["width"], 3)
-            assert np.array_equal(seen, _reference_bgr(entry["pil"]))
+            assert np.array_equal(seen, _reference_bgr(entry["pixels"].rgb))
         assert all(r["face_count"] == 1 and FACE_FAILED_KEY not in r for r in results.values())
 
     def test_face_ratio_uses_the_stored_dimensions(self, real_config):
@@ -244,7 +244,7 @@ class TestFacePassRebuildsBgr:
         proc = _processor(real_config)
         images = self._images(4)
         refs, alive_at_build = [], []
-        real = multi_pass.pil_to_bgr
+        real = PhotoPixels.bgr
 
         def spy(pil):
             alive_at_build.append(sum(1 for r in refs if r() is not None))
@@ -252,7 +252,7 @@ class TestFacePassRebuildsBgr:
             refs.append(weakref.ref(arr))
             return arr
 
-        monkeypatch.setattr(multi_pass, "pil_to_bgr", spy)
+        monkeypatch.setattr(PhotoPixels, "bgr", spy)
         proc._pass_insightface(_RecordingAnalyzer(), images, {p: {} for p in images})
         assert len(alive_at_build) == len(images)
         assert alive_at_build == [0] * len(images), (
@@ -266,7 +266,7 @@ class TestFacePassRebuildsBgr:
         proc = _processor(real_config)
         images = self._images(3)
         refs = []
-        real = multi_pass.pil_to_bgr
+        real = PhotoPixels.bgr
 
         def spy(pil):
             arr = real(pil)
@@ -277,7 +277,7 @@ class TestFacePassRebuildsBgr:
             def analyze_faces(self, img_cv):
                 raise ValueError("detector crashed")
 
-        monkeypatch.setattr(multi_pass, "pil_to_bgr", spy)
+        monkeypatch.setattr(PhotoPixels, "bgr", spy)
         results = {p: {} for p in images}
         proc._pass_insightface(Boom(), images, results)
         assert all(r[FACE_FAILED_KEY] for r in results.values())
@@ -291,7 +291,7 @@ class TestFacePassRebuildsBgr:
         def broken(pil):
             raise MemoryError("no room for a BGR plane")
 
-        monkeypatch.setattr(multi_pass, "pil_to_bgr", broken)
+        monkeypatch.setattr(PhotoPixels, "bgr", broken)
         analyzer = _RecordingAnalyzer()
         proc._pass_insightface(analyzer, images, results)
         assert analyzer.copies == []
@@ -328,13 +328,13 @@ class TestSaliencyPassPassesRebuilders:
         scorer = _CallableRecorder()
         results = {p: {} for p in images}
         proc._pass_saliency(scorer, images, results)
-        assert scorer.pil == [e["pil"] for e in images.values()]
+        assert scorer.pil == [e["pixels"] for e in images.values()]
         assert len(scorer.cv) == len(images)
         for rebuild, entry in zip(scorer.cv, images.values()):
             assert callable(rebuild) and not isinstance(rebuild, np.ndarray)
             gray = rebuild()
             assert gray.ndim == 2 and gray.dtype == np.uint8
-            assert np.array_equal(gray, _reference_gray(entry["pil"]))
+            assert np.array_equal(gray, _reference_gray(entry["pixels"].rgb))
         assert all(SALIENCY_FAILED_KEY not in r for r in results.values())
 
     def test_entries_gain_no_plane(self, real_config):
@@ -396,7 +396,7 @@ class TestSaliencyPassPassesRebuilders:
 
         scorer._run_chunk = forward
         grays, bgrs = [], []
-        real_gray, real_bgr = multi_pass.bgr_to_gray, multi_pass.pil_to_bgr
+        real_gray, real_bgr = photo_pixels.bgr_to_gray, PhotoPixels.bgr
         peak = {"gray": 0, "bgr": 0}
 
         def gray_spy(arr):
@@ -411,8 +411,8 @@ class TestSaliencyPassPassesRebuilders:
             bgrs.append(weakref.ref(out))
             return out
 
-        monkeypatch.setattr(multi_pass, "bgr_to_gray", gray_spy)
-        monkeypatch.setattr(multi_pass, "pil_to_bgr", bgr_spy)
+        monkeypatch.setattr(photo_pixels, "bgr_to_gray", gray_spy)
+        monkeypatch.setattr(PhotoPixels, "bgr", bgr_spy)
         proc = _processor(real_config)
         images = {f"/p{i}.jpg": _entry(Image.fromarray(_rgb((64, 48), seed=i))) for i in range(7)}
         results = {p: {} for p in images}
@@ -428,57 +428,51 @@ class TestSaliencyPassPassesRebuilders:
 # S8b: SAMP-Net scores the PIL image
 # ---------------------------------------------------------------------------
 
-def _preprocessing_scorer():
-    """A SAMPNetScorer without weights: only ``transform``/``device``, which ``preprocess`` reads."""
-    from torchvision import transforms
+def _recording_scorer():
+    """A SAMPNetScorer without weights that keeps in ``given`` what its network receives."""
     from models.samp_net import SAMPNetScorer
-    scorer = SAMPNetScorer.__new__(SAMPNetScorer)
-    scorer.device = "cpu"
-    scorer.transform = transforms.Compose([
-        transforms.Resize((224, 224)), transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-    ])
+    given = []
+
+    def network(pictures, maps):
+        given.append((pictures, maps))
+        return torch.zeros(len(pictures), 8), torch.full((len(pictures), 5), 0.2)
+
+    with mock.patch.object(SAMPNetScorer, "_load_model", return_value=network):
+        scorer = SAMPNetScorer(device="cpu")
+    scorer.given = given
     return scorer
 
 
-class _SampStub:
-    """Records the tensor the real SAMP-Net preprocess builds from whatever the pass hands over."""
-
-    def __init__(self):
-        self.real = _preprocessing_scorer()
-        self.tensors = []
-
-    def score(self, image):
-        self.tensors.append(self.real.preprocess(image))
-        return {"comp_score": 6.5, "pattern": "rule_of_thirds"}
+def _network_inputs(image):
+    """The picture and the saliency map the network receives for ``image``."""
+    scorer = _recording_scorer()
+    scorer.score(image)
+    return torch.cat([part.flatten() for part in scorer.given[0]])
 
 
 class TestSampNetScoresThePilImage:
     @pytest.mark.parametrize("size", [(64, 48), (333, 211), (48, 640)])
-    def test_pil_and_bgr_routes_give_the_identical_tensor(self, size):
-        scorer = _preprocessing_scorer()
+    def test_pil_and_bgr_routes_give_the_identical_inputs(self, size):
         pil = Image.fromarray(_rgb(size, seed=size[0]))
-        assert torch.equal(scorer.preprocess(pil), scorer.preprocess(pil_to_bgr(pil)))
+        assert torch.equal(_network_inputs(pil), _network_inputs(pil_to_bgr(pil)))
 
-    def test_the_pass_input_gives_the_tensor_the_bgr_route_gave(self, real_config):
+    def test_the_pass_gives_the_inputs_the_bgr_route_gave(self, real_config):
         proc = _processor(real_config)
         pils = [Image.fromarray(_rgb(s, seed=i)) for i, s in enumerate([(64, 48), (333, 211), (48, 640)])]
         images = {f"/p{i}.jpg": _entry(p) for i, p in enumerate(pils)}
         results = {p: {} for p in images}
-        stub = _SampStub()
-        proc._pass_samp_net(stub, images, results)
-        assert len(stub.tensors) == 3
-        reference = _preprocessing_scorer()
-        for tensor, pil in zip(stub.tensors, pils):
-            assert torch.equal(tensor, reference.preprocess(_reference_bgr(pil)))
-        assert all(r["comp_score"] == 6.5 and r["composition_pattern"] == "rule_of_thirds"
+        scorer = _recording_scorer()
+        proc._pass_samp_net(scorer, images, results)
+        assert len(scorer.given) == 3
+        for given, pil in zip(scorer.given, pils):
+            assert torch.equal(torch.cat([part.flatten() for part in given]), _network_inputs(_reference_bgr(pil)))
+        assert all(r == {"comp_score": 5.0, "composition_pattern": COMPOSITION_PATTERNS[0]}
                    for r in results.values())
 
     def test_a_grayscale_input_would_differ(self):
         # What the fault in the pass looks like: guards the tensor comparison itself.
-        scorer = _preprocessing_scorer()
         pil = Image.fromarray(_rgb((64, 48), seed=1))
-        assert not torch.equal(scorer.preprocess(pil), scorer.preprocess(pil.convert("L")))
+        assert not torch.equal(_network_inputs(pil), _network_inputs(pil.convert("L")))
 
 
 # ---------------------------------------------------------------------------
@@ -498,7 +492,10 @@ def _walk_bytes(entry):
         if isinstance(obj, Image.Image):
             total += obj.width * obj.height * 4
         elif isinstance(obj, np.ndarray):
-            total += obj.nbytes
+            owner = obj if obj.base is None else obj.base  # a view holds nothing of its own
+            if owner is obj or id(owner) not in seen:
+                total += obj.nbytes
+            seen.add(id(owner))
         elif isinstance(obj, (bytes, bytearray)):
             total += len(obj)
         elif isinstance(obj, dict):
@@ -516,10 +513,10 @@ def _walk_bytes(entry):
 
 
 class TestRetainedBytesPerPx:
-    def test_the_constant_is_a_quarter_step_far_below_the_old_retention(self):
+    def test_the_constant_is_a_quarter_step_below_what_a_pillow_image_holds(self):
         value = ChunkedMultiPassProcessor.RETAINED_BYTES_PER_PX
         assert value > 0 and (value * 4) == int(value * 4)  # a multiple of 0.25
-        assert value < 5.0  # PIL 4 + cv 3 + gray 1 was ~8.1 B/px before S9
+        assert value < 4.0  # below what a Pillow RGB image alone holds
 
     @pytest.mark.timeout(300)
     def test_it_covers_the_walked_bytes_of_a_synthetic_chunk(self, tmp_path, real_config):
@@ -536,18 +533,18 @@ class TestRetainedBytesPerPx:
         images = _load(_processor(real_config), [path])
         assert len(images) == 1
         entry = next(iter(images.values()))
-        assert entry["bounded"] is not None and entry["bounded"] is not entry["pil"]
+        assert entry["bounded"] is not None and entry["composition_input"] is not None
         walked = _walk_bytes(entry) / (w * h)
-        assert 3.9 < walked < 4.6, walked  # sanity: PIL 4 B/px plus the small bounded image
+        assert 3.0 < walked < 3.3, walked  # RGB 3 B/px plus the two shrunk images
         assert ChunkedMultiPassProcessor.RETAINED_BYTES_PER_PX >= walked
 
 
 # ---------------------------------------------------------------------------
-# R9: no pass mutates the retained PIL image
+# No pass writes the kept pixels
 # ---------------------------------------------------------------------------
 
-def _digest(pil):
-    return hashlib.sha256(pil.tobytes()).hexdigest()
+def _digest(photo):
+    return hashlib.sha256(photo.rgb.tobytes()).hexdigest()
 
 
 class _Clip:
@@ -578,7 +575,7 @@ class _Preprocess:
         return torch.zeros((3, 4, 4))
 
 
-class TestPassesNeverMutateThePilImage:
+class TestPassesNeverWriteTheKeptPixels:
     def _images(self, count=3):
         return {f"/p{i}.jpg": _entry(Image.fromarray(_rgb((48 + 5 * i, 36), seed=i)),
                                      bounded=Image.fromarray(_rgb((16, 12), seed=i)))
@@ -588,7 +585,7 @@ class TestPassesNeverMutateThePilImage:
         tagger_key = multi_pass.VLM_TAGGER_KEYS[0]
         return [
             ("clip", {"model": _Clip(), "preprocess": _Preprocess(), "backend": "open_clip"}),
-            ("samp_net", _SampStub()),
+            ("samp_net", _recording_scorer()),
             ("insightface", _RecordingAnalyzer()),
             ("qrealign", _Aesthetic()),
             (tagger_key, _Tagger()),
@@ -597,30 +594,31 @@ class TestPassesNeverMutateThePilImage:
             ("aesthetic_v25", _Quality()),
         ]
 
-    def test_pil_bytes_are_identical_after_every_pass(self, real_config, monkeypatch):
+    def test_the_pixels_are_identical_after_every_pass(self, real_config, monkeypatch):
         proc = _processor(real_config)
         monkeypatch.setattr(proc, "_qrealign_is_primary", lambda: False)
         images = self._images()
         results = {p: {} for p in images}
         for name, model in self._plan():
-            before = {p: _digest(e["pil"]) for p, e in images.items()}
+            before = {p: _digest(e["pixels"]) for p, e in images.items()}
             proc._run_model_pass(name, model, images, results)
-            after = {p: _digest(e["pil"]) for p, e in images.items()}
-            assert after == before, f"pass {name!r} changed a retained PIL image"
+            after = {p: _digest(e["pixels"]) for p, e in images.items()}
+            assert after == before, f"pass {name!r} changed the kept pixels"
         assert results and all(results.values())  # the passes really ran
 
-    def test_the_guard_detects_a_mutating_pass(self, real_config):
+    def test_a_pass_that_writes_them_raises(self, real_config):
         class Mutator:
             def score_batch(self, imgs):
                 for im in imgs:
-                    im.putpixel((0, 0), (1, 2, 3))
+                    im.rgb[0, 0] = (1, 2, 3)
                 return [5.0 for _ in imgs]
 
         proc = _processor(real_config)
         images = {p: _entry(Image.new("RGB", (8, 8), (9, 9, 9))) for p in ("/a.jpg",)}
-        before = {p: _digest(e["pil"]) for p, e in images.items()}
-        proc._run_model_pass("topiq", Mutator(), images, {p: {} for p in images})
-        assert {p: _digest(e["pil"]) for p, e in images.items()} != before
+        before = {p: _digest(e["pixels"]) for p, e in images.items()}
+        with pytest.raises(ValueError, match="read-only"):
+            proc._run_model_pass("topiq", Mutator(), images, {p: {} for p in images})
+        assert {p: _digest(e["pixels"]) for p, e in images.items()} == before
 
 
 # ---------------------------------------------------------------------------
@@ -634,13 +632,13 @@ class TestRebuildTimeMetric:
     def test_face_pass_accumulates_the_bgr_rebuilds(self, real_config, monkeypatch):
         proc = _processor(real_config)
         images = {f"/p{i}.jpg": _entry(Image.fromarray(_rgb((40, 30), seed=i))) for i in range(3)}
-        real = multi_pass.pil_to_bgr
+        real = PhotoPixels.bgr
 
         def slow(pil):
             time.sleep(0.05)
             return real(pil)
 
-        monkeypatch.setattr(multi_pass, "pil_to_bgr", slow)
+        monkeypatch.setattr(PhotoPixels, "bgr", slow)
         proc._pass_insightface(_RecordingAnalyzer(), images, {p: {} for p in images})
         assert 3 * 0.05 * 0.9 <= proc.metrics["rebuild_time"] < 3 * 0.05 + 5
 

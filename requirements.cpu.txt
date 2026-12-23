@@ -3,7 +3,7 @@
 # install.sh, the CPU Docker image and the Windows setup add this file when they install the
 # CPU build of PyTorch. pyproject.toml repeats the pins in its `cpu` extra.
 
-# OpenVINO finds the subject (BiRefNet) on the CPU; without it Facet uses PyTorch, several times
+# OpenVINO finds the subject (BiRefNet) on the CPU; without it Facet uses PyTorch, which is
 # slower (models/saliency_openvino.py). x86-64 only, and never on macOS. The wheels need Python 3.11.
 # The pins are exact because the subject values were compared with PyTorch's for this release.
 # openvino-telemetry is OpenVINO's own dependency: 2026.5.0 is the first release that can be told

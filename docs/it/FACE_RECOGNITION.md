@@ -39,9 +39,9 @@ python facet.py --cluster-faces-incremental  # Mantiene le persone esistenti
 
 | Comando | Comportamento |
 |---------|----------|
-| `--cluster-faces-incremental` | Conserva tutte le persone, abbina le nuove a quelle esistenti |
-| `--cluster-faces-incremental-named` | Conserva solo le persone con nome |
-| `--cluster-faces-force` | Elimina tutte le persone, raggruppamento completo da zero |
+| `--cluster-faces-incremental` | Conserva le persone esistenti, raggruppa di nuovo tutti i volti e abbina i gruppi a quelle persone |
+| `--cluster-faces-incremental-named` | Conserva solo le persone con nome e quelle con un volto aggiunto manualmente |
+| `--cluster-faces-force` | Elimina tutte le persone tranne quelle con un volto aggiunto manualmente, raggruppamento completo da zero |
 
 ### Passo 3: Esaminare e unire
 
@@ -130,21 +130,19 @@ In modalità commerciale il rilevatore YuNet usa valori fissi (confidenza 0,7, 3
 
 ## Algoritmi di raggruppamento
 
-Per il raggruppamento su CPU, scegli l'algoritmo in base alla dimensione del dataset:
+`clustering_algorithm` definisce come la CPU raggruppa i volti. Mantieni il valore predefinito, `best`:
 
-| Algoritmo | Complessità | Ideale per |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Dati ad alta dimensionalità (consigliato per oltre 50.000 volti) |
-| `boruvka_kdtree` | O(n log n) | Dati a bassa dimensionalità |
-| `prims_balltree` | O(n²) | Dataset piccoli, con memoria limitata |
-| `prims_kdtree` | O(n²) | Dataset piccoli |
-| `best` | Auto | Lascia decidere a HDBSCAN |
+| Algoritmo | Persone | Come funziona |
+|---|---|---|
+| `best` | Esatte | Confronta molti volti alla volta, su tutti i core della CPU |
+| `prims_kdtree`, `prims_balltree` | Le stesse di `best` | Una coppia di volti alla volta, su un solo core: molto più lento |
+| `boruvka_balltree`, `boruvka_kdtree` | Possono differire da `best` | Una ricerca approssimata |
 
-**Nota sulle prestazioni:** per dataset di grandi dimensioni, usa `boruvka_balltree`. Con 80.000 volti viene completato in 2-5 minuti, mentre gli algoritmi esatti possono bloccarsi.
+**Quanto dura:** su un processore desktop a 6 core (Ryzen 5 7600X), `best` ha raggruppato i 145.791 volti di una libreria reale in circa 8 minuti e 20.000 di essi in circa 15 secondi. Il doppio dei volti richiede fino a quattro volte il tempo. `prims_kdtree` ha impiegato circa 3,5 minuti per gli stessi 20.000 e richiederebbe ore per 145.791. Se `best` fallisce, per esempio per mancanza di memoria, viene registrato un avviso e subentra il metodo più lento di `prims_kdtree`.
 
 ## Raggruppamento su GPU (cuML)
 
-Per dataset di grandi dimensioni (oltre 80.000 volti), il raggruppamento su GPU tramite RAPIDS cuML è più veloce rispetto alla CPU.
+Facet raggruppa i volti sul processore, anche nelle sue immagini Docker, che non contengono cuML. Se installi tu RAPIDS cuML (GPU NVIDIA, conda), Facet lo usa per questo passaggio. Non è stato misurato se sia più veloce del processore.
 
 ### Installazione
 
@@ -176,7 +174,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### GPU e CPU non producono gli stessi gruppi
 
-Con gli stessi volti e gli stessi parametri, cuML produce gruppi un po' più numerosi e più piccoli rispetto al raggruppamento su CPU (circa 1,1–1,2 volte tanti). Chi viene raggruppato con chi resta più o meno uguale, ma il *numero* di gruppi differisce tra un'esecuzione su GPU e una su CPU.
+Con gli stessi volti e gli stessi parametri, cuML produce gruppi un po' più numerosi e più piccoli rispetto al raggruppamento su CPU (circa 1,1–1,2 volte tanti). Chi viene raggruppato con chi resta più o meno uguale, ma il *numero* di gruppi differisce tra un'esecuzione su GPU e una su CPU. La prima esecuzione sul processore cambia quindi alcuni dei gruppi creati da cuML. Per conservare le persone già presenti usa `--cluster-faces-incremental`; `--cluster-faces-incremental-named` elimina quelle senza nome e `--cluster-faces-force` le elimina tutte. Entrambe conservano una persona che ha un volto aggiunto manualmente.
 
 **cuML inoltre non è deterministico.** Due esecuzioni su GPU sugli stessi volti danno conteggi di gruppi quasi identici ma etichette diverse.
 
@@ -187,7 +185,7 @@ Il raggruppamento su CPU con un `algorithm` fisso è deterministico a parità di
 
 ### Riraggruppamento e persone già nominate
 
-Tutte le modalità tranne `--cluster-faces-force` conservano i record delle persone, ma tutte ricalcolano la persona di ogni volto.
+`--cluster-faces-incremental` conserva i record delle persone esistenti, tranne uno senza nome rimasto senza volti; `--cluster-faces-incremental-named` conserva solo quelli con un nome; `--cluster-faces-force` non ne conserva nessuno. Ogni modalità conserva una persona che ha un volto aggiunto manualmente. Tutte e tre ricalcolano la persona di ogni volto, tranne quelli aggiunti manualmente.
 
 - **Le interruzioni sono sicure.** Le modifiche vengono scritte in un unico passaggio alla fine; un'esecuzione interrotta prima non cambia nulla.
 - **Modifiche nel viewer durante un'esecuzione.** Un volto che riassegni mentre l'esecuzione scrive i risultati (gli ultimi secondi) mantiene la tua scelta, e l'esecuzione registra quanti ne ha saltati. Un salvataggio inviato in quel momento attende l'esecuzione; uno che attende più di 5 s viene rifiutato con «library busy» e va ripetuto. Una modifica fatta prima, mentre i volti vengono ancora raggruppati, viene sovrascritta.
@@ -245,6 +243,8 @@ pip install python-ofiq
 ## Segnali di espressione per volto (occhi aperti + sorriso)
 
 Ogni volto memorizza due punteggi 0-10, usati dal pannello volti della selezione e dai punteggi a livello di foto: `eyes_open_score` (10 = completamente aperti, 0 = completamente chiusi) e `smile_score` (5 = neutro, 10 = sorriso ampio, 0 = espressione accigliata).
+
+Il punteggio occhi aperti di una foto è il più basso dei suoi volti principali, quelli alti almeno l'80% del volto più alto. Una scansione lo memorizza e la scelta della foto migliore di una raffica lo usa. Per le foto scansionate in precedenza, esegui `python facet.py --recompute-eyes-expression`, poi `python facet.py --recompute-burst`. Se hai già eseguito il rilevamento dei duplicati, esegui di nuovo anche `python facet.py --detect-duplicates`, che sceglie la foto migliore allo stesso modo. Se sono state scansionate senza MediaPipe, esegui prima `python facet.py --recompute-face-signals --force`: ricalcola i punteggi di ogni volto dai punti di riferimento memorizzati e sostituisce anche quelli di MediaPipe.
 
 Due motori li producono sulla stessa scala:
 
@@ -326,7 +326,8 @@ e posizionalo lì. Se il download non riesce, Facet avvisa una sola volta e usa 
 
 `--recompute-face-signals` usa solo i punti di riferimento memorizzati: è **solo geometria** e
 non esegue MediaPipe. Per aggiornare i punteggi MediaPipe, ri-estrai i volti con
-`--extract-faces-gpu-force`.
+`--extract-faces-gpu-force`. Entrambi cambiano solo i volti: esegui poi
+`--recompute-eyes-expression` per il punteggio occhi aperti delle foto stesse.
 
 ## Miniature dei volti
 
@@ -386,8 +387,8 @@ Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operaz
 
 ### Raggruppamento incrementale
 
-- Conserva tutte le persone esistenti (con nome e raggruppate automaticamente)
-- Raggruppa solo i volti nuovi e non assegnati
+- Conserva le persone esistenti, tranne quelle senza nome rimaste senza volti
+- Raggruppa di nuovo tutti i volti, tranne quelli aggiunti a mano
 - Abbina i nuovi cluster alle persone esistenti tramite la somiglianza del centroide
 - Aggiorna i centroidi dopo l'unione
 
@@ -395,16 +396,16 @@ Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operaz
 
 ### Raggruppamento forzato
 
-- Elimina TUTTE le persone, comprese quelle con nome
+- Elimina tutte le persone, comprese quelle con nome, tranne quelle con un volto aggiunto a mano
 - Raggruppamento completo da zero
 
 **Usare quando:** si ricomincia da capo o si apportano modifiche importanti all'algoritmo
 
 ### Raggruppamento incrementale-con nomi
 
-- Conserva solo le persone con nome
-- Elimina le persone raggruppate automaticamente
-- Raggruppa nuovamente tutti i volti senza nome
+- Conserva solo le persone con un nome o con un volto aggiunto a mano
+- Elimina le altre persone
+- Raggruppa di nuovo tutti i volti, tranne quelli aggiunti a mano
 
 **Usare quando:** si mantengono i nomi curati aggiornando i cluster rilevati automaticamente
 
@@ -478,17 +479,17 @@ AdaFace (miglior raggruppamento dei volti sfocati o spontanei) **non è ancora i
 
 - **Librerie miste.** Una libreria può contenere insieme volti ArcFace (512-d) e SFace (128-d). Il raggruppamento, i suggerimenti di unione, la ricerca di persona simile e i centroidi usano ciascuno un solo modello alla volta (`persons.centroid_model` lo registra).
   - Le modalità incrementale e «solo persone con nome» non toccano i volti né le persone dell'altro modello.
-  - `--cluster-faces-force` azzera ogni assegnazione di volto ed elimina tutte le persone, comprese quelle con nome, qualunque sia il modello.
+  - `--cluster-faces-force` azzera ogni assegnazione di volto ed elimina tutte le persone, comprese quelle con nome, qualunque sia il modello. Restano solo i volti aggiunti a mano e le loro persone.
   - Per portare una libreria sul modello attivo, esegui `--extract-faces-gpu-force` (estrattore permissivo in modalità commerciale; le persone con nome vengono conservate), poi `--cluster-faces-incremental`.
 - **Avvisi.** Una scansione avvisa quando i volti salvati usano un modello diverso da quello attivo, e anche `--doctor` lo segnala. In modalità commerciale `--doctor` elenca ciò che una scansione carica davvero (YuNet, SFace, Q-ReAlign, più OFIQ quando `python-ofiq` è installato). Su CUDA, una scansione avvisa una sola volta quando InsightFace gira sulla CPU; vedi la sezione ONNX Runtime di `--doctor` e [Installazione › ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti).
-- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome.
-- **Sconosciuto non è zero.** Senza MediaPipe l'analizzatore permissivo non può misurare occhi, sorriso e ammiccamenti, quindi sono salvati come NULL; i filtri e le penalità di ammiccamento trattano NULL come «non è un ammiccamento». Se la passata sui volti di una foto fallisce, `face_count`, `face_ratio` e `is_group_portrait` sono NULL e i suoi volti salvati vengono mantenuti; il punteggio la tratta come senza volti finché non viene riscansionata.
+- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome. Se l'immagine di una foto è stata modificata o sostituita (il file ha una dimensione diversa da quella salvata e mostra altro), entrambe confrontano i volti stessi invece della loro posizione, e un volto senza una corrispondenza chiara attende il prossimo raggruppamento.
+- **Sconosciuto non è zero.** Senza MediaPipe l'analizzatore permissivo non può misurare occhi, sorriso e ammiccamenti, quindi sono salvati come NULL; i filtri e le penalità di ammiccamento trattano NULL come «non è un ammiccamento». Se la passata sui volti di una foto fallisce, `face_count`, `face_ratio` e `is_group_portrait` sono NULL e i suoi volti salvati vengono mantenuti, senza la loro posizione nell'immagine se questa è stata modificata o sostituita; il punteggio la tratta come senza volti finché non viene riscansionata.
 
 ## Risoluzione dei problemi
 
 | Problema | Soluzione |
 |-------|----------|
-| Il raggruppamento si blocca | Usa l'algoritmo `boruvka_balltree` |
+| Il raggruppamento richiede ore | Imposta `clustering_algorithm` su `best` (il valore predefinito) |
 | Troppi cluster piccoli | Aumenta `min_faces_per_person` |
 | I volti non vengono raggruppati | Diminuisci `merge_threshold` |
 | Il raggruppamento su GPU fallisce | Verifica l'installazione di cuML, usa `"never"` per forzare la CPU |

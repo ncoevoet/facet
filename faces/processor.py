@@ -21,14 +21,15 @@ from db.embedding_space import active_embedding_model
 from db.person_carry_over import replace_photo_faces
 from db.person_centroids import flush_centroids_safely, recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, face_upsert_row
+from processing.edited_photos import shows_another_picture
 
 logger = logging.getLogger("facet.face_processor")
 
 from utils import (
     DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS,
-    crop_face_with_padding, load_image_for_face_crop, load_image_from_path,
+    crop_face_with_padding, load_image_for_face_crop, load_image_from_path, thumbnail_source,
 )
-from utils.image_transforms import DEGENERATE_THUMBNAIL_PEAK
+from utils.image_transforms import DEGENERATE_THUMBNAIL_PEAK, generate_photo_thumbnail
 from faces.resource_monitor import FaceResourceMonitor
 
 try:
@@ -83,7 +84,7 @@ class FaceProcessor:
             thumbnail_quality: JPEG quality for thumbnails (mode='refill')
             replace: mode='extract' only. Replace the stored faces of each photo that
                      was read and analysed, also with none; other photos keep theirs
-            scanned_sizes: {photo_path: bytes at scan time}, to refuse cut RAW files
+            scanned_sizes: {photo_path: bytes at scan time}, to refuse cut RAW files and notice edited photos
         """
         self.db_path = db_path
         self.config = config
@@ -139,8 +140,18 @@ class FaceProcessor:
                 face_details and not any(face.get('embedding') for face in face_details))):
             raise OSError("its faces could not be analysed")
         if face_details or self.replace:
-            return {'type': 'extract', 'photo_path': photo_path, 'face_details': face_details}
+            return {'type': 'extract', 'photo_path': photo_path, 'face_details': face_details,
+                    'edited': self.replace and self._is_edited(photo_path, pil_img)}
         return None
+
+    def _is_edited(self, photo_path, pil_img):
+        size = os.path.getsize(photo_path)
+        if self.scanned_sizes.get(photo_path) in (None, size):  # most photos: no connection for them
+            return False
+        with get_connection(self.db_path, row_factory=False) as conn:
+            return shows_another_picture(
+                conn, photo_path, size, pil_img.size,
+                lambda: generate_photo_thumbnail(thumbnail_source(photo_path, pil_img)))
 
     def _refusal(self, photo_path, reason):
         """The error for a photo that decodes to a wrong picture, logged once for all its faces."""
@@ -237,7 +248,8 @@ class FaceProcessor:
                 records = [record for result in results
                            for record in self._face_records(result, embedding_model)]
                 stats = replace_photo_faces(conn, [result['photo_path'] for result in results], records,
-                                            FACES_UPSERT_SQL, defer_centroids=self._stale_centroids)
+                                            FACES_UPSERT_SQL, defer_centroids=self._stale_centroids,
+                                            edited_paths={r['photo_path'] for r in results if r['edited']})
                 conn.commit()
                 self.carried_over.update(stats)
                 return len(results), 0

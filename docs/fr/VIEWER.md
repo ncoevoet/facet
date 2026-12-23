@@ -486,7 +486,7 @@ Champs de réponse et codes de statut : [API.md](../API.md).
 - **Masquer clignements** — masque les photos avec clignements détectés
 - **Clignements uniquement / Doublons uniquement** — n'affiche que les photos avec clignement, ou tous les membres de chaque groupe de doublons. Les bascules de masquage sont suspendues pour cette vue.
 - **Rejetés uniquement** — liste uniquement vos photos rejetées. Traitez-les avec tout sélectionner et **Trier vers un dossier**, ou avec **Tout mettre à la corbeille (corbeille du système)** dans Tri sélectif. Les deux plafonnent la portée du filtre à 10 000 photos ; restreignez par date ou album pour en traiter davantage, et désactivez les filtres qui masquent des groupes pour inclure chaque vue rejetée. Désactivé tant qu'une décision de tri est sélectionnée.
-- **Meilleure de la rafale** — n'affiche que la photo la mieux notée de chaque rafale
+- **Meilleure de la rafale** — n'affiche que la photo la mieux notée de chaque rafale. L'exposition de référence d'un bracketing et la vue centrale d'un panorama restent aussi visibles, de même avec **Masquer doublons**.
 - **Meilleure du bracketing** — n'affiche que l'exposition de référence de chaque bracketing. **Activé par défaut.** Indépendant de Meilleure de la rafale, car la tête de rafale d'un bracketing n'est pas toujours son exposition de référence.
 - **Meilleure du panorama** — n'affiche que la vue centrale de chaque panorama ou panorama HDR. **Activé par défaut.**
 - **Défilement infini** — les photos se chargent au fil du défilement
@@ -1650,3 +1650,4 @@ Relisez les métadonnées d'une photo et reconstruisez son aperçu sans rescan c
 - Refusé tant qu'un autre travail de bibliothèque s'exécute ; réessayez plus tard.
 - Chaque photo est enregistrée séparément ; un nouvel essai traite les échecs.
 - Jusqu'au prochain rescan, les histogrammes utilisent le nouvel aperçu et la recherche par similarité de couleur ignore la photo.
+- Si l'image elle-même a changé, le prochain scan de son dossier note à nouveau la photo. D'ici là, aucune taille de fichier n'est affichée.

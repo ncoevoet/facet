@@ -486,7 +486,7 @@ Campos de resposta e códigos de status: [API.md](../API.md).
 - **Ocultar Piscadas** — oculta fotos com piscadas detectadas
 - **Somente piscadas / Somente duplicadas** — mostra apenas as fotos com piscada, ou todos os membros de cada grupo de duplicatas. Os alternadores de ocultação ficam suspensos nessa visualização.
 - **Mostrar somente rejeitadas** — lista apenas as fotos que você rejeitou. Processe-as com selecionar tudo e **Selecionar para pasta**, ou com **Enviar todas as rejeitadas à lixeira do sistema** na Triagem. Ambos limitam o escopo do filtro a 10 000 fotos; refine por data ou álbum para mais, e desligue os filtros que ocultam grupos para incluir todos os quadros rejeitados. Desabilitado enquanto um estado de revisão está selecionado.
-- **Melhor da rajada** — mostra apenas a foto mais bem pontuada de cada rajada
+- **Melhor da rajada** — mostra apenas a foto mais bem pontuada de cada rajada. A exposição base de um bracketing e o quadro central de uma panorâmica também continuam visíveis, inclusive com **Ocultar duplicatas**.
 - **Melhor do bracketing** — mostra apenas a exposição base de cada bracketing. **Ligado por padrão.** Independente de Melhor da rajada, porque o líder de rajada de um bracketing nem sempre é a sua exposição base.
 - **Melhor do panorama** — mostra apenas o quadro central de cada conjunto de panorâmica ou panorâmica HDR. **Ligado por padrão.**
 - **Rolagem Infinita** — as fotos carregam conforme você rola
@@ -1648,3 +1648,4 @@ Releia os metadados de uma foto e reconstrua a sua pré-visualização sem uma n
 - É recusado enquanto outro trabalho da biblioteca está em execução; tente mais tarde.
 - Cada foto é salva separadamente; tentar de novo processa as que falharam.
 - Até a próxima nova varredura, os histogramas usam a nova pré-visualização e a busca por similaridade de cor ignora a foto.
+- Se a própria imagem mudou, a próxima varredura da pasta pontua a foto novamente. Até lá, nenhum tamanho de arquivo é exibido.

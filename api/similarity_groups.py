@@ -315,7 +315,8 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         vis_sql, vis_params = get_visibility_clause(user_id)
         window_clauses, window_params = time_window_clauses(date_from, date_to)
         # One row per logical photo: a RAW+JPEG capture is not "similar" to itself.
-        logical = standalone_source(conn, user_id, extra=('clip_embedding', 'date_taken', 'is_burst_lead', 'is_sequence_lead'))
+        logical = standalone_source(conn, user_id, extra=(
+            'clip_embedding', 'date_taken', 'is_burst_lead', 'is_sequence_lead', 'sequence_ev_offset'))
         album_sql, album_params = (album_filter_clause if logical is None else album_predicate)(album_id)
         # The rejected-photo setting changes which burst frames are candidates, so
         # each setting keeps its own entry instead of evicting the other's.

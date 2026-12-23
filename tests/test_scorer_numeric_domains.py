@@ -156,6 +156,17 @@ def test_invalid_iso_gives_no_sharpness_compensation(bad):
     assert vector['tech_sharpness'] == 5
 
 
+@pytest.mark.parametrize('source', ['shipped defaults', 'no exif_adjustments section', 'empty section'])
+def test_high_iso_adds_no_sharpness_by_default(native_scorer, source):
+    cfg = native_scorer.config
+    if source == 'no exif_adjustments section':
+        del cfg.config['exif_adjustments']
+    elif source == 'empty section':
+        cfg.config['exif_adjustments'] = {}
+    vector = scorer.build_metric_vector({'tech_sharpness': 5, 'iso': 6400}, cfg)
+    assert vector['tech_sharpness'] == 5
+
+
 def test_negative_raw_measurements_fall_back_to_supplied_default():
     vector = scorer.build_metric_vector(
         {'face_sharpness': -1, 'noise_sigma': -1, 'histogram_spread': -1, 'isolation_bonus': 0.5}, Config())

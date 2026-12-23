@@ -18,6 +18,7 @@ import PIL.Image
 
 from utils.device import clear_device_cache, is_out_of_memory_error
 from utils.pil_preprocessing import keep_channels_last
+from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image
 from utils.prepare_ahead import AheadGate, PrepareAhead, note_error
 
 logger = logging.getLogger("facet.vlm_tagger")
@@ -330,12 +331,12 @@ Tags:"""
         family_labels = {'qwen3_5': 'Qwen3.5', 'qwen3': 'Qwen3-VL', 'qwen2_5': 'Qwen2.5-VL'}
         logger.info("%s tagger unloaded", family_labels[self.family])
 
-    def tag_image(self, image: PIL.Image.Image, max_tags: int = 5) -> List[str]:
+    def tag_image(self, image: PhotoPixels | PIL.Image.Image, max_tags: int = 5) -> List[str]:
         """
         Generate tags for a single image.
 
         Args:
-            image: PIL Image to tag
+            image: ``PhotoPixels`` or PIL image to tag
             max_tags: Maximum number of tags to return (default: 5)
 
         Returns:
@@ -347,7 +348,7 @@ Tags:"""
         text = self.generate(image, prompt, max_new_tokens, stop_after_tags=max_tags)
         return self._parse_tags(text, max_tags)
 
-    def generate(self, image: 'PIL.Image.Image', prompt: str, max_new_tokens: int = 200,
+    def generate(self, image: PhotoPixels | PIL.Image.Image, prompt: str, max_new_tokens: int = 200,
                  stop_after_tags: Optional[int] = None) -> str:
         """Generate free-form text response for an image with a custom prompt.
 
@@ -355,7 +356,7 @@ Tags:"""
         answer holds that many tags. Remote backends ignore it.
         """
         if self.backend is not None:
-            return self.backend.generate(image, prompt, max_new_tokens)
+            return self.backend.generate(as_pil(image), prompt, max_new_tokens)
 
         if self.model is None:
             self.load()
@@ -399,8 +400,9 @@ Tags:"""
         from transformers import StoppingCriteriaList
         return {'stopping_criteria': StoppingCriteriaList([_TagsFinal(self, prompt_len, max_tags)])}
 
-    def _single_image_inputs(self, image: 'PIL.Image.Image', prompt: str) -> Dict[str, Any]:
+    def _single_image_inputs(self, image: PhotoPixels | PIL.Image.Image, prompt: str) -> Dict[str, Any]:
         """Build one image + prompt chat turn as model inputs, on the CPU."""
+        image = as_processor_image(image)
         messages = [
             {
                 "role": "user",
@@ -434,7 +436,7 @@ Tags:"""
 
         return dict(inputs)
 
-    def tag_batch(self, images: List[PIL.Image.Image], max_tags: int = 5) -> List[List[str]]:
+    def tag_batch(self, images: List[PhotoPixels | PIL.Image.Image], max_tags: int = 5) -> List[List[str]]:
         """
         Generate tags for a batch of images with true sub-batching.
 
@@ -445,7 +447,7 @@ Tags:"""
         current one generates.
 
         Args:
-            images: List of PIL Images to tag
+            images: List of ``PhotoPixels`` or PIL images to tag
             max_tags: Maximum number of tags per image
 
         Returns:
@@ -479,7 +481,7 @@ Tags:"""
 
         return results
 
-    def _tag_one_by_one(self, images: List[PIL.Image.Image], max_tags: int,
+    def _tag_one_by_one(self, images: List[PhotoPixels | PIL.Image.Image], max_tags: int,
                         device: str) -> List[List[str]]:
         """Tag the images of a batch that ran out of memory; one that does not fit alone gets no tags."""
         results = []
@@ -494,7 +496,7 @@ Tags:"""
                 results.append([])
         return results
 
-    def _tag_batch_remote(self, images: List[PIL.Image.Image], max_tags: int) -> List[List[str]]:
+    def _tag_batch_remote(self, images: List[PhotoPixels | PIL.Image.Image], max_tags: int) -> List[List[str]]:
         """Tag a batch through the remote backend, one image per request.
 
         Remote backends have no native batching; a failing image records empty
@@ -517,7 +519,7 @@ Tags:"""
                                      max_tags)
         return [self._parse_tags(text, max_tags) for text in texts]
 
-    def _prepare_inputs(self, images: List[PIL.Image.Image]) -> Dict[str, Any]:
+    def _prepare_inputs(self, images: List[PhotoPixels | PIL.Image.Image]) -> Dict[str, Any]:
         """The model inputs of one sub-batch, on the CPU; may run on the preparation worker.
 
         Qwen2.5 supports native batching via processor(text=[...], images=[...]).
@@ -531,7 +533,7 @@ Tags:"""
                 return self._prepare_qwen2_5(images, prompt)
             return self._prepare_qwen3(images, prompt)
 
-    def _prepare_qwen2_5(self, images: List[PIL.Image.Image], prompt: str) -> Dict[str, Any]:
+    def _prepare_qwen2_5(self, images: List[PhotoPixels | PIL.Image.Image], prompt: str) -> Dict[str, Any]:
         """Inputs of several images for Qwen2.5-VL using native processor batching."""
         texts = []
         for _ in images:
@@ -554,7 +556,7 @@ Tags:"""
         try:
             inputs = self.processor(
                 text=texts,
-                images=images,
+                images=[as_processor_image(image) for image in images],
                 return_tensors="pt",
                 padding=True,
             )
@@ -562,7 +564,7 @@ Tags:"""
             self.processor.tokenizer.padding_side = original_padding_side
         return dict(inputs)
 
-    def _prepare_qwen3(self, images: List[PIL.Image.Image], prompt: str) -> Dict[str, Any]:
+    def _prepare_qwen3(self, images: List[PhotoPixels | PIL.Image.Image], prompt: str) -> Dict[str, Any]:
         """Inputs of several images for Qwen3-VL by processing individually then padding."""
         all_inputs = []
         for image in images:
@@ -570,7 +572,7 @@ Tags:"""
                 {
                     "role": "user",
                     "content": [
-                        {"type": "image", "image": image},
+                        {"type": "image", "image": as_processor_image(image)},
                         {"type": "text", "text": prompt},
                     ],
                 }
