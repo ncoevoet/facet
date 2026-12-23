@@ -2416,7 +2416,7 @@
     "line_weight": 1.0
   },
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   },
   "exposure": {

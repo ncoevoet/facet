@@ -382,7 +382,7 @@ Automatische Bewertungsanpassungen basierend auf Kameraeinstellungen.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -390,7 +390,7 @@ Automatische Bewertungsanpassungen basierend auf Kameraeinstellungen.
 
 | Einstellung | Standard | Beschreibung |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | Reduziert den Schärfeabzug bei hohem ISO-Wert |
+| `iso_sharpness_compensation` | `false` | Addiert 0,5 Punkte technische Schärfe für jede Verdopplung des ISO-Werts über 800. Standardmäßig aus: Rauschen erhöht die gemessene Schärfe bereits, sodass der Zuschlag ein verrauschtes, unscharfes Foto über ein sauberes, scharfes stellen kann. Nach einer Änderung `python facet.py --recompute-average` ausführen; die Originaldateien werden nicht benötigt |
 | `aperture_isolation_boost` | `true` | Verstärkt die Freistellung bei offenen Blenden (f/1.4–f/2.8) |
 
 ---

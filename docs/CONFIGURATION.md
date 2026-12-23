@@ -384,7 +384,7 @@ Automatic scoring adjustments based on camera settings.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -392,7 +392,7 @@ Automatic scoring adjustments based on camera settings.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | Reduce sharpness penalty for high-ISO |
+| `iso_sharpness_compensation` | `false` | Adds 0.5 points of technical sharpness for each doubling of the ISO above 800. Off by default: noise already raises the measured sharpness, so the addition can put a noisy, soft photo above a clean, sharp one. After a change, run `python facet.py --recompute-average`; the original files are not needed |
 | `aperture_isolation_boost` | `true` | Boost isolation for wide apertures (f/1.4-f/2.8) |
 
 ---

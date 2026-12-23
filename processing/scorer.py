@@ -827,9 +827,9 @@ def build_metric_vector(m, cfg, penalties=None, unavailable=()):
     safe_float = _safe_float
     exif_settings = cfg.get_exif_adjustments() if cfg else {}
 
-    # ISO-aware sharpness compensation
+    # Optional ISO addition, off by default: noise already raises the measured sharpness
     adjusted_sharpness = safe_float(m.get('tech_sharpness'), 5.0)
-    if exif_settings.get('iso_sharpness_compensation', True):
+    if exif_settings.get('iso_sharpness_compensation', False):
         iso = _positive_float(m.get('iso'))
         if iso and iso > 800:
             adjusted_sharpness = min(10.0, adjusted_sharpness + 0.5 * np.log2(iso / 800))

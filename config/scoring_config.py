@@ -777,7 +777,7 @@ class ScoringConfig:
     def get_exif_adjustments(self):
         """Get EXIF-based scoring adjustment settings."""
         return self.config.get('exif_adjustments', {
-            'iso_sharpness_compensation': True,
+            'iso_sharpness_compensation': False,
             'aperture_isolation_boost': True
         })
 

@@ -382,7 +382,7 @@ Ajustes automáticos de pontuação com base nas configurações da câmera.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -390,7 +390,7 @@ Ajustes automáticos de pontuação com base nas configurações da câmera.
 
 | Configuração | Padrão | Descrição |
 |--------------|--------|-----------|
-| `iso_sharpness_compensation` | `true` | Reduz a penalidade de nitidez para ISO alto |
+| `iso_sharpness_compensation` | `false` | Soma 0,5 ponto de nitidez técnica a cada duplicação do ISO acima de 800. Desativado por padrão: o ruído já aumenta a nitidez medida, então a soma pode colocar uma foto ruidosa e desfocada acima de uma limpa e nítida. Após uma alteração, execute `python facet.py --recompute-average`; os arquivos originais não são necessários |
 | `aperture_isolation_boost` | `true` | Aumenta o isolamento para aberturas amplas (f/1.4-f/2.8) |
 
 ---
