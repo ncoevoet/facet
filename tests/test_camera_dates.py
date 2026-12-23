@@ -263,6 +263,135 @@ def test_use_file_date_on_an_uncorrected_photo_writes_no_camera_row(edition_clie
     assert stored([path]) == [(('2024:12:20 21:00:05', 0), 'absent')]
 
 
+@pytest.fixture
+def files(seed_photos_prefix, tmp_path, monkeypatch):
+    """Photos on disk whose file date the test sets: ``files(dates)`` -> ``(paths, the date in each file)``."""
+    from api.routers import capture_dates
+
+    def make(dates):
+        paths = []
+        for index, _ in enumerate(dates):
+            image = tmp_path / f'{index}.jpg'
+            image.write_bytes(b'original')
+            paths.append(str(image))
+        in_file = dict(zip(paths, dates))
+        seed_photos_prefix(str(tmp_path), [dict(path=p, filename=f'{i}.jpg', date_taken=in_file[p]) for i, p in enumerate(paths)])
+        monkeypatch.setattr(capture_dates, 'get_exif_batch', lambda wanted: {p: {'date_taken': in_file[p]} for p in wanted})
+        return paths, in_file
+    return make
+
+
+def _embed(in_file, paths):
+    """What "Write metadata to file" does to an EXIF date: the photo's present date replaces it."""
+    for path, ((date, _), _) in zip(paths, stored(paths)):
+        in_file[path] = date
+
+
+def _reset(client, path):
+    response = client.delete('/api/photo/capture_date', params={'path': path})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+CAMERA = ['2024:12:20 21:00:00', '2024:12:20 22:00:00', '2024:12:20 23:00:00']
+
+
+def test_use_file_date_after_an_embed_gives_back_the_camera_time(edition_client, files):
+    """The file holds the correction by then: the recorded camera time is the only one left, on every photo."""
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    _embed(in_file, paths)
+    for path, camera in zip(paths, CAMERA):
+        answer = _reset(edition_client, path)
+        assert (answer['date_taken'], answer['date_taken_camera'], answer['time_correction']) == (camera, camera, None)
+    assert stored(paths) == [((camera, 0), camera) for camera in CAMERA]
+
+
+def test_an_earlier_correction_in_the_file_is_not_the_camera_time_either(edition_client, files):
+    """Embed the first correction, correct again without an embed, reset."""
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    _embed(in_file, paths)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    for path in paths:
+        _reset(edition_client, path)
+    assert stored(paths) == [((camera, 0), camera) for camera in CAMERA]
+
+
+def test_reset_after_an_embed_survives_history_undo_and_a_new_correction(edition_client, files):
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    corrected = [date for (date, _), _ in stored(paths)]
+    _embed(in_file, paths)
+    _reset(edition_client, paths[0])
+    _revert(edition_client, _latest_history_id(edition_client))    # undo the reset
+    assert stored(paths) == [((date, 1), camera) for date, camera in zip(corrected, CAMERA)]
+    for path in paths:
+        _reset(edition_client, path)
+    assert stored(paths) == [((camera, 0), camera) for camera in CAMERA]
+    apply(edition_client, photo_paths=paths, offset_seconds=-60)
+    assert [row[1] for row in stored(paths)] == CAMERA
+
+
+def test_reset_after_undoing_the_correction_that_was_embedded(edition_client, files):
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    entry = _latest_history_id(edition_client)
+    _embed(in_file, paths)
+    _revert(edition_client, entry)
+    for path in paths:
+        assert _reset(edition_client, path)['date_taken'] == CAMERA[paths.index(path)]
+    assert stored(paths) == [((camera, 0), camera) for camera in CAMERA]
+
+
+def test_a_rescanned_correction_is_never_recorded_as_the_camera_time(edition_client, files):
+    """A rescan of an uncorrected photo reads the embedded correction as its date; the record outlives that."""
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    _embed(in_file, paths)
+    for path in paths:
+        _reset(edition_client, path)
+    with get_db() as conn, conn:
+        conn.executemany('UPDATE photos SET date_taken=? WHERE path=?', [(in_file[path], path) for path in paths])
+    apply(edition_client, photo_paths=paths, offset_seconds=3600)
+    assert [row[1] for row in stored(paths)] == CAMERA
+
+
+def test_a_rescan_fills_no_earlier_correction(edition_client, files):
+    """A correction from before the record existed was embedded, then replaced: the file's date is that correction."""
+    from db.camera_dates import fill_camera_dates
+    paths, in_file = files(CAMERA)
+    with get_db() as conn, conn:
+        conn.executemany('UPDATE photos SET date_manually_set=1 WHERE path=?', [(path,) for path in paths])
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    with get_db() as conn, conn:
+        fill_camera_dates(conn, list(in_file.items()))
+    assert [row[1] for row in stored(paths)] == ['absent'] * 3
+
+
+def test_an_undated_photo_becomes_undated_again_after_an_embed(edition_client, files):
+    paths, in_file = files([None])
+    apply(edition_client, photo_paths=paths, set_date='1987:06:01 10:00:00')
+    _embed(in_file, paths)
+    assert _reset(edition_client, paths[0])['date_taken'] is None
+    assert stored(paths) == [((None, 0), None)]
+
+
+def test_a_partial_date_can_be_corrected_and_comes_back(edition_client, files):
+    paths, _ = files(['1987:06:01'])
+    apply(edition_client, photo_paths=paths, set_date='1987:06:01 10:00:00')
+    assert _reset(edition_client, paths[0])['date_taken'] == '1987:06:01'
+    assert stored(paths) == [(('1987:06:01', 0), '1987:06:01')]
+
+
+def test_a_date_changed_in_the_file_by_another_program_is_read_and_recorded(edition_client, files):
+    paths, in_file = files(CAMERA[:1])
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    in_file[paths[0]] = '2024:12:20 20:30:00'
+    assert _reset(edition_client, paths[0])['date_taken'] == '2024:12:20 20:30:00'
+    assert stored(paths) == [(('2024:12:20 20:30:00', 0), '2024:12:20 20:30:00')]
+
+
 def _latest_history_id(client):
     entries = client.get('/api/organization_history').json()['entries']
     return entries[0]['id']

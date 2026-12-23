@@ -1518,8 +1518,8 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         if logical:
             from api.logical_collection import remap_candidates
             candidates = await remap_candidates(conn, candidates, user_id, file_state=file_state)
-    except AcceleratorBusy:
-        logger.warning("Semantic %s gave up waiting for the MPS lock: %s", label, semantic_q)
+    except AcceleratorBusy as ex:
+        logger.warning("Semantic %s for %s gave up waiting: %s", label, semantic_q, ex)
         raise HTTPException(status_code=503, detail="Search model is busy with another task, try again in a moment")
     except sqlite3.Error:
         raise

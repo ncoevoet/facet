@@ -29,7 +29,6 @@ jobs:
             suffix: ""
             base_image: python:3.12-slim
             strip_torch: "0"
-            install_cuml: "0"
             requirements_lock: requirements.lock.txt
             # Smoke-test expectations. torch here is installed from the CPU wheel
             # index at the Dockerfile's CPU_TORCH_VERSION (the cuda entry's torch),
@@ -43,7 +42,7 @@ jobs:
             # insightface requires the CPU one, so a CUDA image only ends on the GPU
             # build if the Dockerfile swaps it in after the restricted lock.
             expect_ort_cuda: "0"
-          # Full CUDA + RAPIDS cuML image, same as a local `docker build` with
+          # Full CUDA image, same as a local `docker build` with
           # the Dockerfile's own defaults. CUDA 12.8 / torch 2.11.0 ships
           # sm_75...sm_120, so this is the Blackwell-capable tag (issue #119) and
           # the one the GPU compose overlays point at.
@@ -51,7 +50,6 @@ jobs:
             suffix: "-cuda"
             base_image: pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime
             strip_torch: "1"
-            install_cuml: "1"
             requirements_lock: requirements.lock.txt
             # Pinned to what the base image tag ships, so bumping that tag fails
             # the smoke test until these move with it — deliberately.
@@ -69,7 +67,6 @@ jobs:
             suffix: "-cuda-legacy"
             base_image: pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime
             strip_torch: "1"
-            install_cuml: "1"
             requirements_lock: requirements.legacy.lock.txt
             expect_torch: "2.6.0+cu126"
             expect_cuda: "12.6"
@@ -105,7 +102,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Reclaim runner disk before a multi-GB build
-        # The CUDA variants are ~13 GB each, and the smoke test below needs the
+        # The CUDA variants are several GB each, and the smoke test below needs the
         # finished image in the local daemon on top of the build cache. A stock
         # ubuntu-latest runner has no room for both, so drop the preinstalled
         # toolchains this workflow never touches.
@@ -137,7 +134,6 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ matrix.base_image }}
             STRIP_TORCH=${{ matrix.strip_torch }}
-            INSTALL_CUML=${{ matrix.install_cuml }}
             REQUIREMENTS_LOCK=${{ matrix.requirements_lock }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
@@ -349,6 +345,5 @@ jobs:
           build-args: |
             BASE_IMAGE=${{ matrix.base_image }}
             STRIP_TORCH=${{ matrix.strip_torch }}
-            INSTALL_CUML=${{ matrix.install_cuml }}
             REQUIREMENTS_LOCK=${{ matrix.requirements_lock }}
           cache-from: type=gha,scope=${{ matrix.name }}

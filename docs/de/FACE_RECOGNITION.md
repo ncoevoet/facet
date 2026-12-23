@@ -39,9 +39,9 @@ python facet.py --cluster-faces-incremental  # Erhält vorhandene Personen
 
 | Befehl | Verhalten |
 |---------|----------|
-| `--cluster-faces-incremental` | Behält alle Personen bei, ordnet neue den vorhandenen zu |
-| `--cluster-faces-incremental-named` | Behält nur benannte Personen bei |
-| `--cluster-faces-force` | Löscht alle Personen, vollständiges Re-Clustering |
+| `--cluster-faces-incremental` | Behält die vorhandenen Personen bei, gruppiert alle Gesichter neu und ordnet die Gruppen den Personen zu |
+| `--cluster-faces-incremental-named` | Behält nur benannte Personen und solche mit einem manuell hinzugefügten Gesicht bei |
+| `--cluster-faces-force` | Löscht alle Personen außer denen mit einem manuell hinzugefügten Gesicht, vollständiges Re-Clustering |
 
 ### Schritt 3: Überprüfen und zusammenführen
 
@@ -130,21 +130,19 @@ Im kommerziellen Modus verwendet der YuNet-Detektor feste Werte (0,7 Konfidenz, 
 
 ## Clustering-Algorithmen
 
-Wählen Sie für CPU-Clustering den Algorithmus je nach Datensatzgröße:
+`clustering_algorithm` legt fest, wie die CPU die Gesichter gruppiert. Behalten Sie die Vorgabe `best` bei:
 
-| Algorithmus | Komplexität | Am besten geeignet für |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Hochdimensionale Daten (empfohlen für 50K+ Gesichter) |
-| `boruvka_kdtree` | O(n log n) | Niedrigdimensionale Daten |
-| `prims_balltree` | O(n²) | Kleine Datensätze, speicherbeschränkt |
-| `prims_kdtree` | O(n²) | Kleine Datensätze |
-| `best` | Auto | HDBSCAN entscheiden lassen |
+| Algorithmus | Personen | Arbeitsweise |
+|---|---|---|
+| `best` | Exakt | Vergleicht viele Gesichter auf einmal, auf allen CPU-Kernen |
+| `prims_kdtree`, `prims_balltree` | Dieselben wie bei `best` | Ein Gesichterpaar nach dem anderen, auf einem Kern: viel langsamer |
+| `boruvka_balltree`, `boruvka_kdtree` | Können von `best` abweichen | Eine Näherungssuche |
 
-**Leistungshinweis:** Verwenden Sie für große Datensätze `boruvka_balltree`. Mit 80K Gesichtern wird es in 2-5 Minuten abgeschlossen, wo exakte Algorithmen hängen bleiben können.
+**Dauer:** Auf einem Desktop-Prozessor mit 6 Kernen (Ryzen 5 7600X) gruppierte `best` die 145.791 Gesichter einer echten Bibliothek in etwa 8 Minuten und 20.000 davon in etwa 15 Sekunden. Doppelt so viele Gesichter dauern bis zu viermal so lange. `prims_kdtree` brauchte für dieselben 20.000 etwa 3,5 Minuten und würde für 145.791 Stunden brauchen. Schlägt `best` fehl, etwa aus Speichermangel, wird eine Warnung protokolliert und das langsamere Verfahren von `prims_kdtree` übernimmt.
 
 ## GPU-Clustering (cuML)
 
-Für große Datensätze (80K+ Gesichter) ist GPU-Clustering über RAPIDS cuML schneller als CPU.
+Facet gruppiert Gesichter auf dem Prozessor, auch in seinen Docker-Images, die kein cuML enthalten. Wenn Sie RAPIDS cuML selbst installieren (NVIDIA-GPU, conda), nutzt Facet es für diesen Schritt. Ob das schneller ist als der Prozessor, wurde nicht gemessen.
 
 ### Installation
 
@@ -176,7 +174,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### GPU und CPU liefern nicht dieselben Cluster
 
-Bei gleichen Gesichtern und Parametern bildet cuML etwas mehr, kleinere Cluster als das CPU-Clustering (etwa 1,1–1,2× so viele). Wer mit wem gruppiert wird, bleibt etwa gleich, aber die *Anzahl* der Cluster unterscheidet sich zwischen einem GPU- und einem CPU-Lauf.
+Bei gleichen Gesichtern und Parametern bildet cuML etwas mehr, kleinere Cluster als das CPU-Clustering (etwa 1,1–1,2× so viele). Wer mit wem gruppiert wird, bleibt etwa gleich, aber die *Anzahl* der Cluster unterscheidet sich zwischen einem GPU- und einem CPU-Lauf. Der erste Lauf auf dem Prozessor ändert deshalb einige der Gruppen, die cuML gebildet hat. Um die vorhandenen Personen zu behalten, verwenden Sie `--cluster-faces-incremental`; `--cluster-faces-incremental-named` löscht die Personen ohne Namen und `--cluster-faces-force` alle. Beide behalten eine Person, die ein manuell hinzugefügtes Gesicht hat.
 
 **cuML ist zudem nicht deterministisch.** Zwei GPU-Läufe über dieselben Gesichter ergeben nahezu gleiche Clusterzahlen, aber unterschiedliche Labels.
 
@@ -187,7 +185,7 @@ CPU-Clustering mit festem `algorithm` ist für dieselbe Eingabe deterministisch.
 
 ### Erneutes Clustern und bereits benannte Personen
 
-Alle Modi außer `--cluster-faces-force` behalten die Personendatensätze, aber alle berechnen die Person jedes Gesichts neu.
+`--cluster-faces-incremental` behält die vorhandenen Personendatensätze, außer einem unbenannten, dem keine Gesichter bleiben; `--cluster-faces-incremental-named` behält nur die mit Namen; `--cluster-faces-force` behält keine. Jeder Modus behält eine Person, die ein manuell hinzugefügtes Gesicht hat. Alle drei berechnen die Person jedes Gesichts neu, außer bei manuell hinzugefügten.
 
 - **Unterbrechungen sind unbedenklich.** Änderungen werden am Ende in einem Schritt geschrieben; ein zuvor gestoppter Lauf ändert nichts.
 - **Änderungen im Viewer während eines Laufs.** Ein Gesicht, das Sie neu zuordnen, während der Lauf seine Ergebnisse schreibt (die letzten Sekunden), behält Ihre Zuordnung, und der Lauf protokolliert, wie viele er übersprungen hat. Ein dann gesendetes Speichern wartet auf den Lauf; eines, das länger als 5 s wartet, wird mit „library busy“ abgelehnt und muss wiederholt werden. Eine frühere Änderung, während die Gesichter noch geclustert werden, wird überschrieben.
@@ -245,6 +243,8 @@ pip install python-ofiq
 ## Ausdruckssignale pro Gesicht (Augen offen + Lächeln)
 
 Jedes Gesicht speichert zwei 0–10-Werte, die vom Gesichts-Panel der Auswahl und von den Werten auf Fotoebene verwendet werden: `eyes_open_score` (10 = weit geöffnet, 0 = vollständig geschlossen) und `smile_score` (5 = neutral, 10 = breites Lächeln, 0 = missmutiger Ausdruck).
+
+Der Augen-offen-Score eines Fotos ist der niedrigste Wert seiner Hauptgesichter, also derjenigen, die mindestens 80 % der Höhe des größten Gesichts haben. Ein Scan speichert ihn, und die Wahl des besten Serienbilds nutzt ihn. Für früher gescannte Fotos `python facet.py --recompute-eyes-expression` und danach `python facet.py --recompute-burst` ausführen. Wer die Duplikaterkennung schon einmal ausgeführt hat, führt auch `python facet.py --detect-duplicates` erneut aus, das sein bestes Bild ebenso wählt. Wurden sie ohne MediaPipe gescannt, zuerst `python facet.py --recompute-face-signals --force` ausführen: Das berechnet die Werte jedes Gesichts aus den gespeicherten Landmarken neu und ersetzt auch MediaPipe-Werte.
 
 Zwei Backends erzeugen sie auf derselben Skala:
 
@@ -333,6 +333,8 @@ und verwendet die Geometrie.
 `--recompute-face-signals` verwendet ausschließlich gespeicherte Landmarken: Es ist
 **rein geometrisch** und führt MediaPipe nicht aus. Um die MediaPipe-Scores zu
 aktualisieren, extrahieren Sie die Gesichter mit `--extract-faces-gpu-force` erneut.
+Beide ändern nur die Gesichter: Führen Sie danach `--recompute-eyes-expression` für die
+Augen-offen-Scores der Fotos selbst aus.
 
 ## Gesichts-Miniaturansichten
 
@@ -392,8 +394,8 @@ Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesicht
 
 ### Inkrementelles Clustering
 
-- Behält alle vorhandenen Personen bei (benannte und automatisch geclusterte)
-- Clustert nur neue, nicht zugewiesene Gesichter
+- Behält die vorhandenen Personen bei, außer einer unbenannten, der keine Gesichter bleiben
+- Clustert alle Gesichter neu, außer den manuell hinzugefügten
 - Ordnet neue Cluster vorhandenen Personen über die Zentroid-Ähnlichkeit zu
 - Aktualisiert die Zentroide nach dem Zusammenführen
 
@@ -401,16 +403,16 @@ Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesicht
 
 ### Erzwungenes Clustering
 
-- Löscht ALLE Personen, einschließlich benannter
+- Löscht alle Personen, auch benannte, außer denen mit einem manuell hinzugefügten Gesicht
 - Vollständiges Re-Clustering von Grund auf
 
 **Verwenden, wenn:** Neu begonnen wird oder größere Algorithmusänderungen anstehen
 
 ### Inkrementell-benanntes Clustering
 
-- Behält nur benannte Personen bei
-- Löscht automatisch geclusterte Personen
-- Clustert alle unbenannten Gesichter neu
+- Behält nur Personen mit einem Namen oder einem manuell hinzugefügten Gesicht
+- Löscht die übrigen Personen
+- Clustert alle Gesichter neu, außer den manuell hinzugefügten
 
 **Verwenden, wenn:** Kuratierte Namen erhalten bleiben sollen, während automatisch erkannte Cluster aktualisiert werden
 
@@ -485,17 +487,17 @@ AdaFace (besseres Clustering unscharfer oder spontaner Gesichter) ist **noch nic
 
 - **Gemischte Bibliotheken.** Eine Bibliothek kann ArcFace- (512-d) und SFace-Gesichter (128-d) gleichzeitig enthalten. Clustering, Zusammenführungsvorschläge, die Suche nach ähnlichen Personen und Zentroide verwenden jeweils ein Modell zur Zeit (`persons.centroid_model` hält fest, welches).
   - Die inkrementellen und die Nur-benannte-Modi lassen Gesichter und Personen des anderen Modells unberührt.
-  - `--cluster-faces-force` löscht alle Gesicht→Person-Zuordnungen und alle Personen, auch benannte, unabhängig vom Modell.
+  - `--cluster-faces-force` löscht alle Gesicht→Person-Zuordnungen und alle Personen, auch benannte, unabhängig vom Modell. Nur manuell hinzugefügte Gesichter und ihre Personen bleiben.
   - Um eine Bibliothek auf das aktive Modell umzustellen, führen Sie `--extract-faces-gpu-force` aus (im kommerziellen Modus der permissive Extraktor; benannte Personen bleiben erhalten), danach `--cluster-faces-incremental`.
 - **Warnungen.** Ein Scan warnt, wenn gespeicherte Gesichter ein anderes als das aktive Modell verwenden, und `--doctor` meldet es ebenfalls. Im kommerziellen Modus listet `--doctor` auf, was ein Scan tatsächlich lädt (YuNet, SFace, Q-ReAlign sowie OFIQ, wenn `python-ofiq` installiert ist). Auf CUDA warnt ein Scan einmal, wenn InsightFace auf der CPU läuft; siehe den ONNX-Runtime-Abschnitt von `--doctor` und [Installation › ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung).
-- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise.
-- **Unbekannt ist nicht null.** Ohne MediaPipe kann der permissive Analyzer Augen, Lächeln und Blinzeln nicht messen, daher werden sie als NULL gespeichert; Blink-Filter und -Abzüge behandeln NULL als „kein Blinzeln“. Schlägt der Gesichtsdurchlauf eines Fotos fehl, sind `face_count`, `face_ratio` und `is_group_portrait` NULL, und seine gespeicherten Gesichter bleiben erhalten; es wird bis zum erneuten Scan als ohne Gesicht bewertet.
+- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise. Wurde das Bild selbst bearbeitet oder ersetzt (die Datei hat eine andere Größe als gespeichert und zeigt etwas anderes), vergleichen beide die Gesichter selbst statt ihrer Position, und ein Gesicht ohne klare Übereinstimmung wartet auf den nächsten Clustering-Lauf.
+- **Unbekannt ist nicht null.** Ohne MediaPipe kann der permissive Analyzer Augen, Lächeln und Blinzeln nicht messen, daher werden sie als NULL gespeichert; Blink-Filter und -Abzüge behandeln NULL als „kein Blinzeln“. Schlägt der Gesichtsdurchlauf eines Fotos fehl, sind `face_count`, `face_ratio` und `is_group_portrait` NULL, und seine gespeicherten Gesichter bleiben erhalten, ohne ihre Position im Bild, wenn dieses bearbeitet oder ersetzt wurde; es wird bis zum erneuten Scan als ohne Gesicht bewertet.
 
 ## Fehlerbehebung
 
 | Problem | Lösung |
 |-------|----------|
-| Clustering hängt | Algorithmus `boruvka_balltree` verwenden |
+| Clustering dauert Stunden | `clustering_algorithm` auf `best` setzen (Vorgabe) |
 | Zu viele kleine Cluster | `min_faces_per_person` erhöhen |
 | Gesichter werden nicht gruppiert | `merge_threshold` verringern |
 | GPU-Clustering schlägt fehl | cuML-Installation prüfen, `"never"` verwenden, um CPU zu erzwingen |

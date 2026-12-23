@@ -150,7 +150,7 @@ class _Log(list):
 
 
 def _image_entry(width=1000, height=500):
-    return {'pil': None, 'width': width, 'height': height}
+    return {'pixels': None, 'width': width, 'height': height}
 
 
 def _scorer():
@@ -407,7 +407,7 @@ class TestOverlapGate:
         The old budget asked 15.4 GiB (decode 1.4 + model staging 10.0 + reserve 4.0) and
         refused every chunk. The measured peak of either path was +4.8 to +5.9 GiB of
         available memory, the overlapped one at most 0.77 GiB above the synchronous one.
-        The new budget (decode 1.4 + in flight 1.2 + reserve 4.0) admits it, and still
+        The new budget (decode 1.1 + in flight 1.2 + reserve 4.0) admits it, and still
         refuses when the margin is genuinely absent.
         """
         group = ['qwen3_5_tagger', 'clip', 'topiq']
@@ -416,11 +416,11 @@ class TestOverlapGate:
         paths = ['/p/%02d.jpg' % i for i in range(16)]
         needed = (proc._decode_estimate_bytes(16) + proc._decode_inflight_bytes(16)
                   + 4 * GIB)
-        assert 6.5 * GIB < needed < 7 * GIB
+        assert 6.25 * GIB < needed < 6.5 * GIB
 
         manager.available = int(14.5 * GIB)
         assert proc._overlap_allowed(paths, group) is True
-        manager.available = int(6.5 * GIB)
+        manager.available = int(6.25 * GIB)
         assert proc._overlap_allowed(paths, group) is False
         manager.available = needed - 1
         assert proc._overlap_allowed(paths, group) is False

@@ -16,7 +16,7 @@ from api.db_helpers import after_commit, is_locked_error, retry_on_locked
 from api.models.capture_dates import CaptureDateApplyRequest, CaptureDatePreview, CaptureDateRequest, CaptureDateReset
 from api.routers.faces import _batch_scope_sql, _require_writable_photo, _writable_photo_paths
 from api.routers.map import resolve_photo_disk_path
-from db.camera_dates import camera_dates, capture_times, record_camera_dates, set_camera_date
+from db.camera_dates import camera_dates, capture_times, date_after_reset, record_camera_dates, set_camera_date
 from db.maintenance import evict_derived_stats_cache
 from exiftool.exiftool_batch import get_exif_batch
 from utils.capture_dates import format_capture_date, parse_capture_date
@@ -126,20 +126,26 @@ def reset_date(path: str = Query(...), user: CurrentUser = Depends(require_editi
             raise HTTPException(404, 'File not readable')
         raw = metadata[disk_path].get('date_taken')
         date = parse_capture_date(raw)
-        if raw is not None and date is None:
-            raise HTTPException(409, 'File date is unsupported; manual date was kept')
-        restored = format_capture_date(date) if date else None
+        file_date = format_capture_date(date) if date else raw
         with get_db() as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
             _require_writable_photo(conn, user, path)
             current = tuple(conn.execute('SELECT date_taken, date_manually_set FROM photos WHERE path=?', (path,)).fetchone())
             if current != before or resolve_photo_disk_path(path) != disk_path or _identity(disk_path) != identity:
                 raise HTTPException(409, 'Photo changed; try again')
+            # A date that is no full walltime is taken only when it is the one the photo had.
+            if raw is not None and date is None and camera_dates(conn, [path]).get(path) != raw:
+                raise HTTPException(409, 'File date is unsupported; manual date was kept')
             history_before = organization_capture.begin(conn, user.user_id, 'date', [path])
-            conn.execute('UPDATE photos SET date_taken=?, date_manually_set=0 WHERE path=?', (restored, path))
+            conn.execute('UPDATE photos SET date_taken=?, date_manually_set=0 WHERE path=?', (file_date, path))
+            # After "Write metadata to file" the file can hold a correction instead of the camera's time.
+            restored = date_after_reset(conn, path, file_date)
+            if restored != file_date:
+                conn.execute('UPDATE photos SET date_taken=? WHERE path=?', (restored, path))
             if before[1]:
                 # Only a corrected photo has a camera record to refresh; an uncorrected one
                 # reads its camera time from date_taken, so no row is written for it.
+                # A date known to be a correction is not recorded.
                 set_camera_date(conn, path, restored)
             organization_capture.finish(conn, user.user_id, 'date', history_before)
             _invalidate(conn)

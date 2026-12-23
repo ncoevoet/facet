@@ -47,6 +47,14 @@ def _require_overlay_enabled():
         raise HTTPException(status_code=404, detail="Saliency overlay is disabled")
 
 
+def _subject_map(scorer, pil):
+    """HxW float 0..1"""
+    from api.model_cache import accelerator_lock, model_run
+
+    with accelerator_lock(scorer.device), model_run():
+        return scorer.get_saliency_soft(pil)
+
+
 @lru_cache(maxsize=64)
 def _render_overlay(thumbnail: bytes) -> bytes:
     """Render the heatmap PNG for a thumbnail, cached so repeated requests for
@@ -54,12 +62,15 @@ def _render_overlay(thumbnail: bytes) -> bytes:
     bytes, so a re-scanned thumbnail naturally produces a fresh cache entry.
     """
     pil = Image.open(io.BytesIO(thumbnail)).convert("RGB")
-    from api.model_cache import accelerator_lock, get_or_load_saliency_scorer, saliency_model
+    from api.model_cache import get_or_load_saliency_scorer, saliency_model
+    from models.saliency_scorer import OpenVINOFailed
 
     with saliency_model.use():
         scorer = get_or_load_saliency_scorer()
-        with accelerator_lock(scorer.device):
-            soft = scorer.get_saliency_soft(pil)  # HxW float 0..1
+        try:
+            soft = _subject_map(scorer, pil)
+        except OpenVINOFailed:
+            soft = _subject_map(get_or_load_saliency_scorer(failed=scorer), pil)
     heat = (np.clip(soft, 0.0, 1.0) * 255).astype(np.uint8)
     colored = cv2.applyColorMap(heat, cv2.COLORMAP_JET)  # BGR
     bgra = np.dstack([colored, heat])  # alpha = saliency -> background transparent

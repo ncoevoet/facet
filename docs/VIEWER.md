@@ -488,7 +488,7 @@ Response fields and status codes: [API.md](API.md).
 - **Hide Blinks** — hide photos with detected blinks
 - **Blinks Only / Duplicates Only** — show only blinked photos, or every member of each duplicate group. The hide toggles are suspended for that view.
 - **Show Rejected Only** — list only your rejected photos. Process them with select-all and **Cull to folder**, or with **Trash all rejects (to OS trash)** in Culling. Both cap filter scope at 10,000 photos; narrow by date or album for more, and turn off the group-hiding filters to include every rejected frame. Disabled while a review status is selected.
-- **Best of Burst** — show only the top-scored photo of each burst
+- **Best of Burst** — show only the top-scored photo of each burst. A bracket's base exposure and a panorama's middle frame stay visible too, also with **Hide Duplicates** on.
 - **Best of bracket** — show only each bracket's base exposure. **On by default.** Independent of Best of Burst, because a bracket's burst lead is not always its base exposure.
 - **Best of panorama** — show only the middle frame of each panorama or HDR-panorama set. **On by default.**
 - **Infinite Scroll** — photos load as you scroll
@@ -1602,11 +1602,11 @@ Fix a wrong camera clock. In edition mode, choose **Correct capture date** from 
 **What changes.**
 
 - Camera time is shifted as-is: no timezone or daylight-saving logic.
-- The camera's own time is kept. Before a photo's first correction Facet copies it aside; a later correction never overwrites it. On its own page a corrected photo shows **Corrected time** with the correction, such as **(+3m)**, and below it **Camera time** (**not recorded** for a photo corrected before Facet kept it, until a rescan fills it from the file). The preview table lists the camera time of each photo.
+- The camera's own time is kept. Before a photo's first correction Facet copies it aside; a later correction never overwrites it. On its own page a corrected photo shows **Corrected time** with the correction, such as **(+3m)**, and below it **Camera time** (**not recorded** for a photo corrected before Facet kept it, until a rescan fills it from the file). If such a photo was corrected twice before the upgrade, and **Write metadata to file** ran between the two, its file holds the first correction and the rescan records that as the camera time: Facet cannot tell the two apart. The preview table lists the camera time of each photo.
 - Sorting, filtering, the timeline, scenes and bursts use the corrected time.
 - Only complete `YYYY:MM:DD HH:MM:SS` or `YYYY-MM-DD[T or space]HH:MM:SS` dates are supported. A shift skips unknown, date-only, timezone/subsecond and invalid dates; an exact time set without a reference fills in only those and skips every dated photo.
 - Corrected dates survive rescans and incremental viewer database exports.
-- **Use file date** removes the correction and rereads the file. No file date means an unknown capture date.
+- **Use file date** removes the correction and rereads the file. No file date means an unknown capture date. When the file holds one of the photo's corrections, because **Write metadata to file** put it there, the photo gets the recorded camera time instead.
 - A shift adds to the time a photo has now. When some selected photos already carry a correction, the preview says how many, because the shift adds to their earlier correction. An exact time typed for one photo replaces its time, so it shows no such note.
 - Applying a correction never writes the original or changes its file time. XMP export writes `exif:DateTimeOriginal`, with the camera time and the correction beside it; **Write metadata to file** puts them in the file's XMP and leaves its EXIF `DateTimeOriginal`, the camera's time, alone. A date another program wrote is kept, and comes back after **Use file date** (see [INTEROP.md](INTEROP.md)).
 - All capture times are local walltime with the zone unknown.
@@ -1654,3 +1654,4 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.
 - Until the next rescan, histograms use the new preview and colour-similarity search skips the photo.
+- If the picture itself changed, the next scan of its folder scores the photo again. Until then no file size is shown.

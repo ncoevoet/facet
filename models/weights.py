@@ -68,7 +68,7 @@ def resolve_models_path(path: str) -> str:
     return path
 
 
-def _sha256_file(path: str) -> str:
+def sha256_file(path: str | Path) -> str:
     digest = hashlib.sha256()
     with open(path, 'rb') as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b''):
@@ -98,7 +98,7 @@ def _fetch(url: str, temp_path: str, sha256: Optional[str]):
             f"server declared Content-Length {declared}."
         )
     if sha256 is not None:
-        digest = _sha256_file(temp_path)
+        digest = sha256_file(temp_path)
         if digest != sha256:
             raise ValueError(
                 f"Downloaded {url} has SHA-256 {digest}, expected {sha256}. "

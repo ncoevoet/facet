@@ -16,9 +16,6 @@
 # PyPI build — the sympy==1.13.1 this file used to carry plans torch 2.6.0 plus
 # the CUDA 12.4 nvidia-* wheels over the 2.11.0 base, silently undoing the point
 # of using a CUDA base image at all.
-# The cuML layer installed AFTER this lock intentionally downgrades
-# numba/llvmlite/pandas/pyarrow — the container's final versions for those four
-# differ from these pins by design; do not "fix" them from a container freeze.
 # torch/torchvision + nvidia-*/triton are intentionally omitted — the CUDA base
 # image already provides them, and the CPU image installs torch from the CPU
 # wheel index before this lock (see the Dockerfile).

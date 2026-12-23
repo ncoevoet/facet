@@ -254,6 +254,11 @@ def test_the_shipped_default_is_30_minutes():
 # --- The viewer's own three models ---------------------------------------------------------
 
 
+def _computes():
+    """Whether this thread runs a model that no other model's build may disturb."""
+    return threading.get_ident() in model_cache._computing._running
+
+
 class _Features:
     def cpu(self):
         return self
@@ -279,7 +284,7 @@ def test_the_search_encoder_is_held_while_it_encodes_and_gone_after(cleared, mon
     during = []
 
     def encode(*_args):
-        during.append(search.text_encoder_model.release())
+        during.append(search.text_encoder_model.release() or not _computes())
         return _Features()
 
     gc.disable()
@@ -332,7 +337,7 @@ def test_the_subject_model_is_held_while_it_runs_and_loaded_again_later(cleared,
             loads.append("unload")
 
         def get_saliency_soft(self, _pil):
-            during.append(model_cache.saliency_model.release())
+            during.append(model_cache.saliency_model.release() or not _computes())
             return np.zeros((8, 8), dtype=np.float32)
 
     monkeypatch.setattr(model_cache, "_saliency_scorer", None)
@@ -356,7 +361,7 @@ class _Tagger:
         self.during = []
 
     def generate(self, *_args, **_kwargs):
-        self.during.append(model_cache.vlm_model.release())
+        self.during.append(model_cache.vlm_model.release() or not _computes())
         return "A quiet harbour."
 
     def unload(self):
@@ -602,6 +607,32 @@ def test_a_new_try_does_not_wait_for_a_busy_card(card, monkeypatch):
     _search()
     assert waits == [0, 0]
     assert card.queries == ["cpu"] * 3
+
+
+@pytest.mark.parametrize("busy", ["loading", "computing"])
+def test_a_new_try_waits_for_no_other_model_and_does_not_count_as_a_full_card(card, monkeypatch, busy):
+    card.room = False
+    _search()
+    card.now += search._CARD_RETRY_SECONDS
+    due = search._card_full_until
+    if busy == "loading":
+        with model_cache.model_load(transformers=False):
+            _search()
+    else:
+        waits = []
+
+        def build(_config, _device):  # What transformers does when it comes to building the model.
+            waits.append(model_cache._load_deadline)
+            raise model_cache.AcceleratorBusy("a caption is being written")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(search, "_build_text_encoder", build)
+            _search()
+        assert waits == [0]
+    assert search._card_full_until == due
+    card.room = True
+    _search()
+    assert card.queries == ["cpu", "cpu", card.device]
 
 
 def test_a_finished_search_waits_neither_for_a_load_nor_for_a_busy_card(card, monkeypatch):

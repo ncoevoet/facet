@@ -21,6 +21,7 @@ from typing import Optional, Any
 from PIL import Image
 
 from models.transformers_iqa import TransformersIQAScorer
+from utils.photo_pixels import PhotoPixels, as_pil
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.aesthetic_v25")
@@ -125,8 +126,15 @@ class AestheticV25Scorer(TransformersIQAScorer):
             return float(output.item())
         return float(output)
 
-    def score_image(self, image: Image.Image) -> float:
-        """Score a single PIL image, normalized to 0-10.
+    def _pixel_values(self, image: PhotoPixels | Image.Image) -> Any:
+        """The model input of one photo, on the CPU."""
+        image = as_pil(image)
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        return self.processor(images=image, return_tensors="pt").pixel_values
+
+    def score_image(self, image: PhotoPixels | Image.Image) -> float:
+        """Score a single photo (``PhotoPixels`` or PIL image), normalized to 0-10.
 
         Runs the model's OWN SigLIP preprocessing + forward pass; does not reuse
         any externally stored embedding.
@@ -136,10 +144,7 @@ class AestheticV25Scorer(TransformersIQAScorer):
 
         import torch
 
-        if image.mode != "RGB":
-            image = image.convert("RGB")
-
-        pixel_values = self.processor(images=image, return_tensors="pt").pixel_values
+        pixel_values = self._pixel_values(image)
         pixel_values = pixel_values.to(self.device)
         dtype = self._model_dtype()
         if dtype is not None:
@@ -151,8 +156,8 @@ class AestheticV25Scorer(TransformersIQAScorer):
         raw = self._extract_raw(output)
         return self._normalize_score(raw)
 
-    def score_batch(self, images: list[Image.Image]) -> list[Optional[float]]:
-        """Score a list of PIL images, each normalized to 0-10.
+    def score_batch(self, images: list[PhotoPixels | Image.Image]) -> list[Optional[float]]:
+        """Score a list of photos (``PhotoPixels`` or PIL images), each normalized to 0-10.
 
         The SigLIP processor can batch, so same-shaped inputs are processed in a
         single forward pass. Any failure falls back to per-image scoring so one
@@ -169,8 +174,8 @@ class AestheticV25Scorer(TransformersIQAScorer):
         import torch
 
         try:
-            rgb = [im.convert("RGB") if im.mode != "RGB" else im for im in images]
-            pixel_values = self.processor(images=rgb, return_tensors="pt").pixel_values
+            # One photo at a time, so one Pillow copy of a full photo at a time
+            pixel_values = torch.cat([self._pixel_values(im) for im in images])
             pixel_values = pixel_values.to(self.device)
             dtype = self._model_dtype()
             if dtype is not None:

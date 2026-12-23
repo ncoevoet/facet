@@ -544,14 +544,14 @@ Vengono pubblicate tre immagini:
 | Immagine | Contenuto | Decompressa |
 |-------|----------|----------|
 | `ghcr.io/ncoevoet/facet:latest` | Build CPU snella | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, RAPIDS cuML, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 13,1 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 13,8 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 8,1 GB |
 
 - Entrambe le immagini CUDA includono `onnxruntime-gpu` (1.26.0, CUDA 12) al posto di `onnxruntime`, così il
   rilevamento dei volti gira sulla GPU. L'immagine CPU mantiene `onnxruntime`.
 - Tutte e tre sono solo `linux/amd64`. Su ARM, compila in locale con `docker compose build`.
 - `docker compose build` (o `up --build`) compila da questo repository. Argomenti di build:
-  `BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
+  `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (vedi il `Dockerfile`).
 
 Senza Docker, usa la variabile d'ambiente o la chiave di configurazione:
@@ -772,7 +772,9 @@ stato 1.
 
 ## Clustering dei volti su GPU con RAPIDS cuML
 
-Per grandi database di volti (80k+ volti), cuML accelera molto il clustering. Richiede conda:
+Facet raggruppa i volti sul processore: 145.791 volti hanno richiesto circa 8 minuti su un processore desktop
+a 6 core (Ryzen 5 7600X). Con una GPU NVIDIA puoi usare invece RAPIDS cuML. I suoi gruppi sono
+diversi ([dettagli](FACE_RECOGNITION.md#raggruppamento-su-gpu-cuml)). Richiede conda:
 
 ```bash
 conda create -n facet python=3.12
@@ -787,8 +789,8 @@ pip install --no-deps "opencv-python-headless==$CV_VER"
 ```
 
 Con cuML installato, il clustering usa automaticamente la GPU (`face_clustering.use_gpu` in
-`scoring_config.json`). Le immagini Docker CUDA lo includono, quindi i container `8gb`/`12gb`/`16gb`/`24gb`
-eseguono il clustering sulla GPU. `legacy` lo esegue sempre sul processore.
+`scoring_config.json`). Le immagini Docker non lo contengono. `legacy` esegue sempre il
+clustering sul processore.
 
 ## Apple Silicon (Metal/MPS)
 
@@ -906,7 +908,7 @@ Totali per profilo (download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb
 `24gb` 16,18 GB · `24gb` con composizione Qwen2-VL circa 11,3 GB (solo modalità commerciale, vedi nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign e i modelli per i volti commerciali). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
 Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
-`latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
+`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
 ([Distribuzione › Dimensione dell'immagine](DEPLOYMENT.md#dimensione-dellimmagine)). Le dimensioni di download
 compresse non sono ancora misurate.
 
