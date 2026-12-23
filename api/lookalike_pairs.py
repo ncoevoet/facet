@@ -76,8 +76,8 @@ def pair_signals(visual, a, b):
             'seconds_apart': seconds_apart, 'same_camera': same_camera}
 
 
-# Columns read per paired photo, not in the candidate scan: each is stored after the ~46 KB
-# thumbnail BLOB (phash by the schema, the others wherever a migration appended them), so the scan
+# Columns read per paired photo, not in the candidate scan: each is stored after the
+# embeddings (phash by the schema, the others wherever a migration appended them), so the scan
 # walked every candidate row's overflow pages. idx_date_asc_cover carries all of them plus rowid.
 _PAIR_COLUMNS = ('phash', 'burst_group_id', 'sequence_kind')
 # Reviewed flags, read as rowid sets from their own single-column indexes.
@@ -160,6 +160,14 @@ def _neighbour_pairs(lists, excluded):
     return pairs
 
 
+def is_decided(reviewed, kept, favorite, star):
+    return bool(reviewed or kept or favorite or star)
+
+
+def share_a_burst(a, b):
+    return a['burst_group_id'] is not None and a['burst_group_id'] == b['burst_group_id']
+
+
 def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, date_to=None,
                             max_photos=10000, limit=300):
     """Best-first look-alike pairs, each photo in at most one.
@@ -219,12 +227,12 @@ def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, dat
 
     def decided(row):
         label = labels[row['path']]
-        return bool(row.get('reviewed') or label.kept or label.favorite or label.star)
+        return is_decided(row.get('reviewed'), label.kept, label.favorite, label.star)
 
     candidates = []
     for (i, j), cosine in neighbours.items():
         a, b = full[photos[i]['path']], full[photos[j]['path']]
-        if a['burst_group_id'] is not None and a['burst_group_id'] == b['burst_group_id']:
+        if share_a_burst(a, b):
             continue
         if a['sequence_kind'] or b['sequence_kind'] or (decided(a) and decided(b)):
             continue

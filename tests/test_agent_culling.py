@@ -115,9 +115,9 @@ class TestListGroups:
     def test_has_more_signals_further_pages(self, env_token):
         env, token = env_token
         result = env.call(token, "list_culling_groups", {"group_by": "burst", "per_page": 1, **SCOPE})
-        assert result["data"]["has_more"] is False
+        assert result["data"]["has_more"] is False and result["data"]["next_cursor"] is None
 
-    def test_has_more_is_true_on_a_page_with_more_behind_it(self, env_token, seed_photos_prefix):
+    def test_next_cursor_leads_past_a_group_confirmed_in_between(self, env_token, seed_photos_prefix):
         env, token = env_token
         window = {"date_from": "1998:01:01 00:00:00", "date_to": "1998:01:01 23:59:59"}
         rows = [{**_burst(f"p{gid}_{i}.jpg", i, 9.0 - i, gid, int(i == 0)),
@@ -127,6 +127,37 @@ class TestListGroups:
         assert first["ok"] and len(first["data"]["rows"]) == 1 and first["data"]["has_more"] is True, first
         both = env.call(token, "list_culling_groups", {"group_by": "burst", "per_page": 2, **window})
         assert len(both["data"]["rows"]) == 2 and both["data"]["has_more"] is False
+        group = first["data"]["rows"][0]
+        paths = [p["path"] for p in group["photos"]]
+        confirmed = env.call(token, "confirm_culling_groups", {"groups": [
+            {"type": "burst", "group_id": group["group_id"], "paths": paths, "keep_paths": paths[:1]}]})
+        assert confirmed["ok"], confirmed
+        second = env.call(token, "list_culling_groups", {
+            "group_by": "burst", "per_page": 1, "cursor": first["data"]["next_cursor"], **window})
+        assert second["data"]["rows"] == both["data"]["rows"][1:] and second["data"]["has_more"] is False, second
+
+    @pytest.mark.parametrize("limit", [{"max_rows": 2}, {"max_bytes": 4000}])
+    def test_a_limit_below_the_page_size_drops_no_group(self, agent_app, seed_photos_prefix, limit):
+        env = agent_app("legacy", **limit)
+        token = env.token(env.login(edition=True), "edition")
+        window = {"group_by": "burst", "date_from": "1998:01:01 00:00:00", "date_to": "1998:01:01 23:59:59"}
+        folder = f"{PREFIX}low/{'d' * 200}/"
+        seed_photos_prefix(PREFIX + "low/", [
+            {**_burst(f"r{gid}_{i}.jpg", i, 9.0 - i, gid, int(i == 0)), "path": f"{folder}r{gid}_{i}.jpg",
+             "date_taken": f"1998:01:01 1{gid - 5000}:00:{i:02d}"} for gid in range(5001, 5010) for i in range(2)])
+        pages, cursor = [], ""
+        while cursor is not None:
+            answer = env.call(token, "list_culling_groups", {"cursor": cursor, **window})
+            assert "truncated" not in answer
+            pages.append([row["group_id"] for row in answer["data"]["rows"]])
+            cursor = answer["data"]["next_cursor"]
+        assert len(pages) > 1
+        assert sorted(sum(pages, [])) == list(range(5001, 5010))
+
+    def test_a_text_that_is_no_cursor_is_refused(self, env_token):
+        env, token = env_token
+        result = env.call(token, "list_culling_groups", {"group_by": "burst", "cursor": "bm9wZQ==", **SCOPE})
+        assert (result["ok"], result["error"]) == (False, "invalid_input")
 
     def test_groups_seeded_after_a_first_call_are_visible_at_once(self, env_token, seed_photos_prefix):
         env, token = env_token

@@ -121,8 +121,8 @@ def _cold_caches():
     with api_config._count_cache_lock:
         api_config._count_cache.clear()
     close_change_token_sentinels()
-    from api.routers.burst_culling import _invalidate_culling_groups_cache
-    _invalidate_culling_groups_cache()
+    from api.routers.burst_culling import reset_culling_groups_cache
+    reset_culling_groups_cache()
     reset_place_search()
 
 

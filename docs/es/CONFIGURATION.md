@@ -1435,6 +1435,8 @@ Ajustes generales de etiquetado. El modelo de etiquetado se configura por perfil
 | `enabled` | `true` | Activar el etiquetado |
 | `max_tags` | `5` | Máximo de etiquetas por foto |
 
+Los vectores de texto del vocabulario de etiquetas se guardan en `pretrained_models/tag_vectors_*.pt` y los reutilizan los escaneos posteriores en la CPU y en las GPU CUDA (no en Apple MPS). Facet los vuelve a calcular cuando cambian el vocabulario, el tokenizador, el modelo, el tipo de dispositivo o la versión de `torch`, `open_clip` o `transformers`, o si un archivo está dañado; se pueden borrar sin riesgo.
+
 **Nota:** El umbral de etiquetas de CLIP/SigLIP es `tag_threshold_percent` en el bloque del perfil activo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. La antigua clave `similarity_threshold_percent` ya no se lee. Si la habías personalizado, copia el valor a `tag_threshold_percent`; la carga de la configuración y `python facet.py --doctor` señalan la clave antigua.
 
 Al final de un escaneo, el paso de etiquetado se omite (con una línea de registro) cuando `enabled` es `false` o ninguna foto tiene a la vez un embedding y una lista de etiquetas vacía. Las fotos que ninguna etiqueta llega a coincidir siguen pendientes, así que el modelo se carga igualmente en cada escaneo. `python tag_existing.py` (con o sin `--force`) y `python facet.py --tag-untagged` siempre se ejecutan.
@@ -1957,7 +1959,6 @@ Anula los ajustes globales de `performance` solo para el visor, p. ej., en un NA
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1968,10 +1969,9 @@ Anula los ajustes globales de `performance` solo para el visor, p. ej., en un NA
 |---------|---------|-------------|
 | `mmap_size_mb` | *(global)* | Anulación del tamaño de mmap de SQLite para las conexiones del visor. `0` desactiva mmap. |
 | `cache_size_mb` | *(global)* | Anulación del tamaño de caché de SQLite para las conexiones del visor |
-| `pool_size` | `5` | Tamaño del pool de conexiones (reduce para sistemas de poca memoria) |
 | `thumbnail_cache_size` | `2000` | Máximo de entradas en la caché en memoria de redimensionado de miniaturas |
 
-Cuando no se establecen, el visor usa los valores globales de `performance`. Consulta [Despliegue](DEPLOYMENT.md) para los ajustes recomendados de NAS.
+Cuando no se establecen, el visor usa los valores globales de `performance`. Consulta [Despliegue](DEPLOYMENT.md) para los ajustes recomendados de NAS. Las miniaturas se leen siempre sin mmap y con la caché predeterminada de SQLite de 2 MB.
 
 ---
 

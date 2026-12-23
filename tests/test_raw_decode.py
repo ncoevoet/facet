@@ -514,7 +514,7 @@ class TestEverySurfaceAgrees:
         monkeypatch.setattr('api.routers.thumbnails._convert_raw_cached', _record)
         monkeypatch.setattr('api.routers.thumbnails.resolve_photo_disk_path',
                             lambda p: str(raw_file))
-        monkeypatch.setattr('api.routers.thumbnails.get_db',
+        monkeypatch.setattr('api.routers.thumbnails.get_read_db',
                             lambda: _StubRowDb({'path': str(raw_file),
                                                 'sequence_kind': 'bracket',
                                                 'preview_revision': None}))

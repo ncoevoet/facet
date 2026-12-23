@@ -1357,6 +1357,12 @@ export interface paths {
          *     Each group includes a `type` field ("burst" | "similar" | "scene") and a
          *     human-readable `reason`. Optionally scoped to an album and/or an EXIF
          *     capture-time window (used by "Cull this scene").
+         *
+         *     `cursor` is empty for the first page, then the previous page's `next_cursor`
+         *     with the same parameters (400 otherwise); `next_cursor` is null at the end.
+         *     Confirming groups between two pages skips none, unless the list had to be
+         *     computed again: a group can then have moved before the cursor, so read once
+         *     more from the start.
          */
         get: operations["api_culling_groups_api_culling_groups_get"];
         put?: never;
@@ -4369,10 +4375,8 @@ export interface paths {
          * @description Every path in the current gallery view, for a whole-view selection.
          *
          *     Unordered: the client builds a Set from these, so an ORDER BY would sort
-         *     the entire view for nothing (and would drag in the ``top_picks_score``
-         *     SELECT alias that the ranked percentile selection needs). ``total`` is
-         *     ``len(paths)``, never a cached count, so the two halves of the payload
-         *     cannot disagree.
+         *     the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+         *     count, so the two halves of the payload cannot disagree.
          *
          *     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
          *     the count and the cap, never truncated. There is no fallback and no partial
@@ -5939,8 +5943,8 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness check — confirms the process is running, and reports the gallery
-         *     index build that follows an upgrade (in-process state, no database access).
+         * @description Liveness check — confirms the process is running, and reports the library upgrade
+         *     and the gallery index build that follow an update (in-process state, no database access).
          */
         get: operations["health_health_get"];
         put?: never;
@@ -7356,7 +7360,9 @@ export interface components {
          *     core. A field-by-field union model would either 500 on whichever shape it
          *     was not built from, or duplicate every fetcher's dict-building logic here
          *     just to keep it in sync -- exactly the "tidy the handler to fit the model"
-         *     the phase rules out. The outer pagination envelope is still fully typed.
+         *     the phase rules out. The outer envelope is still fully typed:
+         *     ``total_groups`` counts the feed the page was read from, and ``next_cursor``
+         *     is null on its last page.
          *
          *     Every photo in a page also carries the caller's ``is_rejected``, ``is_favorite`` and ``is_kept`` (0/1
          *     ints, SQLite has no boolean) and ``star_rating`` (0-5), from ``user_preferences`` in multi-user mode and the
@@ -7367,14 +7373,12 @@ export interface components {
             groups: {
                 [key: string]: unknown;
             }[];
-            /** Page */
-            page: number;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Per Page */
             per_page: number;
             /** Total Groups */
             total_groups: number;
-            /** Total Pages */
-            total_pages: number;
         };
         /** CullingPlanBody */
         CullingPlanBody: {
@@ -7977,6 +7981,7 @@ export interface components {
         /** HealthResponse */
         HealthResponse: {
             gallery_indexes: components["schemas"]["GalleryIndexStatus"];
+            library_upgrade: components["schemas"]["LibraryUpgradeStatus"];
             /**
              * Status
              * @constant
@@ -8306,6 +8311,23 @@ export interface components {
             started_at?: number | null;
             /** Success */
             success: boolean;
+        };
+        /**
+         * LibraryUpgradeStatus
+         * @description The one-time upgrade of a library from an older release (api/schema_startup.py).
+         *
+         *     Any state but ``ready``: the other routes answer 503 ``library_busy``. ``waiting`` for
+         *     another job to end, ``no_space`` and ``failed`` are tried again without a restart.
+         *     ``progress`` is a percentage, absent in a worker process that does not run the upgrade.
+         */
+        LibraryUpgradeStatus: {
+            /** Progress */
+            progress: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "waiting" | "running" | "no_space" | "failed";
         };
         /** LightroomImportResponse */
         LightroomImportResponse: {
@@ -14183,7 +14205,7 @@ export interface operations {
     api_culling_groups_api_culling_groups_get: {
         parameters: {
             query?: {
-                page?: number;
+                cursor?: string;
                 per_page?: number;
                 similarity_threshold?: number;
                 seed?: number;

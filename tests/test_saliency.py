@@ -21,8 +21,10 @@ pytest.importorskip("torch")
 import torch  # noqa: E402
 import torchvision.transforms as T  # noqa: E402
 
+from db.schema import init_database  # noqa: E402
 from models import saliency_openvino  # noqa: E402
 from models.saliency_scorer import BYTES_PER_GB, SaliencyScorer  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 from utils import system_memory  # noqa: E402
 
 _MODULE = "api.routers.saliency"
@@ -53,21 +55,15 @@ def _thumb_bytes():
 
 def _seed(tmp_path, *, with_thumb=True, faces=None, width=100, height=200):
     db = str(tmp_path / "t.db")
+    init_database(db)
     conn = sqlite3.connect(db)
-    conn.executescript(
-        "CREATE TABLE photos (path TEXT PRIMARY KEY, thumbnail BLOB, "
-        "image_width INTEGER, image_height INTEGER);"
-        "CREATE TABLE faces (photo_path TEXT, face_index INTEGER, "
-        "bbox_x1 REAL, bbox_y1 REAL, bbox_x2 REAL, bbox_y2 REAL, landmark_2d_106 BLOB, eyes_open_score REAL);"
-    )
-    conn.execute(
-        "INSERT INTO photos VALUES (?, ?, ?, ?)",
-        ("/a.jpg", _thumb_bytes() if with_thumb else None, width, height),
-    )
+    insert_photo(conn, {"path": "/a.jpg", "filename": "a.jpg", "thumbnail": _thumb_bytes() if with_thumb else None,
+                        "image_width": width, "image_height": height})
     for i, f in enumerate(faces or []):
         conn.execute(
-            "INSERT INTO faces VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            ("/a.jpg", i, f["bbox"][0], f["bbox"][1], f["bbox"][2], f["bbox"][3], f["lm"],
+            "INSERT INTO faces (photo_path, face_index, embedding, bbox_x1, bbox_y1, bbox_x2, bbox_y2, "
+            "landmark_2d_106, eyes_open_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("/a.jpg", i, b"", f["bbox"][0], f["bbox"][1], f["bbox"][2], f["bbox"][3], f["lm"],
              f.get("eyes_open")),
         )
     conn.commit()

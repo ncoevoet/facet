@@ -113,17 +113,19 @@ def _histogram(thumbnail):
 
 
 def _insert_photo(conn, folder, name, colour, aggregate, lead, group, second):
+    from db.thumbnails import save_thumbnails
     extra = EXTRA.get((folder, name), {})
     path = os.path.join(LIBRARY, folder, name)
     with open(path, 'wb') as fh:
         fh.write(_jpeg(colour, (1200, 800)))
     thumbnail = _jpeg(colour, (640, 427))
     conn.execute(
-        'INSERT OR REPLACE INTO photos (path, filename, thumbnail, histogram_data, image_width, image_height, '
+        'INSERT OR REPLACE INTO photos (path, filename, histogram_data, image_width, image_height, '
         'aggregate, aesthetic, category, date_taken, burst_group_id, is_burst_lead, phash, scanned_at) '
-        "VALUES (?, ?, ?, ?, 1200, 800, ?, ?, 'default', ?, ?, ?, ?, datetime('now'))",
-        (path, name, thumbnail, _histogram(thumbnail), aggregate, aggregate, DATE[folder] + f'{second:02d}',
+        "VALUES (?, ?, ?, 1200, 800, ?, ?, 'default', ?, ?, ?, ?, datetime('now'))",
+        (path, name, _histogram(thumbnail), aggregate, aggregate, DATE[folder] + f'{second:02d}',
          group, lead, f'{group:016x}'))
+    save_thumbnails(conn, [(path, thumbnail)])
     if extra:
         conn.execute(f"UPDATE photos SET {', '.join(f'{c} = ?' for c in extra)} WHERE path = ?", (*extra.values(), path))
     return path

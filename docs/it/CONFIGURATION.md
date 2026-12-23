@@ -1437,6 +1437,8 @@ Impostazioni generali di tagging. Il modello di tagging è configurato per profi
 | `enabled` | `true` | Abilita il tagging |
 | `max_tags` | `5` | Numero massimo di tag per foto |
 
+I vettori di testo del vocabolario dei tag sono salvati in `pretrained_models/tag_vectors_*.pt` e riutilizzati dalle scansioni successive sulla CPU e sulle GPU CUDA (non su Apple MPS). Facet li ricalcola quando cambiano il vocabolario, il tokenizer, il modello, il tipo di dispositivo o la versione di `torch`, `open_clip` o `transformers`, o se un file è danneggiato; i file si possono eliminare senza rischi.
+
 **Nota:** La soglia dei tag CLIP/SigLIP è `tag_threshold_percent` nel blocco del profilo attivo: `models.clip` per `12gb`/`16gb`/`24gb`, `models.clip_legacy` per `legacy`/`8gb`. La vecchia chiave `similarity_threshold_percent` non viene più letta. Se l'avevi personalizzata, copia il valore in `tag_threshold_percent`; il caricamento della configurazione e `python facet.py --doctor` segnalano la vecchia chiave.
 
 Al termine di una scansione, il passaggio di tagging viene saltato (con una riga di log) quando `enabled` è `false` o nessuna foto ha sia un embedding sia un elenco di tag vuoto. Le foto a cui nessun tag corrisponde mai restano in attesa, quindi il modello viene comunque caricato a ogni scansione. `python tag_existing.py` (con o senza `--force`) e `python facet.py --tag-untagged` vengono sempre eseguiti.
@@ -1959,7 +1961,6 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1970,10 +1971,9 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
 |---------|---------|-------------|
 | `mmap_size_mb` | *(globale)* | Override della dimensione mmap di SQLite per le connessioni del viewer. `0` disabilita mmap. |
 | `cache_size_mb` | *(globale)* | Override della dimensione della cache di SQLite per le connessioni del viewer |
-| `pool_size` | `5` | Dimensione del pool di connessioni (riduci per sistemi con poca memoria) |
 | `thumbnail_cache_size` | `2000` | Numero massimo di voci nella cache in memoria del ridimensionamento delle miniature |
 
-Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate.
+Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate. Le miniature vengono sempre lette senza mmap e con la cache SQLite predefinita di 2 MB.
 
 ---
 

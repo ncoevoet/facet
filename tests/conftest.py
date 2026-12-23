@@ -60,6 +60,7 @@ from api.auth import (  # noqa: E402
     require_edition, require_superadmin,
 )
 from db.schema import init_database  # noqa: E402
+from db.thumbnails import save_thumbnails  # noqa: E402
 from tests._sharding import SHARD_ENV, files_for_shard, parse_shard  # noqa: E402
 
 init_database(_TEST_DB_FILE.name)
@@ -71,6 +72,16 @@ init_database(_TEST_DB_FILE.name)
 # sqlite_schema alias would need SQLite 3.33, above the suite's 3.31.1 floor.
 with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name)) as _conn:
     _conn.execute("ANALYZE sqlite_master")
+
+
+def insert_photo(conn, row):
+    """Save one photo from a dict of its columns, plus ``thumbnail`` for its stored thumbnail."""
+    columns = {name: value for name, value in row.items() if name != 'thumbnail'}
+    conn.execute(f"INSERT INTO photos ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))}) "
+                 f"ON CONFLICT(path) DO UPDATE SET {', '.join(f'{name} = excluded.{name}' for name in columns)}",
+                 list(columns.values()))
+    if row.get('thumbnail') is not None:
+        save_thumbnails(conn, [(row['path'], row['thumbnail'])])
 
 
 def wait_until(predicate, timeout=5.0, interval=0.05, message="condition not met in time"):
@@ -129,9 +140,13 @@ def _reset_index_build_status():
     a lifespan test's final state must not reach the next test's /health or the
     write-retry decorator, which skips retries while it reads ``building``."""
     from api import schema_startup
-    schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+    def reset():
+        schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+        schema_startup._set_upgrade(schema_startup.UPGRADE_READY)
+
+    reset()
     yield
-    schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+    reset()
 
 
 @pytest.fixture(autouse=True)
@@ -167,13 +182,13 @@ def _reset_place_search():
 
 @pytest.fixture(autouse=True)
 def _reset_culling_groups_cache():
-    """The culling-groups memo is process-global with a 45 s TTL: a result one test
-    computed (an empty feed, say) would otherwise be served to the next test that
-    asks with the same parameters."""
-    from api.routers.burst_culling import _invalidate_culling_groups_cache
-    _invalidate_culling_groups_cache()
+    """The computed culling feeds are process-global: a result one test computed (an
+    empty feed, say) would otherwise be served to the next test that asks with the
+    same parameters."""
+    from api.routers.burst_culling import reset_culling_groups_cache
+    reset_culling_groups_cache()
     yield
-    _invalidate_culling_groups_cache()
+    reset_culling_groups_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -405,7 +420,7 @@ def seed_photos_prefix():
     ``_seed_photos`` / ``_clear_side_state`` idiom.
 
     Yields a ``seed(prefix, rows)`` function. ``rows`` is a list of dicts
-    keyed by column name — rows may have different column sets from each
+    keyed by column name, plus ``thumbnail`` for its stored thumbnail — rows may have different column sets from each
     other, since each is inserted with its own column list (a full contract
     row and a bare-bones sequence-set frame both fit through the same call).
     Every ``prefix`` a test passes is deleted in teardown, along with the ``user_preferences``,
@@ -414,6 +429,7 @@ def seed_photos_prefix():
     instead of each hand-rolling "seed under a prefix, delete the prefix".
     """
     conn = sqlite3.connect(_TEST_DB_FILE.name)
+    conn.execute('PRAGMA foreign_keys = ON')  # deleting a photo takes its thumbnail with it
     prefixes: list[str] = []
 
     def seed(prefix, rows):
@@ -424,12 +440,7 @@ def seed_photos_prefix():
             assert row["path"].replace('\\', '/').startswith(normalized_prefix), f"{row['path']!r} is outside the seeded prefix {prefix!r}"
         prefixes.append(normalized_prefix)
         for row in rows:
-            cols = list(row.keys())
-            placeholders = ", ".join("?" for _ in cols)
-            conn.execute(
-                f"INSERT OR REPLACE INTO photos ({', '.join(cols)}) VALUES ({placeholders})",
-                [row[c] for c in cols],
-            )
+            insert_photo(conn, row)
         conn.commit()
         return rows
 

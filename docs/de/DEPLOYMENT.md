@@ -271,7 +271,6 @@ Fügen Sie `viewer.performance` zu `scoring_config.json` auf dem NAS hinzu:
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -694,6 +693,30 @@ unbrauchbar ist).
 > Warnung, kann es aber nicht verhindern: Führen Sie Bibliotheksaufträge immer nur von einer Maschine aus. NFS zwischen
 > Linux-Clients ist unproblematisch.
 
+### Upgrade von 1.33 oder älter
+
+Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan oder Aufruf von
+`python database.py`, der eine ältere Datenbank öffnet, verschiebt sie einmalig. Bei 127.000 Fotos
+(15 GB) dauerte das 2 min 15 s auf einer SSD; auf einer Festplatte oder einem Netzlaufwerk dauert es länger.
+
+1. **Stoppen Sie jeden Viewer und jeden Scan**, der die Datenbank verwendet, auf jeder Maschine.
+2. **Kopieren Sie die Datenbank.** Ein älteres Facet kann eine aktualisierte Bibliothek nicht mehr scannen
+   und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie.
+3. Führen Sie `python database.py` aus oder starten Sie den neuen Viewer.
+
+- **Speicherplatz:** Neben der Datenbank müssen 30 KB pro Foto plus 256 MB frei sein. Ist es weniger,
+  wird kein Vorschaubild verschoben und das Protokoll nennt den Bedarf.
+- **Währenddessen** zeigt der Viewer eine Fortschrittsseite und beantwortet sonst nichts. `/health` meldet
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
+  `progress` in Prozent).
+- **Unterbrochen?** Der nächste Start macht dort weiter.
+- **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
+  Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
+  zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:
+  Kopieren Sie die Datenbank vorher.
+- **Exportierte Viewer-Datenbanken** werden genauso aktualisiert, von ihrem eigenen Viewer oder mit
+  `python database.py --db <Datei>`. Bis dahin lehnt ein inkrementelles `--export-viewer-db` sie ab.
+
 ### Viewer-Start und die Galerie-Indizes
 
 Der erste Start nach einem Upgrade von 1.20 baut fehlende Galerie-Indizes
@@ -719,9 +742,7 @@ Baut stattdessen der Viewer sie:
 - Mit `--workers N` baut ein Worker, die anderen liefern aus.
 - Unter Docker braucht die `start_period` von 30 s des Healthchecks keine Änderung: `/health` antwortet während des Baus.
 
-Auf SQLite älter als 3.48.0 (das CPU-Image liefert 3.46.1) kann die Panorama-Erkennung nicht allein
-aus dem neuen Index lesen; ihre Geschwindigkeit dort wurde nicht gemessen. Auf einem anderen SQLite als 3.51
-können Fotos mit identischen Zeitstempeln beim ersten Burst-Lauf nach dem Upgrade anders gruppiert werden
+Auf einem anderen SQLite als 3.51 können Fotos mit identischen Zeitstempeln beim ersten Burst-Lauf nach dem Upgrade anders gruppiert werden
 (siehe CHANGELOG).
 
 > **Warnung:** Kopieren oder ersetzen Sie die Datenbank nur nach dem Stoppen des Viewers. Solange er läuft,

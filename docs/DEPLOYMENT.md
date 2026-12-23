@@ -267,7 +267,6 @@ Add `viewer.performance` to `scoring_config.json` on the NAS:
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -690,6 +689,29 @@ unusable).
 > warning but cannot prevent it: run library jobs from one machine at a time. NFS between
 > Linux clients is fine.
 
+### Upgrading from 1.33 or earlier
+
+Thumbnails now have their own table. The first viewer start, scan or `python database.py`
+that opens an older database moves them, once. For 127,000 photos (15 GB) this took
+2 min 15 s on an SSD; a hard disk or a network drive takes longer.
+
+1. **Stop every viewer and scan** that uses the database, on every machine.
+2. **Copy the database.** An older Facet can no longer scan an upgraded library and shows it
+   without thumbnails, so going back needs that copy.
+3. Run `python database.py`, or start the new viewer.
+
+- **Disk space:** 30 KB per photo plus 256 MB must be free beside the database. With less,
+  no thumbnail is moved and the log says how much is needed.
+- **Meanwhile** the viewer shows a progress page and answers nothing else. `/health` reports
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
+  `progress` in percent).
+- **Interrupted?** The next start goes on from there.
+- **Previews** (`--dry-run`) never move the thumbnails. Those of jobs on photos already in the database,
+  such as `--detect-junk` or `--import-sidecars`, stop on an older one and ask for this upgrade first.
+  The preview of a scan still adds missing columns, tables and indexes, so copy the database first.
+- **Exported viewer databases** are upgraded the same way, by their own viewer or by
+  `python database.py --db <file>`. Until then an incremental `--export-viewer-db` refuses them.
+
 ### Viewer start and the gallery indexes
 
 The first start after upgrading from 1.20 builds missing gallery indexes
@@ -715,9 +737,7 @@ If the viewer builds them instead:
 - With `--workers N`, one worker builds and the others serve.
 - In Docker, the healthcheck's 30 s `start_period` needs no change: `/health` answers during the build.
 
-On SQLite older than 3.48.0 (the CPU image ships 3.46.1), panorama detection cannot read
-from the new index alone; its speed there was not measured. On a SQLite other than 3.51,
-photos with identical timestamps may be grouped differently on the first burst pass after
+On a SQLite other than 3.51, photos with identical timestamps may be grouped differently on the first burst pass after
 the upgrade (see the CHANGELOG).
 
 > **Warning:** copy or replace the database only after stopping the viewer. While it runs,

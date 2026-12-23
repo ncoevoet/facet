@@ -18,6 +18,7 @@ from PIL import Image
 
 from db import get_connection
 from db.schema import init_database
+from tests.conftest import insert_photo
 
 
 def _jpeg():
@@ -40,10 +41,7 @@ def db(tmp_path):
 def _insert(db_path, rows):
     with get_connection(db_path, row_factory=False) as conn:
         for row in rows:
-            cols = list(row)
-            conn.execute(
-                f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-                [row[c] for c in cols])
+            insert_photo(conn, row)
         conn.commit()
 
 

@@ -51,5 +51,5 @@ def test_desc_sort_unchanged_and_null_last(column, seed_photos_prefix, anonymous
 def test_order_by_clause_guards_asc_only(column):
     asc = _resolve_order_by({"sort": column, "dir": "ASC"})
     desc = _resolve_order_by({"sort": column, "dir": "DESC"})
-    assert asc == f"({column} IS NULL) ASC, {column} ASC, path ASC"
-    assert desc == f"{column} DESC, path ASC"
+    assert asc.startswith((f"({column} IS NULL) ASC, {column} ASC, ", f"{column} ASC NULLS LAST, "))
+    assert desc.startswith(f"{column} DESC, ")

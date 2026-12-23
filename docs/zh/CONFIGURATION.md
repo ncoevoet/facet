@@ -1430,6 +1430,8 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用打标签 |
 | `max_tags` | `5` | 每张照片最多的标签数 |
 
+标签词汇表的文本向量保存在 `pretrained_models/tag_vectors_*.pt` 中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（Apple MPS 上不使用）。当词汇表、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
+
 **注意：** CLIP/SigLIP 的标签阈值是当前配置档所在块中的 `tag_threshold_percent`：`12gb`/`16gb`/`24gb` 用 `models.clip`，`legacy`/`8gb` 用 `models.clip_legacy`。旧键 `similarity_threshold_percent` 已不再读取。如果你自定义过它，请把值复制到 `tag_threshold_percent`；加载配置时和 `python facet.py --doctor` 都会点名这个旧键。
 
 扫描结束时，当 `enabled` 为 `false`，或没有任何照片同时具有嵌入向量和空的标签列表时，标注步骤会跳过（并输出一行日志）。任何标签都无法匹配的照片会一直处于待处理状态，因此每次扫描仍会加载该模型。`python tag_existing.py`（无论是否带 `--force`）和 `python facet.py --tag-untagged` 总是会运行。
@@ -1952,7 +1954,6 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1963,10 +1964,9 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 |---------|---------|-------------|
 | `mmap_size_mb` | *（取全局值）* | 查看器连接的 SQLite mmap 大小覆盖值。`0` 表示禁用 mmap。 |
 | `cache_size_mb` | *（取全局值）* | 查看器连接的 SQLite 缓存大小覆盖值 |
-| `pool_size` | `5` | 连接池大小（内存较小的系统请调低） |
 | `thumbnail_cache_size` | `2000` | 内存中缩略图缩放缓存的最大条目数 |
 
-未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。
+未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。缩略图读取始终不使用 mmap，并使用 SQLite 默认的 2 MB 缓存。
 
 ---
 

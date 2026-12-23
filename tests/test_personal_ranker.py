@@ -381,7 +381,7 @@ def test_persist_scores_failure_mid_loop_keeps_the_previous_scores(ranker_db, mo
 
 
 def test_mirror_skips_rows_whose_score_did_not_change(ranker_db):
-    """Re-mirroring an unchanged score must not rewrite the (46 KB) photo row."""
+    """Re-mirroring an unchanged score must not rewrite the photo row."""
     _seed_photos(ranker_db, n=12)
     pr._persist_scores(ranker_db, _scored_rows(12), None, None, n_pairs=7)
 

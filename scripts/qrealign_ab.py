@@ -227,13 +227,14 @@ def fetch_stored_metrics(conn, paths):
 
 def _load_pil_image(path, use_thumbnails, conn):
     if use_thumbnails:
-        row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
-        if row is None or row[0] is None:
+        from db.thumbnails import get_thumbnail
+        thumbnail = get_thumbnail(conn, path)
+        if thumbnail is None:
             return None
         import io
         from PIL import Image
         try:
-            return Image.open(io.BytesIO(row[0])).convert("RGB")
+            return Image.open(io.BytesIO(thumbnail)).convert("RGB")
         except Exception:
             return None
     pil_img, _ = load_image_from_path(path)
@@ -416,6 +417,9 @@ def print_verdict(report):
 
 
 def run(args):
+    if args.use_thumbnails:
+        from db.thumbnails import require_moved
+        require_moved(args.db)
     conn = ro_connection(args.db)
     sample = fetch_stratified_sample(conn, args.sample, args.seed)
     if not sample:

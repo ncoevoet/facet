@@ -3,8 +3,9 @@
 Every tool needs the ``edition`` level (the darkroom feeds, ``confirm`` and ``auto``
 are edition-gated upstream) and reaches data through ``InternalClient`` over the
 existing ``/api`` routes -- there is no second SQL path. A group's identity is the
-PAIR ``(type, group_id)``: similar ids are offset when merged with bursts, and a
-bracket / panorama / hdr_panorama set is always kept whole (the darkroom's rule).
+PAIR ``(type, group_id)``: a burst or set id is its database number, the others
+derive from the group's photos, so two types can share a number. A bracket /
+panorama / hdr_panorama set is always kept whole (the darkroom's rule).
 
 The two writers are bounded server-side by a target-bound confirmation nonce:
 ``auto_cull`` apply needs the ``confirm`` value from a preview of the SAME resolved
@@ -252,7 +253,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
     async def list_culling_groups(
         ctx: Context,
         group_by: GroupBy = "all",
-        page: Annotated[int, Field(ge=1)] = 1,
+        cursor: str = "",
         per_page: Annotated[int, Field(ge=1, le=50)] = 20,
         sort: Literal["easiest", "redundant", "best", "recent", "needs_comparisons",
                       "chronological"] = "easiest",
@@ -266,21 +267,28 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
             since, until, bad = normalise_window(date_from, date_to)
             if bad:
                 return bad
-            upstream = await client.call(
-                grant, "culling.groups", timeout=settings["call_timeout_s"],
-                query={"group_by": group_by, "page": page, "per_page": per_page, "sort": sort,
-                       "direction": direction, "exclude_rejected": "1" if exclude_rejected else "0",
-                       "album_id": album_id, "date_from": since, "date_to": until})
-            if not upstream["ok"]:
-                return upstream
-            body = upstream["data"] or {}
-            rows = _fit_groups([_compact_group(g) for g in body.get("groups", [])],
-                               settings["max_bytes"] // 2)
-            return ok({"rows": rows,
-                       "total": body.get("total_groups", 0), "page": body.get("page", page),
-                       "per_page": body.get("per_page", per_page),
-                       "total_pages": body.get("total_pages", 0),
-                       "has_more": body.get("page", page) < body.get("total_pages", 0)})
+            size = min(per_page, settings["max_rows"])
+            while True:
+                upstream = await client.call(
+                    grant, "culling.groups", timeout=settings["call_timeout_s"],
+                    query={"group_by": group_by, "cursor": cursor, "per_page": size, "sort": sort,
+                           "direction": direction, "exclude_rejected": "1" if exclude_rejected else "0",
+                           "album_id": album_id, "date_from": since, "date_to": until})
+                if not upstream["ok"]:
+                    return upstream
+                body = upstream["data"] or {}
+                rows = _fit_groups([_compact_group(g) for g in body.get("groups", [])],
+                                   settings["max_bytes"] // 2)
+                answer = ok({"rows": rows,
+                             "total": body.get("total_groups", 0),
+                             "per_page": size,
+                             "next_cursor": body.get("next_cursor"),
+                             "has_more": body.get("next_cursor") is not None})
+                capped = limits.fit_envelope(answer, settings["max_rows"], settings["max_bytes"])
+                # A row cut from the answer would be lost: the cursor points past the page.
+                size = len(capped["data"]["rows"])
+                if size in (0, len(rows)):
+                    return answer
         return await run_tool(ctx, "list_culling_groups", handler)
 
     async def culling_profiles(ctx: Context) -> CallToolResult:
@@ -555,7 +563,10 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "List the darkroom's culling groups (burst, similar, lookalike, scene, bracket, panorama, "
         "hdr_panorama), each with its photos and scores. A group is identified by the PAIR "
         "(type, group_id); bracket/panorama/hdr_panorama sets are kept whole by design, never "
-        "culled frame by frame. The list takes no `show`: the /culling page cannot apply this query." + SEE_GROUP)
+        "culled frame by frame. Next page: the same query with `cursor` set to the result's `next_cursor`, "
+        "until that is null. You may confirm groups in between; then read once more from the start, which lists any "
+        "group that moved. The list takes no `show`: the "
+        "/culling page cannot apply this query." + SEE_GROUP)
     add(culling_profiles, "culling_profiles", "The genre-aware culling presets and the default one.")
     add(suggest_culling_profile, "suggest_culling_profile",
         "Name the preset that fits an album or capture-time window. date_from/date_to accept "

@@ -15,10 +15,12 @@ from PIL import Image
 pytest.importorskip("pillow_heif")
 
 from db import init_database  # noqa: E402
+from db.thumbnails import thumbnail_sql  # noqa: E402
 from processing.scorer import (  # noqa: E402
     HEIF_DOUBLE_TRANSPOSE_WATERMARK_KEY,
     fix_double_transposed_heif_thumbnails,
 )
+from tests.conftest import insert_photo  # noqa: E402
 
 ROTATED_HIF = str(__import__('pathlib').Path(__file__).parent / 'fixtures' / 'canon_eos_r8_hdr_pq_rotated.hif')
 UPRIGHT_HIF = str(__import__('pathlib').Path(__file__).parent / 'fixtures' / 'canon_eos_r8_hdr_pq.hif')
@@ -41,23 +43,20 @@ def _sideways_blob():
 def _seed(db_path):
     init_database(db_path)
     conn = sqlite3.connect(db_path)
-    conn.execute(
-        "INSERT INTO photos (path, filename, scanned_at, thumbnail, image_width, image_height, "
-        "subject_sharpness, subject_prominence, subject_placement, bg_separation, subject_bbox) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (ROTATED_HIF, 'rotated.hif', '2026-01-01 10:00:00', _sideways_blob(), 800, 600,
-         5.0, 5.0, 5.0, 5.0, '[0.1, 0.1, 0.9, 0.9]'))
+    insert_photo(conn, {
+        'path': ROTATED_HIF, 'filename': 'rotated.hif', 'scanned_at': '2026-01-01 10:00:00',
+        'image_width': 800, 'image_height': 600, 'thumbnail': _sideways_blob(),
+        'subject_sharpness': 5.0, 'subject_prominence': 5.0, 'subject_placement': 5.0, 'bg_separation': 5.0,
+        'subject_bbox': '[0.1, 0.1, 0.9, 0.9]'})
     # An upright-in-file landscape frame: sideways in the size predicate but
     # nothing wrong with it -- it must be examined and left untouched.
-    conn.execute(
-        "INSERT INTO photos (path, filename, scanned_at, thumbnail, image_width, image_height, "
-        "subject_prominence) VALUES (?, ?, ?, ?, ?, ?, 4.0)",
-        (UPRIGHT_HIF, 'upright.hif', '2026-02-01 10:00:00', _sideways_blob(), 600, 400))
+    insert_photo(conn, {
+        'path': UPRIGHT_HIF, 'filename': 'upright.hif', 'scanned_at': '2026-02-01 10:00:00',
+        'image_width': 600, 'image_height': 400, 'thumbnail': _sideways_blob(), 'subject_prominence': 4.0})
     # Already upright in the DB (repaired, or scanned correctly): excluded.
-    conn.execute(
-        "INSERT INTO photos (path, filename, scanned_at, thumbnail, image_width, image_height) "
-        "VALUES ('/x/portrait.hif', 'portrait.hif', '2026-03-01 10:00:00', "
-        "x'00', 600, 800)")
+    insert_photo(conn, {
+        'path': '/x/portrait.hif', 'filename': 'portrait.hif', 'scanned_at': '2026-03-01 10:00:00',
+        'image_width': 600, 'image_height': 800, 'thumbnail': b'\x00'})
     conn.commit()
     conn.close()
 
@@ -67,7 +66,7 @@ def _row(db_path, path):
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            "SELECT thumbnail, image_width, image_height, subject_sharpness, subject_prominence, "
+            f"SELECT {thumbnail_sql()} AS thumbnail, image_width, image_height, subject_sharpness, subject_prominence, "
             "subject_placement, bg_separation, subject_bbox FROM photos WHERE path = ?",
             (path,)).fetchone()
         return dict(row) if row else None
@@ -135,10 +134,8 @@ def test_rows_scanned_after_the_watermark_are_still_examined(tmp_path):
     later = tmp_path / 'rotated2.hif'
     later.write_bytes(__import__('pathlib').Path(ROTATED_HIF).read_bytes())
     conn = sqlite3.connect(db)
-    conn.execute(
-        "INSERT INTO photos (path, filename, scanned_at, thumbnail, image_width, image_height) "
-        "VALUES (?, ?, '2026-04-01 10:00:00', ?, 800, 600)",
-        (str(later), 'rotated2.hif', _sideways_blob()))
+    insert_photo(conn, {'path': str(later), 'filename': 'rotated2.hif', 'scanned_at': '2026-04-01 10:00:00',
+                        'image_width': 800, 'image_height': 600, 'thumbnail': _sideways_blob()})
     conn.commit()
     conn.close()
 
@@ -187,10 +184,8 @@ def test_an_unreadable_file_holds_the_watermark_for_the_next_run(tmp_path):
     _seed(db)
     offline = tmp_path / 'offline.hif'
     conn = sqlite3.connect(db)
-    conn.execute(
-        "INSERT INTO photos (path, filename, scanned_at, thumbnail, image_width, image_height) "
-        "VALUES (?, 'offline.hif', '2026-01-15 10:00:00', ?, 800, 600)",
-        (str(offline), _sideways_blob()))
+    insert_photo(conn, {'path': str(offline), 'filename': 'offline.hif', 'scanned_at': '2026-01-15 10:00:00',
+                        'image_width': 800, 'image_height': 600, 'thumbnail': _sideways_blob()})
     conn.commit()
     conn.close()
 
