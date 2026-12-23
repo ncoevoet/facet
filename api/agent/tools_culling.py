@@ -98,12 +98,8 @@ class _Preview:
     tab_id: Optional[str] = None
 
     def superseded_by(self, tab: str, plan: str) -> bool:
-        """Whether ``plan``, on screen in ``tab`` now, came after the preview: neither its plan nor the tab's own then.
-
-        A tab unknown at the preview may be a reloaded one (a page load gives a new id), so any plan seen then is old.
-        """
-        before = [self.seen[tab]] if tab in self.seen else self.seen.values()
-        return plan != self.digest and plan not in before
+        """Whether ``plan``, on screen in ``tab`` now, came after the preview: neither its plan nor the tab's own then."""
+        return plan not in (self.digest, self.seen.get(tab))
 
 
 def _confirmation_digest(digest: str, state_digest: str) -> str:
