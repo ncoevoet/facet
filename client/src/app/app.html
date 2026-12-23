@@ -112,6 +112,7 @@
 
       @if (!auth.isAuthenticated()) {
         <div class="flex-1"></div>
+        <app-update-button />
       }
 
       <!-- Language menu (not authenticated) -->
@@ -323,6 +324,7 @@
   }
 
 <ng-template #accountControls>
+      <app-update-button />
 @if (auth.isAuthenticated() && isGalleryRoute() && scan.canLaunch()) {
         <button mat-icon-button class="!bg-[var(--mat-sys-primary-container)] !text-[var(--mat-sys-on-primary-container)]" (click)="openScanLauncher()" [matTooltip]="I18N.gallery.scan_action | translate" [attr.aria-label]="I18N.gallery.scan_action | translate">
           <mat-icon>add_photo_alternate</mat-icon>
