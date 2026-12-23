@@ -49,6 +49,8 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 **星空。** 照片需要有星空标签，*并且*平均亮度不超过 0.30（`luminance_max`）。被标为 `aurora` 或 `stars` 的明亮场景不属于星空，而没有存储亮度的照片永远不匹配。如果你的 `scoring_config.json` 有自己的 `categories` 数组，请自行把 `"luminance_max": 0.30` 加入 `astro.filters`；缺少它时，`python facet.py --doctor` 会告诉你。
 
+**微距。** 只带 `texture_macro` 标签的照片不属于微距：还需要另一个微距标签。视觉模型标签器会给大多数美食照片以及部分产品和野生动物照片打上 `texture_macro`，这些照片现在归入各自的类别。如果你的 `scoring_config.json` 有自己的 `categories` 数组，请自行从 `macro.filters.required_tags` 中移除 `texture_macro`，或删除该数组；如果你的数组仍保留旧规则，`python facet.py --doctor` 会告诉你。已评分的照片在运行两次 `python facet.py --recompute-average` 后才会改变，该命令不需要原始文件。
+
 ## 拍摄场景评分方案
 
 **拍摄场景评分方案**会改变部分照片的类别顺序，而不触动全局优先级。它把少数类别提升到最前面，并排除另一些类别。`default`（`promote`／`excluded` 均为空）不改变任何内容，除非你指派其他方案，否则照片都使用它。

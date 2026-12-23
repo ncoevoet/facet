@@ -1078,8 +1078,9 @@ def _report_config_notices(config):
     """
     _section("Config notices")
     try:
-        # The astro-guard notice is doctor-only: it is the operator's choice to keep it off
-        notices = [*config.config_notices(), *config.validate_astro_guard()]
+        # The category notices are doctor-only: keeping the old rule is the operator's choice
+        notices = [*config.config_notices(), *config.validate_astro_guard(),
+                   *config.validate_macro_texture_tag()]
     except Exception as e:
         _warn("Config notices", f"could not evaluate: {e}")
         return

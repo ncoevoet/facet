@@ -49,6 +49,8 @@ Sui profili con tagging CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il l
 
 **Astro.** Una foto deve avere un tag astro *e* una luminanza media di al massimo 0.30 (`luminance_max`). Una scena luminosa etichettata `aurora` o `stars` non è astro, e una foto senza luminanza memorizzata non corrisponde mai. Se il tuo `scoring_config.json` ha un proprio array `categories`, aggiungi tu stesso `"luminance_max": 0.30` a `astro.filters`; `python facet.py --doctor` ti avvisa quando manca.
 
+**Macro.** Una foto con il solo tag `texture_macro` non è macro: le serve uno degli altri tag macro. I tagger con modello di visione assegnano `texture_macro` alla maggior parte delle foto di cibo e ad alcune foto di prodotti e di fauna selvatica, che ora vanno nella propria categoria. Se il tuo `scoring_config.json` ha un proprio array `categories`, togli tu stesso `texture_macro` da `macro.filters.required_tags`, oppure elimina l'array; `python facet.py --doctor` ti avvisa quando il tuo array mantiene la vecchia regola. Le foto già valutate cambiano dopo `python facet.py --recompute-average` eseguito due volte, che non ha bisogno dei file originali.
+
 ## Contesti di punteggio
 
 Un **contesto di punteggio** cambia l'ordine delle categorie per alcune foto senza toccare le priorità globali. Promuove in testa alcune categorie ed esclude le altre. `default` (con `promote`/`excluded` vuoti) non cambia nulla, e le foto lo usano finché non ne assegni un altro.

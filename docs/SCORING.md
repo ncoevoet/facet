@@ -49,6 +49,8 @@ On the CLIP-tagging profiles (`legacy`/`8gb`, and `12gb`/`16gb`/`24gb` when thei
 
 **Astro.** A photo needs an astro tag *and* a mean luminance of at most 0.30 (`luminance_max`). A bright scene tagged `aurora` or `stars` is not astro, and a photo with no stored luminance never matches. If your `scoring_config.json` has its own `categories` array, add `"luminance_max": 0.30` to `astro.filters` yourself; `python facet.py --doctor` tells you when it is missing.
 
+**Macro.** A photo tagged only `texture_macro` is not macro: it needs one of the other macro tags. Vision-model taggers give `texture_macro` to most food photos and to some product and wildlife photos, which now go to their own category. If your `scoring_config.json` has its own `categories` array, remove `texture_macro` from `macro.filters.required_tags` yourself, or delete the array; `python facet.py --doctor` tells you when your array keeps the old rule. Photos already scored change after `python facet.py --recompute-average`, run twice, which does not need the original files.
+
 ## Scoring Contexts
 
 A **scoring context** changes the category order for some photos without touching the global priorities. It promotes a few categories to the front and excludes others. `default` (empty `promote`/`excluded`) changes nothing, and photos use it unless you assign another.

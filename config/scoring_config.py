@@ -1690,6 +1690,15 @@ class ScoringConfig:
             and 'similarity_threshold_percent' in models[block]
         ]
 
+    def _shipped_and_resolved_filters(self, name):
+        """Filters of category ``name`` in the shipped defaults and in this config, None where absent."""
+        def filters_in(categories):
+            if not isinstance(categories, list):
+                return None
+            return next((c.get('filters') or {} for c in categories
+                         if isinstance(c, dict) and c.get('name') == name), None)
+        return filters_in(load_defaults().get('categories')), filters_in(self.config.get('categories'))
+
     def validate_astro_guard(self):
         """Notice when an operator's own ``categories`` array leaves ``astro`` without its guard.
 
@@ -1704,20 +1713,33 @@ class ScoringConfig:
         every load): keeping the guard off is the operator's choice, so only ``--doctor``
         prints it.
         """
-        shipped = next((c for c in load_defaults().get('categories', [])
-                        if isinstance(c, dict) and c.get('name') == 'astro'), None)
-        guard = ((shipped or {}).get('filters') or {}).get('luminance_max')
-        if guard is None:
-            return []
-        categories = self.config.get('categories')
-        resolved = next((c for c in categories if isinstance(c, dict) and c.get('name') == 'astro'),
-                        None) if isinstance(categories, list) else None
-        if resolved is None or 'luminance_max' in (resolved.get('filters') or {}):
+        shipped, resolved = self._shipped_and_resolved_filters('astro')
+        guard = (shipped or {}).get('luminance_max')
+        if guard is None or resolved is None or 'luminance_max' in resolved:
             return []
         return [
             "categories.astro has no luminance_max: your scoring_config.json carries its own "
             f"categories array, so the shipped astro guard (luminance_max {guard:.2f}) does not "
             "apply; add it to astro.filters"
+        ]
+
+    def validate_macro_texture_tag(self):
+        """Notice when an operator's own ``categories`` array still makes ``texture_macro`` photos macro.
+
+        Taggers give that tag to food, product and wildlife photos, so the shipped ``macro``
+        filter no longer accepts it. An own array keeps the old filter for the reason given in
+        ``validate_astro_guard``, and this notice is doctor-only like that one.
+        """
+        tag = 'texture_macro'
+        shipped, resolved = self._shipped_and_resolved_filters('macro')
+        if shipped is None or tag in (shipped.get('required_tags') or []):
+            return []
+        if tag not in ((resolved or {}).get('required_tags') or []):
+            return []
+        return [
+            f"categories.macro still accepts {tag}: your scoring_config.json carries its own "
+            "categories array, so food, product and wildlife photos with that tag stay macro; "
+            f"remove {tag} from macro.filters.required_tags"
         ]
 
     def config_notices(self):

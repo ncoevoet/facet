@@ -49,6 +49,8 @@ En los perfiles con etiquetado CLIP (`legacy`/`8gb`, y `12gb`/`16gb`/`24gb` cuan
 
 **Astro.** Una foto necesita una etiqueta astro *y* una luminancia media de como máximo 0.30 (`luminance_max`). Una escena luminosa etiquetada como `aurora` o `stars` no es astro, y una foto sin luminancia almacenada nunca coincide. Si tu `scoring_config.json` tiene su propio array `categories`, añade tú mismo `"luminance_max": 0.30` a `astro.filters`; `python facet.py --doctor` te avisa cuando falta.
 
+**Macro.** Una foto que solo lleva la etiqueta `texture_macro` no es macro: necesita alguna de las demás etiquetas macro. Los etiquetadores con modelo de visión asignan `texture_macro` a la mayoría de las fotos de comida y a algunas de productos y de fauna, que ahora van a su propia categoría. Si tu `scoring_config.json` tiene su propio array `categories`, quita tú mismo `texture_macro` de `macro.filters.required_tags` o elimina el array; `python facet.py --doctor` te avisa cuando tu array conserva la regla antigua. Las fotos ya puntuadas cambian después de `python facet.py --recompute-average` ejecutado dos veces, que no necesita los archivos originales.
+
 ## Contextos de puntuación
 
 Un **contexto de puntuación** cambia el orden de las categorías para algunas fotos sin tocar las prioridades globales. Promueve unas pocas categorías al frente y excluye otras. `default` (`promote`/`excluded` vacíos) no cambia nada, y las fotos lo usan salvo que asignes otro.
