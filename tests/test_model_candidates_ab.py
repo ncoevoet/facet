@@ -2536,6 +2536,27 @@ def test_a_candidate_is_cast_on_the_gpu_only_and_its_precision_recorded(monkeypa
     assert runner.extra["dtype"] == dtype
 
 
+def test_a_subject_finder_on_openvino_is_recorded_as_such_until_it_falls_back(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
+
+    class Scorer:
+        model, gives_up = None, False
+        iter_mask_batches = None
+
+        def score_batch(self, pils, rebuild):
+            if self.gives_up:
+                self.model = _Castable()
+            return [{} for _ in pils]
+    runner = mc.SaliencyRunner(mc.TIERS["cpu"], "birefnet_dynamic", "cpu")
+    runner.scorer = Scorer()
+    runner.set_precision()
+    runner.run(["a"], [None])
+    assert runner.extra["dtype"] == "openvino"
+    runner.scorer.gives_up = True
+    runner.run(["a"], [None])
+    assert runner.extra["dtype"] == "openvino, then PyTorch"
+
+
 def test_the_cost_table_names_the_precision_and_the_forward_batch(tmp_path):
     manifest = _manifest()
     run, _ = _slot_run(tmp_path, "saliency", {u: _masker(tmp_path, u, lambda i: _BASE_BOX)

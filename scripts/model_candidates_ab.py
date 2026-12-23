@@ -1463,6 +1463,9 @@ class SaliencyRunner(Runner):
         """Cast a ``SALIENCY_PRECISION`` model on a GPU and record the precision every unit runs in."""
         import torch
         model = self.scorer.model
+        if model is None:  # it runs on OpenVINO (CPU), which leaves no PyTorch model
+            self.extra["dtype"] = "openvino"
+            return
         if self.device == "cuda" and self.unit in SALIENCY_PRECISION:
             model.to(getattr(torch, SALIENCY_PRECISION[self.unit]))
             torch.cuda.empty_cache()
@@ -1484,6 +1487,8 @@ class SaliencyRunner(Runner):
             scores = self.scorer.score_batch(pils, rebuild)
         finally:
             del self.scorer.iter_mask_batches
+            if self.extra.get("dtype") == "openvino" and self.scorer.model is not None:
+                self.extra["dtype"] = "openvino, then PyTorch"  # it gave up on the way: the times are mixed
         out = []
         for mask, sc in zip(captured + [None] * (len(pils) - len(captured)), scores):
             ok = mask is not None and sc is not None and any(v is not None for v in sc.values())
