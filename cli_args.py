@@ -50,7 +50,7 @@ Single-Pass Modes:
 Recompute Operations:
   python facet.py --recompute-tags             # Re-tag photos using configured model
   python facet.py --recompute-composition-cpu  # Rule-based composition (CPU only, fast)
-  python facet.py --recompute-composition-gpu  # SAMP-Net neural network (requires GPU)
+  python facet.py --recompute-composition-gpu  # SAMP-Net neural network (faster on a GPU)
 
 Preview Mode:
   python facet.py /path/to/photos --dry-run              # Preview scoring (default: 10 photos)
@@ -323,9 +323,11 @@ Configuration:
     # Composition analysis
     comp_group = parser.add_argument_group('Composition analysis')
     comp_group.add_argument('--recompute-composition-cpu', action='store_true',
-                        help='Recompute composition scores using rule-based analysis (CPU only, fast)')
+                        help='Recompute composition scores using rule-based analysis (CPU only, fast). '
+                             "Replaces SAMP-Net's scores by simple rules that follow people's ratings "
+                             'less well; on libraries scored with SAMP-Net use --recompute-composition-gpu')
     comp_group.add_argument('--recompute-composition-gpu', action='store_true',
-                        help='Recompute composition scores using SAMP-Net neural network (requires GPU)')
+                        help='Recompute composition scores using SAMP-Net neural network (faster on a GPU, works without)')
     comp_group.add_argument('--recompute-saliency', action='store_true',
                         help='Recompute subject saliency metrics using BiRefNet from stored thumbnails '
                              '(requires GPU; skips photos that already have subject_bbox unless --force)')

@@ -2428,7 +2428,6 @@
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   },
@@ -3693,7 +3692,7 @@
     },
     "moment_confidence_min": 0,
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

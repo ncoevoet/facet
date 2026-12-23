@@ -212,8 +212,8 @@ python database.py --migrate-user-preferences --user alice
 
 ### 构图模式
 
-按 SAMP-Net 检测出的 8 种模式筛选（来自 `models/samp_net.py`）：
-- global、horizontal、vertical、triangular
+按 SAMP-Net 检测出的 8 种模式筛选（来自 `models/composition_patterns.py`）：
+- top_bottom、left_right、diagonal_down、diagonal_up
 - surround、quarter、cross、rule_of_thirds
 
 ## 排序
@@ -1504,7 +1504,7 @@ curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:500
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

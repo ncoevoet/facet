@@ -19,7 +19,8 @@ is already running" instead of timing out on ``database is locked``, and with
 transaction, so only the one in progress is rolled back and the next start resumes
 from there.
 
-A library whose thumbnails are still in the photos table (``db.thumbnails``) is upgraded
+A library whose thumbnails are still in the photos table (``db.thumbnails``), or whose photos
+or smart albums carry old composition pattern names (``db.pattern_names``), is upgraded
 first, on the same thread and under the same lock. Nothing is served meanwhile but what
 ``api.library_upgrade`` lets through, and it is retried until it is done.
 """
@@ -94,9 +95,9 @@ def _set_upgrade(state, progress=None):
 
 def _upgrade_pending(db_path) -> bool:
     """True also for a library that cannot be read: the upgrade then fails, says why and is tried again."""
-    from db.thumbnails import move_pending_at
+    from db.thumbnails import upgrade_pending_at
     try:
-        return move_pending_at(db_path)
+        return upgrade_pending_at(db_path)
     except sqlite3.Error:
         return True
 
@@ -258,7 +259,7 @@ class PhotoIndexBuild:
             return FAILED
 
     def _upgrade_library(self) -> bool:
-        """Move the thumbnails of a library from an older release; False when stopped before the end.
+        """Upgrade a library from an older release (``db.thumbnails``); False when stopped before the end.
 
         The library cannot be shown before that, so a failure is tried again: the disk may
         have been full, or another program may have been using the file.

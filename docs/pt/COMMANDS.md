@@ -258,6 +258,8 @@ Estes comandos atualizam métricas ou derivam novos dados sem reexecutar todo o 
 
 **`--upgrade-db`** migra o esquema e executa: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. É seguro rodar de novo e pula passos pesados como a legendagem. Também endireita as miniaturas HEIF deixadas de lado pelo pillow-heif 1.6, com os seus rostos; os arquivos originais nunca são gravados. Os arquivos HEIF que ele não consegue ler são tentados de novo na execução seguinte.
 
+**`--recompute-composition-cpu`** substitui as pontuações do SAMP-Net por regras simples que seguem menos bem as avaliações das pessoas. Em uma biblioteca pontuada com o SAMP-Net, use `--recompute-composition-gpu`.
+
 **`--recompute-silhouette`** lê apenas o banco de dados, faz commit por lote e respeita `--dry-run`.
 
 - O relatório agrupa as fotos conforme a correspondência das caixas de rostos com a miniatura: `exact`, `scaled`, `count_mismatch` (correspondência não validada), `other`.

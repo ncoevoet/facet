@@ -428,7 +428,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -440,7 +439,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 | `noise_sigma_threshold` | `4.0` | 噪点高于此值即触发扣分 |
 | `noise_max_penalty_points` | `1.5` | 噪点扣分的上限 |
 | `noise_penalty_per_sigma` | `0.3` | 超出阈值每个 sigma 扣的分数 |
-| `leading_lines_blend_percent` | `30` | 混入 comp_score 的比例 |
 | `oversaturation_threshold` | `0.9` | 平均饱和度阈值 |
 | `oversaturation_penalty_points` | `0.5` | 过饱和扣分 |
 
@@ -1232,7 +1230,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | 设置 | 默认值 | 可接受的值 | 说明 |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` 加载所有模型；`"commercial"` 只加载适合商业使用的组件 |
-| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、U2-Net-P、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
+| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
 
 在 `"commercial"` 模式下：
 - `pyiqa`（TOPIQ、HyperIQA、LIQE 等）和 InsightFace 绝不会被导入或下载。
@@ -1588,7 +1586,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1681,7 +1679,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `excellent` | `8` | “优秀”阈值 |
 | `best` | `9` | “最佳”阈值 |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | 精选照片的最低分 |
+| `top_picks_min_score` | `6.5` | 精选照片的最低分 |
 | `top_picks_min_face_ratio` | `0.2` | 决定采用哪套权重的人脸占比 |
 | `low_light_max_luminance` | `0.2` | 弱光阈值 |
 | **defaults** | | |
@@ -2203,7 +2201,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `lens` | 镜头型号 |
 | `tag` | 照片标签（需要 `photo_tags` 表） |
 | `day_of_week` | 星期（周日–周六） |
-| `composition` | SAMP-Net 构图模式（rule_of_thirds、horizontal 等） |
+| `composition` | SAMP-Net 构图模式（rule_of_thirds、left_right 等） |
 | `focal_range` | 焦距分档：超广角（<24mm）、广角（24–35mm）、标准（36–70mm）、人像（71–135mm）、长焦（136–300mm）、超长焦（300mm 以上） |
 | `category` | 照片内容类别（portrait、landscape、street 等） |
 | `time_of_day` | 时段分档：清晨金色时刻、上午、正午、下午、傍晚金色时刻、夜晚 |

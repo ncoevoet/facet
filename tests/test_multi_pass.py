@@ -321,7 +321,7 @@ class TestCompositionPatternVocabulary:
         from models.samp_net import COMPOSITION_PATTERNS
 
         assert COMPOSITION_PATTERNS == [
-            'global', 'horizontal', 'vertical', 'triangular',
+            'top_bottom', 'left_right', 'diagonal_down', 'diagonal_up',
             'surround', 'quarter', 'cross', 'rule_of_thirds',
         ]
 

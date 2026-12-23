@@ -427,7 +427,6 @@ Penalidades de pontuação para problemas técnicos.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -439,7 +438,6 @@ Penalidades de pontuação para problemas técnicos.
 | `noise_sigma_threshold` | `4.0` | Ruído acima disso aciona penalidade |
 | `noise_max_penalty_points` | `1.5` | Penalidade máxima de ruído |
 | `noise_penalty_per_sigma` | `0.3` | Pontos por sigma acima do limiar |
-| `leading_lines_blend_percent` | `30` | Mescla no comp_score |
 | `oversaturation_threshold` | `0.9` | Limiar de saturação média |
 | `oversaturation_penalty_points` | `0.5` | Penalidade por supersaturação |
 
@@ -1231,7 +1229,7 @@ Controla quais componentes de modelos o Facet pode carregar. Veja [THIRD_PARTY_M
 | Configuração | Padrão | Valores aceitos | Descrição |
 |---------|---------|-------------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` carrega todos os modelos; `"commercial"` carrega apenas componentes adequados ao uso comercial |
-| `allow_unclear` | `false` | `true` / `false` | No modo comercial, permite também componentes com licença *incerta* (SAMP-Net, U2-Net-P, a cabeça estética CLIP-MLP da LAION); deve ser um booleano JSON |
+| `allow_unclear` | `false` | `true` / `false` | No modo comercial, permite também componentes com licença *incerta* (SAMP-Net, a cabeça estética CLIP-MLP da LAION); deve ser um booleano JSON |
 
 No modo `"commercial"`:
 - `pyiqa` (TOPIQ, HyperIQA, LIQE, ...) e InsightFace nunca são importados nem baixados.
@@ -1587,7 +1585,7 @@ Exibição e comportamento da galeria web.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1680,7 +1678,7 @@ Exibição e comportamento da galeria web.
 | `excellent` | `8` | Limiar de "Excelente" |
 | `best` | `9` | Limiar de "Melhor" |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Mínimo de Top Picks |
+| `top_picks_min_score` | `6.5` | Mínimo de Top Picks |
 | `top_picks_min_face_ratio` | `0.2` | Razão de face para os pesos |
 | `low_light_max_luminance` | `0.2` | Limiar de pouca luz |
 | **defaults** | | |
@@ -2198,7 +2196,7 @@ Geradas automaticamente a partir das colunas do banco de dados:
 | `lens` | Modelo da lente |
 | `tag` | Tags da foto (requer a tabela `photo_tags`) |
 | `day_of_week` | Dia da semana (domingo–sábado) |
-| `composition` | Padrão de composição SAMP-Net (rule_of_thirds, horizontal, etc.) |
+| `composition` | Padrão de composição SAMP-Net (rule_of_thirds, left_right, etc.) |
 | `focal_range` | Faixas de distância focal: ultra wide (<24mm), wide (24–35mm), standard (36–70mm), portrait (71–135mm), telephoto (136–300mm), super telephoto (300mm+) |
 | `category` | Categoria de conteúdo da foto (portrait, landscape, street, etc.) |
 | `time_of_day` | Faixas de horário: golden morning, morning, midday, afternoon, golden evening, night |

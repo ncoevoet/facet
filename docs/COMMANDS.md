@@ -258,6 +258,8 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
 
+**`--recompute-composition-cpu`** replaces SAMP-Net's scores by simple rules that follow people's ratings less well. On a library scored with SAMP-Net, use `--recompute-composition-gpu`.
+
 **`--recompute-silhouette`** reads only the database, commits per batch and honours `--dry-run`.
 
 - The report groups photos by how their face boxes match the thumbnail: `exact`, `scaled`, `count_mismatch` (matching not validated), `other`.

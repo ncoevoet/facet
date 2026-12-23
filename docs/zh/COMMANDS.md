@@ -258,6 +258,8 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、composition-cpu、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
+**`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。
+
 **`--recompute-silhouette`** 只读取数据库，按批提交，并遵循 `--dry-run`。
 
 - 报告按照片的人脸框与缩略图的对应情况分组：`exact`、`scaled`、`count_mismatch`（匹配方式尚未经过验证）、`other`。

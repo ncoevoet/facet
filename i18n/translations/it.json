@@ -1826,8 +1826,8 @@
     "rule_of_thirds": "Regola dei terzi",
     "golden_ratio": "Sezione aurea",
     "triangle": "Triangolo",
-    "horizontal": "Orizzontale",
-    "vertical": "Verticale",
+    "left_right": "Sinistra e destra",
+    "diagonal_down": "Diagonale discendente",
     "diagonal": "Diagonale",
     "symmetric": "Simmetrico",
     "curved": "Curvo",
@@ -1835,9 +1835,9 @@
     "vanishing_point": "Punto di fuga",
     "pattern": "Pattern / Ripetizione",
     "fill_frame": "Riempi il fotogramma",
-    "global": "Globale",
+    "top_bottom": "Sopra e sotto",
     "surround": "Centro / Contorno",
-    "triangular": "Triangolare",
+    "diagonal_up": "Diagonale ascendente",
     "quarter": "Quadrante",
     "cross": "Croce"
   },
@@ -4507,7 +4507,7 @@
   },
   "library_upgrade": {
     "intro": "Facet sta aggiornando la tua libreria. Succede una sola volta e richiede qualche minuto per una libreria grande. Al termine questa pagina aprirà la galleria.",
-    "running": "Spostamento delle miniature. Non si perde nulla se chiudi Facet: riprenderà da qui al prossimo avvio.",
+    "running": "Aggiornamento delle foto memorizzate. Non si perde nulla se chiudi Facet: riprenderà da qui al prossimo avvio.",
     "waiting": "Un’altra attività di Facet sta usando la libreria. L’aggiornamento inizierà quando sarà terminata.",
     "no_space": "Non c’è abbastanza spazio libero su disco accanto al database. Libera spazio: Facet riprova ogni 30 secondi. Il log indica quanto ne serve.",
     "failed": "L’aggiornamento non è riuscito. Facet riprova ogni 30 secondi. Il log indica la causa."

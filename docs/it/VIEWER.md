@@ -212,8 +212,8 @@ Alcuni filtri a intervallo corrispondono solo alle foto che hanno un valore, qui
 
 ### Modelli compositivi
 
-Filtra per gli 8 modelli rilevati da SAMP-Net (da `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtra per gli 8 modelli rilevati da SAMP-Net (da `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordinamento
@@ -1504,7 +1504,7 @@ Aumenta `min_photos_for_person` per nascondere dal menu del filtro le persone co
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

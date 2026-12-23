@@ -972,7 +972,7 @@ def api_comparison_preview_score(
     weights = fold_quality_weight(weights)
     unavailable = unavailable_for_config(config)
     weights = weights_for_row(weights, metrics, unavailable)
-    vector = build_metric_vector(metrics, config, category, unavailable=unavailable)
+    vector = build_metric_vector(metrics, config, unavailable=unavailable)
     if weighted_qrealign and config.get_extended_iqa_settings(qrealign_weighted=True)['qrealign']:
         stored = metrics.get('qrealign_score')
         vector['qrealign'] = 5.0 if stored is None else float(stored)

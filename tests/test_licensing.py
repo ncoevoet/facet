@@ -49,7 +49,7 @@ class TestRegistryCoverage:
         assert not missing
 
     def test_required_ids_present(self):
-        for cid in ('insightface', 'samp_net', 'u2netp', 'clip_mlp_head',
+        for cid in ('insightface', 'samp_net', 'clip_mlp_head',
                     'mediapipe_face_landmarker', 'yunet', 'sface', 'ofiq', 'siglip2', 'clip',
                     'qwen3_5_2b', 'qwen3_5_4b', 'birefnet', 'deqa', 'aesthetic_v25', 'qrealign_native'):
             assert cid in licensing.COMPONENTS

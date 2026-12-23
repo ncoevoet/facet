@@ -1826,8 +1826,8 @@
     "rule_of_thirds": "Drittelregel",
     "golden_ratio": "Goldener Schnitt",
     "triangle": "Dreieck",
-    "horizontal": "Horizontal",
-    "vertical": "Vertikal",
+    "left_right": "Links und rechts",
+    "diagonal_down": "Fallende Diagonale",
     "diagonal": "Diagonal",
     "symmetric": "Symmetrisch",
     "curved": "Geschwungen",
@@ -1835,9 +1835,9 @@
     "vanishing_point": "Fluchtpunkt",
     "pattern": "Muster / Wiederholung",
     "fill_frame": "Formatfüllend",
-    "global": "Global",
+    "top_bottom": "Oben und unten",
     "surround": "Mitte / Umgebung",
-    "triangular": "Dreieckig",
+    "diagonal_up": "Steigende Diagonale",
     "quarter": "Quadrant",
     "cross": "Kreuz"
   },
@@ -4507,7 +4507,7 @@
   },
   "library_upgrade": {
     "intro": "Facet aktualisiert Ihre Bibliothek. Das geschieht einmal und dauert bei einer großen Bibliothek einige Minuten. Danach öffnet diese Seite die Galerie.",
-    "running": "Die Vorschaubilder werden verschoben. Es geht nichts verloren, wenn Sie Facet beenden: Beim nächsten Start geht es dort weiter.",
+    "running": "Die gespeicherten Fotos werden aktualisiert. Es geht nichts verloren, wenn Sie Facet beenden: Beim nächsten Start geht es dort weiter.",
     "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
     "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
     "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."

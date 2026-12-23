@@ -218,3 +218,10 @@ def select_in_chunks(conn, sql_format, keys, before=(), after=(), chunk=900):
             sql_format.format(placeholders=placeholders),
             before + piece + after,
         )
+
+
+def object_exists(conn, kind, name, schema='main') -> bool:
+    """True when a schema object (kind ``table``, ``index`` or ``trigger``) has this name."""
+    return conn.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = ? AND name = ?", (kind, name)
+    ).fetchone() is not None

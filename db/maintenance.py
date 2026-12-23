@@ -22,7 +22,7 @@ from pathlib import Path
 
 from int_affinity import storable_int
 from db.connection import apply_pragmas, read_only_uri, read_write_uri
-from db.thumbnails import move_pending_at, require_moved, save_thumbnails, upgrade_library
+from db.thumbnails import upgrade_pending_at, require_moved, save_thumbnails, upgrade_library
 from db.picture_pool import picture_pool
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
@@ -1594,7 +1594,7 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
                 if verbose:
                     logger.info("  Copying database...")
                 _sqlite_backup(src_conn, dst_conn, pages=-1)
-        if move_pending_at(staging_path):
+        if upgrade_pending_at(staging_path):
             upgrade_library(staging_path)
         with closing(sqlite3.connect(staging_path)) as dst_conn:
             _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db)

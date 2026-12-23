@@ -258,6 +258,8 @@ Diese Befehle aktualisieren Metriken oder leiten neue Daten ab, ohne die vollst�
 
 **`--upgrade-db`** migriert das Schema und führt aus: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. Es ist gefahrlos wiederholbar und überspringt schwere Schritte wie Captioning. Außerdem dreht es HEIF-Thumbnails zurück, die pillow-heif 1.6 quer gelegt hat, samt ihrer Gesichter; Originaldateien werden nie beschrieben. HEIF-Dateien, die es nicht lesen kann, werden beim nächsten Lauf erneut versucht.
 
+**`--recompute-composition-cpu`** ersetzt die Bewertungen von SAMP-Net durch einfache Regeln, die den Urteilen von Menschen weniger gut folgen. Verwenden Sie in einer mit SAMP-Net bewerteten Bibliothek `--recompute-composition-gpu`.
+
 **`--recompute-silhouette`** liest nur die Datenbank, committet pro Batch und berücksichtigt `--dry-run`.
 
 - Der Bericht teilt die Fotos danach ein, wie ihre Gesichtsrahmen zum Thumbnail passen: `exact`, `scaled`, `count_mismatch` (Zuordnung nicht validiert), `other`.

@@ -87,7 +87,7 @@ class TestTheViewer:
             assert client.get('/thumbnail', params={'path': photo_path(1)}).content == thumbnail(1)
             assert len(client.get('/api/photos').json()['photos']) == 25
             assert server.state.index_build.wait() == 'built'
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
         with sqlite3.connect(library) as conn:
             assert missing_photo_indexes(conn) == []
 
@@ -97,7 +97,7 @@ class TestTheViewer:
             page = client.get('/person/7', headers=BROWSER)
             assert page.status_code == 503
             assert page.headers['refresh'] == '3' and page.headers['cache-control'] == 'no-store'
-            assert '<html lang="de">' in page.text and 'Die Vorschaubilder werden verschoben.' in page.text
+            assert '<html lang="de">' in page.text and 'Die gespeicherten Fotos werden aktualisiert.' in page.text
             assert '<p>41 %</p>' in page.text
             held_upgrade.set()
 
@@ -109,7 +109,7 @@ class TestTheViewer:
         with TestClient(server) as client:
             _wait_for(client, state='waiting')
             assert 'Ein anderer Facet-Auftrag' in client.get('/', headers=BROWSER).text
-            assert thumbnails.move_pending_at(library)
+            assert thumbnails.upgrade_pending_at(library)
             wait_until(lambda: next(refusals) > 5, timeout=30)
             job.release()
             _wait_for(client, state='ready')
@@ -145,7 +145,7 @@ class TestTheViewer:
             wait_until(lambda: _state(client)['state'] == state, timeout=30)
             repaired.set()
             _wait_for(client, state='ready')
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
         assert [str(error) in record.getMessage() for record in caplog.records].count(True) == 1
 
     def test_a_library_that_cannot_be_read_is_not_opened(self, server, library, monkeypatch):
@@ -158,14 +158,14 @@ class TestTheViewer:
                 return real(*args)
             return call
 
-        for name in ('move_pending_at', 'upgrade_library'):
+        for name in ('upgrade_pending_at', 'upgrade_library'):
             monkeypatch.setattr(thumbnails, name, when_readable(getattr(thumbnails, name)))
         with TestClient(server) as client:
             _wait_for(client, state='failed')
             assert client.get('/api/photos').status_code == 503
             readable.set()
             _wait_for(client, state='ready')
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
 
     def test_the_columns_the_upgrade_adds_are_read_at_once(self, server, held_upgrade, monkeypatch):
         """Another program held the library while the viewer started, so its own migration did nothing."""
@@ -199,12 +199,12 @@ class TestTheViewer:
         monkeypatch.setattr(schema_startup, '_set_upgrade', lambda state, progress=None: (
             build._stop.set() if (progress or 0) > 60 else None))
         assert build.run() == INTERRUPTED
-        assert thumbnails.move_pending_at(library)
+        assert thumbnails.upgrade_pending_at(library)
         with sqlite3.connect(library) as conn:
             assert 0 < conn.execute('SELECT COUNT(*) FROM photo_thumbnails').fetchone()[0] < 20
         monkeypatch.undo()
         assert PhotoIndexBuild(library).run() == 'built'
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
 
     def test_a_current_library_is_served_at_once(self, server, library, monkeypatch):
         thumbnails.upgrade_library(library)
@@ -221,7 +221,7 @@ class TestTheCommandLine:
     def test_a_job_upgrades_the_library_before_its_own_work(self, library):
         lock = facet.hold_library_lock_or_exit(library, LIBRARY_JOB_MAINTENANCE)
         lock.release()
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
 
     def test_a_job_ends_when_the_library_cannot_be_upgraded(self, library, monkeypatch, caplog):
         def refuse(db_path):
@@ -236,6 +236,6 @@ class TestTheCommandLine:
     def test_database_py_upgrades_it(self, library):
         done = self._run('database.py', '--db', library)
         assert done.returncode == 0, done.stderr
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
         with sqlite3.connect(library) as conn:
             assert missing_photo_indexes(conn) == []

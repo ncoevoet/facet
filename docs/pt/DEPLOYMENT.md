@@ -726,6 +726,9 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` ou `ready`;
   `progress` em porcentagem).
 - **Foi interrompido?** A inicialização seguinte continua dali.
+- **Padrões de composição:** a mesma etapa renomeia `global`, `horizontal`, `vertical` e `triangular` para
+  `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nas fotos e nos álbuns inteligentes.
+  Altere você mesmo um favorito com um nome antigo: agora ele não encontra nenhuma foto.
 - **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
   dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
   A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.

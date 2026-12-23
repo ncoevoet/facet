@@ -737,7 +737,7 @@ def _calculate_scoring_penalties(metrics, config):
         config: ScoringConfig instance (or None).
 
     Returns:
-        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines, leading_lines_blend
+        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines
     """
     penalty_settings = config.get_penalty_settings() if config else {}
 
@@ -755,14 +755,12 @@ def _calculate_scoring_penalties(metrics, config):
     oversaturation_penalty = oversat_penalty_amount if mean_saturation > oversat_threshold else 0
 
     leading_lines = min(10.0, _safe_float(metrics.get('leading_lines_score'), 0) * 1.77)
-    leading_lines_blend = penalty_settings.get('leading_lines_blend_percent', 30) / 100
 
     return {
         'noise_penalty': noise_penalty,
         'noise_sigma': noise_sigma,
         'oversaturation_penalty': oversaturation_penalty,
         'leading_lines': leading_lines,
-        'leading_lines_blend': leading_lines_blend,
     }
 
 
@@ -781,7 +779,7 @@ SCORING_METRIC_KEYS = (
 )
 
 
-def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
+def build_metric_vector(m, cfg, penalties=None, unavailable=()):
     """Build the per-metric 0-10 scoring vector (pre-weighting).
 
     Single source of truth for the metric values that feed the weighted
@@ -821,24 +819,15 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
     if penalties is None:
         penalties = _calculate_scoring_penalties(m, cfg)
     noise_sigma = penalties['noise_sigma']
-    leading_lines = penalties['leading_lines']
-    leading_lines_blend = penalties['leading_lines_blend']
 
     aes = safe_float(m.get('aesthetic'), 5.0)
     exp = safe_float(m.get('exposure_score'), 5.0)
     col = safe_float(m.get('color_score'), 5.0)
     if m.get('is_monochrome', 0):
         col = 5.0  # Neutral - don't penalize B&W for low color entropy
-    comp_raw = safe_float(m.get('comp_score'), 5.0)
     contrast = safe_float(m.get('contrast_score'), 5.0)
     face_qual = safe_float(m.get('face_quality'), 5.0)
     eye_sharp = safe_float(m.get('eye_sharpness'), 5.0)
-
-    # Leading-lines bonus only for non-portrait categories
-    if category not in ('portrait', 'group_portrait') and leading_lines > 0:
-        comp = min(10.0, comp_raw + (leading_lines * leading_lines_blend))
-    else:
-        comp = comp_raw
 
     face_sharp = safe_float(m.get('face_sharpness'), 5.0, min_value=0, max_value=None)
     power_point = safe_float(m.get('power_point_score'), 5.0)
@@ -851,9 +840,9 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
         'face_sharpness': face_sharp,
         'eye_sharpness': eye_sharp,
         'tech_sharpness': adjusted_sharpness,
-        'composition': comp,
+        'composition': safe_float(m.get('comp_score'), 5.0),
         'power_point': power_point,
-        'leading_lines': leading_lines,
+        'leading_lines': penalties['leading_lines'],
         'exposure': exp,
         'color': col,
         'contrast': contrast,
@@ -1247,8 +1236,6 @@ class Facet:
                             model_path=model_path,
                             device=self.device
                         )
-                        # Eagerly load U2-Net-P saliency model to avoid loading during batch workers
-                        self.samp_scorer.ensure_loaded()
                         logger.info("SAMP-Net composition scorer initialized")
                     except Exception as e:
                         licensing.reraise_if_refused()
@@ -1580,7 +1567,7 @@ class Facet:
             try:
                 result = self.samp_scorer.score(img_cv)
                 base_comp_data['score'] = result['comp_score']
-                # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
+                # power_point_score stays the rule-based one: SAMP-Net has none
                 pattern = result.get('pattern', 'unknown')
             except Exception as e:
                 logger.error("SAMP-Net failed: %s", e)
@@ -1698,7 +1685,7 @@ class Facet:
         # DATA-DRIVEN SCORING: weighted sum over the shared metric vector
         # (same feature space used by the weight optimizer for training)
         # =================================================================
-        metric_values = build_metric_vector(m, cfg, category, penalties=penalties,
+        metric_values = build_metric_vector(m, cfg, penalties=penalties,
                                             unavailable=unavailable)
 
         # Get category flags from config (with sensible defaults)
@@ -1844,9 +1831,7 @@ class Facet:
             # 8. Determine silhouette using shared function (face-aware, pixel-only)
             is_silhouette = detect_silhouette(cache.gray, face_res.get('face_details'))
 
-            # 9. Use base comp_score - leading lines are added in calculate_aggregate_logic
-            # to avoid double-counting (integrate_leading_lines was adding bonus here,
-            # then calculate_aggregate_logic was adding it again via leading_lines_blend)
+            # 9. Leading lines have their own weight, so they stay out of comp_score
             final_comp = comp_data['score']
 
             # Pack ingredients for the score calculation via the shared builder so
@@ -2240,8 +2225,7 @@ class Facet:
                 # Get leading lines score
                 leading_lines_data = CompositionAnalyzer.detect_leading_lines(img_cv)
 
-                # Use base comp_score - leading lines are added in calculate_aggregate_logic
-                # to avoid double-counting
+                # Leading lines have their own weight, so they stay out of comp_score
                 new_comp_score = comp_data['score']
                 # None = no subject box: stored as NULL (this is the one writer that
                 # also replaces the legacy 5.0 placeholders)
@@ -2459,12 +2443,8 @@ class Facet:
         """
         Rescan composition scores using SAMP-Net from stored thumbnails.
 
-        This requires:
-        - GPU for SAMP-Net inference
-        - Thumbnails of at least 384x384 (SAMP-Net input size)
-        - SAMP-Net weights (downloaded automatically)
-
-        Updates comp_score, composition_pattern, and power_point_score columns.
+        Runs without a graphics card too, only slower. The weights are downloaded when missing.
+        Updates the comp_score and composition_pattern columns.
         """
         # Load image modules (cv2, Image) - needed even in lightweight mode
         _load_image_modules()
@@ -2472,11 +2452,9 @@ class Facet:
 
         logger.info("Rescanning composition with SAMP-Net from stored thumbnails...")
 
-        # Initialize SAMP-Net scorer (requires GPU)
         scorer = SAMPNetScorer()
 
         with get_connection(self.db_path) as conn:
-            checked_size = False
             updated = 0
             decode_failed = 0
             batched_paths = []
@@ -2500,15 +2478,6 @@ class Facet:
                     decode_failed += 1
                     continue
 
-                # Sample the first decodable thumbnail without decoding it twice.
-                if not checked_size:
-                    checked_size = True
-                    h, w = img_cv.shape[:2]
-                    if min(h, w) < 384:
-                        logger.warning("WARNING: Thumbnails are %sx%s, but SAMP-Net requires 384x384 minimum.", w, h)
-                        logger.info("         Run a full rescan with --force to generate larger thumbnails.")
-                        logger.info("         Proceeding with upscaling (results may be less accurate)...")
-
                 # Convert BGR to RGB for PIL
                 img_rgb = cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB)
                 pil_img = Image.fromarray(img_rgb)
@@ -2520,8 +2489,6 @@ class Facet:
                 if len(batched_images) >= batch_size:
                     results = scorer.score_batch(batched_images)
                     for i, result in enumerate(results):
-                        # Only update comp_score and composition_pattern
-                        # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
                         conn.execute(
                             """UPDATE photos
                                SET comp_score = ?, composition_pattern = ?

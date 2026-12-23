@@ -725,6 +725,9 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` en porcentaje).
 - **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
+- **Patrones de composición:** el mismo paso cambia `global`, `horizontal`, `vertical` y `triangular` por
+  `top_bottom`, `left_right`, `diagonal_down` y `diagonal_up`, en las fotos y en los álbumes inteligentes.
+  Cambia tú mismo un marcador con un nombre antiguo: ahora no encuentra ninguna foto.
 - **Las vistas previas** (`--dry-run`) nunca mueven las miniaturas. Las de tareas sobre fotos que ya están en
   la base de datos, como `--detect-junk` o `--import-sidecars`, se detienen con una más antigua y piden antes
   esta actualización. La vista previa de un escaneo sí añade las columnas, tablas e índices que faltan:

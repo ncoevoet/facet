@@ -161,6 +161,6 @@ class TestReaderIsNeutral:
         from processing.scorer import build_metric_vector
         cfg = ScoringConfig(defaults_path(), validate=False)
         base = {'aesthetic': 7.0, 'comp_score': 6.0, 'tech_sharpness': 6.0, 'leading_lines_score': 3.0}
-        null_vec = build_metric_vector({**base, 'power_point_score': None}, cfg, 'default')
-        five_vec = build_metric_vector({**base, 'power_point_score': 5.0}, cfg, 'default')
+        null_vec = build_metric_vector({**base, 'power_point_score': None}, cfg)
+        five_vec = build_metric_vector({**base, 'power_point_score': 5.0}, cfg)
         assert null_vec == five_vec

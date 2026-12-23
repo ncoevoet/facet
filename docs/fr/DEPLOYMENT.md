@@ -726,6 +726,9 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
   renvoie `library_upgrade` (`state` : `waiting`, `running`, `no_space`, `failed` ou `ready` ;
   `progress` en pourcentage).
 - **Interrompue ?** Le démarrage suivant reprend où elle en était.
+- **Motifs de composition :** la même étape renomme `global`, `horizontal`, `vertical` et `triangular` en
+  `top_bottom`, `left_right`, `diagonal_down` et `diagonal_up`, dans les photos et les albums intelligents.
+  Corrigez vous-même un favori qui contient un ancien nom : il ne trouve plus aucune photo.
 - **Les aperçus** (`--dry-run`) ne déplacent jamais les miniatures. Ceux des tâches sur des photos déjà dans
   la base, comme `--detect-junk` ou `--import-sidecars`, s'arrêtent avec une base plus ancienne et demandent
   d'abord cette mise à niveau. L'aperçu d'un scan ajoute toujours les colonnes, tables et index manquants :

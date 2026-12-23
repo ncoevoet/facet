@@ -249,7 +249,7 @@ MINIMAL_VIEWER_CONFIG: dict = {
     "dropdowns": {"max_cameras": 50, "max_lenses": 50, "max_persons": 50, "max_tags": 20},
     "display": {"tags_per_photo": 3},
     "quality_thresholds": {"good": 6, "great": 7, "excellent": 8, "best": 9},
-    "photo_types": {"top_picks_min_score": 7, "low_light_max_luminance": 0.2},
+    "photo_types": {"top_picks_min_score": 6.5, "low_light_max_luminance": 0.2},
     "cache_ttl_seconds": 0,
     "notification_duration_ms": 2000,
     "raw_processor": {"darktable": {"executable": "darktable-cli", "profiles": []}},

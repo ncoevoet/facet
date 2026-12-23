@@ -941,15 +941,15 @@ class TestDoctorListsWhatIsRouted:
 
     DEFAULT_IDS = {
         'legacy': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
-                   'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                   'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '8gb': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
-                'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '12gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '16gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '24gb': ['topiq', 'siglip2', 'qwen3_5_4b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
     }
 
     @staticmethod

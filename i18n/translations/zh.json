@@ -1826,8 +1826,8 @@
     "rule_of_thirds": "三分法构图",
     "golden_ratio": "黄金分割构图",
     "triangle": "三角形构图",
-    "horizontal": "水平构图",
-    "vertical": "垂直构图",
+    "left_right": "左右分区",
+    "diagonal_down": "下降对角线",
     "diagonal": "对角线构图",
     "symmetric": "对称构图",
     "curved": "曲线构图",
@@ -1835,9 +1835,9 @@
     "vanishing_point": "消失点构图",
     "pattern": "图案／重复构图",
     "fill_frame": "填满画面",
-    "global": "全局",
+    "top_bottom": "上下分区",
     "surround": "中心／周边",
-    "triangular": "三角形",
+    "diagonal_up": "上升对角线",
     "quarter": "象限",
     "cross": "十字形"
   },
@@ -4507,7 +4507,7 @@
   },
   "library_upgrade": {
     "intro": "Facet 正在升级您的图库。此操作只进行一次，大型图库需要几分钟。完成后，本页会自动进入图库。",
-    "running": "正在移动缩略图。停止 Facet 不会丢失任何内容：下次启动时会从此处继续。",
+    "running": "正在更新已存储的照片。停止 Facet 不会丢失任何内容：下次启动时会从此处继续。",
     "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
     "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
     "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"

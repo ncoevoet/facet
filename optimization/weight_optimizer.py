@@ -344,15 +344,14 @@ class WeightOptimizer:
         in ``category`` when one is supplied, so the optimizer trains on what
         production weights. The photo's own category (override and scoring
         context honoured) is used when none is supplied, so the
-        category-dependent terms (leading-lines blend, isolation) match scoring.
+        per-category percentiles match scoring.
         Values are clamped to 0-10 exactly as the scorer clamps them. The
         ranker and keeper inference paths come through here too, so they build
         the features they were trained on.
         """
         cfg = self.cfg
         prepared = Facet.prepare_scoring_row(dict(row), cfg, self._get_normalizer(), category=category)
-        cat = category or Facet._determine_photo_category(prepared, cfg)
-        vec = build_metric_vector(prepared, cfg, cat, unavailable=unavailable_for_config(cfg))
+        vec = build_metric_vector(prepared, cfg, unavailable=unavailable_for_config(cfg))
         return [float('-inf') if mask_missing and c in unavailable_for_config(cfg)
                 else float('nan') if mask_missing and c in NULLABLE_SCORING_METRICS and prepared.get(c) is None
                 else max(0.0, min(10.0, vec.get(c, 0.0)))

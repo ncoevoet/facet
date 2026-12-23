@@ -258,6 +258,8 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 
 **`--upgrade-db`** migra lo schema ed esegue: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. È sicuro da rieseguire e salta i passaggi pesanti come le didascalie. Raddrizza anche le miniature HEIF lasciate di lato da pillow-heif 1.6, insieme ai loro volti; i file originali non vengono mai scritti. I file HEIF che non riesce a leggere vengono ritentati all'esecuzione successiva.
 
+**`--recompute-composition-cpu`** sostituisce i punteggi di SAMP-Net con regole semplici che seguono meno bene i giudizi delle persone. In una libreria valutata con SAMP-Net, usa `--recompute-composition-gpu`.
+
 **`--recompute-silhouette`** legge solo il database, conferma a lotti e rispetta `--dry-run`.
 
 - Il rapporto raggruppa le foto in base a come i loro riquadri dei volti si allineano alla miniatura: `exact`, `scaled`, `count_mismatch` (corrispondenza non validata), `other`.

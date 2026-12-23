@@ -42,8 +42,7 @@ El **modo comercial** (`licensing.mode: commercial` en `scoring_config.json`) so
 | [BiRefNet_dynamic](https://huggingface.co/ZhengPeng7/BiRefNet_dynamic) (`birefnet`) | MIT | MIT | sí | subject saliency | - |
 | [OpenVINO](https://github.com/openvinotoolkit/openvino) (`openvino`) | Apache-2.0 | - | sí | runs BiRefNet on x86-64 CPUs (Windows, Linux) | - |
 | [CLIP-MLP aesthetic head (LAION)](https://github.com/christophschuhmann/improved-aesthetic-predictor) (`clip_mlp_head`) | Apache-2.0 | No licence stated; trained on AVA | poco claro | aesthetic (legacy, 8gb) | `qrealign_native` |
-| [SAMP-Net (CADB)](https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB) (`samp_net`) | MIT | No licence stated; Facet re-hosts | poco claro | composition (14 patterns) | - |
-| [U2-Net-P](https://github.com/xuebinqin/U-2-Net) (`u2netp`) | Apache-2.0 | No licence stated; Facet re-hosts | poco claro | SAMP-Net saliency input | - |
+| [SAMP-Net (CADB)](https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB) (`samp_net`) | MIT | No licence stated; Facet re-hosts | poco claro | composition (8 patterns) | - |
 | [DeQA-Score](https://github.com/zhiyuanyou/DeQA-Score) (`deqa`) | MIT | MIT (Llama-2 base; treat as unclear) | poco claro | extended IQA (off by default) | - |
 | [aesthetic-predictor-v2-5](https://github.com/discus0434/aesthetic-predictor-v2-5) (`aesthetic_v25`) | AGPL-3.0 | - | no | extended IQA (deprecated, off by default) | `qrealign_native` |
 <!-- END GENERATED -->
