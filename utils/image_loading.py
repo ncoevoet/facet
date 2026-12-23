@@ -880,6 +880,8 @@ def open_nonraw_image(photo, draft_edge=None):
         background.paste(pil_img, mask=alpha_channel)
         if Path(photo).suffix.lower() in KNOWN_JXL_EXTENSIONS:
             background.info.update(pil_img.info)
+        elif pil_img.info.get('icc_profile'):
+            background.info['icc_profile'] = pil_img.info['icc_profile']
         pil_img = background
 
     return pil_img
@@ -1111,9 +1113,9 @@ def raw_preview_jpeg(photo_path, min_sensor_ratio=0.0, sequence_kind=None):
         if not data.rstrip(b'\0').endswith(b'\xff\xd9'):
             return None
         with Image.open(BytesIO(data)) as preview:
-            # An ICC profile would change the colours against the thumbnail, which
-            # the re-encode renders without it, and further pictures ("mp") can
-            # be an HDR gain map.
+            # A colour profile is left to the re-encode, which keeps only one that
+            # describes RGB pixels, and further pictures ("mp") can be an HDR gain
+            # map.
             if (preview.format != 'JPEG' or preview.mode != 'RGB'
                     or 'icc_profile' in preview.info or 'mp' in preview.info):
                 return None

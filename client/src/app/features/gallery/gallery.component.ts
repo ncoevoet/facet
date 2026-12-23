@@ -1068,7 +1068,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
       (closed)="onPhotoMenuClosed($event)"
     />
   `,
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'block h-full',
     '(focusin)': 'saveCurrentHistoryPosition()',

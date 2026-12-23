@@ -32,6 +32,7 @@ on every anonymous ``/api/config`` of a fresh install.
 from __future__ import annotations
 
 import asyncio
+import sys
 from contextlib import asynccontextmanager
 from unittest import mock
 
@@ -40,6 +41,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import create_app
+from tests.test_siglip_loader import _fake_transformers
 
 
 def _async_cm(conn):
@@ -223,7 +225,6 @@ class TestEncoderServesOneQueryAtATime:
     """
 
     def test_concurrent_queries_load_once_and_never_overlap_on_mps(self):
-        import sys
         import threading
         import time
         import types
@@ -249,6 +250,9 @@ class TestEncoderServesOneQueryAtATime:
                 return np.ones((1, 4))
 
         class _FakeModel:
+            def __init__(self):
+                self.visual = object()
+
             def eval(self):
                 return self
 
@@ -288,6 +292,43 @@ class TestEncoderServesOneQueryAtATime:
         assert state["loads"] == 1
         assert state["peak"] == 1
 
+
+
+class TestEncoderKeepsTheTextHalfOnly:
+    """What the loader asks for on an accelerator. Faked: neither CI nor a CPU-only
+    machine would notice a forgotten dtype, which makes the shared loader answer fp16.
+    """
+
+    def _load(self, config, modules, device="cuda"):
+        from api.routers import search
+
+        with mock.patch.dict(sys.modules, modules), \
+             mock.patch.object(search, "_resolve_clip_config", return_value=config), \
+             mock.patch("utils.device.get_device", return_value=device):
+            return search._load_text_encoder()
+
+    def test_siglip_on_cuda_loads_the_text_tower_in_fp32(self):
+        fake_transformers, loads = _fake_transformers()
+        fake_torch = mock.MagicMock()
+
+        self._load({"backend": "transformers", "model_name": "m"},
+                   {"torch": fake_torch, "transformers": fake_transformers})
+
+        assert [(cls, name) for cls, name, _ in loads] == [("Siglip2TextModel", "m")]
+        assert loads[0][2]["dtype"] is fake_torch.float32
+
+    @pytest.mark.parametrize("device", ["cuda", "mps"])
+    def test_clip_gives_the_image_half_back_to_the_device(self, device):
+        model = mock.MagicMock()
+        open_clip = mock.MagicMock()
+        open_clip.create_model_and_transforms.return_value = (model, None, None)
+        fake_torch = mock.MagicMock()
+
+        encoder = self._load({"backend": "open_clip", "model_name": "ViT-L-14"},
+                             {"torch": fake_torch, "open_clip": open_clip}, device)
+
+        assert not hasattr(encoder["model"], "visual")
+        getattr(fake_torch, device).empty_cache.assert_called_once_with()
 
 
 # ---------------------------------------------------------------------------

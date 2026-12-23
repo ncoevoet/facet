@@ -21,6 +21,7 @@ from io import BytesIO
 from pathlib import Path
 
 from api.config import VIEWER_CONFIG
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -333,7 +334,8 @@ def stored_preview_jpeg(file_path: str, sequence_kind: str | None = None) -> byt
 def _convert_rawpy(file_path: str, quality: int, sequence_kind: str | None = None) -> bytes:
     """Convert via rawpy/libraw."""
     buffer = BytesIO()
-    load_viewer_image(file_path, sequence_kind).save(buffer, format='JPEG', quality=quality)
+    img = load_viewer_image(file_path, sequence_kind)
+    img.save(buffer, format='JPEG', quality=quality, icc_profile=rgb_profile(img))
     return buffer.getvalue()
 
 
