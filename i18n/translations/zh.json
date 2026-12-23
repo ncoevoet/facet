@@ -3326,13 +3326,13 @@
     "best_face_quality_title": "人脸质量最佳",
     "save_as_album": "保存为相册",
     "saved_as_album": "已保存为相册",
-    "save_album_error": "保存相册失败",
     "load_error": "加载照片胶囊中的照片失败",
     "seeded_time_title": "{date} 前后",
     "seeded_similar_title": "视觉相似",
     "seeded_person_title": "更多{name}的照片",
     "seeded_tag_title": "{tag}合集",
     "seeded_location_title": "附近地点",
+    "seeded_location_place_title": "{place}附近",
     "seeded_mood_title": "色彩氛围",
     "progress_title": "你的摄影水平正在提升",
     "color_palette_title": "{mood} — {date}",
@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "设置完成后检测",
       "gpu_ok": "就绪",
       "gpu_cpu": "不可用，Facet 将使用 CPU",
-      "models_note": "首次扫描还会下载 Facet 的模型：5 至 20 GB，取决于你的 Mac 内存大小。",
+      "models_note": "首次扫描还会下载 Facet 的模型：4 至 16 GB，取决于你的 Mac 内存大小。",
       "low_disk": "仅剩 {gb} GB 可用：首次扫描需要空间存放模型。"
     },
     "folders": {
@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet 无法确认是否正在扫描。请等待所有扫描完成，退出 Facet 后手动安装更新。",
       "viewer_busy": "Facet 正在启动或停止其查看器。请稍后重试。"
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet 正在升级您的图库。此操作只进行一次，大型图库需要几分钟。完成后，本页会自动进入图库。",
+    "running": "正在移动缩略图。停止 Facet 不会丢失任何内容：下次启动时会从此处继续。",
+    "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
+    "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
+    "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"
   }
 }

@@ -108,7 +108,7 @@ No file is duplicated on disk.
 
 > **Warning:** Mount a folder that another tool syncs (Syncthing, icloudpd, Lightroom) read-only in the Facet container. Facet can write XMP sidecars next to the photos, and a sidecar written there spreads to every machine that syncs the folder.
 
-You can also upload to Immich as usual (mobile backup, web uploader) and point Facet at Immich's upload directory. Only the prefixes change. Re-run the Facet scan after uploads, or use `--watch`.
+You can also upload to Immich as usual (mobile backup, web uploader) and point Facet at Immich's upload directory. Only the prefixes change. Re-run the Facet scan after uploads, or use `--watch`: it finds photos written on another machine within 10 minutes (`--watch-poll`).
 
 ## Step 2 — create an API key
 

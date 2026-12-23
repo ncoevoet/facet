@@ -236,7 +236,7 @@ Verwenden Sie `subject_sharpness_percent` und `bg_separation_percent` für Portr
 
 - Die Bereichsfilter der Galerie überspringen ein NULL (`min_subject_sharpness=0` liefert kein Foto ohne Motiv). Statistiken lassen es bei Mittelwerten weg, und die Oberfläche zeigt es als fehlend.
 - NULL-Salienzwerte folgen der obigen Regel für fehlende Werte; die ausgelieferten Gewichte bleiben unverändert.
-- Frühere Versionen speicherten eine neutrale 5.0. Bestehende Zeilen behalten sie, bis `--recompute-saliency` und `--recompute-composition-cpu` sie umschreiben.
+- Frühere Versionen speicherten eine neutrale 5.0. Bestehende Zeilen behalten sie, bis `--recompute-saliency` sie umschreibt; bei `power_point_score` löscht `--backfill-composition` sie, außer bei einem Foto, das seither ein `--pass`-Lauf aktualisiert hat: Es behält sie bis zu einem vollständigen erneuten Scan.
 
 **Wenn die Salienz fehlschlägt**, wird nichts geschrieben; Facet speichert nie eine neutrale Zahl für ein fehlgeschlagenes Ergebnis. Ein nie bewertetes Foto behält NULL in allen fünf Salienz-Spalten (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), wie ein Foto, das gescannt wurde, bevor es die Salienz gab. Regeln für Wiederholung und Batchgröße: [Motiv-Salienz](COMMANDS.md#motiv-salienz).
 

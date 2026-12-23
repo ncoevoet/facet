@@ -22,6 +22,7 @@ from api.database import get_async_db, get_db, run_sync
 from api.inflight import GenerationInterrupted, InflightGate
 from api.db_helpers import _side_table_available, get_existing_columns, get_visibility_clause
 from api.models.media import MediaCritiqueResponse
+from db.thumbnails import GET_THUMBNAIL_SQL
 from api.model_cache import (
     get_or_load_vlm_tagger,
     resolve_vlm_config,
@@ -30,6 +31,7 @@ from api.model_cache import (
     translation_target,
     vlm_accelerator_lock,
     vlm_generate_lock,
+    vlm_model,
 )
 
 router = APIRouter(tags=["critique"])
@@ -579,7 +581,7 @@ async def _generate_vlm_critique(conn, photo, result, lang, refresh):
     source = 'cached'
 
     if not text:
-        cur = await conn.execute("SELECT thumbnail FROM photos WHERE path = ?", [path])
+        cur = await conn.execute(GET_THUMBNAIL_SQL, [path])
         row = await cur.fetchone()
         await cur.close()
         thumbnail = row['thumbnail'] if row else None
@@ -729,14 +731,15 @@ def _get_vlm_critique(photo, rule_critique, thumbnail_bytes):
         if not vlm_config:
             return None
 
-        tagger = get_or_load_vlm_tagger(vlm_config)
-        prompt = _build_vlm_prompt(rule_critique, photo)
-        img = _load_critique_image(photo['path'], thumbnail_bytes)
-
         max_new_tokens = int(config_number(_FULL_CONFIG.get('critique', {}).get('vlm', {}) or {},
                                           'max_new_tokens', default=320, name='critique.vlm.max_new_tokens'))
-        with vlm_generate_lock, vlm_accelerator_lock(tagger):
-            response = tagger.generate(img, prompt, max_new_tokens=max_new_tokens)
+        with vlm_model.use():
+            tagger = get_or_load_vlm_tagger(vlm_config)
+            prompt = _build_vlm_prompt(rule_critique, photo)
+            img = _load_critique_image(photo['path'], thumbnail_bytes)
+
+            with vlm_generate_lock, vlm_accelerator_lock(tagger):
+                response = tagger.generate(img, prompt, max_new_tokens=max_new_tokens)
         response = (response or '').strip()
         return response or None
 

@@ -2,8 +2,8 @@
 
 run_watch_loop() is a blocking synchronous loop: no thread of its own, it
 just is the blocked call `facet.py --watch` makes. These tests drive it
-directly on the test thread, replacing watchdog's Observer/PollingObserver
-with small fakes and time.sleep with a controlled side effect that injects
+directly on the test thread, replacing watchdog's Observer
+with a small fake and time.sleep with a controlled side effect that injects
 filesystem events and eventually stops the loop, either via
 KeyboardInterrupt or via the loop's own MAX_CONSECUTIVE_FAILURES exit.
 subprocess.run is replaced so no real scan ever spawns.
@@ -13,17 +13,15 @@ import logging
 import os
 import subprocess
 import sys
-from types import SimpleNamespace
+import time
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
-pytest.importorskip("watchdog.observers", exc_type=ImportError)
-import watchdog.observers  # noqa: E402
-import watchdog.observers.polling  # noqa: E402
-
-import processing.watcher as watcher  # noqa: E402
-from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE  # noqa: E402
-from processing.watcher import (  # noqa: E402
+import processing.watcher as watcher
+from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE
+from processing.watcher import (
     MAX_CONSECUTIVE_FAILURES,
     WATCH_SUFFIXES,
     _build_scan_command,
@@ -33,6 +31,18 @@ from processing.watcher import (  # noqa: E402
 FACET_SCRIPT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(watcher.__file__))), "facet.py",
 )
+
+
+# Stands in for the optional package, so that these tests also run without it.
+watchdog = SimpleNamespace(events=ModuleType("watchdog.events"), observers=ModuleType("watchdog.observers"))
+watchdog.events.FileSystemEventHandler = object
+watchdog.observers.Observer = None
+
+
+@pytest.fixture(autouse=True)
+def _fake_watchdog(monkeypatch):
+    for module in (watchdog.events, watchdog.observers):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
 
 
 class _FakeObserver:
@@ -65,9 +75,119 @@ class _FakeObserver:
 
 
 class _RaisingObserver(_FakeObserver):
-    def start(self):
-        self.start_calls += 1
-        raise OSError("inotify watch limit reached")
+    """Cannot watch the folders of ``failed``, or any folder without that argument."""
+
+    def __init__(self, failed=None):
+        super().__init__()
+        self.failed = failed
+
+    def schedule(self, handler, directory, recursive=True):
+        if self.failed is None or directory in self.failed:
+            raise OSError("inotify watch limit reached")
+        return super().schedule(handler, directory, recursive)
+
+
+@pytest.fixture
+def watch(monkeypatch, tmp_path):
+    """Run the loop over real folders with the scan's own listing, on a fake clock: 10 s of quiet, a listing every 60 s.
+
+    ``events`` maps a second to what happens then. ``scans`` holds, per scan, its second and the photos it left out,
+    ``listings`` the second each listing ended. Another job holds the library before second ``busy_until``.
+    """
+    from facet import _gather_scan_files
+
+    def run(folders, events, until=300, codes=(), observer=None, poll_seconds=60, listing_takes=0, scan_takes=0,
+            busy_until=0, list_photos=lambda roots: _gather_scan_files(roots, {}), **options):
+        clock, scans, listings, codes = [0], [], [], iter(codes)
+
+        def pass_time(seconds):
+            for _ in range(seconds):
+                clock[0] += 1
+                events.get(clock[0], lambda: None)()
+
+        def timed_listing(roots):
+            pass_time(listing_takes)
+            listings.append(clock[0])
+            return list_photos(roots)
+
+        def tick(_seconds):
+            pass_time(1)
+            if clock[0] >= until:
+                raise KeyboardInterrupt
+
+        def scan(_cmd, timeout=None, env=None):
+            with monkeypatch.context() as child:
+                child.setenv(watcher.WATCH_DEFERRED_PATHS_ENV, (env or {}).get(watcher.WATCH_DEFERRED_PATHS_ENV, ""))
+                deferred = watcher.read_deferred_watch_paths()
+            scans.append((clock[0], sorted(Path(path).name for path in deferred)))
+            pass_time(scan_takes)
+            return SimpleNamespace(returncode=next(codes, 0))
+
+        monkeypatch.setattr(watchdog.observers, "Observer", lambda: observer or _FakeObserver())
+        monkeypatch.setattr(watcher.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(watcher.time, "sleep", tick)
+        monkeypatch.setattr(watcher.subprocess, "run", scan)
+        still_watching = watcher.run_watch_loop(
+            [str(folder.resolve()) for folder in folders], str(tmp_path / "photos.db"), debounce_seconds=10,
+            list_photos=timed_listing, poll_seconds=poll_seconds,
+            library_job=lambda: "A recompute is already running." if clock[0] < busy_until else None,
+            **{"initial_scan": False, **options})
+        return SimpleNamespace(scans=scans, listings=listings, still_watching=still_watching)
+
+    return run
+
+
+@pytest.fixture
+def library(tmp_path):
+    folder = tmp_path / "library"
+    folder.mkdir()
+    (folder / "old.jpg").write_bytes(b"old")
+    return folder
+
+
+def _arrives(path):
+    """A photo another machine wrote: it is there, and no event says so."""
+    return lambda: path.write_bytes(b"photo")
+
+
+def _copied(path, first, last):
+    """A photo that grows every second from ``first`` to ``last``, under the date of the original."""
+    def grow():
+        with open(path, "ab") as photo:
+            photo.write(b"part")
+        os.utime(path, (0, 0))
+    return {second: grow for second in range(first, last + 1)}
+
+
+def _paused(path):
+    """A copy that stops for more than the quiet period, without an event when it goes on."""
+    return {**_copied(path, 5, 20), **_copied(path, 100, 110)}
+
+
+def _dated_anew(path, first, last):
+    """A photo with its full size from the start, whose date changes every second until ``last``."""
+    def write(second):
+        path.write_bytes(b"photo")
+        os.utime(path, (second, second))
+    return {second: lambda second=second: write(second) for second in range(first, last + 1)}
+
+
+def _reported(observer, path):
+    """A change event for ``path``, on the first watched folder."""
+    return lambda: observer.scheduled[0][0].on_created(SimpleNamespace(is_directory=False, src_path=str(path)))
+
+
+def _mount(library, away):
+    """Functions that take ``library`` away, leaving an empty folder, and bring it back."""
+    def unmount():
+        library.rename(away)
+        library.mkdir()
+
+    def mount():
+        library.rmdir()
+        away.rename(library)
+
+    return unmount, mount
 
 
 class TestPendingChangesAdd:
@@ -227,7 +347,6 @@ class TestBuildScanCommandExtraArgs:
 def test_run_watch_loop_forwards_extra_scan_args_to_every_spawn(monkeypatch, tmp_path):
     native = _FakeObserver()
     monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-    monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
     runs = []
     monkeypatch.setattr(
         watcher.subprocess, "run",
@@ -246,7 +365,6 @@ def test_run_watch_loop_forces_the_initial_scan_only(monkeypatch, tmp_path):
     # --force re-scores the whole library: once at startup, never per change.
     native = _FakeObserver()
     monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-    monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
     runs = []
     monkeypatch.setattr(
         watcher.subprocess, "run",
@@ -317,7 +435,6 @@ class TestRunWatchLoopObserverSelection:
     def test_observer_is_scheduled_for_every_directory(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
         monkeypatch.setattr(watcher.subprocess, "run", lambda cmd, *a, **kw: SimpleNamespace(returncode=0))
         monkeypatch.setattr(watcher.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
 
@@ -327,61 +444,28 @@ class TestRunWatchLoopObserverSelection:
         assert directories == ["/library/a", "/library/b"]
         assert all(recursive is True for _, _, recursive in native.scheduled)
 
-    def test_falls_back_to_polling_when_the_native_observer_fails(self, monkeypatch, tmp_path):
-        native = _RaisingObserver()
-        polling = _FakeObserver()
-        monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: polling)
-        monkeypatch.setattr(watcher.subprocess, "run", lambda cmd, *a, **kw: SimpleNamespace(returncode=0))
-        monkeypatch.setattr(watcher.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
+    @pytest.mark.parametrize("poll_seconds, scans", [(60, [(15, []), (85, [])]), (0, [(15, [])])])
+    def test_a_folder_that_cannot_be_watched_does_not_stop_the_later_ones(
+            self, watch, library, tmp_path, caplog, poll_seconds, scans):
+        # The later folder keeps its events; only the listing finds a photo in the failed one.
+        full = tmp_path / "full"
+        full.mkdir()
+        native = _RaisingObserver(failed=[str(full.resolve())])
+        result = watch([full, library], {
+            4: _arrives(library / "new.jpg"), 5: _reported(native, library / "new.jpg"),
+            20: _arrives(full / "found.jpg")}, observer=native, poll_seconds=poll_seconds)
+        assert result.scans == scans
+        assert result.still_watching
+        messages = [r.getMessage() for r in caplog.records if str(full.resolve()) in r.getMessage()]
+        assert len(messages) == 1
+        assert "inotify watch limit reached" in messages[0] and ("every 60s" in messages[0]) == bool(poll_seconds)
+        assert native.stop_calls == 1
 
-        watcher.run_watch_loop(["/library"], str(tmp_path / "photos.db"), initial_scan=False)
-
-        assert native.start_calls == 1
-        assert native.stop_calls == 0
-        assert polling.start_calls == 1
-        assert polling.stop_calls == 1
-
-
-    def test_bad_root_does_not_discard_other_native_or_polling_watches(self, monkeypatch, tmp_path, caplog):
-        healthy = str(tmp_path / "native")
-        polling_only = str(tmp_path / "poll")
-        missing = str(tmp_path / "missing")
-        calls = []
-
-        class SelectiveObserver(_FakeObserver):
-            def __init__(self, failed):
-                super().__init__()
-                self.failed = failed
-
-            def schedule(self, handler, directory, recursive=True):
-                if directory in self.failed:
-                    raise self.failed[directory]
-                return super().schedule(handler, directory, recursive)
-
-        native = SelectiveObserver({missing: FileNotFoundError(missing), polling_only: PermissionError(polling_only)})
-        polling = SelectiveObserver({missing: FileNotFoundError(missing)})
-        monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: polling)
-        monkeypatch.setattr(watcher.subprocess, "run", lambda *a, **kw: calls.append(a) or SimpleNamespace(returncode=0))
-        ticks = iter((healthy, polling_only))
-
-        def send_change(_seconds):
-            target = next(ticks, None)
-            if target is None:
-                raise KeyboardInterrupt
-            for handler, directory, _ in native.scheduled + polling.scheduled:
-                if directory == target:
-                    handler.on_created(SimpleNamespace(is_directory=False, src_path=os.path.join(target, 'new.jpg')))
-
-        monkeypatch.setattr(watcher.time, "sleep", send_change)
-        assert watcher.run_watch_loop([healthy, missing, polling_only], str(tmp_path / "photos.db"),
-                                      initial_scan=False, debounce_seconds=0)
-        assert [item[1] for item in native.scheduled] == [healthy]
-        assert [item[1] for item in polling.scheduled] == [polling_only]
-        assert len(calls) == 2
-        assert "Cannot watch" in caplog.text and missing in caplog.text
-        assert native.stop_calls == polling.stop_calls == 1
+    def test_without_the_listing_a_failed_watch_is_an_error(self, watch, library, caplog):
+        result = watch([library], {1: lambda: pytest.fail("entered the loop without a watch")},
+                       observer=_RaisingObserver(), poll_seconds=0)
+        assert not result.still_watching
+        assert "Cannot watch" in caplog.text and "no live directory watches" in caplog.text
 
     def test_returns_fault_when_no_root_can_be_watched(self, monkeypatch, tmp_path, caplog):
         class MissingRootObserver(_FakeObserver):
@@ -389,11 +473,17 @@ class TestRunWatchLoopObserverSelection:
                 raise FileNotFoundError(directory)
 
         monkeypatch.setattr(watchdog.observers, "Observer", MissingRootObserver)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", MissingRootObserver)
         monkeypatch.setattr(watcher.subprocess, "run", lambda *a, **kw: pytest.fail("scanned without a live watch"))
         monkeypatch.setattr(watcher.time, "sleep", lambda _: pytest.fail("entered loop without a live watch"))
         assert not watcher.run_watch_loop([str(tmp_path / "missing")], str(tmp_path / "photos.db"))
         assert "no live directory watches" in caplog.text
+
+    def test_stops_at_the_start_when_no_folder_can_be_listed_either(self, watch, tmp_path, caplog):
+        result = watch([tmp_path / "missing"], {1: lambda: pytest.fail("entered the loop without a folder")},
+                       observer=_RaisingObserver(), initial_scan=True)
+        assert not result.still_watching
+        assert result.scans == []
+        assert "none of the directories can be read" in caplog.text
 
     def test_lost_emitter_keeps_other_roots_until_all_are_lost(self, monkeypatch, tmp_path, caplog):
         db_path = str(tmp_path / "photos.db")
@@ -436,7 +526,6 @@ class TestRunWatchLoopInitialScan:
     def test_initial_scan_runs_once_before_the_loop(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -455,7 +544,6 @@ class TestRunWatchLoopInitialScan:
     def test_initial_scan_false_skips_the_immediate_scan(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -473,7 +561,6 @@ class TestRunWatchLoopScanSpawning:
     def test_no_scan_when_nothing_changes(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -497,7 +584,6 @@ class TestRunWatchLoopScanSpawning:
     def test_directory_events_do_not_spawn_a_scan(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -524,7 +610,6 @@ class TestRunWatchLoopScanSpawning:
     def test_settled_batch_spawns_a_scan(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -552,7 +637,6 @@ class TestRunWatchLoopScanSpawning:
     def test_on_moved_uses_the_destination_path(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -581,7 +665,6 @@ class TestRunWatchLoopFailureHandling:
     def test_stops_after_max_consecutive_failures(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         runs = []
         monkeypatch.setattr(
@@ -607,7 +690,6 @@ class TestRunWatchLoopFailureHandling:
     def test_a_success_after_failures_resets_the_counter(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([1, 1, 0, 1, 1, 1])
         runs = []
@@ -638,7 +720,6 @@ class TestRunWatchLoopFailureHandling:
         the failure budget."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([SAVED_NOTHING_EXIT_CODE] * 5 + [1, 1, 1])
         runs = []
@@ -667,7 +748,6 @@ class TestRunWatchLoopFailureHandling:
     def test_a_saved_nothing_scan_between_crashes_does_not_reset_the_streak(self, monkeypatch, tmp_path):
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([1, 1, SAVED_NOTHING_EXIT_CODE, 1])
         runs = []
@@ -700,7 +780,6 @@ class TestRunWatchLoopFailureHandling:
         give-up to the caller."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([1] * MAX_CONSECUTIVE_FAILURES)
         runs = []
@@ -734,7 +813,6 @@ class TestRunWatchLoopFailureHandling:
         stretch must not accumulate toward giving up."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([LIBRARY_LOCK_HELD_EXIT_CODE] * 5 + [1, 1, 1])
         runs = []
@@ -767,7 +845,6 @@ class TestRunWatchLoopFailureHandling:
         non-zero exit."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         def fake_run(cmd, *a, **kw):
             return SimpleNamespace(returncode=0)
@@ -791,7 +868,6 @@ class TestRunWatchLoopFailureHandling:
         unrelated change."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([LIBRARY_LOCK_HELD_EXIT_CODE, 0])
         runs = []
@@ -825,7 +901,6 @@ class TestRunWatchLoopFailureHandling:
         the streak at 0."""
         native = _FakeObserver()
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-        monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
 
         returncodes = iter([initial_code] + [1] * MAX_CONSECUTIVE_FAILURES)
         runs = []
@@ -857,7 +932,6 @@ def test_a_hung_scan_is_killed_and_counts_toward_the_give_up(monkeypatch, tmp_pa
     streak, and three hung scans give up like three crashed ones."""
     native = _FakeObserver()
     monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-    monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
     hung = []
 
     def hang(cmd, *args, **kwargs):
@@ -948,7 +1022,6 @@ def test_the_initial_scan_and_its_retry_are_never_timed_out(monkeypatch, tmp_pat
     only change-triggered scans carry the timeout."""
     native = _FakeObserver()
     monkeypatch.setattr(watchdog.observers, "Observer", lambda: native)
-    monkeypatch.setattr(watchdog.observers.polling, "PollingObserver", lambda: _FakeObserver())
     timeouts = []
     codes = iter([LIBRARY_LOCK_HELD_EXIT_CODE, 0, 0])
 
@@ -968,3 +1041,315 @@ def test_the_initial_scan_and_its_retry_are_never_timed_out(monkeypatch, tmp_pat
     assert watcher.run_watch_loop(["/library"], db_path, debounce_seconds=0, initial_scan=True) is True
     # Initial (busy), initial retry, then one change-triggered scan.
     assert timeouts == [None, None, watcher.WATCH_SCAN_TIMEOUT_SECONDS]
+
+
+class TestListing:
+    """``--watch-poll``: photos no event reports, as on a network drive."""
+
+    @pytest.mark.parametrize("code", [0, SAVED_NOTHING_EXIT_CODE])
+    def test_a_photo_without_an_event_gives_one_scan(self, watch, library, code):
+        # Also when the scan cannot read it: a damaged photo must not start a scan at every listing.
+        result = watch([library], {5: _arrives(library / "new.jpg")}, codes=[code])
+        assert result.scans == [(70, [])]
+
+    @pytest.mark.parametrize("copied", [_copied, _dated_anew])
+    def test_a_photo_still_being_copied_waits(self, watch, library, copied):
+        result = watch([library], copied(library / "slow.jpg", 5, 95))
+        assert result.scans == [(110, [])]
+
+    def test_a_photo_still_being_copied_is_left_out_of_the_scan_of_another(self, watch, library):
+        result = watch([library], {5: _arrives(library / "ready.jpg"), **_copied(library / "slow.jpg", 6, 95)})
+        assert result.scans == [(70, ["slow.jpg"]), (110, [])]
+
+    def test_a_photo_that_arrives_just_before_a_scan_is_left_out_of_it(self, watch, library):
+        result = watch([library], {5: _arrives(library / "new.jpg"), 65: _arrives(library / "late.jpg")})
+        assert result.scans == [(70, ["late.jpg"]), (80, [])]
+
+    def test_a_retry_leaves_out_a_photo_still_being_copied(self, watch, library):
+        result = watch([library], {5: _arrives(library / "new.jpg"), **_copied(library / "slow.jpg", 68, 95)},
+                       codes=[1])
+        assert result.scans == [(70, ["slow.jpg"]), (80, ["slow.jpg"]), (111, [])]
+
+    def test_a_listing_slower_than_the_quiet_period_leaves_out_a_photo_still_being_copied(self, watch, library):
+        result = watch([library], {20: _arrives(library / "ready.jpg"), **_copied(library / "slow.jpg", 21, 150)},
+                       listing_takes=11)
+        assert result.scans == [(103, ["slow.jpg"]), (185, [])]
+
+    @pytest.mark.parametrize("scan_takes, second", [(0, 140), (35, 125)])
+    def test_a_copy_that_paused_during_its_scan_is_scanned_again(self, watch, library, scan_takes, second):
+        # It goes on after the scan, and the next listing sees it, or during the scan.
+        result = watch([library], _paused(library / "slow.jpg"), codes=[SAVED_NOTHING_EXIT_CODE], scan_takes=scan_takes)
+        assert result.scans == [(70, []), (second, [])]
+
+    def test_a_scan_of_another_photo_leaves_out_a_paused_copy_that_goes_on(self, watch, library):
+        native, slow, new = _FakeObserver(), library / "slow.jpg", library / "new.jpg"
+        result = watch([library], {**_copied(slow, 5, 20), 74: _arrives(new), 75: _reported(native, new),
+                                   **_copied(slow, 76, 95)}, codes=[SAVED_NOTHING_EXIT_CODE], observer=native)
+        assert result.scans == [(70, []), (85, ["slow.jpg"]), (105, [])]
+
+    def test_a_copy_that_goes_on_during_the_listing_before_its_scan_waits(self, watch, library):
+        # The library is free for the retry at 114 s, and its listing ends at 116 s.
+        slow = library / "slow.jpg"
+        result = watch([library], {24: _arrives(library / "new.jpg"), **_copied(slow, 25, 40),
+                                   **_copied(slow, 115, 150)}, listing_takes=2, busy_until=110)
+        assert result.scans == [(116, ["slow.jpg"]), (168, [])]
+
+    def test_a_copy_alone_in_its_batch_that_goes_on_during_the_listing_starts_no_scan(self, watch, library):
+        slow = library / "slow.jpg"
+        result = watch([library], {**_copied(slow, 25, 40), **_copied(slow, 115, 150)}, listing_takes=2, busy_until=110)
+        assert result.scans == [(168, [])]
+
+    def test_a_photo_changed_again_after_its_scan_gets_one_more_scan(self, watch, library):
+        native, new = _FakeObserver(), library / "new.jpg"
+        result = watch([library], {5: _arrives(new), 80: lambda: new.write_bytes(b"edited photo"),
+                                   81: _reported(native, new)}, observer=native)
+        assert result.scans == [(70, []), (91, [])]
+
+    def test_without_the_listing_a_copy_that_goes_on_during_its_scan_is_scanned_again(self, watch, library):
+        native, slow = _FakeObserver(), library / "slow.jpg"
+        result = watch([library], {4: _arrives(slow), 5: _reported(native, slow), **_copied(slow, 20, 40)},
+                       codes=[SAVED_NOTHING_EXIT_CODE], observer=native, poll_seconds=0, scan_takes=35)
+        assert result.scans == [(15, []), (60, [])]
+
+    def test_a_retry_leaves_out_its_own_photo_when_the_copy_goes_on(self, watch, library):
+        result = watch([library], {5: _arrives(library / "new.jpg"), 6: _arrives(library / "slow.jpg"),
+                                   **_copied(library / "slow.jpg", 75, 130)}, codes=[1])
+        assert result.scans == [(70, []), (80, ["slow.jpg"]), (140, [])]
+
+    def test_a_retry_waits_when_all_its_photos_are_still_being_copied(self, watch, library):
+        result = watch([library], {6: _arrives(library / "slow.jpg"), **_copied(library / "slow.jpg", 75, 130)},
+                       codes=[1])
+        assert result.scans == [(70, []), (140, [])]
+
+    @pytest.mark.parametrize("poll_seconds", [60, 0])
+    def test_a_reported_photo_still_being_copied_waits(self, watch, library, poll_seconds):
+        # Windows reports a long copy when it begins and when it ends.
+        native, slow = _FakeObserver(), library / "slow.jpg"
+        copied = _copied(slow, 5, 29)
+        events = {**copied, 5: lambda: (copied[5](), _reported(native, slow)()),
+                  29: lambda: (copied[29](), _reported(native, slow)())}
+        result = watch([library], events, observer=native, poll_seconds=poll_seconds)
+        assert result.scans == [(39, [])]
+
+    def test_the_date_set_at_the_end_of_a_copy_does_not_make_the_photo_wait_again(self, watch, library):
+        # Since version 7, watchdog reports that apart from other changes.
+        native, new = _FakeObserver(), library / "new.jpg"
+
+        def copy():
+            new.write_bytes(b"photo")
+            _reported(native, new)()
+            os.utime(new, (0, 0))
+            native.scheduled[0][0].on_attrib(SimpleNamespace(is_directory=False, src_path=str(new)))
+
+        result = watch([library], {5: copy}, observer=native)
+        assert result.scans == [(15, [])]
+
+    def test_a_new_date_alone_starts_no_scan(self, watch, library):
+        native = _FakeObserver()
+        event = SimpleNamespace(is_directory=False, src_path=str(library / "old.jpg"))
+        result = watch([library], {5: lambda: native.scheduled[0][0].on_attrib(event)}, observer=native)
+        assert result.scans == []
+
+    def test_a_late_initial_scan_leaves_out_a_photo_still_being_copied(self, watch, library):
+        result = watch([library], _copied(library / "slow.jpg", 55, 125), initial_scan=True, busy_until=100)
+        assert result.scans == [(100, ["slow.jpg"]), (141, [])]
+
+    def test_a_quiet_photo_that_waits_during_a_retry_gets_its_own_scan(self, watch, library):
+        native = _FakeObserver()
+        result = watch([library], {4: _arrives(library / "a.jpg"), 5: _reported(native, library / "a.jpg"),
+                                   16: _arrives(library / "b.jpg"), 17: _reported(native, library / "b.jpg")},
+                       observer=native, codes=[1, 1])
+        assert result.scans == [(15, []), (25, ["b.jpg"]), (45, ["b.jpg"]), (46, [])]
+
+    @pytest.mark.parametrize("name", ["new.jpg", "NEW.JPG"])
+    @pytest.mark.parametrize("second", [20, 55])  # Scanned before the first listing, or still waiting at it.
+    def test_an_event_and_the_listing_give_one_scan(self, monkeypatch, watch, library, second, name):
+        # Windows may spell a name in another case; its normcase and stat, imitated here, see through it.
+        size_and_date = watcher._size_and_date
+        monkeypatch.setattr(watcher.os.path, "normcase", str.lower)
+        monkeypatch.setattr(watcher, "_size_and_date", lambda path: size_and_date(Path(path).with_name("new.jpg")))
+        native = _FakeObserver()
+        result = watch([library], {second - 1: _arrives(library / "new.jpg"),
+                                   second: _reported(native, library / name)}, observer=native)
+        assert result.scans == [(second + 10, [])]
+
+    @pytest.mark.parametrize("codes, scans, still_watching", [
+        ([LIBRARY_LOCK_HELD_EXIT_CODE] * 4, [70, 80, 90, 100, 110], True),
+        ([1, 1], [70, 80, 100], True),
+        ([1, 1, 1], [70, 80, 100], False),
+    ])
+    def test_a_busy_or_failing_scan_is_retried_as_after_an_event(self, watch, library, codes, scans, still_watching):
+        result = watch([library], {5: _arrives(library / "new.jpg")}, codes=codes)
+        assert [second for second, _ in result.scans] == scans
+        assert result.still_watching is still_watching
+
+    def test_a_busy_library_costs_neither_a_scan_nor_a_listing(self, watch, library, caplog):
+        native = _FakeObserver()
+        result = watch([library], {4: _arrives(library / "new.jpg"), 5: _reported(native, library / "new.jpg")},
+                       observer=native, busy_until=100)
+        assert result.scans == [(105, [])]
+        assert result.listings == [0, 60, 105, 165, 225, 285]  # As often as without a waiting photo.
+        assert "A recompute is already running." in caplog.text
+
+    @pytest.mark.parametrize("name, written", [(".thumbnails/new.jpg", True), ("deleted.jpg", False)])
+    def test_an_event_for_a_photo_no_scan_would_find_starts_none(self, watch, library, name, written):
+        native = _FakeObserver()
+        (library / name).parent.mkdir(exist_ok=True)
+        result = watch([library], {4: _arrives(library / name) if written else lambda: None,
+                                   5: _reported(native, library / name)}, observer=native)
+        assert result.scans == []
+
+    def test_a_photo_beside_one_no_scan_would_find_is_scanned(self, watch, library):
+        native = _FakeObserver()
+        hidden = library / ".thumbnails" / "new.jpg"
+        hidden.parent.mkdir()
+        result = watch([library], {3: _arrives(hidden), 4: _arrives(library / "new.jpg"),
+                                   5: _reported(native, hidden), 6: _reported(native, library / "new.jpg")},
+                       observer=native)
+        assert result.scans == [(16, [])]
+
+    def test_a_listed_name_that_cannot_be_read_starts_no_scan(self, watch, library):
+        # Some network drives list a name they then do not find.
+        listed = []
+        result = watch([library], {5: lambda: listed.append(library / "ghost.jpg")},
+                       list_photos=lambda _: (listed, [], set()))
+        assert result.scans == []
+
+    @pytest.mark.parametrize("codes, scans", [
+        ([0], [0]), ([SAVED_NOTHING_EXIT_CODE], [0]), ([LIBRARY_LOCK_HELD_EXIT_CODE, 0], [0, 10]), ([1, 0], [0, 10]),
+    ])
+    def test_photos_there_at_the_start_are_left_to_the_initial_scan(self, watch, library, codes, scans):
+        result = watch([library], {}, codes=codes, initial_scan=True)
+        assert [second for second, _ in result.scans] == scans
+
+    def test_a_photo_that_arrives_during_the_initial_scan_is_found(self, watch, library):
+        def exit_codes():
+            _arrives(library / "new.jpg")()
+            yield 0
+
+        result = watch([library], {}, codes=exit_codes(), initial_scan=True)
+        assert result.scans == [(0, []), (70, [])]
+
+    def test_a_folder_that_goes_away_and_comes_back_is_not_new(self, watch, library, tmp_path, caplog):
+        native = _FakeObserver()
+        away = tmp_path / "away"
+
+        def unmount():
+            library.rename(away)
+            native.emitters[0].alive = False
+
+        result = watch([library], {70: unmount, 200: lambda: away.rename(library)}, observer=native)
+        assert result.scans == []
+        assert result.still_watching
+        lost = [r.getMessage() for r in caplog.records if "Lost watch" in r.getMessage()]
+        assert len(lost) == 1 and "every 60s" in lost[0]
+
+    def test_an_empty_mount_point_does_not_make_the_library_new(self, watch, library, tmp_path):
+        unmount, mount = _mount(library, tmp_path / "away")
+        result = watch([library], {70: unmount, 130: mount, 200: _arrives(library / "new.jpg")})
+        assert result.scans == [(250, [])]
+
+    def test_a_waiting_photo_is_found_again_after_its_folder_went_away(self, watch, library, tmp_path):
+        away = tmp_path / "away"
+        result = watch([library], {5: _arrives(library / "new.jpg"), 65: lambda: library.rename(away),
+                                   100: lambda: away.rename(library)})
+        assert result.scans == [(130, [])]
+
+    def test_an_outage_neither_ends_watch_mode_nor_loses_the_photo(self, watch, library, tmp_path):
+        native = _FakeObserver()
+        away = tmp_path / "away"
+        result = watch([library], {4: _arrives(library / "new.jpg"), 5: _reported(native, library / "new.jpg"),
+                                   8: lambda: library.rename(away), 100: lambda: away.rename(library)}, observer=native)
+        assert result.scans == [(130, [])]
+        assert result.still_watching
+
+    def test_a_photo_whose_folder_is_empty_at_the_retry_is_new_again(self, watch, library, tmp_path):
+        native = _FakeObserver()
+        unmount, mount = _mount(library, tmp_path / "away")
+        result = watch([library], {4: _arrives(library / "new.jpg"), 5: _reported(native, library / "new.jpg"),
+                                   17: unmount, 100: mount}, observer=native, codes=[1])
+        assert result.scans == [(15, []), (145, [])]
+
+    @pytest.mark.parametrize("code", [0, SAVED_NOTHING_EXIT_CODE])
+    def test_a_photo_whose_folder_went_away_during_the_scan_is_new_again(self, watch, library, tmp_path, code):
+        native = _FakeObserver()
+        away = tmp_path / "away"
+
+        def exit_codes():
+            library.rename(away)
+            yield code
+
+        result = watch([library], {4: _arrives(library / "new.jpg"), 5: _reported(native, library / "new.jpg"),
+                                   70: lambda: away.rename(library)}, observer=native, codes=exit_codes())
+        assert result.scans == [(15, []), (85, [])]
+
+    def test_a_folder_missing_at_the_start_is_scanned_when_it_appears(self, watch, library, tmp_path, caplog):
+        later = tmp_path / "later"
+        missing = str(later.resolve())
+
+        def mount():
+            later.mkdir()
+            _arrives(later / "new.jpg")()
+
+        result = watch([library, later], {100: mount}, observer=_RaisingObserver(failed=[missing]))
+        assert result.scans == [(130, [])]
+        assert f"Cannot watch {missing}" in caplog.text
+
+    def test_zero_lists_nothing(self, watch, library):
+        native = _FakeObserver()
+        result = watch([library], {5: _reported(native, library / "new.jpg")}, observer=native, poll_seconds=0,
+                       list_photos=lambda _: pytest.fail("listed the folders"))
+        assert result.scans == [(15, [])]
+
+    def test_without_watchdog_the_listing_works_alone(self, monkeypatch, watch, library, caplog):
+        monkeypatch.setitem(sys.modules, "watchdog.observers", None)
+        result = watch([library], {5: _arrives(library / "new.jpg")})
+        assert result.scans == [(70, [])]
+        messages = [r.getMessage() for r in caplog.records if "pip install watchdog" in r.getMessage()]
+        assert len(messages) == 1 and "every 60s" in messages[0]
+
+
+def _as_typed(folder, spelling):
+    if spelling == "relative":
+        return os.path.relpath(folder)
+    if spelling == "link":
+        link = folder.parent / "link"
+        try:
+            link.symlink_to(folder, target_is_directory=True)
+        except OSError:
+            pytest.skip("no right to create symbolic links")
+        return str(link)
+    if os.name != "nt":
+        pytest.skip("only Windows takes another case or slash for the same path")
+    return str(folder).swapcase().replace("\\", "/")
+
+
+@pytest.mark.parametrize("spelling", ["relative", "link", "case and slashes"])
+def test_a_real_event_and_the_listing_spell_a_path_the_same(monkeypatch, tmp_path, spelling):
+    """The loop compares the two as strings, so another spelling would queue a photo twice."""
+    from facet import _gather_scan_files
+
+    monkeypatch.undo()  # The real package, not the stand-in.
+    pytest.importorskip("watchdog.observers", exc_type=ImportError)
+    folder = tmp_path / "Library" / "2026"
+    folder.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    root = str(Path(_as_typed(folder.parent, spelling)).resolve())  # What facet.py hands to the loop.
+    pending = _PendingChanges()
+    observer, handler = watcher._start_observer(pending)
+    try:
+        observer.schedule(handler, root, recursive=True)
+        deadline = time.monotonic() + 10
+        while not pending.waiting() and time.monotonic() < deadline:
+            # Written again and again: the first time may come before the system has begun to watch.
+            (folder / "New.JPG").write_bytes(b"photo")
+            time.sleep(0.02)
+        os.utime(folder / "New.JPG", (1000, 1000))
+        dated = (5, 1000 * 10**9)
+        while dated not in pending._looks.values() and time.monotonic() < deadline:
+            time.sleep(0.02)
+    finally:
+        observer.stop()
+        observer.join(timeout=5)
+    assert pending.waiting() == {str(path) for path in _gather_scan_files([root], {})[0]} != set()
+    assert list(pending._looks.values()) == [dated]

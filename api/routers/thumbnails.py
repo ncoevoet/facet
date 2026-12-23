@@ -25,8 +25,9 @@ from api.config import VIEWER_CONFIG
 from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.path_validation import resolve_photo_disk_path
 from api.read_pool import get_read_db
+from db.thumbnails import get_thumbnail as stored_thumbnail, thumbnail_sql
 from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
-from utils.image_transforms import padded_face_bbox
+from utils.image_transforms import padded_face_bbox, rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -101,15 +102,24 @@ _FULL_IMAGE_CACHE_SIZE = 5
 
 @lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
 def _convert_raw_cached(file_path: str, mtime: float, quality: int = 96,
-                        sequence_kind: Optional[str] = None, revision: Optional[str] = None) -> bytes:
+                        sequence_kind: Optional[str] = None, revision: Optional[str] = None,
+                        camera_bytes: bool = False) -> bytes:
     """Convert a RAW file to JPEG bytes, cached by path+mtime+quality+sequence kind.
 
     The sequence kind is part of the key because it selects the rendering: a
     frame relabelled as a bracket by a later detection pass must not keep
     serving the camera-preview render cached before it.
-    """
-    from api.raw_processing import convert_raw_to_jpeg
 
+    ``camera_bytes`` allows the camera's stored JPEG unchanged, metadata
+    included, and is part of the key: a share link's answer is never one
+    cached for the library's own users.
+    """
+    from api.raw_processing import convert_raw_to_jpeg, stored_preview_jpeg
+
+    if camera_bytes:
+        stored = stored_preview_jpeg(file_path, sequence_kind)
+        if stored is not None:
+            return stored
     return convert_raw_to_jpeg(file_path, quality, sequence_kind)
 
 
@@ -136,7 +146,8 @@ def _encode_nonraw_jpeg(file_path: str, quality: int) -> bytes:
     from utils.image_loading import open_nonraw_image
 
     buf = BytesIO()
-    open_nonraw_image(file_path).save(buf, format="JPEG", quality=quality)
+    img = open_nonraw_image(file_path)
+    img.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(img))
     return buf.getvalue()
 
 
@@ -209,7 +220,7 @@ def _render_from_original_cached(file_path: str, mtime: float,
         img = load_viewer_image(file_path, sequence_kind, max_edge=_RENDERED_SIZE)
         # Keep the slot through encoding while the full pixel plane is alive.
         blob = image_transforms.generate_photo_thumbnail(
-            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY)
+            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY, keep_profile=True)
         del img
     if not image_transforms.thumbnail_has_signal(blob):
         # A truncated RW2 decodes to an all-zero frame without raising.
@@ -328,7 +339,8 @@ def get_thumbnail(
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
     with get_read_db() as conn:
         row = conn.execute(
-            f"SELECT thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
+            f"SELECT {thumbnail_sql()} AS thumbnail, sequence_kind, preview_revision "
+            f"FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
 
@@ -401,7 +413,7 @@ def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
     with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2,
-                   f.face_thumbnail, p.thumbnail,
+                   f.face_thumbnail, {thumbnail_sql('p')} AS thumbnail,
                    COALESCE(f.manual_width, p.image_width) AS frame_width,
                    COALESCE(f.manual_height, p.image_height) AS frame_height
             FROM faces f
@@ -486,9 +498,9 @@ def person_thumbnail(
 def _stored_thumbnail_response(path, request, vary_accept=False):
     """Serve the stored thumbnail as a stand-in for an unavailable original."""
     with get_read_db() as conn:
-        row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
-    if row and row['thumbnail']:
-        return _cached_image_response(row['thumbnail'], request, vary_accept=vary_accept)
+        thumbnail = stored_thumbnail(conn, path)
+    if thumbnail:
+        return _cached_image_response(thumbnail, request, vary_accept=vary_accept)
     return Response(content="Not found", status_code=404, headers=_private_image_headers(vary_accept=vary_accept))
 
 
@@ -513,7 +525,10 @@ def image(
     fallback: str = Query(""),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+    """Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+
+    A RAW whose stored camera JPEG looks the same in a browser is answered with
+    that JPEG unchanged, metadata included.
 
     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -530,10 +545,10 @@ def image(
             f"SELECT path, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
-    return _image_response(request, path, fallback, row)
+    return _image_response(request, path, fallback, row, camera_bytes=True)
 
 
-def _image_response(request: Request, path: str, fallback: str, row):
+def _image_response(request: Request, path: str, fallback: str, row, *, camera_bytes: bool = False):
     if not row:
         return Response(content="Not found", status_code=404)
 
@@ -547,12 +562,13 @@ def _image_response(request: Request, path: str, fallback: str, row):
             return _stored_thumbnail_response(path, request, vary_accept=is_jxl)
         return Response(content="Not found", status_code=404)
 
-    # Convert RAW files to JPEG for browser display (cached to avoid repeated conversion)
+    # RAW: the camera's JPEG or a conversion (cached to avoid repeated conversion)
     if Path(real_disk).suffix.lower() in RAW_EXTENSIONS:
         try:
             mtime = os.path.getmtime(real_disk)
             quality = _get_image_jpeg_quality()
-            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'], row['preview_revision'])
+            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'],
+                                             row['preview_revision'], camera_bytes)
             return _cached_image_response(jpeg_bytes, request)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Failed to convert RAW file: %s", real_disk)

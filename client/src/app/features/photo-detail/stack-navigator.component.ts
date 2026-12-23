@@ -182,12 +182,15 @@ export class StackNavigatorComponent {
   /** Pending membership owns stacked-photo arrows; resolved boundaries leave them to the collection. */
   step(delta: number): boolean {
     if (this.navigating || this.owner !== this.auth.identity()) return true;
-    if (this.loading()) return this.stacked();
-    if (this.error() || !this.stack() || this.position() < 0) return false;
-    const next = this.members()[this.position() + delta];
-    if (!next) return false;
-    this.openMember(next.path);
-    return true;
+    const next = this.neighbour(delta);
+    if (next && next !== 'pending') this.openMember(next.path);
+    return !!next;
+  }
+
+  /** The member `step` opens; 'pending' while a stacked photo's membership is loading. */
+  neighbour(delta: number): PhotoStack['members'][number] | 'pending' | undefined {
+    if (this.loading()) return this.stacked() ? 'pending' : undefined;
+    return this.error() || !this.stack() || this.position() < 0 ? undefined : this.members()[this.position() + delta];
   }
 
   async manage(): Promise<void> {

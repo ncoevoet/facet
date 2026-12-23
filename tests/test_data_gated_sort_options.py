@@ -125,8 +125,9 @@ def test_metric_label_is_translated(spec, lang, anonymous_client):
     assert f'sort_options.{spec.column}' in KEYS_TS
 
 
+# An ascending page reads the descending index backwards, so equal scores come in reverse path order.
 @pytest.mark.parametrize("direction,expected", [
-    ("ASC", ["b_zero", "c_tie", "d_tie", "e_high", "a_null"]),
+    ("ASC", ["b_zero", "d_tie", "c_tie", "e_high", "a_null"]),
     ("DESC", ["e_high", "c_tie", "d_tie", "b_zero", "a_null"]),
 ])
 def test_gallery_numeric_order_null_ties_and_pages(
@@ -154,8 +155,8 @@ def test_gallery_numeric_order_null_ties_and_pages(
     assert paged == [name + ".jpg" for name in expected]
 
 
-@pytest.mark.parametrize("direction", ["ASC", "DESC"])
-def test_all_unscored_rows_remain_visible(spec, direction, seed_photos_prefix, anonymous_client):
+@pytest.mark.parametrize("direction,expected", [("ASC", ["b.jpg", "a.jpg"]), ("DESC", ["a.jpg", "b.jpg"])])
+def test_all_unscored_rows_remain_visible(spec, direction, expected, seed_photos_prefix, anonymous_client):
     seed_photos_prefix(spec.prefix, [
         {"path": spec.prefix + name, "filename": name, "aggregate": 5.0}
         for name in ("a.jpg", "b.jpg")
@@ -164,7 +165,7 @@ def test_all_unscored_rows_remain_visible(spec, direction, seed_photos_prefix, a
         "sort": spec.column, "sort_direction": direction, "path_prefix": spec.prefix,
     })
     assert response.status_code == 200, response.text
-    assert [photo["filename"] for photo in response.json()["photos"]] == ["a.jpg", "b.jpg"]
+    assert [photo["filename"] for photo in response.json()["photos"]] == expected
 
 
 @pytest.mark.parametrize("mode,allow_unclear", [

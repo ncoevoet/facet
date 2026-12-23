@@ -236,7 +236,7 @@ Use `subject_sharpness_percent` e `bg_separation_percent` para retrato/vida selv
 
 - Os filtros de intervalo da galeria ignoram um NULL (`min_subject_sharpness=0` não devolve uma foto sem sujeito). As estatísticas o deixam de fora das médias e a interface o mostra como ausente.
 - As entradas de saliência NULL seguem a regra acima para valores ausentes; os pesos predefinidos não mudam.
-- Versões anteriores armazenavam um 5.0 neutro. As linhas existentes o mantêm até que `--recompute-saliency` e `--recompute-composition-cpu` as reescrevam.
+- Versões anteriores armazenavam um 5.0 neutro. As linhas existentes o mantêm até que `--recompute-saliency` o reescreva; em `power_point_score`, `--backfill-composition` o limpa, exceto em uma foto que uma execução com `--pass` tenha atualizado desde então: ela o mantém até uma nova varredura completa.
 
 **Quando a saliência falha**, nada é gravado; o Facet nunca grava um número neutro no lugar de um resultado com falha. Uma foto que nunca foi pontuada mantém NULL nas cinco colunas de saliência (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), como uma foto varrida antes de a saliência existir. Regras de nova tentativa e de tamanho de lote: [Saliência do Sujeito](COMMANDS.md#saliência-do-sujeito).
 

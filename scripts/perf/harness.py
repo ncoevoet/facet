@@ -407,7 +407,7 @@ sn.SAMPNetScorer.preprocess = timed_acc('samp.preprocess', do_sync=True)(sn.SAMP
 sn.SAMPNetScorer.score = timed_acc('samp.score', do_sync=True)(sn.SAMPNetScorer.score)
 import models.vlm_tagger as vt  # noqa: E402
 
-vt.VLMTagger._batch_qwen3 = timed_acc('vlm.batch_total', do_sync=True)(vt.VLMTagger._batch_qwen3)
+vt.VLMTagger._tag_sub_batch = timed_acc('vlm.batch_total', do_sync=True)(vt.VLMTagger._tag_sub_batch)
 vt.VLMTagger.tag_image = timed_acc('vlm.tag_image_single', do_sync=True)(vt.VLMTagger.tag_image)
 import analyzers.face as af  # noqa: E402
 

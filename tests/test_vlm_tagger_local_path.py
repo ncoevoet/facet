@@ -107,7 +107,9 @@ def test_tag_image_parses_generated_text(family):
 @pytest.mark.parametrize("family", ["qwen3", "qwen2_5"])
 def test_tag_image_with_scores_averages_logprobs_per_comma_segment(family):
     tagger = _tagger(family)
+    tagger._on_device = lambda inputs: {**inputs, "moved": True}
     scores = tagger.tag_image_with_scores(_image(), max_tags=5)
+    assert tagger.model.kwargs["moved"], "the inputs were not moved to the model's device"
     assert list(scores) == ["sunset", "beach"]
     assert scores["sunset"] == pytest.approx(0.5)
     assert scores["beach"] == pytest.approx(0.25)

@@ -141,6 +141,19 @@ def test_qrealign_explicit_bool_overrides_the_profile(tmp_path):
     assert _settings(tmp_path, {"qrealign": False}, profile="16gb")["qrealign"] is False
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_explicit_qrealign_does_not_look_for_a_gpu(tmp_path, monkeypatch, on):
+    """Detecting the profile imports torch, and an explicit setting does not depend on it."""
+    from config import ScoringConfig
+
+    searches = []
+    monkeypatch.setattr(ScoringConfig, "detect_gpu_vram_gb", lambda *_: searches.append(1) or 16.0)
+    assert _settings(tmp_path, {"qrealign": on}, profile="auto")["qrealign"] is on
+    assert not searches
+    assert _settings(tmp_path, {"qrealign": "auto"}, profile="auto", weight=5)["qrealign"] is True
+    assert searches
+
+
 def test_extended_iqa_settings_are_plain_bools(tmp_path):
     """Downstream gating is `if ext.get(k)` — never a variant string to re-parse."""
     s = _settings(tmp_path, {"qrealign": "auto", "aesthetic_v25": True}, profile="16gb")
@@ -196,14 +209,12 @@ def test_recompute_iqa_labels_a_metal_run_and_keeps_one_model_per_pass(
     from db import get_connection
     from db.schema import init_database
     from processing.scorer import Facet
+    from tests.conftest import insert_photo
 
     db = str(tmp_path / "iqa.db")
     init_database(db)
     with get_connection(db) as conn:
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-            ("/p.jpg", "p.jpg", b"thumb"),
-        )
+        insert_photo(conn, {"path": "/p.jpg", "filename": "p.jpg", "thumbnail": b"thumb"})
         conn.commit()
 
     monkeypatch.setattr(mm.ModelManager, "detect_vram", staticmethod(lambda: 0.0))

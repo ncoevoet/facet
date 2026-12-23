@@ -196,3 +196,25 @@ def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False
         yield conn
     finally:
         conn.close()
+
+
+def select_in_chunks(conn, sql_format, keys, before=(), after=(), chunk=900):
+    """Yield rows for a ``... IN (<keys>) ...`` query, chunked under SQLite's
+    variable limit.
+
+    ``sql_format`` is a format string carrying a single ``{placeholders}`` field,
+    filled with the ``?`` list for each chunk of ``keys``. Per-chunk bind
+    parameters are ``before`` (binds appearing before the IN list, e.g. a JOIN
+    ``ON up.user_id = ?``) + the chunk keys + ``after`` (binds after the IN list,
+    e.g. a visibility clause). Consolidates the copy-pasted 900-key IN loop.
+    """
+    keys = list(keys)
+    before = list(before)
+    after = list(after)
+    for start in range(0, len(keys), chunk):
+        piece = keys[start:start + chunk]
+        placeholders = ','.join('?' * len(piece))
+        yield from conn.execute(
+            sql_format.format(placeholders=placeholders),
+            before + piece + after,
+        )

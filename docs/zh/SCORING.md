@@ -235,7 +235,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 - 图库的范围筛选会跳过 NULL（`min_subject_sharpness=0` 不会返回没有主体的照片）。统计数据在计算平均值时不计入它，界面显示为缺失。
 - NULL 显著性输入遵循上文的缺失值规则；默认权重保持不变。
-- 早期版本存的是中性的 5.0。已有的行保留它，直到 `--recompute-saliency` 和 `--recompute-composition-cpu` 将其重写。
+- 早期版本存的是中性的 5.0。已有的行保留它，直到 `--recompute-saliency` 将其重写；`power_point_score` 的 5.0 由 `--backfill-composition` 清除，但此后被 `--pass` 运行更新过的照片除外：它会保留到下一次完整重新扫描。
 
 **显著性失败时**，不会写入任何内容；Facet 绝不会为失败的结果存入中性数值。从未评分的照片，其五个显著性列（`subject_sharpness`、`subject_prominence`、`subject_placement`、`bg_separation`、`subject_bbox`）保持 NULL，与显著性功能出现之前扫描的照片一样。重试和批大小规则见[主体显著性](COMMANDS.md#主体显著性)。
 

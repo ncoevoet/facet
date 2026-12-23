@@ -3326,13 +3326,13 @@
     "best_face_quality_title": "Beste Gesichtsqualität",
     "save_as_album": "Als Album speichern",
     "saved_as_album": "Als Album gespeichert",
-    "save_album_error": "Album konnte nicht gespeichert werden",
     "load_error": "Kapselfotos konnten nicht geladen werden",
     "seeded_time_title": "Im selben Zeitraum: {date}",
     "seeded_similar_title": "Visuell ähnlich",
     "seeded_person_title": "Mehr von {name}",
     "seeded_tag_title": "Sammlung: {tag}",
     "seeded_location_title": "Orte in der Nähe",
+    "seeded_location_place_title": "In der Nähe von {place}",
     "seeded_mood_title": "Farbstimmung",
     "progress_title": "Ihre Fotografie verbessert sich",
     "color_palette_title": "{mood} — {date}",
@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Wird nach der Einrichtung geprüft",
       "gpu_ok": "Bereit",
       "gpu_cpu": "Nicht verfügbar, Facet nutzt die CPU",
-      "models_note": "Der erste Scan lädt außerdem die Modelle von Facet: 5 bis 20 GB, je nach Arbeitsspeicher Ihres Mac.",
+      "models_note": "Der erste Scan lädt außerdem die Modelle von Facet: 4 bis 16 GB, je nach Arbeitsspeicher Ihres Mac.",
       "low_disk": "Nur {gb} GB frei: Der erste Scan braucht Platz für die Modelle."
     },
     "folders": {
@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet konnte nicht prüfen, ob ein Scan läuft. Warten Sie auf das Ende aller Scans, beenden Sie Facet und installieren Sie das Update manuell.",
       "viewer_busy": "Facet startet oder beendet gerade seinen Viewer. Versuchen Sie es gleich noch einmal."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet aktualisiert Ihre Bibliothek. Das geschieht einmal und dauert bei einer großen Bibliothek einige Minuten. Danach öffnet diese Seite die Galerie.",
+    "running": "Die Vorschaubilder werden verschoben. Es geht nichts verloren, wenn Sie Facet beenden: Beim nächsten Start geht es dort weiter.",
+    "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
+    "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
+    "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."
   }
 }

@@ -32,8 +32,8 @@ libraries shot on 2-frame AEB.
 
 Panoramas are detected separately, in `utils.panorama`, on geometric evidence
 rather than on exposure. Both passes share the `sequence_*` columns but own
-disjoint sets of rows, each clearing and rewriting only its own
-`sequence_kind`, and each numbering its own sets from 1 -- so the identity of a
+disjoint sets of rows: each makes the labels of its own `sequence_kind`s match
+its result (`write_labels`) and numbers its own sets from 1 -- so the identity of a
 set is the pair `(sequence_kind, sequence_group_id)`, and every reader must
 filter by kind before grouping by id.
 """
@@ -370,7 +370,7 @@ def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: boo
             leads.append(lead['path'])
         # Paths are unique across bursts. Read the whole batch before changing
         # photos so the SELECT never sees its own writes.
-        # A no-op UPDATE still rewrites a photo's inline thumbnail. Usually
+        # A no-op UPDATE still rewrites a photo's inline embeddings. Usually
         # all leads are already correct when detection runs again.
         if leads:
             wanted = "path IN (" + ','.join('?' * len(leads)) + ")"
@@ -462,6 +462,33 @@ def resolve_runs(runs: list[dict[str, float]], photos_by_path: dict, forced: dic
     return resolved + forced_runs, applied_paths | evaluated_paths
 
 
+def write_labels(conn: sqlite3.Connection, kinds: tuple[str, ...],
+                 labels: dict[str, tuple[int | None, str | None, float | None, int]]) -> None:
+    """Make ``labels`` the only rows of ``kinds``, writing just the rows that differ.
+
+    The bracket and the panorama pass both write their sets here, each with its own ``kinds``.
+    A row of those kinds that is in no set any more loses its whole label, ``is_sequence_lead``
+    included, for a bracket too. An UPDATE that changes nothing still rewrites a photo's inline
+    embeddings, and nearly every label is already right when a pass runs again. The caller owns
+    the transaction, so a stop leaves the labels of the previous run whole.
+
+    Args:
+        conn: Connection holding the caller's transaction
+        kinds: The ``sequence_kind`` values the calling pass owns
+        labels: ``path`` to ``(group id, kind, ev offset, is_sequence_lead)``; the rows that lose
+            their label are added to it
+    """
+    marks = ','.join('?' * len(kinds))
+    for (path,) in conn.execute(f"SELECT path FROM photos WHERE sequence_kind IN ({marks})", kinds):
+        labels.setdefault(path, (None, None, None, 0))
+    written = conn.executemany(
+        "UPDATE photos SET sequence_group_id = ?, sequence_kind = ?, sequence_ev_offset = ?, "
+        "is_sequence_lead = ? WHERE path = ? AND (sequence_group_id IS NOT ? OR sequence_kind IS NOT ? "
+        "OR sequence_ev_offset IS NOT ? OR is_sequence_lead IS NOT ?)",
+        ((*label, path, *label) for path, label in labels.items())).rowcount
+    logger.info("Sequence labels (%s): %d rows changed", ', '.join(kinds), written)
+
+
 def detect_sequences(db_path, config_path=None):
     """Label exposure brackets across the library and centre each on its base frame.
 
@@ -516,22 +543,14 @@ def detect_sequences(db_path, config_path=None):
         forced_photos = {p['path']: p for p in _load_photos(conn, forced_only=True)} if forced else {}
         runs, applied_paths = resolve_runs(runs, forced_photos, forced)
 
-        # Scoped to this pass's own kind. Clearing every labelled row would wipe
+        # Scoped to this pass's own kind. Clearing the rows of every kind would wipe
         # the panorama pass's labels on each bracket run, and vice versa: the two
         # passes share these columns but own disjoint sets of rows.
-        conn.execute(
-            "UPDATE photos SET sequence_group_id = NULL, sequence_kind = NULL, "
-            "sequence_ev_offset = NULL WHERE sequence_kind = ?",
-            (BRACKET,),
-        )
         # Numbered from 1 within this kind; see the module docstring on why the
         # set identity is (sequence_kind, sequence_group_id) and not the id alone.
-        for group_id, run in enumerate(runs, start=1):
-            conn.executemany(
-                "UPDATE photos SET sequence_group_id = ?, sequence_kind = ?, "
-                "sequence_ev_offset = ?, is_sequence_lead = 0 WHERE path = ?",
-                [(group_id, BRACKET, offset, path) for path, offset in run.items()],
-            )
+        write_labels(conn, (BRACKET,), {
+            path: (group_id, BRACKET, offset, 0)
+            for group_id, run in enumerate(runs, start=1) for path, offset in run.items()})
 
         promoted, demoted = _promote_bracket_leads(conn, previously_promoted)
         # Only the forced rows this run actually wrote -- a skipped forced set's

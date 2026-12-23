@@ -4,7 +4,7 @@
 
 Facet 是一款本地的照片分析与选片引擎。它从美观度到人脸清晰度，在 9 个维度上为每张照片评分，然后让你通过网页照片库浏览、选片和整理。一切都在你自己的机器上运行，无需云服务、账号或 API 密钥。
 
-Facet 会关闭 Hugging Face 各库、ONNX Runtime 以及 Angular CLI（用于构建网页客户端）的使用情况统计。如果 `HF_HUB_DISABLE_TELEMETRY` 或 `ORT_DISABLE_TELEMETRY` 已有设置值，则予以保留。在 Windows 上，ONNX Runtime 只允许 Facet 屏蔽非必要事件：启动事件仍可能被写入，是否发送由 Windows 的诊断数据设置决定。Facet 仍会连接 Hugging Face、GitHub、Google 等主机下载模型，加载模型时也可能再次访问 Hugging Face。
+Facet 会关闭 Hugging Face 各库、ONNX Runtime、OpenVINO 以及 Angular CLI（用于构建网页客户端）的使用情况统计。已设置的值只有在允许统计时才会保留：`HF_HUB_DISABLE_TELEMETRY` 和 `ORT_DISABLE_TELEMETRY` 为 `0`、`false`、`no` 或 `off`，`OPENVINO_TELEMETRY_OPTOUT` 仅为 `0`。在 Windows 上，ONNX Runtime 只允许 Facet 屏蔽非必要事件：启动事件仍可能被写入，是否发送由 Windows 的诊断数据设置决定。Facet 仍会连接 Hugging Face、GitHub、Google 等主机下载模型，加载模型时也可能再次访问 Hugging Face。
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)

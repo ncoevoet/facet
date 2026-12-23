@@ -74,15 +74,16 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
   }
-  /** Renders and lets ngModel write its values, staying well inside the preview debounce so
-   *  consecutive edits coalesce into one request the way a user's quick typing does. */
-  async function settle() { fixture.detectChanges(); await new Promise(resolve => setTimeout(resolve)); fixture.detectChanges(); }
-  /** The debounced auto-preview: waits for its request rather than clicking anything. */
-  async function nextPreview() { return vi.waitFor(() => http.expectOne(PREVIEW_URL)); }
+  /** Renders and lets ngModel write its values without moving the fake clock, so consecutive
+   *  edits always coalesce into one request, however slow the machine. */
+  async function settle() { fixture.detectChanges(); await vi.advanceTimersByTimeAsync(0); fixture.detectChanges(); }
+  /** The debounced auto-preview: ends the debounce rather than clicking anything. */
+  async function nextPreview() { await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS); return http.expectOne(PREVIEW_URL); }
   async function flushPreview(body: object = preview) { const request = await nextPreview(); request.flush(body); await settle(); return request; }
-  /** Proves no preview request goes out, waiting past the debounce. */
-  async function noPreview() { await new Promise(resolve => setTimeout(resolve, PREVIEW_DEBOUNCE_MS + 100)); http.expectNone(PREVIEW_URL); }
-  afterEach(() => { try { http?.verify(); } finally { TestBed.resetTestingModule(); } });
+  /** Proves no preview request goes out, going past the debounce. */
+  async function noPreview() { await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS + 100); http.expectNone(PREVIEW_URL); }
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { try { http?.verify(); } finally { TestBed.resetTestingModule(); vi.useRealTimers(); } });
 
   it('previews the default one-hour shift on open, with no Preview button to click', async () => {
     await create();

@@ -504,6 +504,7 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -513,6 +514,7 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -522,6 +524,7 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -585,6 +588,7 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
 | `ram_cache_reserve_gb` | `4.0` (opcional, no está en el archivo incluido) | RAM (GB) que se deja libre junto a un modelo en caché con `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | Modelos PyIQA a ejecutar para este perfil (los cuatro perfiles ejecutan el conjunto completo) |
 | `profiles.*.saliency_enabled` | `true` (todos los perfiles) | Ejecutar la saliencia del sujeto BiRefNet para este perfil |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); ausente en legacy y 24gb | Modelos pequeños que permanecen en una tarjeta CUDA entre fragmentos; `[]` lo desactiva (véanse las notas) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | Modelo de embeddings SigLIP 2 NaFlex (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) o `"open_clip"` (heredado) |
 | `clip.embedding_dim` | `1152` | Dimensiones del embedding (1152 para SigLIP 2) |
@@ -608,6 +612,7 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
 
 Notas:
 - **`ram_cache_reserve_gb`:** un modelo se conserva solo mientras la RAM libre supere su tamaño más esta reserva. En una GPU CUDA ese tamaño es el de los pesos que ocupaba en la tarjeta; en CPU y Apple MPS es la RAM que el modelo necesita para ejecutarse ahí. Q-ReAlign se conserva en una GPU CUDA; en CPU y MPS, solo en el modo de licencia comercial. `"always"` omite la comprobación; `"never"` no almacena nada en caché. Debe ser un número >= 0, o el escaneo se detiene al inicio. Bajo presión de memoria, la caché libera primero el modelo que se necesitará más tarde (ver [Cómo funciona el modo multipase](#cómo-funciona-el-modo-multipase)).
+- **`keep_loaded`:** solo CUDA. Estos modelos permanecen en la tarjeta entre fragmentos en lugar de cargarse para cada uno. Solo pueden permanecer modelos del último paso: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. El primer fragmento carga todo como siempre y muestra lo que necesita cada paso. Los modelos permanecen solo mientras cada paso deje libre junto a ellos una décima parte de la tarjeta, como mínimo 1,5 GiB, y al empezar un dieciseisavo de la tarjeta más. Se consulta `nvidia-smi` después de cada paso, así que la memoria que usan otros programas cuenta. Si falta espacio, si `nvidia-smi` no responde, tras cualquier error de falta de memoria o si un modelo no se carga, se descargan de la memoria y cada fragmento vuelve a cargar sus modelos durante el resto del escaneo; el registro indica el motivo una vez. Las tarjetas de menos de 7 GB, la CPU y Apple MPS nunca conservan así un modelo en la tarjeta. Un paso que se queda sin memoria junto a ellos vuelve a empezar sin ellos. Las puntuaciones son las mismas en ambos casos.
 - **Umbrales de etiquetas y de búsqueda:** `tag_threshold_percent` controla el etiquetado (escaneo, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` es el valor predeterminado del control deslizante de búsqueda 0-50 % de la galería (`search_threshold_default` en `/api/config`). El valor `5` de SigLIP favorece la exhaustividad: en una muestra de 34 fotos conservó las 21 coincidencias verdaderas y dejó pasar 3 de 13 no coincidentes.
 
 **Búsqueda semántica y una biblioteca incrustada con un perfil distinto:** `GET /api/search` elige el codificador de texto y su `search_threshold_percent` a partir del bloque, `clip` o `clip_legacy`, que coincide con la dimensión de embedding *almacenada*, no con el `vram_profile` activo. Una biblioteca incrustada con CLIP de 768 dimensiones y explorada en una máquina 16gb busca, por tanto, con `clip_legacy`. Si la dimensión almacenada no coincide con ninguno de los dos bloques, se usa el bloque del perfil activo.
@@ -776,7 +781,7 @@ En `12gb`/`16gb`/`24gb` (estética con TOPIQ), `single-pass` registra una advert
 En vez de cargar todos los modelos a la vez, el modo multipase:
 
 1. Carga las imágenes en fragmentos de RAM (`ram_chunk_size` por defecto: 32)
-2. Para cada fragmento, ejecuta los modelos secuencialmente: cargar modelo → procesar fragmento → descargar modelo
+2. Para cada fragmento, ejecuta los modelos secuencialmente: cargar modelo → procesar fragmento → descargar modelo (en una GPU CUDA con suficiente memoria libre, los modelos de `keep_loaded` permanecen cargados)
 3. Combina los resultados en un pase de agregación final
 
 Cada imagen se decodifica una vez por fragmento y la comparten todos los pases. Los pases se agrupan para caber en la VRAM disponible, de modo que los VLM más grandes se ejecutan incluso en tarjetas pequeñas.
@@ -785,6 +790,7 @@ Cada imagen se decodifica una vez por fragmento y la comparten todos los pases. 
 - Un error de composición hace fallar solo esa foto. Se registra en `scan_failures` con la etapa `composition`; reintenta con `--retry-failed`.
 - En una GPU CUDA, un fragmento se decodifica mientras se cargan los siguientes modelos, cuando la memoria libre del host lo permite y `keep_in_ram` no es `"never"`. En caso contrario (y siempre en CPU y Apple MPS) se decodifica primero. Los resultados son idénticos en ambos casos. Una vez decodificado un chunk, el worker decodifica también las primeras fotos del siguiente mientras se ejecutan los modelos de este, tantas como permitan la memoria libre, el margen de commit de Windows y el umbral de crecimiento (ninguna en el primer chunk, con el autoajuste activado tras un chunk más corto que el intervalo del monitor de memoria, con `keep_in_ram: "never"` o cuando la caché de RAM no podría conservar los modelos del chunk); véase [COMMANDS.md](COMMANDS.md).
 - Cuando la memoria escasea antes de un fragmento, la caché de RAM libera primero el modelo que se necesitará más tarde y mantiene libre `ram_cache_reserve_gb`.
+- En una GPU CUDA, los etiquetadores Qwen3-VL y Qwen3.5 y la saliencia del sujeto preparan el siguiente lote de fotos en un hilo en segundo plano mientras la GPU procesa el actual, con un máximo de 512 MiB de RAM por encima de `ram_cache_reserve_gb`. Un lote con una foto muy grande (a partir de unos 77 MP) no se prepara por adelantado. Si queda menos RAM libre, tras un error de falta de memoria o si un modelo no se puede cargar, el resto del escaneo prepara un solo lote a la vez. La CPU, Apple MPS y `keep_in_ram: "never"` siempre lo hacen así. Los resultados son idénticos en ambos casos.
 - El resumen del escaneo informa de `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` y `Decode wall`.
 
 ### Comportamiento del autoajuste
@@ -861,7 +867,7 @@ Cómo se convierten los archivos RAW en píxeles. Facet usa dos perfiles:
 |--------|-----------------|-------------|
 | `bright` | `1.62` | Ganancia de exposición fija para cada demosaicado (`1.0` = el nivel propio de LibRaw; `1.62` ≈ el +0,7 EV de darktable) |
 | `prefer_embedded_preview` | `true` | Muestra la vista previa de la cámara cuando existe una; `false` demosaica todo (más lento, sin la curva tonal de la cámara) |
-| `preview_min_sensor_ratio` | `0.5` | Parte del sensor que debe cubrir una vista previa para que `/image` la use en lugar de demosaicar |
+| `preview_min_sensor_ratio` | `0.5` | Parte del sensor que debe cubrir una vista previa para que `/image` y el `/thumbnail` de 1920 px la usen en lugar de demosaicar; las miniaturas guardadas la ignoran. Cuando una vista previa JPEG lo cumple y un navegador la muestra como la imagen que Facet codificaría, `/image` envía el archivo de la cámara sin cambios, con sus metadatos; los álbumes compartidos siempre se recodifican |
 | `viewer_concurrency` | `3` | Máximo de demosaicados RAW simultáneos para `/image` y `/thumbnail` del visor, separado de `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Muestra las tomas de un horquillado sin corrección (sin vista previa, sin ganancia `bright`); ver [más abajo](#las-tomas-de-un-horquillado-se-representan-sin-corrección) |
 
@@ -884,7 +890,7 @@ Aumentar `bright` ilumina cada renderizado. Las métricas de exposición se muev
 Una foto cuyo `sequence_kind` es `bracket` o `hdr_panorama` se muestra sin vista previa de la cámara y sin ganancia `bright`. Ambas recortarían las altas luces que estás juzgando en un horquillado. Un `panorama` corriente no se ve afectado.
 
 Dónde se aplica:
-- `/image` (vista de detalle, lupa de comparación, lupa de descarte), renderizado al vuelo.
+- `/image` (vista de detalle ampliada, lupa de comparación, lupa de descarte) y `/thumbnail?size=1920` (vista de detalle ajustada), renderizados al vuelo.
 - Las tarjetas de galería y la cuadrícula de comparación, tras `--refresh-thumbnails`.
 - `GET /api/download` con `type=original`.
 
@@ -906,7 +912,7 @@ Solo dos cosas actualizan las miniaturas almacenadas:
 - **Un nuevo escaneo** reescribe la miniatura y el histograma, y siempre marca `1`.
 - **`--refresh-thumbnails`** reescribe las miniaturas RAW y marca `1` o `2` según el `sequence_kind` actual. Reconstruye todas las filas, así que vuelve a ejecutarlo tras un cambio de `bright` o un paso de `--detect-sequences`.
 
-La vista de detalle (`/image`) siempre está al día; la cuadrícula de la galería solo cambia tras una de las dos anteriores.
+La vista de detalle siempre está al día; la cuadrícula de la galería solo cambia tras una de las dos anteriores.
 
 La galería muestra un banner descartable que cuenta las fotos que siguen en el renderizado antiguo. Puede ir con hasta una hora de retraso; `python database.py --refresh-stats` lo actualiza de inmediato.
 
@@ -1290,7 +1296,7 @@ Ajustes de detección de rostros de InsightFace.
 | `min_face_size` | `20` | Tamaño mínimo del rostro en píxeles (solo InsightFace) |
 | `blink_ear_threshold` | `0.28` | Relación de aspecto del ojo (EAR) para la detección de parpadeos |
 | `min_faces_for_group` | `4` | Rostros mínimos para clasificar como retrato de grupo (recalculado con `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Opcional (ausente en el archivo incluido). Carga `landmark_3d_68` de InsightFace para la pose de la cabeza (yaw/pitch/roll); ~5MB, solo informativo |
+| `enable_3d_landmarks` | `false` | Opcional (ausente en el archivo incluido). Carga `landmark_3d_68` de InsightFace para la pose de la cabeza (yaw/pitch/roll); ~144 MB, solo informativo |
 | `eyes_closed_max` | `4.0` | Puntuación de ojos abiertos (0–10) igual o inferior a la cual el estudio de descarte marca un parpadeo (anillos de cara, control deslizante de ojos) |
 | `poor_expression_min` | `4.0` | Puntuación de sonrisa/expresión (0–10) por debajo de la cual el estudio marca una expresión débil |
 | `blendshapes.enabled` | `true` | Usa los blendshapes de MediaPipe para `eyes_open_score` / `smile_score` cuando está instalado; si no, la geometría de puntos de referencia |
@@ -1434,6 +1440,8 @@ Ajustes generales de etiquetado. El modelo de etiquetado se configura por perfil
 |---------|---------|-------------|
 | `enabled` | `true` | Activar el etiquetado |
 | `max_tags` | `5` | Máximo de etiquetas por foto |
+
+Los vectores de texto del vocabulario de etiquetas y de los prompts de los momentos narrativos, de la limpieza de basura y de las distorsiones se guardan en `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) y los reutilizan los escaneos posteriores (los de las distorsiones, las ejecuciones posteriores de `--recompute-distortions`) en la CPU y en las GPU CUDA (no en Apple MPS). Facet los vuelve a calcular cuando cambian el vocabulario, los prompts, el tokenizador, el modelo, el tipo de dispositivo o la versión de `torch`, `open_clip` o `transformers`, o si un archivo está dañado; se pueden borrar sin riesgo.
 
 **Nota:** El umbral de etiquetas de CLIP/SigLIP es `tag_threshold_percent` en el bloque del perfil activo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. La antigua clave `similarity_threshold_percent` ya no se lee. Si la habías personalizado, copia el valor a `tag_threshold_percent`; la carga de la configuración y `python facet.py --doctor` señalan la clave antigua.
 
@@ -1668,7 +1676,7 @@ Visualización y comportamiento de la galería web.
 | `tags_per_photo` | `4` | Etiquetas mostradas en las tarjetas |
 | `card_width_px` | `168` | Ancho de la tarjeta |
 | `image_width_px` | `160` | Ancho de la imagen |
-| `image_jpeg_quality` | `96` | Calidad JPEG para la conversión RAW/HEIF en `/api/download` y `/api/image` (1-100) |
+| `image_jpeg_quality` | `96` | Calidad JPEG para la conversión RAW/HEIF en `/api/download` y `/image` (1-100). No se aplica cuando `/image` envía sin cambios la vista previa de cámara de un archivo RAW (consulte `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Tamaño mínimo de miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Tamaño máximo de miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Tamaño de miniatura por defecto (px) |
@@ -1982,7 +1990,8 @@ Ajustes de rendimiento de la base de datos.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1993,6 +2002,7 @@ Ajustes de rendimiento de la base de datos.
 | `cache_size_mb` | `128` | Tamaño de la caché de SQLite |
 | `wal_checkpoint_minutes` | `30` | Opcional (ausente en el archivo incluido). Minutos entre los checkpoints WAL en segundo plano del visor; `0` los desactiva |
 | `slow_request_ms` | `1000` | Registra las solicitudes de la API del visor más lentas que esto (WARNING, marcador `SLOW`); `0` lo desactiva |
+| `viewer_model_idle_minutes` | `30` | Minutos sin uso tras los cuales el visor descarta un modelo cargado para la búsqueda, las descripciones, las críticas o la capa del sujeto, y libera su memoria. Iniciar un escaneo desde el visor descarta de inmediato los que no se usan. El siguiente uso vuelve a cargar el modelo (unos segundos). `0` mantiene todos los modelos cargados, también al iniciar un escaneo. Con varios `--workers`, cada proceso tiene sus propios modelos y un escaneo solo libera los del proceso que lo inicia |
 
 El checkpoint periódico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantiene pequeño el archivo WAL en instalaciones de larga duración; también se ejecuta un checkpoint en un cierre limpio.
 
@@ -2444,6 +2454,8 @@ Formato de `priors.rules`:
 - `boost`: `{moment: cantidad}`. Un momento ausente del vocabulario activo se omite.
 
 El desempate con VLM se ejecuta durante `--detect-moments` / `--recompute-moments`.
+
+Cada escaneo etiqueta solo sus fotos nuevas. El suavizado mira también hasta 24 fotos antes y después de ellas, y las que quedan en medio, y usa las que ya tienen etiqueta; así, las fotos nuevas de un evento importado en dos escaneos reciben las etiquetas que les daría uno solo. Las etiquetas de las fotos anteriores, también las contiguas a las nuevas, solo cambian con `--recompute-moments`. Las fotos sin fecha legible se suavizan solo entre ellas, dentro de una misma ejecución.
 
 > **Coste del relleno retroactivo de leyendas.** Los embeddings de leyenda se calculan una vez y se almacenan. Un escaneo codifica solo sus leyendas nuevas, pero el primer pase sobre una biblioteca existente codifica todas las leyendas: rápido en GPU, horas en CPU. Ejecuta `python facet.py --detect-moments` una vez (GPU recomendada); añade `--limit N` para probar primero con una muestra.
 

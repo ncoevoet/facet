@@ -24,7 +24,7 @@ Para fotos existentes sin rostros:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Solo fotos nuevas
-python facet.py --extract-faces-gpu-force        # Todas las fotos (elimina las existentes)
+python facet.py --extract-faces-gpu-force        # Todas las fotos (sustituye los rostros foto a foto)
 ```
 
 ### Paso 2: Agrupar rostros
@@ -349,7 +349,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Ambos comandos usan procesamiento en paralelo para mayor velocidad. La extracción de rostros y la regeneración de miniaturas guardan sus resultados por lotes. Un error de escritura en la base de datos detiene el trabajo y revierte el lote que falló, mientras que los lotes ya confirmados permanecen en la biblioteca. Para reanudar, vuelve a ejecutar `--extract-faces-gpu-incremental` si era una extracción o `--refill-face-thumbnails-incremental` si eran miniaturas.
+Ambos comandos usan procesamiento en paralelo para mayor velocidad. La extracción de rostros y la regeneración de miniaturas guardan sus resultados por lotes. Un error de escritura en la base de datos detiene el trabajo y revierte el lote que falló, mientras que los lotes ya confirmados permanecen en la biblioteca. Para reanudar, vuelve a ejecutar el mismo comando si era una extracción, o `--refill-face-thumbnails-incremental` si faltan miniaturas. `--refill-face-thumbnails-force` vuelve a empezar desde el principio; un rostro cuya foto no se puede leer conserva su miniatura actual. Un archivo RAW claramente más pequeño que al escanearlo, por ejemplo una copia a medias, cuenta como ilegible.
+
+`--extract-faces-gpu-force` sustituye los rostros de una foto, en una sola transacción, únicamente después de que su nueva detección haya tenido éxito, también cuando no encuentra ningún rostro. Por eso una ejecución detenida deja cada foto con sus rostros antiguos o con los nuevos; al ejecutarlo de nuevo empieza por la primera foto. Una foto que no se puede leer o analizar (unidad desconectada, archivo dañado, un RAW cortado como se indica arriba, una decodificación totalmente negra) conserva sus rostros y se cuenta y se nombra al final de la ejecución. Las fotos que Facet ha enviado a la papelera o ha movido, o que están marcadas como desaparecidas, se omiten y conservan sus rostros.
 
 ## Esquema de la base de datos
 
@@ -480,7 +482,7 @@ AdaFace (mejor agrupamiento de rostros borrosos o espontáneos) **aún no está 
   - `--cluster-faces-force` borra todas las asignaciones de rostros y elimina todas las personas, también las que tienen nombre, sea cual sea el modelo.
   - Para llevar una biblioteca al modelo activo, ejecuta `--extract-faces-gpu-force` (extractor permisivo en modo comercial; las personas con nombre se conservan) y luego `--cluster-faces-incremental`.
 - **Advertencias.** Un escaneo avisa cuando los rostros almacenados usan un modelo distinto del activo, y `--doctor` también lo informa. En modo comercial, `--doctor` enumera lo que un escaneo realmente carga (YuNet, SFace, Q-ReAlign, más OFIQ cuando `python-ofiq` está instalado). En CUDA, un escaneo avisa una vez cuando InsightFace se ejecuta en la CPU; consulta la sección ONNX Runtime de `--doctor` e [Instalación › ONNX Runtime para la detección de rostros](INSTALLATION.md#onnx-runtime-para-la-detección-de-rostros).
-- **Las personas con nombre sobreviven a la reextracción.** `--extract-faces-gpu-force` devuelve cada rostro redetectado a la persona con nombre cuyo cuadro de rostro antiguo se solapa con él (IoU >= 0.5, uno a uno). Los rostros sin correspondencia esperan a la siguiente ejecución de agrupamiento. Una ejecución interrumpida se reanuda en la siguiente extracción. Reescanear una foto conserva sus personas con nombre del mismo modo.
+- **Las personas con nombre sobreviven a la reextracción.** `--extract-faces-gpu-force` devuelve cada rostro redetectado a la persona con nombre cuyo cuadro de rostro antiguo se solapa con él (IoU >= 0.5, uno a uno). Los rostros sin correspondencia esperan a la siguiente ejecución de agrupamiento. La asignación se traslada en la misma transacción que los rostros, así que una ejecución detenida no pierde ninguna. Reescanear una foto conserva sus personas con nombre del mismo modo.
 - **Desconocido no es cero.** Sin MediaPipe, el analizador permisivo no puede medir los ojos, la sonrisa ni los parpadeos, así que se almacenan como NULL; los filtros y penalizaciones de parpadeo tratan NULL como «no es un parpadeo». Si falla el paso de rostros de una foto, `face_count`, `face_ratio` e `is_group_portrait` quedan en NULL y se conservan sus rostros almacenados; puntúa como si no tuviera rostro hasta que se reescanee.
 
 ## Resolución de problemas

@@ -453,7 +453,7 @@ class TestLibraryCountsLeaveOutGonePhotos:
         import api.types as types
 
         def totals():
-            monkeypatch.setattr(types, '_photo_types_cache', {'data': {}, 'expires': 0})
+            monkeypatch.setattr(types, '_photo_types_cache', {'data': {}})
             type_counts = self._json(edition_client, '/api/type_counts')['types']
             return (self._json(edition_client, '/api/photos/map/count')['count'],
                     next(t['count'] for t in type_counts if t['id'] == ''))
@@ -667,9 +667,6 @@ def test_the_scan_pipeline_clears_the_state_of_the_resolved_files_it_walked(tmp_
     """
     import cli_args
     import facet
-    import plugins
-    import processing.scorer
-    from config import ScoringConfig
     from PIL import Image
 
     real = tmp_path / 'real'
@@ -683,18 +680,12 @@ def test_the_scan_pipeline_clears_the_state_of_the_resolved_files_it_walked(tmp_
     class _Stop(Exception):
         pass
 
-    class _Scorer:
-        def __init__(self, db_path, config_path, multi_pass):
-            self.db_path, self.config = db_path, ScoringConfig(config_path, validate=False)
-
     calls = []
 
     def record(db_path, found_paths, dry_run):
         calls.append((db_path, list(found_paths), dry_run))
         raise _Stop
 
-    monkeypatch.setattr(processing.scorer, 'Facet', _Scorer)
-    monkeypatch.setattr(plugins, 'init_global_plugin_manager', lambda config: None)
     monkeypatch.setattr(facet, '_clear_found_file_state', record)
     args = cli_args.build_parser().parse_args([str(tmp_path / 'link'), '--db', db, '--config', str(config_path)])
     args.dry_run = dry_run

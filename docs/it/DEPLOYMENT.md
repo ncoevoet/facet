@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Installa le dipendenze (solo viewer)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Esporta il database leggero
@@ -236,10 +236,12 @@ Compila prima il client Angular ([Compilazione del client Angular](#compilazione
 poi sincronizza sul NAS:
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -339,7 +341,7 @@ un'immagine `arm64`. Su un NAS ARM o un Raspberry Pi, compila in locale con
 - Immagini, decompresse: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
   `docker pull` trasferisce meno, compresso.
-- Modelli: `legacy` 4,69 GB, `8gb` 4,69 GB, `12gb`/`16gb` 12,31 GB, `24gb` 17,09 GB
+- Modelli: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Dimensioni dei download](INSTALLATION.md#dimensioni-dei-download)).
 - `docker compose down -v` elimina i volumi dei modelli e impone un nuovo download.
 
@@ -357,20 +359,37 @@ ripubblica `latest` / `latest-cuda` / `latest-cuda-legacy` da `master` senza una
 `REQUIREMENTS_LOCK` (`requirements.legacy.restricted.lock.txt` per il lock legacy). Vedi
 [Installazione](INSTALLATION.md#installazione-commerciale-e-pacchetti-con-restrizioni).
 
-Per un'immagine piccola solo per il viewer (senza CUDA), compilane una slim. Ogni sorgente di `COPY` deve essere
-tracciato da git, ed è per questo che `scoring_config.json` non viene copiato; senza di esso il container
-funziona con i valori predefiniti in `config/`.
+Per un'immagine piccola solo per il viewer (senza CUDA), compilane una slim. `.dockerignore` esclude
+`client/dist/` e `scoring_config.json` dalla build: il primo stage compila il client
+e il container funziona con i valori predefiniti in `config/`.
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -545,9 +564,11 @@ lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpost
 ### Immagine riproducibile e autonoma
 
 - **Versioni fissate.** L'immagine si compila da `requirements.lock.txt`, un `pip freeze` di un
-  container validato senza `torch`/`torchvision` e `nvidia-*` (li fornisce la base CUDA).
-  Anche `kornia`, richiesto da BiRefNet, è fissato lì. Rigenera dopo un aggiornamento
-  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  container validato senza `torch`/`torchvision` e `nvidia-*` (li fornisce la base CUDA)
+  e senza gli strumenti di sviluppo che Facet non usa mai.
+  Anche `kornia`, richiesto da BiRefNet, è fissato lì; l'immagine CPU aggiunge le due versioni di OpenVINO di
+  `requirements.cpu.txt`. Rigenera dopo un aggiornamento
+  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **Clustering dei volti su GPU incluso.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permette ai profili GPU
   di eseguire il clustering sulla GPU (`face_clustering.use_gpu="auto"`). `legacy` e gli host senza CUDA
   eseguono il clustering su CPU.
@@ -575,7 +596,7 @@ compresse non sono ancora misurate.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
@@ -688,6 +709,30 @@ inutilizzabile).
 > avviso ma non può impedirlo: esegui i lavori sulla libreria da una macchina alla volta. NFS tra
 > client Linux va bene.
 
+### Aggiornamento dalla 1.33 o precedente
+
+Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione o
+`python database.py` che apre un database più vecchio le sposta, una volta sola. Per 127.000 foto
+(15 GB) ci sono voluti 2 min 15 s su un SSD; un disco rigido o un'unità di rete richiedono più tempo.
+
+1. **Ferma tutti i viewer e le scansioni** che usano il database, su ogni macchina.
+2. **Copia il database.** Un Facet precedente non può più scansionare una libreria aggiornata e la mostra
+   senza miniature: per tornare indietro serve quella copia.
+3. Esegui `python database.py`, oppure avvia il nuovo viewer.
+
+- **Spazio su disco:** accanto al database devono essere liberi 30 KB per foto più 256 MB. Con meno,
+  non viene spostata alcuna miniatura e il log indica quanto serve.
+- **Nel frattempo** il viewer mostra una pagina di avanzamento e non risponde ad altro. `/health` riporta
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
+  `progress` in percentuale).
+- **Interrotto?** Il prossimo avvio riprende da lì.
+- **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
+  come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
+  aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:
+  copia prima il database.
+- **I database esportati per il viewer** si aggiornano allo stesso modo, dal proprio viewer o con
+  `python database.py --db <file>`. Fino ad allora un `--export-viewer-db` incrementale li rifiuta.
+
 ### Avvio del viewer e indici della galleria
 
 Il primo avvio dopo un aggiornamento dalla 1.20 costruisce gli indici della galleria mancanti
@@ -713,9 +758,7 @@ Se invece li costruisce il viewer:
 - Con `--workers N`, un worker costruisce e gli altri servono.
 - In Docker, il `start_period` di 30 s dell'healthcheck non richiede modifiche: `/health` risponde durante la costruzione.
 
-Su SQLite precedente alla 3.48.0 (l'immagine CPU include la 3.46.1), il rilevamento dei panorami non può leggere
-dal solo nuovo indice; la sua velocità lì non è stata misurata. Su un SQLite diverso dalla 3.51,
-le foto con timestamp identici possono essere raggruppate in modo diverso al primo passaggio delle raffiche dopo
+Su un SQLite diverso dalla 3.51, le foto con timestamp identici possono essere raggruppate in modo diverso al primo passaggio delle raffiche dopo
 l'aggiornamento (vedi il CHANGELOG).
 
 > **Attenzione:** copia o sostituisci il database solo dopo aver fermato il viewer. Mentre gira,

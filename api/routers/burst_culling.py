@@ -34,7 +34,7 @@ from api.db_helpers import (
     get_preference_columns,
     trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
-    select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
+    scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
     is_file_state_available, on_disk_where,
     SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
     KEEP_WHOLE_SET_KINDS, HIDE_BURSTS_SQL,
@@ -42,8 +42,10 @@ from api.db_helpers import (
 from api.similarity_groups import _get_similarity_config, _lone_in_burst_sql, compute_similarity_groups
 from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBody
 from processing.burst_score import burst_weights_from_config, compute_burst_score
+from db.connection import select_in_chunks
 from db.stats_cache import cache_stats_best_effort
 from utils.date_utils import parse_date
+from db.thumbnails import thumbnail_sql
 from db.sequence_overrides import (
     clear_sequence_overrides, existing_group_key, set_sequence_overrides,
 )
@@ -1664,7 +1666,7 @@ def api_culling_group_subjects(
         vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
-            f"SELECT path, thumbnail, subject_bbox, subject_sharpness, subject_prominence "
+            f"SELECT path, {thumbnail_sql()} AS thumbnail, subject_bbox, subject_sharpness, subject_prominence "
             f"FROM photos WHERE path IN ({{placeholders}}) AND {vis_sql}",
             paths, after=vis_params,
         ))
@@ -3610,8 +3612,8 @@ def override_sequence_group(
     moving subject are the same measurement, so a residual error rate is
     inherent and this is how it is corrected. The correction lands in
     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-    clears and rewrites ``photos.sequence_*`` at the start of every run and
-    would erase it.
+    makes ``photos.sequence_*`` match its own result on every run and would
+    erase it.
 
     A forced ``bracket`` is gated here on the same ladder rule the detection
     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs

@@ -40,13 +40,14 @@ from api.db_helpers import (
     hide_toggle_params,
     split_photo_tags, attach_person_data_async, sanitize_float_values,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
-    build_photo_select_columns, album_filter_clause,
+    build_photo_select_columns, album_filter_clause, folder_filter_clause,
     format_date, to_exif_date, paginate, person_unnamed_clause,
 )
 from api.routers.search import semantic_candidates
+from api.page_query import expanded_order_by, page_builder, page_order_by, plan_page
 from api.top_picks import get_top_picks_score_sql, get_top_picks_threshold, with_top_picks_alias
 from api.types import (
-    VALID_SORT_COLS, TYPE_FILTERS, normalize_params, get_photo_types, order_by_clause,
+    VALID_SORT_COLS, TYPE_FILTERS, normalize_params, get_photo_types,
     JUNK_ANY, JUNK_NOT_JUNK,
     SEQUENCE_OVERRIDE_FORCED, SEQUENCE_OVERRIDE_SUPPRESSED, SEQUENCE_OVERRIDE_VALUES,
 )
@@ -765,11 +766,10 @@ def _apply_date_album_geo_filters(where_clauses, sql_params, params, *, logical=
         except (ValueError, TypeError):
             pass
 
-    if params.get('path_prefix'):
-        norm_prefix = params['path_prefix'].replace('\\', '/').rstrip('/') + '/'
-        escaped = norm_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-        where_clauses.append("REPLACE(photos.path, '\\', '/') LIKE ? ESCAPE '\\'")
-        sql_params.append(escaped + '%')
+    folder_sql, folder_params = folder_filter_clause(params.get('path_prefix'))
+    if folder_sql:
+        where_clauses.append(folder_sql)
+        sql_params.extend(folder_params)
 
 
 def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *, stack_owner=None, include_stacks=True, hierarchy_available=None, logical=False, single_photo=False):
@@ -1138,9 +1138,10 @@ async def api_photo_set(
 @router.get("/api/type_counts", response_model=PhotoTypeCountsResponse, response_model_exclude_unset=True)
 def api_type_counts(
     hide_toggles: dict = Depends(hide_toggle_params),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Get photo type counts for sidebar."""
+    """Get photo type counts for sidebar, of one folder when ``path_prefix`` is set."""
     user_id = user.user_id if user else None
     types = get_photo_types(
         hide_toggles['hide_blinks'] in ('1', 'true'),
@@ -1148,7 +1149,8 @@ def api_type_counts(
         hide_toggles['hide_duplicates'] in ('1', 'true'),
         hide_toggles['hide_brackets'] in ('1', 'true'),
         hide_toggles['hide_panoramas'] in ('1', 'true'),
-        user_id=user_id
+        user_id=user_id,
+        path_prefix=path_prefix,
     )
     return {'types': types}
 
@@ -1182,16 +1184,19 @@ def _prepare_gallery_params(qp: dict):
     return gallery_params, params
 
 
+def _sort_column(params: dict) -> str:
+    return params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate'
+
+
 def _resolve_order_by(params: dict) -> str:
     """Build the ORDER BY clause matching the gallery's sort semantics.
 
     The nullable columns (``api.types.NULLABLE_SORT_COLS``) and the missing or
     invalid ``shutter_speed`` values always sink; the clause itself lives in
-    ``api.types.order_by_clause``, shared with the albums.
+    ``api.page_query.page_order_by``, shared with the smart albums.
     """
-    sort_col = params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate'
     sort_dir = 'ASC' if params['dir'] == 'ASC' else 'DESC'
-    return order_by_clause(sort_col, sort_dir, 'path ASC')
+    return page_order_by(_sort_column(params), sort_dir)
 
 
 def _raise_422_for_invalid_gallery_params(exc: ValidationError, log: logging.Logger,
@@ -1244,7 +1249,6 @@ async def api_select_bottom_percent(
     except ValidationError as e:
         _raise_422_for_invalid_gallery_params(e, logger, "Selection parameter validation failed: %s")
 
-    order_by_clause = _resolve_order_by(params)
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
@@ -1260,19 +1264,21 @@ async def api_select_bottom_percent(
             if cut <= 0:
                 return {"total": total, "keep": keep, "cut": 0, "truncated": False, "paths": []}
 
-            # top_picks_score is a computed SELECT alias (not a column); learned_score
-            # is now a denormalized photos column, so only top_picks needs injecting.
-            select_cols = with_top_picks_alias(["path"], 'top_picks_score' in order_by_clause)
             limit = min(cut, _SELECT_BOTTOM_MAX)
             # Offset to the bottom of the ranking so a capped selection returns the
             # WORST `limit` photos, not the best of the cut. When not truncated
             # (limit == cut) this equals `keep`, so the whole cut is returned.
             offset = total - limit
-            query = (
-                f"SELECT {', '.join(select_cols)} FROM {from_clause}{where_str} "
-                f"ORDER BY {order_by_clause} LIMIT ? OFFSET ?"
-            )
-            cur = await conn.execute(query, all_params + [limit, offset])
+
+            def build(where, order_by, ranked=False):
+                # Only the path is read, so ranking the rows first would save nothing.
+                return (f"SELECT path FROM {from_clause}{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                        [*all_params, limit, offset])
+
+            query, values = await plan_page(
+                conn, build, where_str, expanded_order_by(_resolve_order_by(params), user_id),
+                _sort_column(params), total, limit, offset, user_id)
+            cur = await conn.execute(query, values)
             rows = await cur.fetchall()
             await cur.close()
             paths = [r['path'] for r in rows]
@@ -1403,10 +1409,8 @@ async def api_photos_paths(
     """Every path in the current gallery view, for a whole-view selection.
 
     Unordered: the client builds a Set from these, so an ORDER BY would sort
-    the entire view for nothing (and would drag in the ``top_picks_score``
-    SELECT alias that the ranked percentile selection needs). ``total`` is
-    ``len(paths)``, never a cached count, so the two halves of the payload
-    cannot disagree.
+    the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+    count, so the two halves of the payload cannot disagree.
 
     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
     the count and the cap, never truncated. There is no fallback and no partial
@@ -1574,7 +1578,7 @@ async def api_photos(
     per_page = gallery_params.per_page
 
     relevance = params['sort'] == RELEVANCE_SORT
-    sort_col = RELEVANCE_SORT if relevance else (params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate')
+    sort_col = RELEVANCE_SORT if relevance else _sort_column(params)
     order_by_clause = 'sem.pos ASC' if relevance else _resolve_order_by(params)
     semantic_q, semantic_threshold = _semantic_params(qp)
     if relevance and semantic_q is None:
@@ -1693,12 +1697,21 @@ async def api_photos(
                     page_where = f"{base_where} AND {_RELEVANCE_CLAUSE}" if base_where else f" WHERE {_RELEVANCE_CLAUSE}"
                     descending = params['dir'] != 'ASC'
                     page_params = [candidates.ordered_json(descending)] + all_params[:-1]
+
                 if display:
-                    query, page_values = display.page_query(
-                        select_cols, page_from, page_where, page_params, order_by_clause, per_page, offset)
+                    # The stack projection has no ranked form: such a page is sorted in full.
+                    def build_page(where, order_by, ranked=False):
+                        return display.page_query(
+                            select_cols, page_from, where, page_params, order_by, per_page, offset)
                 else:
-                    query = f"SELECT {', '.join(select_cols)} FROM {page_from}{page_where} ORDER BY {order_by_clause} LIMIT ? OFFSET ?"
-                    page_values = page_params + [per_page, offset]
+                    build_page = page_builder(select_cols, page_from, page_params, per_page, offset, user_id)
+
+                if relevance or logical:
+                    query, page_values = build_page(page_where, order_by_clause)
+                else:
+                    query, page_values = await plan_page(
+                        conn, build_page, page_where, order_by_clause, sort_col, photo_total, per_page, offset,
+                        user_id)
                 cur = await conn.execute(query, page_values)
                 rows = await cur.fetchall()
                 await cur.close()

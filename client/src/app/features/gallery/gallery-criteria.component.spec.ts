@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { NavigationCancel, NavigationCancellationCode, NavigationEnd, NavigationStart, Router, Event } from '@angular/router';
 import { of, Subject } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
@@ -16,7 +16,8 @@ function createCriteria(edition = false) {
  const navigation = new Subject<Event>();
  const filtersSignal=signal<GalleryFilters>({...DEFAULT_FILTERS});
  const personsSignal=signal<{id:number;name:string|null}[]>([]);
- const mockStore={filters:filtersSignal, persons:personsSignal, config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
+ const folderPersonsSignal=signal<{id:number;name:string|null}[]>([]);
+ const mockStore={filters:filtersSignal, persons:personsSignal, knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
  const mockRouter={events:navigation,navigate:vi.fn(),navigateByUrl:vi.fn()};
  const authStatus=signal<object|null>(null);
  const api = { get: vi.fn(() => of([])), post: vi.fn(() => of({})) };
@@ -29,7 +30,7 @@ function createCriteria(edition = false) {
  {provide:I18nService,useValue:{t:(key:string)=>key,translations:signal({}),lang:signal('en'),locale:signal('en')}},
  ]});
  const fixture=TestBed.createComponent(GalleryCriteriaComponent);
- return {app:fixture.componentInstance,fixture,filtersSignal,personsSignal,mockStore,mockRouter,navigation,api,authStatus};
+ return {app:fixture.componentInstance,fixture,filtersSignal,personsSignal,folderPersonsSignal,mockStore,mockRouter,navigation,api,authStatus};
 }
 afterEach(()=>TestBed.resetTestingModule());
 describe('zero-star quick refinement', () => {
@@ -232,6 +233,13 @@ describe('activeFilterChips', () => {;
       filtersSignal.set({ ...DEFAULT_FILTERS, person_id: '2' });
       const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'person_2');
       expect(chip?.value).toBe('#2');
+    });
+
+    it('names a person chip that only the folder list holds', () => {
+      const { app, filtersSignal, folderPersonsSignal } = createCriteria();
+      folderPersonsSignal.set([{ id: 7, name: 'Folder Fay' }]);
+      filtersSignal.set({ ...filtersSignal(), person_id: '7' });
+      expect((app as any).activeFilterChips().find((c: any) => c.id === 'person_7')?.value).toBe('Folder Fay');
     });
 
     it('falls back to #pid when person is not in persons list', () => {

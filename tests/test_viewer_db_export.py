@@ -6,6 +6,8 @@ reach already-exported photos).
 """
 
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -16,6 +18,9 @@ from PIL import Image
 
 from db.maintenance import export_viewer_db
 from db.schema import init_database
+from db.thumbnails import ThumbnailMoveError, get_thumbnail, move_pending_at
+from tests._released_library import PHOTOS, make_released_library, photo_path, thumbnail
+from tests.conftest import insert_photo
 from utils.histogram import HISTOGRAM_BLOB_SIZE, pack_histogram
 
 _A = '/photos/a.jpg'
@@ -35,11 +40,8 @@ def _make_source_db(path):
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA foreign_keys = ON")
     for p in (_A, _B):
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail, star_rating, is_favorite, is_rejected) "
-            "VALUES (?, ?, ?, 0, 0, 0)",
-            (p, p.rsplit('/', 1)[-1], _thumb_bytes()),
-        )
+        insert_photo(conn, {'path': p, 'filename': p.rsplit('/', 1)[-1], 'thumbnail': _thumb_bytes(),
+                            'star_rating': 0, 'is_favorite': 0, 'is_rejected': 0})
     conn.commit()
     conn.close()
 
@@ -100,8 +102,8 @@ def test_ignored_detections_export_without_vectors_and_local_undo_survives_old_s
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (image, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': image, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,landmark_2d_106,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,?,?,10,10,60,60)', (image, b'private-recognition-vector', b'private-landmarks'))
         key = ignore_detection(conn, conn.execute('SELECT * FROM faces').fetchone(), detection_source(read_frame(image)))
@@ -149,8 +151,8 @@ def test_local_undo_covered_by_another_face_keeps_the_undo_and_does_not_fail_the
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
         conn.row_factory = sqlite3.Row
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (image, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': image, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      "VALUES (?,0,X'',10,10,60,60)", (image,))
         key = ignore_detection(conn, conn.execute('SELECT * FROM faces').fetchone(), detection_source(read_frame(image)))
@@ -183,8 +185,8 @@ def test_mapped_original_keeps_viewer_local_ignore_and_offline_refresh_refuses_b
     path = '/offhost-library/advert.jpg'
     mapping = {'/offhost-library': str(physical)}
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (path, 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': path, 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,X\'\',10,10,60,60)', (path,))
     export_viewer_db(src, out, verbose=False)
@@ -212,8 +214,8 @@ def test_incremental_export_ignores_the_viewer_hosts_configured_path_mapping(tmp
     image = tmp_path / 'advert.jpg'
     Image.new('RGB', (100, 80), 'red').save(image)
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail,image_width,image_height) VALUES (?, ?, ?,100,80)',
-                     (str(image), 'advert.jpg', _thumb_bytes()))
+        insert_photo(conn, {'path': str(image), 'filename': 'advert.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
         conn.execute('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
                      'VALUES (?,0,X\'\',10,10,60,60)', (str(image),))
     export_viewer_db(src, out, verbose=False)
@@ -443,10 +445,8 @@ def test_incremental_export_carries_the_histogram_to_new_and_existing_photos(tmp
     sconn = sqlite3.connect(src)
     sconn.execute("UPDATE photos SET histogram_data = ? WHERE path = ?",
                   (sqlite3.Binary(_spike_histogram(7)), _A))
-    sconn.execute(
-        "INSERT INTO photos (path, filename, thumbnail, histogram_data) VALUES (?, ?, ?, ?)",
-        ('/photos/c.jpg', 'c.jpg', _thumb_bytes(), sqlite3.Binary(_spike_histogram(9))),
-    )
+    insert_photo(sconn, {'path': '/photos/c.jpg', 'filename': 'c.jpg', 'thumbnail': _thumb_bytes(),
+                         'histogram_data': sqlite3.Binary(_spike_histogram(9))})
     sconn.commit()
     sconn.close()
 
@@ -895,8 +895,7 @@ def test_logical_assets_full_and_repeated_export_preserve_viewer_authority(tmp_p
     _make_source_db(src)
     raw = '/photos/a.CR2'
     with sqlite3.connect(src) as conn:
-        conn.execute('INSERT INTO photos(path,filename,thumbnail) VALUES (?,?,?)',
-                     (raw, 'a.CR2', _thumb_bytes()))
+        insert_photo(conn, {'path': raw, 'filename': 'a.CR2', 'thumbnail': _thumb_bytes()})
         key = assets.create(conn, [_A, raw], _A, visibility_sql='1=1')
         conn.execute('INSERT INTO logical_asset_imports VALUES (?,?,?)', (key, 'private-source-receipt', '["private-source-history"]'))
     export_viewer_db(src, out, verbose=False)
@@ -950,8 +949,8 @@ def test_logical_review_export_preserves_viewer_edits_and_omits_retired_history(
                               visibility_sql='1=1', file_labels=data, input_token=state['input_token'])
 
     with sqlite3.connect(src) as conn:
-        conn.executemany('INSERT INTO photos(path,filename,thumbnail,star_rating) VALUES (?,?,?,?)',
-                         [(raw, 'a.CR2', _thumb_bytes(), 2), (other_raw, 'b.CR2', _thumb_bytes(), 1)])
+        for path, name, rating in ((raw, 'a.CR2', 2), (other_raw, 'b.CR2', 1)):
+            insert_photo(conn, {'path': path, 'filename': name, 'thumbnail': _thumb_bytes(), 'star_rating': rating})
         conn.execute('UPDATE photos SET star_rating=5 WHERE path=?', (_A,))
         key = assets.create(conn, [_A, raw], _A, visibility_sql='1=1')
         review.seed(conn, key, _A, 1, visibility_sql='1=1')
@@ -1036,3 +1035,190 @@ def test_logical_history_receipts_stay_private_and_viewer_history_survives_reexp
     with sqlite3.connect(out) as conn:
         assert conn.execute("SELECT owner,kind FROM organization_history").fetchall() == [('private-viewer-logical-history-actor', 'logical_review')]
     assert b'private-logical-source-history-actor' not in Path(out).read_bytes()
+
+
+def _thumbnail_sizes(path):
+    with sqlite3.connect(path) as conn:
+        return {row[0]: row[1:] for row in conn.execute(
+            'SELECT p.path, p.thumbnail_bytes, length(t.thumbnail) FROM photos p '
+            'LEFT JOIN photo_thumbnails t ON t.photo_path = p.path')}
+
+
+def test_full_export_of_a_released_library_carries_its_thumbnails_and_leaves_it_alone(tmp_path):
+    src, out = str(tmp_path / 'released.db'), str(tmp_path / 'viewer.db')
+    make_released_library(src)
+    export_viewer_db(src, out, verbose=False)
+    stored = {photo_path(i): thumbnail(i) for i in range(1, PHOTOS + 1) if thumbnail(i) is not None}
+    assert len(stored) == 20
+    with sqlite3.connect(out) as conn:
+        assert dict(conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails')) == stored
+        assert get_thumbnail(conn, photo_path(5)) is None
+    assert move_pending_at(src)
+
+
+@pytest.mark.parametrize('released', ['source', 'output'])
+def test_incremental_export_refuses_a_database_that_was_never_upgraded(tmp_path, released):
+    src, out = str(tmp_path / 'scan.db'), str(tmp_path / 'viewer.db')
+    (make_released_library if released == 'source' else _make_source_db)(src)
+    (make_released_library if released == 'output' else _make_source_db)(out)
+    before = Path(out).read_bytes()
+    with pytest.raises(ThumbnailMoveError):
+        export_viewer_db(src, out, verbose=False)
+    assert Path(out).read_bytes() == before
+
+
+def test_incremental_export_keeps_thumbnail_sizes_in_step(tmp_path):
+    src, out = str(tmp_path / 'scan.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, thumbnail_size=320, verbose=False)
+    with sqlite3.connect(src) as conn:
+        insert_photo(conn, {'path': '/photos/c.jpg', 'filename': 'c.jpg', 'thumbnail': _thumb_bytes()})
+    export_viewer_db(src, out, thumbnail_size=320, verbose=False)
+    sizes = _thumbnail_sizes(out)
+    assert set(sizes) == {_A, _B, '/photos/c.jpg'}
+    assert all(recorded and recorded == actual for recorded, actual in sizes.values()), sizes
+
+
+def _reference_downsize(blob):
+    """The serial shrink of one picture at 320 px, written out to pin the exported bytes."""
+    img = Image.open(BytesIO(blob))
+    if max(img.size) <= 320:
+        return blob
+    img.thumbnail((320, 320), Image.Resampling.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, format='JPEG', quality=80)
+    return buf.getvalue()
+
+
+# Pages of 4: corrupt pictures in the middle and at the end of a page, one small
+# enough to be kept as it is, and three pages in all.
+_PAGED_CORRUPT = {1: b'not a JPEG', 3: b'', 7: b'also not a JPEG'}
+
+
+def _paged_picture(i, corrupt=_PAGED_CORRUPT):
+    if i in corrupt:
+        return corrupt[i]
+    buf = BytesIO()
+    edge = 200 if i == 5 else 640
+    Image.effect_noise((edge, edge - i), 40).convert('RGB').save(buf, format='JPEG', quality=85)
+    return buf.getvalue()
+
+
+def _add_paged_photos(path, names, corrupt=_PAGED_CORRUPT):
+    pictures = {}
+    with sqlite3.connect(path) as conn:
+        for i, name in names:
+            photo = f'/paged/{name}.jpg'
+            pictures[photo] = _paged_picture(i, corrupt)
+            insert_photo(conn, {'path': photo, 'filename': f'{name}.jpg', 'thumbnail': pictures[photo]})
+            conn.execute("INSERT INTO faces(photo_path,face_index,embedding,face_thumbnail) VALUES (?,0,X'',?)",
+                         (photo, None if i == 6 else pictures[photo]))
+    return pictures
+
+
+def _exported_pictures(path):
+    with sqlite3.connect(path) as conn:
+        photos = dict(conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails'))
+        faces = dict(conn.execute('SELECT photo_path, face_thumbnail FROM faces'))
+    return photos, faces
+
+
+def _expected(pictures, corrupt=_PAGED_CORRUPT):
+    broken = set(corrupt.values())
+    photos = {path: blob if blob in broken else _reference_downsize(blob) for path, blob in pictures.items()}
+    faces = {path: None if path.endswith('/06.jpg') else blob for path, blob in photos.items()}
+    return photos, faces
+
+
+def test_full_export_shrinks_every_page_like_the_serial_loop(tmp_path, monkeypatch, caplog):
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    init_database(src)
+    pictures = _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)])
+    # A gap in the rowids, as deleted photos leave one.
+    with sqlite3.connect(src) as conn:
+        conn.execute('PRAGMA foreign_keys = ON')
+        conn.execute("DELETE FROM photos WHERE path = '/paged/08.jpg'")
+    del pictures['/paged/08.jpg']
+    monkeypatch.setattr(maintenance, '_EXPORT_BATCH_SIZE', 4)
+
+    with caplog.at_level('WARNING', logger='facet.db_maintenance'):
+        export_viewer_db(src, out, verbose=False)
+
+    assert _exported_pictures(out) == _expected(pictures)
+    warnings = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Skipping corrupt')]
+    with sqlite3.connect(out) as conn:
+        face_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM faces WHERE photo_path IN ('/paged/01.jpg','/paged/03.jpg','/paged/07.jpg') ORDER BY id")]
+    assert warnings == [f'Skipping corrupt thumbnail for /paged/{i:02}.jpg' for i in (1, 3, 7)] + \
+        [f'Skipping corrupt face thumbnail {face_id}' for face_id in face_ids]
+
+
+@pytest.mark.parametrize('cap', [256 * 1024 * 1024, 1])
+def test_incremental_export_shrinks_new_pictures_like_the_serial_loop(tmp_path, monkeypatch, cap):
+    """A cap of 1 leaves all pages but the first to be shrunk under the writer lock."""
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, verbose=False)
+    pictures = _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)], corrupt={})
+    monkeypatch.setattr(maintenance, '_EXPORT_BATCH_SIZE', 4)
+    monkeypatch.setattr(maintenance, '_PREPARED_THUMBNAIL_CAP', cap)
+
+    export_viewer_db(src, out, verbose=False)
+
+    photos, faces = _exported_pictures(out)
+    expected_photos, expected_faces = _expected(pictures, corrupt={})
+    assert {path: photos[path] for path in pictures} == expected_photos
+    assert faces == expected_faces
+
+
+def test_incremental_export_names_the_first_corrupt_new_thumbnail(tmp_path):
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, verbose=False)
+    _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)])
+
+    with pytest.raises(ValueError, match=r'Cannot export thumbnail for /paged/01\.jpg'):
+        export_viewer_db(src, out, verbose=False)
+
+
+def test_picture_pool_drops_queued_pictures_on_ctrl_c(monkeypatch):
+    from db import picture_pool
+    monkeypatch.setattr(picture_pool, '_WORKERS', 1)
+    started, queued, shrunk = threading.Event(), [], []
+
+    def shrink(number):
+        started.set()
+        deadline = time.monotonic() + 1
+        while not (queued and queued[-1].cancelled()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        shrunk.append(number)
+
+    with pytest.raises(KeyboardInterrupt), picture_pool.picture_pool() as pool:
+        queued.extend(pool.submit(shrink, number) for number in range(3))
+        assert started.wait(10)
+        raise KeyboardInterrupt
+
+    assert shrunk == [0]
+
+
+@pytest.mark.parametrize('error', [RuntimeError, KeyboardInterrupt])
+def test_full_export_stops_its_shrink_threads_on_an_error(tmp_path, monkeypatch, error):
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    shrinking = []
+
+    def fail(*args):
+        shrinking.append(threading.current_thread())
+        raise error('shrink failed')
+
+    monkeypatch.setattr(maintenance, '_downsized_jpeg', fail)
+
+    with pytest.raises(error, match='shrink failed'):
+        export_viewer_db(src, out, verbose=False)
+
+    assert shrinking and threading.current_thread() not in shrinking
+    assert not any(thread.is_alive() for thread in shrinking)
+    assert not Path(out).exists()

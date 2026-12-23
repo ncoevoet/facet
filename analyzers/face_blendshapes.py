@@ -28,6 +28,7 @@ from packaging.version import Version
 
 from models.weights import download_weights, pretrained_model_path
 from utils.image_transforms import padded_face_bbox
+from utils.prepare_ahead import note_error
 
 #: Newest release known to be free of Google's usage-statistics uploader (google-ai-edge/mediapipe#6291).
 MEDIAPIPE_PIN = "0.10.33"
@@ -231,6 +232,7 @@ class BlendshapeScorer:
                 self._landmarker = vision.FaceLandmarker.create_from_options(options)
                 return True
             except Exception as e:
+                note_error(e)
                 self._load_failed = True
                 if isinstance(e, ModuleNotFoundError) and e.name == 'mediapipe':
                     # Optional, and absent by design in the macOS app, whose users can't run pip.
@@ -287,6 +289,7 @@ class BlendshapeScorer:
                 pose = pose_from_matrix(matrixes[0])
             return eyes_open, smile, names, landmarks, pose
         except Exception as e:
+            note_error(e)
             logger.debug("Blendshape scoring failed: %s", e)
             return None
 

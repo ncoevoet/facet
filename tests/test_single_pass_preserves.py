@@ -26,6 +26,7 @@ pytest.importorskip("imagehash")
 pytest.importorskip("cv2")
 
 from db import init_database, get_connection
+from db.thumbnails import thumbnail_sql
 from processing.multi_pass import ChunkedMultiPassProcessor
 from processing.scorer import Facet, _load_image_modules
 
@@ -226,7 +227,7 @@ def test_new_photo_gets_row_with_computed_columns_and_thumbnail(seeded, tmp_path
 
     with get_connection(db, row_factory=True) as conn:
         row = conn.execute(
-            "SELECT subject_sharpness, subject_bbox, thumbnail, scanned_at, "
+            f"SELECT subject_sharpness, subject_bbox, {thumbnail_sql()} AS thumbnail, scanned_at, "
             "aesthetic, face_count FROM photos WHERE path=?", (newpath,),
         ).fetchone()
         assert row is not None
@@ -289,10 +290,10 @@ def test_full_rescan_clears_decline_even_when_scan_fingerprint_is_identical(seed
     result['face_quality_iqa'] = None
     facet.save_photos_batch([result])
     with get_connection(db, row_factory=False) as conn:
-        before = conn.execute('SELECT scanned_at, thumbnail FROM photos WHERE path=?', (path,)).fetchone()
-        conn.execute("INSERT INTO iqa_declined SELECT path,'topiq_nr_face',scanned_at || '|' || length(thumbnail) FROM photos WHERE path=?", (path,))
+        before = conn.execute(f'SELECT scanned_at, {thumbnail_sql()} FROM photos WHERE path=?', (path,)).fetchone()
+        conn.execute("INSERT INTO iqa_declined SELECT path,'topiq_nr_face',scanned_at || '|' || thumbnail_bytes FROM photos WHERE path=?", (path,))
         conn.commit()
     facet.save_photos_batch([_scored_result(path) | {'face_quality_iqa': None}])
     with get_connection(db, row_factory=False) as conn:
-        assert conn.execute('SELECT scanned_at, thumbnail FROM photos WHERE path=?', (path,)).fetchone() == before
+        assert conn.execute(f'SELECT scanned_at, {thumbnail_sql()} FROM photos WHERE path=?', (path,)).fetchone() == before
         assert conn.execute('SELECT COUNT(*) FROM iqa_declined WHERE photo_path=?', (path,)).fetchone()[0] == 0

@@ -5,7 +5,6 @@ saved 0 photos and still exited rc=0. A legitimately empty scan (no inputs, or e
 already scanned) still exits 0.
 """
 
-import os
 import sys
 from types import SimpleNamespace
 
@@ -13,20 +12,16 @@ import pytest
 from PIL import Image
 
 import facet
-from config import ScoringConfig
 from utils.exit_codes import SCAN_DID_NOT_RUN_EXIT_CODE
+from db import get_connection
 from db.schema import init_database
 
 
 class _FakeFacet:
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
-        self.already_scanned = False
-
-    def filter_unscanned_paths(self, paths):
-        return set() if self.already_scanned else set(paths)
 
     def preflight_models(self):
         pass
@@ -56,13 +51,13 @@ def _run(tmp_path, monkeypatch, processor, already_scanned=False, extra_args=(),
     if photo_dir_exists:
         photo_dir.mkdir()
         Image.new("RGB", (8, 8), (120, 120, 120)).save(photo_dir / "a.jpg", "JPEG")
+    if already_scanned:
+        with get_connection(db_path) as conn:
+            conn.execute("INSERT INTO photos (path, filename) VALUES (?, 'a.jpg')",
+                         (str((photo_dir / "a.jpg").resolve()),))
+            conn.commit()
 
-    class Facet(_FakeFacet):
-        def __init__(self, *a, **k):
-            super().__init__(*a, **k)
-            self.already_scanned = already_scanned
-
-    monkeypatch.setattr("processing.scorer.Facet", Facet)
+    monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", processor)
     monkeypatch.setattr("models.model_manager.ModelManager",
                         lambda *a, **k: SimpleNamespace(text_encoder_name=text_encoder))
@@ -153,12 +148,11 @@ def test_all_roots_missing_exits_scan_did_not_run(tmp_path, monkeypatch, caplog)
 @pytest.mark.timeout(30)
 def test_unreadable_root_counts_as_dead(tmp_path, monkeypatch, caplog):
     # A mount that exists but denies every listdir is not an empty library.
-    def denied_walk(top, onerror=None):
-        if onerror:
-            onerror(OSError(13, "Permission denied"))
+    def denied_walk(top, skip_hidden, skip_globs, onerror):
+        onerror(OSError(13, "Permission denied"))
         return iter(())
 
-    monkeypatch.setattr("os.walk", denied_walk)
+    monkeypatch.setattr(facet, "_walk_scan_folders", denied_walk)
     with caplog.at_level("WARNING", logger="facet"), pytest.raises(SystemExit) as raised:
         _run(tmp_path, monkeypatch, _processor(saved=0))
     assert raised.value.code == SCAN_DID_NOT_RUN_EXIT_CODE
@@ -188,14 +182,13 @@ def test_unreadable_subfolder_under_a_readable_root_is_not_dead(tmp_path, monkey
     lib = tmp_path / "photos"
     lib.mkdir()
     Image.new("RGB", (8, 8), (120, 120, 120)).save(lib / "a.jpg", "JPEG")
-    real_walk = os.walk
+    real_walk = facet._walk_scan_folders
 
-    def walk_with_locked_subfolder(top, onerror=None):
-        yield from real_walk(top)
-        if onerror:
-            onerror(PermissionError(13, "Permission denied", str(lib / "lost+found")))
+    def walk_with_locked_subfolder(top, skip_hidden, skip_globs, onerror):
+        yield from real_walk(top, skip_hidden, skip_globs, onerror)
+        onerror(PermissionError(13, "Permission denied", str(lib / "lost+found")))
 
-    monkeypatch.setattr("os.walk", walk_with_locked_subfolder)
+    monkeypatch.setattr(facet, "_walk_scan_folders", walk_with_locked_subfolder)
     assert facet._gather_scan_files([str(lib)], {})[1] == []
     with caplog.at_level("WARNING", logger="facet"):
         _run(tmp_path, monkeypatch, _processor(saved=0), already_scanned=True,
@@ -225,8 +218,8 @@ def test_retry_failed_mode_ignores_dead_roots(tmp_path, monkeypatch, caplog):
 
 @pytest.mark.timeout(30)
 def test_the_scan_seeds_the_resolve_cache_with_what_the_walk_resolved(tmp_path, monkeypatch):
-    # The walk resolves every photo to dedup it; the pipelines must reuse that
-    # answer instead of resolving each path again on a network share.
+    # The walk settles each photo's string, by resolve() or by keeping the walked
+    # one; the pipelines must reuse it instead of resolving on a network share again.
     from pathlib import Path
 
     from utils import path_cache

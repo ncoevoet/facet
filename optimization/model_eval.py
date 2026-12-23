@@ -26,7 +26,6 @@ from typing import Callable
 import numpy as np
 
 from db.person_carry_over import box_iou, match_boxes
-from library_telemetry import disable_onnxruntime_telemetry
 from optimization.eval_common import (
     append_partial,
     bootstrap_ci,
@@ -2031,10 +2030,8 @@ def _insightface_app(device, modules):
     if device == 'cuda':
         from utils.device import preload_cuda_runtime_libraries
         preload_cuda_runtime_libraries()
-    from insightface.app import FaceAnalysis
-    disable_onnxruntime_telemetry()
-    app = FaceAnalysis(name='buffalo_l', root='~/.insightface', allowed_modules=modules,
-                       providers=_ort_providers(device))
+    from utils.fast_load import open_face_pack
+    app = open_face_pack(modules, _ort_providers(device))
     app.prepare(ctx_id=0 if device == 'cuda' else -1, det_size=(640, 640))
     return app
 

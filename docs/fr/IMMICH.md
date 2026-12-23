@@ -108,7 +108,7 @@ Aucun fichier n'est dupliqué sur le disque.
 
 > **Avertissement :** Montez en lecture seule, dans le conteneur Facet, un dossier qu'un autre outil synchronise (Syncthing, icloudpd, Lightroom). Facet peut écrire des fichiers annexes XMP à côté des photos, et un fichier annexe écrit là se propage à toutes les machines qui synchronisent le dossier.
 
-Vous pouvez aussi envoyer vers Immich comme d'habitude (sauvegarde mobile, uploader web) et pointer Facet vers le répertoire d'upload d'Immich. Seuls les préfixes changent. Relancez l'analyse Facet après les envois, ou utilisez `--watch`.
+Vous pouvez aussi envoyer vers Immich comme d'habitude (sauvegarde mobile, uploader web) et pointer Facet vers le répertoire d'upload d'Immich. Seuls les préfixes changent. Relancez l'analyse Facet après les envois, ou utilisez `--watch` : il trouve en 10 minutes au plus les photos écrites depuis une autre machine (`--watch-poll`).
 
 ## Étape 2 — créer une clé API
 

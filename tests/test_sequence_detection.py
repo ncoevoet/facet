@@ -352,9 +352,9 @@ class TestDetectSequencesEndToEnd:
         first_labels = _labels(db)
         second = detect_sequences(str(db))
         assert first == second
-        # The summary alone cannot see a renumbering: the pass clears and
-        # rewrites every label each run, so the sets have to come back with the
-        # same ids, the same offsets and the same lead, not merely the same count.
+        # The summary alone cannot see a renumbering: every run numbers the
+        # sets anew, so they have to come back with the same ids, the same
+        # offsets and the same lead, not merely the same count.
         assert _labels(db) == first_labels
 
     def test_relabelling_clears_frames_that_no_longer_qualify(self, tmp_path):
@@ -991,7 +991,7 @@ def _analyzed_library(tmp_path, name):
     with sqlite3.connect(db_path) as conn:
         conn.executemany(
             "INSERT INTO photos (path, filename, date_taken, camera_model, f_stop, "
-            "shutter_speed, iso, phash, scanned_at, thumbnail) VALUES (?,?,?,?,?,?,?,?,?,zeroblob(2500))",
+            "shutter_speed, iso, phash, scanned_at, clip_embedding) VALUES (?,?,?,?,?,?,?,?,?,zeroblob(2500))",
             [(f"/p/{i:04d}.jpg", f"{i:04d}.jpg", f"2024:05:{1 + i % 28:02d} 10:00:00",
               "Canon EOS R6", 4.0, "0.01", 100, f"{i:016x}", "2026-01-01 00:00:00")
              for i in range(300)])
@@ -1013,8 +1013,7 @@ def test_load_photos_sql_is_an_index_only_read_with_no_sorter(tmp_path):
 
     # Control, and the stated fault: the same index without `phash` (a column the
     # statement names) can no longer answer the read, so the assertion above flips.
-    cols = ", ".join(c if c is not None else "length(thumbnail)"
-                     for c in IDX_DATE_ASC_COVER if c != "phash")
+    cols = ", ".join(c for c in IDX_DATE_ASC_COVER if c != "phash")
     with sqlite3.connect(db_path) as conn:
         conn.execute("DROP INDEX idx_date_asc_cover")
         conn.execute(f"CREATE INDEX idx_date_asc_cover ON photos({cols})")

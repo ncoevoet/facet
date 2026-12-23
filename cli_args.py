@@ -49,8 +49,8 @@ Single-Pass Modes:
 
 Recompute Operations:
   python facet.py --recompute-tags             # Re-tag photos using configured model
-  python facet.py --recompute-composition-cpu  # Rule-based composition (CPU only, fast)
-  python facet.py --recompute-composition-gpu  # SAMP-Net neural network (requires GPU)
+  python facet.py --recompute-composition-cpu  # Rule-based composition; replaces the SAMP-Net scores
+  python facet.py --recompute-composition-gpu  # SAMP-Net composition (brings its scores back)
 
 Preview Mode:
   python facet.py /path/to/photos --dry-run              # Preview scoring (default: 10 photos)
@@ -118,7 +118,7 @@ Configuration:
     scan_group.add_argument('--resume', action='store_true',
                         help='Resume an interrupted/failed scan run (without paths, use the latest run '
                              'with reusable directories; with --force, skip files already re-scored since '
-                             'that run started)')
+                             'that run started, or with --pass only the photos it added)')
     from processing.scan_retry import retry_scope
     scan_group.add_argument('--retry-failed', nargs='?', const='last', type=retry_scope, metavar='last|all|RUN_ID',
                         help='Re-process failed files from the last run, all runs, or an exact run ID; '
@@ -132,9 +132,14 @@ Configuration:
                         help='Like --force, but only re-process photos last scanned before this date')
     scan_group.add_argument('--watch', action='store_true',
                         help='Stay running and re-scan whenever new photos appear in the given '
-                             'directories (requires the optional watchdog package)')
+                             'directories (noticed at once with the optional watchdog package, '
+                             'otherwise at the next --watch-poll)')
     scan_group.add_argument('--watch-debounce', type=int, default=30, metavar='SECONDS',
                         help='Quiet period before a watch-mode scan fires (default: 30)')
+    scan_group.add_argument('--watch-poll', type=int, default=600, metavar='SECONDS',
+                        help='How often watch mode also lists the directories for new photos, because '
+                             'network drives do not report what another machine writes '
+                             '(default: 600; 0 = never, which requires the watchdog package)')
     scan_group.add_argument('--force-low-space', action='store_true',
                         help='Proceed with a scan even when the volume looks too small for '
                              'the thumbnails/embeddings it will write (overrides the guard)')
@@ -251,7 +256,7 @@ Configuration:
     db_group.add_argument('--upgrade-db', action='store_true',
                         help='Migrate schema + run the full backfill chain '
                              '(extract-gps, detect-duplicates, recompute-iqa, '
-                             'recompute-saliency, recompute-composition-cpu, '
+                             'recompute-saliency, backfill-composition, '
                              'recompute-burst, recompute-blinks, recompute-average). '
                              'Idempotent — re-runs are safe. '
                              'Does NOT run heavy steps like --generate-captions.')
@@ -286,9 +291,10 @@ Configuration:
     face_group.add_argument('--extract-faces-gpu-incremental', action='store_true',
                         help='Extract faces only for photos not yet processed (requires GPU)')
     face_group.add_argument('--extract-faces-gpu-force', action='store_true',
-                        help='Delete all faces and re-extract from all photos with the active face model '
-                             '(InsightFace, or the permissive YuNet+SFace pipeline in commercial mode); '
-                             'named persons are carried over')
+                        help="Re-extract every photo's faces with the active face model; a photo's faces "
+                             "are replaced only after its new detection succeeded. The model is "
+                             "InsightFace, or the permissive YuNet+SFace pipeline in commercial mode; "
+                             "named persons are carried over")
     face_group.add_argument('--cluster-faces-incremental', action='store_true',
                         help='Run HDBSCAN clustering preserving all existing persons')
     face_group.add_argument('--cluster-faces-incremental-named', action='store_true',
@@ -298,7 +304,7 @@ Configuration:
     face_group.add_argument('--refill-face-thumbnails-incremental', action='store_true',
                         help='Generate thumbnails only for faces missing them')
     face_group.add_argument('--refill-face-thumbnails-force', action='store_true',
-                        help='Clear and regenerate ALL face thumbnails from original images')
+                        help='Regenerate ALL face thumbnails from original images')
     face_group.add_argument('--recompute-blinks', action='store_true',
                         help='Recompute blink detection using stored landmarks (CPU only, fast)')
     face_group.add_argument('--recompute-eyes-expression', action='store_true',
@@ -323,9 +329,15 @@ Configuration:
     # Composition analysis
     comp_group = parser.add_argument_group('Composition analysis')
     comp_group.add_argument('--recompute-composition-cpu', action='store_true',
-                        help='Recompute composition scores using rule-based analysis (CPU only, fast)')
+                        help='Recompute composition, leading lines and power points of every photo with '
+                             'rule-based analysis of the stored thumbnails (CPU only). Replaces the '
+                             'SAMP-Net composition scores; --recompute-composition-gpu brings them back')
     comp_group.add_argument('--recompute-composition-gpu', action='store_true',
-                        help='Recompute composition scores using SAMP-Net neural network (requires GPU)')
+                        help='Recompute the composition score and pattern of every photo with SAMP-Net '
+                             'from the stored thumbnails (slower without a GPU)')
+    comp_group.add_argument('--backfill-composition', action='store_true',
+                        help='Fill missing composition values from the stored thumbnails and clear old '
+                             'power-point placeholders; measured values are kept (part of --upgrade-db)')
     comp_group.add_argument('--recompute-saliency', action='store_true',
                         help='Recompute subject saliency metrics using BiRefNet from stored thumbnails '
                              '(requires GPU; skips photos that already have subject_bbox unless --force)')

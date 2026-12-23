@@ -11,12 +11,14 @@ import cv2
 import numpy as np
 
 import licensing
-from library_telemetry import disable_onnxruntime_telemetry
 from analyzers.image_cache import laplacian_variance
 
 logger = logging.getLogger("facet.face_analyzer")
 
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
+from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
+from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
@@ -28,7 +30,7 @@ class FaceAnalyzer:
     """Uses InsightFace to detect people and evaluate facial features."""
 
     def __init__(self, device='cuda', min_confidence=0.7, min_face_size=30,
-                 thumbnail_size=128, thumbnail_quality=80, blink_ear_threshold=0.21,
+                 thumbnail_size=128, thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY, blink_ear_threshold=0.21,
                  min_faces_for_group=4, enable_3d_landmarks=False,
                  enable_blendshapes=False, blendshape_min_crop=192):
         licensing.require('insightface')
@@ -47,14 +49,12 @@ class FaceAnalyzer:
         self.blendshape_min_crop = blendshape_min_crop
         self._blendshape_scorer = None
         # 3D landmarks (head pose: yaw / pitch / roll) — enables future refinements
-        # for silhouette/profile detection. Costs ~5MB extra ONNX weights.
+        # for silhouette/profile detection. Opens another 144 MB of ONNX weights.
         self.enable_3d_landmarks = enable_3d_landmarks
         try:
             if device == 'cuda':
                 from utils.device import preload_cuda_runtime_libraries
                 preload_cuda_runtime_libraries()
-            from insightface.app import FaceAnalysis
-            disable_onnxruntime_telemetry()
             # IMPORTANT: We include 'recognition' for face embeddings used in clustering
             allowed = ['detection', 'landmark_2d_106', 'recognition']
             if enable_3d_landmarks:
@@ -69,12 +69,7 @@ class FaceAnalyzer:
                         if device == 'cuda'
                         else ['CPUExecutionProvider']
                     )
-                    self.face_app = FaceAnalysis(
-                        name='buffalo_l',
-                        root='~/.insightface',
-                        allowed_modules=allowed,
-                        providers=providers
-                    )
+                    self.face_app = open_face_pack(allowed, providers)
                     self.face_app.prepare(
                         ctx_id=0 if device == 'cuda' else -1,
                         det_size=(640, 640),
@@ -84,6 +79,7 @@ class FaceAnalyzer:
             self.available = True
         except Exception as e:
             licensing.reraise_if_refused()
+            note_error(e)
             logger.warning("InsightFace not available: %s", e)
         if self.available and device == 'cuda':
             self._warn_if_sessions_on_cpu()

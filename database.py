@@ -294,13 +294,14 @@ def _check_face_crop_database(db_path):
 def _shrink_face_thumbnails(db_path, dry_run):
     from config import ScoringConfig
     from db.face_crops import shrink_face_thumbnails
+    from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 
     settings = ScoringConfig(validate=False).get_face_processing_settings()
     try:
         stats = shrink_face_thumbnails(
             db_path,
             max_size=settings.get('face_thumbnail_size', 640),
-            quality=settings.get('face_thumbnail_quality', 80),
+            quality=settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
             padding=settings.get('crop_padding', 0.3),
             dry_run=dry_run)
     except sqlite3.DatabaseError as ex:
@@ -643,7 +644,12 @@ def main():
     elif args.cleanup_missing_photos:
         cleanup_missing_photos(args.db, dry_run=args.dry_run, force=args.force, verbose=True, purge=args.purge)
     elif args.export_viewer_db:
-        export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
+        from db.thumbnails import ThumbnailMoveError
+        try:
+            export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
+        except ThumbnailMoveError as ex:
+            logger.error("%s", ex)
+            sys.exit(1)
     elif args.add_user:
         add_user(args.add_user, args.role, args.display_name)
     elif args.rotate_secret:

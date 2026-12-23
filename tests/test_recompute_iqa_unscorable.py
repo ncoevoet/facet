@@ -8,7 +8,7 @@ Two deterministic outcomes used to be retried on every run:
 * TOPIQ NR-Face answers "No face detected" for a thumbnail its own detector finds
   no face in, even though InsightFace found one on the full image. That is
   remembered in the ``iqa_declined`` side table, keyed by a fingerprint
-  (``scanned_at || '|' || length(thumbnail)``) that a rescan invalidates.
+  (``scanned_at || '|' || thumbnail_bytes``) that a rescan invalidates.
 
 An out-of-memory error or any unexpected failure is not a decline and is still
 retried.
@@ -29,6 +29,8 @@ from PIL import Image
 
 from db import get_connection
 from db.schema import init_database
+from db.thumbnails import save_thumbnails, thumbnail_sql
+from tests.conftest import insert_photo
 
 _SCANNED = '2026-01-01 00:00:00'
 
@@ -69,10 +71,7 @@ def _photo(path='/a.jpg', **extra):
 def _insert(db_path, rows):
     with get_connection(db_path, row_factory=False) as conn:
         for row in rows:
-            cols = list(row)
-            conn.execute(
-                f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-                [row[c] for c in cols])
+            insert_photo(conn, row)
         conn.commit()
 
 
@@ -98,7 +97,7 @@ def _fingerprint(db_path, path):
     """The fingerprint spelled out here, independent of the production constant."""
     with get_connection(db_path, row_factory=False) as conn:
         return conn.execute(
-            "SELECT scanned_at || '|' || length(thumbnail) FROM photos WHERE path = ?",
+            "SELECT scanned_at || '|' || thumbnail_bytes FROM photos WHERE path = ?",
             (path,)).fetchone()[0]
 
 
@@ -106,7 +105,7 @@ def _decline(db_path, path, model='topiq_nr_face'):
     """Record a decline directly, as the writer would, at the photo's CURRENT fingerprint."""
     _exec(db_path,
           "INSERT INTO iqa_declined (photo_path, model, scan_fingerprint) "
-          "SELECT path, ?, scanned_at || '|' || length(thumbnail) FROM photos WHERE path = ?",
+          "SELECT path, ?, scanned_at || '|' || thumbnail_bytes FROM photos WHERE path = ?",
           (model, path))
 
 
@@ -364,7 +363,9 @@ class TestDeclineIsInvalidatedByARescan:
         self._declined_once(db)
         replacement = _jpeg((64, 64))
         assert len(replacement) != len(_THUMB)
-        _exec(db, "UPDATE photos SET thumbnail = ?", (replacement,))
+        with get_connection(db, row_factory=False) as conn:
+            save_thumbnails(conn, [('/a.jpg', replacement)])
+            conn.commit()
         assert self._selected_again(db)
 
     def test_an_unchanged_photo_is_not_selected_again(self, db):
@@ -548,7 +549,7 @@ class TestThumbnailWritersClearDeclines:
             db, ScoringConfig(validate=False), workers=1)
 
         assert (updated, failed) == (1, 1)
-        assert _column(db, 'thumbnail') == {'/photos/a.CR2': b'new-a', '/photos/b.CR2': b'old-b'}
+        assert _column(db, thumbnail_sql()) == {'/photos/a.CR2': b'new-a', '/photos/b.CR2': b'old-b'}
         assert [r[0] for r in _declines(db)] == ['/photos/b.CR2']
 
     def test_fix_thumbnail_rotation_clears_the_declines_of_a_rotated_photo(
@@ -570,7 +571,7 @@ class TestThumbnailWritersClearDeclines:
 
         scorer_module.fix_thumbnail_rotation(db)
 
-        thumbs = _column(db, 'thumbnail')
+        thumbs = _column(db, thumbnail_sql())
         assert Image.open(BytesIO(thumbs[str(rotated_file)])).size == (32, 64)   # it was rotated
         assert thumbs[str(upright_file)] == thumb                               # it was not
         assert [r[0] for r in _declines(db)] == [str(upright_file)]

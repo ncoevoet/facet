@@ -3,8 +3,8 @@
 Stored in the `photo_sequence_overrides` side table rather than as columns on
 `photos`, for the same reason as `photo_scoring_overrides` and one more:
 `utils.panorama.detect_panoramas` and `utils.sequence.detect_sequences` each
-clear and rewrite `photos.sequence_*` for their own kind at the start of every
-pass, so a correction stored there would not survive its next run.
+own the `photos.sequence_*` labels of their own kinds and make them match the
+result of every pass, so a correction stored there would not survive its next run.
 `utils.panorama.resolve_segments` (panorama/HDR panorama) and
 `utils.sequence.resolve_runs` (bracket) are the two choke points that apply
 them.
@@ -18,7 +18,7 @@ an unrelated set.
 
 import sqlite3
 
-from db.connection import DEFAULT_DB_PATH, apply_pragmas
+from db.connection import DEFAULT_DB_PATH, apply_pragmas, select_in_chunks
 
 _UPSERT_SQL = """
     INSERT INTO photo_sequence_overrides
@@ -164,7 +164,6 @@ def count_pending_groups(root=None, conn=None, paths=None):
         elif paths is not None:
             if not paths:
                 return 0
-            from api.db_helpers import select_in_chunks
             grouped_keys: set = set()
             ungrouped = 0
             for (key,) in select_in_chunks(

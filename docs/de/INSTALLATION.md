@@ -205,7 +205,7 @@ nicht notarisiert, daher blockiert macOS eine heruntergeladene Kopie: Öffnen Si
 Sie dann in den Systemeinstellungen unter Datenschutz & Sicherheit **Dennoch öffnen**. Danach führt ein
 Fenster durch die Einrichtung. Es lädt die Pakete, die Facet braucht (etwa 450 MB, installiert 1,5 GB),
 fragt nach Ihren Fotoordnern und prüft die GPU. Der erste Scan lädt außerdem die Modelle, je nach
-Arbeitsspeicher des Mac 5 bis 20 GB.
+Arbeitsspeicher des Mac 4 bis 16 GB.
 
 | Ordner | Inhalt |
 |---|---|
@@ -329,8 +329,8 @@ Docker läuft auch unter Windows; für eine NVIDIA-Karte folgen Sie der [WSL2-An
 
 ## Erster Start: was Sie erwartet
 
-- **Ein Download.** Der erste Scan lädt die Modelle für Ihr Profil herunter: etwa 4,7 GB
-  für `legacy`, 6,9 GB für `8gb`, 14,6 GB für `12gb`/`16gb`, 19,3 GB für `24gb`
+- **Ein Download.** Der erste Scan lädt die Modelle für Ihr Profil herunter: etwa 3,8 GB
+  für `legacy`, 3,8 GB für `8gb`, 11,4 GB für `12gb`/`16gb`, 16,2 GB für `24gb`
   ([Downloadgrößen](#downloadgrößen)). Das geschieht einmalig.
 - **Keine Einrichtung zum Scannen.** Facet erstellt seine Datenbank beim ersten Scan.
 - **Schreibgeschützt, bis Sie ein Passwort setzen.** Zum Bearbeiten (bewerten, aussortieren,
@@ -603,6 +603,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. Den Rest in einem Rutsch installieren, damit pip den gesamten Graphen auflöst
 pip install -r requirements.txt -r requirements.restricted.txt
+# Ohne Grafikkarte (x86-64, Windows oder Linux): zusätzlich OpenVINO für eine viel schnellere Motiverkennung:
+# pip install -r requirements.cpu.txt
 
 # 4. Nur CUDA, NACH Schritt 3: die GPU-ONNX-Runtime einsetzen (passend zu Ihrem PyTorch-CUDA-Build)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -642,7 +644,7 @@ Fehler? Siehe [Abhängigkeitskonflikte beheben](#abhängigkeitskonflikte-beheben
 
 1. prüft Node.js 24.15.0+ (24.x) und npm, außer bei `--skip-client`, sucht dann ein Python 3.10+ und legt das `venv` an;
 2. erkennt das Betriebssystem und die GPU (Apple Silicon → Metal, sonst `nvidia-smi` → passender CUDA-Build);
-3. installiert PyTorch, `requirements.txt`, `transformers` und `accelerate`;
+3. installiert PyTorch, `requirements.txt`, `transformers` und `accelerate`, dazu `requirements.cpu.txt` beim CPU-Build von PyTorch;
 4. tauscht die richtige [ONNX Runtime](#onnx-runtime-für-die-gesichtserkennung) und den
    [Headless-Build von OpenCV](#opencv-headless-build) ein;
 5. prüft auf `exiftool`, baut den Angular-Client und verifiziert jeden Import (Exit-Status 1, wenn einer fehlschlägt).
@@ -892,10 +894,9 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
 | U2-Net-P (Salienz-Untermodell von SAMP-Net) | 4,7 MB | wie SAMP-Net |
 | BiRefNet_dynamic (Motiverkennung) | 445 MB | alle |
 | TOPIQ NR (Ästhetikmodell) | 181 MB | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA (ergänzende Ästhetik) | 873 MB | alle |
-| TOPIQ NR-Face (ergänzende Gesichtsqualität) | 376 MB | alle |
-| LIQE (ergänzende Qualität/Verzerrung) | 708 MB | alle |
-| timm resnet50.a1_in1k (gemeinsames PyIQA-Backbone) | 102 MB | alle |
+| TOPIQ IAA (ergänzende Ästhetik) | 508 MB | alle |
+| TOPIQ NR-Face (ergänzende Gesichtsqualität) | 291 MB | alle |
+| LIQE (ergänzende Qualität/Verzerrung) | 354 MB | alle |
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **nur bei Bedarf** (`true`, eine Kategoriegewichtung oder der kommerzielle Modus); mit `true` oder im kommerziellen Modus auch `legacy` |
 
 1. Qwen2-VL-2B wird nur geladen, wenn Sie `composition_model: "qwen2-vl-2b"` **und**
@@ -903,8 +904,8 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
    kommerziellen Modus funktioniert das nur bei `legacy`/`8gb`: Bei `12gb`/`16gb`/`24gb` fällt
    Single-Pass auf Multi-Pass zurück, das keinen Qwen2-VL-Pass hat.
 
-Summen pro Profil (Download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` mit Qwen2-VL-Komposition 23,56 GB (nur im kommerziellen Modus, siehe Anmerkung 1; Q-ReAlign ist enthalten). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
+Summen pro Profil (Download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
+`24gb` 16,18 GB · `24gb` mit Qwen2-VL-Komposition etwa 11,3 GB (nur im kommerziellen Modus, siehe Anmerkung 1; SigLIP 2, Qwen2-VL, Q-ReAlign und die kommerziellen Gesichtsmodelle). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
 Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
@@ -965,11 +966,12 @@ Fallback verwendet.
 
 | Paket | Schaltet frei | Ohne es |
 |---------|---------|-----------|
-| `watchdog` | Watch-Modus (`--watch`); **nicht in `requirements.txt`**, Installation mit `pip install .[watch]` | `--watch` nicht verfügbar |
+| `watchdog` | Der Überwachungsmodus (`--watch`) bemerkt neue Fotos sofort; **nicht in `requirements.txt`**, Installation mit `pip install .[watch]` | `--watch` listet nur alle 10 Minuten die Ordner auf (`--watch-poll`) |
 | `pillow-heif` | HEIF/HEIC-Dekodierung | HEIF/HEIC-Dateien werden übersprungen |
 | `rawpy` | RAW-Dekodierung (CR2/CR3/NEF/ARW/…), bereits in `requirements.txt` | RAW-Dateien werden übersprungen |
 | `cuml`, `cupy` | GPU-Gesichtsclustering (conda + CUDA) | Clustering auf der CPU via `hdbscan` (Standard) |
 | `onnxruntime-gpu` | GPU-Gesichtserkennung, **anstelle von** `onnxruntime` ([Details](#onnx-runtime-für-die-gesichtserkennung)) | CPU-`onnxruntime` (langsamer) |
+| `openvino` | Viel schnellere Motiverkennung ohne Grafikkarte (x86-64, Windows und Linux, AVX2, Python 3.11+): `pip install -r requirements.cpu.txt` ([Details](COMMANDS.md#motiv-salienz)) | PyTorch (langsamer) |
 | `aesthetic-predictor-v2-5` | Bewerter `aesthetic_v25` (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, standardmäßig aus). **Veraltet** (AGPL-3.0, seit 2024-12-18 unmaintained); bevorzugen Sie `qrealign`, das kein zusätzliches Paket benötigt | `aesthetic_v25` nicht verfügbar |
 | `darktable-cli` (System) | RAW-/Darktable-Profil-Export aus dem Viewer | Nur Original-/eingebetteter Download angeboten |
 | `exiftool` (System) | Beste EXIF-/GPS-Extraktion | Greift auf `exifread`, dann PIL zurück |
@@ -997,7 +999,7 @@ die **Superadmin**-Rolle des Viewers. In der Dokumentation verwendete Kennzeichn
 | Gesichtsclustering (HDBSCAN) | nein (CPU) | beliebig | — | `cuml`/`cupy` (optionale GPU-Beschleunigung) |
 | Semantische Suche | nein | beliebig | — | `sqlite-vec` (greift auf NumPy zurück) |
 | RAW-/HEIF-Dekodierung | nein | beliebig | — | `rawpy` / `pillow-heif` |
-| Überwachungsmodus (`--watch`) | nein | beliebig | — | `watchdog` |
+| Überwachungsmodus (`--watch`) | nein | beliebig | — | `watchdog` (listet sonst nur die Ordner auf) |
 | GPS-Extraktion / Darktable-Export | nein | beliebig | — | `exiftool` / `darktable-cli` |
 | Bewertungen, Favoriten, Gesichts- & Personenbearbeitungen, Aussortieren | nein | beliebig | edition | — |
 | Scans über die Web-Oberfläche auslösen | nein | beliebig | edition (Einzelbenutzer) / superadmin (Mehrbenutzer) | — |

@@ -39,6 +39,25 @@ def _make_jpeg_bytes(size=(1, 1)) -> bytes:
     return buf.getvalue()
 
 
+def _icc_profile(space: str) -> bytes:
+    """A profile of ``space``; only the header's colour space field matters here."""
+    from PIL import ImageCms
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    return srgb[:16] + space.ljust(4).encode() + srgb[20:]
+
+
+def _with_profile(size, profile, mode="RGB", fmt="JPEG") -> bytes:
+    from PIL import Image
+    buf = BytesIO()
+    Image.new(mode, size, 128 if mode in ("L", "RGB") else (128,) * 4).save(buf, format=fmt, icc_profile=profile)
+    return buf.getvalue()
+
+
+def _icc_of(content: bytes):
+    from PIL import Image
+    return Image.open(BytesIO(content)).info.get("icc_profile")
+
+
 @pytest.fixture()
 def jpeg_bytes():
     return _make_jpeg_bytes()
@@ -241,6 +260,71 @@ class TestThumbnailRenderedFromOriginal:
 
         assert load.call_count == 2
         assert _image_size(second) == (1280, 1920)
+
+    @pytest.mark.parametrize("name", ["wide.jpg", "plain.jpg"])
+    def test_the_render_keeps_the_colour_profile_of_the_original(self, client, photo, name):
+        profile = _icc_profile("RGB") if name == "wide.jpg" else None
+        path = photo(name=name, original=_with_profile((3000, 2000), profile))
+
+        assert _icc_of(self._get(client, path, 1920).content) == profile
+
+    @pytest.mark.parametrize("fmt", ["PNG", "TIFF"])
+    def test_the_render_of_a_transparent_original_keeps_its_colour_profile(self, client, photo, fmt):
+        profile = _icc_profile("RGB")
+        path = photo(name=f"layers.{fmt.lower()}", original=_with_profile((3000, 2000), profile, "RGBA", fmt))
+
+        assert _icc_of(self._get(client, path, 1920).content) == profile
+
+    def test_a_tiff_with_a_number_as_colour_profile_is_still_rendered(self, client, photo):
+        from PIL import Image, TiffImagePlugin, TiffTags
+        tags = TiffImagePlugin.ImageFileDirectory_v2()
+        tags.tagtype[34675] = TiffTags.LONG
+        tags[34675] = 5
+        buf = BytesIO()
+        Image.new("RGB", (3000, 2000), 128).save(buf, format="TIFF", tiffinfo=tags)
+        assert Image.open(BytesIO(buf.getvalue())).info["icc_profile"] == 5
+        path = photo(name="damaged.tif", original=buf.getvalue())
+
+        resp = self._get(client, path, 1920)
+        assert Image.open(BytesIO(resp.content)).size == (1920, 1280)
+        assert _icc_of(resp.content) is None
+
+    def test_the_stored_thumbnail_carries_no_colour_profile(self):
+        from PIL import Image
+        from utils.image_transforms import generate_photo_thumbnail
+        original = Image.open(BytesIO(_with_profile((3000, 2000), _icc_profile("RGB"))))
+
+        assert _icc_of(generate_photo_thumbnail(original)) is None
+
+    @pytest.mark.parametrize("name", ["wide.tif", "wide.cr2"])
+    def test_the_full_size_conversion_keeps_the_colour_profile_of_the_original(self, client, photo, name):
+        from PIL import Image
+        profile = _icc_profile("RGB")
+        path = photo(name=name, original=_with_profile((300, 200), profile, fmt="TIFF"))
+        preview = Image.open(BytesIO(_with_profile((300, 200), profile)))
+
+        with mock.patch("utils.image_loading.load_display_image", return_value=preview):
+            resp = client.get("/image", params={"path": str(path)})
+
+        assert _image_size(resp.content) == (300, 200)
+        assert _icc_of(resp.content) == profile
+
+    @pytest.mark.parametrize("mode", ["L", "CMYK"])
+    def test_the_render_drops_a_profile_that_does_not_describe_its_rgb_pixels(self, client, photo, mode):
+        profile = _icc_profile("GRAY" if mode == "L" else "CMYK")
+        path = photo(original=_with_profile((3000, 2000), profile, mode))
+
+        assert _icc_of(self._get(client, path, 1920).content) is None
+
+    def test_an_hdr_render_tone_mapped_to_srgb_carries_no_source_profile(self, client, photo):
+        path = photo(original=_with_profile((3000, 2000), _icc_profile("RGB")))
+
+        with mock.patch("utils.image_loading._heif_is_pq", return_value=True), \
+             mock.patch("utils.image_loading._decode_pq_native", return_value=None):
+            resp = self._get(client, path, 1920)
+
+        assert _image_size(resp.content) == (1920, 1280)
+        assert _icc_of(resp.content) is None
 
     def test_raw_renders_through_the_viewer_display_loader(self, client, photo):
         path = photo(name="photo.cr2", original=b"raw bytes", sequence_kind="bracket")
@@ -628,12 +712,12 @@ class TestThumbnailRenderedFromOriginal:
         real = image_transforms.generate_photo_thumbnail
         seen = {}
 
-        def _probe(img, size, quality):
+        def _probe(img, size, quality, **options):
             got = thumbnails._render_slots.acquire(blocking=False)
             seen["acquired"] = got
             if got:
                 thumbnails._render_slots.release()
-            return real(img, size, quality)
+            return real(img, size, quality, **options)
 
         with mock.patch.object(thumbnails, "_render_slots", threading.BoundedSemaphore(1)), \
              mock.patch("utils.image_transforms.generate_photo_thumbnail", side_effect=_probe):
@@ -698,7 +782,7 @@ class TestImage:
 
         mock_conn = mock.MagicMock()
         photo_row = {"path": "/library/photo.cr2", "sequence_kind": None, "preview_revision": None}
-        thumbnail_row = {"thumbnail": jpeg_bytes}
+        thumbnail_row = (jpeg_bytes,)
         mock_conn.execute.side_effect = [
             mock.Mock(fetchone=mock.Mock(return_value=photo_row)),
             mock.Mock(fetchone=mock.Mock(return_value=thumbnail_row)),

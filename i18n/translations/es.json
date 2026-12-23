@@ -3326,13 +3326,13 @@
     "best_face_quality_title": "Mejor calidad de rostro",
     "save_as_album": "Guardar como álbum",
     "saved_as_album": "Guardado como álbum",
-    "save_album_error": "Error al guardar el álbum",
     "load_error": "No se pudieron cargar las fotos de la cápsula",
     "seeded_time_title": "Alrededor de {date}",
     "seeded_similar_title": "Visualmente similares",
     "seeded_person_title": "Más de {name}",
     "seeded_tag_title": "Colección {tag}",
     "seeded_location_title": "Lugares cercanos",
+    "seeded_location_place_title": "Cerca de {place}",
     "seeded_mood_title": "Ambiente de color",
     "progress_title": "Tu fotografía está mejorando",
     "color_palette_title": "{mood} — {date}",
@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Se comprueba al terminar la configuración",
       "gpu_ok": "Lista",
       "gpu_cpu": "No disponible, Facet usará la CPU",
-      "models_note": "El primer escaneo también descarga los modelos de Facet: de 5 a 20 GB, según la memoria de tu Mac.",
+      "models_note": "El primer escaneo también descarga los modelos de Facet: de 4 a 16 GB, según la memoria de tu Mac.",
       "low_disk": "Solo {gb} GB libres: el primer escaneo necesita espacio para los modelos."
     },
     "folders": {
@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet no pudo comprobar si hay un escaneo en curso. Espera a que terminen todos los escaneos, cierra Facet e instala la actualización manualmente.",
       "viewer_busy": "Facet está iniciando o deteniendo su visor. Inténtalo de nuevo en un momento."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet está actualizando tu biblioteca. Ocurre una sola vez y tarda unos minutos en una biblioteca grande. Al terminar, esta página abrirá la galería.",
+    "running": "Moviendo las miniaturas. No se pierde nada si detienes Facet: continuará desde ahí en el próximo inicio.",
+    "waiting": "Otra tarea de Facet está usando la biblioteca. La actualización empezará cuando termine.",
+    "no_space": "No hay suficiente espacio libre en el disco junto a la base de datos. Libera espacio: Facet vuelve a intentarlo cada 30 segundos. El registro indica cuánto necesita.",
+    "failed": "La actualización ha fallado. Facet vuelve a intentarlo cada 30 segundos. El registro indica la causa."
   }
 }

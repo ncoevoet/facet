@@ -1437,8 +1437,8 @@ export interface paths {
          *     moving subject are the same measurement, so a residual error rate is
          *     inherent and this is how it is corrected. The correction lands in
          *     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-         *     clears and rewrites ``photos.sequence_*`` at the start of every run and
-         *     would erase it.
+         *     makes ``photos.sequence_*`` match its own result on every run and would
+         *     erase it.
          *
          *     A forced ``bracket`` is gated here on the same ladder rule the detection
          *     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs
@@ -2176,6 +2176,11 @@ export interface paths {
          *     `ids` is a comma list of person IDs (deduplicated, at most
          *     ``PERSON_FILTER_LIMIT`` of them); anything else is a 422. `query` narrows the
          *     ranked list to names containing it — forced ids stay forced, whatever their name.
+         *
+         *     With ``path_prefix`` the number is the person's photo count in that folder. The
+         *     folder never changes who qualifies: ``min_photos_for_person`` still reads the
+         *     count over everything this account may see, and a forced id seen there is
+         *     returned even with 0 photos in the folder.
          */
         get: operations["persons_api_filter_options_persons_get"];
         put?: never;
@@ -4375,10 +4380,8 @@ export interface paths {
          * @description Every path in the current gallery view, for a whole-view selection.
          *
          *     Unordered: the client builds a Set from these, so an ORDER BY would sort
-         *     the entire view for nothing (and would drag in the ``top_picks_score``
-         *     SELECT alias that the ranked percentile selection needs). ``total`` is
-         *     ``len(paths)``, never a cached count, so the two halves of the payload
-         *     cannot disagree.
+         *     the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+         *     count, so the two halves of the payload cannot disagree.
          *
          *     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
          *     the count and the cap, never truncated. There is no fallback and no partial
@@ -5877,7 +5880,7 @@ export interface paths {
         };
         /**
          * Api Type Counts
-         * @description Get photo type counts for sidebar.
+         * @description Get photo type counts for sidebar, of one folder when ``path_prefix`` is set.
          */
         get: operations["api_type_counts_api_type_counts_get"];
         put?: never;
@@ -5945,8 +5948,8 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness check — confirms the process is running, and reports the gallery
-         *     index build that follows an upgrade (in-process state, no database access).
+         * @description Liveness check — confirms the process is running, and reports the library upgrade
+         *     and the gallery index build that follow an update (in-process state, no database access).
          */
         get: operations["health_health_get"];
         put?: never;
@@ -5966,7 +5969,10 @@ export interface paths {
         };
         /**
          * Image
-         * @description Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+         * @description Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+         *
+         *     A RAW whose stored camera JPEG looks the same in a browser is answered with
+         *     that JPEG unchanged, metadata included.
          *
          *     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
          *     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -7983,6 +7989,7 @@ export interface components {
         /** HealthResponse */
         HealthResponse: {
             gallery_indexes: components["schemas"]["GalleryIndexStatus"];
+            library_upgrade: components["schemas"]["LibraryUpgradeStatus"];
             /**
              * Status
              * @constant
@@ -8312,6 +8319,23 @@ export interface components {
             started_at?: number | null;
             /** Success */
             success: boolean;
+        };
+        /**
+         * LibraryUpgradeStatus
+         * @description The one-time upgrade of a library from an older release (api/schema_startup.py).
+         *
+         *     Any state but ``ready``: the other routes answer 503 ``library_busy``. ``waiting`` for
+         *     another job to end, ``no_space`` and ``failed`` are tried again without a restart.
+         *     ``progress`` is a percentage, absent in a worker process that does not run the upgrade.
+         */
+        LibraryUpgradeStatus: {
+            /** Progress */
+            progress: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "waiting" | "running" | "no_space" | "failed";
         };
         /** LightroomImportResponse */
         LightroomImportResponse: {
@@ -10510,6 +10534,19 @@ export interface components {
             face_count: number;
             /** Id */
             id: number;
+            /** Name */
+            name: string;
+        };
+        /**
+         * SaveCapsuleAlbumRequest
+         * @description The album's name as the user confirmed it: the capsule's own title is English.
+         */
+        SaveCapsuleAlbumRequest: {
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
             /** Name */
             name: string;
         };
@@ -13027,7 +13064,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCapsuleAlbumRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -15013,6 +15054,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15073,7 +15115,9 @@ export interface operations {
     };
     colors_api_filter_options_colors_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15087,6 +15131,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -15135,6 +15188,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15249,6 +15303,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15281,6 +15336,7 @@ export interface operations {
             query?: {
                 ids?: string;
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15312,6 +15368,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21160,6 +21217,7 @@ export interface operations {
     api_type_counts_api_type_counts_get: {
         parameters: {
             query?: {
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

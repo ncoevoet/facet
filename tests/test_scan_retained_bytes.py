@@ -355,7 +355,7 @@ class TestSaliencyPassPassesRebuilders:
             m[h // 4: 3 * h // 4, w // 4: 3 * w // 4] = 255
             return m
 
-        scorer._run_chunk = lambda chunk, sizes: [mask_for(w, h) for (w, h) in sizes]
+        scorer._run_chunk = lambda take, sizes: [mask_for(w, h) for (w, h) in sizes]
         proc = _processor(real_config)
         pils = [Image.fromarray(_structured(i, (96 + 8 * i, 80 + 6 * i))) for i in range(5)]
         images = {f"/p{i}.jpg": _entry(p) for i, p in enumerate(pils)}
@@ -382,7 +382,7 @@ class TestSaliencyPassPassesRebuilders:
         def release():
             live["masks"] -= 1
 
-        def forward(chunk, sizes):
+        def forward(take, sizes):
             out = []
             for (w, h) in sizes:
                 m = np.zeros((h, w), np.uint8)

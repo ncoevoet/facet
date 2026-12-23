@@ -40,22 +40,19 @@ def _vec_declared_dim(conn):
     return int(match.group(1)) if match else None
 
 
-def _distinct_embedding_lengths(conn):
-    """Number of distinct clip_embedding byte-lengths present in photos."""
-    return conn.execute(
-        "SELECT COUNT(DISTINCT LENGTH(clip_embedding)) FROM photos "
-        "WHERE clip_embedding IS NOT NULL"
-    ).fetchone()[0]
-
-
 def populate_vec_table(db_path='photo_scores_pro.db'):
-    """Populate photos_vec from existing clip_embedding data.
+    """Bring photos_vec in line with the clip_embedding data.
 
     Creates the virtual table if it doesn't exist, detects embedding dimension
-    from existing data, and bulk-inserts all embeddings.
+    from existing data, inserts the vectors that are missing and deletes the
+    ones whose photo is gone or now has a vector of another dimension.
+
+    Reading the indexed vectors back is slow, so one that differs from its photo's
+    (or whose photo has none any more) is looked for only when vectors are missing:
+    then the index was not told of every write.
 
     Returns:
-        Number of embeddings inserted, or 0 if sqlite-vec is unavailable.
+        Number of embeddings in the index, or 0 if sqlite-vec is unavailable.
     """
     if not HAS_SQLITE_VEC:
         logger.warning("sqlite-vec not installed, skipping vector table population")
@@ -72,7 +69,7 @@ def populate_vec_table(db_path='photo_scores_pro.db'):
         # A library holding more than one embedding dimension (a half-finished
         # profile switch) can only be indexed for one of them — warn loudly
         # rather than silently indexing the majority and skipping the rest.
-        if _distinct_embedding_lengths(conn) > 1:
+        if conn.execute("SELECT 1 FROM photos WHERE LENGTH(clip_embedding) != ? LIMIT 1", (expected_bytes,)).fetchone():
             logger.warning(
                 "photos holds multiple embedding dimensions; indexing only dim=%d. "
                 "Re-run the scan under one profile so all embeddings share a space.",
@@ -101,53 +98,52 @@ def populate_vec_table(db_path='photo_scores_pro.db'):
             ''')
             logger.info("Created photos_vec virtual table (dim=%d)", dim)
 
-        total = conn.execute(
-            "SELECT COUNT(*) FROM photos WHERE clip_embedding IS NOT NULL AND LENGTH(clip_embedding) = ?",
-            (expected_bytes,)
-        ).fetchone()[0]
+        conn.execute("BEGIN")  # one snapshot for all reads: a scan may be saving photos meanwhile
+        # A dict keeps the order of the index: on a large one, deleting in any other is far slower
+        surplus = dict.fromkeys(path for (path,) in conn.execute("SELECT path FROM photos_vec"))
+        # Row numbers: read back in this order, the photos come off the disk in one pass
+        missing = []
+        for path, rowid, size in conn.execute("SELECT path, rowid, LENGTH(clip_embedding) FROM photos ORDER BY rowid"):
+            if size == expected_bytes and path not in surplus:
+                missing.append(rowid)
+            elif size in (None, expected_bytes):
+                surplus.pop(path, None)
+        # Before the first delete: comparing takes seconds, and a delete locks out every other writer
+        stale = [row for row in _stale_vec_rows(conn) if row[0] not in surplus] if missing else []
+        conn.commit()
 
-        already = conn.execute("SELECT COUNT(*) FROM photos_vec").fetchone()[0]
-        if already >= total:
-            logger.info("photos_vec already populated (%d rows), skipping", already)
-            return already
+        delete_vec_rows(conn, surplus)
+        delete_vec_rows(conn, [path for path, _, _ in stale])
+        missing += [rowid for _, rowid, has_vector in stale if has_vector]
+        conn.commit()
 
-        if already > 0:
-            conn.execute("DELETE FROM photos_vec")
-            conn.commit()
-            logger.info("Cleared %d stale rows from photos_vec", already)
-
-        logger.info("Populating photos_vec with %d embeddings (dim=%d)...", total, dim)
-
-        cursor = conn.execute(
-            "SELECT path, clip_embedding FROM photos "
-            "WHERE clip_embedding IS NOT NULL AND LENGTH(clip_embedding) = ?",
-            (expected_bytes,)
-        )
-
-        inserted = 0
-        batch = []
-        for row in cursor:
-            batch.append((row[0], row[1]))
-            if len(batch) >= BATCH_SIZE:
-                conn.executemany(
-                    "INSERT INTO photos_vec (path, embedding) VALUES (?, ?)",
-                    batch
-                )
-                conn.commit()
-                inserted += len(batch)
-                batch = []
-                logger.info("  %d/%d embeddings inserted...", inserted, total)
-
-        if batch:
+        for start in range(0, len(missing), BATCH_SIZE):
+            batch = missing[start:start + BATCH_SIZE]
             conn.executemany(
-                "INSERT INTO photos_vec (path, embedding) VALUES (?, ?)",
-                batch
-            )
+                "INSERT INTO photos_vec (path, embedding) SELECT path, clip_embedding FROM photos WHERE rowid = ?",
+                [(rowid,) for rowid in batch])
             conn.commit()
-            inserted += len(batch)
+            logger.info("  %d/%d embeddings inserted...", start + len(batch), len(missing))
 
-        logger.info("Populated photos_vec: %d embeddings", inserted)
-        return inserted
+        held = conn.execute("SELECT COUNT(*) FROM photos_vec").fetchone()[0]
+        logger.info("photos_vec holds %d embeddings (dim=%d): %d inserted, %d removed",
+                    held, dim, len(missing), len(surplus) + len(stale))
+        return held
+
+
+def _stale_vec_rows(conn):
+    """The index rows that do not hold their photo's own vector, as ``(path, photos.rowid, photo has a vector)``.
+
+    SQLite compares one row at a time, so no more than two vectors are in memory. The viewer export
+    empties ``clip_embedding`` and ``raw_sharpness_variance``: a photo without either came with it,
+    so the index holds the only copy of its vector and its row is left out.
+    """
+    return conn.execute(
+        "SELECT v.path, p.rowid, p.clip_embedding IS NOT NULL "
+        "FROM photos_vec v CROSS JOIN photos p ON p.path = v.path "
+        "WHERE p.clip_embedding IS NOT v.embedding "
+        "AND (p.clip_embedding IS NOT NULL OR p.raw_sharpness_variance IS NOT NULL)"
+    ).fetchall()
 
 
 def sync_vec_row(conn, path, embedding_bytes):
@@ -172,6 +168,15 @@ def sync_vec_row(conn, path, embedding_bytes):
         logger.debug("Could not sync photos_vec for %s: %s", path, e)
 
 
+def delete_vec_rows(conn, paths):
+    """Delete the ``photos_vec`` rows of ``paths``, one path per statement.
+
+    vec0 finds one row by ``path = ?``, but reads its whole path list for an ``IN`` list, however
+    short: 32 rows took 690 ms that way in a 127,000-photo library, against 8 ms.
+    """
+    conn.executemany("DELETE FROM photos_vec WHERE path = ?", [(path,) for path in paths])
+
+
 def sync_vec_batch(conn, records):
     """Batch insert/update rows in photos_vec.
 
@@ -186,14 +191,14 @@ def sync_vec_batch(conn, records):
     if not _vec_table_exists(conn):
         return
     try:
-        paths = [r[0] for r in records]
-        placeholders = ','.join(['?'] * len(paths))
-        conn.execute(f"DELETE FROM photos_vec WHERE path IN ({placeholders})", paths)
+        delete_vec_rows(conn, [r[0] for r in records])
         conn.executemany(
             "INSERT INTO photos_vec (path, embedding) VALUES (?, ?)",
             records
         )
     except Exception as e:
+        from utils.prepare_ahead import note_error  # not at import time: utils imports config, which imports db
+        note_error(e)
         logger.debug("Could not batch sync photos_vec: %s", e)
 
 

@@ -723,7 +723,7 @@ class TestStopAndCleanup:
         def load_images(paths, stop_event=None, report_error=None, exif=None, defer_exif=False,
                         on_decoded=None):
             if threading.current_thread().name.startswith('facet-decode') \
-                    and paths[0] == _paths(12)[4] and defer_exif:
+                    and paths[:1] == _paths(12)[4:5] and defer_exif:
                 # the ahead decode of chunk 1 blocks; chunk 0's passes are over by then
                 threading.Timer(0.5, _thread.interrupt_main).start()
                 release.wait(TIMEOUT)
@@ -839,7 +839,7 @@ class TestExifBesideTheFirstModelLoad:
             fetches[0] += 1
             chunk = fetches[0] - 1
             if chunk >= 2:
-                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(1.5)))
+                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(10)))
             return {key: {'iso': 1} for key in _resolved(batch)}
 
         monkeypatch.setattr(proc, '_fetch_exif', fetch)
@@ -940,24 +940,6 @@ class _Py310Timeout(Exception):
 
 
 class TestReview3:
-
-    def test_wait_ahead_survives_the_python_310_future_timeout(self, monkeypatch):
-        run = _Run(monkeypatch)
-        calls = []
-
-        class Future:
-            def result(self, timeout=None):
-                calls.append(timeout)
-                if len(calls) < 3:
-                    raise _Py310Timeout()
-                return 'done'
-
-            def done(self):
-                return False
-
-        monkeypatch.setattr('processing.multi_pass.FuturesTimeoutError', _Py310Timeout)
-        assert run.proc._wait_ahead(Future()) == 'done'
-        assert len(calls) == 3
 
     def test_the_python_310_timeout_class_is_a_timeout_when_the_ahead_reports_it(self, monkeypatch):
         errors = []

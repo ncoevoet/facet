@@ -16,7 +16,7 @@ low-level distortions — run the ``--recompute-distortions`` Spearman report
 
 import numpy as np
 
-from models.tagger import encode_text_prompts
+from models.tagger import encode_vocabulary
 from utils.embedding import bytes_to_normalized_embedding
 
 POSITIVE_TEMPLATE = 'There is {a} in the photo'
@@ -69,7 +69,7 @@ class DistortionClassifier:
         self.embedding_dim = embedding_dim
         texts = [POSITIVE_TEMPLATE.format(a=vocab[a]) for a in self.attributes]
         texts += [NEGATIVE_TEMPLATE.format(a=vocab[a]) for a in self.attributes]
-        emb = encode_text_prompts(clip_model, model_name, backend, device, texts)
+        [emb] = encode_vocabulary(clip_model, model_name, backend, device, 'distortion', [texts])
         if hasattr(emb, 'detach'):
             emb = emb.detach().cpu().numpy()
         emb = np.asarray(emb, dtype=np.float32)

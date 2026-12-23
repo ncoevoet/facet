@@ -27,6 +27,7 @@ import numpy as np
 
 from config.scoring_config import resolve_scoring_config_path
 from db import DEFAULT_DB_PATH, get_connection
+from db.connection import select_in_chunks
 from models.piaa_prior import DEFAULT_MODELS_DIR, PiaaPrior
 from optimization.learning_policy import deferred_if_external
 from optimization.weight_optimizer import WeightOptimizer
@@ -41,9 +42,9 @@ DEFAULT_C = 1.0          # inverse L2 strength for the rank-smoothing penalty
 DEFAULT_CV_FOLDS = 5
 DEFAULT_SHRINKAGE_K = 10  # PIAA blend: lambda(n) = n / (n + k)
 
-# photos BLOB columns the ranker never reads. Excluded from the inference scan
-# because thumbnail alone averages ~46 KB/row — several GB of a full library
-# materialized, then discarded, on a background thread inside the viewer.
+# photos BLOB columns the ranker never reads (thumbnail is empty since the thumbnails
+# have their own table). Excluded from the inference scan: they would be materialized for
+# the whole library, then discarded, on a background thread inside the viewer.
 _UNUSED_BLOB_COLS = frozenset({'thumbnail', 'histogram_data', 'caption_embedding'})
 
 # Rows per write transaction. The inference pass rewrites a row per photo; doing
@@ -168,7 +169,6 @@ def _load_burst_scores(conn, paths, weights):
     exact heuristic pick.
     """
     from processing.burst_score import compute_burst_score
-    from api.db_helpers import select_in_chunks
     cols = ("path, aggregate, aesthetic, tech_sharpness, is_blink, face_count, "
             "eyes_open_score, expression_score")
     out = {}
@@ -492,7 +492,7 @@ def _collect_scored(db_path, emb_dim, raw_fn):
     is applied HERE, on the raw scores, never after the rank/percentile step.
 
     Rows are read one keyset page at a time rather than materialized whole: a
-    full library's thumbnails alone are several GB, and this runs on a background
+    full library's embeddings alone take hundreds of MB, and this runs on a background
     thread inside the viewer process. Each page is exhausted before it is scored,
     so the read snapshot lasts a page rather than the whole run — a cursor held
     open across multi-minute numpy work pins the WAL and lets it grow unbounded.
@@ -533,7 +533,7 @@ def _mirror_learned_score(conn):
 
     The ``IS NOT`` predicate (NULL-safe on both sides) restricts the write to
     rows whose score actually moved: without it every photo in the slice is
-    rewritten, and a photos record carries a ~46 KB thumbnail.
+    rewritten, and a photos record carries its embeddings.
     """
     top = conn.execute("SELECT MAX(rowid) FROM photos").fetchone()[0]
     if top is None:

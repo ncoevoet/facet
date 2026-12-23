@@ -20,6 +20,7 @@ What is compared
               pattern (so -0.0 vs 0.0 and NaN payloads cannot hide). Excluded: see EXCLUDED.
   faces       by (photo_path, face_index), the same way. A face key present in one DB only is a
               difference (exit 1), not exit 2: a patched scan that lost its faces must read as a regression.
+  photo_thumbnails  by photo_path, the same way.
   photo_tags  as a multiset of full rows. Empty is allowed only when the baseline is empty too.
   scan_failures  as a multiset of (path, stage, error) with 0x... addresses normalised; the exception
               CLASS is not stored, only str(error)[:500].
@@ -44,10 +45,11 @@ import sys
 # table -> {column: reason}. A test asserts this equals the documented list, so a column added to the
 # schema is compared by default.
 EXCLUDED = {
-    'photos': {'scanned_at': 'timestamp of the scan'},
+    'photos': {'scanned_at': 'timestamp of the scan', 'date_added': 'timestamp of the insert'},
     'faces': {'id': 'autoincrement row id'},
     'scan_failures': {'scan_run_id': 'run id', 'timestamp': 'timestamp of the failure'},
     'photo_tags': {},
+    'photo_thumbnails': {},
 }
 
 # photos column -> relative tolerance (absolute floor of the same size when the baseline value is 0)
@@ -57,7 +59,7 @@ TOLERANCE = {
     'aggregate': 1e-12,
 }
 
-REQUIRED_TABLES = ('photos', 'faces', 'photo_tags', 'scan_failures')
+REQUIRED_TABLES = ('photos', 'photo_thumbnails', 'faces', 'photo_tags', 'scan_failures')
 _ADDR = re.compile(r'0x[0-9a-fA-F]+')
 
 
@@ -266,6 +268,7 @@ def run(a_arg, b_arg, profile_name=None, ledger_a=None, ledger_b=None, require_f
         pa, pb = compare_table(rep, 'photos', ('path',), a_conn, b_conn, *cols['photos'])
         if not pa or not pb:
             raise Invalid('photos is empty in %s: nothing was compared' % ('A' if not pa else 'B'))
+        compare_table(rep, 'photo_thumbnails', ('photo_path',), a_conn, b_conn, *cols['photo_thumbnails'])
         fa, fb = compare_table(rep, 'faces', ('photo_path', 'face_index'), a_conn, b_conn, *cols['faces'])
         if require_faces and not fa:
             raise Invalid('the baseline holds 0 faces: the face path would be untested (--require-faces)')

@@ -18,6 +18,7 @@ import pytest
 
 from db.render_version import DISPLAY_RENDER_VERSION, FAITHFUL_RENDER_VERSION, count_pending_render
 from db.schema import init_database
+from tests.conftest import insert_photo
 
 _RAW_PATH = '/photos/raw/frame.CR3'
 
@@ -28,9 +29,8 @@ def library_db(tmp_path):
     db_path = str(tmp_path / 'library.db')
     init_database(db_path)
     conn = sqlite3.connect(db_path)
-    conn.execute(
-        "INSERT INTO photos (path, filename, thumbnail, histogram_data) VALUES (?, ?, ?, ?)",
-        (_RAW_PATH, 'frame.CR3', b'old-thumb', b'\x00' * 1024))
+    insert_photo(conn, {'path': _RAW_PATH, 'filename': 'frame.CR3', 'thumbnail': b'old-thumb',
+                        'histogram_data': b'\x00' * 1024})
     conn.commit()
     conn.close()
     return db_path
@@ -98,10 +98,8 @@ class TestScanStampsCurrentVersion:
 
 def _stamped_raw_row(db_path, path, stamp, sequence_kind=None):
     conn = sqlite3.connect(db_path)
-    conn.execute(
-        "INSERT INTO photos (path, filename, thumbnail, render_version, sequence_kind) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (path, path.rsplit('/', 1)[-1], b'thumb', stamp, sequence_kind))
+    insert_photo(conn, {'path': path, 'filename': path.rsplit('/', 1)[-1], 'thumbnail': b'thumb',
+                        'render_version': stamp, 'sequence_kind': sequence_kind})
     conn.commit()
     conn.close()
 

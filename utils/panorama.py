@@ -56,8 +56,9 @@ import numpy as np
 
 from db.connection import apply_pragmas, get_connection, read_only_uri
 from db.sequence_overrides import get_sequence_overrides
+from db.thumbnails import get_thumbnail
 from utils.date_utils import parse_date
-from utils.sequence import BRACKET, exposure_value
+from utils.sequence import BRACKET, exposure_value, write_labels
 
 logger = logging.getLogger("facet.panorama")
 
@@ -176,10 +177,10 @@ def _features(conn, path, sift, cache):
     import cv2
     if path in cache:
         return cache[path]
-    row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
+    thumbnail = get_thumbnail(conn, path)
     result = None
-    if row is not None and row[0]:
-        image = cv2.imdecode(np.frombuffer(row[0], np.uint8), cv2.IMREAD_GRAYSCALE)
+    if thumbnail:
+        image = cv2.imdecode(np.frombuffer(thumbnail, np.uint8), cv2.IMREAD_GRAYSCALE)
         if image is not None:
             keypoints, descriptors = sift.detectAndCompute(image, None)
             if descriptors is not None and len(descriptors) >= 10:
@@ -330,16 +331,15 @@ def find_segments(paths, steps, settings):
 
 
 # The candidate read. Every column it names is in `idx_date_asc_cover`
-# (db/schema.py), including the `length(thumbnail)` expression, so the 16 GB
-# table -- and the thumbnail BLOB inline in each row -- is never touched. That
-# index's column list IS the contract: a column added here without being added
-# there turns this back into a multi-minute table scan. `render_version` and the
+# (db/schema.py), so the table is never touched. That index's column list IS the
+# contract: a column added here without being added there turns this back into a
+# table scan. `render_version` and the
 # thumbnail's byte length are not read for their own sake but as the two staleness
 # witnesses of `run_signature`. Order on parsed time, exactly as the Python
 # sort did: ISO and EXIF date strings can both occur in one sweep.
 _LOAD_CANDIDATES_SQL = (
     "SELECT path, date_taken, camera_model, focal_length, f_stop, shutter_speed, iso, "
-    "scanned_at, render_version, length(thumbnail) AS thumbnail_bytes, "
+    "scanned_at, render_version, thumbnail_bytes, "
     "capture_second(date_taken) AS captured_at "
     "FROM photos WHERE date_taken IS NOT NULL AND focal_length IS NOT NULL "
     "ORDER BY COALESCE(camera_model, ''), captured_at, path")
@@ -563,9 +563,9 @@ def load_overrides(conn):
     Keyed on member paths rather than on `sequence_group_id`, because group ids
     are renumbered from 1 on every pass -- an override keyed on one would attach
     itself to an unrelated set the next time this runs. They live in their own
-    table for the same reason the category overrides do: this pass clears and
-    rewrites `photos.sequence_*`, so a correction stored there would not survive
-    its next run.
+    table for the same reason the category overrides do: this pass owns the
+    `photos.sequence_*` labels of its own kinds and makes them match its result,
+    so a correction stored there would not survive its next run.
 
     A path the user marked `bracket` folds into `suppressed` here alongside a
     genuine NULL-kind suppression (#162 finding), never into `forced`, which
@@ -683,7 +683,7 @@ def _canonical_order(found):
 
 
 def _apply_labels(conn, found):
-    """Write `found` (resolved, canonically ordered) over the panorama labels.
+    """Make `found` (resolved, canonically ordered) the panorama labels.
 
     One transaction's worth of statements -- the caller commits -- so a failure
     anywhere leaves the previous labels exactly as they were. Group ids are
@@ -691,27 +691,19 @@ def _apply_labels(conn, found):
     set of sets but is still renumbered on every run (a new set earlier in path
     order shifts the later ids), which is why overrides are keyed on paths.
     """
-    # `sequence_ev_offset` goes too. An HDR panorama's frames were labelled
-    # by the bracket pass first, which wrote an offset the panorama label
-    # then superseded; leaving it behind means the row carries an exposure
-    # offset for a set that has no base exposure, and the bracket pass's own
-    # kind-scoped clear will never reach it again.
-    conn.execute(
-        "UPDATE photos SET sequence_group_id = NULL, sequence_kind = NULL, "
-        "sequence_ev_offset = NULL, is_sequence_lead = 0 "
-        "WHERE sequence_kind IN (?, ?)", KINDS)
+    # `sequence_ev_offset` is None: a panorama has no base exposure. The bracket
+    # pass labels an HDR panorama's frames first and writes one. It only removes
+    # labels of its own kind, so one left here would stay.
+    labels = {}
     for group_id, segment in enumerate(found, start=1):
         paths = segment['paths']
-        conn.executemany(
-            "UPDATE photos SET sequence_group_id = ?, sequence_kind = ?, "
-            "sequence_ev_offset = NULL, is_sequence_lead = 0 WHERE path = ?",
-            [(group_id, segment['kind'], path) for path in paths])
+        labels.update((path, (group_id, segment['kind'], None, 0)) for path in paths)
         # The middle frame stands for the set: a sweep has no best frame, and
         # the middle one is the likeliest to hold the subject. Marked here so
         # the gallery's hide clause is an indexed equality rather than a
         # window function run over every row of every query.
-        conn.execute("UPDATE photos SET is_sequence_lead = 1 WHERE path = ?",
-                     (paths[len(paths) // 2],))
+        labels[paths[len(paths) // 2]] = (group_id, segment['kind'], None, 1)
+    write_labels(conn, KINDS, labels)
     # The labels now reflect every stored correction *of this pass's own
     # kinds*, so none of those is waiting on a run any more. Scoped to
     # `KINDS OR NULL` (this pass's own forced/suppressed rows) rather than
@@ -735,7 +727,7 @@ def detect_panoramas(db_path, config_path=None, incremental=False):
 
     Whole-library by nature: a set is defined by its chronological neighbours, so
     a photo cannot be classified without them. Every pass resolves every candidate
-    run and rewrites every label; `incremental` only decides how many runs are
+    run and re-derives every label; `incremental` only decides how many runs are
     MEASURED. What is cached is the detector's RAW answer for a run, keyed by the
     run's content signature (`run_signature`) and the settings fingerprint, in
     `panorama_run_cache`. Labels are never read back from `photos`: they are

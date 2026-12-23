@@ -14,7 +14,8 @@ from PIL import Image
 
 from db import maintenance
 from db.schema import init_database
-from tests.conftest import admin_share_or_skip
+from db.thumbnails import get_thumbnail, save_thumbnails
+from tests.conftest import admin_share_or_skip, insert_photo
 
 
 def _library(path, caption='source'):
@@ -36,13 +37,12 @@ def _jpeg(color, size=(640, 480)):
 
 def _add_photo(path, photo, thumbnail):
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("INSERT INTO photos(path,filename,thumbnail) VALUES(?,?,?)",
-                     (photo, photo.lstrip('/'), thumbnail))
+        insert_photo(conn, {'path': photo, 'filename': photo.lstrip('/'), 'thumbnail': thumbnail})
 
 
 def _exported_thumbnail(path, photo):
     with closing(sqlite3.connect(path)) as conn:
-        blob = conn.execute('SELECT thumbnail FROM photos WHERE path=?', (photo,)).fetchone()[0]
+        blob = get_thumbnail(conn, photo)
     return Image.open(BytesIO(blob)).convert('RGB')
 
 
@@ -295,8 +295,8 @@ def test_incremental_new_thumbnail_failure_rolls_back_and_retry_completes(tmp_pa
     thumbnail = BytesIO()
     Image.new('RGB', (640, 480), 'blue').save(thumbnail, 'JPEG')
     with closing(sqlite3.connect(source)) as conn, conn:
-        conn.execute("INSERT INTO photos(path,filename,thumbnail) VALUES('/new.jpg','new.jpg',?)",
-                     (b'corrupt JPEG' if failure == 'decoder' else thumbnail.getvalue(),))
+        insert_photo(conn, {'path': '/new.jpg', 'filename': 'new.jpg',
+                            'thumbnail': b'corrupt JPEG' if failure == 'decoder' else thumbnail.getvalue()})
     with monkeypatch.context() as patch:
         def failed_resize(*args, **kwargs):
             raise RuntimeError('thumbnail encoder failed')
@@ -307,10 +307,10 @@ def test_incremental_new_thumbnail_failure_rolls_back_and_retry_completes(tmp_pa
     with closing(sqlite3.connect(output)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos WHERE path='/new.jpg'").fetchone() == (0,)
     with closing(sqlite3.connect(source)) as conn, conn:
-        conn.execute("UPDATE photos SET thumbnail=? WHERE path='/new.jpg'", (thumbnail.getvalue(),))
+        save_thumbnails(conn, [('/new.jpg', thumbnail.getvalue())])
     maintenance.export_viewer_db(str(source), str(output), verbose=False)
     with closing(sqlite3.connect(output)) as conn:
-        blob = conn.execute("SELECT thumbnail FROM photos WHERE path='/new.jpg'").fetchone()[0]
+        blob = get_thumbnail(conn, '/new.jpg')
         assert Image.open(BytesIO(blob)).size == (320, 240)
 
 
@@ -515,7 +515,7 @@ def test_incremental_ignores_prepared_thumbnails_the_source_no_longer_holds(tmp_
 
     def change_source_after_preparation(*args):
         with closing(sqlite3.connect(source)) as writer, writer:
-            writer.execute("UPDATE photos SET thumbnail=? WHERE path='/changed.jpg'", (_jpeg('red'),))
+            save_thumbnails(writer, [('/changed.jpg', _jpeg('red'))])
         _add_photo(source, '/later.jpg', _jpeg('green'))
         return check(*args)
 

@@ -26,6 +26,8 @@ import models.saliency_scorer as ss  # noqa: E402
 from models.saliency_scorer import SaliencyScorer, bbox_from_mask  # noqa: E402
 from tests._saliency_reference import ReferenceSaliency, reference_bbox_from_mask  # noqa: E402
 
+ss._ensure_cv2()  # Loaded with the first scored mask otherwise; some tests here call a helper directly.
+
 KEYS = ['subject_sharpness', 'subject_prominence', 'subject_placement', 'bg_separation', 'subject_bbox']
 
 
@@ -408,9 +410,9 @@ def _stub_scorer(batch, live=None, forwards=None, fail_on=None, oom_sizes=()):
     sc._loaded = True
     sc._affordable_batch_size = lambda requested: batch
 
-    def run_chunk(chunk, sizes):
+    def run_chunk(take, sizes):
         if forwards is not None:
-            forwards.append(len(chunk))
+            forwards.append(len(sizes))
         if fail_on is not None and len(forwards) == fail_on:
             raise ValueError('forward exploded')
         if set(sizes) & set(oom_sizes):

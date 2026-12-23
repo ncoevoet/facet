@@ -77,6 +77,17 @@ class TestChunkSizeTuning:
         assert proc.chunk_size == 42
 
 
+@pytest.mark.parametrize("groups, planned", [([["clip", "topiq"], ["qrealign"]], True), ([["clip", "topiq"]], False)])
+def test_saved_result_says_whether_qrealign_was_planned(groups, planned):
+    proc = _make(_config())
+    proc.pass_groups = groups
+
+    proc._save_results({"/a.jpg": {"aesthetic": 6.0}}, {"/a.jpg": {"width": 1, "height": 1}})
+
+    (saved,), = proc.scorer.save_photos_batch.call_args.args
+    assert saved["qrealign_planned"] is planned
+
+
 class _ProfileModelManager:
     """Model manager stub exposing a fixed active profile for routing tests."""
 
@@ -434,12 +445,12 @@ def _replay_chunks(monkeypatch, budget_gb, limit_bytes):
             readings.append(frozenset(resident()))
 
     monkeypatch.setattr(proc, '_run_model_pass', observe)
-    monkeypatch.setattr(proc, '_load_images', lambda paths: {})
+    monkeypatch.setattr(proc, '_load_images', lambda paths: {p: {} for p in paths})
     monkeypatch.setattr(proc, '_compute_aggregates', lambda results, images: None)
     monkeypatch.setattr(proc, '_save_results', lambda results, images: None)
 
     for chunk_idx in range(CHUNKS_TO_STEADY_STATE):
-        proc._process_chunk([], chunk_idx, CHUNKS_TO_STEADY_STATE)
+        proc._process_chunk(['a.jpg'], chunk_idx, CHUNKS_TO_STEADY_STATE)
 
     peak = max(declared(names) for names in readings)
     holding = sum(1 for names in readings if 'insightface' in names)
@@ -624,7 +635,7 @@ def _chunk_processor(manager, pass_groups, monkeypatch):
         proc = ChunkedMultiPassProcessor(
             scorer=mock.MagicMock(), model_manager=manager, config={})
     proc.pass_groups = pass_groups
-    monkeypatch.setattr(proc, '_load_images', lambda paths: {})
+    monkeypatch.setattr(proc, '_load_images', lambda paths: {p: {} for p in paths})
     monkeypatch.setattr(proc, '_run_model_pass',
                         lambda name, model, images, results: None)
     monkeypatch.setattr(proc, '_compute_aggregates', lambda results, images: None)

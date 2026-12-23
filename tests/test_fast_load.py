@@ -1,6 +1,13 @@
 """Model loads that skip work a warm install does not need (utils/fast_load.py)."""
 
+import contextlib
+import hashlib
 import json
+import os
+import sys
+import types
+import urllib.request
+import weakref
 
 import pytest
 
@@ -9,10 +16,15 @@ torch = pytest.importorskip("torch")
 from models.model_manager import ModelManager  # noqa: E402
 from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
 from utils import fast_load  # noqa: E402
-from utils.fast_load import WarmModelLedger, hub_offline, skip_weight_init  # noqa: E402
+from utils.fast_load import (  # noqa: E402
+    CHECKPOINT_ONLY_METRICS, WarmModelLedger, create_pyiqa_metric, hub_offline, open_face_pack, skip_weight_init,
+)
 
 # Read at import: conftest points the attribute at a temp file for every test.
 _SHIPPED_LEDGER_PATH = ModelManager.WARM_MODELS_PATH
+
+needs_real_models = pytest.mark.skipif(not os.environ.get('FACET_TEST_REAL_MODELS'),
+                                       reason="loads real checkpoints; set FACET_TEST_REAL_MODELS=1")
 
 
 class TestSkipWeightInit:
@@ -291,8 +303,7 @@ def test_step_reports_cover_the_chunk_evenly():
     assert seen[2] == ('analyze', 'clip', round(0.5 + 0.5 * 2 / 7, 3))
 
 
-@pytest.mark.skipif(not __import__('os').environ.get('FACET_TEST_REAL_MODELS'),
-                    reason="loads real checkpoints; set FACET_TEST_REAL_MODELS=1")
+@needs_real_models
 class TestCheckpointCoverage:
     """Every model in CHECKPOINT_COMPLETE_MODELS really is covered by its checkpoint."""
 
@@ -337,3 +348,160 @@ class TestCheckpointCoverage:
             assert left == []
         finally:
             manager.unload_all()
+
+
+def _state(root):
+    """Everything a forward pass can read off a network, by path: weights, plain attributes, modes."""
+    def tensor(t):
+        content = hashlib.sha256(t.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
+        return t.dtype, tuple(t.shape), str(t.device), t.requires_grad, content
+
+    state = {}
+    helper = getattr(root, 'face_helper', None)
+    for top, net in (('net', root), ('detector', getattr(helper, 'face_det', None))):
+        for path, module in net.named_modules() if net is not None else ():
+            plain = {name: value for name, value in vars(module).items()
+                     if value is None or isinstance(value, (bool, int, float, str, tuple, torch.Tensor))}
+            for name, value in {**plain, **module._parameters, **module._buffers}.items():
+                state[f'{top}.{path}.{name}'] = tensor(value) if isinstance(value, torch.Tensor) else value
+    return state
+
+
+class _WeightFiles:
+    """Names of the weight files that are opened or asked for inside ``recorded()``."""
+
+    def __init__(self, monkeypatch):
+        import facexlib.utils.misc
+        import pyiqa.utils.download_util
+        import safetensors.torch
+        import timm.models._hub
+
+        self._names = None
+        # An audit hook stays for the life of the process; outside ``recorded()`` it does nothing.
+        sys.addaudithook(lambda event, args: self._note(args[0]) if event == 'open' else None)
+        # Not seen by the hook: safetensors opens its file in Rust, and a download goes by its URL.
+        for module, name in ((torch.hub, 'download_url_to_file'), (pyiqa.utils.download_util, 'download_url_to_file'),
+                             (facexlib.utils.misc, 'download_url_to_file'), (timm.models._hub, 'download_url_to_file'),
+                             (timm.models._hub, 'hf_hub_download'), (safetensors.torch, 'load_file'),
+                             (urllib.request, 'urlopen')):
+            monkeypatch.setattr(module, name, self._noting(getattr(module, name)))
+
+    def _noting(self, function):
+        def call(*args, **kwargs):
+            for value in (*args, *kwargs.values()):
+                self._note(value)
+            return function(*args, **kwargs)
+        return call
+
+    def _note(self, path):
+        if self._names is not None and isinstance(path, (str, os.PathLike)):
+            name = os.path.basename(os.fspath(path))
+            if name.endswith(('.pth', '.pt', '.bin', '.safetensors')):
+                self._names.add(name)
+
+    @contextlib.contextmanager
+    def recorded(self):
+        self._names = names = set()
+        try:
+            yield names
+        finally:
+            self._names = None
+
+
+_BASE_NETWORK_FILES = {
+    'topiq_nr': {'model.safetensors'},      # timm/resnet50.a1_in1k
+    'topiq_iaa': {'swin_base_patch4_window12_384_22kto1k.pth'},
+    'topiq_nr-face': {'model.safetensors', 'parsing_parsenet.pth'},
+    'liqe': {'ViT-B-32.pt'},
+}
+
+
+class TestPyiqaMetricLoad:
+    """No weights needed. tests/test_unused_weights.py, which runs without torch, has the other cases."""
+
+    def test_the_scorer_loads_its_model_this_way(self, monkeypatch):
+        from models import pyiqa_scorer
+
+        calls, library = [], object()
+        monkeypatch.setattr(pyiqa_scorer, '_ensure_pyiqa', lambda: None)
+        monkeypatch.setattr(pyiqa_scorer, 'pyiqa', library)
+        monkeypatch.setattr(pyiqa_scorer, 'create_pyiqa_metric', lambda *args: calls.append(args) or 'the metric')
+        scorer = pyiqa_scorer.PyIQAScorer('topiq', device='cpu')
+        scorer.load()
+        assert scorer.model == 'the metric'
+        assert calls == [(library, 'topiq_nr', torch.device('cpu'))]
+
+    def test_a_checkpoint_torch_refuses_is_loaded_pyiqas_way(self, monkeypatch):
+        nets, alive = [], []
+        arch = types.ModuleType('pyiqa.archs.topiq_arch')
+        arch.load_pretrained_network = (
+            lambda net, model_path, strict=True, weight_keys=None: net.load_state_dict({}, strict=strict))
+
+        def create_metric(pyiqa_id, device, **options):
+            alive.append([net() is not None for net in nets])
+            net = torch.nn.Linear(1, 1)
+            nets.append(weakref.ref(net))
+            arch.load_pretrained_network(net, 'checkpoint.pth', False, weight_keys='params')
+            return types.SimpleNamespace(net=net)
+
+        monkeypatch.setitem(sys.modules, arch.__name__, arch)
+        monkeypatch.setattr(fast_load, '_told_changed', set())
+        metric = create_pyiqa_metric(types.SimpleNamespace(create_metric=create_metric), 'topiq_nr', 'cpu')
+        assert metric.net is nets[1]()
+        assert fast_load._told_changed == {'pyiqa topiq_nr'}
+        assert alive == [[], [False]]       # never two networks in memory
+
+
+@needs_real_models
+class TestLoadsWithoutTheUnusedFiles:
+    """Leaving a file unread changes nothing of the model that is built (create_pyiqa_metric, open_face_pack)."""
+
+    @pytest.fixture(autouse=True)
+    def _nothing_told_yet(self, monkeypatch):
+        monkeypatch.setattr(fast_load, '_told_changed', set())
+
+    @pytest.mark.parametrize('pyiqa_id', sorted(CHECKPOINT_ONLY_METRICS))
+    def test_the_metric_is_the_one_pyiqa_builds(self, pyiqa_id, monkeypatch):
+        from models.pyiqa_scorer import _ensure_pyiqa
+
+        def poison(tensor, *args, **kwargs):
+            with torch.no_grad():
+                return tensor.fill_(float('nan'))
+
+        pyiqa, cpu = _ensure_pyiqa(), torch.device('cpu')
+        if pyiqa_id == 'liqe' and not os.path.exists(
+                os.path.join(pyiqa.utils.download_util.DEFAULT_CACHE_DIR, 'liqe_text_feat.pt')):
+            pyiqa.create_metric(pyiqa_id, device=cpu)   # writes that file, so that both builds below read it
+        files = _WeightFiles(monkeypatch)
+        with files.recorded() as ordinary:
+            metric = pyiqa.create_metric(pyiqa_id, device=cpu)
+        expected = _state(metric.net)
+        with files.recorded() as read, skip_weight_init(poison):
+            metric = create_pyiqa_metric(pyiqa, pyiqa_id, cpu)
+        built = _state(metric.net)
+        assert fast_load._told_changed == set()     # it did not fall back to pyiqa's own way
+        assert read and read == ordinary - _BASE_NETWORK_FILES[pyiqa_id]
+        assert _BASE_NETWORK_FILES[pyiqa_id] < ordinary     # the recorder does see them
+        assert sum(isinstance(value, tuple) and len(value) == 5 for value in expected.values()) > 100
+        assert list(built) == list(expected)
+        assert [path for path in expected if built[path] != expected[path]] == []
+
+    @pytest.mark.parametrize('extra', [[], ['landmark_3d_68']])
+    def test_the_face_models_are_the_ones_insightface_keeps(self, extra, monkeypatch):
+        from insightface.app import FaceAnalysis
+        from insightface.model_zoo import model_zoo
+
+        tasks = ['detection', 'landmark_2d_106', 'recognition', *extra]
+        cpu = ['CPUExecutionProvider']
+        opened = []
+        original = model_zoo.get_model
+        monkeypatch.setattr(model_zoo, 'get_model',
+                            lambda path, **kwargs: opened.append(os.path.basename(path)) or original(path, **kwargs))
+        built = open_face_pack(tasks, cpu)
+        assert fast_load._told_changed == set()
+        assert sorted(opened) == sorted(['2d106det.onnx', 'det_10g.onnx', 'w600k_r50.onnx', *(['1k3d68.onnx'] if extra else [])])
+        expected = FaceAnalysis(name='buffalo_l', root='~/.insightface', allowed_modules=tasks, providers=cpu)
+        assert {task: type(model) for task, model in built.models.items()} == {
+            task: type(model) for task, model in expected.models.items()}
+        assert [model.model_file for model in built.models.values()] == [
+            model.model_file for model in expected.models.values()]
