@@ -994,6 +994,42 @@ class TestApplyRefusedWhenThePageReplanned:
         assert not result["ok"] and result["error"] == "confirmation_required"
         assert other.calls == [] and self.applied(r) == []
 
+    @staticmethod
+    def replanned(rig, fake_tab, **tab):
+        """A second tab whose /culling page shows a plan that is not the previewed one."""
+        return fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: {
+            "ok": True, "data": {"route": "/culling", "culling": {"plan_digest": "f" * 64}}}, **tab)
+
+    def refused(self, rig, confirm, **extra):
+        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=confirm, **extra))
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert "re-planned" in result["message"] and self.applied(rig) == []
+
+    @pytest.mark.parametrize("show", [True, False])
+    def test_a_plan_replaced_after_a_reload_refuses_the_apply(self, rig, fake_tab, show):
+        """A page load gives the tab a new id, so the tab the preview used is gone."""
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=show))
+        rig.tab.stop()
+        self.replanned(rig, fake_tab)
+        self.refused(rig, first["confirm"])
+
+    def test_a_plan_replaced_in_the_tab_the_apply_names_refuses_it(self, rig, fake_tab):
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        self.replanned(rig, fake_tab, focused=False)
+        self.refused(rig, first["confirm"], tab_id="tab-2")
+
+    def test_a_plan_replaced_in_the_preview_tab_refuses_an_apply_that_names_another(self, rig, fake_tab):
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2")
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"], tab_id="tab-2")
+
+    def test_a_plan_replaced_in_the_focused_tab_refuses_the_apply_when_the_preview_tab_has_none(self, rig, fake_tab):
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False, tab_id="tab-1"))
+        rig.tab.send_later({"type": "event", "focused": False})
+        self.replanned(rig, fake_tab)
+        self.refused(rig, first["confirm"])
+
     def test_an_unshown_preview_is_refused_once_the_pin_moved(self, rig):
         r = rig
         r.state["pin"] = "a" * 64

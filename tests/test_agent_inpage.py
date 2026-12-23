@@ -699,17 +699,18 @@ class TestChangedPaths:
         assert resp.status_code == 422
 
 
-class TestAutoCullReadsNothingFromTheTab:
-    """In-page: auto_cull reads no review state back from the caller tab, and the call body has no field to carry one."""
+class TestAutoCullReadsOnlyTheCallingTab:
+    """In-page: auto_cull reads the plan and the knobs of the tab that calls, never another tab, whichever has the
+    focus. The call body has no field to carry a review state."""
 
-    @pytest.fixture()
-    def rig(self, agent_app, fake_tab, seed_photos_prefix):
+    @pytest.fixture(params=["legacy", "multi"])
+    def rig(self, request, agent_app, fake_tab, seed_photos_prefix):
         """The caller's tab on /culling with a plan that can change, and another tab that has the focus."""
         from tests import test_agent_culling as culling
         seed_photos_prefix(culling.PREFIX, culling.ROWS)
         nonce.reset()
-        env = agent_app("legacy")
-        headers = env.login(edition=True)
+        env = agent_app(request.param)
+        headers = env.login("root") if request.param == "multi" else env.login(edition=True)
         jwt = headers["Authorization"].split(" ", 1)[1]
         pins = {"tab-caller": None, "tab-other": None}
 
@@ -727,7 +728,7 @@ class TestAutoCullReadsNothingFromTheTab:
         return post_json(r.env, r.headers, "auto_cull",
                          {**r.args, "dry_run": False, "confirm": preview["confirm"]}, tab_id="tab-caller")
 
-    def test_an_in_page_auto_cull_makes_no_bridge_read(self, rig):
+    def test_an_in_page_auto_cull_reads_the_calling_tab_once(self, rig):
         r = rig
         result = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
         assert result["ok"], result

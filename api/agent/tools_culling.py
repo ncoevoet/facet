@@ -461,12 +461,17 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
         No dry run is re-run (it would hand the route a new digest and, for a plan the user's own edit
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
-        The tab the preview showed the plan in or read (else the apply's own ``tab_id``) is read once: when its /culling page shows
-        a plan that is neither the previewed one nor the one it showed at the preview, the user re-planned or
-        replaced it, and the apply is refused. No tab or no plan on screen is not checked.
+        The apply's own ``tab_id`` and the tab the preview showed the plan in or read are asked for the plan
+        on their /culling page, and when neither has one (a reload gives a tab a new id) the focused tab is.
+        A plan that is neither the previewed one nor the one on the page at the preview means that the user
+        re-planned or replaced it, and the apply is refused. No tab or no plan on screen is not checked.
         """
-        now, _ = await _tab_plan(resolved, settings, memory.tab_id or tab_id, timeout)
-        if now and now not in (memory.tab_pin, memory.digest):
+        named = dict.fromkeys(tab for tab in (tab_id, memory.tab_id) if tab)
+        plans = [(await _tab_plan(resolved, settings, tab, timeout))[0] for tab in named]
+        current = relay.default_tab(registry, resolved)
+        if not any(plans) and current is not None and current not in named:
+            plans.append((await _tab_plan(resolved, settings, current, timeout))[0])
+        if any(plan and plan not in (memory.tab_pin, memory.digest) for plan in plans):
             return err("confirmation_required",
                        "the plan on the user's /culling page is not the one you previewed: it was re-planned "
                        "or replaced. Read ui_get_context and preview again")

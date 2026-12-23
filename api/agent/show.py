@@ -103,6 +103,14 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
         return err("upstream_error", "The tab call failed unexpectedly", crashed=True)
 
 
+def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]:
+    """The id of the tab a call that names none reaches: its own in the page, else the focused one."""
+    if resolved.inpage:
+        return resolved.caller_tab
+    conn, _ = registry.pick(registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level), None)
+    return None if conn is None else conn.tab_id
+
+
 def tab_route(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[str]:
     """The path the picked tab last reported (the registry tracks each tab's route), else None without a tab.
 

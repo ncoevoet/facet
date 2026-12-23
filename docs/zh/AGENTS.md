@@ -254,7 +254,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。
 - **页面内的图库工具。** 开启**允许此浏览器中的助手使用图库工具**后（位于**连接助手**窗口；默认关闭，每个浏览器单独设置），标签页还会提供服务器自身的工具（搜索、评分、标签、相册、暗房、报告）。`ui_*` 工具不需要此开关。
   - `GET /api/mcp/inpage_tools` 列出它们，含每个工具的 schema、`required_level` 以及会话当前的 `level`。
-  - `POST /api/mcp/call`（`{tool, arguments, selection_snapshot?}`）以你已登录的会话身份运行其中一个，经与 `/mcp` 相同的封装层，因此级别、预览、`confirm` 值和速率限制的行为完全一致。工具失败时返回正常的 `ok: false` 信封（HTTP 200）。调用还会报告 `changed`（已写入的照片数）。
+  - `POST /api/mcp/call`（`{tool, arguments, tab_id?, selection_snapshot?}`）以你已登录的会话身份运行其中一个，经与 `/mcp` 相同的封装层，因此级别、预览、`confirm` 值和速率限制的行为完全一致。工具失败时返回正常的 `ok: false` 信封（HTTP 200）。`tab_id` 是发起调用的标签页自身的 ID：读取页面的工具只读取该标签页，没有该 ID 则不读取任何标签页。调用还会报告 `changed`（已写入的照片数）。
 - **级别。** 级别取你登录时的级别与你当前角色中较低者，每次调用都会重新读取：被降级的账户立即失去写入权限，被删除的账户会被拒绝（401）。低于工具的最低要求时，答复为 `forbidden_level`（"This session's level is readonly; set_rating needs edition: unlock edition in Facet"）。在单密码安装中，执行写入的会话必须已解锁编辑权限。
 - **谁可以调用。** 仅限已登录的人。智能体自己的 `/mcp` 令牌在这些路由上会被拒绝（403），外部 `Origin` 也一样；仅有 cookie 永远不能认证。每次调用都带有 `X-Facet-Agent-Session` 头（1 到 64 个字母、数字、`_` 或 `-`；缺失或格式错误则返回 400）。它用来区分标签页，因此为某个标签页签发的 `confirm` 值会被另一个标签页拒绝。该值由页面自己选择，所以它只起区分作用，不起认证作用。
 - **不包含的内容。** 图像工具（`get_thumbnail`、`contact_sheet`）和 `available_actions`（请用 `ui_get_context`）。工具的 `show` 参数始终关闭，因为调用者就是标签页本身，`tab_id` 会被拒绝；为页面列出的工具说明会略去这两个参数，并指明应改为调用哪个 `ui_*` 工具。`status` 只报告服务器与界面契约的版本。`target: "selection"` 使用页面发送的 `selection_snapshot`（即 `ui_get_selection` 返回的内容）。`target: "view"` 的 `create_album` 需要 `ui_get_gallery_view` 返回的 `album_filter_json` 与 `filters_scopable`（缺少则为 `invalid_input`）。破坏性操作仍遵循 `viewer.mcp.allow_destructive`。
@@ -443,7 +443,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   - 显示方案会把滑块移到方案的严格程度；应用建议的配置会保存其严格程度。
   - 没有可达的标签页时，使用服务器的 `auto_cull.default_strictness`。
   - 结果以 `knobs_from_tab`（`{profile}`、`{strictness}` 或两者）报告所用设置；`ui_get_context.culling_defaults` 显示同一对值。
-  - 带有确认 nonce 的应用沿用预览的设置（包括显式给出的 `keep_paths` / `remove_paths`），并且不会再次从标签页读取这些设置。当用户的 `/culling` 页面显示的方案既不是预览的方案，也不是预览时页面上的方案（已重新规划或被替换）时，它会返回 `confirmation_required`。无法访问或未显示方案的标签页不做检查。
+  - 带有确认 nonce 的应用沿用预览的设置（包括显式给出的 `keep_paths` / `remove_paths`），并且不会再次从标签页读取这些设置。当用户的 `/culling` 页面显示的方案既不是预览的方案，也不是预览时页面上的方案（已重新规划或被替换）时，它会返回 `confirmation_required`。它会查询其 `tab_id` 指定的标签页和预览所用的标签页；两者都未显示方案时，查询当前获得焦点的标签页。无法访问或未显示方案的标签页不做检查。
 - 调用 `ui_show_culling_group` 可在用户已打开的标签页中向其展示某个分组（参见[控制已打开的标签页](#控制已打开的标签页)）。
 
 ## 结果、限制与错误
@@ -471,5 +471,5 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - 速率限制和认证失败计数器保存在各进程内存中；使用 `viewer.py --workers N` 时每个 worker 各自计数。
 - 标签页注册表保存在单个进程的内存中。依赖 `ui_*` 工具时请使用单个 worker（`viewer.py --workers 1`，默认值）；有多个 worker 时，调用可能落到不认识你标签页的进程并返回 `no_tab`。
 - 每位用户最多可同时连接 8 个标签页；打开第 9 个会关闭最旧的一个。
-- 标签页不会向外部助手推送任何内容：助手只能通过调用 `ui_get_context` 了解方案进度和用户活动。`auto_cull` 的应用不会读取标签页。
+- 标签页不会向外部助手推送任何内容：助手只能通过调用 `ui_get_context` 了解方案进度和用户活动。`auto_cull` 的应用只读取 `/culling` 页面显示的是哪个方案，以便拒绝已被替换的方案。
 - `auto_cull` 的状态保护为每个用户保留 8 个方案、15 分钟。预览记忆与之分开：300 秒，所有用户共计 64 条。两者都存放在单个进程的内存中；使用多个 worker 时，应用可能落到不持有它们的进程上，此时回答会给出 `state_guard: "unavailable"`。
