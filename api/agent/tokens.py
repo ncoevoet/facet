@@ -59,7 +59,8 @@ LEGACY_PRINCIPAL = "_legacy"
 GENERATION_LENGTH = 16
 
 PUBLIC_COLUMNS = ("id", "user_id", "name", "token_prefix", "level", "created_at",
-                  "last_used_at", "revoked", "revoked_at", "addon_id")
+                  "last_used_at", "revoked", "revoked_at", "addon_id",
+                  "addon_permissions")
 
 _last_touched: dict[int, float] = {}
 _touch_lock = threading.Lock()
@@ -142,7 +143,10 @@ def snapshot(principal: str) -> tuple[str, str]:
 
 
 def _public(row: sqlite3.Row) -> dict:
-    return {column: row[column] for column in PUBLIC_COLUMNS}
+    public = {column: row[column] for column in PUBLIC_COLUMNS}
+    if public["addon_permissions"] is not None:
+        public["addon_permissions"] = json.loads(public["addon_permissions"])
+    return public
 
 
 def bearer_token(headers: Any) -> Optional[str]:
@@ -280,6 +284,10 @@ class ResolvedGrant:
     caller_tab: Optional[str] = None
     # An add-on's token: the only tools it may see or call. None for every other grant, which has no allowlist.
     allowed_tools: Optional[frozenset[str]] = None
+
+    @property
+    def is_addon(self) -> bool:
+        return self.allowed_tools is not None
 
     def jwt_claims(self) -> Optional[dict]:
         """Claims for the 60-second internal JWT, or None on an open install.

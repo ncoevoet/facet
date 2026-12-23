@@ -37,6 +37,7 @@ Cada configuração é distribuída em `config/scoring_config.default.json`. O s
 - [Desempenho](#performance)
 - [Armazenamento](#storage)
 - [Plugins](#plugins)
+- [Complementos](#complementos)
 - [Cápsulas](#capsules)
 - [Grupos de Similaridade](#similarity-groups)
 - [Cenas](#scenes)
@@ -2122,6 +2123,24 @@ Opções de webhook: `url` (obrigatório), `events` (lista de nomes de eventos),
 |--------|---------|-----------|
 | `GET` | `/api/plugins` | Lista os plugins, webhooks e ações carregados |
 | `POST` | `/api/plugins/test-webhook` | Envia uma carga útil de teste para uma URL de webhook |
+
+---
+
+## Complementos
+
+Programas próprios que trabalham com a biblioteca através de `/mcp`, cada um com um token limitado às permissões do seu manifesto. Veja [Complementos](AGENTS.md#complementos).
+
+```json
+{
+  "addons": {
+    "enabled": false
+  }
+}
+```
+
+| Chave | Padrão | Descrição |
+|-----|---------|-------------|
+| `enabled` | `false` | Aceitar os complementos da pasta `addons` ao lado do banco de dados. `viewer.mcp.enabled` também precisa estar ativado. Reinicie o viewer após uma mudança |
 
 ---
 

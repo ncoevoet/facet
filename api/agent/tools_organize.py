@@ -52,7 +52,7 @@ def _addon_refusal(resolved: Any, place: Optional[str], filters: Any, target: Ta
     Saved places are the user's own and no permission covers them. Filters and the tab's selection find
     photos, and the count alone would answer any question about the library, so they need ``photos.read``.
     """
-    if resolved.allowed_tools is None:
+    if not resolved.is_addon:
         return None
     if place is not None:
         return err("invalid_input", "An add-on cannot use saved places: give `latitude` and `longitude`")

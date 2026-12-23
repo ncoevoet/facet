@@ -6,13 +6,16 @@ The auth tests run on ``agent_app`` (the real auth chain), like every other toke
 import json
 import os
 import sqlite3
+from dataclasses import replace
+from typing import get_args
 
 import pytest
 
 from api import addons
 from api import config as api_config
-from api.agent import tokens
+from api.agent import prompts, tokens
 from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, TOOL_LEVELS
+from api.models.addons import AddonPermission
 from tests.conftest import _TEST_DB_FILE, AGENT_DIR, agent_db
 
 MANIFEST = {"id": "sky", "name": "Sky", "version": "1.0", "facet_api": 1, "permissions": ["photos.read"]}
@@ -97,12 +100,32 @@ class TestManifest:
         monkeypatch.setattr(addons, "read_manifest", lambda name: pytest.fail(f"read {name!r}"))
         assert addons.get_addon(addon_id) is None
 
-    def test_the_folder_on_disk_must_be_spelled_like_the_id(self, folder):
+    def test_the_folder_on_disk_must_be_spelled_like_the_id(self, folder, monkeypatch):
         """Windows opens ``Sky`` for ``sky``; the list and the lookup must agree that it is refused."""
         folder("Sky", id="sky")
-        assert addons.get_addon("sky") is None
         usable, refused = addons.list_addons()
         assert usable == [] and refused == [{"folder": "Sky", "reason": "id must equal the name of the folder"}]
+        # A case-sensitive disk has no ``sky/addon.json`` anyway, so the lookup must not even try to read one.
+        monkeypatch.setattr(addons, "read_manifest", lambda name: pytest.fail(f"read {name!r}"))
+        assert addons.get_addon("sky") is None
+
+    def test_a_broken_entry_is_refused_and_does_not_hide_the_other_add_ons(self, folder, tmp_path_factory):
+        folder()
+        closed = tmp_path_factory.mktemp("closed")
+        (closed / "target").mkdir()
+        try:
+            os.symlink("loop", folder.path / "loop")
+            os.symlink(closed / "target", folder.path / "hidden")
+        except OSError:
+            pytest.skip("this system cannot make a symlink")
+        closed.chmod(0)
+        try:
+            usable, refused = addons.list_addons()
+            assert [addon.id for addon in usable] == ["sky"]
+            assert refused == [{"folder": name, "reason": "addon.json cannot be read"} for name in ("hidden", "loop")]
+            assert addons.get_addon("sky") is not None
+        finally:
+            closed.chmod(0o700)
 
     def test_listing_a_missing_folder_is_empty(self, folder, monkeypatch):
         monkeypatch.setattr(addons, "addons_dir", lambda: str(folder.path / "none"))
@@ -131,6 +154,9 @@ def _token(env, level="readonly", user=None, addon_id="sky"):
 
 
 class TestPermissionTable:
+    def test_the_response_model_names_every_permission(self):
+        assert set(get_args(AddonPermission)) == addons.PERMISSION_TOOLS.keys()
+
     def test_every_tool_exists_and_none_is_destructive_or_reaches_the_tab(self, agent_app):
         env = agent_app("legacy")
         granted = frozenset().union(*addons.PERMISSION_TOOLS.values())
@@ -176,8 +202,11 @@ class TestToken:
         folder()
         assert _names(agent_app("legacy", tool_profile="core")) == READ_TOOLS
 
-    def test_it_gets_no_prompts_and_no_resources(self, agent_app, folder):
+    def test_it_gets_no_prompts_and_no_resources(self, agent_app, folder, monkeypatch):
         folder()
+        # A prompt that needs only a tool the add-on holds: the tool filter alone would offer it.
+        spec = next(iter(prompts.PROMPT_SPECS))
+        monkeypatch.setattr(prompts, "PROMPT_SPECS", (replace(spec, required=("search_photos",)),))
         env = agent_app("legacy")
         token = _token(env)
         assert env.rpc(token, "prompts/list").json()["result"]["prompts"] == []
@@ -206,8 +235,11 @@ class TestToken:
         env = agent_app("legacy")
         hidden = env.call(_token(env), "status")["data"]["hidden_tools"]
         assert hidden["count"] == 1 and "disabled" not in hidden  # set_location: the token is read-only
+        # The destructive tools are switched off, and no add-on holds one.
+        hidden = env.call(_token(env, "edition"), "status")["data"]["hidden_tools"]
+        assert hidden["count"] == 0 and "disabled" not in hidden
 
-    def test_removing_the_manifest_or_the_switch_ends_it(self, agent_app, folder):
+    def test_removing_the_manifest_or_the_switch_suspends_it(self, agent_app, folder):
         folder()
         env = agent_app("legacy")
         token = _token(env)
@@ -230,6 +262,14 @@ class TestToken:
         folder(permissions=["photos.read", "gps.write"])
         assert env.tool_names(both) == READ_TOOLS | {"set_location"}
         assert env.tool_names(read_only["token"]) == READ_TOOLS
+
+    def test_a_manifest_that_grows_does_not_widen_a_token(self, agent_app, folder):
+        folder(permissions=["gps.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        folder(permissions=["photos.read", "gps.write"])
+        assert env.tool_names(token) == addons.PERMISSION_TOOLS["gps.write"]
+        assert env.call(token, "search_photos")["error"] == "forbidden_level"
 
     def test_it_writes_a_location_only_from_an_edition_session(self, agent_app, folder, seed_photos_prefix):
         path = AGENT_DIR + "gps.jpg"
@@ -261,7 +301,7 @@ class TestToken:
         folder()
         env = agent_app("legacy")
         created = env.mint(env.login()).json()
-        assert created["addon_id"] is None
+        assert created["addon_id"] is None and created["addon_permissions"] is None
         assert tokens.verify(created["token"]).resolve().allowed_tools is None
         assert "semantic_search" in env.tool_names(created["token"])
 
@@ -399,8 +439,10 @@ class TestRoutes:
         folder()
         env = agent_app("legacy")
         headers = env.login()
-        assert _mint(env, headers).json()["addon_id"] == "sky"
-        assert env.client.get("/api/mcp/tokens", headers=headers).json()["tokens"][0]["addon_id"] == "sky"
+        created = _mint(env, headers).json()
+        listed = env.client.get("/api/mcp/tokens", headers=headers).json()["tokens"][0]
+        for row in (created, listed):
+            assert (row["addon_id"], row["addon_permissions"]) == ("sky", ["photos.read"])
         with sqlite3.connect(_TEST_DB_FILE.name) as conn:
             assert conn.execute("SELECT addon_permissions FROM mcp_tokens").fetchone()[0] == '["photos.read"]'
 
@@ -410,6 +452,15 @@ class TestRoutes:
         folder("bad", raw=b"{")
         env = agent_app("legacy")
         assert _mint(env, env.login(), addon_id=addon_id).status_code == status
+        assert agent_db("SELECT COUNT(*) FROM mcp_tokens")[0][0] == 0
+
+    @pytest.mark.parametrize("key", ["addonId", "addon-id", "addon"])
+    def test_a_misspelled_add_on_key_mints_nothing(self, agent_app, folder, key):
+        folder()
+        env = agent_app("legacy")
+        answer = env.mint_client.post("/api/mcp/tokens", headers=env.login(edition=True),
+                                      json={"name": "add-on", "level": "edition", key: "sky"})
+        assert answer.status_code == 422
         assert agent_db("SELECT COUNT(*) FROM mcp_tokens")[0][0] == 0
 
     def test_switched_off(self, agent_app, folder):

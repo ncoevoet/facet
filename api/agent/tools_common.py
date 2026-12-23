@@ -190,7 +190,7 @@ def tool_visible(name: str, resolved: Any, settings: dict) -> bool:
         return False
     if tool_refusal(name, resolved, settings) is not None:
         return False
-    if resolved.allowed_tools is not None:
+    if resolved.is_addon:
         return True  # the profile is for small models; an add-on's list is already its own
     return settings.get("tool_profile", PROFILE_FULL) != PROFILE_CORE or name in CORE_TOOLS
 

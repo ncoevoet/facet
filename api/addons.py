@@ -104,11 +104,18 @@ def _parse(data: object, folder: str) -> Addon | Refused:
 
 def _folders() -> list[str]:
     """The names of the folders in the add-ons folder, as the disk spells them."""
+    names = []
     try:
         with os.scandir(addons_dir()) as entries:
-            return sorted(entry.name for entry in entries if entry.is_dir())
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        names.append(entry.name)
+                except OSError:  # a symlink loop or an unreachable target: keep the name, so that it is refused with a reason
+                    names.append(entry.name)
     except OSError:
         return []
+    return sorted(names)
 
 
 def read_manifest(folder: str) -> Addon | Refused:

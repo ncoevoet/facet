@@ -2,7 +2,7 @@
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from api.models.addons import AddonId
 
@@ -10,6 +10,9 @@ TokenLevel = Literal['readonly', 'user', 'edition']
 
 
 class McpTokenCreate(BaseModel):
+    # A misspelled ``addon_id`` must not mint a token with no permission limit.
+    model_config = ConfigDict(extra='forbid')
+
     name: str = Field(..., min_length=1, max_length=100)
     level: TokenLevel = 'readonly'
     addon_id: Optional[AddonId] = Field(None, description="Mint it for this add-on, held to its manifest's permissions.")
@@ -40,6 +43,9 @@ class McpTokenItem(BaseModel):
     revoked_at: Optional[str] = None
     # The add-on the token was minted for; null for an assistant's.
     addon_id: Optional[str] = None
+    # What the add-on token was minted with; null for an assistant's. Plain text, so that a permission this
+    # version does not know cannot break the list an owner revokes from.
+    addon_permissions: Optional[list[str]] = None
 
 
 class McpTokenCreated(McpTokenItem):

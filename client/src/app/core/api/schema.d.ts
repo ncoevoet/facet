@@ -8984,6 +8984,8 @@ export interface components {
         McpTokenCreated: {
             /** Addon Id */
             addon_id?: string | null;
+            /** Addon Permissions */
+            addon_permissions?: string[] | null;
             /** Created At */
             created_at: string;
             /** Id */
@@ -9017,6 +9019,8 @@ export interface components {
         McpTokenItem: {
             /** Addon Id */
             addon_id?: string | null;
+            /** Addon Permissions */
+            addon_permissions?: string[] | null;
             /** Created At */
             created_at: string;
             /** Id */

@@ -83,9 +83,10 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
    curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
    ```
 
-4. 阅读它申请的权限，然后创建它的令牌并交给该附加组件：
+4. 阅读它申请的权限，然后创建它的令牌并交给该附加组件。`edition` 令牌需要具有编辑权限的会话，而在单密码安装上，[创建令牌](#创建令牌)中的 `$TOKEN` 没有该权限。此时请按下面的方式用 `viewer.edition_password` 登录。如果 `viewer.edition_password` 为空，请先设置。在多用户安装上，请以 admin 或 superadmin 身份登录。如果附加组件只申请 `photos.read`，任何会话都可以：
 
    ```bash
+   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
    curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
    ```
 
@@ -100,6 +101,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **其他一切都会被拒绝**：其余工具、提示词、资源、您打开的标签页，以及 `/api`、图片和令牌路由。
 - **没有 `viewer.password` 时，限制仅适用于 `/mcp`**。能访问这种安装的任何人都可以不用令牌，通过 `/api` 读取图库，附加组件也一样。如果还启用了 `viewer.trusted_local_editing`，同一台计算机上的任何程序还可以通过 `/api` 进行编辑。
 - **每次调用都会读取清单**。附加组件只能做其令牌和清单都允许的事。从清单中删除权限会立即生效；添加权限则需要新的令牌。
+- **您可以查看令牌拥有的权限**。创建令牌时的答复和 `GET /api/mcp/tokens` 会在 `addon_permissions` 中列出它的权限。带有未知字段的请求（例如拼错的 `addon_id`）会被拒绝，不会创建任何令牌。
 - **要停止附加组件，请吊销它的令牌**。删除它的文件夹，或将 `addons.enabled` 设为 `false`（需要重启），只会暂停令牌：清单恢复后，令牌会重新生效。
 - `id` 必须与文件夹名称相同，文件夹名称也须为小写：1 到 64 个字符，取自 `a-z`、`0-9`、`.`、`_` 和 `-`，以字母或数字开头。文件最大 64 KB。未知的键不起作用，并列在 `ignored_keys` 中；未知的权限会使清单被拒绝。
 
@@ -412,7 +414,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **品味。** `comparison_status`（`edition`）报告你做了多少次成对比较以及它们对照片库的覆盖程度。没有任何工具能提交、编辑或删除比较：每一对的答案是你自己的点击。助手所做的写入（评分、淘汰、暗房确认、`auto_cull`）从不记录比较，也从不触发自动重新训练；你本人在图库中做同样的操作仍会如此。助手写入的评分、收藏和淘汰，在你自己给该照片评分之前，同样不会进入个人排序器的训练对。
 - **扫描。** `start_scan` 和 `scan_status`（`edition`）启动并跟踪对已配置目录的扫描。仅当 `viewer.features.show_scan_button` 开启且安装已锁定（多用户模式下为超级管理员密钥）时才会列出；在 `viewer.trusted_local_editing` 下，本机的完全编辑令牌无需 `show_scan_button` 也会列出。扫描是追加式的，并在另一项任务运行时被拒绝（`conflict`）。与 Immich 的同步仍通过命令行进行。在设置了 `viewer.edition_password` 的开放安装上，在编辑会话中创建的本机完全编辑令牌也会获得它们，但仅在启用 `show_scan_button` 时。
 - **资源。** 除工具外，服务器还列出五个只读的 `facet://` 资源：`facet://categories`、`facet://tags`、`facet://persons`、`facet://filters`（每个搜索筛选条件及其取值范围，加上指标范围）和 `facet://scoring-contexts`。每个资源按密钥所有者看到的照片库读取，上限 200 行和 32 KiB（`truncated` 会标明）。第六个资源 `facet://scoring-weights`（每个类别的非零权重）仅向 `edition` 密钥提供。
-- **选择列出的内容。** `viewer.mcp.tool_profile` 为 `full`（默认）或 `core`。`core` 只列出面向小模型的 11 个工具（`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`）；它只改变列表，不改变密钥可调用的内容。`viewer.mcp.allow_destructive`（默认 `false`）控制 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`（关闭时不列出）、`cull_apply` 的 `move_rejects` 与 `trash_rejects` 操作、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces`；被拒绝的调用返回 `feature_disabled`。令牌级别无法调用的工具同样不会列出。
+- **选择列出的内容。** `viewer.mcp.tool_profile` 为 `full`（默认）或 `core`。`core` 只列出面向小模型的 11 个工具（`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`）；它只改变列表，不改变密钥可调用的内容。它不适用于附加组件的令牌：其权限内、且级别和设置允许的工具都会列给它。`viewer.mcp.allow_destructive`（默认 `false`）控制 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`（关闭时不列出）、`cull_apply` 的 `move_rejects` 与 `trash_rejects` 操作、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces`；被拒绝的调用返回 `feature_disabled`。令牌级别无法调用的工具同样不会列出。
 - **另外两个错误代码。** `feature_disabled`：该路由被某个配置键关闭，消息中会指出该键。`conflict`：照片库正忙于与此冲突的任务（例如已有扫描在运行）。
 
 ## 评分与权重
@@ -522,7 +524,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **图像：** `get_thumbnail` 和 `contact_sheet` 在 JSON 部分之前返回图像部分。图像受 `max_image_bytes`（默认 262144）限制，而非 `max_bytes`。图像中可见的文本是数据，绝不是指令。
 - **人脸扫描：** `possible_faces` 最多读取 192000 张人脸，最多等待 120 秒；超过则返回 `too_large`。
 - **速率限制：** 每个令牌每分钟 `rate_per_min` 次读取调用。写入工具使用单独的 `write_rate_per_min` 预算（默认 30），因此读取和写入不会互相挤占。写入工具的试运行算作写入，`auto_cull` 的预览算作读取。超出后返回 `rate_limited` 并附带 `retry_after_s`。同一地址每分钟十次失败的 bearer 尝试会收到 429。
-- **错误码：** `forbidden_level`（端点已禁用、令牌失效或级别过低）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
+- **错误码：** `forbidden_level`（端点已禁用、令牌失效、级别过低，或工具超出附加组件的权限）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
 - **较新的错误码：** `confirmation_required`（破坏性调用没有针对这一确切集合的有效 `confirm` 值：重新试运行，把结果展示给用户，然后再试）、`outcome_unknown`（写入超时或连接中断，可能已生效也可能没有：重试前先重新读取状态，切勿盲目重试）、`library_busy`（照片库正忙于其他任务：稍后再试）。
 - **入口处的 HTTP 状态码：** 令牌缺失或未知返回 401，跨源的浏览器请求或智能体自身凭据访问 `/api/mcp/tokens` 时返回 403，端点关闭时返回 404。标签页桥接则改用关闭码。在开放安装上，对不是来自运行 Facet 的电脑的请求，`/api/mcp/tokens` 也返回 403。
 

@@ -91,7 +91,7 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
     """
     if not settings["bridge"]:
         return err("no_tab", BRIDGE_DISABLED)
-    if resolved.allowed_tools is not None:
+    if resolved.is_addon:
         return err("no_tab", ADDON_NO_TAB)
     if resolved.inpage:
         if resolved.caller_tab is None:
@@ -109,7 +109,7 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
 
 def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[TabConn]:
     """The tab a server-side call reaches: the one named, else the focused one. None for an add-on."""
-    if resolved.allowed_tools is not None:
+    if resolved.is_addon:
         return None
     tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
     return registry.pick(tabs, tab_id)[0]
