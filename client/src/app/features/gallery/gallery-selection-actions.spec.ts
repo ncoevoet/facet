@@ -22,6 +22,8 @@ describe('GallerySelectionActions', () => {
   const snackBar = { open: vi.fn() };
   const refreshPaths = vi.fn(async () => undefined);
   const reloadTagOptions = vi.fn(async () => undefined);
+  const record = vi.fn();
+  const filters = signal<Record<string, string>>({});
   let albumId: string | null;
   let actions: GallerySelectionActions;
 
@@ -31,6 +33,8 @@ describe('GallerySelectionActions', () => {
     snackBar.open.mockReset();
     refreshPaths.mockClear();
     reloadTagOptions.mockClear();
+    record.mockClear();
+    filters.set({});
     albumId = null;
     const store = {
       selectedPaths: selected,
@@ -38,7 +42,7 @@ describe('GallerySelectionActions', () => {
       viewScopeSelected: signal(false),
       selectionCount: () => selected().size,
       photos: () => [],
-      filters: () => ({}),
+      filters,
       filterPayload: () => ({}),
       pinnedPaths: () => null,
       currentAlbum: () => null,
@@ -57,7 +61,7 @@ describe('GallerySelectionActions', () => {
         { provide: MatDialog, useValue: dialog },
         { provide: MatSnackBar, useValue: snackBar },
         { provide: I18nService, useValue: { t: (key: string, params?: Record<string, unknown>) => `${key}|${JSON.stringify(params ?? {})}` } },
-        { provide: UserActivityJournal, useValue: { record: vi.fn() } },
+        { provide: UserActivityJournal, useValue: { record } },
         { provide: PhotoActionsService, useValue: {} },
         { provide: UndoService, useValue: {} },
         { provide: SequenceOverrideService, useValue: {} },
@@ -82,9 +86,9 @@ describe('GallerySelectionActions', () => {
   });
 
   describe('openManualTagsDialog', () => {
-    const run = async (confirmedCount: number, uncertain = false, albumTagChanged = false) => {
+    const run = async (confirmedCount: number, uncertain = false, albumTagChanged = false, action = 'add') => {
       selected.set(new Set(['/a.jpg']));
-      dialog.open.mockReturnValue({ afterClosed: () => of({ confirmedCount, tag: 't', action: 'add', incomplete: false, uncertain, albumTagChanged }) });
+      dialog.open.mockReturnValue({ afterClosed: () => of({ confirmedCount, tag: 't', action, incomplete: false, uncertain, albumTagChanged }) });
       await actions.openManualTagsDialog();
     };
 
@@ -102,11 +106,26 @@ describe('GallerySelectionActions', () => {
     });
 
     it('refreshes the whole view and the tag lists when only the album mark changed', async () => {
-      await run(0, false, true);
+      await run(0, false, true, 'mark');
       expect(dialog.open.mock.calls.at(-1)![1].data.albumTags).toEqual(['club/fair']);
       expect(refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
       expect(reloadTagOptions).toHaveBeenCalledOnce();
-      expect(snackBar.open).not.toHaveBeenCalled();
+      expect(snackBar.open).toHaveBeenCalledExactlyOnceWith('album_tags.mark_updated|{}', '', { duration: 3000 });
+    });
+
+    it('records a tag write in the journal, but not a mark that wrote no photo', async () => {
+      await run(0, false, true, 'mark');
+      expect(record).not.toHaveBeenCalled();
+      await run(1);
+      expect(record).toHaveBeenCalledExactlyOnceWith('tags', ['/a.jpg'], expect.objectContaining({ action: 'add', count: 1 }));
+    });
+
+    it.each(['album_set', 'photographer'])('refreshes the whole view when %s filters it, only the photos otherwise', async key => {
+      await run(1);
+      expect(refreshPaths).toHaveBeenLastCalledWith(['/a.jpg']);
+      filters.set({ [key]: 'club/fair/opening' });
+      await run(1);
+      expect(refreshPaths).toHaveBeenLastCalledWith(null);
     });
 
     it('stays silent when nothing was confirmed', async () => {

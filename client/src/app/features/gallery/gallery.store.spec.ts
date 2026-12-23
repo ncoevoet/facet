@@ -2441,6 +2441,30 @@ describe('gallery session query (nav-icon return)', () => {
       expect(store.tagsRevision()).toBe(revision + 1);
     });
 
+    it('keeps the tag lists read after a tag write when an older option load answers last', async () => {
+      const slowTags = new Subject<object>(), slowAlbumTags = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/tags' ? slowTags : path === '/album_tags' ? slowAlbumTags : respond(path, params));
+      const oldLoad = store.loadFilterOptions();
+      apiGet.mockImplementation((path: string) => of(answers('new', 4)(path)));
+      await store.reloadTagOptions();
+      slowTags.next({ tags: [['old tag', 1]] }); slowTags.complete();
+      slowAlbumTags.next({ tags: [{ tag: 'old/album', count: 1 }] }); slowAlbumTags.complete();
+      await oldLoad;
+      expect(store.tags()).toEqual([{ value: 'new tag', count: 1 }]);
+      expect(store.albumTags()).toEqual([{ value: 'new/album', count: 1 }]);
+    });
+
+    it('knows a chosen album tag from a content tag, also in a folder without it', async () => {
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library tag');
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library/album');
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
+      await openFolder(A);
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
+    });
+
     it('drops the folder lists as soon as the folder is cleared', async () => {
       await openFolder(A);
       const cleared = store.updateFilter('path_prefix', '');
@@ -2625,10 +2649,13 @@ describe('gallery session query (nav-icon return)', () => {
     it('clears previously loaded private options and ranges on an account change', () => {
       TestBed.tick();
       store.cameras.set([{ value: 'Alice camera', count: 10 }]);
+      store.tags.set([{ value: 'alice tag', count: 10 }]);
+      store.albumTags.set([{ value: 'alice/event', count: 10 }]);
       store.persons.set([{ id: 1, name: 'Alice person', face_count: 10 }]);
       store.metricRanges.set({ min_aesthetic: { column: 'aesthetic', min: 1, max: 9, buckets: [1] } });
       authIdentity.set('bob'); TestBed.tick();
       expect(store.cameras()).toEqual([]); expect(store.persons()).toEqual([]); expect(store.metricRanges()).toEqual({});
+      expect(store.tags()).toEqual([]); expect(store.albumTags()).toEqual([]);
     });
 
     it('refuses stale options after credentials change without changing the account identity', async () => {

@@ -3691,6 +3691,7 @@ export interface I18nKeys {
     readonly mark_preview: "album_tags.mark_preview";
     readonly unmark_preview: "album_tags.unmark_preview";
     readonly mark_only: "album_tags.mark_only";
+    readonly mark_updated: "album_tags.mark_updated";
     readonly ai_name: "album_tags.ai_name";
     readonly added: "album_tags.added";
   };
@@ -7820,6 +7821,7 @@ mark_hint
 mark_preview
 unmark_preview
 mark_only
+mark_updated
 ai_name
 added}
 photo{category_override{menu_tooltip

@@ -28,7 +28,7 @@ import type { components } from '../../core/api/schema';
 import {
   type GalleryFilters, type GalleryMode, type TooltipMode, type PanelActivation, type DisplayOptions,
   type ViewFilterParams,
-  DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
+  ALBUM_VIEW_KEYS, DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
   GALLERY_MODE_KEY, DRAWER_STATE_KEY, CARD_WIDTH_KEY, GALLERY_SESSION_QUERY_KEY, LAST_SORT_KEY, RELEVANCE_SORT, parseGalleryMode,
   loadDisplayOptionsFromStorage, saveDisplayOptionsToStorage,
   countActiveFilters, reviewStatusPatch, setScopePatch, applyQueryParams, applySavedAlbumFilters, buildSyncParams, buildApiParams,
@@ -980,6 +980,11 @@ export class GalleryStore {
   readonly shownLenses = computed(() => this.activeFolderLists()?.lenses ?? this.lenses());
   readonly shownTags = computed(() => this.activeFolderLists()?.tags ?? this.tags());
   readonly shownAlbumTags = computed(() => (this.activeFolderLists()?.albumTags ?? this.albumTags()).filter(tag => tag.count > 0));
+  /** The chosen tag is an album tag, so its field and its chip read "Album tag", not "Tag". */
+  readonly selectedTagIsAlbumTag = computed(() => {
+    const tag = this.filters().tag;
+    return !!tag && this.albumTags().some(t => t.value === tag);
+  });
   readonly shownPersons = computed(() => this.activeFolderLists()?.persons ?? this.persons());
   readonly shownPatterns = computed(() => this.activeFolderLists()?.patterns ?? this.patterns());
   readonly shownColorTemps = computed(() => this.activeFolderLists()?.colorTemps ?? this.colorTemps());
@@ -2092,7 +2097,7 @@ export class GalleryStore {
     this.filterReadScope = next;
     this.filterReadCancelled.next();
     this.metricRangesLoad = null;
-    this.types.set([]); this.cameras.set([]); this.lenses.set([]); this.tags.set([]);
+    this.types.set([]); this.cameras.set([]); this.lenses.set([]); this.tags.set([]); this.albumTags.set([]);
     this.persons.set([]); this.patterns.set([]); this.colorTemps.set([]); this.hueBuckets.set([]);
     this.metricRanges.set({});
     this.folderLists.set(null);
@@ -3182,7 +3187,7 @@ export class GalleryStore {
       const raw = sessionStorage.getItem(GALLERY_SESSION_QUERY_KEY);
       if (!raw) return null;
       const saved = JSON.parse(raw) as Record<string, string>;
-      for (const key of ['album_id', 'album_set', 'photographer']) delete saved[key];
+      for (const key of ['album_id', ...ALBUM_VIEW_KEYS]) delete saved[key];
       return Object.keys(saved).length ? saved : null;
     } catch {
       return null;

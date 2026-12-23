@@ -197,13 +197,14 @@ def _membership(outer: str, key: str, source: str, condition: str, correlated: b
     return f"{outer} IN (SELECT {key} FROM {source} WHERE {condition})"
 
 
-def _add_album_tags_filter(where_clauses, sql_params, album_tags: str, conn, include_manual=True):
+def _add_album_tags_filter(where_clauses, sql_params, album_tags: str, conn, include_manual=True, *, correlated=False):
     """Narrow to photos that carry EVERY listed album tag (an album's Set and Photographer pull-downs).
 
     ``require_tags`` matches any one of its tags, so it cannot combine a set with a
     photographer. A tag that is not marked as an album tag matches nothing. Neither does
     a share-link request (``include_manual=False``): it must not probe private manual
-    tags, and ignoring the filter would show more than it asked for.
+    tags, and ignoring the filter would show more than it asked for. ``correlated`` is
+    for a query pinned to one photo; see ``_membership``.
     """
     from api.db_helpers import is_album_tags_available, is_manual_tags_available
     tags = [t.strip() for t in album_tags.split(',') if t.strip()]
@@ -213,9 +214,8 @@ def _add_album_tags_filter(where_clauses, sql_params, album_tags: str, conn, inc
         where_clauses.append("0")
         return
     for tag in tags:
-        where_clauses.append(
-            "EXISTS (SELECT 1 FROM photo_manual_tags m JOIN album_tags a ON a.tag = m.tag "
-            "WHERE m.photo_path = photos.path AND m.tag = ?)")
+        where_clauses.append(_membership(
+            'photos.path', 'm.photo_path', 'photo_manual_tags m JOIN album_tags a ON a.tag = m.tag', 'm.tag = ?', correlated))
         sql_params.append(_manual_tag_match_key(tag))
 
 
@@ -351,7 +351,8 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
                              correlated=correlated_search)
 
     if params.get('album_tags'):
-        _add_album_tags_filter(where_clauses, sql_params, params['album_tags'], conn, include_manual)
+        _add_album_tags_filter(where_clauses, sql_params, params['album_tags'], conn, include_manual,
+                               correlated=correlated_search)
 
     _add_tag_filter(
         where_clauses, sql_params,
@@ -803,7 +804,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
     ``single_photo=True`` is for a caller that pins the query to one path: the
-    text search and the file-state filter then probe their side tables per row
+    text search, the album tags and the file-state filter then probe their side tables per row
     instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart

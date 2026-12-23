@@ -99,6 +99,16 @@ def register_tool(server: MCPServer, fn: Callable, name: str, description: str,
                     annotations=annotations, meta=UNTRUSTED_META, structured_output=False)
 
 
+def album_tag_rows(body: Any, query: str = "") -> list[list]:
+    """``GET /api/album_tags`` as the ``[name, count]`` rows of the other vocabularies, narrowed to ``query``.
+
+    The most used first, so a caller's row cap never drops a whole branch of the alphabet.
+    """
+    needle = query.lower()
+    rows = [[row["tag"], row["count"]] for row in (body or {}).get("tags") or [] if needle in row["tag"]]
+    return sorted(rows, key=lambda row: (-row[1], row[0]))
+
+
 _METRIC_STEMS = (
     "score", "aggregate", "aesthetic", "sharpness", "exposure", "face_count", "face_ratio",
     "face_quality", "eye_sharpness", "face_sharpness", "face_confidence", "iso", "aperture",

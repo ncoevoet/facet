@@ -3676,6 +3676,7 @@
     "mark_preview": "“{tag}” becomes an album tag on every photo that carries it.",
     "unmark_preview": "“{tag}” stops being an album tag and shows as a normal tag again.",
     "mark_only": "Change only the mark",
+    "mark_updated": "Album tag mark updated",
     "ai_name": "This name is also an automatic tag that says what photos show, so it cannot be an album tag. Nothing was changed. Choose another name.",
     "added": "Added as an album tag. Album tags are not listed here."
   },

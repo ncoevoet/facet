@@ -3651,6 +3651,7 @@
     "mark_preview": "«{tag}» pasa a ser una etiqueta de álbum en todas las fotos que la llevan.",
     "unmark_preview": "«{tag}» deja de ser una etiqueta de álbum y vuelve a mostrarse como una etiqueta normal.",
     "mark_only": "Cambiar solo la marca",
+    "mark_updated": "Marca de etiqueta de álbum actualizada",
     "ai_name": "Este nombre también es una etiqueta automática que dice lo que muestran las fotos, así que no puede ser una etiqueta de álbum. No se ha cambiado nada. Elija otro nombre.",
     "added": "Añadida como etiqueta de álbum. Las etiquetas de álbum no se muestran aquí."
   },

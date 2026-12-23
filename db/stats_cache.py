@@ -201,8 +201,7 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
         # album tag are left out: the dropdown lists what photos show.
         try:
             sources = []
-            has_album_tags = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'album_tags'").fetchone() is not None
+            has_album_tags = table_exists(conn, 'album_tags')
             for table in ('photo_tags', 'photo_manual_tags'):
                 try:
                     if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():

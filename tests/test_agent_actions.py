@@ -36,7 +36,7 @@ TOOL_ROUTES = {
     "search_photos": ["search_photos"], "semantic_search": ["semantic_search", "photos_by_paths"],
     "get_photo": ["get_photo", "photo_objects"], "possible_faces": ["possible_faces"], "assign_faces": ["assign_faces"],
     "set_caption": ["get_photo", "set_caption"], "export_metadata": ["export_metadata"], "get_thumbnail": ["thumbnail"], "contact_sheet": ["thumbnail"], "similar_photos": ["similar_photos"],
-    "filter_options": ["filter_options.cameras"], "list_persons": ["list_persons"],
+    "filter_options": ["filter_options.cameras", "album_tags"], "list_persons": ["list_persons"],
     "list_albums": ["list_albums"], "library_stats": ["library_stats.overview"],
     "status": [], "available_actions": [],
     "set_rating": ["get_photo", "set_rating"], "set_favorite": ["get_photo", "toggle_favorite"],

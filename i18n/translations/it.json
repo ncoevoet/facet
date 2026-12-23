@@ -3651,6 +3651,7 @@
     "mark_preview": "«{tag}» diventa un tag album su tutte le foto che lo hanno.",
     "unmark_preview": "«{tag}» non è più un tag album e torna a essere mostrato come un tag normale.",
     "mark_only": "Cambia solo il contrassegno",
+    "mark_updated": "Contrassegno del tag album aggiornato",
     "ai_name": "Questo nome è anche un tag automatico che dice cosa mostrano le foto, quindi non può essere un tag album. Non è stato modificato nulla. Scegli un altro nome.",
     "added": "Aggiunto come tag album. I tag album non sono elencati qui."
   },

@@ -17,7 +17,7 @@ function createCriteria(edition = false) {
  const filtersSignal=signal<GalleryFilters>({...DEFAULT_FILTERS});
  const personsSignal=signal<{id:number;name:string|null}[]>([]);
  const folderPersonsSignal=signal<{id:number;name:string|null}[]>([]);
- const mockStore={filters:filtersSignal, persons:personsSignal, albumTags:signal<{value:string;count:number}[]>([]), knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
+ const mockStore={filters:filtersSignal, persons:personsSignal, selectedTagIsAlbumTag:signal(false), knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
  const mockRouter={events:navigation,navigate:vi.fn(),navigateByUrl:vi.fn()};
  const authStatus=signal<object|null>(null);
  const api = { get: vi.fn(() => of([])), post: vi.fn(() => of({})) };
@@ -196,11 +196,12 @@ describe('activeFilterChips', () => {;
       const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'tag');
       expect(chip).toBeDefined();
       expect(chip?.value).toBe('nature');
+      expect(chip?.labelKey).toBe('gallery.tag');
     });
 
     it('names an album tag as one, and shows Set and Photographer by their short names', () => {
       const { app, filtersSignal, mockStore } = createCriteria();
-      mockStore.albumTags.set([{ value: 'club/fair/opening', count: 100 }]);
+      mockStore.selectedTagIsAlbumTag.set(true);
       filtersSignal.set({ ...DEFAULT_FILTERS, tag: 'club/fair/opening', album_set: 'club/fair/stalls', photographer: 'photographer[lee]' });
       const chips = (app as any).activeFilterChips();
       expect(chips.find((c: any) => c.id === 'tag')?.labelKey).toBe('album_tags.label');

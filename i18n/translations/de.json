@@ -3651,6 +3651,7 @@
     "mark_preview": "„{tag}“ wird auf allen Fotos, die ihn tragen, zum Album-Tag.",
     "unmark_preview": "„{tag}“ ist kein Album-Tag mehr und wird wieder normal angezeigt.",
     "mark_only": "Nur die Markierung ändern",
+    "mark_updated": "Album-Tag-Markierung aktualisiert",
     "ai_name": "Dieser Name ist auch ein automatischer Tag, der beschreibt, was Fotos zeigen. Er kann deshalb kein Album-Tag sein. Es wurde nichts geändert. Wählen Sie einen anderen Namen.",
     "added": "Als Album-Tag hinzugefügt. Album-Tags werden hier nicht angezeigt."
   },

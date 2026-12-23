@@ -142,9 +142,26 @@ def test_readers_never_open_the_database_themselves():
 
 def test_categories_and_tags_are_flat_lists_without_the_route_cache_flag(world):
     env, token = world
-    for uri, key in (("facet://categories", "categories"), ("facet://tags", "tags")):
+    for uri, keys in (("facet://categories", {"categories"}), ("facet://tags", {"tags", "album_tags"})):
         data = body(env, token, uri)["data"]
-        assert set(data) == {key} and isinstance(data[key], list), (uri, data)
+        assert set(data) == keys and all(isinstance(data[key], list) for key in keys), (uri, data)
+
+
+def test_tags_name_the_album_tags_of_the_photos_the_caller_sees(agent_app, seed_photos_prefix):
+    photos = [PREFIX + "a1.jpg", PREFIX + "a2.jpg"]
+    seed_photos_prefix(PREFIX, [{"path": p, "filename": p.rsplit("/", 1)[1]} for p in photos])
+    for path, tag in ((photos[0], "zz/fair/opening"), (photos[0], "zz/fair"), (photos[1], "zz/fair")):
+        db("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')", path, tag)
+    db("INSERT INTO album_tags (tag) VALUES ('zz/fair'), ('zz/fair/opening')")
+    try:
+        env = agent_app("multi")
+        alice = body(env, env.token(env.login("alice"), "readonly"), "facet://tags")["data"]
+        bob = body(env, env.token(env.login("bob"), "readonly"), "facet://tags")["data"]
+        assert alice["album_tags"] == [["zz/fair", 2], ["zz/fair/opening", 1]]
+        assert not {name for name, _ in alice["tags"]} & {"zz/fair", "zz/fair/opening"}
+        assert bob["album_tags"] == []
+    finally:
+        db("DELETE FROM album_tags WHERE tag LIKE 'zz/%'")
 
 
 def test_resources_list_follows_the_tool_profile_like_tools_list(agent_app):

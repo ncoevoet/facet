@@ -1838,6 +1838,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       if (res.album_tag) {
         // Stored, but this page lists what the photo shows, not how the albums are organised.
         this.snackBar.open(this.i18n.t(I18N.album_tags.added), '', { duration: 4000 });
+        // The gallery's Edit tags reads the tags of its rows, so its row must hold this one.
+        const row = this.store.photos().find(r => r.path === p.path);
+        this.store.patchPhoto(p.path, { album_tags: [...new Set([...(row?.album_tags ?? []), res.tag])].sort() });
+        void this.store.reloadTagOptions();
       } else {
         this.updateManualTags(p, tags => (tags.includes(res.tag) ? tags : [...tags, res.tag].sort()));
       }

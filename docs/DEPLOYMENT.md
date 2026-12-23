@@ -206,8 +206,8 @@ Exports are incremental: only new and changed photos are synced. For a full rebu
 python database.py --export-viewer-db --force-export
 ```
 
-> **Warning:** `--force-export` discards ratings, locations, manual tags, trash and move marks and private saved/recent places set in the
-> viewer on the NAS. Only an incremental export keeps them.
+> **Warning:** `--force-export` discards ratings, locations, manual tags, album tag marks, trash and move marks and private saved/recent
+> places set in the viewer on the NAS. Only an incremental export keeps them.
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.
 
@@ -229,6 +229,8 @@ machine for that.
 - A tag added on the NAS is never copied back; add it on the scoring machine too.
 - A tag removed on the scoring machine stays on the NAS until `--force-export`.
 - The 50-tags-per-photo cap is not enforced on the merge, so a photo can exceed it.
+- [Album tag](VIEWER.md#album-tags) marks work the same way. To remove one, unmark the tag on both machines, or on the
+  scoring machine before a `--force-export`.
 
 ### Sync Files
 

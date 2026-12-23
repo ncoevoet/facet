@@ -64,6 +64,7 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "filter_options.cameras": RouteSpec("GET", "/api/filter_options/cameras", "readonly"),
     "filter_options.lenses": RouteSpec("GET", "/api/filter_options/lenses", "readonly"),
     "filter_options.tags": RouteSpec("GET", "/api/filter_options/tags", "readonly"),
+    "album_tags": RouteSpec("GET", "/api/album_tags", "readonly"),
     "filter_options.persons": RouteSpec("GET", "/api/filter_options/persons", "readonly"),
     "filter_options.patterns": RouteSpec("GET", "/api/filter_options/patterns", "readonly"),
     "filter_options.categories": RouteSpec("GET", "/api/filter_options/categories", "readonly"),

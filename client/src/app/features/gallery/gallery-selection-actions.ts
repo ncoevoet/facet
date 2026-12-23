@@ -515,6 +515,8 @@ export class GallerySelectionActions {
       // Tags are not undoable, so the toast carries no Undo action.
       if (written.confirmedCount) {
         this.snackBar.open(this.i18n.t(written.confirmedCount === 1 ? I18N.manual_tags.batch.applied : I18N.manual_tags.batch.applied_plural, { count: written.confirmedCount }), '', { duration: 3000 });
+      } else if (written.albumTagChanged) {
+        this.snackBar.open(this.i18n.t(I18N.album_tags.mark_updated), '', { duration: 3000 });
       }
       await repair(written);
     } finally { liveness.dispose(); }

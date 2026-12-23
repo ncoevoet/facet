@@ -118,6 +118,42 @@ describe('ManualTagsDialogComponent', () => {
     expect(mockDialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ action: 'mark', confirmedCount: 0, albumTagChanged: true }));
   });
 
+  it('ticks the Album tag box and changes only the mark from the rendered controls', async () => {
+    create(pathData);
+    const view = TestBed.createComponent(ManualTagsDialogComponent);
+    component = view.componentInstance;
+    const root = view.nativeElement as HTMLElement;
+    const type = (value: string) => {
+      const input = root.querySelector('textarea')!;
+      input.value = value; input.dispatchEvent(new Event('input')); view.detectChanges();
+    };
+    const box = () => root.querySelector<HTMLInputElement>('[data-testid="album-tag-toggle"] input');
+    const markOnly = () => root.querySelector<HTMLButtonElement>('[data-mark-only]');
+    view.detectChanges();
+    expect(box()).toBeNull();
+
+    type('club/fair');
+    expect(box()!.checked).toBe(false);
+    expect(root.querySelector('#' + box()!.getAttribute('aria-describedby'))!.textContent).toContain('album_tags.mark_hint');
+    expect(markOnly()).toBeNull();
+    box()!.click(); view.detectChanges();
+    expect(markOnly()).not.toBeNull();
+
+    type('club/fair\ntrip');
+    expect(box()).toBeNull();
+    expect(markOnly()).toBeNull();
+
+    // Typing on keeps the tick.
+    type('club/fair');
+    expect(box()!.checked).toBe(true);
+    markOnly()!.click(); view.detectChanges();
+    expect(root.querySelector('[data-album-tag-preview]')!.textContent).toContain('album_tags.mark_preview club/fair');
+    root.querySelector<HTMLButtonElement>('[data-apply-tags]')!.click();
+    await view.whenStable();
+    expect(mockApi.put).toHaveBeenCalledExactlyOnceWith('/album_tags', { tag: 'club/fair' });
+    expect(mockApi.post).not.toHaveBeenCalled();
+  });
+
   it('requires an explicit clear preview and does not send ignored tag values', async () => {
     create(pathData); component.tag.set('ignored'); component.preview('clear');
     expect(mockApi.post).not.toHaveBeenCalled();

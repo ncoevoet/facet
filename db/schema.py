@@ -651,9 +651,11 @@ PHOTO_MANUAL_TAGS_INDEXES = [
 # Album tags: manual tags the user marked as organisation (event, part of an
 # event, photographer) rather than content. One row per tag, library-wide: the
 # kind belongs to the tag, not to one photo's copy of it. The photo rows stay in
-# photo_manual_tags, so filtering, export and sidecars are unchanged; readers
-# only use this registry to show the tag in the right place (the album's Set and
-# Photographer filters and the tag picker's album group, not the photo page's tags).
+# photo_manual_tags, so the tag filter, export and sidecars are unchanged. The
+# registry says where a tag is shown (the album's Set and Photographer filters and
+# the tag picker's album group, not the photo page's tags), and it gates the
+# album_tags gallery parameter, the facets and the tag dropdown: only a tag listed
+# here is matched or counted by the first two and left out of the third.
 ALBUM_TAGS_COLUMNS = [
     ('tag', 'TEXT PRIMARY KEY'),
     ('created_by', 'TEXT'),

@@ -2,7 +2,7 @@ import type { Mock } from 'vitest';
 import { signal } from '@angular/core';
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { GalleryStore } from './gallery.store';
@@ -170,6 +170,24 @@ describe('AlbumTagFiltersComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(mockApi.get).toHaveBeenCalledTimes(1);
+    expect(field('album-set-filter')).not.toBeNull();
+  });
+
+  it('asks again on the next opening after a failed read, not before', async () => {
+    mockApi.get.mockReturnValueOnce(throwError(() => new Error('failed')));
+    await render();
+    expect(mockApi.get).toHaveBeenCalledTimes(1);
+    expect(field('album-set-filter')).toBeNull();
+    store.filterDrawerOpen.set(false);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(mockApi.get).toHaveBeenCalledTimes(1);
+
+    store.filterDrawerOpen.set(true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(mockApi.get).toHaveBeenCalledTimes(2);
     expect(field('album-set-filter')).not.toBeNull();
   });
 

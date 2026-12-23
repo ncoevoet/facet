@@ -51,11 +51,11 @@ export interface paths {
          * Api Album Tag Facets
          * @description Album tags inside one gallery view, with how many of its photos carry each.
          *
-         *     Takes the gallery's own query string (album, folder, hide toggles...), so a
-         *     pull-down option's count is what choosing it shows. An ``album_tags`` parameter
-         *     is ignored: every set and photographer stays listed while one is chosen. A tag every
-         *     photo of the view carries (the event itself) is still returned; the client
-         *     decides whether to show it.
+         *     Takes the gallery's own query string (album, folder, hide toggles, semantic search...)
+         *     and counts what the gallery counts (``GET /api/photos/count``), so an option's count is
+         *     what choosing it alone shows. An ``album_tags`` parameter is ignored: every set and
+         *     photographer stays listed, with its own count, while one is chosen. A tag every photo of
+         *     the view carries (the event itself) is still returned; the client decides whether to show it.
          */
         get: operations["api_album_tag_facets_api_album_tags_facets_get"];
         put?: never;

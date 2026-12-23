@@ -115,8 +115,8 @@ export interface ManualTagsDialogResult {
           <mat-hint>{{ I18N.manual_tags.batch.tag_list_hint | translate }}</mat-hint>
         </mat-form-field>
         @if (values().length === 1) {
-          <mat-checkbox data-testid="album-tag-toggle" [checked]="albumTag()" (change)="albumTag.set($event.checked)">{{ I18N.album_tags.label | translate }}</mat-checkbox>
-          <p class="m-0 ml-10 text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.album_tags.mark_hint | translate }}</p>
+          <mat-checkbox data-testid="album-tag-toggle" aria-describedby="album-tag-mark-hint" [checked]="albumTag()" (change)="albumTag.set($event.checked)">{{ I18N.album_tags.label | translate }}</mat-checkbox>
+          <p id="album-tag-mark-hint" class="m-0 ml-10 text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.album_tags.mark_hint | translate }}</p>
           @if (markChanged()) {
             <button mat-button data-mark-only class="ml-7" (click)="preview('mark')" [disabled]="invalidValues()">{{ I18N.album_tags.mark_only | translate }}</button>
           }

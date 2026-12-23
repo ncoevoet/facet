@@ -70,7 +70,7 @@ export class AlbumTagFiltersComponent {
 
   /** The request in flight; replaced by a newer query and cancelled when the sidebar goes away. */
   private request?: Subscription;
-  /** The query the options were last asked for; `undefined` once they no longer match the view. */
+  /** The query the options were last asked for; `undefined` once they no longer match the view, or the read failed. */
   private loaded?: string | null;
 
   constructor() {
@@ -103,7 +103,11 @@ export class AlbumTagFiltersComponent {
     const params = (JSON.parse(query) as [number, Record<string, string>])[1];
     this.request = this.api.get<{ tags: AlbumTagCount[] }>('/album_tags/facets', params).subscribe({
       next: res => this.facets.set(res.tags ?? []),
-      error: () => this.facets.set([]),
+      error: () => {
+        this.facets.set([]);
+        // Not loaded: the next opening of the drawer asks again.
+        this.loaded = undefined;
+      },
     });
   }
 }

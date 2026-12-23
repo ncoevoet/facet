@@ -4,7 +4,7 @@ A manual tag is either *content* (what the photo shows, listed with the AI tags
 on the photo page) or an *album tag* (how the photos are organised: the event,
 its parts, who shot them). The photo rows stay in ``photo_manual_tags`` either
 way, so the gallery's tag filter, sidecar export and keyword import are
-unchanged; the ``album_tags`` registry only decides where a tag is shown:
+unchanged; the ``album_tags`` registry decides where a tag is shown:
 
 - a photo lists them apart from its other manual tags (``Photo.album_tags``), and
   the photo page leaves them out;
@@ -27,20 +27,16 @@ from pydantic import BaseModel, ValidationError
 from api.auth import CurrentUser, get_optional_user, is_edition_authenticated, require_edition
 from api.config import is_multi_user_enabled
 from api.database import get_async_db, get_db
-from api.routers.manual_tags import _drop_tag_caches
+from api.routers.manual_tags import _created_by, _drop_tag_caches, _normalized
 from api.db_helpers import (
     NO_VISIBILITY_SQL, after_commit, get_on_disk_visibility_clause,
-    is_album_tags_available, is_locked_error, retry_on_locked,
+    is_album_tags_available, is_locked_error, path_on_disk_clause, retry_on_locked,
 )
-from db.manual_tags import ManualTagError, is_ai_tag_name, normalize_manual_tag
+from db.manual_tags import is_ai_tag_name
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["album_tags"])
-
-# Cap on the options one album offers; an album with more distinct album tags than
-# this is mis-tagged, and the pull-downs would be unusable anyway.
-_FACETS_MAX = 200
 
 
 class AlbumTagRequest(BaseModel):
@@ -64,13 +60,6 @@ class AlbumTagListResponse(BaseModel):
     tags: list[AlbumTagCount]
 
 
-def _normalized(tag):
-    try:
-        return normalize_manual_tag(tag)
-    except ManualTagError as ex:
-        raise HTTPException(status_code=422, detail=str(ex)) from None
-
-
 def _write(tag, user, mark):
     tag = _normalized(tag)
     with get_db() as conn:
@@ -85,7 +74,7 @@ def _write(tag, user, mark):
             if mark:
                 cursor = conn.execute(
                     "INSERT OR IGNORE INTO album_tags (tag, created_by) VALUES (?, ?)",
-                    (tag, user.user_id if user and is_multi_user_enabled() else None),
+                    (tag, _created_by(user)),
                 )
             else:
                 cursor = conn.execute("DELETE FROM album_tags WHERE tag = ?", (tag,))
@@ -138,15 +127,19 @@ async def api_list_album_tags(user: Optional[CurrentUser] = Depends(get_optional
     async with get_async_db() as conn:
         if not is_album_tags_available():
             return {"tags": []}
+        multi_user = is_multi_user_enabled()
+        if multi_user:
+            carriers = f"photo_manual_tags m JOIN photos ON photos.path = m.photo_path WHERE {vis_sql}"
+        else:
+            # Everything is visible here, so the assignments answer without a read of ``photos``.
+            carriers, vis_params = f"photo_manual_tags m WHERE {path_on_disk_clause(path_col='m.photo_path')}", []
         cur = await conn.execute(
-            "SELECT a.tag, (SELECT COUNT(*) FROM photo_manual_tags m "
-            "JOIN photos ON photos.path = m.photo_path "
-            f"WHERE m.tag = a.tag AND {vis_sql}) FROM album_tags a ORDER BY a.tag",
+            f"SELECT a.tag, (SELECT COUNT(*) FROM {carriers} AND m.tag = a.tag) FROM album_tags a ORDER BY a.tag",
             vis_params,
         )
         rows = await cur.fetchall()
         await cur.close()
-    keep_unused = is_edition_authenticated(user) and not is_multi_user_enabled()
+    keep_unused = is_edition_authenticated(user) and not multi_user
     return {"tags": [{"tag": t, "count": n} for t, n in rows if n or keep_unused]}
 
 
@@ -157,27 +150,39 @@ async def api_album_tag_facets(
 ):
     """Album tags inside one gallery view, with how many of its photos carry each.
 
-    Takes the gallery's own query string (album, folder, hide toggles...), so a
-    pull-down option's count is what choosing it shows. An ``album_tags`` parameter
-    is ignored: every set and photographer stays listed while one is chosen. A tag every
-    photo of the view carries (the event itself) is still returned; the client
-    decides whether to show it.
+    Takes the gallery's own query string (album, folder, hide toggles, semantic search...)
+    and counts what the gallery counts (``GET /api/photos/count``), so an option's count is
+    what choosing it alone shows. An ``album_tags`` parameter is ignored: every set and
+    photographer stays listed, with its own count, while one is chosen. A tag every photo of
+    the view carries (the event itself) is still returned; the client decides whether to show it.
     """
-    from api.routers.gallery import _raise_422_for_invalid_gallery_params, gallery_scope_sql_async
+    from api.logical_collection import enabled_async
+    from api.routers.gallery import (
+        _apply_semantic_gate, _logical_file_state, _raise_422_for_invalid_gallery_params,
+        _require_semantic_search_enabled, _semantic_params, gallery_scope_sql_async,
+    )
 
     qp = {k: v for k, v in request.query_params.items() if k != 'album_tags'}
     try:
         async with get_async_db() as conn:
             if not is_album_tags_available():
                 return {"tags": []}
+            await conn.execute('BEGIN')
+            logical = await enabled_async(conn)
             user_id = user.user_id if user else None
-            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id)
+            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
+            semantic_q, threshold = _semantic_params(qp)
+            if semantic_q is not None:
+                _require_semantic_search_enabled()
+                _, where_str, params = await _apply_semantic_gate(
+                    conn, semantic_q, threshold, user_id, where_str, params, 'album tag facets', logical=logical,
+                    file_state=_logical_file_state(qp))
             cur = await conn.execute(
                 "SELECT m.tag, COUNT(*) FROM photo_manual_tags m "
                 "JOIN album_tags a ON a.tag = m.tag "
                 f"WHERE m.photo_path IN (SELECT photos.path FROM {from_clause}{where_str}) "
-                "GROUP BY m.tag ORDER BY m.tag LIMIT ?",
-                params + [_FACETS_MAX],
+                "GROUP BY m.tag ORDER BY m.tag",
+                params,
             )
             rows = await cur.fetchall()
             await cur.close()

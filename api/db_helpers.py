@@ -704,24 +704,24 @@ FILE_STATE_SELECT = (
 # correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT. split_photo_tags turns
 # the raw alias into the ``manual_tags`` list and removes it from the payload.
 MANUAL_TAGS_RAW_COLUMN = 'manual_tags_raw'
-MANUAL_TAGS_SELECT = (
-    "(SELECT GROUP_CONCAT(tag, char(31)) FROM photo_manual_tags "
-    f"WHERE photo_path = photos.path) AS {MANUAL_TAGS_RAW_COLUMN}"
-)
+
+
+def _manual_tags_subquery(alias, condition=''):
+    return (
+        "(SELECT GROUP_CONCAT(tag, char(31)) FROM photo_manual_tags "
+        f"WHERE photo_path = photos.path{condition}) AS {alias}"
+    )
+
+
+MANUAL_TAGS_SELECT = _manual_tags_subquery(MANUAL_TAGS_RAW_COLUMN)
 # With the album-tag registry present, the photo's tags split in two: content
 # tags (``manual_tags``, shown with the AI tags) and album tags (``album_tags``,
 # organisation: event, part, photographer), which the photo page leaves out.
 ALBUM_TAGS_RAW_COLUMN = 'album_tags_raw'
-MANUAL_TAGS_CONTENT_SELECT = (
-    "(SELECT GROUP_CONCAT(tag, char(31)) FROM photo_manual_tags "
-    "WHERE photo_path = photos.path AND tag NOT IN (SELECT tag FROM album_tags)) "
-    f"AS {MANUAL_TAGS_RAW_COLUMN}"
-)
-ALBUM_TAGS_SELECT = (
-    "(SELECT GROUP_CONCAT(tag, char(31)) FROM photo_manual_tags "
-    "WHERE photo_path = photos.path AND tag IN (SELECT tag FROM album_tags)) "
-    f"AS {ALBUM_TAGS_RAW_COLUMN}"
-)
+MANUAL_TAGS_CONTENT_SELECT = _manual_tags_subquery(
+    MANUAL_TAGS_RAW_COLUMN, " AND tag NOT IN (SELECT tag FROM album_tags)")
+ALBUM_TAGS_SELECT = _manual_tags_subquery(
+    ALBUM_TAGS_RAW_COLUMN, " AND tag IN (SELECT tag FROM album_tags)")
 
 # Whether that correction is still waiting on a detection run. Separate from the
 # value above because the two answer different questions: the correction stays

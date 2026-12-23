@@ -404,8 +404,7 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
 
     // Simple string/select filters
     if (f.tag) {
-      const isAlbumTag = this.store.albumTags().some(t => t.value === f.tag);
-      chips.push({ id: 'tag', labelKey: isAlbumTag ? I18N.album_tags.label : I18N.gallery.tag, value: f.tag, clearKeys: ['tag'] });
+      chips.push({ id: 'tag', labelKey: this.store.selectedTagIsAlbumTag() ? I18N.album_tags.label : I18N.gallery.tag, value: f.tag, clearKeys: ['tag'] });
     }
     if (f.album_set) chips.push({ id: 'album_set', labelKey: I18N.album_tags.set_label, value: albumTagLabel(f.album_set), clearKeys: ['album_set'] });
     if (f.photographer) chips.push({ id: 'photographer', labelKey: I18N.album_tags.photographer_label, value: albumTagLabel(f.photographer), clearKeys: ['photographer'] });

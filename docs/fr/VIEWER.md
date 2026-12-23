@@ -522,6 +522,18 @@ Les tags manuels sont des tags que vous saisissez vous-même, conservés à côt
 - **Tags importés.** `--import-sidecars` stocke les mots-clés de sidecar inconnus (ni tags IA, ni noms de personnes) comme tags manuels avec la source `xmp`.
 - **Liés au chemin du fichier.** Déplacer ou renommer un fichier lui fait perdre ses tags manuels.
 
+#### Tags d'album
+
+Un tag manuel peut dire **ce que montre la photo** (`bateau`, `coucher de soleil`) ou **comment vos photos sont organisées** : l'événement, une partie de celui-ci, qui l'a prise (`club/foire/ouverture`, `photographer[lee]`). Marquez ceux de la seconde catégorie comme **tags d'album** : Facet les propose alors là où vous cherchez des photos, au lieu de les lister avec le contenu de la photo.
+
+- **Marquage.** Sélectionnez des photos, ouvrez **Modifier les mots-clés**, saisissez le tag, cochez **Tag d'album** et choisissez **Ajouter** ; l'aperçu indique ce qui va changer. **Changer seulement la marque** marque ou démarque un tag sans l'ajouter aux photos sélectionnées : pour annuler une marque, saisissez le tag, décochez la case et choisissez cette option. La marque appartient au tag, pas à la photo : elle s'applique à toute la bibliothèque, pour tous les utilisateurs. Un nom qui est aussi un tag IA ne peut pas être marqué. Le filtre de tags, la recherche, les sidecars et les exports traitent un tag d'album comme n'importe quel tag manuel.
+- **Page de la photo.** La liste des tags de la photo, les cartes de la galerie et les infobulles laissent de côté les tags d'album. **Modifier les mots-clés** les liste et les retire toujours.
+- **Partie et Photographe.** Dans un album, le panneau **Contenu** de la barre latérale propose deux listes de plus, construites à partir des tags d'album que portent ses photos. **Partie** contient le dernier niveau de chaque tag, par exemple *ouverture (100)*, *stands (400)*, *concert (500)*. **Photographe** contient les noms écrits sous la forme `photographer[<nom>]`. Les deux se combinent : *ouverture* et *lee* affiche les photos de l'ouverture prises par lee. Les nombres suivent les autres filtres, mais pas le choix fait dans l'autre de ces deux listes. Une liste qui n'a qu'une entrée n'est pas affichée, sauf si elle filtre. Ces listes ne s'affichent pas pendant une recherche sémantique.
+- **Non enregistrées.** Partie et Photographe sont une vue à l'intérieur de l'album. Elles ne sont pas enregistrées dans les règles d'un album intelligent, et un album s'ouvre sans elles.
+- **Liste des tags.** Le filtre **Tag** affiche les tags d'album dans un groupe à part, pour qu'ils ne prennent pas la place des autres tags.
+- **Nommage.** `/` sépare les niveaux (`groupe/événement/partie`). Un tag qui a des niveaux plus profonds dans l'album, comme l'événement lui-même, n'est pas proposé comme partie, pas plus qu'un niveau placé sous un photographe (`photographer[kim]/téléphone`).
+- **Renommage.** Un tag d'album renommé dans le gestionnaire de mots-clés reste un tag d'album. Fusionné dans un nom qui existe déjà, il prend le type de ce nom.
+
 ## Panoramas et bracketings d'exposition
 
 Les vues d'un panorama sont destinées à être assemblées et celles d'un bracketing à être fusionnées ; ce ne sont pas des prises concurrentes. La seule détection de rafales les regrouperait et n'en laisserait qu'une visible, donc Facet détecte ces séries séparément.

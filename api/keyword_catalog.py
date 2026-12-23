@@ -101,7 +101,8 @@ def apply_keyword_change(conn, owner, body, *, created_by):
     source, target = snapshot['source'], snapshot['target']
     # An album tag stays one under a new name only. A name some photo already carries, by hand or as
     # an AI tag, keeps its own kind: a merge must not turn a content tag into an album tag.
-    carry_mark = target is not None and source in load_album_tag_set(conn) and not is_ai_tag_name(conn, target) \
+    source_marked = target is not None and source in load_album_tag_set(conn)
+    carry_mark = source_marked and not is_ai_tag_name(conn, target) \
         and conn.execute('SELECT 1 FROM photo_manual_tags WHERE tag=? LIMIT 1', (target,)).fetchone() is None
     for row in snapshot['rows']:
         if target is None or row['destination'] or is_ai_tag(row['tags'], target):
@@ -112,7 +113,7 @@ def apply_keyword_change(conn, owner, body, *, created_by):
     if carry_mark:
         conn.execute('INSERT OR IGNORE INTO album_tags (tag, created_by, created_at) '
                      'SELECT ?, created_by, created_at FROM album_tags WHERE tag=?', (target, source))
-    if target is not None and source in load_album_tag_set(conn):
+    if source_marked:
         # The old mark goes only once no photo carries the old name: another account's hidden photos may.
         conn.execute('DELETE FROM album_tags WHERE tag=? AND NOT EXISTS '
                      '(SELECT 1 FROM photo_manual_tags WHERE tag=?)', (source, source))

@@ -21,7 +21,7 @@ from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
     FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue,
-    RowId, SortColumn, OPTIONAL_TAB_ID, hidden_tools, over_mcp, register_tool, unavailable_tools,
+    RowId, SortColumn, OPTIONAL_TAB_ID, album_tag_rows, hidden_tools, over_mcp, register_tool, unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery, query_value
@@ -521,7 +521,14 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                 timeout=settings["call_timeout_s"])
             if not upstream["ok"]:
                 return upstream
-            data, truncated = _trim_options(upstream["data"], needle)
+            data = upstream["data"]
+            if kind == "tags":
+                # The tags route leaves album tags out, but the `tag` filter takes them.
+                album = await client.call(grant, "album_tags", timeout=settings["call_timeout_s"])
+                if not album["ok"]:
+                    return album
+                data = {**(data or {}), "album_tags": album_tag_rows(album["data"], needle)}
+            data, truncated = _trim_options(data, needle)
             return ok(data, **({"truncated": True} if truncated or upstream.get("truncated") else {}))
         return await run_tool(ctx, "filter_options", handler)
 
@@ -745,7 +752,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "`min_similarity` (0 to 1) sets the floor" + over_mcp(" the route and the shown view both use") + ". " + SHOW_RULE)
     add(filter_options, "filter_options",
         "List the vocabulary a filter accepts (cameras, lenses, tags, persons, patterns, "
-        "categories, narrative_moments, junk_kinds, metric_ranges). `query` narrows the "
+        "categories, narrative_moments, junk_kinds, metric_ranges). kind='tags' also lists `album_tags`, "
+        "the tags that say how photos are organised (event, part, photographer); the `tag` filter takes both. "
+        "`query` narrows the "
         "listed vocabulary to entries containing it, applied upstream where the route "
         "serves one (every kind except junk_kinds and metric_ranges). With `query`, "
         "`truncated` is true when more visible cameras, lenses, tags or persons match than the "

@@ -298,9 +298,12 @@ export function seededSearchThreshold(searchThresholdDefault: number | null | un
     : '';
 }
 
+/** The filters that only exist inside an album: they never leave it, and no album stores them. */
+export const ALBUM_VIEW_KEYS = ['album_set', 'photographer'] as const;
+
 /** Keys excluded when building smart album filter JSON (display-only, ephemeral, or handled separately). */
-export const SMART_ALBUM_EXCLUDE_KEYS = new Set([
-  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id', 'album_set', 'photographer',
+export const SMART_ALBUM_EXCLUDE_KEYS = new Set<string>([
+  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id', ...ALBUM_VIEW_KEYS,
   'similar_to', 'similarity_mode', 'min_similarity',
   'hide_details', 'tooltip_mode', 'panel_activation', 'tile_fit', 'hide_blinks', 'hide_bursts',
   'hide_duplicates', 'hide_brackets', 'hide_panoramas', 'hide_rejected',
@@ -332,7 +335,8 @@ export function applySavedAlbumFilters(current: GalleryFilters, savedJson: strin
   if (saved.score_presence !== undefined && !parseScorePresence(saved.score_presence)) throw new Error('Invalid measurement policies');
   if (saved.keyword_branch !== undefined && (typeof saved.keyword_branch !== 'string'
     || (saved.keyword_branch !== '' && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(saved.keyword_branch)))) throw new Error('Invalid keyword branch identity');
-  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved), album_set: '', photographer: '', album_id: albumId };
+  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved),
+    ...Object.fromEntries(ALBUM_VIEW_KEYS.map(key => [key, ''])), album_id: albumId };
 }
 
 /** The store's mutual-exclusion rule: "hide rejected" and "favourites only" cannot both hold, so
@@ -852,9 +856,8 @@ export function buildApiParams(
 
   // The album's Set and Photographer pull-downs narrow together: the server's
   // `album_tags` requires every one (`require_tags` would match any).
-  delete params['album_set'];
-  delete params['photographer'];
-  const albumTags = [f.album_set, f.photographer].filter(Boolean);
+  for (const key of ALBUM_VIEW_KEYS) delete params[key];
+  const albumTags = ALBUM_VIEW_KEYS.map(key => f[key]).filter(Boolean);
   if (albumTags.length) params['album_tags'] = albumTags.join(',');
 
   // Smart albums apply their filters directly — don't send album_id

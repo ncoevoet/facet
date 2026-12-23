@@ -1,16 +1,18 @@
 """Album tags: manual tags marked as organisation, kept off the photo page's content tags."""
 
+import json
 import sqlite3
 
 import pytest
 
-from api.auth import CurrentUser, get_optional_user
+from api.auth import CurrentUser, get_optional_user, require_edition
 from api.config import VIEWER_CONFIG
 from api.db_helpers import (
     ALBUM_TAGS_SELECT, MANUAL_TAGS_CONTENT_SELECT, MANUAL_TAGS_SELECT,
     build_photo_select_columns, split_photo_tags,
 )
-from db import DEFAULT_DB_PATH
+from api.routers.gallery import _build_gallery_where
+from db import DEFAULT_DB_PATH, init_database
 from db.manual_tags import is_ai_tag_name, load_album_tag_set
 
 PREFIX = "/at-"
@@ -24,6 +26,7 @@ CAMERA = "Album Tag Cam"
 
 MARK = "/api/album_tags"
 FACETS = "/api/album_tags/facets"
+COUNT = "/api/photos/count"
 
 TAGS = {
     OPENING_1: ["club/fair", "club/fair/opening", "photographer[kim]", "boat"],
@@ -51,7 +54,8 @@ def seeded(seed_photos_prefix):
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         conn.execute("DELETE FROM photo_manual_tags WHERE photo_path LIKE ?", (PREFIX + "%",))
         conn.executemany("DELETE FROM album_tags WHERE tag = ?", [(t,) for t in ALBUM + ["boat"]])
-        conn.execute("DELETE FROM stats_cache WHERE key = 'tags'")
+        # Every list, not only the tags: a full refresh caches them all from these photos.
+        conn.execute("DELETE FROM stats_cache")
 
 
 @pytest.fixture()
@@ -63,6 +67,19 @@ def marked(seeded, edition_client):
 def _album_rows():
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         return {r[0] for r in conn.execute("SELECT tag FROM album_tags")}
+
+
+def _facets(client, **params):
+    resp = client.get(FACETS, params={"camera": CAMERA, **params})
+    assert resp.status_code == 200, resp.text
+    return {t["tag"]: t["count"] for t in resp.json()["tags"]}
+
+
+def _counts_when_chosen(client, tags, **params):
+    """What the gallery holds once each of ``tags`` is chosen on its own, for the ones that hold a photo."""
+    totals = {tag: client.get(COUNT, params={"camera": CAMERA, **params, "album_tags": tag}).json()["total"]
+              for tag in tags}
+    return {tag: total for tag, total in totals.items() if total}
 
 
 class TestHelpers:
@@ -81,6 +98,21 @@ class TestHelpers:
             cols = build_photo_select_columns(conn)
         assert MANUAL_TAGS_CONTENT_SELECT in cols and ALBUM_TAGS_SELECT in cols
         assert MANUAL_TAGS_SELECT not in cols
+
+    def test_every_manual_tag_is_read_when_the_registry_is_absent(self, tmp_path):
+        path = str(tmp_path / "older.db")
+        init_database(path)
+        with sqlite3.connect(path) as conn:
+            conn.execute("DROP TABLE album_tags")
+            conn.execute("INSERT INTO photos (path, filename) VALUES ('/a.jpg', 'a.jpg')")
+            conn.executemany("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES ('/a.jpg', ?, 'user')",
+                             [("boat",), ("club/fair",)])
+            cols = build_photo_select_columns(conn)
+            assert MANUAL_TAGS_SELECT in cols
+            assert MANUAL_TAGS_CONTENT_SELECT not in cols and ALBUM_TAGS_SELECT not in cols
+            conn.row_factory = sqlite3.Row
+            photo = split_photo_tags(conn.execute(f"SELECT {', '.join(cols)} FROM photos").fetchall(), 3)[0]
+        assert photo["manual_tags"] == ["boat", "club/fair"] and photo["album_tags"] == []
 
     def test_load_album_tag_set_without_table(self):
         conn = sqlite3.connect(":memory:")
@@ -169,6 +201,52 @@ class TestReading:
         tags = {t["tag"]: t["count"] for t in edition_client.get(FACETS, params=params).json()["tags"]}
         assert tags == {"club/fair": 1, "club/fair/stalls": 1, "photographer[lee]": 1}
 
+    @pytest.mark.parametrize("hits", [[STALLS_1], [OPENING_1, STALLS_1], []])
+    def test_facets_count_the_photos_of_a_semantic_search(self, marked, edition_client, monkeypatch, hits):
+        from api.routers import gallery
+        from api.routers.search import Candidates
+
+        async def candidates(*_args):
+            return Candidates(dict.fromkeys(hits, 0.9), dict.fromkeys(hits, 0.9), json.dumps(hits))
+
+        monkeypatch.setattr(gallery, "semantic_candidates", candidates)
+        monkeypatch.setitem(VIEWER_CONFIG["features"], "show_semantic_search", True)
+        facets = _facets(edition_client, semantic_q="a stall")
+        assert facets.get("club/fair", 0) == len(hits)
+        assert facets == _counts_when_chosen(edition_client, ALBUM, semantic_q="a stall")
+
+    def test_facets_refuse_a_semantic_search_the_gallery_refuses(self, marked, edition_client, monkeypatch):
+        monkeypatch.setitem(VIEWER_CONFIG["features"], "show_semantic_search", False)
+        assert edition_client.get(FACETS, params={"semantic_q": "a stall"}).status_code == 400
+        assert edition_client.get(FACETS, params={"semantic_threshold": "0.5"}).status_code == 400
+
+    def test_facets_count_grouped_files_as_one_photo(self, marked, edition_client):
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            conn.execute("INSERT INTO logical_assets (id, revision) VALUES ('at-pair', 1)")
+            conn.executemany("INSERT INTO logical_asset_members VALUES ('at-pair', ?, ?)",
+                             [(OPENING_1, 0), (OPENING_2, 1)])
+        try:
+            facets = _facets(edition_client)
+            assert facets["club/fair/opening"] == 1 and facets["photographer[lee]"] == 1
+            assert facets == _counts_when_chosen(edition_client, ALBUM)
+        finally:
+            with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+                conn.execute("DELETE FROM logical_asset_members WHERE asset_id = 'at-pair'")
+                conn.execute("DELETE FROM logical_assets WHERE id = 'at-pair'")
+
+    def test_facets_name_every_album_tag_of_the_view(self, marked, edition_client):
+        many = [f"a/{i:03d}/part" for i in range(210)]
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            conn.executemany("INSERT INTO album_tags (tag) VALUES (?)", [(t,) for t in many])
+            conn.executemany("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')",
+                             [(STALLS_1, t) for t in many])
+        try:
+            facets = _facets(edition_client)
+            assert set(facets) == {*many, *ALBUM}
+        finally:
+            with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+                conn.executemany("DELETE FROM album_tags WHERE tag = ?", [(t,) for t in many])
+
     def test_tag_dropdown_leaves_album_tags_out(self, marked, edition_client):
         values = [t[0] for t in edition_client.get("/api/filter_options/tags").json()["tags"]]
         assert "boat" in values
@@ -191,11 +269,28 @@ class TestReading:
         assert resp.status_code == 200
         assert sorted(p["path"] for p in resp.json()["photos"]) == sorted(expected)
 
-    def test_album_tags_match_nothing_without_manual_tags(self, marked):
-        from api.routers.gallery import _add_album_tags_filter
-        where, params = [], []
-        _add_album_tags_filter(where, params, "club/fair/opening", conn=None, include_manual=False)
-        assert where == ["0"] and params == []
+    @pytest.mark.parametrize("include_manual, expected", [(True, [OPENING_1, OPENING_2]), (False, [])])
+    def test_a_share_link_query_cannot_probe_album_tags(self, marked, include_manual, expected):
+        """``include_manual=False`` is how a share link builds its WHERE."""
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            where, params = _build_gallery_where(
+                {"camera": CAMERA, "album_tags": "club/fair/opening"}, conn, include_manual=include_manual)
+            rows = conn.execute(f"SELECT path FROM photos WHERE {' AND '.join(where)}", params).fetchall()
+        assert sorted(r[0] for r in rows) == expected
+
+    @pytest.mark.parametrize("single_photo, kept, dropped", [
+        (False, "photos.path IN (SELECT m.photo_path", "m.photo_path = photos.path"),
+        (True, "m.photo_path = photos.path", "photos.path IN (SELECT m.photo_path"),
+    ])
+    def test_album_tags_probe_per_photo_only_for_one_photo(self, marked, single_photo, kept, dropped):
+        """A library-wide query resolves each tag once; probing every photo reads the whole library."""
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            where, params = _build_gallery_where(
+                {"camera": CAMERA, "album_tags": "club/fair/opening,photographer[lee]"}, conn,
+                single_photo=single_photo)
+            sql = " AND ".join(where)
+            assert sql.count(kept) == 2 and dropped not in sql
+            assert conn.execute(f"SELECT path FROM photos WHERE {sql}", params).fetchall() == [(OPENING_2,)]
 
     def test_gallery_filter_still_matches_album_tag(self, marked, edition_client):
         resp = edition_client.get("/api/photos", params={"camera": CAMERA, "tag": "club/fair/opening"})
@@ -231,12 +326,16 @@ class TestNamesThatAreAiTags:
         assert "'boat' is also an automatic tag" in resp.json()["detail"]
         assert "boat" not in _album_rows()
 
-    def test_ai_name_lookup_without_the_photo_tags_table(self):
-        conn = sqlite3.connect(":memory:")
-        conn.execute("CREATE TABLE photos (path TEXT, tags TEXT)")
-        conn.execute("INSERT INTO photos VALUES ('/a.jpg', 'Boat, golden hour')")
-        assert is_ai_tag_name(conn, "boat") and is_ai_tag_name(conn, "golden hour")
-        assert not is_ai_tag_name(conn, "golden")
+    @pytest.mark.parametrize("table", ["empty", "absent"])
+    def test_ai_name_lookup_without_the_photo_tags_table(self, tmp_path, table):
+        path = str(tmp_path / "untagged.db")
+        init_database(path)
+        with sqlite3.connect(path) as conn:
+            conn.execute("INSERT INTO photos (path, filename, tags) VALUES ('/a.jpg', 'a.jpg', 'Boat, golden hour')")
+            if table == "absent":
+                conn.execute("DROP TABLE photo_tags")
+            assert is_ai_tag_name(conn, "boat") and is_ai_tag_name(conn, "golden hour")
+            assert not is_ai_tag_name(conn, "golden")
 
     @pytest.mark.parametrize("params", [{}, {"path_prefix": EVENT}, {"query": "boat"}])
     def test_an_ai_tag_a_later_scan_brings_stays_in_the_tag_list(self, ai_boat, edition_client, params):
@@ -273,6 +372,35 @@ class TestTwoUsers:
             user_id="other", role="admin", edition_authenticated=True)
         second = {t["tag"]: t["count"] for t in edition_client.get(MARK).json()["tags"]}
         assert second == {"club/fair": 1, "club/fair/stalls": 1, "photographer[lee]": 1}
+
+
+    def test_a_rename_keeps_the_mark_while_the_photos_of_another_user_carry_the_old_name(
+            self, marked, edition_client, monkeypatch):
+        """Each user owns one folder; ``club/fair`` is on photos of both."""
+        directories = {"test": [EVENT + "opening/"], "other": [EVENT + "stalls/"]}
+        monkeypatch.setattr("api.db_helpers.is_multi_user_enabled", lambda: True)
+        monkeypatch.setattr("api.db_helpers.get_user_directories", lambda user_id: directories[user_id])
+
+        def rename():
+            body = {"source": "club/fair", "target": "club/gala"}
+            preview = edition_client.post("/api/manual_tags/manage/preview", json=body).json()
+            resp = edition_client.post("/api/manual_tags/manage/apply",
+                                       json={**body, "preview_token": preview["preview_token"]})
+            assert resp.status_code == 200, resp.text
+            return resp.json()["changed"]
+
+        try:
+            assert rename() == 2
+            assert {"club/fair", "club/gala"} <= _album_rows()
+            edition_client.app.dependency_overrides[get_optional_user] = lambda: CurrentUser(
+                user_id="other", role="admin", edition_authenticated=True)
+            edition_client.app.dependency_overrides[require_edition] = lambda: CurrentUser(
+                user_id="other", role="admin", edition_authenticated=True)
+            assert rename() == 1
+            assert "club/fair" not in _album_rows() and "club/gala" in _album_rows()
+        finally:
+            with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+                conn.execute("DELETE FROM album_tags WHERE tag = 'club/gala'")
 
 
 class TestOtherWrites:
@@ -314,7 +442,6 @@ class TestOtherWrites:
                 conn.execute("DELETE FROM photo_tags WHERE photo_path LIKE ?", (PREFIX + "%",))
 
     def test_viewer_sync_carries_the_marks_of_both_sides(self, tmp_path):
-        from db import init_database
         from db.maintenance import export_viewer_db
         source, viewer = str(tmp_path / "source.db"), str(tmp_path / "viewer.db")
         for path, tag in ((source, "from/source"), (viewer, "from/viewer")):

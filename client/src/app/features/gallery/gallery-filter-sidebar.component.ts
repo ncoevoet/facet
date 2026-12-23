@@ -596,26 +596,26 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 </mat-select>
               </mat-form-field>
             }
-            @if (tagOptions().length || store.shownAlbumTags().length) {
+            @if (tagOptions().length || albumTagOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
-                <mat-label>{{ (selectedIsAlbumTag() ? I18N.album_tags.label : I18N.gallery.tag) | translate }}</mat-label>
+                <mat-label>{{ (store.selectedTagIsAlbumTag() ? I18N.album_tags.label : I18N.gallery.tag) | translate }}</mat-label>
                 <mat-select [value]="store.filters().tag" (selectionChange)="store.updateFilter('tag', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @if (store.shownAlbumTags().length) {
-                    <mat-optgroup data-testid="album-tag-group" [label]="I18N.album_tags.group | translate">
-                      @for (t of store.shownAlbumTags(); track t.value) {
-                        <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
-                      }
-                    </mat-optgroup>
-                    <mat-optgroup [label]="I18N.album_tags.content_group | translate">
-                      @for (t of tagOptions(); track t.value) {
-                        <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
-                      }
-                    </mat-optgroup>
-                  } @else {
-                    @for (t of tagOptions(); track t.value) {
+                  <!-- Declared after "All": the arrow keys follow the place of this template, not of its outlets. -->
+                  <ng-template #tagList let-options>
+                    @for (t of options; track t.value) {
                       <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
                     }
+                  </ng-template>
+                  @if (albumTagOptions().length) {
+                    <mat-optgroup data-testid="album-tag-group" [label]="I18N.album_tags.group | translate">
+                      <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: albumTagOptions() }" />
+                    </mat-optgroup>
+                    <mat-optgroup data-testid="content-tag-group" [label]="I18N.album_tags.content_group | translate">
+                      <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: tagOptions() }" />
+                    </mat-optgroup>
+                  } @else {
+                    <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: tagOptions() }" />
                   }
                 </mat-select>
               </mat-form-field>
@@ -1250,7 +1250,13 @@ export class GalleryFilterSidebarComponent {
 
   readonly typeOptions = computed(() => this.withSelected(
     this.store.shownTypes().map(({ id, count }) => ({ value: id, count })), this.store.filters().type));
-  readonly tagOptions = computed(() => this.withSelected(this.store.shownTags(), this.store.filters().tag));
+  readonly albumTagOptions = computed(() => this.withSelected(
+    this.store.shownAlbumTags(), this.store.selectedTagIsAlbumTag() ? this.store.filters().tag : ''));
+  /** A chosen album tag stays in its own group: the content tags must not list it a second time. */
+  readonly tagOptions = computed(() => {
+    const { tag } = this.store.filters();
+    return this.withSelected(this.store.shownTags(), this.albumTagOptions().some(t => t.value === tag) ? '' : tag);
+  });
   readonly cameraOptions = computed(() => this.withSelected(this.store.shownCameras(), this.store.filters().camera));
   readonly lensOptions = computed(() => this.withSelected(this.store.shownLenses(), this.store.filters().lens));
   readonly patternOptions = computed(() => this.withSelected(this.store.shownPatterns(), this.store.filters().composition_pattern));
@@ -1298,11 +1304,6 @@ export class GalleryFilterSidebarComponent {
     if (el) el.value = '';
   }
 
-  /** The chosen tag is an album tag, so the field reads "Album tag", not "Tag". */
-  readonly selectedIsAlbumTag = computed(() => {
-    const tag = this.store.filters().tag;
-    return !!tag && this.store.albumTags().some(t => t.value === tag);
-  });
   readonly currentFolderName = computed(() => folderDisplayName(this.store.filters().path_prefix));
 
   readonly sectionIcons = SECTION_ICONS;

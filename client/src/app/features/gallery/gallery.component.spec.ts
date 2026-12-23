@@ -162,6 +162,7 @@ describe('GalleryComponent', () => {
       lenses: signal([]),
       tags: signal([]),
       albumTags: signal([]),
+      selectedTagIsAlbumTag: signal(false),
       tagsRevision: signal(0),
       persons: signal([]),
       config: signal(null),

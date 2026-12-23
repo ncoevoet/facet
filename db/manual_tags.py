@@ -60,9 +60,9 @@ def normalize_manual_tag(tag):
     return text
 
 
-def _table_exists(conn):
+def _table_exists(conn, name='photo_manual_tags'):
     return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_manual_tags'"
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
     ).fetchone() is not None
 
 
@@ -104,9 +104,7 @@ def load_manual_tags_map(conn, photo_paths):
 
 def load_album_tag_set(conn):
     """The tags marked as album tags (``album_tags``); empty when the table is absent."""
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'album_tags'"
-    ).fetchone() is None:
+    if not _table_exists(conn, 'album_tags'):
         return frozenset()
     return frozenset(row[0] for row in conn.execute("SELECT tag FROM album_tags"))
 

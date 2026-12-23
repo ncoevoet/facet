@@ -18,6 +18,7 @@ describe('Manual keyword catalog ownership and captured changes', () => {
   let token: string;
   let events: Subject<NavigationStart>;
   let refresh: ReturnType<typeof vi.fn>;
+  let reloadTags: ReturnType<typeof vi.fn>;
   let updateFilter: ReturnType<typeof vi.fn>;
   const catalog = { items: [{ tag: 'animals/cat', count: 2, typed: 1, imported: 1, unrecorded: 0 }], total: 1, next_after: null };
   const preview = { source: 'animals/cat', target: 'zoo/cat', paths: ['/a.jpg', '/b.jpg'], renamed: 1,
@@ -25,12 +26,12 @@ describe('Manual keyword catalog ownership and captured changes', () => {
 
   function build(edition = true): void {
     state = signal({ owner: 'alice', edition }); token = 'token-a'; events = new Subject();
-    refresh = vi.fn().mockResolvedValue(undefined); updateFilter = vi.fn().mockResolvedValue(undefined);
+    refresh = vi.fn().mockResolvedValue(undefined); reloadTags = vi.fn().mockResolvedValue(undefined); updateFilter = vi.fn().mockResolvedValue(undefined);
     TestBed.configureTestingModule({ imports: [KeywordCatalogComponent], providers: [
       provideHttpClient(withXhr()), provideHttpClientTesting(), ApiService,
       { provide: AuthService, useValue: { status: state, identity: computed(() => state().owner), isEdition: computed(() => state().edition), get token() { return token; } } },
       { provide: Router, useValue: { url: '/', events } },
-      { provide: GalleryStore, useValue: { updateFilter, refreshPaths: refresh, filters: signal({ tag: '' }), currentAlbum: signal(null) } },
+      { provide: GalleryStore, useValue: { updateFilter, refreshPaths: refresh, reloadTagOptions: reloadTags, filters: signal({ tag: '' }), currentAlbum: signal(null) } },
       { provide: I18nService, useValue: { translations: signal({}), t: (key: string) => key } },
     ] });
     http = TestBed.inject(HttpTestingController);
@@ -87,6 +88,7 @@ describe('Manual keyword catalog ownership and captured changes', () => {
     build(); await open(); await capture();
     http.expectNone('/api/manual_tags/manage/apply');
     expect(refresh).not.toHaveBeenCalled();
+    expect(reloadTags).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('[data-keyword-preview]')).not.toBeNull();
     expect(document.activeElement).toBe(fixture.nativeElement.querySelector('[data-keyword-apply]'));
     const pending = component.apply();
@@ -97,6 +99,7 @@ describe('Manual keyword catalog ownership and captured changes', () => {
     reload.flush(catalog);
     await pending;
     expect(refresh).toHaveBeenCalledExactlyOnceWith(['/a.jpg', '/b.jpg']);
+    expect(reloadTags).toHaveBeenCalledOnce();
     expect(component.result()?.changed).toBe(2);
     expect(component.plan()).toBeNull();
     expect(document.activeElement).toBe(fixture.nativeElement.querySelector('[data-keyword-search]'));
@@ -191,7 +194,7 @@ describe('Manual keyword catalog ownership and captured changes', () => {
     expect(component.previewPaths()).toEqual(paths.slice(0, 25));
     component.targetPage.set(1); expect(component.previewPaths()).toEqual([paths[25]]);
   });
-  it.each(['tag', 'tag_groups', 'search', 'smart-album'])('refreshes collection membership after changing keywords scoped by %s', async scope => {
+  it.each(['tag', 'tag_groups', 'search', 'album_set', 'photographer', 'smart-album'])('refreshes collection membership after changing keywords scoped by %s', async scope => {
     build(); await open(); await capture();
     const store = TestBed.inject(GalleryStore);
     if (scope === 'smart-album') store.currentAlbum.set({ is_smart: true } as never);
