@@ -47,7 +47,7 @@ Altre regole:
 
 Facet esporta `IMG_1234.CR2.xmp` accanto a `IMG_1234.CR2` (la convenzione del nome completo di darktable). Lightroom Classic e Capture One usano generalmente `IMG_1234.xmp` per i RAW proprietari. I nomi esportati non cambiano mai.
 
-Per JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` scrive invece nel file. GIF/WebP/BMP/AVIF/JPEG XL e i RAW proprietari richiedono comunque un sidecar con il nome corrispondente.
+Per JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` scrive invece nel file. GIF/WebP/BMP/AVIF/JPEG XL e i RAW proprietari richiedono comunque un sidecar con il nome corrispondente. Le parole chiave e la didascalia vengono copiate anche nei vecchi campi IPTC. Un testo con lettere non dell'Europa occidentale (cirillico, cinese e così via) vi è scritto in UTF-8 quando il blocco IPTC del file dichiara UTF-8 o contiene solo ASCII. Quando il blocco contiene un testo accentato più vecchio, quella parola chiave o didascalia resta solo in XMP, così né il vecchio testo né il nuovo vengono danneggiati.
 
 In importazione, scegli la convenzione dei nomi con `--import-sidecars --sidecar-naming full|basename|auto`:
 

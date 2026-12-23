@@ -72,6 +72,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from datetime import datetime, timezone
@@ -811,6 +812,11 @@ def _union(*lists: list[str]) -> list[str]:
 
 
 _FACET_REVIEW_TAGS = ("ReviewDecision", "ScoreRating")
+_IPTC_ARG = "-IPTC:"
+# ExifTool's default for an IPTC block that declares no character set.
+_IPTC_LATIN = "cp1252"
+_IPTC_UTF8 = "UTF8"
+_EXIFTOOL_TEMP_SUFFIX = "_exiftool_tmp"
 
 
 def _review_args(rating: XmpRating, file_rating: str | None, score_rating: str | None) -> list[str]:
@@ -864,18 +870,18 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     if rating.caption:
         # An unqualified lang-alt write deletes every other language.
         args.append(f"-XMP-dc:Description-x-default={rating.caption}")
-        args.append(f"-IPTC:Caption-Abstract={rating.caption}")
+        args.append(f"{_IPTC_ARG}Caption-Abstract={rating.caption}")
     # Flat keywords (mirrored to IPTC for legacy tools): clear then replace with
     # the merged list -- existing names plus Facet's, minus the stale Facet-owned
     # names a ``reconcile`` run removes.
-    args += ["-XMP-dc:Subject=", "-IPTC:Keywords="]
+    args += ["-XMP-dc:Subject=", f"{_IPTC_ARG}Keywords="]
     flat, marker = merge_keyword_state(existing_flat, rating.all_keywords(), keyword_state,
                                       reconcile=reconcile, ai=rating.ai_tags,
                                       manual=[*rating.manual_tags, *rating.hierarchy_paths])
     args.append(f"-XMP-facet:KeywordState={serialize_keyword_state(marker)}")
     for keyword in flat:
         args.append(f"-XMP-dc:Subject={keyword}")
-        args.append(f"-IPTC:Keywords={keyword}")
+        args.append(f"{_IPTC_ARG}Keywords={keyword}")
     # Each field has separate ownership. Never infer authority from a flat name
     # or a generated Category/People prefix in an unmarked foreign packet.
     args.append("-XMP-lr:HierarchicalSubject=")
@@ -886,6 +892,21 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     for path in hierarchical:
         args.append(f"-XMP-lr:HierarchicalSubject={path}")
     return args
+
+
+def _as_iptc_latin(text: str) -> str:
+    """The text as ExifTool stores it in IPTC without a declared character set: one ``?`` per other letter."""
+    return text.encode(_IPTC_LATIN, 'replace').decode(_IPTC_LATIN)
+
+
+def _undamaged_iptc(keywords: list[str], subject: list[str]) -> list[str]:
+    """IPTC names, minus the damaged copies of ``dc:subject`` names.
+
+    An export before 1.34.0 wrote ``Москва`` to IPTC as ``??????``. Read back as
+    a name of another program, it joined ``dc:subject``, which was right until then.
+    """
+    damaged = {_as_iptc_latin(name) for name in subject} - set(subject)
+    return [name for name in keywords if name not in damaged]
 
 
 def _listify(value) -> list[str]:
@@ -972,7 +993,8 @@ def _keywords_from_record(record: dict, target: str, exe: str, *, timeout: int) 
                       and any(type(value) is bool for value in record[key])]
     if boolean_fields:
         record.update(_read_exact_boolean_names(target, exe, boolean_fields, timeout=timeout))
-    flat = _union(_listify(record.get('Subject')), _listify(record.get('Keywords')))
+    subject = _listify(record.get('Subject'))
+    flat = _union(subject, _undamaged_iptc(_listify(record.get('Keywords')), subject))
     return flat, _listify(record.get('HierarchicalSubject')), record.get('DateState') == 'set'
 
 
@@ -1126,7 +1148,63 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
                 magnitude, reference = _gps_ref(value, directions)
                 coordinate = str(magnitude)
             tag_args += [f"-EXIF:GPS{axis}={coordinate}", f"-EXIF:GPS{axis}Ref={reference}"]
+    if not target.lower().endswith(".xmp") and os.path.exists(target):
+        tag_args = _iptc_text_args(tag_args, target, exe, timeout=timeout)
     return [exe, "-config", config, "-q", "-m", "-overwrite_original", *tag_args, target]
+
+
+def _iptc_takes_any_text(target: str, exe: str, *, timeout: int) -> bool | None:
+    """True when the file declares UTF-8 for IPTC, None when it can be declared, else False.
+
+    Declaring it changes how every text already in the block is read, so it is
+    safe only while that text is plain ASCII, the same bytes either way.
+    """
+    try:
+        result = run_exiftool_process(
+            [exe, "-config", _exiftool_config(), "-q", "-m", "-json", "-IPTC:all", target], timeout=timeout)
+        if result.returncode != 0:
+            return False
+        record = _exiftool_record(result.stdout)
+    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+        return False
+    record.pop('SourceFile', None)
+    if record.get('CodedCharacterSet') == _IPTC_UTF8:
+        return True
+    return None if json.dumps(record, ensure_ascii=False).isascii() else False
+
+
+def _iptc_text_args(tag_args: list[str], target: str, exe: str, *, timeout: int) -> list[str]:
+    """Keep IPTC text readable when it holds letters outside Western European.
+
+    ExifTool writes IPTC as Latin unless the block declares UTF-8, and turns
+    every other letter into ``?``. Such a value is written only where UTF-8 is
+    or can be declared; elsewhere it is left out of IPTC and stays in XMP.
+    """
+    beyond = [arg for arg in tag_args
+              if arg.startswith(_IPTC_ARG) and _as_iptc_latin(arg) != arg]
+    if not beyond:
+        return tag_args
+    declared = _iptc_takes_any_text(target, exe, timeout=timeout)
+    if declared is None:
+        return [*tag_args, f"{_IPTC_ARG}CodedCharacterSet={_IPTC_UTF8}"]
+    return tag_args if declared else [arg for arg in tag_args if arg not in beyond]
+
+
+def _remove_stale_temp(target: str, timeout: int) -> None:
+    """Remove the temporary file a killed ExifTool left beside its target.
+
+    ExifTool refuses a target whose ``_exiftool_tmp`` file exists, so every later
+    export of that photo failed. A run of ours is stopped after ``timeout``
+    seconds: an older file belongs to no running one.
+    """
+    temp = target + _EXIFTOOL_TEMP_SUFFIX
+    try:
+        status = os.lstat(temp)
+        if stat.S_ISREG(status.st_mode) and time.time() - status.st_mtime > timeout:
+            os.remove(temp)
+            logger.warning("Removed a leftover ExifTool temporary file: %s", temp)
+    except OSError:
+        pass
 
 
 def _require_exiftool() -> str:
@@ -1152,6 +1230,7 @@ def _run_exiftool(target: str, rating: XmpRating, *, timeout: int, reconcile=Fal
             snapshot = handle.read()
     args = precomputed_args if precomputed_args is not None else \
         _exiftool_write_args(target, rating, exe, timeout=timeout, reconcile=reconcile)
+    _remove_stale_temp(target, timeout)
     try:
         result = run_exiftool_process(args, timeout=timeout)
     except subprocess.TimeoutExpired as ex:

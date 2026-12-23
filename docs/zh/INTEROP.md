@@ -47,7 +47,7 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 
 Facet 在 `IMG_1234.CR2` 旁导出 `IMG_1234.CR2.xmp`（darktable 的完整文件名约定）。Lightroom Classic 和 Capture One 通常为专有 RAW 使用 `IMG_1234.xmp`。导出文件名永远不会改变。
 
-对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。
+对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。关键词和说明也会复制到较旧的 IPTC 字段。含有西欧以外文字（西里尔文、中文等）的文本，在文件的 IPTC 块声明了 UTF-8 或只含纯 ASCII 时，以 UTF-8 写入其中。如果该块含有较旧的带重音文本，这样的关键词或说明只保留在 XMP 中，旧文本和新文本都不会被损坏。
 
 导入时，用 `--import-sidecars --sidecar-naming full|basename|auto` 选择命名方式：
 
