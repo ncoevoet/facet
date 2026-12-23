@@ -412,6 +412,37 @@ describe('PhotoTooltipComponent', () => {
     });
   });
 
+  describe('floating bubble width', () => {
+    const rows = () => ['[data-tags-row]', '[data-people-row]']
+      .map(selector => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(selector)!);
+    const card = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-photo-tooltip > div')!;
+
+    beforeEach(() => {
+      fixture.componentInstance.photo.set(makePhoto({
+        camera_model: 'Canon EOS R6', iso: 640, tags_list: ['sky', 'moon', 'nebula'], persons: [{ id: 1, name: 'Alice' }],
+      }));
+    });
+
+    it('is capped, and its capture line, tags and people wrap instead of widening it', () => {
+      fixture.detectChanges();
+      expect(card().style.maxWidth).toContain('640px');
+      expect(card().style.maxWidth).toContain('100vw');
+      const capture = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-capture-line]')!;
+      expect(capture.classList).not.toContain('truncate');
+      for (const row of [capture, ...rows()]) {
+        expect(row.classList).toContain('w-0');
+        expect(row.classList).toContain('min-w-full');
+      }
+    });
+
+    it('leaves the docked panel at the width of its column', () => {
+      fixture.componentInstance.docked.set(true);
+      fixture.detectChanges();
+      expect(card().style.maxWidth).toBe('');
+      for (const row of rows()) expect(row.classList).not.toContain('w-0');
+    });
+  });
+
   describe('Person avatars', () => {
     it('renders docked avatars as filter buttons by default', () => {
       fixture.componentInstance.docked.set(true);
