@@ -2709,7 +2709,7 @@ Sert les meilleures photos sélectionnées à des appareils kiosque sans connexi
 
 Générez un jeton avec `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-La sélection ignore les photos rejetées, indésirables (`junk_kind`) et avec clignement, applique les filtres de score, de favoris et de catégorie, puis tire un échantillon aléatoire pondéré par le score. Voir [Visionneuse web — Cadre photo / Kiosque](VIEWER.md#cadre-photo--kiosque) pour la recette Home Assistant.
+La sélection ignore les photos rejetées, indésirables (`junk_kind`) et avec clignement, ainsi que celles mises à la corbeille, déplacées ou disparues, applique les filtres de score, de favoris et de catégorie, puis tire un échantillon aléatoire pondéré par le score. Voir [Visionneuse web — Cadre photo / Kiosque](VIEWER.md#cadre-photo--kiosque) pour la recette Home Assistant.
 
 > **Avertissement :** Un jeton de cadre n'est pas une connexion utilisateur. En [mode multi-utilisateur](#utilisateurs) il ignore les `directories` privés de chaque utilisateur et peut lire les photos de tous, pas seulement `shared_directories`. N'émettez des jetons de cadre que là où tous les utilisateurs l'acceptent.
 

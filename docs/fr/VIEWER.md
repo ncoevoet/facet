@@ -1320,7 +1320,7 @@ Sur petits écrans, la barre de sélection flottante affiche des boutons tactile
 
 Les cadres photo connectés, les tableaux de bord Home Assistant et les affichages de type ImmichFrame / Immich-Kiosk peuvent récupérer vos meilleures prises sans connexion. Il n'y a **aucune interface client** : les appareils appellent les points d'accès avec un **jeton de cadre** de longue durée issu du bloc de configuration `frame`. Avec `frame.tokens` vide (la valeur par défaut), la fonctionnalité est désactivée et chaque point d'accès renvoie 404.
 
-- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
+- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues, tout comme celles mises à la corbeille, déplacées ou disparues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
 - **Variété.** Les photos sont un échantillon aléatoire pondéré par le score, pour que vous voyiez de bonnes prises différentes plutôt que toujours les mêmes.
 - **Aucun chemin de fichier.** Chaque photo est adressée par un identifiant signé opaque, si bien qu'un détenteur de jeton ne peut pas savoir où se trouvent vos fichiers ni parcourir d'autres lignes.
 

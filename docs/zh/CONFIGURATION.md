@@ -2706,7 +2706,7 @@ python facet.py --recompute-text   # 重新读取整个图库
 
 可用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成令牌。
 
-精选过程会排除已淘汰、废片（`junk_kind`）和闭眼照片，再套用分数、收藏和类别筛选，然后按分数加权随机抽样。Home Assistant 的配方见[网页查看器 — 照片相框／展示模式端点](VIEWER.md#数码相框与展示屏端点)。
+精选过程会排除已淘汰、废片（`junk_kind`）和闭眼照片，以及已移入回收站、已移动或已消失的照片，再套用分数、收藏和类别筛选，然后按分数加权随机抽样。Home Assistant 的配方见[网页查看器 — 照片相框／展示模式端点](VIEWER.md#数码相框与展示屏端点)。
 
 > **警告：** 相框令牌不是用户登录凭据。在[多用户模式](#用户)下，它会忽略每个用户的私有 `directories`，并可读取所有用户的照片，而不只是 `shared_directories`。只有当每一位用户都能接受这一点时，才签发相框令牌。
 

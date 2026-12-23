@@ -1320,7 +1320,7 @@ Sugli schermi piccoli la barra di selezione fluttuante mostra pulsanti touch per
 
 Cornici fotografiche smart, dashboard Home Assistant e display in stile ImmichFrame / Immich-Kiosk possono prelevare i tuoi scatti migliori senza accedere. Non c'è **alcuna interfaccia client**: i dispositivi chiamano gli endpoint con un **token di cornice** di lunga durata dal blocco di configurazione `frame`. Con `frame.tokens` vuoto (il valore predefinito), la funzione è disattivata e ogni endpoint restituisce 404.
 
-- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
+- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse, come quelle nel cestino, spostate o scomparse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
 - **Varietà.** Le foto sono un campione casuale ponderato per punteggio, così vedi scatti buoni diversi invece delle stesse poche.
 - **Nessun percorso di file.** Ogni foto è indirizzata da un id opaco firmato, così chi ha un token non può sapere dove stanno i tuoi file né sfogliare altre righe.
 

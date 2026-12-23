@@ -2700,7 +2700,7 @@ Serve as melhores fotos curadas para dispositivos de quiosque sem início de ses
 
 Gerencia um token com `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-A curadoria exclui as fotos rejeitadas, lixo (`junk_kind`) e com olhos fechados, aplica os filtros de pontuação, favoritos e categorias, e depois escolhe uma amostra aleatória ponderada pela pontuação. Veja [Visualizador Web — Moldura Digital / Endpoint de Quiosque](VIEWER.md#moldura-digital--endpoint-de-quiosque) para a receita do Home Assistant.
+A curadoria exclui as fotos rejeitadas, lixo (`junk_kind`) e com olhos fechados, e as que estão na lixeira, movidas ou desaparecidas, aplica os filtros de pontuação, favoritos e categorias, e depois escolhe uma amostra aleatória ponderada pela pontuação. Veja [Visualizador Web — Moldura Digital / Endpoint de Quiosque](VIEWER.md#moldura-digital--endpoint-de-quiosque) para a receita do Home Assistant.
 
 > **Aviso:** um token de moldura não é um login de usuário. No [modo multiusuário](#users), ele ignora os `directories` privados de cada usuário e pode ler as fotos de todos os usuários, não apenas `shared_directories`. Emita tokens de moldura apenas onde todos os usuários aceitem isso.
 ## Envio automático do celular

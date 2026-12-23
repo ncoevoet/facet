@@ -2727,7 +2727,7 @@ Liefert kuratierte beste Aufnahmen an Kiosk-Geräte ohne Anmeldung: smarte Bilde
 
 Erzeugen Sie ein Token mit `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-Die Kuratierung überspringt abgelehnte, Junk- (`junk_kind`) und Blinzel-Fotos, wendet die Filter für Score, Favoriten und Kategorien an und wählt dann eine score-gewichtete Zufallsstichprobe. Das Home-Assistant-Rezept steht unter [Web-Viewer — Bilderrahmen / Kiosk](VIEWER.md#bilderrahmen--kiosk).
+Die Kuratierung überspringt abgelehnte, Junk- (`junk_kind`) und Blinzel-Fotos sowie solche im Papierkorb, verschobene und verschwundene, wendet die Filter für Score, Favoriten und Kategorien an und wählt dann eine score-gewichtete Zufallsstichprobe. Das Home-Assistant-Rezept steht unter [Web-Viewer — Bilderrahmen / Kiosk](VIEWER.md#bilderrahmen--kiosk).
 
 > **Warnung:** Ein Rahmen-Token ist keine Benutzeranmeldung. Im [Mehrbenutzermodus](#users) ignoriert es die privaten `directories` jedes Benutzers und kann die Fotos aller Benutzer lesen, nicht nur `shared_directories`. Geben Sie Rahmen-Tokens nur aus, wo jeder Benutzer damit einverstanden ist.
 

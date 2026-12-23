@@ -1318,7 +1318,7 @@ Em telas pequenas, a barra de seleção flutuante mostra botões de toque para l
 
 Molduras de fotos inteligentes, painéis do Home Assistant e telas no estilo ImmichFrame / Immich-Kiosk podem puxar as suas melhores fotos sem login. **Não há interface de cliente**: os dispositivos chamam os endpoints com um **token de moldura** de longa duração, do bloco de configuração `frame`. Com `frame.tokens` vazio (o padrão), o recurso fica desligado e todos os endpoints retornam 404.
 
-- **O que é mostrado.** As fotos vêm de toda a biblioteca, não das pastas de um usuário. Fotos rejeitadas, de lixo e com piscadas são excluídas. `frame.min_aggregate` (padrão 7.0) define o piso de pontuação; `frame.favorites_only` e `frame.categories` restringem mais.
+- **O que é mostrado.** As fotos vêm de toda a biblioteca, não das pastas de um usuário. Fotos rejeitadas, de lixo e com piscadas são excluídas, assim como as que estão na lixeira, movidas ou desaparecidas. `frame.min_aggregate` (padrão 7.0) define o piso de pontuação; `frame.favorites_only` e `frame.categories` restringem mais.
 - **Variedade.** As fotos são uma amostra aleatória ponderada pela pontuação, então você vê boas fotos diferentes em vez das mesmas poucas.
 - **Sem caminhos de arquivo.** Cada foto é endereçada por um id opaco assinado, de modo que quem tem um token não descobre onde estão os seus arquivos nem navega por outras linhas.
 

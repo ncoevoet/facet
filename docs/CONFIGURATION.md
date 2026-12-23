@@ -2709,7 +2709,7 @@ Serves curated best shots to kiosk devices without a login: smart photo frames, 
 
 Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-Curation skips rejected, junk (`junk_kind`) and blink photos, applies the score, favorites and category filters, then picks a score-weighted random sample. See [Web Viewer — Photo Frame / Kiosk Endpoint](VIEWER.md#photo-frame--kiosk-endpoint) for the Home Assistant recipe.
+Curation skips rejected, junk (`junk_kind`) and blink photos and those trashed, moved or gone, applies the score, favorites and category filters, then picks a score-weighted random sample. See [Web Viewer — Photo Frame / Kiosk Endpoint](VIEWER.md#photo-frame--kiosk-endpoint) for the Home Assistant recipe.
 
 > **Warning:** A frame token is not a user login. In [multi-user mode](#users) it ignores each user's private `directories` and can read every user's photos, not just `shared_directories`. Issue frame tokens only where every user accepts that.
 

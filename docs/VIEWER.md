@@ -1322,7 +1322,7 @@ On small screens the floating selection bar shows touch-sized buttons for clear,
 
 Smart photo frames, Home Assistant dashboards and ImmichFrame / Immich-Kiosk style displays can pull your best shots without logging in. There is **no client UI**: devices call the endpoints with a long-lived **frame token** from the `frame` config block. With `frame.tokens` empty (the default), the feature is off and every endpoint returns 404.
 
-- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
+- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded, and so are trashed, moved or gone ones. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
 - **Variety.** Photos are a score-weighted random sample, so you see different good shots rather than the same few.
 - **No file paths.** Each photo is addressed by an opaque signed id, so a token holder cannot learn where your files live or browse other rows.
 

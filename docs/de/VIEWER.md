@@ -1321,7 +1321,7 @@ Auf kleinen Bildschirmen zeigt die schwebende Auswahlleiste berührungsfreundlic
 
 Smarte Bilderrahmen, Home-Assistant-Dashboards und Anzeigen im Stil von ImmichFrame / Immich-Kiosk können Ihre besten Aufnahmen ohne Anmeldung abrufen. Es gibt **keine Client-Oberfläche**: Geräte rufen die Endpunkte mit einem langlebigen **Rahmen-Token** aus dem `frame`-Konfigurationsblock auf. Bei leerem `frame.tokens` (der Standard) ist die Funktion aus, und jeder Endpunkt liefert 404.
 
-- **Was gezeigt wird.** Fotos stammen aus der gesamten Bibliothek, nicht aus den Ordnern eines Benutzers. Abgelehnte, Müll- und Blinzel-Fotos sind ausgeschlossen. `frame.min_aggregate` (Standard 7.0) legt die Wertungsuntergrenze fest; `frame.favorites_only` und `frame.categories` grenzen weiter ein.
+- **Was gezeigt wird.** Fotos stammen aus der gesamten Bibliothek, nicht aus den Ordnern eines Benutzers. Abgelehnte, Müll- und Blinzel-Fotos sind ausgeschlossen, ebenso solche im Papierkorb, verschobene und verschwundene. `frame.min_aggregate` (Standard 7.0) legt die Wertungsuntergrenze fest; `frame.favorites_only` und `frame.categories` grenzen weiter ein.
 - **Abwechslung.** Fotos sind eine nach Wertung gewichtete Zufallsstichprobe, sodass Sie verschiedene gute Aufnahmen sehen statt immer derselben wenigen.
 - **Keine Dateipfade.** Jedes Foto wird über eine undurchsichtige signierte ID angesprochen, sodass ein Token-Inhaber nicht erfahren kann, wo Ihre Dateien liegen, oder andere Zeilen durchsuchen kann.
 

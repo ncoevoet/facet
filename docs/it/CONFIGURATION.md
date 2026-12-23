@@ -2713,7 +2713,7 @@ Distribuisce gli «scatti migliori» curati a dispositivi in modalità chiosco s
 
 Genera un token con `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-La curatela esclude le foto rifiutate, spazzatura (`junk_kind`) e con occhi chiusi, applica i filtri di punteggio, preferiti e categorie, poi sceglie un campione casuale ponderato per punteggio. La ricetta Home Assistant è in [Visualizzatore web — Cornice digitale / Chiosco](VIEWER.md#cornice-digitale--chiosco).
+La curatela esclude le foto rifiutate, spazzatura (`junk_kind`) e con occhi chiusi, e quelle nel cestino, spostate o scomparse, applica i filtri di punteggio, preferiti e categorie, poi sceglie un campione casuale ponderato per punteggio. La ricetta Home Assistant è in [Visualizzatore web — Cornice digitale / Chiosco](VIEWER.md#cornice-digitale--chiosco).
 
 > **Avvertenza:** Un token di cornice non è un login utente. In [modalità multiutente](#users) ignora le `directories` private di ciascun utente e può leggere le foto di tutti gli utenti, non solo `shared_directories`. Emetti token di cornice solo dove ogni utente lo accetta.
 

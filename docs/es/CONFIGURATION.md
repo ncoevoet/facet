@@ -2711,7 +2711,7 @@ Sirve las mejores tomas curadas a dispositivos de tipo quiosco sin inicio de ses
 
 Genera un token con `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-La curación omite las fotos rechazadas, basura (`junk_kind`) y con parpadeo, aplica los filtros de puntuación, favoritos y categorías, y luego elige una muestra aleatoria ponderada por puntuación. Consulta [Visor web — Endpoint de marco de fotos / quiosco](VIEWER.md#marco-de-fotos--quiosco) para la receta de Home Assistant.
+La curación omite las fotos rechazadas, basura (`junk_kind`) y con parpadeo, y las que están en la papelera, movidas o desaparecidas, aplica los filtros de puntuación, favoritos y categorías, y luego elige una muestra aleatoria ponderada por puntuación. Consulta [Visor web — Endpoint de marco de fotos / quiosco](VIEWER.md#marco-de-fotos--quiosco) para la receta de Home Assistant.
 
 > **Advertencia:** Un token de marco no es un inicio de sesión de usuario. En [modo multiusuario](#usuarios) ignora los `directories` privados de cada usuario y puede leer las fotos de todos los usuarios, no solo `shared_directories`. Emite tokens de marco únicamente donde todos los usuarios lo acepten.
 
