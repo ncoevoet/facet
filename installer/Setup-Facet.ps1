@@ -90,9 +90,15 @@ $exifExe = Join-Path $FacetExifTool 'exiftool.exe'
 if (-not (Test-Path $exifExe) -or ((& $exifExe -ver) -ne $exifVersion)) {
     Step "ExifTool $exifVersion"
     $zip = Join-Path $env:TEMP "exiftool-${exifVersion}_64.zip"
-    Invoke-WebRequest "https://sourceforge.net/projects/exiftool/files/exiftool-${exifVersion}_64.zip/download" `
-        -OutFile $zip -UseBasicParsing -UserAgent 'Wget'
-    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $exifSha256) { Remove-Item $zip; throw 'ExifTool download failed its checksum' }
+    # A SourceForge mirror sometimes answers 200 with another file: fetch it again.
+    foreach ($attempt in 1..3) {
+        Invoke-WebRequest "https://sourceforge.net/projects/exiftool/files/exiftool-${exifVersion}_64.zip/download" `
+            -OutFile $zip -UseBasicParsing -UserAgent 'Wget'
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -eq $exifSha256) { break }
+        Remove-Item $zip
+        if ($attempt -eq 3) { throw 'ExifTool download failed its checksum' }
+        Start-Sleep -Seconds 5
+    }
     $unpack = Join-Path $env:TEMP "exiftool-$exifVersion"
     if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
     Expand-Archive $zip $unpack
