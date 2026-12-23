@@ -932,6 +932,15 @@ class TestApplyRefusedWhenThePageReplanned:
         assert result["ok"], result
         assert len(self.applied(r)) == 1
 
+    def test_a_plan_opened_after_the_preview_and_replanned_refuses_the_apply(self, rig):
+        r = rig
+        assert r.state["pin"] is None
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        r.state["pin"] = "f" * 64
+        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert self.applied(r) == []
+
     def test_an_unreachable_tab_lets_the_apply_through(self, rig):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())

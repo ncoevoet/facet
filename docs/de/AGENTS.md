@@ -443,7 +443,7 @@ Die Dunkelkammer-Werkzeuge spiegeln die Seite `/culling`. Alle brauchen die Stuf
   - Das Anzeigen eines Plans setzt den Regler auf die Strenge des Plans; das Anwenden eines vorgeschlagenen Profils speichert dessen Strenge.
   - Ohne erreichbaren Tab verwendet es `auto_cull.default_strictness` des Servers.
   - Das Ergebnis meldet, was es verwendet hat, als `knobs_from_tab` (`{profile}`, `{strictness}` oder beides); `ui_get_context.culling_defaults` zeigt dasselbe Paar.
-  - Eine Anwendung mit Bestätigungs-Nonce übernimmt immer die Einstellungen der Vorschau (explizite `keep_paths` / `remove_paths` eingeschlossen) und liest den Tab nicht erneut. Sie antwortet `confirmation_required`, wenn die `/culling`-Seite des Benutzers jetzt einen anderen Plan zeigt als bei der Vorschau (neu geplant oder ersetzt). Ein nicht erreichbarer Tab oder einer ohne angezeigten Plan wird nicht geprüft.
+  - Eine Anwendung mit Bestätigungs-Nonce übernimmt immer die Einstellungen der Vorschau (explizite `keep_paths` / `remove_paths` eingeschlossen) und liest sie nicht erneut aus dem Tab. Sie antwortet `confirmation_required`, wenn die `/culling`-Seite des Benutzers einen Plan zeigt, der weder der Plan der Vorschau ist noch der, den sie bei der Vorschau zeigte (neu geplant oder ersetzt). Ein nicht erreichbarer Tab oder einer ohne angezeigten Plan wird nicht geprüft.
 - Rufen Sie `ui_show_culling_group` auf, um dem Benutzer eine Gruppe in seinem offenen Tab zu zeigen (siehe [Den geöffneten Tab steuern](#den-geöffneten-tab-steuern)).
 
 ## Ergebnisse, Limits und Fehler

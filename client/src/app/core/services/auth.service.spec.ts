@@ -245,6 +245,16 @@ describe('AuthService', () => {
       });
     });
 
+    it('holds loginPasswordRequired while a password is being checked', () => {
+      expect(service.loginPasswordRequired()).toBe(false);
+      service.status.set({ ...mockStatus, multi_user: false, login_password_required: true });
+      expect(service.loginPasswordRequired()).toBe(true);
+      service.status.set(null);
+      expect(service.loginPasswordRequired()).toBe(true);
+      service.status.set({ ...mockStatus, multi_user: false });
+      expect(service.loginPasswordRequired()).toBe(false);
+    });
+
     it('should derive features from status', () => {
       service.status.set(mockStatus);
       expect(service.features()).toEqual({ face_recognition: true, edition: false });

@@ -443,7 +443,7 @@ Las herramientas del cuarto oscuro reflejan la página `/culling`. Todas exigen 
   - Mostrar un plan mueve el control al rigor del plan; aplicar un perfil sugerido guarda su rigor.
   - Sin pestaña alcanzable usa `auto_cull.default_strictness` del servidor.
   - El resultado informa de lo que usó como `knobs_from_tab` (`{profile}`, `{strictness}` o ambos); `ui_get_context.culling_defaults` muestra el mismo par.
-  - Una aplicación con un nonce de confirmación reutiliza los ajustes de la vista previa (incluidos `keep_paths` / `remove_paths` explícitos) y no vuelve a leer la pestaña. Responde `confirmation_required` cuando la página `/culling` del usuario muestra ahora un plan distinto al de la vista previa (replanificado o sustituido). Una pestaña inalcanzable o sin plan mostrado no se comprueba.
+  - Una aplicación con un nonce de confirmación reutiliza los ajustes de la vista previa (incluidos `keep_paths` / `remove_paths` explícitos) y no vuelve a leerlos de la pestaña. Responde `confirmation_required` cuando la página `/culling` del usuario muestra un plan que no es ni el de la vista previa ni el que mostraba en ese momento (replanificado o sustituido). Una pestaña inalcanzable o sin plan mostrado no se comprueba.
 - Llama a `ui_show_culling_group` para mostrar un grupo al usuario en su pestaña abierta (consulta [Controlar tu pestaña abierta](#controlar-tu-pestaña-abierta)).
 
 ## Resultados, límites y errores

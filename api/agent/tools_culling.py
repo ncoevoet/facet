@@ -456,17 +456,15 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
         No dry run is re-run (it would hand the route a new digest and, for a plan the user's own edit
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
-        When the preview recorded the plan pinned on the user's /culling page, the tab the preview targeted
-        (else the apply's own ``tab_id``) is read once: a pin
-        that now differs means the page re-planned or replaced it, and the apply is refused, unless the page
-        shows the previewed plan itself (opened after the preview). No tab or no plan on screen is not checked.
+        The tab the preview targeted (else the apply's own ``tab_id``) is read once: when its /culling page shows
+        a plan that is neither the previewed one nor the one it showed at the preview, the user re-planned or
+        replaced it, and the apply is refused. No tab or no plan on screen is not checked.
         """
-        if memory.tab_pin:
-            now = await _tab_plan_digest(resolved, settings, memory.tab_id or tab_id, timeout)
-            if now and now not in (memory.tab_pin, memory.digest):
-                return err("confirmation_required",
-                           "the plan on the user's /culling page changed since your preview: it was re-planned "
-                           "or replaced. Read ui_get_context and preview again")
+        now = await _tab_plan_digest(resolved, settings, memory.tab_id or tab_id, timeout)
+        if now and now not in (memory.tab_pin, memory.digest):
+            return err("confirmation_required",
+                       "the plan on the user's /culling page is not the one you previewed: it was re-planned "
+                       "or replaced. Read ui_get_context and preview again")
         if not nonce.check(grant.nonce_owner, "auto_cull", _confirmation_digest(memory.digest, memory.state_digest), confirm):
             return err("confirmation_required",
                        "Preview with dry_run=true first and pass its `confirm` value, with the "
@@ -583,8 +581,8 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "open, the plan uses that tab's /culling defaults (the slider's stored strictness, 100 when never "
         "moved, plus the stored profile when set, which supplies its other settings such as the minimum keepers per group), reported as `knobs_from_tab`; with no tab the server default (50) "
         "applies. Showing a plan moves the slider to the plan's strictness. The apply reads the tab once: it is "
-        "refused (confirmation_required) when the plan pinned on the /culling page is no longer the one the "
-        "preview was shown as or against (the user re-planned with the slider), so preview again. "
+        "refused (confirmation_required) when the /culling page shows a plan that is neither this preview's nor "
+        "the one it showed at the preview (the user re-planned with the slider), so preview again. "
         "dry_run=true (default) only previews the split "
         "and returns a `confirm` value; show the user the counts, then call again with "
         "dry_run=false and that `confirm` to reject the planned frames. The apply leaves out the photos "

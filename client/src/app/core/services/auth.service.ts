@@ -1,5 +1,5 @@
 import { localSettings, setPersistentLocalItem } from '../../shared/utils/local-settings';
-import { DestroyRef, Injectable, inject, linkedSignal, signal, computed } from '@angular/core';
+import { DestroyRef, Injectable, Signal, inject, linkedSignal, signal, computed } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -131,7 +131,8 @@ export class AuthService {
     const status = this.status();
     return status !== null && !status.multi_user && !status.edition_authenticated && !status.edition_password_required;
   });
-  readonly loginPasswordRequired = computed(() => this.status()?.login_password_required ?? false);
+  /** The install asks for a login password. Holds its value while `status` is null, like `canUnlockEdition`. */
+  readonly loginPasswordRequired = this.held(status => status.login_password_required);
   readonly isSuperadmin = computed(() => this.status()?.user_role === 'superadmin');
   readonly isMultiUser = computed(() => this.status()?.multi_user ?? this.multiUserMode());
   /** Who may administer the installation, as `require_scan_access` decides: the
@@ -139,14 +140,18 @@ export class AuthService {
   readonly isInstallAdmin = computed(() => this.isMultiUser() ? this.isSuperadmin() : this.isEdition());
   /** Editing is locked behind the edition password, and this session can still enter it. Holds its value while
    *  `status` is null, so the button that opened the unlock window is still there when a wrong password returns to it. */
-  readonly canUnlockEdition = linkedSignal<AuthStatus | null, boolean>({
-    source: this.status,
-    computation: (status, previous) => status
-      ? !status.multi_user && status.edition_password_required && !status.edition_authenticated
-      : previous?.value ?? false,
-  }).asReadonly();
+  readonly canUnlockEdition = this.held(status =>
+    !status.multi_user && status.edition_password_required && !status.edition_authenticated);
   readonly features = computed(() => this.status()?.features ?? {});
   readonly downloadProfiles = computed(() => this.status()?.download_profiles ?? []);
+
+  /** A fact read from the confirmed status that keeps its last value while `status` is null; false until one is known. */
+  private held(read: (status: AuthStatus) => boolean): Signal<boolean> {
+    return linkedSignal<AuthStatus | null, boolean>({
+      source: this.status,
+      computation: (status, previous) => status ? read(status) : previous?.value ?? false,
+    }).asReadonly();
+  }
 
   constructor() {
     // Another tab rotated the shared token (login, logout, edition lock or

@@ -443,7 +443,7 @@ Gli strumenti della camera oscura rispecchiano la pagina `/culling`. Tutti richi
   - Mostrare un piano sposta il cursore sul rigore del piano; applicare un profilo suggerito ne memorizza il rigore.
   - Senza una scheda raggiungibile usa `auto_cull.default_strictness` del server.
   - Il risultato riporta ciò che ha usato come `knobs_from_tab` (`{profile}`, `{strictness}` o entrambi); `ui_get_context.culling_defaults` mostra la stessa coppia.
-  - Un'applicazione con un nonce di conferma riusa le impostazioni dell'anteprima (`keep_paths` / `remove_paths` espliciti inclusi) e non rilegge la scheda. Risponde `confirmation_required` quando la pagina `/culling` dell'utente mostra ora un piano diverso da quello dell'anteprima (ripianificato o sostituito). Una scheda irraggiungibile o senza piano mostrato non viene controllata.
+  - Un'applicazione con un nonce di conferma riusa le impostazioni dell'anteprima (`keep_paths` / `remove_paths` espliciti inclusi) e non le rilegge dalla scheda. Risponde `confirmation_required` quando la pagina `/culling` dell'utente mostra un piano che non è né quello dell'anteprima né quello che mostrava in quel momento (ripianificato o sostituito). Una scheda irraggiungibile o senza piano mostrato non viene controllata.
 - Chiama `ui_show_culling_group` per mostrare un gruppo all'utente nella sua scheda aperta (vedi [Controllare la scheda aperta](#controllare-la-scheda-aperta)).
 
 ## Risultati, limiti ed errori

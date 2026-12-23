@@ -6,7 +6,7 @@ import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
-import { AuthService } from '../../core/services/auth.service';
+import { AuthService, AuthStatus } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { AgentWebMcpService, WebMcpState } from '../../core/agent/agent-web-mcp.service';
 import { ServerToolRegistry } from '../../core/agent/server-tool-registry.service';
@@ -505,6 +505,26 @@ describe('ConnectAssistantDialogComponent', () => {
       expect(document.activeElement).toBe(query('input[name="token-name"]'));
       expect(queryAll('option').map(option => option.getAttribute('value'))).toContain('edition');
       expect(listMcpTokens).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the unlock button in place while a password is checked, so focus can return to it', async () => {
+      TestBed.overrideProvider(AuthService, { useFactory: () => new AuthService(), deps: [] });
+      const auth = TestBed.inject(AuthService);
+      const locked: AuthStatus = {
+        authenticated: true, multi_user: false, edition_enabled: true, edition_authenticated: false,
+        edition_password_required: true, login_password_required: true, user_id: '', user_role: '', display_name: '',
+        features: {}, download_profiles: [],
+      };
+      auth.status.set(locked);
+      await create();
+      const button = query('[data-testid="unlock"]');
+      expect(button).not.toBeNull();
+      auth.status.set(null);
+      await flush();
+      expect(query('[data-testid="unlock"]')).toBe(button);
+      auth.status.set(locked);
+      await flush();
+      expect(query('[data-testid="unlock"]')).toBe(button);
     });
 
     it.each<[string, () => void]>([

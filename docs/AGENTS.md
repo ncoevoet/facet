@@ -443,7 +443,7 @@ The darkroom tools mirror the `/culling` page. All of them need the `edition` le
   - Showing a plan moves the slider to the plan's strictness; applying a suggested profile stores its strictness.
   - With no reachable tab, it uses the server's `auto_cull.default_strictness`.
   - The result reports what it used as `knobs_from_tab` (`{profile}`, `{strictness}` or both); `ui_get_context.culling_defaults` shows the same pair.
-  - An apply carrying a confirm nonce reuses the preview's knobs (explicit `keep_paths` / `remove_paths` included) and does not re-read the tab. It answers `confirmation_required` when the user's `/culling` page now shows a different plan than at the preview (re-planned or replaced). A tab that is unreachable or shows no plan is not checked.
+  - An apply carrying a confirm nonce reuses the preview's knobs (explicit `keep_paths` / `remove_paths` included) and does not read them from the tab again. It answers `confirmation_required` when the user's `/culling` page shows a plan that is neither the previewed one nor the one it showed at the preview (re-planned or replaced). A tab that is unreachable or shows no plan is not checked.
 - Call `ui_show_culling_group` to show a group to the user in their open tab (see [Control your open tab](#control-your-open-tab)).
 
 ## Results, limits and errors

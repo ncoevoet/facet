@@ -15,6 +15,7 @@ describe('FirstScanHintComponent', () => {
 
   afterEach(() => {
     Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
   });
 
   function render(session: Session): { element: HTMLElement; open: ReturnType<typeof vi.fn>; toast: ReturnType<typeof vi.fn> } {
@@ -73,5 +74,13 @@ describe('FirstScanHintComponent', () => {
     buttons[1].click();
     await vi.waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith(I18N.notifications.copied, '', { duration: 2000 }));
     expect(writeText).toHaveBeenCalledExactlyOnceWith('docker compose exec -u facet facet python facet.py /data/photos');
+  });
+
+  it('says so when the command cannot be copied', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true });
+    Object.defineProperty(document, 'execCommand', { value: () => false, configurable: true });
+    const { element, toast } = render(LOCKED);
+    element.querySelector<HTMLButtonElement>('[data-testid="copy-command"]')?.click();
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith(I18N.ui.copy_failed, '', { duration: 2000 }));
   });
 });

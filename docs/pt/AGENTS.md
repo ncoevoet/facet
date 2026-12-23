@@ -443,7 +443,7 @@ As ferramentas da câmara escura espelham a página `/culling`. Todas exigem o n
   - Mostrar um plano move o controle para o rigor do plano; aplicar um perfil sugerido salva o seu rigor.
   - Sem aba alcançável usa `auto_cull.default_strictness` do servidor.
   - O resultado comunica o que usou como `knobs_from_tab` (`{profile}`, `{strictness}` ou ambos); `ui_get_context.culling_defaults` mostra o mesmo par.
-  - Uma aplicação com um nonce de confirmação reutiliza as configurações da pré-visualização (incluindo `keep_paths` / `remove_paths` explícitos) e não volta a ler a aba. Responde `confirmation_required` quando a página `/culling` do usuário mostra agora um plano diferente do da pré-visualização (replaneado ou substituído). Uma aba inalcançável ou sem plano mostrado não é verificada.
+  - Uma aplicação com um nonce de confirmação reutiliza as configurações da pré-visualização (incluindo `keep_paths` / `remove_paths` explícitos) e não volta a lê-las na aba. Responde `confirmation_required` quando a página `/culling` do usuário mostra um plano que não é nem o da pré-visualização nem o que mostrava nesse momento (replaneado ou substituído). Uma aba inalcançável ou sem plano mostrado não é verificada.
 - Chame `ui_show_culling_group` para mostrar um grupo ao usuário na sua aba aberta (veja [Controlar a aba aberta](#controlar-a-aba-aberta)).
 
 ## Resultados, limites e erros
