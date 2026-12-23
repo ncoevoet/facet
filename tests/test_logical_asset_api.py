@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from api.agent.tools_organize import _history_row
 from db import DEFAULT_DB_PATH
 
 
@@ -809,6 +810,9 @@ def test_logical_history_http_capture_list_and_revert_never_exposes_internal_sta
     change = entry['changes'][0]
     assert change['before'] == [5, 0, 0, 1] and change['after'] == [4, 0, 0, 1]
     assert set(change) == {'path', 'before', 'after', 'revision'}
+    row = _history_row(entry)
+    assert (row['before'], row['after']) == tuple(
+        {'star_rating': rating, 'is_favorite': 0, 'is_rejected': 0, 'is_kept': 1} for rating in (5, 4))
     assert 'input_token' not in response.text and 'override_before' not in response.text
     restored = edition_client.post(f"/api/organization_history/{entry['id']}/revert")
     assert restored.status_code == 200 and restored.json()['changed'] == 1

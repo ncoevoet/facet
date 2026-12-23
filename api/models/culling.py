@@ -390,6 +390,25 @@ class UnassignFaceResponse(BaseModel):
         default=None, description="The person the face was detached from; null when it had none.")
 
 
+class FaceOwner(BaseModel):
+    person_id: Optional[int] = Field(default=None, description="The person the face belonged to; null when it had none.")
+    person_name: Optional[str] = Field(default=None, description="That person's name; null when it had none.")
+
+
+class UnassignedFace(FaceOwner):
+    face_id: int
+    outcome: Literal['unassigned', 'already', 'last_face', 'not_found'] = Field(
+        description="`already`: it had no person. `last_face`: kept, with `refuse_last_face`.")
+
+
+class UnassignFacesResponse(BaseModel):
+    """``POST /api/faces/unassign``."""
+
+    affected: int = Field(description="How many faces were detached.")
+    results: list[UnassignedFace]
+    deleted_persons: list[FaceOwner] = Field(description="The persons left with no face, deleted by this call.")
+
+
 class ToggleFavoriteResponse(BaseModel):
     """``POST /api/photo/toggle_favorite``.
 
@@ -423,6 +442,8 @@ class PersonListEntry(BaseModel):
     is_hidden: int
     face_thumbnail: int
     rep_quality: float
+    faces_digest: Optional[str] = Field(
+        default=None, description="Only with `person_id`: changes whenever the person's set of faces does.")
 
 
 class PersonsListResponse(BaseModel):
@@ -445,6 +466,16 @@ class SameNamePerson(BaseModel):
     id: int
     name: str
     face_count: int
+
+
+class CreatePersonResponse(BaseModel):
+    """``POST /api/persons``."""
+
+    id: int
+    name: str
+    face_count: int
+    same_name_persons: list[SameNamePerson] = Field(
+        description="Other visible, non-hidden persons with the same name, as on rename.")
 
 
 class RenamePersonResponse(BaseModel):

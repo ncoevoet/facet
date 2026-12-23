@@ -12,10 +12,10 @@ import pytest
 
 from api import config as api_config
 from api.agent import limits
-from api.agent.tools_common import TOOL_LEVELS
+from api.agent.tools_common import MCP_FILTER_KEYS, TOOL_LEVELS
 from api.agent.tools_write import WRITE_TOOL_LEVELS
 from api.agent.ui_tools import UI_TOOLS
-from tests.conftest import AGENT_DIR, intercept_internal_call, serve_app, visual_ranking
+from tests.conftest import AGENT_DIR, agent_db, intercept_internal_call, serve_app, visual_ranking
 
 READ_TOOLS = {
     "get_photo_stack",
@@ -165,7 +165,6 @@ class TestMount:
             k for k, v in shipped.items() if k != "allowed_origins" and not isinstance(v, bool)}
 
     def test_mcp_filter_keys_are_gallery_params(self):
-        from api.agent.tools_common import MCP_FILTER_KEYS
         from api.models.gallery import GalleryParams
         assert set(MCP_FILTER_KEYS) <= set(GalleryParams.model_fields)
         assert {"min_aesthetic", "path_prefix", "album_id", "camera", "tag"} <= set(MCP_FILTER_KEYS)
@@ -179,9 +178,10 @@ class TestMount:
             with pytest.raises(ValidationError):
                 model(tag="x" * (FILTER_STRING_MAX_LENGTH + 1))
             assert model(tag="x" * FILTER_STRING_MAX_LENGTH) is not None
-            schema = model.model_json_schema()["properties"]["tag"]
-            branch = schema["anyOf"][0] if "anyOf" in schema else schema
-            assert branch.get("maxLength") == FILTER_STRING_MAX_LENGTH, model.__name__
+            schema = model.model_json_schema()
+            assert schema["properties"]["tag"]["$ref"] == "#/$defs/FilterValue", model.__name__
+            text = next(b for b in schema["$defs"]["FilterValue"]["anyOf"] if b["type"] == "string")
+            assert text["maxLength"] == FILTER_STRING_MAX_LENGTH, model.__name__
             assert model(min_aesthetic=3.5) is not None
 
 
@@ -206,6 +206,26 @@ class TestReadTools:
         assert data["total"] == 2 and data["has_more"] is False
         assert "hidden_summary" in data
         assert all(r["aesthetic"] >= 3.0 for r in data["rows"])
+
+    def test_no_filter_key_lists_everything_for_a_value_it_cannot_read(self, agent_app, photos):
+        env = agent_app("open")
+        token = env.token(env.login())
+        for key in set(MCP_FILTER_KEYS) - {"exclude_tags"}:  # excluding an unknown tag rightly excludes nothing
+            result = env.call(token, "search_photos", {"filters": {key: "no such value"}, "show": False})
+            assert result.get("error") == "invalid_input" or result["data"]["total"] == 0, key
+
+    @pytest.mark.parametrize("given", (
+        {"min_iso": 200.0}, {"max_iso": "200"}, {"min_star_rating": 4.0}, {"min_rating": 4.0}, {"min_face_count": 3.0},
+        {"min_score": 7}, {"min_score": "7.5"}, {"is_monochrome": "true"}, {"is_silhouette": "yes"},
+        {"color_temp": "warm"}, {"quality_tier": "excellent"}, {"no_capture_date": None, "date_from": "2026:06:01"},
+        {"gps_lat": 0, "gps_lng": 0, "gps_radius_km": 5}), ids=str)
+    def test_a_filter_finds_its_photo_however_its_value_is_written(self, agent_app, photos, given):
+        agent_db("UPDATE photos SET star_rating = 4, face_count = 3, is_silhouette = 1, color_temp = 'warm', "
+                 "date_taken = '2026:06:01 10:00:00', gps_latitude = 0, gps_longitude = 0 WHERE path = ?", ROWS[0]["path"])
+        env = agent_app("open")
+        found = env.call(env.token(env.login()), "search_photos", {
+            "filters": {**given, "path_prefix": AGENT_DIR}, "show": False})
+        assert [row["filename"] for row in found["data"]["rows"]] == ["a.jpg"]
 
     def test_rows_are_compact_and_capped_in_tags(self, agent_app, photos):
         env = agent_app("open")

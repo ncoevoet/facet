@@ -1942,7 +1942,7 @@ Una petición de confianza tiene todos los derechos de edición en cada ruta suj
 
 - El token actúa como `edition` solo para las peticiones `/mcp` que superan las comprobaciones anteriores: `http://localhost:<port>` o `127.0.0.1`, en `:5000` o en el proxy de desarrollo de `ng serve` `:4200`.
 - Desde un cliente de la red local, una URL con nombre de host o `0.0.0.0`, o un despliegue en Docker, actúa como `readonly`. Definir cualquier contraseña también lo deja en `readonly`; quitarla lo reactiva.
-- Las herramientas de borrado siguen necesitando `viewer.mcp.allow_destructive`. Consulta [Agentes de IA (MCP)](AGENTS.md).
+- Las herramientas de borrado y fusión siguen necesitando `viewer.mcp.allow_destructive`. Consulta [Agentes de IA (MCP)](AGENTS.md).
 - En una instalación abierta, crear, listar y revocar tokens de asistente solo funciona desde una petición que supere estas comprobaciones (o en una sesión de edición cuando `viewer.edition_password` está definido), sea cual sea el valor de `trusted_local_editing`.
 - `ng serve --host 0.0.0.0`, o un proxy en el mismo equipo que no añada ninguna cabecera de reenvío, deja pasar a un cliente de la red local que envíe `Host: localhost`. Un proxy inverso debe enviar `X-Forwarded-For` o `Forwarded`.
 
@@ -2667,15 +2667,15 @@ En una instalación abierta (sin `viewer.password`):
 | `rate_per_min` | `120` | Llamadas a herramientas por minuto y token (mínimo 1). |
 | `write_rate_per_min` | `30` | Llamadas de escritura por minuto y token (mínimo 1), aparte para que las lecturas no dejen sin cupo a las escrituras |
 | `tool_profile` | `"full"` | `"full"` lista cada herramienta permitida; `"core"` lista un conjunto de 11 herramientas para modelos pequeños |
-| `allow_destructive` | `false` | Permite `delete_photos`, `move_rejects`/`trash_rejects` de `cull_apply` y `assign_faces` con `allow_reassign` |
+| `allow_destructive` | `false` | Permite `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, `move_rejects`/`trash_rejects` de `cull_apply`, `assign_faces` con `allow_reassign` y `unassign_faces` con `allow_delete_person` |
 | `inpage_tools` | `true` | Permite que una pestaña con sesión iniciada llame a las herramientas del servidor desde la página (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Orígenes de navegador adicionales (por ejemplo `["https://photos.example.com"]`) autorizados a abrir el puente de pestaña tras un proxy que reescribe `Host`; no es la clave CORS `viewer.allowed_origins` |
 
 Notas:
 - **`enabled: false`** apaga `/mcp` y `/api/mcp/*` (el puente se cierra con el código 4404). **`bridge: false`** rechaza el puente y hace que las herramientas `ui_*` devuelvan un error.
-- **`write_rate_per_min`** cubre las herramientas de escritura, incluida la simulación de `cull_apply` y `delete_photos`; consulta [Agentes de IA](AGENTS.md#modificar-la-biblioteca).
+- **`write_rate_per_min`** cubre las herramientas de escritura, incluidas sus simulaciones; consulta [Agentes de IA](AGENTS.md#modificar-la-biblioteca).
 - **`"core"`** lista `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Solo cambia la lista; las demás herramientas aún pueden llamarse si el nivel de la clave lo permite. Cualquier otro valor equivale a `"full"`. Consulta [Agentes de IA](AGENTS.md#niveles-de-permiso).
-- **`allow_destructive: false`** oculta `delete_photos`; las otras dos responden `feature_disabled` nombrando esta clave. Consulta [Agentes de IA](AGENTS.md#acciones-destructivas-vista-previa-y-confirmación).
+- **`allow_destructive: false`** oculta `delete_photos`, `delete_album`, `delete_person` y `merge_persons`; las demás responden `feature_disabled` nombrando esta clave. Consulta [Agentes de IA](AGENTS.md#acciones-destructivas-vista-previa-y-confirmación).
 - **`inpage_tools`** ejecuta las herramientas como la sesión, a su nivel actual. Desactivado, `features.mcp_inpage` es falso en `/api/auth/status`. Consulta [Agentes de IA](AGENTS.md#webmcp-en-la-página-agentes-del-navegador).
 - Los números fuera de rango se ajustan al límite; un valor de tipo incorrecto usa el predeterminado. Los cambios se aplican al recargar la configuración, sin reiniciar.
 

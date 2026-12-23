@@ -1944,7 +1944,7 @@ Una richiesta attendibile ha pieni diritti di modifica su ogni route riservata a
 
 - Il token agisce come `edition` solo per le richieste `/mcp` che superano i controlli sopra: `http://localhost:<porta>` o `127.0.0.1`, su `:5000` o sul proxy di sviluppo `ng serve` `:4200`.
 - Da un client LAN, da un URL con nome host o `0.0.0.0`, o in un deployment Docker, agisce come `readonly`. Impostare una qualsiasi password lo rende `readonly`; rimuoverla lo ripristina.
-- Gli strumenti di eliminazione richiedono comunque `viewer.mcp.allow_destructive`. Vedi [Agenti IA (MCP)](AGENTS.md).
+- Gli strumenti di eliminazione e unione richiedono comunque `viewer.mcp.allow_destructive`. Vedi [Agenti IA (MCP)](AGENTS.md).
 - Su un'installazione aperta, creare, elencare e revocare i token degli assistenti funziona solo da una richiesta che supera questi controlli (o da una sessione di edizione quando `viewer.edition_password` è impostata), qualunque cosa dica `trusted_local_editing`.
 - `ng serve --host 0.0.0.0`, o un proxy sullo stesso host che non aggiunge alcun header di inoltro, permette a un client LAN di passare con `Host: localhost`. Un reverse proxy deve inviare `X-Forwarded-For` o `Forwarded`.
 
@@ -2669,15 +2669,15 @@ Su un'installazione aperta (senza `viewer.password`):
 | `rate_per_min` | `120` | Chiamate di strumento al minuto per token (minimo 1). |
 | `write_rate_per_min` | `30` | Chiamate di scrittura al minuto per token (minimo 1), separate perché le letture non affamino le scritture |
 | `tool_profile` | `"full"` | `"full"` elenca ogni strumento consentito; `"core"` elenca un insieme di 11 strumenti per i modelli piccoli |
-| `allow_destructive` | `false` | Consente `delete_photos`, `move_rejects`/`trash_rejects` di `cull_apply` e `assign_faces` con `allow_reassign` |
+| `allow_destructive` | `false` | Consente `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, `move_rejects`/`trash_rejects` di `cull_apply`, `assign_faces` con `allow_reassign` e `unassign_faces` con `allow_delete_person` |
 | `inpage_tools` | `true` | Consente a una scheda autenticata di chiamare gli strumenti del server dalla pagina (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Origini del browser aggiuntive (es. `["https://photos.example.com"]`) autorizzate ad aprire il ponte della scheda dietro un proxy che riscrive `Host`; non è la chiave CORS `viewer.allowed_origins` |
 
 Note:
 - **`enabled: false`** disattiva `/mcp` e `/api/mcp/*` (il ponte si chiude con il codice 4404). **`bridge: false`** rifiuta il ponte e fa restituire un errore agli strumenti `ui_*`.
-- **`write_rate_per_min`** vale per gli strumenti di scrittura, inclusa la simulazione di `cull_apply` e `delete_photos`; vedi [Agenti IA](AGENTS.md#modificare-la-libreria).
+- **`write_rate_per_min`** vale per gli strumenti di scrittura, comprese le loro simulazioni; vedi [Agenti IA](AGENTS.md#modificare-la-libreria).
 - **`"core"`** elenca `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Cambia solo l'elenco; gli altri strumenti restano chiamabili se il livello della chiave lo consente. Qualsiasi altro valore equivale a `"full"`. Vedi [Agenti IA](AGENTS.md#livelli-di-autorizzazione).
-- **`allow_destructive: false`** nasconde `delete_photos`; gli altri due rispondono `feature_disabled` indicando questa chiave. Vedi [Agenti IA](AGENTS.md#azioni-distruttive-anteprima-poi-conferma).
+- **`allow_destructive: false`** nasconde `delete_photos`, `delete_album`, `delete_person` e `merge_persons`; gli altri rispondono `feature_disabled` indicando questa chiave. Vedi [Agenti IA](AGENTS.md#azioni-distruttive-anteprima-poi-conferma).
 - **`inpage_tools`** esegue gli strumenti come la sessione, al suo livello attuale. Disattivato, `features.mcp_inpage` è false in `/api/auth/status`. Vedi [Agenti IA](AGENTS.md#webmcp-nella-pagina-agenti-del-browser).
 - I numeri fuori intervallo vengono riportati nei limiti; un valore di tipo errato usa il predefinito. Le modifiche si applicano al ricaricamento della configurazione, senza riavvio.
 

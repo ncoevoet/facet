@@ -1952,7 +1952,7 @@ Eine vertrauenswürdige Anfrage hat volle Editionsrechte auf jeder editionspflic
 
 - Das Token wirkt nur für `/mcp`-Anfragen, die die obigen Prüfungen bestehen, als `edition`: `http://localhost:<port>` oder `127.0.0.1`, auf `:5000` oder über den `ng serve`-Dev-Proxy `:4200`.
 - Von einem LAN-Client, bei einer URL mit Hostnamen oder `0.0.0.0` oder in einem Docker-Deployment wirkt es als `readonly`. Auch jedes gesetzte Passwort macht es `readonly`; das Entfernen des Passworts belebt es wieder.
-- Löschwerkzeuge benötigen weiterhin `viewer.mcp.allow_destructive`. Siehe [KI-Agenten (MCP)](AGENTS.md).
+- Werkzeuge zum Löschen und Zusammenführen benötigen weiterhin `viewer.mcp.allow_destructive`. Siehe [KI-Agenten (MCP)](AGENTS.md).
 - Auf einer offenen Installation geht das Erstellen, Auflisten und Widerrufen von Assistenten-Tokens, unabhängig von `trusted_local_editing`, nur mit einer Anfrage, die diese Prüfungen besteht (oder in einer Bearbeitungssitzung, wenn `viewer.edition_password` gesetzt ist).
 - `ng serve --host 0.0.0.0` oder ein Proxy auf demselben Host, der keinen Weiterleitungs-Header hinzufügt, lässt einen LAN-Client mit `Host: localhost` passieren. Ein Reverse-Proxy muss `X-Forwarded-For` oder `Forwarded` senden.
 
@@ -2682,16 +2682,16 @@ Bei einer offenen Installation (ohne `viewer.password`):
 | `rate_per_min` | `120` | Werkzeugaufrufe pro Minute und Token (mindestens 1). |
 | `write_rate_per_min` | `30` | Schreibende Aufrufe pro Minute und Token (mindestens 1), getrennt geführt, damit Lesezugriffe Schreibzugriffe nicht aushungern |
 | `tool_profile` | `"full"` | `"full"` listet jedes erlaubte Werkzeug; `"core"` listet einen Satz von 11 Werkzeugen für kleine Modelle |
-| `allow_destructive` | `false` | Erlaubt `delete_photos`, die Aktionen `move_rejects`/`trash_rejects` von `cull_apply` und `assign_faces` mit `allow_reassign` |
+| `allow_destructive` | `false` | Erlaubt `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, die Aktionen `move_rejects`/`trash_rejects` von `cull_apply`, `assign_faces` mit `allow_reassign` und `unassign_faces` mit `allow_delete_person` |
 | `inpage_tools` | `true` | Erlaubt einem angemeldeten Tab, die Werkzeuge des Servers aus der Seite aufzurufen (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Zusätzliche Browser-Ursprünge (z. B. `["https://photos.example.com"]`), die hinter einem `Host`-umschreibenden Proxy die Tab-Brücke öffnen dürfen; nicht der CORS-Schlüssel `viewer.allowed_origins` |
 
 Hinweise:
 
 - **`enabled: false`** schaltet `/mcp` und `/api/mcp/*` ab (die Brücke schließt mit Code 4404). **`bridge: false`** lehnt die Brücke ab und lässt `ui_*`-Werkzeuge einen Fehler zurückgeben.
-- **`write_rate_per_min`** gilt für die Schreibwerkzeuge, einschließlich des Probelaufs von `cull_apply` und `delete_photos`; siehe [KI-Agenten](AGENTS.md#änderungen-vornehmen).
+- **`write_rate_per_min`** gilt für die Schreibwerkzeuge, einschließlich ihrer Probeläufe; siehe [KI-Agenten](AGENTS.md#änderungen-vornehmen).
 - **`"core"`** listet `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Nur die Liste ändert sich; andere Werkzeuge können weiter aufgerufen werden, wenn die Stufe des Schlüssels es erlaubt. Jeder andere Wert bedeutet `"full"`. Siehe [KI-Agenten](AGENTS.md#berechtigungsstufen).
-- **`allow_destructive: false`** blendet `delete_photos` aus; die beiden anderen antworten `feature_disabled` mit Nennung dieses Schlüssels. Siehe [KI-Agenten](AGENTS.md#destruktive-aktionen-vorschau-dann-bestätigung).
+- **`allow_destructive: false`** blendet `delete_photos`, `delete_album`, `delete_person` und `merge_persons` aus; die übrigen antworten `feature_disabled` mit Nennung dieses Schlüssels. Siehe [KI-Agenten](AGENTS.md#destruktive-aktionen-vorschau-dann-bestätigung).
 - **`inpage_tools`** führt Werkzeuge als die Sitzung aus, mit deren aktueller Stufe. Aus, ist `features.mcp_inpage` in `/api/auth/status` falsch. Siehe [KI-Agenten](AGENTS.md#webmcp-im-tab-browser-agenten).
 - Zahlen außerhalb des Bereichs werden begrenzt; ein Wert des falschen Typs verwendet den Standard. Änderungen gelten beim Neuladen der Konfiguration, ohne Neustart.
 

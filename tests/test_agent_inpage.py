@@ -543,16 +543,12 @@ def post_json(env, headers, tool, arguments=None, tab_id=None, sid="tab-a"):
     return resp.json()
 
 
-def changed_frames(tab):
-    return [m for m in tab.inbox if m.get("type") == "changed"]
-
-
 def frames_within(tab, count, timeout=5.0):
     import time
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline and len(changed_frames(tab)) < count:
+    while time.monotonic() < deadline and len(tab.changed) < count:
         time.sleep(0.05)
-    return changed_frames(tab)
+    return tab.changed
 
 
 class TestChangedPaths:

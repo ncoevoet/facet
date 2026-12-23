@@ -155,12 +155,12 @@ def bucket_for_hue(hue):
     return None
 
 
-_VALID_COLOR_TEMPS = {'warm', 'cool', 'neutral'}
+COLOR_TEMPS = ('warm', 'cool', 'neutral')
 
 # Quality tiers map a fraction of the aggregate (0-10) scale onto the configured
 # quality_thresholds (good/great/excellent/best). Bands are computed on the fly
 # in SQL, so no new column is needed.
-_QUALITY_TIER_KEYS = {'excellent', 'good', 'fair', 'poor'}
+QUALITY_TIERS = ('excellent', 'good', 'fair', 'poor')
 
 
 def _fts5_query_from(term: str) -> Optional[str]:
@@ -499,7 +499,7 @@ def _quality_tier_bounds(tier):
       poor:      aggregate < good
     A bound of None means "open" on that side.
     """
-    if tier not in _QUALITY_TIER_KEYS:
+    if tier not in QUALITY_TIERS:
         return None
     thresholds = VIEWER_CONFIG.get('quality_thresholds', {}) or {}
     # A bad threshold value must not shift the good/great/excellent tier
@@ -520,7 +520,7 @@ def _quality_tier_bounds(tier):
 def _apply_color_quality_filters(where_clauses, sql_params, params):
     """Apply colour-temperature, hue-bucket, and quality-tier filters."""
     temp = params.get('color_temp')
-    if temp in _VALID_COLOR_TEMPS:
+    if temp in COLOR_TEMPS:
         where_clauses.append("color_temp = ?")
         sql_params.append(temp)
 

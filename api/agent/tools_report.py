@@ -23,7 +23,6 @@ from api.agent.tools_common import READ_ANNOTATIONS, register_tool
 from api.agent.tools_culling import CULLING_ROUTES, normalise_window
 from api.agent.tools_write import WRITE_TOOL_LEVELS
 from api.agent.tools_read import SearchFilters, _hide_defaults
-from api.db_helpers import to_day_granularity
 from api.models.gallery import query_value
 
 COUNT_CONCURRENCY = 4
@@ -88,15 +87,9 @@ def register_report_tools(server: MCPServer, app: Any, client: InternalClient,
                            "Describe the scope with `filters` (path_prefix, date_from/date_to, album_id ...)")
             timeout = settings["call_timeout_s"]
             scope = _scope(filters)
-            window = (scope.get("date_from"), scope.get("date_to"))
-            since, until, bad = normalise_window(*window)
+            since, until, bad = normalise_window(scope.get("date_from"), scope.get("date_to"))
             if bad:
                 return bad
-            try:
-                scope.update({k: to_day_granularity(v) for k, v in zip(("date_from", "date_to"), window)
-                              if v is not None})
-            except ValueError as ex:
-                return err("invalid_input", f"date_from/date_to: {ex}")
             gate = asyncio.Semaphore(COUNT_CONCURRENCY)
             table = REPORT_COUNTS + (("low_score", {"max_score": low_score_below}),)
             numbers = await asyncio.gather(*(_count(client, grant, timeout, gate, {**scope, **extra})

@@ -3,22 +3,20 @@ from typing import Annotated
 from uuid import UUID
 
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import CallToolResult, ToolAnnotations
+from mcp.types import CallToolResult
 from pydantic import Field
 
-from api.agent.internal_client import InternalClient, err
+from api.agent.internal_client import InternalClient
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
-from api.agent.tools_common import READ_ANNOTATIONS, register_tool
+from api.agent.tools_common import READ_ANNOTATIONS, UNREPEATABLE_ANNOTATIONS, register_tool
 from api.agent.tools_write import WRITE_TOOL_LEVELS
+from api.models.common import SQLITE_MAX_INT
 
 StackPath = Annotated[str, Field(min_length=1, max_length=4096)]
 StackPaths = Annotated[list[StackPath], Field(max_length=1000)]
 CreatePaths = Annotated[list[StackPath], Field(min_length=2, max_length=1000)]
-Revision = Annotated[int, Field(strict=True, gt=0, le=9223372036854775807)]
-# Revisioned edits and history reverts refuse repeats; creation has no idempotency key.
-STACK_WRITE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=False,
-                                         idempotent_hint=False, open_world_hint=False)
+Revision = Annotated[int, Field(strict=True, gt=0, le=SQLITE_MAX_INT)]
 
 
 def _mutation_result(result: dict, max_bytes: int) -> dict:
@@ -62,23 +60,13 @@ def register_stack_tools(server: MCPServer, client: InternalClient) -> None:
                                      query={'expected_revision': expected_revision}, timeout=settings['call_timeout_s'])
         return await run_tool(ctx, 'unstack_photos', handler, write=True)
 
-    async def undo_photo_stack(ctx: Context, entry_id: Revision) -> CallToolResult:
-        async def handler(grant, resolved, settings):
-            # The route refuses another kind itself; the history list is only a 50-row window.
-            result = await client.call(grant, 'undo_photo_stack', path_args={'entry_id': entry_id},
-                                       query={'kind': 'stack'}, timeout=settings['call_timeout_s'])
-            if result.get('error') == 'not_found':
-                return err('invalid_input', 'No available stack Undo entry with this entry_id')
-            return result
-        return await run_tool(ctx, 'undo_photo_stack', handler, write=True)
-
     register_tool(server, get_photo_stack, 'get_photo_stack',
                   'Read the local manual stack containing this exact photo, or null. Owner-private; '
                   'only permitted members are returned. A partially visible stack is read-only.', READ_ANNOTATIONS)
     scope = (' Local organization only: no files, ratings or Keep/Reject decisions change, and no Immich call is made. '
              'Explicit paths only (at most 1000); never expand a tile or target an entire view implicitly. '
              'All members must be currently visible; partial stacks refuse edits. Successful changes return '
-             '`undo.entry_id` for undo_photo_stack. A large mutation response sets `stack_truncated: true` and '
+             '`undo.entry_id` for undo_change. A large mutation response sets `stack_truncated: true` and '
              'returns only the stack UUID/revision/member_count, preserving Undo; it is not a complete member list. '
              'After an outcome_unknown, read current state before retrying.')
     descriptions = {
@@ -90,10 +78,8 @@ def register_stack_tools(server: MCPServer, client: InternalClient) -> None:
                              'cover if present, otherwise chooses the first surviving member.',
         'unstack_photos': 'Dissolve a local stack using its UUID and expected_revision from get_photo_stack. '
                          'Leaves all originals and independent decisions intact; stale revisions refuse.',
-        'undo_photo_stack': 'Undo an available stack organization-history entry only. Requires entry_id from '
-                            'a successful stack change. Refuses unrelated entries, later edits, membership reuse '
-                            'and loss of visibility; the authorized revert route refuses any other kind.',
     }
-    for fn in (create_photo_stack, update_photo_stack, unstack_photos, undo_photo_stack):
+    for fn in (create_photo_stack, update_photo_stack, unstack_photos):
+        # Revisioned edits refuse repeats; creation has no idempotency key.
         register_tool(server, fn, fn.__name__, descriptions[fn.__name__] + scope,
-                      STACK_WRITE_ANNOTATIONS, WRITE_TOOL_LEVELS[fn.__name__])
+                      UNREPEATABLE_ANNOTATIONS, WRITE_TOOL_LEVELS[fn.__name__])

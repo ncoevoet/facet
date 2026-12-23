@@ -1940,7 +1940,7 @@ Une requête de confiance a tous les droits d'édition sur chaque route réserv�
 
 - Le jeton n'agit comme `edition` que pour les requêtes `/mcp` qui passent les vérifications ci-dessus : `http://localhost:<port>` ou `127.0.0.1`, sur `:5000` ou le proxy de développement `ng serve` `:4200`.
 - Depuis un client du réseau local, une URL à nom d'hôte ou `0.0.0.0`, ou un déploiement Docker, il agit comme `readonly`. Définir un mot de passe le rend aussi `readonly` ; l'effacer le rétablit.
-- Les outils de suppression exigent toujours `viewer.mcp.allow_destructive`. Voir [Agents IA (MCP)](AGENTS.md).
+- Les outils de suppression et de fusion exigent toujours `viewer.mcp.allow_destructive`. Voir [Agents IA (MCP)](AGENTS.md).
 - Sur une installation ouverte, la création, la liste et la révocation des jetons d'assistant ne fonctionnent que depuis une requête qui passe ces vérifications (ou une session d'édition lorsque `viewer.edition_password` est défini), quelle que soit la valeur de `trusted_local_editing`.
 - `ng serve --host 0.0.0.0`, ou un proxy sur le même hôte qui n'ajoute aucun en-tête de transfert, laisse un client du réseau local passer avec `Host: localhost`. Un reverse proxy doit envoyer `X-Forwarded-For` ou `Forwarded`.
 
@@ -2665,15 +2665,15 @@ Sur une installation ouverte (sans `viewer.password`) :
 | `rate_per_min` | `120` | Appels d'outils par minute et par jeton (minimum 1). |
 | `write_rate_per_min` | `30` | Appels d'écriture par minute et par jeton (minimum 1), séparé pour que les lectures ne puissent pas affamer les écritures |
 | `tool_profile` | `"full"` | `"full"` liste tous les outils autorisés ; `"core"` liste un jeu de 11 outils pour les petits modèles |
-| `allow_destructive` | `false` | Autorise `delete_photos`, `move_rejects`/`trash_rejects` de `cull_apply`, et `assign_faces` avec `allow_reassign` |
+| `allow_destructive` | `false` | Autorise `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, `move_rejects`/`trash_rejects` de `cull_apply`, `assign_faces` avec `allow_reassign`, et `unassign_faces` avec `allow_delete_person` |
 | `inpage_tools` | `true` | Laisse un onglet connecté appeler les outils du serveur depuis la page (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Origines de navigateur supplémentaires (par ex. `["https://photos.example.com"]`) autorisées à ouvrir le pont d'onglet derrière un proxy qui réécrit `Host` ; pas la clé CORS `viewer.allowed_origins` |
 
 Remarques :
 - **`enabled: false`** désactive `/mcp` et `/api/mcp/*` (le pont se ferme avec le code 4404). **`bridge: false`** refuse le pont et fait renvoyer une erreur aux outils `ui_*`.
-- **`write_rate_per_min`** couvre les outils d'écriture, y compris la simulation de `cull_apply` et `delete_photos` ; voir [Agents IA](AGENTS.md#modifier-la-bibliothèque).
+- **`write_rate_per_min`** couvre les outils d'écriture, simulations comprises ; voir [Agents IA](AGENTS.md#modifier-la-bibliothèque).
 - **`"core"`** liste `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Seul le listage change ; les autres outils restent appelables si le niveau de la clé le permet. Toute autre valeur équivaut à `"full"`. Voir [Agents IA](AGENTS.md#niveaux-dautorisation).
-- **`allow_destructive: false`** masque `delete_photos` ; les deux autres répondent `feature_disabled` en nommant cette clé. Voir [Agents IA](AGENTS.md#actions-destructives-aperçu-puis-confirmation).
+- **`allow_destructive: false`** masque `delete_photos`, `delete_album`, `delete_person` et `merge_persons` ; les autres répondent `feature_disabled` en nommant cette clé. Voir [Agents IA](AGENTS.md#actions-destructives-aperçu-puis-confirmation).
 - **`inpage_tools`** exécute les outils comme la session, à son niveau actuel. Désactivé, `features.mcp_inpage` vaut false dans `/api/auth/status`. Voir [Agents IA](AGENTS.md#webmcp-dans-la-page-agents-du-navigateur).
 - Les nombres hors plage sont ramenés dans la plage ; une valeur du mauvais type utilise la valeur par défaut. Les changements s'appliquent au rechargement de la configuration, sans redémarrage.
 

@@ -1934,7 +1934,7 @@ Uma requisição confiável tem direitos de edição completos em toda rota suje
 
 - O token é `edition` apenas para requisições `/mcp` que passam as verificações acima: `http://localhost:<port>` ou `127.0.0.1`, em `:5000` ou no proxy de desenvolvimento do `ng serve` `:4200`.
 - A partir de um cliente da rede local, de um URL com nome de host ou `0.0.0.0`, ou em uma implantação Docker, passa a `readonly`. Definir qualquer senha também o torna `readonly`; removê-la o restaura.
-- As ferramentas de exclusão continuam precisando de `viewer.mcp.allow_destructive`. Veja [Agentes de IA (MCP)](AGENTS.md).
+- As ferramentas de exclusão e mesclagem continuam precisando de `viewer.mcp.allow_destructive`. Veja [Agentes de IA (MCP)](AGENTS.md).
 - Em uma instalação aberta, criar, listar e revogar tokens do assistente só funciona com um pedido que passe estas verificações (ou em uma sessão de edição quando `viewer.edition_password` está definido), seja qual for o valor de `trusted_local_editing`.
 - `ng serve --host 0.0.0.0`, ou um proxy no mesmo host que não adicione cabeçalho de encaminhamento, deixa passar um cliente da rede local que envie `Host: localhost`. Um proxy inverso tem de enviar `X-Forwarded-For` ou `Forwarded`.
 
@@ -2656,15 +2656,15 @@ Em uma instalação aberta (sem `viewer.password`):
 | `rate_per_min` | `120` | Chamadas de ferramentas por minuto e por token (mínimo 1). |
 | `write_rate_per_min` | `30` | Chamadas de escrita por minuto e por token (mínimo 1), à parte para que as leituras não deixem as escritas sem quota |
 | `tool_profile` | `"full"` | `"full"` lista todas as ferramentas permitidas; `"core"` lista um conjunto de 11 ferramentas para modelos pequenos |
-| `allow_destructive` | `false` | Permite `delete_photos`, os `move_rejects`/`trash_rejects` de `cull_apply` e `assign_faces` com `allow_reassign` |
+| `allow_destructive` | `false` | Permite `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, os `move_rejects`/`trash_rejects` de `cull_apply`, `assign_faces` com `allow_reassign` e `unassign_faces` com `allow_delete_person` |
 | `inpage_tools` | `true` | Permite que uma aba com sessão iniciada chame as ferramentas do servidor a partir da página (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Origens de navegador adicionais (por exemplo `["https://photos.example.com"]`) autorizadas a abrir a ponte da aba atrás de um proxy que reescreve `Host`; não é a chave CORS `viewer.allowed_origins` |
 
 Notas:
 - **`enabled: false`** desliga `/mcp` e `/api/mcp/*` (a ponte fecha com o código 4404). **`bridge: false`** recusa a ponte e faz as ferramentas `ui_*` devolverem um erro.
-- **`write_rate_per_min`** cobre as ferramentas de escrita, incluindo a simulação de `cull_apply` e `delete_photos`; veja [Agentes de IA](AGENTS.md#alterar-a-biblioteca).
+- **`write_rate_per_min`** cobre as ferramentas de escrita, incluindo as suas simulações; veja [Agentes de IA](AGENTS.md#alterar-a-biblioteca).
 - **`"core"`** lista `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Só a lista muda; as outras ferramentas ainda podem ser chamadas se o nível da chave o permitir. Qualquer outro valor significa `"full"`. Ver [Agentes de IA](AGENTS.md#níveis-de-permissão).
-- **`allow_destructive: false`** oculta `delete_photos`; as outras duas respondem `feature_disabled` indicando esta chave. Ver [Agentes de IA](AGENTS.md#ações-destrutivas-pré-visualizar-e-confirmar).
+- **`allow_destructive: false`** oculta `delete_photos`, `delete_album`, `delete_person` e `merge_persons`; as outras respondem `feature_disabled` indicando esta chave. Ver [Agentes de IA](AGENTS.md#ações-destrutivas-pré-visualizar-e-confirmar).
 - **`inpage_tools`** executa as ferramentas como a sessão, ao seu nível atual. Desativado, `features.mcp_inpage` é falso em `/api/auth/status`. Veja [Agentes de IA](AGENTS.md#webmcp-na-página-agentes-do-navegador).
 - Os números fora do intervalo são limitados, e um valor de tipo errado usa o padrão. As alterações se aplicam ao recarregar a configuração, sem reiniciar.
 

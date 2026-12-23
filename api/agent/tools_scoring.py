@@ -30,7 +30,7 @@ from api.agent.requirements import critique_available
 from api.agent.runtime import run_tool
 from api.agent import photo_io
 from api.agent.target import resolve_selected_paths
-from api.agent.tools_common import READ_ANNOTATIONS, WRITE_ANNOTATIONS, register_tool
+from api.agent.tools_common import READ_ANNOTATIONS, WRITE_ANNOTATIONS, RowId, register_tool
 from api.agent.tools_write import PER_PHOTO_CAP, WRITE_TOOL_LEVELS, Paths, TabId, Target, _too_large
 from api.config import server_scoring_config
 from config.category_filter import VALID_WEIGHT_COLUMNS
@@ -390,7 +390,7 @@ def register_scoring_tools(server: MCPServer, client: InternalClient, registry: 
         return await run_tool(ctx, "list_weight_snapshots", handler)
 
     async def restore_weight_snapshot(
-        ctx: Context, snapshot_id: Annotated[int, Field(ge=1)], dry_run: bool = True,
+        ctx: Context, snapshot_id: RowId, dry_run: bool = True,
         confirm: Annotated[Optional[str], Field(max_length=200)] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):

@@ -1940,7 +1940,7 @@ A trusted request has full edition rights on every edition-gated route: ratings,
 
 - The token acts as `edition` only for `/mcp` requests that pass the checks above: `http://localhost:<port>` or `127.0.0.1`, on `:5000` or the `ng serve` dev proxy `:4200`.
 - From a LAN client, a hostname or `0.0.0.0` URL, or a Docker deployment, it acts as `readonly`. Setting any password also makes it `readonly`; clearing it restores it.
-- Delete tools still need `viewer.mcp.allow_destructive`. See [AI Agents (MCP)](AGENTS.md).
+- Delete and merge tools still need `viewer.mcp.allow_destructive`. See [AI Agents (MCP)](AGENTS.md).
 - On an open install, creating, listing and revoking assistant tokens works only from a request that passes these checks (or an edition session when `viewer.edition_password` is set), whatever `trusted_local_editing` says.
 - `ng serve --host 0.0.0.0`, or a same-host proxy that adds no forwarding header, lets a LAN client pass with `Host: localhost`. A reverse proxy must send `X-Forwarded-For` or `Forwarded`.
 
@@ -2665,15 +2665,15 @@ On an open install (no `viewer.password`):
 | `rate_per_min` | `120` | Tool calls per minute per token (minimum 1). |
 | `write_rate_per_min` | `30` | Write calls per minute per token (minimum 1), separate so reads cannot starve writes |
 | `tool_profile` | `"full"` | `"full"` lists every allowed tool; `"core"` lists an 11-tool set for small models |
-| `allow_destructive` | `false` | Allow `delete_photos`, `cull_apply`'s `move_rejects`/`trash_rejects`, and `assign_faces` with `allow_reassign` |
+| `allow_destructive` | `false` | Allow `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, `cull_apply`'s `move_rejects`/`trash_rejects`, `assign_faces` with `allow_reassign`, and `unassign_faces` with `allow_delete_person` |
 | `inpage_tools` | `true` | Let a signed-in tab call the server's tools from the page (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Extra browser origins (e.g. `["https://photos.example.com"]`) allowed to open the tab bridge behind a `Host`-rewriting proxy; not the CORS key `viewer.allowed_origins` |
 
 Notes:
 - **`enabled: false`** turns off `/mcp` and `/api/mcp/*` (the bridge closes with code 4404). **`bridge: false`** refuses the bridge and makes `ui_*` tools return an error.
-- **`write_rate_per_min`** covers the write tools, including the dry run of `cull_apply` and `delete_photos`; see [AI Agents](AGENTS.md#changing-things).
+- **`write_rate_per_min`** covers the write tools, their dry runs included; see [AI Agents](AGENTS.md#changing-things).
 - **`"core"`** lists `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Only the listing changes; other tools can still be called if the key's level allows. Any other value means `"full"`. See [AI Agents](AGENTS.md#permission-levels).
-- **`allow_destructive: false`** hides `delete_photos`; the other two answer `feature_disabled` naming this key. See [AI Agents](AGENTS.md#destructive-actions-preview-then-confirm).
+- **`allow_destructive: false`** hides `delete_photos`, `delete_album`, `delete_person` and `merge_persons`; the others answer `feature_disabled` naming this key. See [AI Agents](AGENTS.md#destructive-actions-preview-then-confirm).
 - **`inpage_tools`** runs tools as the session, at its current level. Off, `features.mcp_inpage` is false in `/api/auth/status`. See [AI Agents](AGENTS.md#in-page-webmcp-browser-agents).
 - Out-of-range numbers are clamped; a value of the wrong type uses the default. Changes apply on config reload, without a restart.
 
