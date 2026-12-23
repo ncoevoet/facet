@@ -121,7 +121,7 @@ RUN mkdir -p /opt/exiftool \
 # the Qwen3.5 batched tagger until the padding fix landed).
 # Regenerate a lock from a good build of THAT VARIANT, never by copying the
 # other one — each is valid only against its own base image's torch:
-#   docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt
+#   docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt
 # and, from a container built with BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime,
 # the same command redirected to requirements.legacy.lock.txt instead.
 # The optional extended-IQA tier (scoring_config.json "iqa_extended") is OFF by
@@ -153,6 +153,13 @@ RUN if [ "$STRIP_TORCH" = "0" ]; then \
 # hide the base image's own torch. Accepted as a no-op by the pip in both other
 # bases (24.3.1 conda / 25.0.1 slim), neither of which carries that marker.
 RUN pip install --no-cache-dir --break-system-packages -r "${REQUIREMENTS_LOCK}"
+# CPU base only: OpenVINO, which finds the subject on the CPU. Its two pins are in the file, not in
+# the lock, which the CUDA image shares and does not need them. The shell has no `set -e`: the
+# install is inside the if, so a failure fails the build.
+COPY requirements.cpu.txt ./
+RUN if [ "$STRIP_TORCH" = "0" ]; then \
+        pip install --no-cache-dir --break-system-packages -r requirements.cpu.txt ; \
+    fi
 # Restricted (non-commercial) packages: installed by default, skipped when
 # FACET_LICENSING=commercial. Same pip flags, and still BEFORE the torch guard
 # below so that guard covers this install too.

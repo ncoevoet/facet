@@ -21,6 +21,7 @@ pytest.importorskip("torch")
 import torch  # noqa: E402
 import torchvision.transforms as T  # noqa: E402
 
+from models import saliency_openvino  # noqa: E402
 from models.saliency_scorer import BYTES_PER_GB, SaliencyScorer  # noqa: E402
 from utils import system_memory  # noqa: E402
 
@@ -349,6 +350,11 @@ class TestLoadPrecision:
     ``load()`` must upcast off a dedicated GPU and leave CUDA at its
     checkpoint precision.
     """
+
+    @pytest.fixture(autouse=True)
+    def _on_pytorch(self, monkeypatch):
+        """These are about the PyTorch model, also on a PC where OpenVINO is installed."""
+        monkeypatch.setattr(saliency_openvino, "applies", lambda device: False)
 
     def test_load_casts_to_float32_off_a_dedicated_gpu(self):
         fake_model = mock.MagicMock(name="birefnet")

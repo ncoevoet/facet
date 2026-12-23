@@ -551,8 +551,9 @@ clustert auf der CPU. Der erste Lauf lädt Modelle in die benannten Volumes heru
 
 - **Fixierte Versionen.** Das Image wird aus `requirements.lock.txt` gebaut, einem `pip freeze` eines
   validierten Containers ohne `torch`/`torchvision` und `nvidia-*` (die CUDA-Basis liefert
-  diese). `kornia`, von BiRefNet benötigt, wird dort ebenfalls fixiert. Nach einem
-  bewussten Upgrade neu erzeugen: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  diese). `kornia`, von BiRefNet benötigt, wird dort ebenfalls fixiert; das CPU-Image
+  ergänzt die beiden OpenVINO-Versionen aus `requirements.cpu.txt`. Nach einem
+  bewussten Upgrade neu erzeugen: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
 - **GPU-Gesichts-Clusterbildung enthalten.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) lässt GPU-Profile
   auf der GPU clustern (`face_clustering.use_gpu="auto"`). `legacy` und Hosts ohne CUDA
   clustern auf der CPU.

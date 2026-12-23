@@ -547,8 +547,9 @@ regroupe sur CPU. Le premier lancement télécharge les modèles dans les volume
 
 - **Versions figées.** L'image est compilée à partir de `requirements.lock.txt`, un `pip freeze` d'un
   conteneur validé sans `torch`/`torchvision` ni `nvidia-*` (l'image de base CUDA les fournit).
-  `kornia`, requis par BiRefNet, y est figé aussi. Régénérez-le après une mise à niveau
-  intentionnelle : `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  `kornia`, requis par BiRefNet, y est figé aussi ; l'image CPU ajoute les deux versions d'OpenVINO de
+  `requirements.cpu.txt`. Régénérez-le après une mise à niveau
+  intentionnelle : `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
 - **Regroupement de visages sur GPU inclus.** RAPIDS cuML (`cuml-cu12`, ~5,75 Go) permet aux profils GPU de
   regrouper sur le GPU (`face_clustering.use_gpu="auto"`). `legacy`, et les hôtes sans CUDA,
   regroupent sur CPU.

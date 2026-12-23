@@ -40,6 +40,7 @@ Facet itself is MIT-licensed, but several of the models it downloads and runs ca
 | [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) (`qwen3_5_2b`) | Apache-2.0 | Apache-2.0 | yes | tagging (12gb, 16gb) | - |
 | [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) (`qwen3_5_4b`) | Apache-2.0 | Apache-2.0 | yes | tagging (24gb) | - |
 | [BiRefNet_dynamic](https://huggingface.co/ZhengPeng7/BiRefNet_dynamic) (`birefnet`) | MIT | MIT | yes | subject saliency | - |
+| [OpenVINO](https://github.com/openvinotoolkit/openvino) (`openvino`) | Apache-2.0 | - | yes | runs BiRefNet on x86-64 CPUs (Windows, Linux) | - |
 | [CLIP-MLP aesthetic head (LAION)](https://github.com/christophschuhmann/improved-aesthetic-predictor) (`clip_mlp_head`) | Apache-2.0 | No licence stated; trained on AVA | unclear | aesthetic (legacy, 8gb) | `qrealign_native` |
 | [SAMP-Net (CADB)](https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB) (`samp_net`) | MIT | No licence stated; Facet re-hosts | unclear | composition (14 patterns) | - |
 | [U2-Net-P](https://github.com/xuebinqin/U-2-Net) (`u2netp`) | Apache-2.0 | No licence stated; Facet re-hosts | unclear | SAMP-Net saliency input | - |

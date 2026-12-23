@@ -547,8 +547,9 @@ clusters on CPU. The first run downloads models into the named volumes; reset th
 
 - **Pinned versions.** The image builds from `requirements.lock.txt`, a `pip freeze` of a
   validated container without `torch`/`torchvision` and `nvidia-*` (the CUDA base provides
-  them). `kornia`, required by BiRefNet, is pinned there too. Regenerate after an
-  intentional upgrade: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  them). `kornia`, required by BiRefNet, is pinned there too; the CPU image adds the two OpenVINO pins of
+  `requirements.cpu.txt`. Regenerate after an
+  intentional upgrade: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
 - **GPU face clustering included.** RAPIDS cuML (`cuml-cu12`, ~5.75 GB) lets GPU profiles
   cluster on the GPU (`face_clustering.use_gpu="auto"`). `legacy`, and hosts without CUDA,
   cluster on CPU.
