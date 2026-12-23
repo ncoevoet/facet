@@ -4544,6 +4544,7 @@
     "shown_count": "显示 {shown} / {total}",
     "show_scores": "显示分数",
     "show_members": "显示成员",
+    "score": "分数",
     "reset": "恢复插件默认设置"
   }
 }

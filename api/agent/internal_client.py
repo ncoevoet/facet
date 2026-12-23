@@ -308,9 +308,11 @@ class InternalClient:
         timeout: float = 30.0,
     ) -> dict:
         failure, response, resolved = await self._send(grant, tool, query, path_args, json, timeout)
+        # This DELETE has no body: its query is what names the photo for the live update.
+        sent = query if tool == "annotations.clear" else json
         if response is None:
             if failure and failure.get("error") == "outcome_unknown":
-                await self._notify_write(resolved, tool, json, None)
+                await self._notify_write(resolved, tool, sent, None)
             return failure
         try:
             body = response.json() if response.content else None
@@ -320,7 +322,7 @@ class InternalClient:
             detail = body.get("detail") if isinstance(body, dict) else None
             return _status_to_error(response.status_code, detail)
         if self._allowlist[tool].write:
-            await self._notify_write(resolved, tool, json, body)
+            await self._notify_write(resolved, tool, sent, body)
         if tool in _FILTER_OPTIONS_PROBED and response.headers.get(FILTER_OPTIONS_OVERFLOW_HEADER) == "1":
             return ok(body, truncated=True)
         return ok(body)

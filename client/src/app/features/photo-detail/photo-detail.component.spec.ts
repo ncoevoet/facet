@@ -403,7 +403,7 @@ describe('PhotoDetailComponent', () => {
     mockApi.get.mockImplementation((url: string, params?: { path?: string }) => {
       if (url === '/photo/faces') return of({ faces: [] });
       if (url === '/photo/objects') return of({ objects: [] });
-      if (url === '/photo') return of({ ...samplePhoto, path: params?.path });
+      if (url === '/photo') return of({ ...samplePhoto, path: params?.path, image_width: 1000, image_height: 500 });
       if (url === '/photo/annotations') {
         if (failing) return throwError(() => new Error('offline'));
         return of({ annotations: params?.path === samplePhoto.path ? [{ source: 'sky-labels', payload: annotated }] : [] });
@@ -457,6 +457,54 @@ describe('PhotoDetailComponent', () => {
       element.querySelector<HTMLButtonElement>('[data-annotations-toggle]')!.click();
       await settle();
       expect(element.querySelector('[data-annotations-toggle]')).toBeNull();
+
+      // The failed read can be tried again from the photo, and an assistant write reads it again too.
+      localStorage.setItem(ANNOTATIONS_ENABLED_KEY, '1');
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 1000, image_height: 500 }));
+      (view.componentInstance as unknown as { annotations: { enabled: { set(on: boolean): void } } }).annotations.enabled.set(true);
+      await settle();
+      const retry = () => [...element.querySelectorAll<HTMLButtonElement>('[role="alert"] button')]
+        .find(button => button.textContent!.trim() === 'photo_annotations.retry');
+      expect(retry()).toBeDefined();
+      failing = false;
+      retry()!.click();
+      await settle();
+      expect(retry()).toBeUndefined();
+      expect(element.querySelector('[data-annotation-layer] text')?.textContent).toBe('Vega');
+
+      failing = true;
+      changes$.next({ paths: [samplePhoto.path] });
+      await settle();
+      expect(retry()).toBeDefined();
+      failing = false;
+      changes$.next({ paths: [samplePhoto.path] });
+      await settle();
+      expect(element.querySelector('[data-annotation-layer] text')?.textContent).toBe('Vega');
+
+      // A photo of another shape than the annotations were made for.
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg' }));
+      await settle();
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 500, image_height: 1000 }));
+      await settle();
+      expect(element.querySelector('[data-annotation]')).toBeNull();
+      expect(element.querySelector('[data-annotation-mismatch]')).not.toBeNull();
+
+      // On a phone the switch is in the More menu.
+      const entry = async () => {
+        element.querySelector<HTMLButtonElement>('button[aria-label="nav.more"]')!.click();
+        await settle();
+        return document.querySelector<HTMLButtonElement>('[data-annotations-menu]')!;
+      };
+      const hide = await entry();
+      expect(hide.textContent).toContain('photo_annotations.hide');
+      hide.click();
+      await settle();
+      expect(element.querySelector('[data-annotation-layer]')).toBeNull();
+      const show = await entry();
+      expect(show.textContent).toContain('photo_annotations.show');
+      show.click();
+      await settle();
+      expect(element.querySelector('[data-annotation-layer]')).not.toBeNull();
     } finally {
       element.remove();
       localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);

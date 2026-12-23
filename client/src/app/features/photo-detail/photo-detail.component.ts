@@ -1244,6 +1244,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private async refreshAfterAssistant(batch: AssistantChangeBatch): Promise<void> {
     const path = this.photo()?.path;
     if (!path || (batch.paths !== null && !batch.paths.includes(path))) return;
+    // The assistant may have stored or cleared this photo's overlay; this also retries a failed read.
+    void this.annotations.retry();
     try {
       const fresh = await this.fetchPhoto(path);
       // The user moved to another photo (ArrowRight) while this was in flight.

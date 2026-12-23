@@ -4544,6 +4544,7 @@
     "shown_count": "{shown} de {total} visibles",
     "show_scores": "Mostrar puntuaciones",
     "show_members": "Mostrar miembros",
+    "score": "Puntuación",
     "reset": "Restablecer los valores predeterminados del plugin"
   }
 }

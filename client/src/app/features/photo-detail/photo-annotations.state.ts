@@ -1,9 +1,12 @@
-import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
-import { Subject, firstValueFrom, takeUntil } from 'rxjs';
+import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { i18nKeys } from '../../core/i18n/keys';
 import { ApiService } from '../../core/services/api.service';
+import { I18nService } from '../../core/services/i18n.service';
 import type { components } from '../../core/api/schema';
+import { LatestRequest } from '../../shared/utils/latest-request';
 import {
-  ANNOTATION_LABEL_SCALE, AnnotationPayload, clearAnnotationSettings, fitsPhoto, isDrawableItem, AnnotationSettings, DrawnAnnotation, defaultAnnotationSettings, filterAnnotationItems,
+  ANNOTATION_LABEL_SCALE, AnnotationPayload, applySettingsChange, clearAnnotationSettings, fitsPhoto, isDrawableItem, AnnotationSettings, DrawnAnnotation, defaultAnnotationSettings, filterAnnotationItems,
   isDrawablePayload, layoutAnnotations, readAnnotationSettings, readAnnotationsEnabled, writeAnnotationSettings,
   writeAnnotationsEnabled,
 } from './annotations';
@@ -72,11 +75,11 @@ function sliderStep(min: number, max: number, step?: number): number {
  * control panel, which sit in different parts of the page, share one state.
  */
 @Injectable()
-export class PhotoAnnotationsState implements OnDestroy {
+export class PhotoAnnotationsState {
   private readonly api = inject(ApiService);
-  private request = 0;
-  /** Cancels the read in flight. */
-  private readonly left = new Subject<void>();
+  private readonly i18n = inject(I18nService);
+  private readonly loads = new LatestRequest(inject(DestroyRef));
+  private readonly I18N = i18nKeys();
   private path: string | null = null;
   private readonly failed = signal(false);
 
@@ -99,6 +102,7 @@ export class PhotoAnnotationsState implements OnDestroy {
 
   readonly views = computed<AnnotationSourceView[]>(() => {
     const settings = this.settings(), photoRatio = this.photoRatio();
+    const scoreLabel = this.i18n.t(this.I18N.photo_annotations.score);
     return this.annotations().map(({ source, payload }) => {
       const s = settings[source] ?? defaultAnnotationSettings(payload);
       const groups = payload.groups ?? [];
@@ -107,7 +111,7 @@ export class PhotoAnnotationsState implements OnDestroy {
       const color = (i: number) => ANNOTATION_PALETTE[i % ANNOTATION_PALETTE.length];
       const fits = fitsPhoto(payload, photoRatio);
       const items = fits ? filterAnnotationItems(payload, s) : [];
-      const drawn = layoutAnnotations(items, payload, s, order).map((d) => ({
+      const drawn = layoutAnnotations(items, payload, s, order, scoreLabel).map((d) => ({
         ...d, key: `${source}\n${d.id}`, strokeClass: color(d.color).stroke, fillClass: color(d.color).fill,
       }));
       const { width, height } = payload.image;
@@ -127,7 +131,7 @@ export class PhotoAnnotationsState implements OnDestroy {
           id: g.id, label: g.label || g.id, on: s.groups[g.id] !== false, swatch: color(order.indexOf(g.id)).swatch,
         })),
         score: payload.score && s.score !== null ? {
-          key: 'score', label: payload.score.label || 'score', min: payload.score.min, max: payload.score.max,
+          key: 'score', label: payload.score.label || scoreLabel, min: payload.score.min, max: payload.score.max,
           step: sliderStep(payload.score.min, payload.score.max), value: s.score, sign: '≥',
         } : null,
         metrics: (payload.metrics ?? []).map((m) => ({
@@ -142,19 +146,23 @@ export class PhotoAnnotationsState implements OnDestroy {
     });
   });
 
-  /** Read the photo's annotations; a read still open for an earlier photo is cancelled. */
+  /**
+   * Read the photo's annotations; a read still open is cancelled. Reading the same photo again keeps
+   * what is shown until the answer is there, so the overlay does not blink and markers keep the focus.
+   */
   async load(path: string | null): Promise<void> {
-    const request = ++this.request;
-    this.left.next();
-    this.annotations.set([]);
-    this.hovered.set(null);
-    this.tapped.set(null);
+    const request = this.loads.begin();
+    if (path !== this.path) {
+      this.annotations.set([]);
+      this.hovered.set(null);
+      this.tapped.set(null);
+    }
     this.failed.set(false);
     this.path = path;
     if (!path) return;
     try {
-      const res = await firstValueFrom(this.api.get<AnnotationsResponse>('/photo/annotations', { path }).pipe(takeUntil(this.left)));
-      if (request !== this.request) return;
+      const res = await firstValueFrom(request.bind(this.api.get<AnnotationsResponse>('/photo/annotations', { path })));
+      if (!request.isCurrent()) return;
       const list = (res?.annotations ?? [])
         .filter((a) => isDrawablePayload(a.payload))
         .map((a) => ({ source: a.source, payload: a.payload as unknown as AnnotationPayload }))
@@ -164,12 +172,8 @@ export class PhotoAnnotationsState implements OnDestroy {
       this.settings.set(settings);
       this.annotations.set(list);
     } catch {
-      if (request === this.request) this.failed.set(true);
+      if (request.isCurrent()) this.failed.set(true);
     }
-  }
-
-  ngOnDestroy(): void {
-    void this.load(null);
   }
 
   retry(): Promise<void> {
@@ -186,11 +190,7 @@ export class PhotoAnnotationsState implements OnDestroy {
     const entry = this.annotations().find((a) => a.source === source);
     if (!entry) return;
     const current = this.settings()[source] ?? defaultAnnotationSettings(entry.payload);
-    const next = {
-      ...current, ...change,
-      groups: { ...current.groups, ...change.groups }, metrics: { ...current.metrics, ...change.metrics },
-    };
-    this.settings.update((all) => ({ ...all, [source]: next }));
+    this.settings.update((all) => ({ ...all, [source]: applySettingsChange(current, change) }));
     writeAnnotationSettings(source, change);
   }
 

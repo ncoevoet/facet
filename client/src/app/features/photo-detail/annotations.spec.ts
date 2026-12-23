@@ -1,5 +1,5 @@
 import {
-  ANNOTATION_LABEL_SCALE, ANNOTATION_SETTINGS_KEY, AnnotationItem, AnnotationPayload, annotationTooltip,
+  ANNOTATIONS_ENABLED_KEY, ANNOTATION_LABEL_SCALE, ANNOTATION_SETTINGS_KEY, AnnotationItem, AnnotationPayload, annotationTooltip,
   clearAnnotationSettings, defaultAnnotationSettings, filterAnnotationItems, fitsPhoto, isDrawableItem, isDrawablePayload, layoutAnnotations, mergeAnnotationSettings,
   readAnnotationSettings, readAnnotationsEnabled, writeAnnotationSettings, writeAnnotationsEnabled,
 } from './annotations';
@@ -105,29 +105,58 @@ describe('layoutAnnotations', () => {
 
   it('labels are plain unless Show scores is on', () => {
     const p = payload([uranus]);
-    expect(layoutAnnotations([uranus], p, defaultAnnotationSettings(p), order)[0].text).toBe('Uranus');
-    expect(layoutAnnotations([uranus], p, { ...defaultAnnotationSettings(p), showScores: true }, order)[0].text).toBe('Uranus 100');
+    expect(layoutAnnotations([uranus], p, defaultAnnotationSettings(p), order, 'Score')[0].text).toBe('Uranus');
+    expect(layoutAnnotations([uranus], p, { ...defaultAnnotationSettings(p), showScores: true }, order, 'Score')[0].text).toBe('Uranus 100');
   });
 
-  it('the tooltip carries the label, score and values', () => {
-    expect(annotationTooltip(uranus, payload([]))).toBe('Uranus · Confidence 100 · mag 5.6');
+  it('the tooltip carries the label, group, score and values', () => {
+    expect(annotationTooltip(uranus, payload([]), 'Score')).toBe('Uranus · Planets · Confidence 100 · mag 5.6');
+    const bare = payload([], { groups: [{ id: 'planet' }], score: { min: 0, max: 100 } });
+    expect(annotationTooltip(uranus, bare, 'Wert')).toBe('Uranus · planet · Wert 100 · mag 5.6');
+    expect(annotationTooltip({ ...uranus, group: 'comet' }, bare, 'Wert')).toBe('Uranus · comet · Wert 100 · mag 5.6');
+  });
+
+  it('draws larger discs first, so a small one inside stays reachable', () => {
+    const inside: AnnotationItem = { ...uranus, id: 'inside', x: 400, y: 400 };
+    const big: AnnotationItem = { ...nomag, id: 'big', r: 90 };
+    const items = [belt, inside, nomag, big];
+    const p = payload(items);
+    const drawn = layoutAnnotations(items, p, defaultAnnotationSettings(p), order, 'Score');
+    expect(drawn.map((d) => d.id)).toEqual(['big', 'nomag', 'inside', 'belt']);
+  });
+
+  it('puts a text that would leave the frame on the left of its marker', () => {
+    const at = (item: AnnotationItem) => {
+      const p = payload([item]);
+      return layoutAnnotations([item], p, defaultAnnotationSettings(p), order, 'Score')[0];
+    };
+    // The short label still fits on the right here, the longer tooltip does not.
+    const near = at({ ...uranus, x: 900 });
+    expect([near.labelEnd, near.tooltipEnd]).toEqual([false, true]);
+    expect(near.labelX).toBeGreaterThan(900);
+    expect(near.tooltipX).toBeLessThan(900);
+    const edge = at({ ...uranus, x: 990 });
+    expect([edge.labelEnd, edge.tooltipEnd]).toEqual([true, true]);
+    expect(edge.labelX).toBeLessThan(990);
+    const figure = at({ ...belt, label_at: [995, 5] });
+    expect([figure.labelEnd, figure.labelX <= 1000]).toEqual([true, true]);
   });
 
   it('skips a label that overlaps a higher-scored one, keeping its marker', () => {
     const near: AnnotationItem = { ...uranus, id: 'near', label: 'Near', score: 50, y: 102 };
     const p = payload([near, uranus]);
-    const drawn = layoutAnnotations([near, uranus], p, defaultAnnotationSettings(p), order);
+    const drawn = layoutAnnotations([near, uranus], p, defaultAnnotationSettings(p), order, 'Score');
     expect(drawn.map((d) => [d.id, d.labelPlaced])).toEqual([['near', false], ['uranus', true]]);
   });
 
   it('places labels that do not overlap', () => {
     const p = payload([uranus, faint]);
-    expect(layoutAnnotations([uranus, faint], p, defaultAnnotationSettings(p), order).every((d) => d.labelPlaced)).toBe(true);
+    expect(layoutAnnotations([uranus, faint], p, defaultAnnotationSettings(p), order, 'Score').every((d) => d.labelPlaced)).toBe(true);
   });
 
   it('builds path data for lines and centres their label on label_at', () => {
     const p = payload([belt]);
-    const [d] = layoutAnnotations([belt], p, defaultAnnotationSettings(p), order);
+    const [d] = layoutAnnotations([belt], p, defaultAnnotationSettings(p), order, 'Score');
     expect(d.d).toBe('M0 0L10 10');
     expect(d.labelY).toBe(5);
     expect(d.labelX).toBeLessThan(5);
@@ -135,7 +164,7 @@ describe('layoutAnnotations', () => {
 
   it('gives a tiny point a visible marker and colours by group order', () => {
     const p = payload([vega]);
-    const [d] = layoutAnnotations([vega], p, defaultAnnotationSettings(p), order);
+    const [d] = layoutAnnotations([vega], p, defaultAnnotationSettings(p), order, 'Score');
     expect(d.r).toBeGreaterThan(0);
     expect(d.color).toBe(1);
     expect(ANNOTATION_LABEL_SCALE).toBeGreaterThan(0);
@@ -206,13 +235,19 @@ describe('annotation storage', () => {
     expect(readAnnotationSettings('sky-labels', payload([]), store).score).toBe(10);
   });
 
-  it('survives storage that throws', () => {
-    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } } as unknown as Storage;
-    const p = payload([]);
-    expect(readAnnotationSettings('x', p, broken)).toEqual(defaultAnnotationSettings(p));
-    expect(() => writeAnnotationSettings('x', defaultAnnotationSettings(p), broken)).not.toThrow();
-    expect(readAnnotationsEnabled(broken)).toBe(false);
-    expect(() => writeAnnotationsEnabled(true, broken)).not.toThrow();
+  it('keeps the choices for this tab when the browser refuses to store them', () => {
+    const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    try {
+      writeAnnotationSettings('blocked', { score: 10 });
+      writeAnnotationsEnabled(true);
+      expect(readAnnotationSettings('blocked', payload([])).score).toBe(10);
+      expect(readAnnotationsEnabled()).toBe(true);
+    } finally {
+      refused.mockRestore();
+      clearAnnotationSettings('blocked');
+      writeAnnotationsEnabled(false);
+      localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
+    }
   });
 
   it('remembers whether the overlay is on', () => {

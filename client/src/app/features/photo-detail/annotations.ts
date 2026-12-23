@@ -7,6 +7,8 @@
  * or recomputes on the server. All functions are pure apart from the storage pair.
  */
 
+import { localSettings } from '../../shared/utils/local-settings';
+
 export interface AnnotationGroup {
   id: string;
   label?: string;
@@ -74,6 +76,7 @@ export interface AnnotationSettings {
 export interface DrawnAnnotation {
   id: string;
   shape: AnnotationItem['shape'];
+  /** Centre of a marker; the label anchor of a ``lines`` item. */
   x: number;
   y: number;
   r: number;
@@ -83,11 +86,15 @@ export interface DrawnAnnotation {
   color: number;
   /** Plain label, or label plus score when "Show scores" is on. */
   text: string;
-  /** Label, score and values: the hover/focus tooltip. */
+  /** Label, group, score and values: the hover/focus tooltip. */
   tooltip: string;
-  /** Label baseline start; used for the tooltip even when the label itself was skipped. */
   labelX: number;
   labelY: number;
+  /** True when the label ends at ``labelX``: it would leave the frame the other way. */
+  labelEnd: boolean;
+  /** The same for the tooltip, which is longer, also when the label itself was skipped. */
+  tooltipX: number;
+  tooltipEnd: boolean;
   /** False when the label collided with a higher-scored one: only hover or focus shows it. */
   labelPlaced: boolean;
 }
@@ -174,23 +181,39 @@ function fmt(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
 }
 
-/** ``Uranus · Confidence 100 · mag 5.6``: the label, the score under the payload's score label, then each value. */
-export function annotationTooltip(item: AnnotationItem, p: AnnotationPayload): string {
+/** ``Uranus · Planets · Confidence 100 · mag 5.6``: the label, its group, the score, then each value. */
+export function annotationTooltip(item: AnnotationItem, p: AnnotationPayload, scoreLabel: string): string {
   const parts = [item.label];
-  if (finite(item.score)) parts.push(`${p.score?.label ?? 'score'} ${fmt(item.score)}`);
+  const group = p.groups?.find((g) => g.id === item.group)?.label || item.group;
+  if (group) parts.push(group);
+  if (finite(item.score)) parts.push(`${p.score?.label || scoreLabel} ${fmt(item.score)}`);
   for (const [k, v] of Object.entries(item.values ?? {})) if (finite(v)) parts.push(`${k} ${fmt(v)}`);
   return parts.join(' · ');
 }
 
-/** Where an item's label is anchored: right of a marker, or at ``label_at`` / the first segment's middle. */
-function labelAnchor(item: AnnotationItem, marker: number, fontSize: number): [number, number] {
-  if (item.shape === 'lines') {
-    if (item.label_at) return item.label_at;
-    const [[x1, y1], [x2, y2]] = item.segments![0];
-    return [(x1 + x2) / 2, (y1 + y2) / 2];
-  }
-  const r = item.shape === 'circle' ? item.r! : Math.max(item.r ?? 0, marker);
-  return [item.x! + r + fontSize * 0.3, item.y! + fontSize * 0.35];
+const markerRadius = (item: AnnotationItem, marker: number) =>
+  item.shape === 'circle' ? item.r! : Math.max(item.r ?? 0, marker);
+
+/** The point a label belongs to: the marker's centre, or ``label_at`` / the first segment's middle. */
+function anchorPoint(item: AnnotationItem): [number, number] {
+  if (item.shape !== 'lines') return [item.x!, item.y!];
+  if (item.label_at) return item.label_at;
+  const [[x1, y1], [x2, y2]] = item.segments![0];
+  return [(x1 + x2) / 2, (y1 + y2) / 2];
+}
+
+/**
+ * Where a text of this width goes: right of a marker, or centred on a figure's anchor. When it
+ * would leave the frame there and the left has more room, it ends on the left instead.
+ */
+function placeText(item: AnnotationItem, marker: number, fontSize: number, width: number, frame: number) {
+  const [x] = anchorPoint(item);
+  const lines = item.shape === 'lines';
+  const gap = markerRadius(item, marker) + fontSize * 0.3;
+  const start = lines ? x - width / 2 : x + gap;
+  const end = Math.min(frame, lines ? x + width / 2 : x - gap);
+  const flip = start + width > frame && end > frame - start;
+  return flip ? { x: end, end: true, left: end - width } : { x: start, end: false, left: start };
 }
 
 /** Rough text width: enough to keep two labels from overprinting, no font metrics needed. */
@@ -205,48 +228,60 @@ const overlaps = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 &
 /**
  * Turn the filtered items into drawable ones and place their labels: highest score
  * first, and a label that would overlap one already placed is skipped (its marker
- * still draws, and hovering or focusing it shows the tooltip).
+ * still draws, and hovering or focusing it shows the tooltip). Larger discs come
+ * first, so they are painted below and never take the pointer from a smaller one.
  */
 export function layoutAnnotations(
-  items: AnnotationItem[], p: AnnotationPayload, s: AnnotationSettings, groupOrder: string[],
+  items: AnnotationItem[], p: AnnotationPayload, s: AnnotationSettings, groupOrder: string[], scoreLabel: string,
 ): DrawnAnnotation[] {
   const edge = Math.max(p.image.width, p.image.height);
   const fontSize = edge * ANNOTATION_LABEL_SCALE;
   const marker = edge * ANNOTATION_MARKER_SCALE;
+  const place = (item: AnnotationItem, text: string) =>
+    placeText(item, marker, fontSize, estimateLabelWidth(text, fontSize), p.image.width);
   const placed: Box[] = [];
   const byScore = [...items].sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity));
-  const labels = new Map<AnnotationItem, { x: number; y: number; placed: boolean }>();
+  const labels = new Map<AnnotationItem, { x: number; y: number; end: boolean; placed: boolean }>();
   const textOf = (item: AnnotationItem) =>
     s.showScores && finite(item.score) ? `${item.label} ${fmt(item.score)}` : item.label;
   for (const item of byScore) {
-    const [x, y] = labelAnchor(item, marker, fontSize);
-    const centred = item.shape === 'lines';
-    const w = estimateLabelWidth(textOf(item), fontSize);
-    const box = { x1: centred ? x - w / 2 : x, y1: y - fontSize, x2: centred ? x + w / 2 : x + w, y2: y + fontSize * 0.25 };
+    const text = textOf(item);
+    const { x, end, left } = place(item, text);
+    const y = anchorPoint(item)[1] + (item.shape === 'lines' ? 0 : fontSize * 0.35);
+    const box = { x1: left, y1: y - fontSize, x2: left + estimateLabelWidth(text, fontSize), y2: y + fontSize * 0.25 };
     const free = !placed.some((b) => overlaps(b, box));
     if (free) placed.push(box);
-    labels.set(item, { x: box.x1, y, placed: free });
+    labels.set(item, { x, y, end, placed: free });
   }
-  return items.map((item) => {
+  const drawn = items.map((item) => {
     const label = labels.get(item)!;
     const group = groupOrder.indexOf(item.group);
+    const tooltip = annotationTooltip(item, p, scoreLabel);
+    const tip = place(item, tooltip);
+    const [x, y] = anchorPoint(item);
     return {
       id: item.id,
       shape: item.shape,
-      x: item.x ?? 0,
-      y: item.y ?? 0,
-      r: item.shape === 'circle' ? item.r! : Math.max(item.r ?? 0, marker),
+      x,
+      y,
+      r: markerRadius(item, marker),
       d: item.shape === 'lines'
         ? item.segments!.map(([[x1, y1], [x2, y2]]) => `M${x1} ${y1}L${x2} ${y2}`).join('')
         : '',
       color: group < 0 ? 0 : group,
       text: textOf(item),
-      tooltip: annotationTooltip(item, p),
+      tooltip,
       labelX: label.x,
       labelY: label.y,
+      labelEnd: label.end,
+      tooltipX: tip.x,
+      tooltipEnd: tip.end,
       labelPlaced: label.placed,
     };
   });
+  // Only a line figure's strokes take the pointer, so its size does not count.
+  const disc = (d: DrawnAnnotation) => d.shape === 'lines' ? 0 : d.r;
+  return drawn.sort((a, b) => disc(b) - disc(a));
 }
 
 /** An item with the geometry its shape needs; the server checks this too, but one bad item must not break the page. */
@@ -273,18 +308,12 @@ export function isDrawablePayload(p: unknown): p is AnnotationPayload {
     && finite(v.image.width) && v.image.width > 0 && finite(v.image.height) && v.image.height > 0;
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
+type SettingsStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** This browser's settings for ``source``, merged over the payload's defaults. */
-export function readAnnotationSettings(source: string, p: AnnotationPayload, store: Storage | null = storage()): AnnotationSettings {
+export function readAnnotationSettings(source: string, p: AnnotationPayload, store: SettingsStore = localSettings): AnnotationSettings {
   try {
-    const raw = store?.getItem(ANNOTATION_SETTINGS_KEY + source);
+    const raw = store.getItem(ANNOTATION_SETTINGS_KEY + source);
     return mergeAnnotationSettings(p, raw ? JSON.parse(raw) : null);
   } catch {
     return defaultAnnotationSettings(p);
@@ -292,7 +321,7 @@ export function readAnnotationSettings(source: string, p: AnnotationPayload, sto
 }
 
 /** The stored settings object, or an empty one when nothing readable is stored. */
-function storedObject(raw: string | null | undefined): Partial<AnnotationSettings> {
+function storedObject(raw: string | null): Partial<AnnotationSettings> {
   try {
     const value: unknown = JSON.parse(raw || '{}');
     return value && typeof value === 'object' ? value : {};
@@ -301,45 +330,33 @@ function storedObject(raw: string | null | undefined): Partial<AnnotationSetting
   }
 }
 
+/** ``change`` laid over ``base``; groups and metrics are merged entry by entry. */
+export function applySettingsChange<T extends Partial<AnnotationSettings>>(base: T, change: Partial<AnnotationSettings>): T {
+  const next: T = { ...base, ...change };
+  if (change.groups) next.groups = { ...base.groups, ...change.groups };
+  if (change.metrics) next.metrics = { ...base.metrics, ...change.metrics };
+  return next;
+}
+
 /**
  * Merge one change into what this browser stored for ``source``. Only the changed values are
  * written: the open photo may lack a group or metric another photo of that plugin has, and
  * the choice made there must survive.
  */
-export function writeAnnotationSettings(source: string, change: Partial<AnnotationSettings>, store: Storage | null = storage()): void {
-  try {
-    const key = ANNOTATION_SETTINGS_KEY + source;
-    const stored = storedObject(store?.getItem(key));
-    const next: Partial<AnnotationSettings> = { ...stored, ...change };
-    if (change.groups) next.groups = { ...stored.groups, ...change.groups };
-    if (change.metrics) next.metrics = { ...stored.metrics, ...change.metrics };
-    store?.setItem(key, JSON.stringify(next));
-  } catch {
-    // private window or blocked storage: the settings last for this page only
-  }
+export function writeAnnotationSettings(source: string, change: Partial<AnnotationSettings>, store: SettingsStore = localSettings): void {
+  const key = ANNOTATION_SETTINGS_KEY + source;
+  store.setItem(key, JSON.stringify(applySettingsChange(storedObject(store.getItem(key)), change)));
 }
 
 /** Forget this browser's choices for ``source``. */
-export function clearAnnotationSettings(source: string, store: Storage | null = storage()): void {
-  try {
-    store?.removeItem(ANNOTATION_SETTINGS_KEY + source);
-  } catch {
-    // as above
-  }
+export function clearAnnotationSettings(source: string, store: SettingsStore = localSettings): void {
+  store.removeItem(ANNOTATION_SETTINGS_KEY + source);
 }
 
-export function readAnnotationsEnabled(store: Storage | null = storage()): boolean {
-  try {
-    return store?.getItem(ANNOTATIONS_ENABLED_KEY) === '1';
-  } catch {
-    return false;
-  }
+export function readAnnotationsEnabled(store: SettingsStore = localSettings): boolean {
+  return store.getItem(ANNOTATIONS_ENABLED_KEY) === '1';
 }
 
-export function writeAnnotationsEnabled(on: boolean, store: Storage | null = storage()): void {
-  try {
-    store?.setItem(ANNOTATIONS_ENABLED_KEY, on ? '1' : '0');
-  } catch {
-    // as above
-  }
+export function writeAnnotationsEnabled(on: boolean, store: SettingsStore = localSettings): void {
+  store.setItem(ANNOTATIONS_ENABLED_KEY, on ? '1' : '0');
 }

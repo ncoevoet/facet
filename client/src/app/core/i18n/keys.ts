@@ -4559,6 +4559,7 @@ export interface I18nKeys {
     readonly shown_count: "photo_annotations.shown_count";
     readonly show_scores: "photo_annotations.show_scores";
     readonly show_members: "photo_annotations.show_members";
+    readonly score: "photo_annotations.score";
     readonly reset: "photo_annotations.reset";
   };
 }
@@ -8576,6 +8577,7 @@ other_shape
 shown_count
 show_scores
 show_members
+score
 reset}`;
 
 function expand(tree: string): I18nKeys {

@@ -1,5 +1,66 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, input, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, output } from '@angular/core';
 import { PhotoAnnotationsState } from './photo-annotations.state';
+
+/** The drawn items of every source. It has no input, so a zoom step of the layer leaves it alone. */
+@Component({
+  selector: 'app-photo-annotation-marks',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @for (v of state.views(); track v.source) {
+      <svg class="absolute inset-0 w-full h-full pointer-events-none" data-annotation-layer
+        [attr.viewBox]="v.viewBox" preserveAspectRatio="xMidYMid meet"
+        role="group" [attr.aria-label]="v.title">
+        @for (d of v.drawn; track d.key) {
+          <!-- A press never takes the focus, so the arrow keys keep stepping photos for a pointer user. -->
+          <g class="group/mark pointer-events-auto outline-none" role="img" data-annotation
+            [attr.data-key]="d.key"
+            tabindex="-1"
+            [attr.aria-label]="d.tooltip"
+            (pointerenter)="state.hovered.set(d.key)" (pointerleave)="state.hovered.set(null)"
+            (mousedown)="$event.preventDefault()"
+            (focus)="markFocus.emit(d.key); state.hovered.set(d.key)"
+            (blur)="markBlur.emit(); state.hovered.set(null)">
+            <title>{{ d.tooltip }}</title>
+            <!-- Keyboard focus: a blue line over a dark one, so it reads on any picture. -->
+            @for (ring of FOCUS_RINGS; track ring.width) {
+              @if (d.shape === 'lines') {
+                <path [attr.d]="d.d" fill="none" [attr.class]="ring.stroke + FOCUS_CLASS" [attr.stroke-width]="ring.width"
+                  stroke-linecap="round" vector-effect="non-scaling-stroke" />
+              } @else {
+                <circle [attr.cx]="d.x" [attr.cy]="d.y" [attr.r]="d.r" fill="none" [attr.class]="ring.stroke + FOCUS_CLASS"
+                  [attr.stroke-width]="ring.width" vector-effect="non-scaling-stroke" />
+              }
+            }
+            @if (d.shape === 'lines') {
+              <!-- Light touch: thin, semi-transparent figure lines so the sky stays the subject. -->
+              <path [attr.d]="d.d" fill="none" [attr.class]="d.strokeClass + ' opacity-50'" stroke-width="1"
+                stroke-linecap="round" vector-effect="non-scaling-stroke" />
+            } @else {
+              <!-- Transparent fill so the whole marker answers hover, not just its thin ring. -->
+              <circle [attr.cx]="d.x" [attr.cy]="d.y" [attr.r]="d.r" fill="transparent"
+                [attr.class]="(d.shape === 'point' ? 'stroke-white' : d.strokeClass) + (state.active() === d.key ? ' opacity-90' : ' opacity-50')"
+                [attr.stroke-width]="state.active() === d.key ? 1.5 : 1" vector-effect="non-scaling-stroke" />
+            }
+            @if (d.labelPlaced || state.active() === d.key) {
+              <text [attr.x]="state.active() === d.key ? d.tooltipX : d.labelX" [attr.y]="d.labelY" [attr.font-size]="v.fontSize"
+                [attr.text-anchor]="(state.active() === d.key ? d.tooltipEnd : d.labelEnd) ? 'end' : null"
+                [attr.class]="d.fillClass + ' stroke-black/40 select-none' + (state.active() === d.key ? ' opacity-100' : ' opacity-75')"
+                [attr.stroke-width]="v.fontSize / 12" paint-order="stroke" stroke-linejoin="round"
+                font-family="sans-serif" font-weight="400" aria-hidden="true">{{ state.active() === d.key ? d.tooltip : d.text }}</text>
+            }
+          </g>
+        }
+      </svg>
+    }
+  `,
+})
+export class PhotoAnnotationMarksComponent {
+  protected readonly state = inject(PhotoAnnotationsState);
+  readonly markFocus = output<string>();
+  readonly markBlur = output<void>();
+  protected readonly FOCUS_RINGS = [{ stroke: 'stroke-black', width: 8 }, { stroke: 'stroke-sky-400', width: 4 }];
+  protected readonly FOCUS_CLASS = ' pointer-events-none opacity-0 group-focus-visible/mark:opacity-100';
+}
 
 /**
  * Plugin annotations drawn over the photo (stars, planets, constellation lines...).
@@ -19,6 +80,7 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
  */
 @Component({
   selector: 'app-photo-annotation-layer',
+  imports: [PhotoAnnotationMarksComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'contents', '(keydown)': 'onKeydown($event)' },
   template: `
@@ -27,51 +89,9 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
            item outside a zoomed view would scroll the clipped canvas, and the picture with it. -->
       <div class="absolute inset-0 pointer-events-none outline-none" data-annotation-tab-stop
         [attr.tabindex]="marks().length && !focused() ? 0 : null" (focus)="focusMark(tabStop())">
-        @for (v of state.views(); track v.source) {
-          <svg class="absolute inset-0 w-full h-full pointer-events-none" data-annotation-layer
-            [attr.viewBox]="v.viewBox" preserveAspectRatio="xMidYMid meet"
-            [style.transform]="transform()" role="group" [attr.aria-label]="v.title">
-            @for (d of v.drawn; track d.key) {
-              <!-- A press never takes the focus, so the arrow keys keep stepping photos for a pointer user. -->
-              <g class="group/mark pointer-events-auto outline-none" role="img" data-annotation
-                [attr.data-key]="d.key"
-                tabindex="-1"
-                [attr.aria-label]="d.tooltip"
-                (pointerenter)="state.hovered.set(d.key)" (pointerleave)="state.hovered.set(null)"
-                (mousedown)="$event.preventDefault()"
-                (focus)="tabStop.set(d.key); focused.set(d.key); state.hovered.set(d.key)"
-                (blur)="focused.set(null); state.hovered.set(null)">
-                <title>{{ d.tooltip }}</title>
-                <!-- Keyboard focus: a blue line over a dark one, so it reads on any picture. -->
-                @for (ring of FOCUS_RINGS; track ring.width) {
-                  @if (d.shape === 'lines') {
-                    <path [attr.d]="d.d" fill="none" [attr.class]="ring.stroke + FOCUS_CLASS" [attr.stroke-width]="ring.width"
-                      stroke-linecap="round" vector-effect="non-scaling-stroke" />
-                  } @else {
-                    <circle [attr.cx]="d.x" [attr.cy]="d.y" [attr.r]="d.r" fill="none" [attr.class]="ring.stroke + FOCUS_CLASS"
-                      [attr.stroke-width]="ring.width" vector-effect="non-scaling-stroke" />
-                  }
-                }
-                @if (d.shape === 'lines') {
-                  <!-- Light touch: thin, semi-transparent figure lines so the sky stays the subject. -->
-                  <path [attr.d]="d.d" fill="none" [attr.class]="d.strokeClass + ' opacity-50'" stroke-width="1"
-                    stroke-linecap="round" vector-effect="non-scaling-stroke" />
-                } @else {
-                  <!-- Transparent fill so the whole marker answers hover, not just its thin ring. -->
-                  <circle [attr.cx]="d.x" [attr.cy]="d.y" [attr.r]="d.r" fill="transparent"
-                    [attr.class]="(d.shape === 'point' ? 'stroke-white' : d.strokeClass) + (state.active() === d.key ? ' opacity-90' : ' opacity-50')"
-                    [attr.stroke-width]="state.active() === d.key ? 1.5 : 1" vector-effect="non-scaling-stroke" />
-                }
-                @if (d.labelPlaced || state.active() === d.key) {
-                  <text [attr.x]="d.labelX" [attr.y]="d.labelY" [attr.font-size]="v.fontSize"
-                    [attr.class]="d.fillClass + ' stroke-black/40 select-none' + (state.active() === d.key ? ' opacity-100' : ' opacity-75')"
-                    [attr.stroke-width]="v.fontSize / 12" paint-order="stroke" stroke-linejoin="round"
-                    font-family="sans-serif" font-weight="400" aria-hidden="true">{{ state.active() === d.key ? d.tooltip : d.text }}</text>
-                }
-              </g>
-            }
-          </svg>
-        }
+        <!-- Zoom and pan move only this element, so they do not check every item again. -->
+        <app-photo-annotation-marks class="absolute inset-0 pointer-events-none" [style.transform]="transform()"
+          (markFocus)="tabStop.set($event); focused.set($event)" (markBlur)="focused.set(null)" />
       </div>
     }
   `,
@@ -80,14 +100,12 @@ export class PhotoAnnotationLayerComponent {
   protected readonly state = inject(PhotoAnnotationsState);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly transform = input<string>('');
-  protected readonly FOCUS_RINGS = [{ stroke: 'stroke-black', width: 8 }, { stroke: 'stroke-sky-400', width: 4 }];
-  protected readonly FOCUS_CLASS = ' pointer-events-none opacity-0 group-focus-visible/mark:opacity-100';
 
   /** Every drawn item with its place in the picture (0 to 1), whatever the source's own frame. */
   protected readonly marks = computed(() => !this.state.enabled() ? [] : this.state.views().flatMap((v) => v.drawn.map((d) => ({
     key: d.key,
-    x: (d.shape === 'lines' ? d.labelX : d.x) / v.width,
-    y: (d.shape === 'lines' ? d.labelY : d.y) / v.height,
+    x: d.x / v.width,
+    y: d.y / v.height,
   }))));
 
   /** The item Tab leads to: the last one focused while it is still drawn, else the leftmost. */
@@ -108,6 +126,14 @@ export class PhotoAnnotationLayerComponent {
       : (event.target as Element).closest?.('[data-annotation]')?.getAttribute('data-key') ?? null);
     document.addEventListener('pointerdown', press, { capture: true });
     inject(DestroyRef).onDestroy(() => document.removeEventListener('pointerdown', press, { capture: true }));
+    // New data can change the painting order, and a browser drops the focus of an element that moves.
+    const injector = inject(Injector);
+    effect(() => {
+      this.state.views();
+      const active = document.activeElement;
+      const key = this.host.nativeElement.contains(active) ? active!.getAttribute('data-key') : null;
+      if (key) afterNextRender(() => { if (document.activeElement === document.body) this.focusMark(key); }, { injector });
+    });
   }
 
   private order(axis: 'x' | 'y') {

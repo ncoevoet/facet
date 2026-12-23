@@ -4544,6 +4544,7 @@
     "shown_count": "{shown} of {total} shown",
     "show_scores": "Show scores",
     "show_members": "Show members",
+    "score": "Score",
     "reset": "Reset to the plugin's defaults"
   }
 }

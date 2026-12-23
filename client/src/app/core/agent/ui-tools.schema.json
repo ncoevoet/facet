@@ -385,7 +385,7 @@
     },
     {
       "id": "photo_overlays",
-      "summary": "Read, store or remove the overlay data a plugin keeps for a photo (sky labels, for example); not displayed yet",
+      "summary": "Read, store or remove the overlay data a plugin keeps for a photo (sky labels, for example)",
       "tools": [
         {
           "name": "get_annotations",

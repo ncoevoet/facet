@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
@@ -32,9 +32,10 @@ const payload: AnnotationPayload = {
   selector: 'app-annotations-host',
   imports: [PhotoAnnotationLayerComponent, PhotoAnnotationPanelComponent],
   providers: [PhotoAnnotationsState],
-  template: `<div class="relative"><app-photo-annotation-layer transform="scale(2)" /></div><app-photo-annotation-panel />`,
+  template: `<div class="relative"><app-photo-annotation-layer [transform]="zoom()" /></div><app-photo-annotation-panel />`,
 })
 class HostComponent {
+  readonly zoom = signal('scale(2)');
   readonly state = inject(PhotoAnnotationsState);
 }
 
@@ -75,8 +76,8 @@ describe('photo annotations layer and panel', () => {
     const el: HTMLElement = fixture.nativeElement;
     const svg = el.querySelector('[data-annotation-layer]')!;
     expect(svg.getAttribute('viewBox')).toBe('0 0 1000 500');
-    expect((svg as SVGElement).style.transform).toBe('scale(2)');
-    expect(labels(el)).toEqual(['Uranus', 'M45', 'Orion']);
+    expect(el.querySelector<HTMLElement>('app-photo-annotation-marks')!.style.transform).toBe('scale(2)');
+    expect(labels(el)).toEqual(['M45', 'Uranus', 'Orion']);
     expect(el.querySelector('[data-annotation-legend]')!.textContent!.trim()).toBe('Solved, 1200 stars');
   });
 
@@ -94,7 +95,7 @@ describe('photo annotations layer and panel', () => {
     state.setGroup('sky-labels', 'star', true);
     state.setMetric('sky-labels', 'mag', 1);
     fixture.detectChanges();
-    expect(labels(fixture.nativeElement)).toEqual(['Orion', 'Vega']);
+    expect(labels(fixture.nativeElement)).toEqual(['Vega', 'Orion']);
     expect(api.get).toHaveBeenCalledTimes(1);
     expect(fixture.nativeElement.querySelector('[data-annotation-count]').textContent).toContain('"shown":2');
   });
@@ -104,14 +105,48 @@ describe('photo annotations layer and panel', () => {
     const state = fixture.componentInstance.state;
     state.setShowScores('sky-labels', true);
     fixture.detectChanges();
-    expect(labels(fixture.nativeElement)[0]).toBe('Uranus 100');
+    expect(labels(fixture.nativeElement)[1]).toBe('Uranus 100');
     state.setShowScores('sky-labels', false);
     fixture.detectChanges();
-    const g = fixture.nativeElement.querySelector('[data-annotation]') as SVGGElement;
+    const g = fixture.nativeElement.querySelector('[data-key$="uranus"]') as SVGGElement;
     g.dispatchEvent(new Event('pointerenter'));
     fixture.detectChanges();
-    expect(labels(fixture.nativeElement)[0]).toBe('Uranus · Confidence 100 · mag 5.6');
-    expect(g.querySelector('title')!.textContent).toBe('Uranus · Confidence 100 · mag 5.6');
+    const tooltip = 'Uranus · Planets · Confidence 100 · mag 5.6';
+    expect(g.querySelector('text')!.textContent!.trim()).toBe(tooltip);
+    expect(g.querySelector('title')!.textContent).toBe(tooltip);
+    expect(g.getAttribute('aria-label')).toBe(tooltip);
+  });
+
+  it('names a score the plugin left without a label in the language of the page', async () => {
+    const unnamed = { ...payload, score: { min: 0, max: 100 } };
+    const el: HTMLElement = (await render({ annotations: [{ source: 'sky-labels', payload: unnamed }] })).nativeElement;
+    expect(el.querySelector('[data-annotation-score]')!.getAttribute('aria-label')).toBe('photo_annotations.score');
+    expect(el.querySelector('[data-key$="uranus"]')!.getAttribute('aria-label')).toContain('photo_annotations.score 100');
+  });
+
+  it('ends the label and the tooltip on the left of a marker near the right edge', async () => {
+    const edge = { ...payload, items: [{ ...payload.items[0], x: 990 }] };
+    const fixture = await render({ annotations: [{ source: 'sky-labels', payload: edge }] });
+    const g = fixture.nativeElement.querySelector('[data-annotation]') as SVGGElement;
+    const text = () => g.querySelector('text')!;
+    expect(text().getAttribute('text-anchor')).toBe('end');
+    expect(Number(text().getAttribute('x'))).toBeLessThan(990);
+    g.dispatchEvent(new Event('pointerenter'));
+    fixture.detectChanges();
+    expect(text().getAttribute('text-anchor')).toBe('end');
+    expect(Number(text().getAttribute('x'))).toBeLessThan(990);
+  });
+
+  it('does not check the items again when only the zoom changes', async () => {
+    const fixture = await render();
+    const drawn = fixture.componentInstance.state.views()[0].drawn[0];
+    const tooltip = drawn.tooltip;
+    const read = vi.fn(() => tooltip);
+    Object.defineProperty(drawn, 'tooltip', { get: read });
+    fixture.componentInstance.zoom.set('scale(3)');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-photo-annotation-marks').style.transform).toBe('scale(3)');
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('remembers settings per source in this browser', async () => {
@@ -159,10 +194,22 @@ describe('photo annotations layer and panel', () => {
       expect(press('ArrowRight')).toBe('Orion');
       expect(press('ArrowRight')).toBe('Orion');
       expect(document.activeElement!.getAttribute('aria-label')).toContain('Orion');
+      expect(press('ArrowLeft')).toBe('M45');
+      expect(press('ArrowRight')).toBe('Orion');
+      // By height the order is Orion, Uranus, M45.
+      expect(press('ArrowDown')).toBe('Uranus');
+      expect(press('ArrowUp')).toBe('Orion');
       expect(press('ArrowDown')).toBe('Uranus');
       expect(press('End')).toBe('Orion');
       expect(press('Home')).toBe('Uranus');
       expect(outside).not.toHaveBeenCalled();
+      for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowRight', [modifier]: true, bubbles: true, cancelable: true });
+        document.activeElement!.dispatchEvent(event);
+        expect([event.defaultPrevented, at()]).toEqual([false, 'Uranus']);
+      }
+      expect(outside).toHaveBeenCalledTimes(3);
+      outside.mockClear();
       press('Escape');
       expect(outside).toHaveBeenCalledOnce();
       press('End');
@@ -208,7 +255,7 @@ describe('photo annotations layer and panel', () => {
         send(near, 'pointerenter', type);
         send(near, 'pointerdown', type);
         send(near, 'pointerup', type);
-        expect(send(near, 'pointerleave', type)).toEqual(['Uranus', 'Near · Confidence 90 · mag 5.6']);
+        expect(send(near, 'pointerleave', type)).toEqual(['Uranus', 'Near · Planets · Confidence 90 · mag 5.6']);
         expect(send(elsewhere, 'pointerdown', type)).toEqual(['Uranus']);
       } finally { el.remove(); }
     });
@@ -236,7 +283,7 @@ describe('photo annotations layer and panel', () => {
   it('skips an item without its geometry and draws the rest', async () => {
     const broken = { ...payload, items: [{ id: 'bad', label: 'Bad', group: 'planet', shape: 'lines' }, ...payload.items] };
     const fixture = await render({ annotations: [{ source: 'sky-labels', payload: broken }] });
-    expect(labels(fixture.nativeElement)).toEqual(['Uranus', 'M45', 'Orion']);
+    expect(labels(fixture.nativeElement)).toEqual(['M45', 'Uranus', 'Orion']);
   });
 
   it('draws nothing over a photo of another shape and says so', async () => {
@@ -268,11 +315,33 @@ describe('photo annotations layer and panel', () => {
     mag.value = '2';
     mag.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    expect(labels(el)).toEqual(['M45', 'Orion', 'Vega']);
+    expect(labels(el)).toEqual(['M45', 'Vega', 'Orion']);
     expect(el.querySelector('[data-annotation-panel]')!.textContent).toContain('≤ 2');
+    expect(localStorage.getItem(ANNOTATION_SETTINGS_KEY + 'sky-labels')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('[data-annotation-reset]')!.click();
     fixture.detectChanges();
-    expect(labels(el)).toEqual(['Uranus', 'M45', 'Orion']);
+    expect(labels(el)).toEqual(['M45', 'Uranus', 'Orion']);
+    expect(localStorage.getItem(ANNOTATION_SETTINGS_KEY + 'sky-labels')).toBeNull();
+  });
+
+  it('drives the score slider and both label options from the panel', async () => {
+    const star = { id: 'belt-star', label: 'Alnilam', group: 'planet', score: 99, shape: 'point', x: 200, y: 200, member_of: 'orion' };
+    const fixture = await render({ annotations: [{ source: 'sky-labels', payload: { ...payload, items: [...payload.items, star] } }] });
+    const el: HTMLElement = fixture.nativeElement;
+    const check = (attr: string) => {
+      el.querySelector<HTMLInputElement>(`[${attr}] input`)!.click();
+      fixture.detectChanges();
+      return labels(el);
+    };
+    expect(labels(el)).toEqual(['M45', 'Uranus', 'Orion']);
+    expect(check('data-show-members')).toEqual(['M45', 'Uranus', 'Alnilam', 'Orion']);
+    expect(check('data-show-scores')).toEqual(['M45 70', 'Uranus 100', 'Alnilam 99', 'Orion 100']);
+    const score = el.querySelector<HTMLInputElement>('[data-annotation-score]')!;
+    score.value = '100';
+    score.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(labels(el)).toEqual(['Uranus 100', 'Orion 100']);
+    expect(el.querySelector('[data-annotation-panel]')!.textContent).toContain('≥ 100');
   });
 
   it('offers a retry after a failed read only while the overlay is on', async () => {
@@ -298,11 +367,94 @@ describe('photo annotations layer and panel', () => {
     expect(fixture.componentInstance.state.available()).toBe(false);
   });
 
+  describe('reading again', () => {
+    const answer = (items: AnnotationPayload['items']) => ({ annotations: [{ source: 'sky-labels', payload: { ...payload, items } }] });
+    async function focused(id = 'uranus') {
+      const fixture = await render();
+      const el: HTMLElement = fixture.nativeElement;
+      document.body.appendChild(el);
+      const mark = el.querySelector<SVGGElement>(`[data-key$="${id}"]`)!;
+      mark.focus();
+      fixture.detectChanges();
+      const read = new Subject<unknown>();
+      api.get.mockReturnValueOnce(read);
+      const settle = async () => {
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+      };
+      return { fixture, el, mark, read, settle, state: fixture.componentInstance.state };
+    }
+
+    it('keeps the overlay of the same photo until the answer is there, and the focus on a marker that stays', async () => {
+      const { el, mark, read, settle, state } = await focused('m45');
+      try {
+        const done = state.retry();
+        await settle();
+        expect(labels(el)).toHaveLength(3);
+        expect(document.activeElement).toBe(mark);
+        // A browser drops the focus of an element that moves; the test DOM does not.
+        const svg = mark.parentNode!;
+        const insert = svg.insertBefore.bind(svg);
+        svg.insertBefore = <N extends Node>(node: N, before: Node | null): N => {
+          if ((node as Node) === document.activeElement) (node as unknown as SVGElement).blur();
+          return insert(node, before) as N;
+        };
+        // M45 is now the smaller disc, so the two swap their painting order.
+        const [first, m45] = payload.items;
+        read.next(answer([{ ...first, shape: 'circle', r: 90 }, { ...m45, label: 'M45 moved' }]));
+        read.complete();
+        await done;
+        await settle();
+        expect(el.querySelectorAll('[data-annotation]')).toHaveLength(2);
+        expect(el.querySelector('[data-key$="m45"]')).toBe(mark);
+        expect(mark.getAttribute('aria-label')).toContain('M45 moved');
+        expect(document.activeElement).toBe(mark);
+      } finally { el.remove(); }
+    });
+
+    it('removes the overlay on an empty answer', async () => {
+      const { el, read, settle, state } = await focused();
+      try {
+        const done = state.retry();
+        read.next({ annotations: [] });
+        read.complete();
+        await done;
+        await settle();
+        expect(el.querySelector('[data-annotation-layer]')).toBeNull();
+        expect(state.available()).toBe(false);
+      } finally { el.remove(); }
+    });
+
+    it('keeps the old overlay after a failed read and offers the retry', async () => {
+      const { el, mark, read, settle, state } = await focused();
+      try {
+        const done = state.retry();
+        read.error(new Error('offline'));
+        await done;
+        await settle();
+        expect(labels(el)).toHaveLength(3);
+        expect(document.activeElement).toBe(mark);
+        expect(state.canRetry()).toBe(true);
+      } finally { el.remove(); }
+    });
+
+    it('clears at once for another photo', async () => {
+      const { el, settle, state } = await focused();
+      try {
+        void state.load('/other.jpg');
+        await settle();
+        expect(el.querySelector('[data-annotation-layer]')).toBeNull();
+        expect(state.available()).toBe(false);
+      } finally { el.remove(); }
+    });
+  });
+
   it('cancels the read of a photo the user leaves, by stepping on or closing the page', async () => {
     const reads: Subject<unknown>[] = [];
     TestBed.resetTestingModule();
     api = { get: vi.fn(() => { reads.push(new Subject()); return reads.at(-1)!; }) };
-    TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }, PhotoAnnotationsState] });
+    TestBed.configureTestingModule({ providers: [{ provide: ApiService, useValue: api }, { provide: I18nService, useValue: { t: (k: string) => k } }, PhotoAnnotationsState] });
     const state = TestBed.inject(PhotoAnnotationsState);
     state.enabled.set(true);
     const first = state.load('/a.jpg');

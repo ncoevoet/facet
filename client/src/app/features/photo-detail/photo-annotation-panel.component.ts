@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -16,7 +17,7 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
  */
 @Component({
   selector: 'app-photo-annotation-panel',
-  imports: [MatButtonModule, MatCheckboxModule, MatIconModule, MatSliderModule, MatTooltipModule, TranslatePipe],
+  imports: [NgTemplateOutlet, MatButtonModule, MatCheckboxModule, MatIconModule, MatSliderModule, MatTooltipModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block space-y-3' },
   template: `
@@ -52,26 +53,12 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
           </div>
         }
 
-        @if (v.score; as sc) {
-          <label class="flex items-center gap-2 text-xs">
-            <span class="w-28 shrink-0">{{ sc.label }}</span>
-            <mat-slider class="grow !mx-0" [min]="sc.min" [max]="sc.max" [step]="sc.step">
-              <input matSliderThumb #scoreThumb [value]="sc.value" data-annotation-score
-                (input)="state.setScore(v.source, scoreThumb.valueAsNumber)" [attr.aria-label]="sc.label" />
-            </mat-slider>
-            <span class="w-10 text-right tabular-nums">≥ {{ sc.value }}</span>
-          </label>
+        @if (v.score) {
+          <ng-container [ngTemplateOutlet]="slider" [ngTemplateOutletContext]="{ $implicit: v.score, source: v.source, isScore: true }" />
         }
 
         @for (m of v.metrics; track m.key) {
-          <label class="flex items-center gap-2 text-xs">
-            <span class="w-28 shrink-0">{{ m.label }}</span>
-            <mat-slider class="grow !mx-0" [min]="m.min" [max]="m.max" [step]="m.step">
-              <input matSliderThumb #metricThumb [value]="m.value" [attr.data-annotation-metric]="m.key"
-                (input)="state.setMetric(v.source, m.key, metricThumb.valueAsNumber)" [attr.aria-label]="m.label" />
-            </mat-slider>
-            <span class="w-10 text-right tabular-nums">{{ m.sign }} {{ m.value }}</span>
-          </label>
+          <ng-container [ngTemplateOutlet]="slider" [ngTemplateOutletContext]="{ $implicit: m, source: v.source, isScore: false }" />
         }
 
         <div class="flex flex-wrap gap-x-3">
@@ -90,6 +77,18 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
         }
       </section>
     }
+
+    <ng-template #slider let-row let-source="source" let-isScore="isScore">
+      <label class="flex items-center gap-2 text-xs">
+        <span class="w-28 shrink-0">{{ row.label }}</span>
+        <mat-slider class="grow !mx-0" [min]="row.min" [max]="row.max" [step]="row.step">
+          <input matSliderThumb #thumb [value]="row.value" [attr.data-annotation-score]="isScore ? '' : null"
+            [attr.data-annotation-metric]="isScore ? null : row.key" [attr.aria-label]="row.label"
+            (input)="isScore ? state.setScore(source, thumb.valueAsNumber) : state.setMetric(source, row.key, thumb.valueAsNumber)" />
+        </mat-slider>
+        <span class="w-10 text-right tabular-nums">{{ row.sign }} {{ row.value }}</span>
+      </label>
+    </ng-template>
   `,
 })
 export class PhotoAnnotationPanelComponent {

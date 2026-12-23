@@ -4544,6 +4544,7 @@
     "shown_count": "{shown} von {total} angezeigt",
     "show_scores": "Werte anzeigen",
     "show_members": "Mitglieder anzeigen",
+    "score": "Wert",
     "reset": "Auf die Standardwerte des Plugins zurücksetzen"
   }
 }
