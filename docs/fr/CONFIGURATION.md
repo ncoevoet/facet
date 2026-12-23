@@ -1288,7 +1288,7 @@ Réglages de détection des visages InsightFace.
 | `min_face_size` | `20` | Taille minimale d'un visage en pixels (InsightFace uniquement) |
 | `blink_ear_threshold` | `0.28` | Rapport d'aspect de l'œil (EAR) pour la détection de clignement |
 | `min_faces_for_group` | `4` | Nombre minimal de visages pour classer en portrait de groupe (recalculé lors de `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Optionnel (absent du fichier livré). Charge `landmark_3d_68` d'InsightFace pour la pose de la tête (lacet/tangage/roulis) ; ~5 Mo, informatif uniquement |
+| `enable_3d_landmarks` | `false` | Optionnel (absent du fichier livré). Charge `landmark_3d_68` d'InsightFace pour la pose de la tête (lacet/tangage/roulis) ; ~144 Mo, informatif uniquement |
 | `eyes_closed_max` | `4.0` | Score yeux ouverts (0–10) en dessous duquel ou égal auquel la salle de tri signale un clignement (anneaux de visages, curseur des yeux) |
 | `poor_expression_min` | `4.0` | Score sourire/expression (0–10) en dessous duquel la salle de tri signale une expression faible |
 | `blendshapes.enabled` | `true` | Utilise les blendshapes MediaPipe pour `eyes_open_score` / `smile_score` lorsqu'il est installé, sinon la géométrie des repères |

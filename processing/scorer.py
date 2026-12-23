@@ -24,6 +24,7 @@ import json
 import logging
 import functools
 import re as _re
+from operator import mul
 from pathlib import Path
 import licensing
 from int_affinity import storable_int
@@ -41,10 +42,15 @@ from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean_exif_text
 from processing.progress import emit_progress
+from processing.scan_state import filter_unscanned_paths
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
 from utils.selection import LEAD_SCORE_COLUMNS_SQL
+
+
+# The histogram's 256 levels on a 0-1 scale.
+_LUMA_LEVELS = [level / 255.0 for level in range(256)]
 
 
 # A row that predates date_added inherits its old scanned_at: SET reads the stored row.
@@ -1166,7 +1172,8 @@ _NO_AESTHETIC_HEAD_ERROR = (
 class Facet:
     """Core engine for scoring photos and maintaining the persistent database."""
 
-    def __init__(self, db_path='photo_scores_pro.db', config_path=None, lightweight=False, multi_pass=False):
+    def __init__(self, db_path='photo_scores_pro.db', config_path=None, lightweight=False, multi_pass=False,
+                 config=None):
         """
         Initialize the photo scorer.
 
@@ -1178,6 +1185,7 @@ class Facet:
                         Multi-pass loads its own models via ModelManager per pass,
                         the face analyzer included.
                         Still loads aesthetic_head, tech_analyzer, model_manager.
+            config: The ScoringConfig to score with, instead of loading config_path
         """
         self.db_path = db_path
         self.lightweight = lightweight
@@ -1187,7 +1195,7 @@ class Facet:
         self._pending_centroid_persons = set()
 
         # Load scoring configuration
-        self.config = ScoringConfig(config_path)
+        self.config = ScoringConfig(config_path) if config is None else config
         logger.info("Config version: %s", self.config.version_hash)
 
         if not lightweight:
@@ -1652,10 +1660,11 @@ class Facet:
         # Delegate to config-driven category determination
         return cfg.determine_category(photo_data, context=scoring_context)
 
-    def calculate_aggregate_logic(self, m, config=None):
+    def calculate_aggregate_logic(self, m, config=None, category=None):
         """
         THE BRAIN: Centralized math for the final score.
         Uses config weights if provided, otherwise uses instance config or defaults.
+        ``category`` is the photo's own category when the caller already determined it.
         """
         cfg = config or self.config if hasattr(self, 'config') else None
 
@@ -1689,7 +1698,8 @@ class Facet:
         oversaturation_penalty = penalties['oversaturation_penalty']
 
         # Determine photo category and load weights
-        category = self._determine_photo_category(m, cfg)
+        if category is None:
+            category = self._determine_photo_category(m, cfg)
         w = fold_quality_weight(cfg.get_weights(category) if cfg else {})
         unavailable = unavailable_for_config(cfg)
         w = weights_for_row(w, m, unavailable)
@@ -2032,14 +2042,15 @@ class Facet:
             hist = decoded_histogram['luma']
             total = float(hist.sum())
             if total > 0:
-                # Back to plain floats: the per-bin loops below are far
-                # slower over NumPy scalars, and this runs per row.
+                # Back to plain floats: the per-bin sums below are far
+                # slower over NumPy scalars, and this runs per row. Python's
+                # own sum, not NumPy's: the two round differently.
                 norm_hist = (hist / total).tolist()
-                mean_luminance = sum(i * norm_hist[i] for i in range(256)) / 255.0
-                variance = sum(((i / 255.0 - mean_luminance) ** 2) * norm_hist[i] for i in range(256))
+                mean_luminance = sum(map(mul, range(256), norm_hist)) / 255.0
+                variance = sum([(level - mean_luminance) ** 2 * share for level, share in zip(_LUMA_LEVELS, norm_hist)])
                 spread = (variance ** 0.5) * 255.0
-                shadow_mass = sum(norm_hist[i] for i in range(30))    # 0-29 (matches get_histogram_data)
-                highlight_mass = sum(norm_hist[i] for i in range(225, 256))  # 225-255 (matches get_histogram_data)
+                shadow_mass = sum(norm_hist[:30])    # 0-29 (matches get_histogram_data)
+                highlight_mass = sum(norm_hist[225:])  # 225-255 (matches get_histogram_data)
                 bimodality = row_dict.get('histogram_bimodality') or 0
                 is_sil = row_dict.get('is_silhouette', 0)
                 luminance_penalty = abs(mean_luminance - 0.5) * 8
@@ -2082,7 +2093,6 @@ class Facet:
 
         recalc_from_embedding = 0
         recalc_standard = 0
-        categories_updated = 0
 
         with get_connection(self.db_path) as conn:
             # Columns needed for recalculation and category determination, built
@@ -2091,7 +2101,7 @@ class Facet:
             # otherwise a 127k library streams ~0.5GB of embeddings into RAM only
             # to discard them (honours the BLOB-exclusion invariant). histogram_data
             # stays: it is decoded below to recompute exposure_score.
-            recalc_cols = list(SERVED_ROW_COLUMNS)
+            recalc_cols = [*SERVED_ROW_COLUMNS, 'aggregate', 'config_version', 'category']
             if use_embeddings:
                 recalc_cols.append('clip_embedding')
             cols_sql = ', '.join(recalc_cols)
@@ -2143,22 +2153,26 @@ class Facet:
 
                 # The row exactly as the scorer serves it: category, percentile-normalized
                 # sharpness/colour/eye, group-portrait flag and histogram exposure
-                Facet.prepare_scoring_row(row_dict, self.config, normalizer)
+                category = self._determine_photo_category(row_dict, self.config)
+                Facet.prepare_scoring_row(row_dict, self.config, normalizer, category=category)
                 new_is_group = row_dict['is_group_portrait']
 
-                # Recalculate aggregate and category with current config
-                new_score, category = self.calculate_aggregate_logic(row_dict)
+                # Recalculate aggregate and category with current config. Of all that decides a
+                # category the preparation changes only the group flag, so the category above
+                # stands unless that flag moved.
+                new_score, category = self.calculate_aggregate_logic(
+                    row_dict, category=category if new_is_group == row['is_group_portrait'] else None)
                 recalc_standard += 1
-                categories_updated += 1
 
                 # Unknown stays unknown: a NULL exposure_score with no histogram to
                 # derive one from is written back as NULL, never a fabricated 5.0.
                 stored_exposure = row_dict.get('exposure_score')
                 new_exposure = round(stored_exposure, 4) if stored_exposure is not None else None
-                updates.append(
-                    (round(new_score, 2), self.config.version_hash, category,
-                     new_is_group, new_exposure, row_dict['path'])
-                )
+                # An UPDATE that changes nothing still rewrites the row and its search index entry
+                rescored = (round(new_score, 2), self.config.version_hash, category, new_is_group, new_exposure)
+                if rescored != (row['aggregate'], row['config_version'], row['category'],
+                                row['is_group_portrait'], row['exposure_score']):
+                    updates.append((*rescored, row_dict['path']))
 
                 processed = i + 1
                 elapsed = time.time() - recompute_t0
@@ -2191,8 +2205,7 @@ class Facet:
             conn.commit()
 
         emit_progress('recompute', row_count, row_count, force=True)
-        logger.info("Updated %s photos", recalc_standard)
-        logger.info("Stored categories for %s photos", categories_updated)
+        logger.info("Recalculated %s photos, %s of them changed", recalc_standard, len(updates))
         if use_embeddings:
             logger.info("Recalculated %s aesthetics from stored embeddings", recalc_from_embedding)
 
@@ -3149,7 +3162,7 @@ class Facet:
         if not batch:
             return
 
-        new_paths = self.filter_unscanned_paths([res['path'] for res, _, _ in batch])
+        new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
         new_thumbnails = []
         for res, pil_img, _ in batch:
             if res['path'] in new_paths:
@@ -3193,33 +3206,6 @@ class Facet:
             ])
 
             conn.commit()
-
-    def filter_unscanned_paths(self, paths, chunk=900):
-        """Return the subset of paths not yet present in the photos table.
-
-        Uses chunked IN() probes against the path primary key instead of
-        loading the entire path column into memory, so memory stays O(chunk)
-        regardless of library size.
-
-        Args:
-            paths: Iterable of resolved path strings
-            chunk: Paths per query (SQLite parameter limit is 999)
-
-        Returns:
-            Set of paths from the input that are NOT in the database
-        """
-        paths = list(paths)
-        unscanned = set(paths)
-        with get_connection(self.db_path, row_factory=False) as conn:
-            for i in range(0, len(paths), chunk):
-                batch = paths[i:i + chunk]
-                placeholders = ','.join('?' * len(batch))
-                cursor = conn.execute(
-                    f'SELECT path FROM photos WHERE path IN ({placeholders})',
-                    batch,
-                )
-                unscanned.difference_update(row[0] for row in cursor.fetchall())
-        return unscanned
 
     def commit(self):
         with get_connection(self.db_path, row_factory=False) as conn:

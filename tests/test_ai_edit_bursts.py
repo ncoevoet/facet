@@ -149,7 +149,6 @@ def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(t
     import models.model_manager
     import processing.multi_pass
     import processing.scorer
-    from config import ScoringConfig
 
     folder = tmp_path / 'lib'
     folder.mkdir()
@@ -161,11 +160,8 @@ def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(t
     config_path.write_text('{}', encoding='utf-8')
 
     class _Scorer:
-        def __init__(self, db_path, config_path, multi_pass):
-            self.db_path, self.config = db_path, ScoringConfig(config_path, validate=False)
-
-        def filter_unscanned_paths(self, paths):
-            return set(paths) - {original}
+        def __init__(self, db_path, config, multi_pass):
+            self.db_path, self.config = db_path, config
 
         def commit(self):
             pass

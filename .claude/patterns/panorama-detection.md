@@ -43,9 +43,11 @@ Recorded in `utils/panorama.py` for the same reason:
 
 The scan tail, `--recompute-average` and `--recompute-burst` call
 `detect_all_sequences(..., incremental=True)`. Every candidate run is still resolved and
-every label still rewritten — coverage is unchanged — but only runs whose **content
+every label still re-derived — coverage is unchanged — but only runs whose **content
 signature** has no cached result are re-measured (`utils.panorama.run_signature` /
-`split_runs`).
+`split_runs`), and only rows whose label differs are written (`utils.sequence.write_labels`,
+shared by both passes). A settled library still writes the HDR panorama frames twice per run:
+the bracket pass labels them `bracket`, the panorama pass supersedes that.
 
 Measuring every run costs **~7 min on a 126k library**, which `--watch` would otherwise pay
 per settled batch. What is cached is the detector's **raw** answer for a run (before
@@ -85,7 +87,7 @@ is not seen (a rescan rewrites `scanned_at`).
 ## Overrides: the two fields that must never be conflated
 
 Geometry cannot recover intent, so sticky per-set overrides correct both directions and
-survive the pass's clear-and-rewrite. They are keyed on **member paths, never on
+survive the pass making the labels of its own kinds match its result. They are keyed on **member paths, never on
 `sequence_group_id`**, which is renumbered every run.
 
 Every photo payload carries two distinct fields, both correlated PK lookups appended in

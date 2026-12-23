@@ -1437,8 +1437,8 @@ export interface paths {
          *     moving subject are the same measurement, so a residual error rate is
          *     inherent and this is how it is corrected. The correction lands in
          *     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-         *     clears and rewrites ``photos.sequence_*`` at the start of every run and
-         *     would erase it.
+         *     makes ``photos.sequence_*`` match its own result on every run and would
+         *     erase it.
          *
          *     A forced ``bracket`` is gated here on the same ladder rule the detection
          *     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs

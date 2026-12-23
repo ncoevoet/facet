@@ -711,8 +711,8 @@ class ModelManager:
         """Modules a wrapper's ``model.model`` holds outside its module tree.
 
         pyiqa's face-quality net keeps a facexlib ``FaceRestoreHelper`` as a
-        plain attribute, so its detector and parser (~0.19 GiB) are not
-        children of ``model.model`` and ``.cpu()`` / ``.to()`` on it skip them.
+        plain attribute, so its detector (~0.1 GiB) is not a child of
+        ``model.model`` and ``.cpu()`` / ``.to()`` on that skip it.
         Looks one holder deep into ``model.model.net``; a wrapper without a
         net yields nothing.
         """

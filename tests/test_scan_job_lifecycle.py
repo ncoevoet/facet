@@ -21,7 +21,6 @@ from config import ScoringConfig
 from db.schema import init_database
 from processing.progress import parse_progress_line
 from processing.scan_state import ScanJobLifecycle, ScanRun, VIEWER_JOB_ID_ENV
-from processing.scorer import Facet
 from utils.exit_codes import ERROR_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE
 
 JOB = 'a' * 32
@@ -54,11 +53,9 @@ def pipeline(tmp_path, monkeypatch):
     photo.write_bytes(b'fixture')
     observations = []
     class Scorer:
-        def __init__(self, db_path, config_path, **kwargs):
+        def __init__(self, db_path, config, **kwargs):
             self.db_path = db_path
-            self.config = ScoringConfig(config_path)
-        def filter_unscanned_paths(self, paths):
-            return set(paths)
+            self.config = config
         def commit(self):
             pass
     class Processor:
@@ -328,9 +325,6 @@ def library(pipeline, tmp_path, monkeypatch):
             return result
         return run
 
-    class Scorer(sys.modules['processing.scorer'].Facet):
-        filter_unscanned_paths = Facet.filter_unscanned_paths
-
     def sql(statement, rows=((),)):
         with closing(sqlite3.connect(db)) as conn:
             conn.executemany(statement, rows)
@@ -382,7 +376,6 @@ def library(pipeline, tmp_path, monkeypatch):
         with closing(sqlite3.connect(db)) as conn:
             return conn.execute(f'SELECT {columns} FROM scan_runs ORDER BY id').fetchall()
 
-    monkeypatch.setattr('processing.scorer.Facet', Scorer)
     monkeypatch.setattr('processing.multi_pass.ChunkedMultiPassProcessor', Processor)
     monkeypatch.setattr('processing.multi_pass.run_single_pass', single_pass)
     monkeypatch.setattr('processing.scorer.process_bursts', step('bursts'))
@@ -451,6 +444,51 @@ def test_the_finishing_run_holds_the_library_lock_and_reports_like_a_scan(librar
     assert [e['phase'] for e in events] == ['gather', *LIBRARY_STEPS, 'done']
     assert events[-1]['saved'] == 0
     assert library.runs('viewer_job_id')[-1] == ('b' * 32,)
+
+
+def test_the_scorer_is_built_once_and_only_for_a_scan_that_needs_it(library, monkeypatch):
+    from processing import scorer
+    built, stand_in = [], scorer.Facet
+
+    def build(**kwargs):
+        built.append(kwargs['config'])
+        return stand_in(**kwargs)
+    monkeypatch.setattr(scorer, 'Facet', build)
+    monkeypatch.setattr('plugins.init_global_plugin_manager', lambda config: built.append(config))
+
+    def needs_it(scan, *args, **kwargs):
+        built.clear()
+        scan(*args, **kwargs)
+        if built:  # Once, then the plugins with the same settings.
+            config, plugin_settings = built
+            assert plugin_settings is config.config
+        return bool(built)
+
+    assert needs_it(library.scan)
+    assert not needs_it(library.scan)
+    library.add('damaged.jpg')
+    library.stopped_scan('bursts', KeyboardInterrupt, '--force')
+    assert needs_it(library.exit_code)  # Nothing saved, then the steps the stopped scan left.
+    assert library.steps == LIBRARY_STEPS
+    (library.folder / 'damaged.jpg').unlink()
+    library.stopped_scan('bursts', KeyboardInterrupt, '--force')
+    assert not needs_it(library.scan, '--ai-edit')
+    assert needs_it(library.scan)  # No new file, but steps to finish.
+    assert library.steps == LIBRARY_STEPS
+
+
+def test_a_scorer_that_fails_to_load_is_no_attempt_at_the_steps(library, monkeypatch):
+    library.stopped_scan('bursts')
+
+    def broken(**kwargs):
+        raise RuntimeError('no such model')
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError, match='no such model'):
+        patch.setattr('processing.scorer.Facet', broken)
+        library.scan()
+    assert len(library.runs()) == 1
+    library.scan()
+    assert library.steps == LIBRARY_STEPS
+    assert library.runs()[1:] == [FINISHED]
 
 
 def test_photos_left_unscored_make_the_rescan_a_normal_scan(library):
@@ -592,13 +630,14 @@ def test_an_unreachable_share_never_ends_a_scan_in_a_traceback(library, monkeypa
 
 
 @pytest.mark.parametrize('killed', [False, True], ids=['failed', 'killed'])
-def test_a_step_that_keeps_failing_is_tried_once_then_reported(library, caplog, killed):
+def test_a_step_that_keeps_failing_is_tried_once_then_reported(library, monkeypatch, caplog, killed):
     library.stopped_scan('bursts', RuntimeError)
     assert isinstance(library.stopped_scan('bursts', RuntimeError, killed=killed), RuntimeError)
     assert library.steps == ['bursts']
     assert library.runs()[1:] == [('post-scan', 0, 'completed', 'running' if killed else 'failed', 'bursts')]
 
-    with caplog.at_level('WARNING', logger='facet'):
+    with monkeypatch.context() as patch, caplog.at_level('WARNING', logger='facet'):
+        patch.setattr('processing.scorer.Facet', lambda **kwargs: pytest.fail('the scorer was built'))
         library.scan()
     assert library.steps == []
     assert len(library.runs()) == 2

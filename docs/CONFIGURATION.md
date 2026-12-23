@@ -1287,7 +1287,7 @@ InsightFace face detection settings.
 | `min_face_size` | `20` | Minimum face size in pixels (InsightFace only) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio for blink detection |
 | `min_faces_for_group` | `4` | Minimum faces to classify as group portrait (recomputed on `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Optional (not in the shipped file). Load InsightFace `landmark_3d_68` for head pose (yaw/pitch/roll); ~5MB, informational only |
+| `enable_3d_landmarks` | `false` | Optional (not in the shipped file). Load InsightFace `landmark_3d_68` for head pose (yaw/pitch/roll); ~144 MB, informational only |
 | `eyes_closed_max` | `4.0` | Eyes-open score (0–10) at or below which the culling darkroom flags a blink (face rings, eyes slider) |
 | `poor_expression_min` | `4.0` | Smile/expression score (0–10) below which the darkroom flags a weak expression |
 | `blendshapes.enabled` | `true` | Use MediaPipe blendshapes for `eyes_open_score` / `smile_score` when installed, else landmark geometry |
