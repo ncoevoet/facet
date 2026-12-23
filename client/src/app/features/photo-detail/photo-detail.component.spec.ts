@@ -53,7 +53,7 @@ describe('PhotoDetailComponent', () => {
    
   let component: any;
   let changes$: Subject<AssistantChangeBatch>;
-  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock };
+  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock; getFile: Mock };
   let mockRouter: { url: string; navigate: Mock; currentNavigation: () => Navigation | null; events: Observable<unknown> };
   let mockLocation: { back: Mock; path: Mock; getState: Mock; replaceState: Mock };
   let mockRoute: { snapshot: { queryParamMap: { get: Mock } }; queryParamMap: BehaviorSubject<ParamMap> };
@@ -158,6 +158,7 @@ describe('PhotoDetailComponent', () => {
       imageUrl: vi.fn((path: string, _revision?: string | null, raw = false) => `/image?path=${encodeURIComponent(path)}${raw ? '&variant=raw' : ''}`),
       downloadUrl: vi.fn((path: string, type = 'original', profile?: string) => `/api/download?path=${encodeURIComponent(path)}&type=${type}${profile ? '&profile=' + profile : ''}`),
       getRaw: vi.fn(() => of(new Blob(['test'], { type: 'image/jpeg' }))),
+      getFile: vi.fn(() => of({ blob: new Blob(['test'], { type: 'image/jpeg' }), name: null })),
     };
     mockRouter = { url: '/photo', navigate: vi.fn(), currentNavigation: () => null, events: new Subject() };
     mockLocation = { back: vi.fn(), path: vi.fn(() => '/photo'), getState: vi.fn(() => history.state ?? {}), replaceState: vi.fn() };
@@ -2115,13 +2116,41 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');
+
+      mockApi.getFile.mockReturnValueOnce(of({ blob: new Blob(['raw']), name: 'Test.ARW' }));
+      await component.download('/photos/test.jpg', 'raw');
+      expect((clickSpy.mock.contexts[1] as HTMLAnchorElement).download).toBe('Test.ARW');
 
       appendSpy.mockRestore();
       removeSpy.mockRestore();
       clickSpy.mockRestore();
     });
+  });
+
+  it('asks once per photo what it can be downloaded as, and drops the request with the photo or the page', () => {
+    const asked: { path: string; answer: Subject<unknown> }[] = [];
+    const get = mockApi.get.getMockImplementation()!;
+    mockApi.get.mockImplementation((url: string, params?: { path: string }) => {
+      if (url !== '/download/options') return get(url, params);
+      const answer = new Subject<unknown>();
+      asked.push({ path: params!.path, answer });
+      return answer;
+    });
+    createComponent();
+    TestBed.flushEffects();
+    asked.length = 0;
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg' });
+    TestBed.flushEffects();
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg', star_rating: 3 });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.path)).toEqual(['/photos/a.jpg']);
+    component.photo.set({ ...samplePhoto, path: '/photos/b.jpg' });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.answer.observed)).toEqual([false, true]);
+    TestBed.resetTestingModule();
+    expect(asked[1].answer.observed).toBe(false);
   });
 
   describe('downloadSocialCrop', () => {
@@ -2141,7 +2170,7 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalledWith(
+      expect(mockApi.getFile).toHaveBeenCalledWith(
         `/api/photo/social_crop?path=${encodeURIComponent('/photos/test.jpg')}&preset=square`,
       );
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');

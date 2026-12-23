@@ -127,6 +127,17 @@ describe('ApiService', () => {
     });
   });
 
+  describe('getFile()', () => {
+    it('returns the file with the name the server gives it', () => {
+      const received = vi.fn();
+      service.getFile('/api/download?path=a.jpg&type=raw').subscribe(received);
+      const blob = new Blob(['raw']);
+      httpTesting.expectOne('/api/download?path=a.jpg&type=raw')
+        .flush(blob, { headers: { 'Content-Disposition': 'attachment; filename="A.ARW"' } });
+      expect(received).toHaveBeenCalledWith({ blob, name: 'A.ARW' });
+    });
+  });
+
   describe('thumbnailUrl()', () => {
     it('should return URL with path param', () => {
       const url = service.thumbnailUrl('/photos/test.jpg');

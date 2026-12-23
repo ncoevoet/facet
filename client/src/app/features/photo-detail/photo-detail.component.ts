@@ -1057,14 +1057,17 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   // What the open photo can be downloaded as, which also says whether a RAW sits beside it
-  private downloadOptionsEffect = effect(() => {
+  private downloadOptionsEffect = effect(onCleanup => {
     const requestedPath = this.photoPath();
     // The previous photo's RAW is not this one's.
     this.downloadOptions.set(requestedPath ? [{ type: 'original', label: 'original' }] : []);
     if (!requestedPath) return;
-    firstValueFrom(this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }))
-      .then(res => { if (this.photo()?.path === requestedPath && res?.options) this.downloadOptions.set(res.options); })
-      .catch(() => { /* the original stays on offer */ });
+    const request = this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }).subscribe({
+      next: res => { if (res?.options) this.downloadOptions.set(res.options); },
+      error: () => { /* the original stays on offer */ },
+    });
+    // Another photo, or the page left: nobody waits for this answer any more.
+    onCleanup(() => request.unsubscribe());
   });
 
   /** The photo's own format when a RAW sits beside it, the other choice of the JPEG | RAW switch; null without one. */
@@ -1544,7 +1547,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected async download(path: string, type = 'original', profile?: string): Promise<void> {
     this.downloading.set(true);
     try {
-      await downloadFile(this.api.getRaw(this.api.downloadUrl(path, type, profile)), basename(path));
+      await downloadFile(this.api.getFile(this.api.downloadUrl(path, type, profile)), basename(path));
     } catch {
       // A 404 (the file moved on disk) or a 412 passes the interceptor's 5xx
       // toast silently — the click must not look like a no-op.
@@ -1558,7 +1561,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.downloading.set(true);
     try {
       await downloadFile(
-        this.api.getRaw(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
+        this.api.getFile(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
         basename(path),
       );
     } catch {

@@ -1,8 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import type { McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
 import { thumbnailUrl, imageUrl, faceThumbnailUrl, personThumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
+import { SavedFile, attachmentName } from '../../shared/utils/download';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -54,6 +55,13 @@ export class ApiService {
   /** Get raw response (e.g., for binary thumbnails) */
   getRaw(url: string, context?: HttpContext): Observable<Blob> {
     return this.http.get(url, { responseType: 'blob', context });
+  }
+
+  /** Get a file to save, under the name the server gives it: a RAW or a converted copy is not named like its photo. */
+  getFile(url: string, context?: HttpContext): Observable<SavedFile> {
+    return this.http.get(url, { responseType: 'blob', observe: 'response', context }).pipe(
+      map(response => ({ blob: response.body!, name: attachmentName(response.headers.get('Content-Disposition')) })),
+    );
   }
 
   /** Build thumbnail URL */

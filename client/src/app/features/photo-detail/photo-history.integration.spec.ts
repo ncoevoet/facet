@@ -31,7 +31,7 @@ describe('private photo history through the Router and browser history', () => {
     http.match(request => request.url === '/api/photo/set').forEach(request => request.flush({ kind: null, members: [] }));
     http.match(request => request.url === '/api/photo/objects').forEach(request => request.flush({ objects: [] }));
     http.match(request => request.url === '/api/photo/faces').forEach(request => request.flush({ faces: [] }));
-    http.match(request => request.url === '/api/download/options').forEach(request => request.flush({ options: [{ type: 'original', label: 'original' }] }));
+    http.match(request => request.url === '/api/download/options').filter(request => !request.cancelled).forEach(request => request.flush({ options: [{ type: 'original', label: 'original' }] }));
     http.match(request => request.url === '/api/stacks/by-photo').forEach(request => request.flush(null));
   };
   const render = async () => {

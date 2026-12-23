@@ -11,6 +11,7 @@ import { DownloadProgressSnackComponent } from '../../shared/components/download
 
 export interface DownloadItem {
   url: string;
+  /** Used when the server does not name the file. */
   filename: string;
 }
 
@@ -74,9 +75,9 @@ export class DownloadProgressService {
       for (const item of items) {
         if (stopped || !current()) break;
         try {
-          const blob = await firstValueFrom(this.api.getRaw(item.url, context).pipe(takeUntil(cancelled)), { defaultValue: null });
-          if (blob === null || !current()) break;
-          downloadBlob(blob, item.filename);
+          const file = await firstValueFrom(this.api.getFile(item.url, context).pipe(takeUntil(cancelled)), { defaultValue: null });
+          if (file === null || !current()) break;
+          downloadBlob(file.blob, file.name ?? item.filename);
           streak = 0;
         } catch (ex) {
           failed.update(n => n + 1);
