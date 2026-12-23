@@ -103,6 +103,24 @@ describe('ManagePersonsComponent', () => {
       expect(router.navigate).not.toHaveBeenCalled();
     });
 
+    it('shows the hidden people when the query asks for them', () => {
+      const router = TestBed.inject(Router) as unknown as { navigate: Mock };
+      navigated('/persons?search=anna&include_hidden=true');
+      expect(filters().search()).toBe('anna');
+      expect(filters().showHidden()).toBe(true);
+      expect(router.navigate).toHaveBeenCalledWith(['/persons'], {
+        queryParams: { search: null, include_hidden: null }, queryParamsHandling: 'merge', replaceUrl: true,
+      });
+    });
+
+    it('takes a query that only says whether to show hidden people as no search', () => {
+      filters().search.set('old');
+      filters().showHidden.set(true);
+      navigated('/persons?include_hidden=false');
+      expect(filters().search()).toBe('');
+      expect(filters().showHidden()).toBe(false);
+    });
+
     it('clears a previous search when the query is empty', () => {
       filters().search.set('old');
       navigated('/persons?search=');
@@ -1438,6 +1456,44 @@ describe('ManagePersonsComponent', () => {
       fixture.detectChanges();
       expect(order()).toEqual([7, 8, 9]);
       toolbar.destroy();
+    });
+
+    describe('hidden people in the page-actions bar', () => {
+      const bar = async (edition: boolean) => {
+        mockAuth.isEdition.mockReturnValue(edition);
+        withTab(null);
+        const fixture = await render();
+        const toolbar = TestBed.inject(HeaderSlotService).template()!.createEmbeddedView(null);
+        const buttons = () => {
+          toolbar.detectChanges();
+          return toolbar.rootNodes.filter((n: Node): n is HTMLElement => n instanceof HTMLElement && n.tagName === 'BUTTON');
+        };
+        return {
+          filters: TestBed.inject(PersonsFiltersService),
+          toggle: () => buttons().find(b => b.getAttribute('aria-label') === 'persons.show_hidden'),
+          create: () => buttons().find(b => b.textContent!.includes('manage_persons.new_person')),
+          destroy: () => { toolbar.destroy(); fixture.destroy(); },
+        };
+      };
+
+      it('lets a read-only user switch hidden people off again, and offers the button for nothing else', async () => {
+        const { filters, toggle, create, destroy } = await bar(false);
+        expect(toggle()).toBeUndefined();
+        filters.showHidden.set(true);
+        expect(create()).toBeUndefined();
+        toggle()!.click();
+        expect(filters.showHidden()).toBe(false);
+        expect(toggle()).toBeUndefined();
+        destroy();
+      });
+
+      it('offers an editor the button while hidden people are off', async () => {
+        const { filters, toggle, create, destroy } = await bar(true);
+        expect(create()).toBeDefined();
+        toggle()!.click();
+        expect(filters.showHidden()).toBe(true);
+        destroy();
+      });
     });
 
     describe('Update faces placement', () => {

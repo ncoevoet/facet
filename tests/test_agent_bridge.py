@@ -843,15 +843,11 @@ class TestLiveSdkClient:
 
 class TestBroadcast:
     @staticmethod
-    def _frames(tab):
-        return [m for m in tab.inbox if m.get("type") == "changed"]
-
-    @staticmethod
     def _wait(tab, count, timeout=5.0):
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline and len(TestBroadcast._frames(tab)) < count:
+        while time.monotonic() < deadline and len(tab.changed) < count:
             time.sleep(0.05)
-        return TestBroadcast._frames(tab)
+        return tab.changed
 
     FRAME = {"type": "changed", "tool": "batch_reject", "paths": ["/a"], "count": 1}
 
@@ -869,7 +865,7 @@ class TestBroadcast:
         asyncio.run(env.app.state.tab_registry.broadcast("_anonymous", self.FRAME, exclude_tab_id="tab-a"))
         assert self._wait(other, 1) == [self.FRAME]
         time.sleep(0.4)
-        assert self._frames(caller) == []
+        assert caller.changed == []
 
     def test_a_broken_connection_never_raises_or_blocks_the_others(self, agent_app, fake_tab):
         env = agent_app("open")
@@ -888,7 +884,7 @@ class TestBroadcast:
         conn.send = explode
         asyncio.run(registry.broadcast("_anonymous", self.FRAME))
         assert self._wait(healthy, 1) == [self.FRAME]
-        assert self._frames(broken) == []
+        assert broken.changed == []
 
     def test_no_tabs_is_a_no_op(self, agent_app):
         env = agent_app("open")

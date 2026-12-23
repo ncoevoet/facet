@@ -108,7 +108,9 @@ class TestAllowlist:
                      "/api/comparison/category_weights", "/api/comparison/preview_score",
                      # the optimizer's suggestion (stores nothing), the snapshot list and the recompute status
                      "/api/comparison/learned_weights", "/api/comparison/confidence", "/api/config/weight_snapshots",
-                     "/api/scan/recompute_status", "/api/organization_history")
+                     "/api/scan/recompute_status", "/api/organization_history",
+                     # the saved places, the picks a dry run counts and the capture-date preview (no write)
+                     "/api/places", "/api/albums/{album_id}/picks", "/api/photos/capture_date/preview")
     ALLOWED_PREFIXED = ("/api/scan/start", "/api/scan/status", "/api/scan/directories", "/api/config/scoring_contexts",
                         "/api/config/weight_snapshots", "/api/config/update_weights", "/api/config/restore_weights",
                         "/api/scan/recompute", "/api/scan/recompute_status")
@@ -116,7 +118,8 @@ class TestAllowlist:
     def test_allowlist_is_frozen_and_only_writes_demand_a_level(self):
         assert isinstance(ROUTE_ALLOWLIST, MappingProxyType)
         assert all(spec.min_level == "readonly" or spec.write or spec.template.endswith("/api/cull/apply")
-                   or spec.template.endswith("/api/photo/delete") or spec.template in self.EDITION_READS
+                   or spec.template.endswith(("/api/photo/delete", "/api/photos/batch_gps"))
+                   or spec.template in self.EDITION_READS
                    for spec in ROUTE_ALLOWLIST.values())
         assert all(spec.min_level != "readonly" for spec in ROUTE_ALLOWLIST.values() if spec.write)
         assert not any(spec.template.startswith(("/api/admin", "/api/config", "/api/scan",

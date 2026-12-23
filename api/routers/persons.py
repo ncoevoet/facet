@@ -3,6 +3,7 @@ Persons API router -- person management.
 
 """
 
+import hashlib
 import logging
 import sqlite3
 from typing import Annotated, List, Optional
@@ -22,7 +23,8 @@ from db.connection import select_in_chunks
 from db.embedding_space import ARCFACE_MODEL, active_embedding_model, tag_matches
 from db.person_centroids import recompute_person_centroid
 from db.face_identity import face_identity_token
-from api.models.culling import PersonsListResponse, PersonsNeedsNamingResponse, RenamePersonResponse
+from api.models.common import SQLITE_MAX_INT
+from api.models.culling import CreatePersonResponse, PersonsListResponse, PersonsNeedsNamingResponse, RenamePersonResponse
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,8 @@ class DeleteBatchRequest(BaseModel):
 class CreatePersonRequest(BaseModel):
     name: str
     face_ids: List[int] = Field(default_factory=list, max_length=500)
+    only_unassigned: bool = Field(
+        default=False, description="Answer 409 and create nothing when a face already belongs to a person.")
 
 
 class AssignFacesRequest(BaseModel):
@@ -161,6 +165,7 @@ async def list_persons(
     recent_ids: str = Query("", max_length=MAX_RECENT_IDS * 16 + MAX_RECENT_IDS - 1),
     named_only: bool = Query(False),
     hidden_only: bool = Query(False),
+    person_id: Optional[int] = Query(None, ge=1, le=SQLITE_MAX_INT),
     user: CurrentUser = Depends(require_authenticated),
 ):
     """List all persons with pagination and search.
@@ -178,6 +183,8 @@ async def list_persons(
     ``hidden_only=true`` returns the hidden ones alone (the persons page's Ignored
     section). It is ignored under ``sort=assignment``: the assignment rule wins,
     so hidden persons never become assignment candidates.
+    ``person_id`` returns that person alone (``search`` also matches the digits in names), with a
+    ``faces_digest`` that changes when a face joins or leaves, which ``face_count`` can miss.
     ``offset`` starts the page at that row instead of at ``page``: a list the
     viewer patches in place (an un-hide, a delete) asks for the row after its
     last one, which page numbers would skip once the rows before it moved.
@@ -221,10 +228,13 @@ async def list_persons(
         where_parts.append(person_not_hidden_clause('p'))
     if named_only:
         where_parts.append(f"NOT {_UNNAMED_SQL}")
+    if person_id is not None:
+        where_parts.append("p.id = ?")
+        params.append(person_id)
     if search.strip():
         term = search.strip()
         numeric_id = int(term) if term.isascii() and term.isdecimal() and len(term) <= 19 else None
-        if numeric_id is not None and numeric_id <= 9223372036854775807:
+        if numeric_id is not None and numeric_id <= SQLITE_MAX_INT:
             where_parts.append("(p.id = ? OR p.name LIKE ?)")
             params.extend([numeric_id, f"%{term}%"])
         else:
@@ -262,6 +272,11 @@ async def list_persons(
         rows = await cur.fetchall()
         await cur.close()
         persons = [dict(row) for row in rows]
+        if person_id is not None and persons:
+            cur = await conn.execute("SELECT id FROM faces WHERE person_id = ? ORDER BY id", (person_id,))
+            faces = ','.join(str(face[0]) for face in await cur.fetchall())
+            await cur.close()
+            persons[0]["faces_digest"] = hashlib.sha256(faces.encode()).hexdigest()
 
     return {"persons": persons, "total": total, "sort": sort}
 
@@ -600,7 +615,13 @@ async def api_persons_needs_naming(
     }
 
 
-@router.post("/api/persons")
+def _assigned_faces(conn, face_ids):
+    """The ids among ``face_ids`` that already belong to a person."""
+    return [row[0] for row in select_in_chunks(
+        conn, "SELECT id FROM faces WHERE id IN ({placeholders}) AND person_id IS NOT NULL", face_ids)]
+
+
+@router.post("/api/persons", response_model=CreatePersonResponse)
 def api_create_person(
     body: CreatePersonRequest,
     user: CurrentUser = Depends(require_edition),
@@ -621,12 +642,15 @@ def api_create_person(
             face_count = 0
             if body.face_ids:
                 assert_faces_visible(conn, user.user_id if user else None, body.face_ids)
+                if body.only_unassigned and _assigned_faces(conn, body.face_ids):
+                    conn.rollback()
+                    raise HTTPException(status_code=409, detail="A face already belongs to a person; nothing was created")
                 result = reassign_faces_to_person(conn, person_id, body.face_ids)
                 face_count = result["face_count"]
-
+            same_name = _same_name_persons(conn, user.user_id if user else None, person_id, name)
             conn.commit()
             invalidate_stats_cache()
-            return {"id": person_id, "name": name, "face_count": face_count}
+            return {"id": person_id, "name": name, "face_count": face_count, "same_name_persons": same_name}
         except LookupError as e:
             conn.rollback()
             raise HTTPException(status_code=404, detail=str(e))

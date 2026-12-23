@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
-from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn
+from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn, is_schema_noise
 from api.models.culling import CullPlanRequest
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery
 
@@ -97,8 +97,7 @@ SMART_ALBUM_EXCLUDE_KEYS = frozenset({
     "sequence_group_id", "sequence_kind", "burst_group_id", "duplicate_group_id",
 })
 _PATCH_FIELDS: dict[str, Any] = {
-    key: (Optional[FilterValue], Field(default=None, description=f"Gallery filter `{key}`."))
-    for key in MCP_FILTER_KEYS
+    key: (FilterValue, None) for key in MCP_FILTER_KEYS
     if key not in TAB_UNSUPPORTED_FILTER_KEYS
 }
 _PATCH_FIELDS["tag_groups"] = (Optional[TagQuery], Field(
@@ -536,8 +535,7 @@ def _simplify(node: Any, defs: dict, keep_null: bool = False) -> Any:
                 "anyOf": [_simplify(b, defs, keep_null) for b in branches]}
     out = {}
     for key, value in node.items():
-        dropped = key == "$defs" or (key == "title" and isinstance(value, str))
-        if dropped or (key == "default" and value is None):
+        if key == "$defs" or is_schema_noise(key, value):
             continue
         if key == "properties":
             out[key] = {name: _simplify(prop, defs, keep_null) for name, prop in value.items()}

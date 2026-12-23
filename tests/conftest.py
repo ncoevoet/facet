@@ -953,6 +953,10 @@ class FakeTab:
     def calls(self):
         return [m for m in self.inbox if m.get("type") == "call"]
 
+    @property
+    def changed(self):
+        return [m for m in self.inbox if m.get("type") == "changed"]
+
     def start(self, wait=True):
         self._thread.start()
         if wait:
@@ -987,8 +991,7 @@ def fake_tab(monkeypatch):
         tab.start(wait)
         # The focused tab is the last active one; on Windows the clock moves in steps of 16 ms, and tabs could tie.
         started = time.monotonic()
-        while time.monotonic() == started:
-            time.sleep(0.001)
+        wait_until(lambda: time.monotonic() != started, interval=0.001, message="the clock did not move")
         return tab
 
     yield make

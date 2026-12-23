@@ -4056,8 +4056,18 @@
       "create_photo_stack": "Fotostapel erstellt",
       "update_photo_stack": "Fotostapel geändert",
       "unstack_photos": "Fotostapel aufgelöst",
-      "undo_photo_stack": "Stapeländerung rückgängig gemacht",
-      "import_ai_edit": "KI-Bearbeitung importiert"
+      "import_ai_edit": "KI-Bearbeitung importiert",
+      "update_person": "Person geändert",
+      "create_person": "Person erstellt",
+      "unassign_faces": "Gesichter gelöst",
+      "merge_persons": "Personen zusammengeführt",
+      "delete_person": "Person gelöscht",
+      "set_location": "Standort gesetzt",
+      "set_capture_dates": "Aufnahmedaten korrigiert",
+      "reset_from_file": "Angaben aus der Datei wiederhergestellt",
+      "update_album": "Album geändert",
+      "delete_album": "Album gelöscht",
+      "undo_change": "Änderung rückgängig gemacht"
     },
     "ui": {
       "ui_navigate": "Seite geöffnet",

@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, Optional, Any
+from typing import Annotated, Literal, Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -28,9 +28,10 @@ from api.db_helpers import (
 from api.types import JUNK_NOT_JUNK
 from db.connection import select_in_chunks
 from db.person_centroids import recompute_person_centroid
+from api.models.common import SQLITE_MAX_INT
 from api.models.culling import (
     PersonFaceBoxesResponse, PersonFacesResponse, PhotoFacesResponse, ToggleFavoriteResponse,
-    ToggleRejectedResponse, UnassignFaceResponse,
+    ToggleRejectedResponse, UnassignFaceResponse, UnassignFacesResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,12 @@ class PersonFaceBoxesRequest(BaseModel):
 class AssignAllFacesRequest(BaseModel):
     photo_path: str
     person_id: int
+
+
+class UnassignFacesRequest(BaseModel):
+    face_ids: list[Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]] = Field(min_length=1, max_length=500)
+    refuse_last_face: bool = Field(
+        default=False, description="Keep a person's last face, so that nobody is deleted by this call.")
 
 
 class UnassignPersonRequest(BaseModel):
@@ -410,6 +417,60 @@ def api_unassign_face(
         except sqlite3.Error:
             logger.exception("Database error unassigning face %d", face_id)
             conn.rollback()
+            raise HTTPException(status_code=500, detail='Internal server error')
+
+
+@router.post("/api/faces/unassign", response_model=UnassignFacesResponse)
+@retry_on_locked()
+def api_unassign_faces(
+    body: UnassignFacesRequest,
+    user: CurrentUser = Depends(require_edition),
+):
+    """Detach several faces from their persons, with one answer per face.
+
+    All in one transaction, and each person is recounted once however many of their faces leave.
+    A person left with no face is deleted, as ``/api/face/{face_id}/unassign`` does, unless
+    ``refuse_last_face`` keeps the last of their faces the caller named.
+    """
+    vis_sql, vis_params = get_visibility_clause(user.user_id if user else None, table_alias='p')
+    with get_db() as conn:
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            faces = {row['id']: row for row in select_in_chunks(conn, f"""
+                SELECT f.id, f.person_id, owner.name AS person_name FROM faces f
+                LEFT JOIN photos p ON p.path = f.photo_path LEFT JOIN persons owner ON owner.id = f.person_id
+                WHERE f.id IN ({{placeholders}}) AND {vis_sql}""", dict.fromkeys(body.face_ids), after=vis_params)}
+            left = dict(select_in_chunks(
+                conn, "SELECT person_id, COUNT(*) FROM faces WHERE person_id IN ({placeholders}) GROUP BY person_id",
+                {face['person_id'] for face in faces.values()}))
+            results, detached = [], []
+            for face_id in dict.fromkeys(body.face_ids):
+                face = faces.get(face_id)
+                owner = {'person_id': face['person_id'], 'person_name': face['person_name']} if face else {}
+                if face is None:
+                    outcome = 'not_found'
+                elif face['person_id'] is None:
+                    outcome = 'already'
+                elif body.refuse_last_face and left[face['person_id']] == 1:
+                    outcome = 'last_face'
+                else:
+                    outcome = 'unassigned'
+                    left[face['person_id']] -= 1
+                    detached.append(face)
+                results.append({'face_id': face_id, 'outcome': outcome, **owner})
+            conn.executemany("UPDATE faces SET person_id = NULL WHERE id = ?", [(face['id'],) for face in detached])
+            names = {face['person_id']: face['person_name'] for face in detached}
+            deleted = [{'person_id': person_id, 'person_name': name} for person_id, name in names.items()
+                       if _drop_or_repair_person(conn, person_id)]
+            conn.commit()
+            if detached:
+                invalidate_stats_cache()
+            return {'affected': len(detached), 'results': results, 'deleted_persons': deleted}
+        except sqlite3.Error as ex:
+            conn.rollback()
+            if is_locked_error(ex):
+                raise
+            logger.exception("Database error unassigning %d faces", len(body.face_ids))
             raise HTTPException(status_code=500, detail='Internal server error')
 
 

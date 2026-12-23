@@ -5,7 +5,7 @@ from typing import Annotated
 from typing import Any, Literal, Optional, Union
 
 from api.models.logical_assets import LogicalReviewState
-from api.models.common import CoercedInt, PaginationEnvelope
+from api.models.common import SQLITE_MAX_INT, CoercedInt, PaginationEnvelope
 from tag_query import TAG_QUERY_JSON_LIMIT, validated_tag_query
 from score_presence import SCORE_PRESENCE_JSON_LIMIT, validated_score_presence
 from db.keyword_hierarchy import keyword_node_id
@@ -286,7 +286,7 @@ def person_filter_ids(value: str) -> list[int]:
     if not value:
         return []
     ids = list(dict.fromkeys(int(part.strip()) for part in value.split(',')))
-    if len(ids) > PERSON_FILTER_LIMIT or any(pid <= 0 or pid > 9223372036854775807 for pid in ids):
+    if len(ids) > PERSON_FILTER_LIMIT or any(pid <= 0 or pid > SQLITE_MAX_INT for pid in ids):
         raise ValueError('Person group needs at most 200 positive integer IDs')
     return ids
 

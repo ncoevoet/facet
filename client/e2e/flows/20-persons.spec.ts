@@ -15,7 +15,7 @@ test('a person can be renamed and opens its photos', async ({ page }) => {
     await page.getByRole('button', { name: 'More' }).first().click();
     await page.getByRole('menuitem', { name: 'Rename' }).click();
     // The card edits the name in place, in an input of its own.
-    await page.locator('app-person-card input').fill('Grace E2E');
+    await page.locator('app-person-card').getByRole('combobox').fill('Grace E2E');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Grace E2E', exact: true })).toBeVisible();
   });

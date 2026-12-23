@@ -483,6 +483,8 @@ def navigate_reply(call):
 class TestListShow:
     @pytest.mark.parametrize("tool, args, route, query", [
         ("list_persons", {"query": "anna"}, "/persons", {"search": "anna"}),
+        ("list_persons", {"query": "anna", "include_hidden": True}, "/persons",
+         {"search": "anna", "include_hidden": True}),
         ("list_albums", {"query": "trip"}, "/albums", {"search": "trip"}),
         ("junk_list", {"kind": "blurry"}, "/junk", {"kind": "blurry"}),
     ])

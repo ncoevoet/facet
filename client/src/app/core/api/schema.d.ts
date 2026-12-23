@@ -1928,6 +1928,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/faces/unassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Unassign Faces
+         * @description Detach several faces from their persons, with one answer per face.
+         *
+         *     All in one transaction, and each person is recounted once however many of their faces leave.
+         *     A person left with no face is deleted, as ``/api/face/{face_id}/unassign`` does, unless
+         *     ``refuse_last_face`` keeps the last of their faces the caller named.
+         */
+        post: operations["api_unassign_faces_api_faces_unassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filter_options/apertures": {
         parameters: {
             query?: never;
@@ -2984,6 +3008,8 @@ export interface paths {
          *     ``hidden_only=true`` returns the hidden ones alone (the persons page's Ignored
          *     section). It is ignored under ``sort=assignment``: the assignment rule wins,
          *     so hidden persons never become assignment candidates.
+         *     ``person_id`` returns that person alone (``search`` also matches the digits in names), with a
+         *     ``faces_digest`` that changes when a face joins or leaves, which ``face_count`` can miss.
          *     ``offset`` starts the page at that row instead of at ``page``: a list the
          *     viewer patches in place (an un-hide, a delete) asks for the row after its
          *     last one, which page numbers would skip once the rows before it moved.
@@ -6598,10 +6624,29 @@ export interface components {
         BatchGpsResponse: {
             /** Changed */
             changed: number;
+            /**
+             * Overwritten
+             * @description How many of the changed photos already had a location.
+             */
+            overwritten: number;
             /** Preview Token */
             preview_token: string;
+            /**
+             * Samples
+             * @description The first changed photos, with the location each one had.
+             */
+            samples: components["schemas"]["BatchGpsSample"][];
             /** Skipped */
             skipped: number;
+        };
+        /** BatchGpsSample */
+        BatchGpsSample: {
+            /** Old Latitude */
+            old_latitude: number | null;
+            /** Old Longitude */
+            old_longitude: number | null;
+            /** Path */
+            path: string;
         };
         /**
          * BatchManualTagRequest
@@ -7141,6 +7186,29 @@ export interface components {
             face_ids?: number[];
             /** Name */
             name: string;
+            /**
+             * Only Unassigned
+             * @description Answer 409 and create nothing when a face already belongs to a person.
+             * @default false
+             */
+            only_unassigned?: boolean;
+        };
+        /**
+         * CreatePersonResponse
+         * @description ``POST /api/persons``.
+         */
+        CreatePersonResponse: {
+            /** Face Count */
+            face_count: number;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /**
+             * Same Name Persons
+             * @description Other visible, non-hidden persons with the same name, as on rename.
+             */
+            same_name_persons: components["schemas"]["SameNamePerson"][];
         };
         /** CreateStack */
         CreateStack: {
@@ -7736,6 +7804,19 @@ export interface components {
         FaceCorrectionRequest: {
             /** Photo Path */
             photo_path: string;
+        };
+        /** FaceOwner */
+        FaceOwner: {
+            /**
+             * Person Id
+             * @description The person the face belonged to; null when it had none.
+             */
+            person_id?: number | null;
+            /**
+             * Person Name
+             * @description That person's name; null when it had none.
+             */
+            person_name?: string | null;
         };
         /** FaceReviewFeedbackRequest */
         FaceReviewFeedbackRequest: {
@@ -9287,6 +9368,11 @@ export interface components {
             part: number;
             /** Parts */
             parts: number;
+            /**
+             * Photos
+             * @description How many photos the entry changed, whatever `max_changes` returns of them.
+             */
+            photos: number;
             /** Reverted */
             reverted: boolean;
             /** Superseded */
@@ -9429,6 +9515,11 @@ export interface components {
             face_count?: number | null;
             /** Face Thumbnail */
             face_thumbnail: number;
+            /**
+             * Faces Digest
+             * @description Only with `person_id`: changes whenever the person's set of faces does.
+             */
+            faces_digest?: string | null;
             /** Id */
             id: number;
             /** Is Hidden */
@@ -11958,12 +12049,62 @@ export interface components {
             /** Success */
             success: boolean;
         };
+        /** UnassignFacesRequest */
+        UnassignFacesRequest: {
+            /** Face Ids */
+            face_ids: number[];
+            /**
+             * Refuse Last Face
+             * @description Keep a person's last face, so that nobody is deleted by this call.
+             * @default false
+             */
+            refuse_last_face?: boolean;
+        };
+        /**
+         * UnassignFacesResponse
+         * @description ``POST /api/faces/unassign``.
+         */
+        UnassignFacesResponse: {
+            /**
+             * Affected
+             * @description How many faces were detached.
+             */
+            affected: number;
+            /**
+             * Deleted Persons
+             * @description The persons left with no face, deleted by this call.
+             */
+            deleted_persons: components["schemas"]["FaceOwner"][];
+            /** Results */
+            results: components["schemas"]["UnassignedFace"][];
+        };
         /** UnassignPersonRequest */
         UnassignPersonRequest: {
             /** Person Id */
             person_id: number;
             /** Photo Path */
             photo_path: string;
+        };
+        /** UnassignedFace */
+        UnassignedFace: {
+            /** Face Id */
+            face_id: number;
+            /**
+             * Outcome
+             * @description `already`: it had no person. `last_face`: kept, with `refuse_last_face`.
+             * @enum {string}
+             */
+            outcome: "unassigned" | "already" | "last_face" | "not_found";
+            /**
+             * Person Id
+             * @description The person the face belonged to; null when it had none.
+             */
+            person_id?: number | null;
+            /**
+             * Person Name
+             * @description That person's name; null when it had none.
+             */
+            person_name?: string | null;
         };
         /** UpdateAlbumRequest */
         UpdateAlbumRequest: {
@@ -15032,6 +15173,39 @@ export interface operations {
             };
         };
     };
+    api_unassign_faces_api_faces_unassign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnassignFacesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnassignFacesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     apertures_api_filter_options_apertures_get: {
         parameters: {
             query?: never;
@@ -16505,7 +16679,10 @@ export interface operations {
     };
     list_history_api_organization_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return at most this many changes per entry; all of them by default. */
+                max_changes?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16521,14 +16698,20 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationHistory"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     revert_history_api_organization_history__entry_id__revert_post: {
         parameters: {
-            query?: {
-                /** @description Refuse an entry of another kind */
-                kind?: "stack" | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 entry_id: number;
@@ -16726,6 +16909,7 @@ export interface operations {
                 recent_ids?: string;
                 named_only?: boolean;
                 hidden_only?: boolean;
+                person_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -16772,7 +16956,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CreatePersonResponse"];
                 };
             };
             /** @description Validation Error */

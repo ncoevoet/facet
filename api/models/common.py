@@ -6,6 +6,8 @@ from pydantic import BaseModel, BeforeValidator
 
 from int_affinity import storable_int
 
+SQLITE_MAX_INT = 2 ** 63 - 1  # the largest id or revision an INTEGER column can hold
+
 
 class PaginationEnvelope(BaseModel):
     """The ``{page, per_page, total, total_pages, has_more}`` shape shared by

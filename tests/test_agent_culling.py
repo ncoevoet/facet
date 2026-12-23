@@ -939,23 +939,14 @@ class TestApplyRefusedWhenThePageReplanned:
         r.tab.reply = lambda call: {"ok": False, "error": "tab_error", "message": "gone"}
         self.accepted(r, first["confirm"])
 
-    def test_an_apply_without_tab_id_reads_the_tab_the_preview_targeted(self, rig, fake_tab):
-        r = rig
-        first = r.env.call(r.token, "auto_cull", self.args(tab_id="tab-1"))
+    @pytest.mark.parametrize("named", [{"tab_id": "tab-1"}, {}])
+    def test_an_apply_without_tab_id_reads_the_tab_the_plan_was_shown_in(self, rig, fake_tab, named):
+        first = rig.env.call(rig.token, "auto_cull", self.args(**named))
         assert first["shown_in_tab"]["tab_id"] == "tab-1"
-        self.replanned(r, fake_tab)
-        before = [c["tool"] for c in r.tab.calls].count("ui_get_context")
-        self.accepted(r, first["confirm"])
-        assert [c["tool"] for c in r.tab.calls].count("ui_get_context") == before + 1
-
-    def test_an_apply_reads_the_tab_the_plan_was_shown_in_when_the_preview_named_none(self, rig, fake_tab):
-        r = rig
-        first = r.env.call(r.token, "auto_cull", self.args())
-        assert first["shown_in_tab"]["tab_id"] == "tab-1"
-        self.replanned(r, fake_tab)
-        before = [c["tool"] for c in r.tab.calls].count("ui_get_context")
-        self.accepted(r, first["confirm"])
-        assert [c["tool"] for c in r.tab.calls].count("ui_get_context") == before + 1
+        self.replanned(rig, fake_tab)
+        before = [c["tool"] for c in rig.tab.calls].count("ui_get_context")
+        self.accepted(rig, first["confirm"])
+        assert [c["tool"] for c in rig.tab.calls].count("ui_get_context") == before + 1
 
     def test_an_unshown_preview_records_the_tabs_existing_pin(self, rig):
         r = rig
@@ -1076,9 +1067,7 @@ class TestApplyRefusedWhenThePageReplanned:
         for tab_id in ("tab-2", "tab-3"):
             fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=silent(tab_id))
         monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 2)
-        result = rig.env.call(rig.token, "auto_cull",
-                              self.args(dry_run=False, confirm=first["confirm"], tab_id="tab-2"))
-        assert result["ok"], result
+        self.accepted(rig, first["confirm"], tab_id="tab-2")
         assert sorted(asked) == ["tab-1", "tab-2", "tab-3"]
         assert max(asked.values()) - min(asked.values()) < 2, "one tab was asked after another's timeout"
 
@@ -1097,8 +1086,7 @@ class TestApplyRefusedWhenThePageReplanned:
         fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: None)
         monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 10)
         started = time.monotonic()
-        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert result["ok"], result
+        self.accepted(rig, first["confirm"])
         assert time.monotonic() - started < 10
 
     def test_an_unshown_preview_is_refused_once_the_pin_moved(self, rig):
@@ -1107,9 +1095,7 @@ class TestApplyRefusedWhenThePageReplanned:
         r.state["show"] = "unsaved_decisions"
         first = r.env.call(r.token, "auto_cull", self.args())
         r.state["pin"] = "b" * 64
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert not result["ok"] and result["error"] == "confirmation_required"
-        assert self.applied(r) == []
+        self.refused(r, first["confirm"])
 
 
 class TestAutoCullStateGuardThroughTheTool:
