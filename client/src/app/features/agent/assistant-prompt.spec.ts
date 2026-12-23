@@ -1,3 +1,4 @@
+import { SHIPPED_BUNDLES } from '../../../testing/shipped-bundles';
 import { buildAssistantPrompt } from './assistant-prompt';
 
 const TOKEN = 'fct_ab12SECRETSECRETSECRETSECRET';
@@ -34,8 +35,8 @@ describe('buildAssistantPrompt', () => {
     expect(buildAssistantPrompt(key => key, INPUT).toLowerCase()).not.toMatch(/claude|codex|cursor|anthropic|openai/);
   });
 
-  it.each(['en', 'fr', 'de', 'it', 'es', 'pt', 'zh', 'ja', 'ko'])('renders with the real %s catalogue: no key leak, no vendor, no empty label', async lang => {
-    const cat = (await import(`../../../../../i18n/translations/${lang}.json`)).default as { dialog: { connect_assistant: Record<string, string> } };
+  it.each(Object.entries(SHIPPED_BUNDLES))('renders with the real %s catalogue: no key leak, no vendor, no empty label', (_lang, bundle) => {
+    const cat = bundle as { dialog: { connect_assistant: Record<string, string> } };
     const dict = cat.dialog.connect_assistant;
     const prompt = buildAssistantPrompt(key => dict[key.slice(KEY_PREFIX.length)] ?? key, INPUT);
     const lines = prompt.split('\n');

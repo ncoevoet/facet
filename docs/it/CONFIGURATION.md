@@ -277,7 +277,7 @@ Aggiungi una chiave sotto `scoring_contexts` e funziona come un preset fornito: 
 }
 ```
 
-Se `label_key` non ha traduzione, il selettore mostra il **`name`** del contesto (per esempio `dance_comp`). Aggiungi la chiave a tutti e sei i pacchetti `i18n/translations/*.json` per ottenere un'etichetta localizzata.
+Se `label_key` non ha traduzione, il selettore mostra il **`name`** del contesto (per esempio `dance_comp`). Aggiungi la chiave a tutti i pacchetti `i18n/translations/*.json` per ottenere un'etichetta localizzata.
 
 ### Modificare un contesto
 

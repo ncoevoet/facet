@@ -43,7 +43,7 @@ Facet's maintainer uses [claude-review-all](https://github.com/ncoevoet/claude-r
 - Use synchronization events instead of timing sleeps for concurrency assertions. Preserve production dependency injection and authorization in tests.
 - Run both application and spec TypeScript checks, relevant client/backend suites, lint, and production build when affected. Use dependencies and runtime versions matching the branch and CI.
 - Regenerate API schemas, i18n constants, tool manifests, and filter keys when their inputs change. Update every pinned route authorization set for new routes.
-- Keep all seven language files and guides consistent. Place changelog entries under the proper section; keep documentation headings and cross-links correct and remove duplicated paragraphs.
+- Keep every interface language file and the seven guide languages consistent. Place changelog entries under the proper section; keep documentation headings and cross-links correct and remove duplicated paragraphs.
 - Use the project's date format (`dd/MM/yyyy`, with time when needed), generated i18n constants, proper singular/plural text, and accessible hint associations. Check read-only users see instructions for actions actually available to them.
 - Review shared-browser persistence deliberately: identity-scoped storage is not the same as clearing private history on logout. Do not claim image HTTP caches are cleared unless that is implemented and verified.
 

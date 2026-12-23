@@ -277,7 +277,7 @@ Añade una clave bajo `scoring_contexts` y funciona como un preajuste incluido: 
 }
 ```
 
-Si `label_key` no tiene traducción, el selector muestra el **`name`** del contexto (por ejemplo, `dance_comp`). Añade la clave a los seis paquetes `i18n/translations/*.json` para obtener una etiqueta localizada.
+Si `label_key` no tiene traducción, el selector muestra el **`name`** del contexto (por ejemplo, `dance_comp`). Añade la clave a todos los paquetes `i18n/translations/*.json` para obtener una etiqueta localizada.
 
 ### Editar un contexto
 

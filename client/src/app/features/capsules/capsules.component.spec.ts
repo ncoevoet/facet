@@ -11,13 +11,7 @@ import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { CapsulesComponent } from './capsules.component';
 import { CapsuleFiltersService } from './capsule-filters.service';
 import { I18N } from '../../core/i18n/keys';
-import enBundle from '../../../../../i18n/translations/en.json';
-import deBundle from '../../../../../i18n/translations/de.json';
-import esBundle from '../../../../../i18n/translations/es.json';
-import frBundle from '../../../../../i18n/translations/fr.json';
-import itBundle from '../../../../../i18n/translations/it.json';
-import ptBundle from '../../../../../i18n/translations/pt.json';
-import zhBundle from '../../../../../i18n/translations/zh.json';
+import { SHIPPED_BUNDLES } from '../../../testing/shipped-bundles';
 
 describe('CapsulesComponent', () => {
   let component: CapsulesComponent;
@@ -511,9 +505,7 @@ describe('CapsulesComponent', () => {
   });
 
   describe('weekday and time-of-day titles', () => {
-    const bundles: Record<string, unknown> = {
-      en: enBundle, de: deBundle, es: esBundle, fr: frBundle, it: itBundle, pt: ptBundle, zh: zhBundle,
-    };
+    const bundles: Record<string, unknown> = SHIPPED_BUNDLES;
     const locale = signal('en');
     const translate = (key: string, vars: Record<string, string> = {}): string => {
       const found = key.split('.').reduce<unknown>(
@@ -547,6 +539,8 @@ describe('CapsulesComponent', () => {
       ['it', 'Le foto migliori: martedì', 'Le foto migliori: ora d’oro del mattino'],
       ['pt', 'Melhores fotos: terça-feira', 'Melhores fotos: hora dourada da manhã'],
       ['zh', '精选照片：星期二', '精选照片：清晨黄金时刻'],
+      ['ja', 'ベストショット: 火曜日', 'ベストショット: 黄金色の朝'],
+      ['ko', '베스트 샷: 화요일', '베스트 샷: 황금빛 아침'],
     ])('are written in %s', async (lang, day, time) => {
       locale.set(lang);
       expect(await titles(

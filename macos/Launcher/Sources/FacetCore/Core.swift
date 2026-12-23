@@ -75,7 +75,7 @@ public enum Translations {
 
     public static func language(preferred: [String]) -> String {
         for identifier in preferred {
-            let code = String(identifier.prefix(2)).lowercased()
+            let code = identifier.prefix { $0 != "-" && $0 != "_" }.lowercased()
             if supported.contains(code) { return code }
         }
         return "en"
