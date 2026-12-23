@@ -21,14 +21,7 @@ import { I18N } from '../../core/i18n/keys';
 import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { AlbumService } from '../../core/services/album.service';
-
-/** Without a folder the shown lists are the library ones: the same signals. */
-function showLibraryLists(store: object): void {
-  const lists = store as Record<string, unknown>;
-  for (const [shown, library] of [['shownTypes', 'types'], ['shownCameras', 'cameras'], ['shownLenses', 'lenses'],
-    ['shownTags', 'tags'], ['shownPersons', 'persons'], ['knownPersons', 'persons'], ['shownPatterns', 'patterns'],
-    ['shownColorTemps', 'colorTemps'], ['shownHueBuckets', 'hueBuckets']]) lists[shown] = lists[library];
-}
+import { showLibraryLists } from '../../../testing/library-lists';
 
 describe('GalleryFilterSidebarComponent', () => {
   let component: GalleryFilterSidebarComponent;
