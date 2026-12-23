@@ -25,7 +25,7 @@ def test_present_values_including_zero(value):
 def test_all_missing_keeps_neutral_imputation():
     weights = {'subject_sharpness': 0.6, 'face_quality_iqa': 0.4}
     effective = weights_for_row(weights, {})
-    vector = build_metric_vector({}, None, 'default')
+    vector = build_metric_vector({}, None)
     assert sum(vector[k] * v for k, v in effective.items()) == 5.0
 
 

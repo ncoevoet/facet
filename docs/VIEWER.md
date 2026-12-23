@@ -213,8 +213,8 @@ Some range filters match only photos that have a value, so even a filter startin
 
 ### Composition Patterns
 
-Filter by the 8 patterns SAMP-Net detects (from `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filter by the 8 patterns SAMP-Net detects (from `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sorting
@@ -246,7 +246,7 @@ Sortable columns by group (from `viewer.sort_options`):
 
 ### My Taste
 
-Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`.
+Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`. The accuracy is measured only on choices whose photos were left out of the training, together with the other frames of their bursts. The badge appears once My Taste scores exist and says when there are too few such choices to measure it. If a retraining does not beat the current scoring by at least 2 percentage points, only this accuracy changes: the My Taste scores you have stay until a later training replaces them.
 
 Controlled by `viewer.features.show_my_taste` (default: `true`). Ranker status: `GET /api/ranker/status`.
 
@@ -636,7 +636,7 @@ To rescore existing photos without scanning new files, use `POST /api/scan/recom
 
 ## Semantic Search
 
-Type a query like "sunset over mountains" and get matching photos. Ranking blends CLIP/SigLIP embedding similarity (70%) with FTS5 BM25 text matching on captions and tags (30%).
+Type a query like "sunset over mountains" and get matching photos. Ranking adds CLIP/SigLIP embedding similarity and FTS5 BM25 text matching (captions, tags, file name, camera and lens). The best text match counts as much as a fixed amount of similarity, set for each model, so a photo that very clearly shows the subject can come before one that only has the word in its file name. When a word of the search looks like a file name, a camera or lens model or a date (`IMG_0412`, `85mm`, `2024`), every text match comes before the picture matches. An exact manual tag always comes first.
 
 - **Requirements.** Photos need stored `clip_embedding` data (computed during scoring). Run `database.py --rebuild-fts` to enable the caption/tag text part.
 - **Model.** Uses the active VRAM profile's embedding model (SigLIP 2 for 12gb/16gb/24gb, CLIP ViT-L-14 for legacy/8gb), or whichever of `models.clip`/`clip_legacy` matches the stored embeddings (see [CONFIGURATION.md](CONFIGURATION.md)).
@@ -649,7 +649,7 @@ Type a query like "sunset over mountains" and get matching photos. Ranking blend
 - **Selection.** Select all covers only the loaded photos; whole-view scope is not available here.
 - Controlled by `viewer.features.show_semantic_search` (default: `true`).
 
-Results report `similarity` (the blended score) and `embedding_similarity` (the raw cosine tested against the threshold, absent on text-only hits). Gallery parameters `semantic_q`, `semantic_threshold` and `sort=relevance` are documented in [API.md](API.md).
+Results report `similarity` (the ranking score: it orders one result list, can be above 1 and is not comparable between searches or models) and `embedding_similarity` (the closeness of the picture to the search from 0 to 1, the raw cosine tested against the threshold; absent on text-only hits). Gallery parameters `semantic_q`, `semantic_threshold` and `sort=relevance` are documented in [API.md](API.md).
 
 ## Albums
 
@@ -1506,7 +1506,7 @@ Raise `min_photos_for_person` to hide persons with few photos from the filter dr
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

@@ -729,6 +729,9 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
   `progress` in Prozent).
 - **Unterbrochen?** Der nächste Start macht dort weiter.
+- **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
+  `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
+  ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.
 - **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
   Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
   zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:

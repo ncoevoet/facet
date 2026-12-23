@@ -173,7 +173,7 @@ def test_a_category_with_quality_percent_is_recentred_against_the_folded_weights
     assert entry['weights']['quality_percent'] == 0
     # the 3 'landscape' photos (aesthetic 1, liqe 9) are not part of 'default'
     row = {'aesthetic': 9.0, 'liqe_score': 1.0}
-    vec = build_metric_vector(row, served_cfg, 'default')
+    vec = build_metric_vector(row, served_cfg)
     shift = sum(vec[c] * (new_w[c] - w_served[c]) for c in COMPONENTS)
     assert shift == pytest.approx(-0.8, abs=0.05)
     assert entry['modifiers']['bonus'] == pytest.approx(bonus_old - shift, abs=0.02)

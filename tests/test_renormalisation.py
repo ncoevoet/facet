@@ -104,7 +104,7 @@ def test_commercial_score_with_null_iqa_matches_manual_renormalisation(commercia
     score, cat = f.calculate_aggregate_logic(m)
     w = dict(f.config.get_weights(cat))
     w['aesthetic'] = w.get('aesthetic', 0.0) + w.get('quality', 0.0)  # quality is folded into aesthetic
-    vec = build_metric_vector(m, f.config, cat)
+    vec = build_metric_vector(m, f.config)
     kept = {k: w.get(k, 0.0) for k in vec if k not in gone and w.get(k, 0.0) > 0}
     rem = sum(kept.values())
     manual = sum(max(0.0, min(10.0, vec[k])) * v / rem for k, v in kept.items()) + w.get('bonus', 0.0)
@@ -113,12 +113,12 @@ def test_commercial_score_with_null_iqa_matches_manual_renormalisation(commercia
     assert not set(kept) & gone
     assert score == pytest.approx(manual, abs=1e-9)
     # and the vector omits (does not neutralise) those metrics
-    assert not set(build_metric_vector(m, f.config, cat, unavailable=gone)) & gone
+    assert not set(build_metric_vector(m, f.config, unavailable=gone)) & gone
 
 
 def test_optimizer_vector_keeps_every_metric_even_in_commercial_mode(commercial_mode):
     f = _facet()
-    vec = build_metric_vector(_photo('plain'), f.config, 'default')
+    vec = build_metric_vector(_photo('plain'), f.config)
     assert {'liqe', 'aesthetic_iaa', 'face_quality_iqa'} <= set(vec)
     assert set(SCORING_METRIC_KEYS) <= set(vec)
 

@@ -562,7 +562,7 @@ class TestLoadedModelsTracking:
         manager.keep_in_ram = 'always'
         with mock.patch.object(manager, '_move_to_cpu') as mv:
             manager.unload_model('topiq')
-        mv.assert_called_once_with(fake_model, 'topiq')
+        mv.assert_called_once_with(fake_model)
         assert 'topiq' in manager._cpu_cache
         assert 'topiq' not in manager.models
 
@@ -1341,8 +1341,8 @@ class TestFaceModelIsRamCacheableOnCpu:
     def test_retaining_it_moves_nothing_because_there_is_nothing_to_move(self, manager):
         analyzer = self._analyzer()
 
-        manager._move_to_cpu(analyzer, 'insightface')
-        manager._move_to_device(analyzer, 'insightface')
+        manager._move_to_cpu(analyzer)
+        manager._move_to_device(analyzer)
 
         assert analyzer.mock_calls == []
 
@@ -1496,26 +1496,26 @@ class TestWrapperHelperModulesFollowTheCache:
     def test_cached_unload_moves_helper_modules_off_the_device(self, manager):
         wrapper, inner, det, parse = self._wrapper()
 
-        manager._move_to_cpu(wrapper, 'topiq_nr_face')
+        manager._move_to_cpu(wrapper)
 
         assert (inner.where, det.where, parse.where) == ('cpu', 'cpu', 'cpu')
 
     def test_restore_moves_them_back(self, manager):
         wrapper, inner, det, parse = self._wrapper()
-        manager._move_to_cpu(wrapper, 'topiq_nr_face')
+        manager._move_to_cpu(wrapper)
         manager.device = 'cuda'
 
-        manager._move_to_device(wrapper, 'topiq_nr_face')
+        manager._move_to_device(wrapper)
 
         assert (inner.where, det.where, parse.where) == ('cuda', 'cuda', 'cuda')
 
     def test_helper_on_cpu_is_restored_to_cpu_not_the_manager_device(self, manager):
         """facexlib chooses its own device; an mps / FACET_DEVICE=cpu manager must not move it."""
         wrapper, inner, det, parse = self._wrapper(helper_at='cpu')
-        manager._move_to_cpu(wrapper, 'topiq_nr_face')
+        manager._move_to_cpu(wrapper)
         manager.device = 'mps'
 
-        manager._move_to_device(wrapper, 'topiq_nr_face')
+        manager._move_to_device(wrapper)
 
         assert (inner.where, det.where, parse.where) == ('mps', 'cpu', 'cpu')
 
@@ -1523,7 +1523,7 @@ class TestWrapperHelperModulesFollowTheCache:
         inner = self._Mod()
         wrapper = types.SimpleNamespace(model=inner)
 
-        manager._move_to_cpu(wrapper, 'topiq')
+        manager._move_to_cpu(wrapper)
 
         assert inner.where == 'cpu'
 

@@ -55,6 +55,7 @@ def _tags(conn, path):
 
 
 class _StubTagger:
+    model_name = "ViT-L-14"
     skipped_dim_mismatch = 0
 
     def get_tags_from_embedding(self, embedding, threshold=0.22, max_tags=5):

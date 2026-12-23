@@ -27,11 +27,11 @@ VALUE = {"mean_saturation": 0.6, "noise_sigma": 2.0, "isolation_bonus": 2.0, "hi
 # What one key alone scores at weight 100, worked out by hand from build_metric_vector (not by calling it):
 #   saturation 0.6 * 10 = 6.0; noise 10 - 2.0 * 0.7 = 8.6; isolation (2.0 - 1) * 5 = 5.0;
 #   dynamic range 30 / 6 = 5.0 (histogram_spread, NOT dynamic_range_stops, which is seeded 6.0 and would give 10);
-#   composition 6.0 + blend 0.30 * min(10, leading_lines_score 6.0 * 1.77) = 9.0; leading_lines min(10, 10.62) = 10;
+#   leading_lines min(10, leading_lines_score 6.0 * 1.77) = 10, and none of it goes into composition (6.0);
 #   quality is folded into aesthetic (6.0); an extended-IQA key is 6.0 only while the install enables it.
 EXPECTED = {key: 6.0 for key in COLUMN}
 EXPECTED.update({"saturation": 6.0, "noise": 8.6, "isolation": 5.0, "dynamic_range": 5.0,
-                 "composition": 9.0, "leading_lines": 10.0})
+                 "leading_lines": 10.0})
 EXTENDED = ("qrealign", "aesthetic_v25", "deqa")
 # A row with no stored metric at all: the scorer substitutes its own defaults, not 0.
 MISSING_EXPECTED = {

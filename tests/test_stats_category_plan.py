@@ -1,4 +1,4 @@
-"""Plan tests for the statistics that read ``idx_stats_metrics``: the category averages,
+"""Plan tests for the statistics that read ``idx_stats_columns``: the category averages,
 the category overlap and the score correlations.
 
 Without the index the averages' GROUP BY reads every table page (59 s and 6.8 GB on a 127k
@@ -23,7 +23,7 @@ from api.config import invalidate_stats_cache
 from api.routers import stats
 from db.schema import create_photo_indexes, init_database
 
-INDEX = "idx_stats_metrics"
+INDEX = "idx_stats_columns"
 DATE_SEEK = "(date_taken>? AND date_taken<?)"
 
 
@@ -98,7 +98,7 @@ def test_pin_detects_a_column_added_without_the_index(conn):
 
 def _stats_indexes(conn):
     return {r[0] for r in conn.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_stats_categories', ?)", (INDEX,))}
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_stats_%'")}
 
 
 async def _reads_as_built(db_path):
@@ -106,18 +106,20 @@ async def _reads_as_built(db_path):
         return await stats._stats_index_built(conn)
 
 
-def test_an_upgraded_library_drops_the_narrower_index_once_the_new_one_is_built(tmp_path):
+@pytest.mark.parametrize("narrower", ["idx_stats_categories", "idx_stats_metrics"])
+def test_an_upgraded_library_drops_the_narrower_index_once_the_new_one_is_built(tmp_path, narrower):
     db_path = str(tmp_path / "upgrade.db")
     init_database(db_path)
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
         conn.execute(f"DROP INDEX {INDEX}")
-        conn.execute("CREATE INDEX idx_stats_categories ON photos(category)")
+        conn.execute(f"CREATE INDEX {narrower} ON photos(category)")
         conn.commit()
         init_database(db_path, build_photo_indexes=False)
-        assert _stats_indexes(conn) == {"idx_stats_categories"}
+        assert _stats_indexes(conn) == {narrower}
         assert asyncio.run(_reads_as_built(db_path)) is False
         assert INDEX in create_photo_indexes(conn)
         assert _stats_indexes(conn) == {INDEX}
+        assert create_photo_indexes(conn) == []  # built once, not at every start
         assert asyncio.run(_reads_as_built(db_path)) is True
 
 

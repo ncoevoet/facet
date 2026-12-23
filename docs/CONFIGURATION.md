@@ -429,7 +429,6 @@ Score penalties for technical issues.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -441,7 +440,6 @@ Score penalties for technical issues.
 | `noise_sigma_threshold` | `4.0` | Noise above this triggers penalty |
 | `noise_max_penalty_points` | `1.5` | Maximum noise penalty |
 | `noise_penalty_per_sigma` | `0.3` | Points per sigma above threshold |
-| `leading_lines_blend_percent` | `30` | Blend into comp_score |
 | `oversaturation_threshold` | `0.9` | Mean saturation threshold |
 | `oversaturation_penalty_points` | `0.5` | Oversaturation penalty |
 
@@ -1245,7 +1243,7 @@ Controls which model components Facet may load. See [THIRD_PARTY_MODELS.md](THIR
 | Setting | Default | Accepted values | Description |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` loads every model; `"commercial"` loads only commercial-safe components |
-| `allow_unclear` | `false` | `true` / `false` | In commercial mode, also allow *unclear*-licence components (SAMP-Net, U2-Net-P, the LAION CLIP-MLP aesthetic head); must be a JSON boolean |
+| `allow_unclear` | `false` | `true` / `false` | In commercial mode, also allow *unclear*-licence components (SAMP-Net, the LAION CLIP-MLP aesthetic head); must be a JSON boolean |
 
 In `"commercial"` mode:
 - `pyiqa` (TOPIQ, HyperIQA, LIQE, ...) and InsightFace are never imported or downloaded.
@@ -1602,7 +1600,7 @@ Web gallery display and behavior.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1695,7 +1693,7 @@ Web gallery display and behavior.
 | `excellent` | `8` | Excellent threshold |
 | `best` | `9` | Best threshold |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Top Picks minimum |
+| `top_picks_min_score` | `6.5` | Top Picks minimum |
 | `top_picks_min_face_ratio` | `0.2` | Face ratio for weights |
 | `low_light_max_luminance` | `0.2` | Low light threshold |
 | **defaults** | | |
@@ -2220,7 +2218,7 @@ Automatically generated from database columns:
 | `lens` | Lens model |
 | `tag` | Photo tags (requires `photo_tags` table) |
 | `day_of_week` | Day of week (Sunday–Saturday) |
-| `composition` | SAMP-Net composition pattern (rule_of_thirds, horizontal, etc.) |
+| `composition` | SAMP-Net composition pattern (rule_of_thirds, left_right, etc.) |
 | `focal_range` | Focal length bins: ultra wide (<24mm), wide (24–35mm), standard (36–70mm), portrait (71–135mm), telephoto (136–300mm), super telephoto (300mm+) |
 | `category` | Photo content category (portrait, landscape, street, etc.) |
 | `time_of_day` | Time bins: golden morning, morning, midday, afternoon, golden evening, night |
@@ -2324,7 +2322,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - An invalid `threshold` or `idle_seconds` falls back to the JSON value, then to the built-in default. Both are read at startup; changes need a restart.
 - An invalid `auto_retrain.backend` falls back to `"external"` (see below).
-- A retrain that does not beat the current model on held-out data saves nothing.
+- A retrain that does not beat the current scoring by at least 2 percentage points on held-out choices keeps the My Taste scores you have and only updates the accuracy shown.
 
 ### External learning backend
 
@@ -2469,7 +2467,7 @@ Facet compares each photo's AI caption, encoded once and stored (`caption_embedd
 
 The VLM tie-break runs during `--detect-moments` / `--recompute-moments`.
 
-Each scan labels only its new photos. The smoothing also looks at up to 24 photos before and after them, and at those in between, and uses the ones that already have a label, so the new photos of an event imported in two scans get the labels that one scan would give them. The labels of earlier photos, also of those next to the new ones, change only with `--recompute-moments`. Photos without a readable date are smoothed only among themselves, within one run.
+Each scan labels only its new photos. The smoothing also looks at up to 24 photos before and after them, and at those in between, and uses the ones that already have a label, so the new photos of an event imported in two scans normally get the labels that one scan would give them. The labels of earlier photos, also of those next to the new ones, change only with `--recompute-moments`. Photos without a readable date are smoothed only among themselves, within one run.
 
 > **Caption backfill cost.** Caption embeddings are computed once and stored. A scan encodes only its new captions, but the first pass over an existing library encodes every caption: fast on GPU, hours on CPU. Run `python facet.py --detect-moments` once (GPU recommended); add `--limit N` to try a sample first.
 

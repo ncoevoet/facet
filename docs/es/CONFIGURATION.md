@@ -429,7 +429,6 @@ Penalizaciones de puntuación por problemas técnicos.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -441,7 +440,6 @@ Penalizaciones de puntuación por problemas técnicos.
 | `noise_sigma_threshold` | `4.0` | El ruido por encima de esto activa una penalización |
 | `noise_max_penalty_points` | `1.5` | Penalización máxima por ruido |
 | `noise_penalty_per_sigma` | `0.3` | Puntos por sigma por encima del umbral |
-| `leading_lines_blend_percent` | `30` | Mezcla en comp_score |
 | `oversaturation_threshold` | `0.9` | Umbral de saturación media |
 | `oversaturation_penalty_points` | `0.5` | Penalización por sobresaturación |
 
@@ -1248,7 +1246,7 @@ Controla qué componentes de modelos puede cargar Facet. Consulte [THIRD_PARTY_M
 | Ajuste | Defecto | Valores aceptados | Descripción |
 |---------|---------|-------------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` carga todos los modelos; `"commercial"` carga solo componentes aptos para uso comercial |
-| `allow_unclear` | `false` | `true` / `false` | En modo comercial, permite además los componentes con licencia *poco clara* (SAMP-Net, U2-Net-P, la cabeza estética CLIP-MLP de LAION); debe ser un booleano JSON |
+| `allow_unclear` | `false` | `true` / `false` | En modo comercial, permite además los componentes con licencia *poco clara* (SAMP-Net, la cabeza estética CLIP-MLP de LAION); debe ser un booleano JSON |
 
 En modo `"commercial"`:
 - `pyiqa` (TOPIQ, HyperIQA, LIQE, ...) e InsightFace nunca se importan ni se descargan.
@@ -1604,7 +1602,7 @@ Visualización y comportamiento de la galería web.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1697,7 +1695,7 @@ Visualización y comportamiento de la galería web.
 | `excellent` | `8` | Umbral de excelente |
 | `best` | `9` | Umbral de mejor |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Mínimo de Top Picks |
+| `top_picks_min_score` | `6.5` | Mínimo de Top Picks |
 | `top_picks_min_face_ratio` | `0.2` | Relación de rostro para los pesos |
 | `low_light_max_luminance` | `0.2` | Umbral de poca luz |
 | **defaults** | | |
@@ -2222,7 +2220,7 @@ Generadas automáticamente a partir de columnas de la base de datos:
 | `lens` | Modelo de objetivo |
 | `tag` | Etiquetas de la foto (requiere la tabla `photo_tags`) |
 | `day_of_week` | Día de la semana (domingo-sábado) |
-| `composition` | Patrón de composición SAMP-Net (rule_of_thirds, horizontal, etc.) |
+| `composition` | Patrón de composición SAMP-Net (rule_of_thirds, left_right, etc.) |
 | `focal_range` | Tramos de distancia focal: ultra gran angular (<24mm), gran angular (24-35mm), estándar (36-70mm), retrato (71-135mm), teleobjetivo (136-300mm), súper teleobjetivo (300mm+) |
 | `category` | Categoría de contenido de la foto (portrait, landscape, street, etc.) |
 | `time_of_day` | Tramos horarios: mañana dorada, mañana, mediodía, tarde, tarde dorada, noche |
@@ -2326,7 +2324,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Un `threshold` o `idle_seconds` no válido recae en el valor JSON y después en el valor por defecto integrado. Ambos se leen al arrancar; los cambios requieren un reinicio.
 - Un `auto_retrain.backend` no válido recae en `"external"` (véase más abajo).
-- Un reentrenamiento que no supera al modelo actual con datos reservados no guarda nada.
+- Un reentrenamiento que no supera a la puntuación actual en al menos 2 puntos porcentuales con elecciones reservadas conserva tus puntuaciones de «Mis gustos» y solo actualiza la precisión mostrada.
 
 ### Backend de aprendizaje externo
 
@@ -2471,7 +2469,7 @@ Formato de `priors.rules`:
 
 El desempate con VLM se ejecuta durante `--detect-moments` / `--recompute-moments`.
 
-Cada escaneo etiqueta solo sus fotos nuevas. El suavizado mira también hasta 24 fotos antes y después de ellas, y las que quedan en medio, y usa las que ya tienen etiqueta; así, las fotos nuevas de un evento importado en dos escaneos reciben las etiquetas que les daría uno solo. Las etiquetas de las fotos anteriores, también las contiguas a las nuevas, solo cambian con `--recompute-moments`. Las fotos sin fecha legible se suavizan solo entre ellas, dentro de una misma ejecución.
+Cada escaneo etiqueta solo sus fotos nuevas. El suavizado mira también hasta 24 fotos antes y después de ellas, y las que quedan en medio, y usa las que ya tienen etiqueta; así, las fotos nuevas de un evento importado en dos escaneos reciben normalmente las etiquetas que les daría uno solo. Las etiquetas de las fotos anteriores, también las contiguas a las nuevas, solo cambian con `--recompute-moments`. Las fotos sin fecha legible se suavizan solo entre ellas, dentro de una misma ejecución.
 
 > **Coste del relleno retroactivo de leyendas.** Los embeddings de leyenda se calculan una vez y se almacenan. Un escaneo codifica solo sus leyendas nuevas, pero el primer pase sobre una biblioteca existente codifica todas las leyendas: rápido en GPU, horas en CPU. Ejecuta `python facet.py --detect-moments` una vez (GPU recomendada); añade `--limit N` para probar primero con una muestra.
 

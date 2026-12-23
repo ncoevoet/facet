@@ -36,14 +36,13 @@ def test_piaa_default_follows_the_models_dir(models_dir):
     assert prior_path(768) == str(models_dir / 'piaa_prior_768.npz')
 
 
-def test_samp_net_and_u2net_defaults_follow_the_models_dir(models_dir, monkeypatch):
+def test_samp_net_default_follows_the_models_dir(models_dir, monkeypatch):
     pytest.importorskip('torch')
     from models import samp_net
 
     monkeypatch.setattr(samp_net.SAMPNetScorer, '_load_model', lambda self: None)
     scorer = samp_net.SAMPNetScorer(device='cpu')
     assert scorer.model_path == str(models_dir / 'samp_net.pth')
-    assert scorer.saliency_detector.weights_path == str(models_dir / 'u2netp.pth')
 
 
 def test_shipped_samp_net_config_value_follows_the_models_dir(models_dir):

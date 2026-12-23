@@ -837,7 +837,7 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 - `~/.cache/huggingface/`（Hugging Face 模型）
 - `~/.cache/torch/hub/`（PyIQA 权重）
 - `~/.insightface/`（人脸检测/识别）
-- 仓库根目录下的 `pretrained_models/`：`samp_net.pth`、`u2netp.pth`、
+- 仓库根目录下的 `pretrained_models/`：`samp_net.pth`、
   `face_landmarker.task`，以及 `aesthetic_predictor_weights.pth`（仅 `legacy`/`8gb`）。
   设置 `FACET_MODELS_DIR` 可把它们放到别处，例如安装文件夹为只读时。以 `pretrained_models/`
   开头的已配置路径（`samp_net.model_path`、`piaa_prior.models_dir`）会随之改变。
@@ -857,7 +857,6 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | Qwen2-VL-2B（构图） | 4.430 GB | 默认不使用；见注 1 |
 | InsightFace buffalo_l（人脸） | 下载 289 MB / 磁盘 630 MB（zip 包会与解压出的 `.onnx` 文件一同保留） | 全部 |
 | SAMP-Net 权重（构图） | 183 MB | 全部 |
-| U2-Net-P（SAMP-Net 的显著性子模型） | 4.7 MB | 与 SAMP-Net 相同 |
 | BiRefNet_dynamic（主体显著性） | 445 MB | 全部 |
 | TOPIQ NR（美学模型） | 181 MB | `12gb`/`16gb`/`24gb` |
 | TOPIQ IAA（补充美学评分） | 508 MB | 全部 |
@@ -866,7 +865,7 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式）；设为 `true` 或处于商业模式时，`legacy` 也会使用 |
 
 1. 只有当你设置 `composition_model: "qwen2-vl-2b"` **并且**
-   `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net/U2-Net-P。在非商业模式下，
+   `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net。在非商业模式下，
    这只在 `legacy`/`8gb` 上可行：在 `12gb`/`16gb`/`24gb` 上单阶段会回退到多阶段，
    而多阶段没有 Qwen2-VL 阶段。
 

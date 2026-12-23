@@ -7,13 +7,12 @@ reader that re-derives a category from a stored row must coalesce through
 """
 
 from pathlib import Path
-from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from config import ScoringConfig
 from config.category_filter import with_face_defaults
-from optimization.weight_optimizer import WeightOptimizer
+from processing.scorer import Facet
 
 from tests.test_stats import (
     _create_app_no_auth,
@@ -51,22 +50,13 @@ def test_helper_does_not_mutate_and_keeps_real_values():
     assert out == {"face_ratio": 0, "face_count": 2, "is_group_portrait": 0}
 
 
-def test_weight_optimizer_categorises_null_like_zero():
-    opt = WeightOptimizer(":memory:")
-    opt._cfg = _cfg()
-    seen = []
-
-    def fake_vector(row, cfg, cat, penalties=None, unavailable=()):
-        seen.append(cat)
-        return {}
-
+def test_scoring_categorises_null_like_zero():
+    cfg = _cfg()
     base = {"tags": _TAGS, "face_count": 0, "face_ratio": 0, "is_group_portrait": 0}
     nulls = {**base, "face_count": None, "face_ratio": None, "is_group_portrait": None}
-    with mock.patch("optimization.weight_optimizer.build_metric_vector", fake_vector):
-        opt._metric_vector(base, None)
-        opt._metric_vector(nulls, None)
-    assert seen[0] == seen[1]
-    assert seen[0] != "default"
+    category = Facet._determine_photo_category(base, cfg)
+    assert category != "default"
+    assert Facet._determine_photo_category(nulls, cfg) == category
 
 
 def _overlap(tmp_path, name, **face):

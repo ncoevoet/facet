@@ -428,7 +428,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -440,7 +439,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 | `noise_sigma_threshold` | `4.0` | 噪点高于此值即触发扣分 |
 | `noise_max_penalty_points` | `1.5` | 噪点扣分的上限 |
 | `noise_penalty_per_sigma` | `0.3` | 超出阈值每个 sigma 扣的分数 |
-| `leading_lines_blend_percent` | `30` | 混入 comp_score 的比例 |
 | `oversaturation_threshold` | `0.9` | 平均饱和度阈值 |
 | `oversaturation_penalty_points` | `0.5` | 过饱和扣分 |
 
@@ -1243,7 +1241,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | 设置 | 默认值 | 可接受的值 | 说明 |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` 加载所有模型；`"commercial"` 只加载适合商业使用的组件 |
-| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、U2-Net-P、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
+| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
 
 在 `"commercial"` 模式下：
 - `pyiqa`（TOPIQ、HyperIQA、LIQE 等）和 InsightFace 绝不会被导入或下载。
@@ -1599,7 +1597,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1692,7 +1690,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `excellent` | `8` | “优秀”阈值 |
 | `best` | `9` | “最佳”阈值 |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | 精选照片的最低分 |
+| `top_picks_min_score` | `6.5` | 精选照片的最低分 |
 | `top_picks_min_face_ratio` | `0.2` | 决定采用哪套权重的人脸占比 |
 | `low_light_max_luminance` | `0.2` | 弱光阈值 |
 | **defaults** | | |
@@ -2217,7 +2215,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `lens` | 镜头型号 |
 | `tag` | 照片标签（需要 `photo_tags` 表） |
 | `day_of_week` | 星期（周日–周六） |
-| `composition` | SAMP-Net 构图模式（rule_of_thirds、horizontal 等） |
+| `composition` | SAMP-Net 构图模式（rule_of_thirds、left_right 等） |
 | `focal_range` | 焦距分档：超广角（<24mm）、广角（24–35mm）、标准（36–70mm）、人像（71–135mm）、长焦（136–300mm）、超长焦（300mm 以上） |
 | `category` | 照片内容类别（portrait、landscape、street 等） |
 | `time_of_day` | 时段分档：清晨金色时刻、上午、正午、下午、傍晚金色时刻、夜晚 |
@@ -2321,7 +2319,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - 无效的 `threshold` 或 `idle_seconds` 会回退到 JSON 中的取值，再回退到内置默认值。两者都只在启动时读取；改动需要重启。
 - 无效的 `auto_retrain.backend` 会回退为 `"external"`（见下文）。
-- 一次未能在留出数据上超过当前模型的重训练不会保存任何内容。
+- 如果一次重训练在留出的选择上未能比当前评分高出至少 2 个百分点，已有的“我的偏好”分数会保留，只更新显示的准确率。
 
 ### 外部学习后端
 
@@ -2466,7 +2464,7 @@ Facet 会把每张照片的 AI 描述（只编码一次并存储，即 `caption_
 
 VLM 平局裁决在 `--detect-moments` / `--recompute-moments` 期间运行。
 
-每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
+每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片通常会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
 
 > **描述回填的成本。** 描述嵌入只计算一次并存储下来。一次扫描只会编码它新增的描述，但在已有图库上第一次完整跑一遍会编码全部描述：GPU 上很快，CPU 上则要数小时。请运行一次 `python facet.py --detect-moments`（推荐用 GPU）；加上 `--limit N` 可以先在样本上验证。
 

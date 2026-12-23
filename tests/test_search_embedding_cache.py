@@ -329,7 +329,7 @@ async def test_matrix_and_candidate_tokens_never_run_on_the_event_loop(tmp_path,
         return False
 
     async def no_tags(*args):
-        return {}
+        return set()
 
     monkeypatch.setattr(change_token, 'db_change_token', guarded_token)
     monkeypatch.setattr(search, 'db_change_token', guarded_token)
@@ -368,7 +368,7 @@ async def test_rating_commit_reuses_embedding_matrix(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_distinct_cohorts_replace_single_matrix_and_recheck_visibility_before_limit(tmp_path, monkeypatch):
+async def test_distinct_cohorts_replace_single_matrix_and_recheck_visibility(tmp_path, monkeypatch):
     path = tmp_path / 'users.db'
     conn = await database(path)
     builds = []
@@ -382,14 +382,14 @@ async def test_distinct_cohorts_replace_single_matrix_and_recheck_visibility_bef
         await conn.commit()
         query = np.frombuffer(vector(0), dtype=np.float32)
         for owner, expected in [(1, {'a'}), (2, {'b'}), (1, {'a'})]:
-            result = await search._search_numpy(conn, query, 1, .5, 'iso=?', [owner])
+            result = await search._search_numpy(conn, query, .5, 'iso=?', [owner])
             assert set(result) == expected
         assert len(builds) == 3
         # ACL membership changes without changing stored embeddings.
         with sqlite3.connect(path) as writer:
             writer.execute('UPDATE photos SET iso=2 WHERE path="a"')
-        assert await search._search_numpy(conn, query, None, .5, 'iso=?', [1]) == {}
-        assert set(await search._search_numpy(conn, query, None, .5, 'iso=?', [2])) == {'a', 'b'}
+        assert await search._search_numpy(conn, query, .5, 'iso=?', [1]) == {}
+        assert set(await search._search_numpy(conn, query, .5, 'iso=?', [2])) == {'a', 'b'}
         assert len(builds) == 4
     finally:
         await conn.close()
@@ -408,7 +408,7 @@ async def test_replaced_database_uses_fresh_visibility_not_old_request_handle(tm
         await replacement.commit()
         await replacement.close()
         replacement_path.replace(path)
-        result = await search._search_numpy(old, np.frombuffer(vector(0), dtype=np.float32), None, .5,
+        result = await search._search_numpy(old, np.frombuffer(vector(0), dtype=np.float32), .5,
                                             'iso=?', [1])
         assert set(result) == {'b'}
     finally:
@@ -490,9 +490,8 @@ async def test_replacement_between_matrix_and_visibility_keeps_one_snapshot(tmp_
         query = np.frombuffer(vector(0), dtype=np.float32)
         # Old a is private; replacement a is visible but below threshold. Mixing
         # old vectors with new ACLs incorrectly returned {'a': 1.0} before this fix.
-        assert await search._search_numpy(old, query, 1, .5, 'iso=?', [1]) == {}
-        assert await search._search_numpy(old, query, None, .5, 'iso=?', [1]) == {}
-        assert set(await search._search_numpy(old, np.frombuffer(vector(1), dtype=np.float32), 1, .5,
+        assert await search._search_numpy(old, query, .5, 'iso=?', [1]) == {}
+        assert set(await search._search_numpy(old, np.frombuffer(vector(1), dtype=np.float32), .5,
                                                'iso=?', [1])) == {'a'}
     finally:
         await old.close()
@@ -508,11 +507,11 @@ async def test_search_own_uncommitted_vectors_and_visibility_are_never_shared(tm
     try:
         first, _ = await load(observer)
         await writer.execute('UPDATE photos SET clip_embedding=?,iso=2', (vector(1),))
-        assert set(await search._search_numpy(writer, np.frombuffer(vector(1), dtype=np.float32), 1, .5,
+        assert set(await search._search_numpy(writer, np.frombuffer(vector(1), dtype=np.float32), .5,
                                                'iso=?', [2])) == {'a'}
         assert search._embedding_cache['matrix'] is first
         assert writer.in_transaction  # Search must not roll back caller-owned writes.
-        assert set(await search._search_numpy(observer, np.frombuffer(vector(0), dtype=np.float32), 1, .5,
+        assert set(await search._search_numpy(observer, np.frombuffer(vector(0), dtype=np.float32), .5,
                                                '1=1', [])) == {'a'}
         await writer.rollback()
         assert (await load(writer))[0] is first
@@ -535,7 +534,7 @@ async def test_old_readonly_revision_state_is_uncached_without_migration(tmp_pat
         assert paths == again == ['a']
         assert first is not second
         assert search._embedding_cache is None
-        assert set(await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), 1, .5,
+        assert set(await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), .5,
                                                'iso=?', [1])) == {'a'}
         with sqlite3.connect(path) as verify:
             if missing == 'table':
@@ -593,7 +592,7 @@ async def test_malformed_vector_cannot_break_authorized_cohort(tmp_path, bad, re
     try:
         await conn.execute('INSERT INTO photos(path,clip_embedding,iso) VALUES (?,?,?)', ('private-bad', bad, 2))
         await conn.commit()
-        result = await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), 1, .5,
+        result = await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), .5,
                                             'iso=?' if restricted else '1=1', [1] if restricted else [])
         assert result == {'a': 1.0}
     finally:
@@ -601,7 +600,7 @@ async def test_malformed_vector_cannot_break_authorized_cohort(tmp_path, bad, re
 
 
 @pytest.mark.asyncio
-async def test_requested_encoder_width_survives_mixed_library_before_scoped_limit(tmp_path, monkeypatch):
+async def test_requested_encoder_width_survives_mixed_library_in_a_scope(tmp_path, monkeypatch):
     from config.scoring_config import ScoringConfig
     from config_resolve import defaults_path
 
@@ -631,15 +630,15 @@ async def test_requested_encoder_width_survives_mixed_library_before_scoped_limi
         assert search._stored_embedding_dim() == 768
         assert search._resolve_clip_config()['embedding_dim'] == 768
         query = hidden.copy()
-        result = await search._search_numpy(conn, query, 1, .5, 'iso=?', [1])
-        assert set(result) == {'visible'}  # Hidden higher scores cannot consume LIMIT.
+        result = await search._search_numpy(conn, query, .5, 'iso=?', [1])
+        assert set(result) == {'visible'}  # The nearer hidden photos stay out.
         assert result['visible'] == pytest.approx(.8)
         matrix = search._embedding_cache['matrix']
         assert matrix.shape == (1, 768)
-        assert len(await search._search_numpy(conn, query, 1, .5, 'iso=?', [2])) == 1
+        assert len(await search._search_numpy(conn, query, .5, 'iso=?', [2])) == 999
         assert search._embedding_cache['matrix'] is not matrix
         assert search._embedding_cache['matrix'].shape == (999, 768)
-        assert set(await search._search_numpy(conn, query, 1, .5, 'iso=?', [1])) == {'visible'}
+        assert set(await search._search_numpy(conn, query, .5, 'iso=?', [1])) == {'visible'}
         assert search._embedding_cache['matrix'].shape == (1, 768)
     finally:
         search._reset_clip_config_cache()
@@ -674,7 +673,7 @@ async def test_restricted_cold_search_reads_and_allocates_only_visible_vectors(t
         await conn.executemany('INSERT INTO photos(path,clip_embedding,iso) VALUES (?,?,?)',
                               [(f'private-{i}', vector(1), 2) for i in range(256)])
         await conn.commit()
-        result = await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), 1, .5,
+        result = await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), .5,
                                             'iso=?', [owner])
         assert result == ({'a': 1.0} if expected_rows else {})
         assert len(decoded) == expected_rows
@@ -708,7 +707,7 @@ async def test_equal_access_sets_share_one_cohort_without_account_or_predicate_i
         await conn.commit()
         query = np.frombuffer(vector(0), dtype=np.float32)
         for predicate, params in [('iso=?', [1]), ('path=?', ['a']), ('iso IN (?,?)', [99, 1])]:
-            assert await search._search_numpy(conn, query, 1, .5, predicate, params) == {'a': 1.0}
+            assert await search._search_numpy(conn, query, .5, predicate, params) == {'a': 1.0}
         assert builds == [1]
         assert len(hash_threads) == 3
         assert set(hash_threads).isdisjoint({threading.get_ident()})
@@ -733,9 +732,9 @@ async def test_unrestricted_cohort_needs_no_visibility_query_or_fingerprint(tmp_
     monkeypatch.setattr(search, '_visible_path_fingerprint', unexpected)
     try:
         query = np.frombuffer(vector(0), dtype=np.float32)
-        assert await search._search_numpy(conn, query, 1, .5, '1=1', []) == {'a': 1.0}
+        assert await search._search_numpy(conn, query, .5, '1=1', []) == {'a': 1.0}
         matrix = search._embedding_cache['matrix']
-        assert await search._search_numpy(conn, query, 1, .5, '1=1', []) == {'a': 1.0}
+        assert await search._search_numpy(conn, query, .5, '1=1', []) == {'a': 1.0}
         assert search._embedding_cache['matrix'] is matrix
     finally:
         await conn.close()
@@ -749,11 +748,11 @@ async def test_restricted_rating_commit_reuses_its_visible_cohort(tmp_path):
         await conn.execute('INSERT INTO photos(path,clip_embedding,iso) VALUES (?,?,?)', ('private', vector(1), 2))
         await conn.commit()
         query = np.frombuffer(vector(0), dtype=np.float32)
-        assert await search._search_numpy(conn, query, 1, .5, 'iso=?', [1]) == {'a': 1.0}
+        assert await search._search_numpy(conn, query, .5, 'iso=?', [1]) == {'a': 1.0}
         matrix = search._embedding_cache['matrix']
         with sqlite3.connect(path) as writer:
             writer.execute('UPDATE photos SET star_rating=4')
-        assert await search._search_numpy(conn, query, 1, .5, 'iso=?', [1]) == {'a': 1.0}
+        assert await search._search_numpy(conn, query, .5, 'iso=?', [1]) == {'a': 1.0}
         assert search._embedding_cache['matrix'] is matrix
         assert search._embedding_cache['paths'] == ['a']
     finally:
@@ -767,14 +766,14 @@ async def test_same_count_acl_change_rebuilds_cohort_without_vector_revision_cha
     try:
         await conn.execute('INSERT INTO photos(path,clip_embedding,iso) VALUES (?,?,?)', ('b', vector(1), 2))
         await conn.commit()
-        assert await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), 1, .5,
+        assert await search._search_numpy(conn, np.frombuffer(vector(0), dtype=np.float32), .5,
                                           'iso=?', [1]) == {'a': 1.0}
         old_matrix = search._embedding_cache['matrix']
         with sqlite3.connect(path) as writer:
             before = writer.execute('SELECT revision FROM embedding_cache_revision').fetchone()[0]
             writer.execute('UPDATE photos SET iso=CASE iso WHEN 1 THEN 2 ELSE 1 END')
             assert writer.execute('SELECT revision FROM embedding_cache_revision').fetchone()[0] == before
-        assert await search._search_numpy(conn, np.frombuffer(vector(1), dtype=np.float32), 1, .5,
+        assert await search._search_numpy(conn, np.frombuffer(vector(1), dtype=np.float32), .5,
                                           'iso=?', [1]) == {'b': 1.0}
         assert search._embedding_cache['matrix'] is not old_matrix
         assert search._embedding_cache['paths'] == ['b']

@@ -43,7 +43,7 @@ from api.db_helpers import (
     build_photo_select_columns, album_filter_clause, folder_filter_clause,
     format_date, to_exif_date, paginate, person_unnamed_clause,
 )
-from api.routers.search import semantic_candidates
+from api.routers.search import RELEVANCE_CLAUSE, RELEVANCE_FROM, semantic_candidates
 from api.page_query import expanded_order_by, page_builder, page_order_by, plan_page
 from api.top_picks import get_top_picks_score_sql, get_top_picks_threshold, with_top_picks_alias
 from api.types import (
@@ -1497,12 +1497,6 @@ def _semantic_params(qp: dict) -> tuple[Optional[str], Optional[float]]:
 
 
 RELEVANCE_SORT = 'relevance'
-# Candidates in similarity order, probed by primary key: the outer loop is the ordered array,
-# so ``ORDER BY sem.pos`` needs no sort and each row costs one photos PK lookup.
-# json_each exposes a ``path`` column that would make the gallery's bare ``path`` ambiguous,
-# hence the renaming subquery; ordering by its rowid (array position) is what avoids a temp B-tree.
-_RELEVANCE_FROM = "(SELECT rowid AS pos, value AS sem_path FROM json_each(?)) AS sem CROSS JOIN "
-_RELEVANCE_CLAUSE = "photos.path = sem.sem_path"
 
 
 def _require_semantic_search_enabled():
@@ -1692,9 +1686,9 @@ async def api_photos(
                 page_from, page_where, page_params = from_clause, where_str, all_params
                 if relevance and candidates is not None:
                     # The ordered array replaces the IN gate (same set), so the join is the only probe.
-                    page_from = _RELEVANCE_FROM + from_clause
+                    page_from = RELEVANCE_FROM + from_clause
                     base_where = where_str[:-len(_SEMANTIC_CLAUSE) - 4] if where_str.endswith(f" AND{_SEMANTIC_CLAUSE}") else ""
-                    page_where = f"{base_where} AND {_RELEVANCE_CLAUSE}" if base_where else f" WHERE {_RELEVANCE_CLAUSE}"
+                    page_where = f"{base_where} AND {RELEVANCE_CLAUSE}" if base_where else f" WHERE {RELEVANCE_CLAUSE}"
                     descending = params['dir'] != 'ASC'
                     page_params = [candidates.ordered_json(descending)] + all_params[:-1]
 

@@ -11,5 +11,4 @@ from validation.database_validator import (
     RAW_METRIC_COLUMNS,
     FACE_DEPENDENT_COLUMNS,
     BOOLEAN_COLUMNS,
-    VALID_COMPOSITION_PATTERNS,
 )

@@ -19,7 +19,16 @@ from db.schema import init_database
 from models.piaa_prior import PiaaPrior, prior_path, save_prior
 from optimization import personal_ranker as pr
 from optimization.weight_optimizer import WeightOptimizer
-from tests.test_personal_ranker import _add_comparisons, _seed_photos
+from tests.test_personal_ranker import (
+    _add_comparisons,
+    _seed_photos,
+    _status_metrics,
+    _stored_scores,
+    add_separate_pairs,
+    assert_no_accuracy_shown,
+    spy_on_the_choice,
+    store_accuracy,
+)
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _REAL_CONFIG = defaults_path()
@@ -290,11 +299,74 @@ def test_flag_on_below_threshold_writes_prior_only(tmp_path):
     assert count == result["written"]
 
 
-def test_flag_on_above_threshold_writes_blend(tmp_path):
+@pytest.mark.parametrize('count', [10, 40])
+@pytest.mark.parametrize('stored, rewritten', [(None, True), ('prior_only', True),
+                                               ('personal', False), ('blend', False),
+                                               ('no metrics row', False)])
+def test_flag_on_without_a_measurable_accuracy_keeps_personal_scores(tmp_path, count, stored, rewritten):
+    """Too few pairs, or enough of one densely compared set: the prior only fills the gap."""
+    db_path = str(tmp_path / "dense.db")
+    init_database(db_path)
+    signals = _seed_photos(db_path, n=12, aggregate="noise")
+    _add_comparisons(db_path, signals, count=count)
+    _write_prior_file(str(tmp_path))
+    if stored:
+        pr._persist_scores(db_path, list(signals.items()), None, None, n_pairs=99)
+        if stored == 'no metrics row':
+            stored = 'personal'
+        else:
+            store_accuracy(db_path, mode=stored)
+    before = _stored_scores(db_path)
+    config_path = _enabled_config(tmp_path, str(tmp_path))
+    for _ in range(2):  # the kept scores are still known as such by the next training
+        result = pr.train_ranker(db_path, config_path=config_path)
+        assert result['mode'] == ('prior_only' if rewritten else stored)
+        assert result['written'] == (12 if rewritten else 0)
+        assert (_stored_scores(db_path) != before) is rewritten
+        assert_no_accuracy_shown(db_path)
+
+
+@pytest.mark.parametrize('stored', ['prior_only', 'personal', None])
+def test_a_gated_run_without_a_prior_file_keeps_the_mode_of_the_stored_scores(tmp_path, stored):
+    db_path = str(tmp_path / "gated.db")
+    init_database(db_path)
+    signals = _seed_photos(db_path, n=40, aggregate="signal")
+    _add_comparisons(db_path, signals, count=300, by="aggregate")
+    if stored:
+        pr._persist_scores(db_path, list(signals.items()), None, None, n_pairs=99)
+        store_accuracy(db_path, mode=stored)
+    before = _stored_scores(db_path)
+    result = pr.train_ranker(db_path, config_path=_enabled_config(tmp_path, str(tmp_path)))
+    assert result['gated'] is True and 'error' not in result
+    assert _stored_scores(db_path) == before
+    assert _status_metrics(db_path)['mode'] == stored
+
+
+@pytest.mark.parametrize('count, error', [(10, 'insufficient comparisons'), (40, 'not enough choices yet')])
+def test_flag_on_without_a_prior_file_clears_the_accuracy(tmp_path, count, error):
+    db_path = str(tmp_path / "no_file.db")
+    init_database(db_path)
+    _add_comparisons(db_path, _seed_photos(db_path, n=12, aggregate="noise"), count=count)
+    store_accuracy(db_path)
+    result = pr.train_ranker(db_path, config_path=_enabled_config(tmp_path, str(tmp_path)))
+    assert error in result['error']
+    assert_no_accuracy_shown(db_path)
+
+
+def test_flag_on_without_a_prior_file_chooses_a_setting_like_any_personal_training(tmp_path, monkeypatch):
+    choices = spy_on_the_choice(monkeypatch)
+    db_path = str(tmp_path / "no_file.db")
+    init_database(db_path)
+    add_separate_pairs(db_path, 160)
+    pr.train_ranker(db_path, config_path=_enabled_config(tmp_path, str(tmp_path)), force=True)
+    assert len(choices[-1]) == 160
+
+
+def test_flag_on_above_threshold_writes_blend(tmp_path, monkeypatch):
+    choices = spy_on_the_choice(monkeypatch)
     db_path = str(tmp_path / "blend.db")
     init_database(db_path)
-    signals = _seed_photos(db_path, n=40, aggregate="noise")
-    _add_comparisons(db_path, signals, count=80)
+    add_separate_pairs(db_path, 160)
 
     models_dir = str(tmp_path / "models")
     os.makedirs(models_dir, exist_ok=True)
@@ -303,5 +375,6 @@ def test_flag_on_above_threshold_writes_blend(tmp_path):
 
     result = pr.train_ranker(db_path, config_path=config_path, force=True)
     assert result.get("mode") == "blend"
+    assert choices == []  # the blend has a strength of its own
     assert result["written"] > 0
     assert 0.0 < result["lambda"] < 1.0

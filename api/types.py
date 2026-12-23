@@ -9,7 +9,7 @@ import threading
 import time
 
 from api.config import VIEWER_CONFIG, _photo_types_cache, _photo_types_lock, server_scoring_config, viewer_cache_ttl
-from api.top_picks import get_top_picks_score_sql
+from api.top_picks import get_top_picks_score_sql, get_top_picks_threshold
 from api.db_helpers import build_hide_clauses
 from api.exposure import exposure_seconds_sql
 
@@ -241,8 +241,7 @@ _config_categories = _scoring_config.get_categories()
 
 def _build_type_definitions(categories):
     """Build type definitions from config categories."""
-    pt = VIEWER_CONFIG['photo_types']
-    threshold = pt.get('top_picks_min_score', 7)
+    threshold = get_top_picks_threshold()
     top_picks_expr = get_top_picks_score_sql()
 
     types = [

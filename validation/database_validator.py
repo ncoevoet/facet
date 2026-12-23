@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 
 
 from db import get_connection
+from models.composition_patterns import COMPOSITION_PATTERNS
 from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE
 from validation.validation_result import ValidationResult
 
@@ -30,12 +31,6 @@ FACE_DEPENDENT_COLUMNS = ['face_quality', 'eye_sharpness', 'face_sharpness', 'fa
 BOOLEAN_COLUMNS = ['is_blink', 'is_burst_lead', 'is_monochrome', 'is_silhouette',
                    'is_group_portrait', 'shadow_clipped', 'highlight_clipped']
 
-# Valid composition patterns from SAMP-Net (matches scoring_config.json)
-VALID_COMPOSITION_PATTERNS = [
-    'none', 'center', 'rule_of_thirds', 'golden_ratio', 'triangle',
-    'horizontal', 'vertical', 'diagonal', 'symmetric', 'curved',
-    'radial', 'vanishing_point', 'pattern', 'fill_frame'
-]
 class DatabaseValidator:
     """Validates Facet database for consistency issues."""
 
@@ -701,7 +696,7 @@ class DatabaseValidator:
         cursor = conn.cursor()
 
         # Build placeholder string for valid patterns
-        placeholders = ', '.join(['?' for _ in VALID_COMPOSITION_PATTERNS])
+        placeholders = ', '.join(['?' for _ in COMPOSITION_PATTERNS])
 
         cursor.execute(f"""
             SELECT path, filename, composition_pattern
@@ -710,7 +705,7 @@ class DatabaseValidator:
               AND composition_pattern != ''
               AND composition_pattern NOT IN ({placeholders})
             LIMIT 100
-        """, VALID_COMPOSITION_PATTERNS)
+        """, COMPOSITION_PATTERNS)
 
         for row in cursor.fetchall():
             result.add_issue(

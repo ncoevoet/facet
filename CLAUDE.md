@@ -192,7 +192,7 @@ The "Top Picks" filter in the viewer uses a custom weighted score computed on-th
 
 ```json
 "photo_types": {
-  "top_picks_min_score": 7,
+  "top_picks_min_score": 6.5,
   "top_picks_min_face_ratio": 0.20,
   "top_picks_weights": {
     "aggregate_percent": 30,
@@ -275,7 +275,8 @@ than a copy. The semantics you cannot read off a column name:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
   current. `photos.thumbnail` stays, always NULL, and two triggers refuse a value in it, which is what
   stops an older Facet from scanning an upgraded library. `upgrade_library` moves the thumbnails of an
-  older library once, under the library lock and in steps it can go on from after a stop: a command
+  older library once and renames its old composition patterns (`db/pattern_names.py`), under the library
+  lock and in steps it can go on from after a stop: a command
   runs it when it takes the lock, the viewer in the background, where `api/library_upgrade.py` answers
   a progress page and 503s until it is done. A command that takes no lock calls `require_moved`.
 - **BLOB columns** (`clip_embedding`, `caption_embedding`, `face_embedding`)
@@ -562,7 +563,7 @@ only what reading those two will NOT tell you.
 - **Embeddings:** SigLIP 2 NaFlex SO400M (1152-dim, 12gb/16gb/24gb, native aspect ratio via `transformers`) or CLIP ViT-L-14 (768-dim, legacy/8gb via `open_clip`)
 - **Quality:** TOPIQ (0.93 SRCC), HyperIQA (0.90), DBCNN (0.90), MUSIQ (0.87)
 - **Supplementary PyIQA:** TOPIQ IAA (aesthetic merit), TOPIQ NR-Face (face quality), LIQE (quality + distortion diagnosis)
-- **Composition:** SAMP-Net for pattern detection (8 patterns: global, horizontal, vertical, triangular, surround, quarter, cross, rule_of_thirds)
+- **Composition:** SAMP-Net for pattern detection (8 patterns: top_bottom, left_right, diagonal_down, diagonal_up, surround, quarter, cross, rule_of_thirds)
 - **Subject saliency:** BiRefNet_dynamic (`ZhengPeng7/BiRefNet_dynamic`) via `transformers` — subject sharpness, prominence, placement, background separation
 - **Faces:** InsightFace buffalo_l for detection with 106-point landmarks and recognition embeddings
 - **Tagging:** CLIP similarity (legacy/8gb), Qwen3.5-2B (12gb/16gb), Qwen3.5-4B (24gb)

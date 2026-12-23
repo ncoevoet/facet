@@ -36,7 +36,7 @@ from api.models.comparison import (
     WeightSnapshotsResponse, RestoreWeightsResponse,
     PanoramaDetectionSettingsResponse, PanoramaDetectionUpdateResponse,
 )
-from config.category_filter import _to_float
+from config.category_filter import _to_float, category_tags
 from db import DEFAULT_DB_PATH, record_weight_snapshot, delete_weight_snapshot
 from api.config_writes import update_category_weights
 from optimization.learning_policy import unavailable_if_external
@@ -972,7 +972,7 @@ def api_comparison_preview_score(
     weights = fold_quality_weight(weights)
     unavailable = unavailable_for_config(config)
     weights = weights_for_row(weights, metrics, unavailable)
-    vector = build_metric_vector(metrics, config, category, unavailable=unavailable)
+    vector = build_metric_vector(metrics, config, unavailable=unavailable)
     if weighted_qrealign and config.get_extended_iqa_settings(qrealign_weighted=True)['qrealign']:
         stored = metrics.get('qrealign_score')
         vector['qrealign'] = 5.0 if stored is None else float(stored)
@@ -1034,6 +1034,7 @@ def api_comparison_suggest_filters(
     # Build photo_data dict for filter evaluation (unknown values count as in scoring)
     photo_data = {
         'tags': metrics.get('tags', '') or '',
+        'tag_model': metrics.get('tag_model'),
         'face_count': metrics.get('face_count', 0) or 0,
         'face_ratio': metrics.get('face_ratio', 0) or 0,
         'is_silhouette': metrics.get('is_silhouette', 0),
@@ -1165,8 +1166,7 @@ def api_comparison_suggest_filters(
     match_mode = target_filters.get('tag_match_mode', 'any')
 
     if required_tags:
-        tags_str = photo_data.get('tags') or ''
-        photo_tags = [t.strip().lower() for t in tags_str.split(',') if t.strip()]
+        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'))
         required_lower = [t.lower() for t in required_tags]
 
         if match_mode == 'any':
@@ -1196,8 +1196,7 @@ def api_comparison_suggest_filters(
                 })
 
     if excluded_tags:
-        tags_str = photo_data.get('tags') or ''
-        photo_tags = [t.strip().lower() for t in tags_str.split(',') if t.strip()]
+        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'))
         excluded_lower = [t.lower() for t in excluded_tags]
         found_excluded = [t for t in excluded_lower if t in photo_tags]
 

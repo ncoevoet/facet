@@ -102,8 +102,9 @@ def test_a_stopped_run_leaves_each_photo_old_or_new_and_can_be_run_again(tmp_pat
 
     states = [library.state(index) for index in range(6)]
     assert states[:3] == [new] * 3
-    assert states[3] in (old, new)
-    assert states[4:] == [old] * 2
+    assert states[4] == old
+    # The photos before and after it may be finished but not yet written when it stops
+    assert states[3] in (old, new) and states[5] in (old, new)
     count, _, centroid = library.alice_row()
     assert count == 6
     assert centroid != _vector(0)  # rebuilt over the faces the stopped run left

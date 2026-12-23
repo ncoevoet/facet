@@ -139,10 +139,10 @@ def measured(library):
 @pytest.mark.parametrize('path', [FLAT, STRUCTURED])
 @pytest.mark.parametrize('date_added', [None, STAMP])
 @pytest.mark.parametrize('values', [
-    (3.21, 1.23, 0.12, 'horizontal'),   # SAMP-Net
+    (3.21, 1.23, 0.12, 'left_right'),   # SAMP-Net
     (3.21, 1.23, 0.12, 'unknown'),
     (3.21, 1.23, 0.12, None),           # rule-based: commercial mode, or SAMP-Net not available
-    (3.21, None, 0.0, 'horizontal'),    # no subject box, no line: both are results
+    (3.21, None, 0.0, 'left_right'),    # no subject box, no line: both are results
 ])
 def test_the_backfill_keeps_every_measured_value(library, monkeypatch, path, date_added, values):
     _, db = library
@@ -159,9 +159,9 @@ def test_the_backfill_fills_a_photo_that_was_never_measured(library, measured, m
 
 
 @pytest.mark.parametrize('stored,gap', [
-    ((None, 1.23, 0.12, 'horizontal'), 0),
-    ((3.21, 1.23, None, 'horizontal'), 2),
-    ((None, None, 0.12, 'horizontal'), 0),   # the NULL power points are a result: lines were measured
+    ((None, 1.23, 0.12, 'left_right'), 0),
+    ((3.21, 1.23, None, 'left_right'), 2),
+    ((None, None, 0.12, 'left_right'), 0),   # the NULL power points are a result: lines were measured
 ])
 def test_the_backfill_fills_only_the_missing_value(library, measured, monkeypatch, stored, gap):
     _, db = library
@@ -190,11 +190,11 @@ def statements(monkeypatch):
 def test_the_backfill_clears_the_placeholder_of_an_old_scan_once(library, monkeypatch, caplog, statements, path):
     """NULL is what a rescan stores, even where the small thumbnail shows a subject box."""
     facet, db = library
-    _set(db, path, (3.21, 5.0, 0.12, 'horizontal'), date_added=None)
+    _set(db, path, (3.21, 5.0, 0.12, 'left_right'), date_added=None)
     for other in {FLAT, STRUCTURED, '/lib/corrupt.jpg'} - {path}:
-        _set(db, other, (3.21, 1.23, 0.12, 'horizontal'))
+        _set(db, other, (3.21, 1.23, 0.12, 'left_right'))
     _run(monkeypatch, db, '--backfill-composition')
-    assert _get(db, path) == (3.21, None, 0.12, 'horizontal')
+    assert _get(db, path) == (3.21, None, 0.12, 'left_right')
     assert not [s for s in statements if 'page_id' in s], 'a thumbnail was read'
 
     with caplog.at_level('INFO', logger='facet.scorer'):
@@ -206,9 +206,9 @@ def test_the_backfill_clears_the_placeholder_of_an_old_scan_once(library, monkey
 
 def test_the_backfill_keeps_a_five_measured_by_a_newer_scan(library, monkeypatch):
     _, db = library
-    _set(db, FLAT, (3.21, 5.0, 0.12, 'horizontal'))
+    _set(db, FLAT, (3.21, 5.0, 0.12, 'left_right'))
     _run(monkeypatch, db, '--backfill-composition')
-    assert _get(db, FLAT) == (3.21, 5.0, 0.12, 'horizontal')
+    assert _get(db, FLAT) == (3.21, 5.0, 0.12, 'left_right')
 
 
 def test_an_old_five_stays_after_a_restricted_pass(library, tmp_path, monkeypatch):
@@ -216,12 +216,12 @@ def test_an_old_five_stays_after_a_restricted_pass(library, tmp_path, monkeypatc
     its 5.0 cannot be told from a measured one, and waits for a full rescan."""
     facet, db = library
     path = str((tmp_path / 'a.jpg').resolve())
-    _set(db, path, (3.21, 5.0, 0.12, 'horizontal'), date_added=None)
+    _set(db, path, (3.21, 5.0, 0.12, 'left_right'), date_added=None)
     facet.save_photos_partial([(_result(path, None), _IMG, ('liqe_score',))], refresh_faces=False)
     with get_connection(db) as conn:
         assert conn.execute('SELECT date_added FROM photos WHERE path = ?', (path,)).fetchone()[0]
     _run(monkeypatch, db, '--backfill-composition')
-    assert _get(db, path) == (3.21, 5.0, 0.12, 'horizontal')
+    assert _get(db, path) == (3.21, 5.0, 0.12, 'left_right')
 
 
 def test_the_backfill_holds_the_library_lock_and_has_no_preview(library, monkeypatch, capsys):
@@ -229,20 +229,20 @@ def test_the_backfill_holds_the_library_lock_and_has_no_preview(library, monkeyp
 
     assert 'backfill_composition' in cli.LIBRARY_JOB_ARGS
     _, db = library
-    _set(db, FLAT, (3.21, 5.0, None, 'horizontal'), date_added=None)
+    _set(db, FLAT, (3.21, 5.0, None, 'left_right'), date_added=None)
     monkeypatch.setattr(sys, 'argv', ['facet.py', '--backfill-composition', '--dry-run', '--db', db])
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 2
     assert '--backfill-composition has no dry-run' in capsys.readouterr().err
-    assert _get(db, FLAT) == (3.21, 5.0, None, 'horizontal')
+    assert _get(db, FLAT) == (3.21, 5.0, None, 'left_right')
 
 
 @pytest.mark.parametrize('flags', [
     ('--recompute-composition-cpu',), ('--recompute-composition-cpu', '--backfill-composition')])
 def test_the_explicit_command_replaces_the_samp_net_score(library, measured, monkeypatch, flags):
     _, db = library
-    _set(db, STRUCTURED, (3.21, 1.23, 0.12, 'horizontal'))
+    _set(db, STRUCTURED, (3.21, 1.23, 0.12, 'left_right'))
     _run(monkeypatch, db, *flags)
     assert _get(db, STRUCTURED)[:3] == measured
 
@@ -250,7 +250,7 @@ def test_the_explicit_command_replaces_the_samp_net_score(library, measured, mon
 def test_a_complete_library_costs_no_thumbnail_and_no_table_scan(library, statements):
     facet, db = library
     for path in (FLAT, STRUCTURED, '/lib/corrupt.jpg'):
-        _set(db, path, (3.21, 1.23, 0.12, 'horizontal'))
+        _set(db, path, (3.21, 1.23, 0.12, 'left_right'))
     facet.recompute_composition_scores(missing_only=True)
     clear, count = [s for s in statements if s.startswith(('SELECT', 'UPDATE'))]
     assert clear.startswith('UPDATE') and 'COUNT(*)' in count

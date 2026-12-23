@@ -1244,6 +1244,7 @@ export interface I18nKeys {
     readonly sort_my_taste: "gallery.sort_my_taste";
     readonly sort_relevance: "gallery.sort_relevance";
     readonly my_taste_badge_tooltip: "gallery.my_taste_badge_tooltip";
+    readonly my_taste_badge_unmeasured: "gallery.my_taste_badge_unmeasured";
     readonly sort_desc: "gallery.sort_desc";
     readonly sort_asc: "gallery.sort_asc";
     readonly filters: "gallery.filters";
@@ -1876,8 +1877,8 @@ export interface I18nKeys {
     readonly rule_of_thirds: "composition_patterns.rule_of_thirds";
     readonly golden_ratio: "composition_patterns.golden_ratio";
     readonly triangle: "composition_patterns.triangle";
-    readonly horizontal: "composition_patterns.horizontal";
-    readonly vertical: "composition_patterns.vertical";
+    readonly left_right: "composition_patterns.left_right";
+    readonly diagonal_down: "composition_patterns.diagonal_down";
     readonly diagonal: "composition_patterns.diagonal";
     readonly symmetric: "composition_patterns.symmetric";
     readonly curved: "composition_patterns.curved";
@@ -1885,9 +1886,9 @@ export interface I18nKeys {
     readonly vanishing_point: "composition_patterns.vanishing_point";
     readonly pattern: "composition_patterns.pattern";
     readonly fill_frame: "composition_patterns.fill_frame";
-    readonly global: "composition_patterns.global";
+    readonly top_bottom: "composition_patterns.top_bottom";
     readonly surround: "composition_patterns.surround";
-    readonly triangular: "composition_patterns.triangular";
+    readonly diagonal_up: "composition_patterns.diagonal_up";
     readonly quarter: "composition_patterns.quarter";
     readonly cross: "composition_patterns.cross";
   };
@@ -5548,6 +5549,7 @@ sort_face_quality
 sort_my_taste
 sort_relevance
 my_taste_badge_tooltip
+my_taste_badge_unmeasured
 sort_desc
 sort_asc
 filters
@@ -6153,8 +6155,8 @@ center
 rule_of_thirds
 golden_ratio
 triangle
-horizontal
-vertical
+left_right
+diagonal_down
 diagonal
 symmetric
 curved
@@ -6162,9 +6164,9 @@ radial
 vanishing_point
 pattern
 fill_frame
-global
+top_bottom
 surround
-triangular
+diagonal_up
 quarter
 cross}
 category_names{default

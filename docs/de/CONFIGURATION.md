@@ -427,7 +427,6 @@ Bewertungsabzüge für technische Probleme.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -439,7 +438,6 @@ Bewertungsabzüge für technische Probleme.
 | `noise_sigma_threshold` | `4.0` | Rauschen oberhalb dieses Werts löst einen Abzug aus |
 | `noise_max_penalty_points` | `1.5` | Maximaler Rauschabzug |
 | `noise_penalty_per_sigma` | `0.3` | Punkte pro Sigma oberhalb des Schwellenwerts |
-| `leading_lines_blend_percent` | `30` | Einmischung in comp_score |
 | `oversaturation_threshold` | `0.9` | Schwellenwert für mittlere Sättigung |
 | `oversaturation_penalty_points` | `0.5` | Abzug für Übersättigung |
 
@@ -1252,7 +1250,7 @@ Steuert, welche Modellkomponenten Facet laden darf. Die Lizenztabelle pro Kompon
 | Einstellung | Standard | Zulässige Werte | Beschreibung |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` lädt jedes Modell; `"commercial"` lädt nur kommerziell unbedenkliche Komponenten |
-| `allow_unclear` | `false` | `true` / `false` | Im kommerziellen Modus zusätzlich Komponenten mit *unklarer* Lizenz erlauben (SAMP-Net, U2-Net-P, der LAION-CLIP-MLP-Ästhetik-Head); muss ein JSON-Boolean sein |
+| `allow_unclear` | `false` | `true` / `false` | Im kommerziellen Modus zusätzlich Komponenten mit *unklarer* Lizenz erlauben (SAMP-Net, der LAION-CLIP-MLP-Ästhetik-Head); muss ein JSON-Boolean sein |
 
 Im Modus `"commercial"`:
 
@@ -1610,7 +1608,7 @@ Anzeige und Verhalten der Web-Galerie.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1703,7 +1701,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `excellent` | `8` | Schwelle „Ausgezeichnet“ |
 | `best` | `9` | Schwelle „Beste“ |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Minimum für Top Picks |
+| `top_picks_min_score` | `6.5` | Minimum für Top Picks |
 | `top_picks_min_face_ratio` | `0.2` | Gesichtsanteil für die Gewichtung |
 | `low_light_max_luminance` | `0.2` | Schwelle für wenig Licht |
 | **defaults** | | |
@@ -2233,7 +2231,7 @@ Automatisch aus Datenbankspalten generiert:
 | `lens` | Objektivmodell |
 | `tag` | Foto-Tags (erfordert die Tabelle `photo_tags`) |
 | `day_of_week` | Wochentag (Sonntag–Samstag) |
-| `composition` | SAMP-Net-Kompositionsmuster (rule_of_thirds, horizontal usw.) |
+| `composition` | SAMP-Net-Kompositionsmuster (rule_of_thirds, left_right usw.) |
 | `focal_range` | Brennweiten-Klassen: Ultraweitwinkel (<24mm), Weitwinkel (24–35mm), Standard (36–70mm), Porträt (71–135mm), Tele (136–300mm), Supertele (300mm+) |
 | `category` | Inhaltskategorie des Fotos (portrait, landscape, street usw.) |
 | `time_of_day` | Zeit-Klassen: goldener Morgen, Morgen, Mittag, Nachmittag, goldener Abend, Nacht |
@@ -2337,7 +2335,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Ein ungültiges `threshold` oder `idle_seconds` fällt auf den JSON-Wert zurück, dann auf den eingebauten Standard. Beide werden beim Start gelesen; Änderungen erfordern einen Neustart.
 - Ein ungültiges `auto_retrain.backend` fällt auf `"external"` zurück (siehe unten).
-- Ein Nachtrainieren, das das aktuelle Modell auf zurückgehaltenen Daten nicht schlägt, speichert nichts.
+- Ein Nachtrainieren, das die aktuelle Bewertung bei zurückgehaltenen Entscheidungen nicht um mindestens 2 Prozentpunkte schlägt, behält Ihre „Mein Geschmack“-Werte und aktualisiert nur die angezeigte Genauigkeit.
 
 ### Externes Lern-Backend
 
@@ -2484,7 +2482,7 @@ Format von `priors.rules`:
 
 Der VLM-Tie-Break läuft während `--detect-moments` / `--recompute-moments`.
 
-Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
+Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so in der Regel die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
 
 > **Kosten des Caption-Backfills.** Bildunterschrift-Embeddings werden einmal berechnet und gespeichert. Ein Scan kodiert nur seine neuen Bildunterschriften, aber der erste Durchlauf über eine bestehende Bibliothek kodiert jede: schnell auf der GPU, Stunden auf der CPU. Führen Sie `python facet.py --detect-moments` einmal aus (GPU empfohlen); fügen Sie `--limit N` hinzu, um es zuerst an einer Stichprobe zu prüfen.
 

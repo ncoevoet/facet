@@ -78,7 +78,7 @@ def sync_photo_tags(conn, paths):
     return inserted
 
 
-def write_photo_tags(conn, rows):
+def write_photo_tags(conn, rows, tag_model=None):
     """Set ``photos.tags`` for ``rows`` and keep the photo_tags lookup in step.
 
     The only place allowed to issue a raw tag UPDATE (a test pins it), so no
@@ -87,12 +87,13 @@ def write_photo_tags(conn, rows):
     Args:
         conn: Open SQLite connection; the caller commits.
         rows: Iterable of ``(path, tags_str_or_None)``.
+        tag_model: The CLIP model that ranked the tags, None for any other source.
     """
     rows = list(rows)
     if not rows:
         return
-    conn.executemany("UPDATE photos SET tags = ? WHERE path = ?",
-                     [(tags, path) for path, tags in rows])
+    conn.executemany("UPDATE photos SET tags = ?, tag_model = ? WHERE path = ?",
+                     [(tags, tag_model, path) for path, tags in rows])
     sync_photo_tags(conn, [path for path, _ in rows])
 
 

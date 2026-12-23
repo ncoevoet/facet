@@ -13,7 +13,6 @@
     "exiftool/**",
     "client/src/app/core/api/schema.d.ts",
     "client/src/app/core/i18n/keys.ts",
-    "models/samp_net.py",
     "tests/**",
     "client/e2e/**",
     "**/*.spec.ts"

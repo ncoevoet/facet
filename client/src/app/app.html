@@ -75,8 +75,8 @@
       <app-assistant-activity-chip />
       @if (isGalleryRoute()) { @if (myTasteBadge(); as taste) {
         <button type="button" class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--mat-sys-surface-container-high)]"
-                [matTooltip]="I18N.gallery.my_taste_badge_tooltip | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"
-                [attr.aria-label]="I18N.gallery.my_taste_badge_tooltip | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"><span aria-hidden="true" class="text-xl" [class]="'taste' | markTone">{{ featureMark }}</span></button>
+                [matTooltip]="taste.tooltipKey | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"
+                [attr.aria-label]="taste.tooltipKey | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"><span aria-hidden="true" class="text-xl" [class]="'taste' | markTone">{{ featureMark }}</span></button>
       } }
       <ng-container [ngTemplateOutlet]="accountControls" />
     </header>

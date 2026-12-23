@@ -66,7 +66,8 @@ def api_ranker_status(
     superadmin). Pass ``?user=<id>`` to read a user's per-user snapshot instead. ``coverage`` is the share of embedded photos that
     carry a ``learned_score`` in the requested scope (the sort the gallery
     exposes). The accuracy fields come from the last train's ``stats_cache``
-    snapshot and are ``null`` until the ranker has trained at least once.
+    snapshot and are ``null`` until the ranker has trained at least once,
+    and when it had too few choices to measure them.
     """
     scope = scope or None
     if scope is not None and not (user and (user.is_superadmin or scope == user.user_id)):

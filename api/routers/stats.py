@@ -290,7 +290,7 @@ async def api_stats_top_cameras(
 # (minutes-long) compute. A group without a non-finite row averages exactly as
 # ``AVG(f_stop)`` does; an all-non-finite group yields NULL, which the callers'
 # ``or 0`` turns into 0. Reads only ``f_stop``, so it stays inside
-# ``idx_stats_metrics``.
+# ``idx_stats_columns``.
 _FINITE_AVG_F_STOP = 'ROUND(AVG(CASE WHEN f_stop BETWEEN -1e308 AND 1e308 THEN f_stop END), 1)'
 
 # The categories averages statement, with a ``{vis}`` placeholder for the
@@ -658,18 +658,18 @@ async def api_stats_timeline(
 
 
 _STATS_INDEX_COLUMNS = frozenset(
-    col.strip() for name, _table, cols in INDEXES if name == 'idx_stats_metrics' for col in cols.split(','))
+    col.strip() for name, _table, cols in INDEXES if name == 'idx_stats_columns' for col in cols.split(','))
 
 
 def _correlation_covered(axes, y_metrics):
-    """Whether ``idx_stats_metrics`` holds every column the axes and metrics read."""
+    """Whether ``idx_stats_columns`` holds every column the axes and metrics read."""
     cols = {'date_taken' if axis in ('date_month', 'date_year') else axis for axis in axes if axis}
     return cols.union(y_metrics) <= _STATS_INDEX_COLUMNS
 
 
 async def _stats_index_built(conn):
-    """False while an upgraded library still builds ``idx_stats_metrics`` in the background."""
-    cur = await conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_stats_metrics'")
+    """False while an upgraded library still builds ``idx_stats_columns`` in the background."""
+    cur = await conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_stats_columns'")
     row = await cur.fetchone()
     await cur.close()
     return row is not None
@@ -710,7 +710,7 @@ async def api_stats_correlations(
             x_filter = x_def['filter']
             x_sort = x_def['sort']
             # An axis filter keeps nearly every photo, so a seek on the axis' own index
-            # fetches each row from the table. When idx_stats_metrics holds every column,
+            # fetches each row from the table. When idx_stats_columns holds every column,
             # ``(...) = 1`` and unary ``+`` keep the planner off those indexes, and the
             # covering scan wins unless a visibility rule can be sought.
             covered = _correlation_covered((x, group_by), y_metrics) and await _stats_index_built(conn)
@@ -916,11 +916,12 @@ _OVERLAP_CHUNK = 2000
 
 # Columns of the overlap scan, in SELECT order; the endpoint builds its SELECT
 # from this tuple, so the indices below cannot drift from it.
-_OVERLAP_COLUMNS = ('tags', 'face_count', 'face_ratio', 'is_silhouette',
+_OVERLAP_COLUMNS = ('tags', 'tag_model', 'face_count', 'face_ratio', 'is_silhouette',
                     'is_group_portrait', 'is_monochrome', 'mean_luminance',
                     'iso', 'shutter_speed', 'focal_length', 'f_stop', 'category')
 _OVERLAP_IDX = {col: i for i, col in enumerate(_OVERLAP_COLUMNS)}
 _TAGS_IDX = _OVERLAP_IDX['tags']
+_TAG_MODEL_IDX = _OVERLAP_IDX['tag_model']
 _SHUTTER_IDX = _OVERLAP_IDX['shutter_speed']
 _CATEGORY_IDX = _OVERLAP_IDX['category']
 
@@ -968,7 +969,7 @@ def _evaluate_overlap_chunk(rows, matchers, names, tags_needed):
             assigned_counts[assigned_cat] += 1
         else:
             uncategorized += 1
-        photo_tags = photo_tag_set(row[_TAGS_IDX]) if tags_needed else None
+        photo_tags = photo_tag_set(row[_TAGS_IDX], row[_TAG_MODEL_IDX]) if tags_needed else None
         matched = [name for match, name in zip(matchers, names) if match(values, photo_tags)]
         for name in matched:
             match_counts[name] += 1

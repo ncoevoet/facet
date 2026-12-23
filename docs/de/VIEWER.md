@@ -212,8 +212,8 @@ Manche Bereichsfilter treffen nur auf Fotos mit einem Wert zu, daher schließt s
 
 ### Kompositionsmuster
 
-Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sortierung
@@ -245,7 +245,7 @@ Sortierbare Spalten nach Gruppe (aus `viewer.sort_options`):
 
 ### Mein Geschmack
 
-Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`.
+Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`. Die Genauigkeit wird nur an Entscheidungen gemessen, deren Fotos samt den übrigen Aufnahmen ihrer Serien nicht im Training waren. Das Abzeichen erscheint, sobald es „Mein Geschmack“-Werte gibt, und sagt, wenn solche Entscheidungen zum Messen noch zu wenige sind. Schlägt ein Nachtrainieren die aktuelle Bewertung nicht um mindestens 2 Prozentpunkte, ändert sich nur diese Genauigkeit: Ihre vorhandenen „Mein Geschmack“-Werte bleiben, bis ein späteres Training sie ersetzt.
 
 Gesteuert über `viewer.features.show_my_taste` (Standard: `true`). Ranker-Status: `GET /api/ranker/status`.
 
@@ -635,7 +635,7 @@ Um vorhandene Fotos ohne Scan neuer Dateien neu zu bewerten, nutzen Sie `POST /a
 
 ## Semantische Suche
 
-Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten Sie passende Fotos. Die Rangfolge mischt die Ähnlichkeit der CLIP/SigLIP-Embeddings (70 %) mit FTS5-BM25-Textabgleich auf Bildunterschriften und Tags (30 %).
+Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten Sie passende Fotos. Die Rangfolge addiert die Ähnlichkeit der CLIP/SigLIP-Embeddings und den FTS5-BM25-Textabgleich (Bildunterschriften, Tags, Dateiname, Kamera und Objektiv). Der beste Texttreffer zählt so viel wie ein fester Betrag an Ähnlichkeit, der je Modell festgelegt ist. Ein Foto, das das Motiv sehr deutlich zeigt, kann deshalb vor einem stehen, das nur das Wort im Dateinamen hat. Sieht ein Wort der Suche wie ein Dateiname, ein Kamera- oder Objektivmodell oder ein Datum aus (`IMG_0412`, `85mm`, `2024`), stehen alle Texttreffer vor den Bildtreffern. Ein genau passender manueller Tag steht immer an erster Stelle.
 
 - **Voraussetzungen.** Fotos brauchen gespeicherte `clip_embedding`-Daten (beim Bewerten berechnet). Führen Sie `database.py --rebuild-fts` aus, um den Text-Teil für Bildunterschriften/Tags zu aktivieren.
 - **Modell.** Verwendet das Embedding-Modell des aktiven VRAM-Profils (SigLIP 2 für 12gb/16gb/24gb, CLIP ViT-L-14 für legacy/8gb) oder dasjenige von `models.clip`/`clip_legacy`, das zu den gespeicherten Embeddings passt (siehe [CONFIGURATION.md](CONFIGURATION.md)).
@@ -648,7 +648,7 @@ Geben Sie eine Anfrage wie „Sonnenuntergang über Bergen“ ein und erhalten S
 - **Auswahl.** „Alle auswählen“ umfasst nur die geladenen Fotos; die Auswahl der ganzen Ansicht ist hier nicht verfügbar.
 - Gesteuert über `viewer.features.show_semantic_search` (Standard: `true`).
 
-Ergebnisse melden `similarity` (die gemischte Wertung) und `embedding_similarity` (der rohe Kosinus, der gegen den Schwellenwert geprüft wird; bei reinen Texttreffern nicht vorhanden). Die Galerieparameter `semantic_q`, `semantic_threshold` und `sort=relevance` sind in [API.md](../API.md) dokumentiert.
+Ergebnisse melden `similarity` (die Wertung für die Reihenfolge: Sie ordnet eine Ergebnisliste, kann über 1 liegen und ist zwischen Suchen oder Modellen nicht vergleichbar) und `embedding_similarity` (die Nähe des Bildes zur Suche von 0 bis 1, der rohe Kosinus, der gegen den Schwellenwert geprüft wird; bei reinen Texttreffern nicht vorhanden). Die Galerieparameter `semantic_q`, `semantic_threshold` und `sort=relevance` sind in [API.md](../API.md) dokumentiert.
 
 ## Alben
 
@@ -1505,7 +1505,7 @@ Erhöhen Sie `min_photos_for_person`, um Personen mit wenigen Fotos aus der Filt
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

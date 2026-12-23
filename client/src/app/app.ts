@@ -249,6 +249,8 @@ export class App implements OnInit {
     const s = this.rankerStatus();
     if (this.store.filters().sort !== 'learned_score' || !s?.trained) return null;
     return {
+      tooltipKey: s.cv_accuracy != null
+        ? this.I18N.gallery.my_taste_badge_tooltip : this.I18N.gallery.my_taste_badge_unmeasured,
       accuracy: s.cv_accuracy != null ? Math.round(s.cv_accuracy) : null,
       baseline: s.baseline_accuracy != null ? Math.round(s.baseline_accuracy) : null,
       comparisons: s.comparison_count ?? 0,
