@@ -738,7 +738,7 @@ The first start after upgrading from 1.20 builds missing gallery indexes
 takes a few minutes and adds roughly 130 MB to the database.
 
 **Recommended:** after upgrading, run `python database.py` (Docker:
-`docker compose exec facet python database.py`) once **before** starting the viewer. A
+`docker compose run --rm facet python database.py`) once **before** starting the viewer. A
 `python facet.py` scan also builds them at its start.
 
 If the viewer builds them instead:

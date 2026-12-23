@@ -201,8 +201,10 @@ The aesthetic score is model-based and approximate; expect to tune the weights t
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # open .env and set PHOTOS_DIR to your photo folder
-docker compose up -d      # then open http://localhost:5000
+cp .env.example .env                                              # open .env and set PHOTOS_DIR to your photo folder
+docker compose up -d --wait                                       # start Facet
+docker compose exec -u facet facet python facet.py /data/photos   # score photos, then open http://localhost:5000
+docker compose logs facet                                         # shows the password that unlocks editing
 ```
 
 Have an NVIDIA card? Use the block for its size in

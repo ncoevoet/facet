@@ -8,7 +8,8 @@
   <meta name="theme-color" content="#120d0b">
   <meta name="msvalidate.01" content="38E313F5EE8A6164CA1D9D4E4FA273C4">
   <link rel="canonical" href="https://ncoevoet.github.io/facet/">
-  <link rel="icon" type="image/png" href="logo-512.png">
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="apple-touch-icon" href="logo-512.png">
   <link rel="preload" href="fonts/roboto-latin.woff2" as="font" type="font/woff2" crossorigin>
 
   <meta property="og:type" content="website">
@@ -41,6 +42,11 @@
   </script>
 
   <style>
+    /* Arial at Roboto's width and height, so the text does not move when Roboto arrives. */
+    @font-face {
+      font-family: 'Roboto Fallback'; src: local('Arial'), local('Liberation Sans'); font-weight: 100 900;
+      size-adjust: 100.3%; ascent-override: 92.49%; descent-override: 24.34%; line-gap-override: 0%;
+    }
     /* Roboto, vendored from client/public/fonts (the viewer's own font). */
     @font-face {
       font-family: 'Roboto'; font-style: normal; font-weight: 100 900; font-stretch: 100%; font-display: swap;
@@ -76,7 +82,7 @@
     html { scroll-behavior: smooth; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
-      font-family: Roboto, "Helvetica Neue", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: Roboto, "Roboto Fallback", "Helvetica Neue", -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       line-height: 1.6; -webkit-font-smoothing: antialiased; overflow-x: hidden;
     }
     a { color: var(--accent-text); text-decoration: none; }
@@ -193,7 +199,7 @@
     .ring b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 17px; font-weight: 800; }
     .chip-score small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
     .chip-score strong { font-size: 15px; }
-    .chip-metrics { bottom: 34px; left: -48px; flex-direction: column; align-items: stretch; gap: 8px; min-width: 210px; padding: 14px 16px; }
+    .chip-metrics { bottom: 34px; left: -30px; flex-direction: column; align-items: stretch; gap: 8px; min-width: 210px; padding: 14px 16px; }
     .metric { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 12px; }
     .metric span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
     .bar { grid-column: 1 / -1; height: 5px; border-radius: 99px; background: var(--panel-3); overflow: hidden; }
@@ -368,6 +374,7 @@
     .cmp-legend .mk { width: 22px; height: 22px; }
     .cmp-legend .mk.u { width: 20px; height: 20px; }
     .cmp-legend .mk svg.i { width: 12px; height: 12px; }
+    .cmp-note a, .pnote a { text-decoration: underline; }
     .cmp-note { max-width: 760px; margin: 14px auto 0; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.55; }
     @media (max-width: 760px) {
       .cmp-wrap { --fw: 138px; }
@@ -518,7 +525,7 @@
 
   <header class="nav">
     <div class="wrap nav-inner">
-      <a class="brand" href="#top"><img src="logo-512.png" alt="" width="30" height="30">Facet</a>
+      <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30">Facet</a>
       <nav class="nav-links" aria-label="Main">
         <a href="#gallery" data-i18n="nav.gallery">Gallery</a>
         <a href="#culling" data-i18n="nav.culling">Culling</a>
@@ -755,7 +762,7 @@
     <section id="install" class="wrap">
       <div class="install rv">
         <h2 data-i18n="install.h2">Quick start with Docker</h2>
-        <p class="intro" data-i18n="install.intro">Pick your hardware, copy two lines. One image serves every profile — it runs on a plain CPU with no graphics card.</p>
+        <p class="intro" data-i18n="install.intro">Pick your hardware, copy the commands. One image serves every profile — it runs on a plain CPU with no graphics card.</p>
         <div class="term">
           <div class="chrome">
             <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
@@ -778,9 +785,11 @@
           <pre><span class="c" data-i18n-comment="install.native"># …or install natively, without Docker</span>
 git clone https://github.com/ncoevoet/facet.git &amp;&amp; cd facet
 bash install.sh
-python facet.py /photos
+source venv/bin/activate
+python facet.py /path/to/your/photos
 python viewer.py</pre>
         </div>
+        <p class="pnote"><span data-i18n="install.mac">No terminal on your Mac? With Apple silicon, use the app from the latest release.</span> <a href="https://github.com/ncoevoet/facet/blob/master/docs/INSTALLATION.md#macos-app" data-i18n="install.maclink">Install the Mac app</a></p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/ncoevoet/facet" data-i18n="install.cta1">View on GitHub</a>
           <a class="btn btn-ghost" href="https://github.com/ncoevoet/facet/blob/master/docs/INSTALLATION.md" data-i18n="install.cta2">Installation docs</a>
@@ -798,7 +807,7 @@ python viewer.py</pre>
 
   <footer>
     <div class="wrap">
-      <a class="brand" href="#top"><img src="logo-512.png" alt="" width="30" height="30">Facet</a>
+      <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30">Facet</a>
       <div class="foot-links">
         <a href="https://github.com/ncoevoet/facet" data-i18n="foot.github">GitHub</a>
         <a href="https://github.com/ncoevoet/facet/blob/master/docs/COMMANDS.md" data-i18n="foot.commands">Commands</a>
@@ -820,13 +829,19 @@ python viewer.py</pre>
     var reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // Docker command per profile. Commands are code (not translated); notes are.
+    var CLONE = 'git clone https://github.com/ncoevoet/facet.git && cd facet\n';
+    var AFTER = ' up -d --wait\n\n# 2. score your photos, then open http://localhost:5000\ndocker compose exec -u facet facet python facet.py /data/photos\n\n# 3. your password to rate and edit: the "edition_password" line\ndocker compose logs facet';
+    var EDIT = 'cp .env.example .env\n\n# 1. set PHOTOS_DIR to your photo folder in .env, then start Facet\n';
+    function profileCommand(profile) {
+      return CLONE + EDIT + 'docker compose -f docker-compose.yml -f docker-compose.' + profile + '.yml' + AFTER;
+    }
     var CMDS = {
-      auto:   'cp .env.example .env\n# edit .env: set PHOTOS_DIR to your photo folder\ndocker compose up -d\n# open http://localhost:5000',
-      legacy: 'echo "PHOTOS_DIR=/path/to/photos" > .env\ndocker compose -f docker-compose.yml -f docker-compose.legacy.yml up -d\n# open http://localhost:5000',
-      '8gb':  'echo "PHOTOS_DIR=/path/to/photos" > .env\ndocker compose -f docker-compose.yml -f docker-compose.8gb.yml up -d\n# open http://localhost:5000',
-      '12gb': 'echo "PHOTOS_DIR=/path/to/photos" > .env\ndocker compose -f docker-compose.yml -f docker-compose.12gb.yml up -d\n# open http://localhost:5000',
-      '16gb': 'echo "PHOTOS_DIR=/path/to/photos" > .env\ndocker compose -f docker-compose.yml -f docker-compose.16gb.yml up -d\n# open http://localhost:5000',
-      '24gb': 'echo "PHOTOS_DIR=/path/to/photos" > .env\ndocker compose -f docker-compose.yml -f docker-compose.24gb.yml up -d\n# open http://localhost:5000'
+      auto:   CLONE + EDIT + 'docker compose' + AFTER,
+      legacy: profileCommand('legacy'),
+      '8gb':  profileCommand('8gb'),
+      '12gb': profileCommand('12gb'),
+      '16gb': profileCommand('16gb'),
+      '24gb': profileCommand('24gb')
     };
 
     // The viewer's accent themes (client/src/styles.scss --facet-accent / --facet-accent-text, dark mode).
@@ -845,7 +860,7 @@ python viewer.py</pre>
         "tour.h2": "Every feature, in two minutes",
         "tour.aria": "Facet feature tour",
         "install.note.auto": "Auto-detects your hardware: a 16 GB graphics card uses the 16 GB profile; no graphics card falls back to CPU.",
-        "install.note.legacy": "CPU only — no graphics card required. Everything runs on the processor (slower, but works anywhere).",
+        "install.note.legacy": "No graphics card required: scoring, faces and search run on the processor, slower. Written captions, critiques and AI-written tags need a 12 GB card or more.",
         "install.note.8gb": "For a 6–11.5 GB NVIDIA graphics card. Requires the NVIDIA Container Toolkit.",
         "install.note.12gb": "For a 12 GB NVIDIA graphics card (11.5–14 GB) — the same strong photo-understanding models as 16 GB, packed into more passes. Requires the NVIDIA Container Toolkit.",
         "install.note.16gb": "For a ~16 GB NVIDIA graphics card — unlocks the strongest photo-understanding models. Requires the NVIDIA Container Toolkit.",
@@ -1134,14 +1149,16 @@ python viewer.py</pre>
         "tools.c2.li5": "Tri automatique en un clic, avec aperçu sans risque",
         "tools.c2.li6": "Garde les brackets d'exposition et les séries panorama/HDR intacts, sans les disperser au tri",
         "install.h2": "Démarrage rapide avec Docker",
-        "install.intro": "Choisissez votre matériel, copiez deux lignes. Une seule image sert tous les profils — elle tourne sur un simple processeur, sans carte graphique.",
+        "install.intro": "Choisissez votre matériel, copiez les commandes. Une seule image sert tous les profils — elle tourne sur un simple processeur, sans carte graphique.",
         "install.tab.auto": "Détection auto",
         "install.copy": "Copier",
         "install.cta1": "Voir sur GitHub",
         "install.cta2": "Documentation d'installation",
         "install.native": "# …ou installez nativement, sans Docker",
+        "install.mac": "Pas de terminal sur votre Mac ? Avec une puce Apple, utilisez l'application de la dernière version.",
+        "install.maclink": "Installer l'application Mac",
         "install.note.auto": "Détecte automatiquement votre matériel : une carte graphique de 16 Go utilise le profil 16 Go ; sans carte graphique, bascule sur le processeur.",
-        "install.note.legacy": "Processeur uniquement — aucune carte graphique requise. Tout tourne sur le processeur (plus lent, mais fonctionne partout).",
+        "install.note.legacy": "Aucune carte graphique requise : la notation, les visages et la recherche tournent sur le processeur, plus lentement. Les légendes et critiques rédigées et les tags générés par l'IA demandent une carte de 12 Go ou plus.",
         "install.note.8gb": "Pour une carte graphique NVIDIA de 6 à 11,5 Go. Nécessite le NVIDIA Container Toolkit.",
         "install.note.12gb": "Pour une carte graphique NVIDIA de 12 Go (11,5 à 14 Go) — les mêmes modèles de compréhension photo puissants que 16 Go, répartis en plus de passes. Nécessite le NVIDIA Container Toolkit.",
         "install.note.16gb": "Pour une carte graphique NVIDIA d'environ 16 Go — débloque les modèles de compréhension photo les plus puissants. Nécessite le NVIDIA Container Toolkit.",
@@ -1480,14 +1497,16 @@ python viewer.py</pre>
         "tools.c2.li5": "Auto-Auswahl mit einem Klick, inklusive gefahrloser Vorschau",
         "tools.c2.li6": "Hält Belichtungsreihen und Panorama-/HDR-Serien beim Aussortieren zusammen",
         "install.h2": "Schnellstart mit Docker",
-        "install.intro": "Wählen Sie Ihre Hardware, kopieren Sie zwei Zeilen. Ein Image bedient jedes Profil — es läuft auf einer einfachen CPU ganz ohne Grafikkarte.",
+        "install.intro": "Wählen Sie Ihre Hardware, kopieren Sie die Befehle. Ein Image bedient jedes Profil — es läuft auf einer einfachen CPU ganz ohne Grafikkarte.",
         "install.tab.auto": "Automatisch erkennen",
         "install.copy": "Kopieren",
         "install.cta1": "Auf GitHub ansehen",
         "install.cta2": "Installationsdokumentation",
         "install.native": "# …oder nativ installieren, ohne Docker",
+        "install.mac": "Kein Terminal auf Ihrem Mac? Mit Apple-Chip nutzen Sie die App aus der neuesten Version.",
+        "install.maclink": "Mac-App installieren",
         "install.note.auto": "Erkennt Ihre Hardware automatisch: Eine Grafikkarte mit 16 GB nutzt das 16-GB-Profil; ohne Grafikkarte wird auf die CPU zurückgegriffen.",
-        "install.note.legacy": "Nur CPU — keine Grafikkarte erforderlich. Alles läuft auf dem Prozessor (langsamer, aber überall lauffähig).",
+        "install.note.legacy": "Keine Grafikkarte erforderlich: Bewertung, Gesichter und Suche laufen auf dem Prozessor, nur langsamer. Geschriebene Bildunterschriften, Kritiken und KI-Tags brauchen eine Karte ab 12 GB.",
         "install.note.8gb": "Für eine NVIDIA-Grafikkarte mit 6–11,5 GB. Erfordert das NVIDIA Container Toolkit.",
         "install.note.12gb": "Für eine NVIDIA-Grafikkarte mit 12 GB (11,5–14 GB) — dieselben starken Modelle zum Bildverständnis wie bei 16 GB, auf mehr Durchläufe verteilt. Erfordert das NVIDIA Container Toolkit.",
         "install.note.16gb": "Für eine NVIDIA-Grafikkarte mit ca. 16 GB — schaltet die stärksten Modelle zum Bildverständnis frei. Erfordert das NVIDIA Container Toolkit.",
@@ -1826,14 +1845,16 @@ python viewer.py</pre>
         "tools.c2.li5": "Scrematura automatica in un clic, con anteprima senza rischi",
         "tools.c2.li6": "Mantiene bracketing e serie panorama/HDR intatti, invece di scremarli separatamente",
         "install.h2": "Avvio rapido con Docker",
-        "install.intro": "Scegli il tuo hardware, copia due righe. Un'unica immagine serve ogni profilo — gira su una semplice CPU senza scheda grafica.",
+        "install.intro": "Scegli il tuo hardware, copia i comandi. Un'unica immagine serve ogni profilo — gira su una semplice CPU senza scheda grafica.",
         "install.tab.auto": "Rilevamento automatico",
         "install.copy": "Copia",
         "install.cta1": "Vedi su GitHub",
         "install.cta2": "Documentazione di installazione",
         "install.native": "# …oppure installa in modo nativo, senza Docker",
+        "install.mac": "Niente terminale sul tuo Mac? Con un chip Apple usa l'app dell'ultima versione.",
+        "install.maclink": "Installa l'app per Mac",
         "install.note.auto": "Rileva automaticamente il tuo hardware: una scheda grafica da 16 GB usa il profilo 16 GB; senza scheda grafica passa alla CPU.",
-        "install.note.legacy": "Solo CPU — nessuna scheda grafica richiesta. Tutto gira sul processore (più lento, ma funziona ovunque).",
+        "install.note.legacy": "Nessuna scheda grafica richiesta: valutazione, volti e ricerca girano sul processore, più lentamente. Didascalie, critiche scritte e tag generati dall'IA richiedono una scheda da almeno 12 GB.",
         "install.note.8gb": "Per una scheda grafica NVIDIA da 6–11,5 GB. Richiede il NVIDIA Container Toolkit.",
         "install.note.12gb": "Per una scheda grafica NVIDIA da 12 GB (11,5–14 GB) — gli stessi potenti modelli di comprensione delle foto del 16 GB, distribuiti in più passaggi. Richiede il NVIDIA Container Toolkit.",
         "install.note.16gb": "Per una scheda grafica NVIDIA da circa 16 GB — sblocca i modelli di comprensione delle foto più potenti. Richiede il NVIDIA Container Toolkit.",
@@ -2172,14 +2193,16 @@ python viewer.py</pre>
         "tools.c2.li5": "Descarte automático en un clic, con vista previa sin riesgo",
         "tools.c2.li6": "Mantiene intactos los brackets de exposición y las series panorama/HDR, en vez de descartarlos por separado",
         "install.h2": "Inicio rápido con Docker",
-        "install.intro": "Elige tu hardware, copia dos líneas. Una sola imagen sirve para todos los perfiles — funciona en una CPU normal sin tarjeta gráfica.",
+        "install.intro": "Elige tu hardware, copia los comandos. Una sola imagen sirve para todos los perfiles — funciona en una CPU normal sin tarjeta gráfica.",
         "install.tab.auto": "Detección automática",
         "install.copy": "Copiar",
         "install.cta1": "Ver en GitHub",
         "install.cta2": "Documentación de instalación",
         "install.native": "# …o instala de forma nativa, sin Docker",
+        "install.mac": "¿Sin terminal en tu Mac? Con un chip de Apple, usa la aplicación de la última versión.",
+        "install.maclink": "Instalar la aplicación para Mac",
         "install.note.auto": "Detecta automáticamente tu hardware: una tarjeta gráfica de 16 GB usa el perfil de 16 GB; sin tarjeta gráfica recurre a la CPU.",
-        "install.note.legacy": "Solo CPU — no se requiere tarjeta gráfica. Todo se ejecuta en el procesador (más lento, pero funciona en cualquier lugar).",
+        "install.note.legacy": "No se requiere tarjeta gráfica: la puntuación, las caras y la búsqueda se ejecutan en el procesador, más despacio. Los pies de foto, las críticas escritas y las etiquetas generadas por IA necesitan una tarjeta de 12 GB o más.",
         "install.note.8gb": "Para una tarjeta gráfica NVIDIA de 6 a 11,5 GB. Requiere el NVIDIA Container Toolkit.",
         "install.note.12gb": "Para una tarjeta gráfica NVIDIA de 12 GB (11,5 a 14 GB) — los mismos modelos potentes de comprensión de fotos que con 16 GB, repartidos en más pasadas. Requiere el NVIDIA Container Toolkit.",
         "install.note.16gb": "Para una tarjeta gráfica NVIDIA de unos 16 GB — desbloquea los modelos de comprensión de fotos más potentes. Requiere el NVIDIA Container Toolkit.",
@@ -2518,14 +2541,16 @@ python viewer.py</pre>
         "tools.c2.li5": "Seleção automática em um clique, com prévia sem risco",
         "tools.c2.li6": "Mantém brackets de exposição e séries panorama/HDR intactos, em vez de selecioná-los separadamente",
         "install.h2": "Início rápido com Docker",
-        "install.intro": "Escolha seu hardware, copie duas linhas. Uma única imagem serve para todos os perfis — roda numa CPU comum, sem placa de vídeo.",
+        "install.intro": "Escolha seu hardware, copie os comandos. Uma única imagem serve para todos os perfis — roda numa CPU comum, sem placa de vídeo.",
         "install.tab.auto": "Detecção automática",
         "install.copy": "Copiar",
         "install.cta1": "Ver no GitHub",
         "install.cta2": "Documentação de instalação",
         "install.native": "# …ou instale nativamente, sem Docker",
+        "install.mac": "Sem terminal no seu Mac? Com um chip da Apple, use o aplicativo da versão mais recente.",
+        "install.maclink": "Instalar o aplicativo para Mac",
         "install.note.auto": "Detecta automaticamente seu hardware: uma placa de vídeo de 16 GB usa o perfil de 16 GB; sem placa de vídeo, recorre à CPU.",
-        "install.note.legacy": "Somente CPU — nenhuma placa de vídeo necessária. Tudo roda no processador (mais lento, mas funciona em qualquer lugar).",
+        "install.note.legacy": "Nenhuma placa de vídeo necessária: a pontuação, os rostos e a busca rodam no processador, mais devagar. Legendas, críticas escritas e tags geradas por IA exigem uma placa de 12 GB ou mais.",
         "install.note.8gb": "Para uma placa de vídeo NVIDIA de 6 a 11,5 GB. Requer o NVIDIA Container Toolkit.",
         "install.note.12gb": "Para uma placa de vídeo NVIDIA de 12 GB (11,5 a 14 GB) — os mesmos modelos poderosos de compreensão de fotos que com 16 GB, distribuídos em mais passagens. Requer o NVIDIA Container Toolkit.",
         "install.note.16gb": "Para uma placa de vídeo NVIDIA de cerca de 16 GB — libera os modelos de compreensão de fotos mais poderosos. Requer o NVIDIA Container Toolkit.",
@@ -2864,14 +2889,16 @@ python viewer.py</pre>
         "tools.c2.li5": "一键自动选片，并提供安全的试运行预览",
         "tools.c2.li6": "把包围曝光与全景／HDR 照片组整组保留，不会在选片时拆散",
         "install.h2": "使用 Docker 快速开始",
-        "install.intro": "选择你的硬件，复制两行命令。一个镜像适配所有配置档——在没有显卡的普通 CPU 上也能运行。",
+        "install.intro": "选择你的硬件，复制命令。一个镜像适配所有配置档——在没有显卡的普通 CPU 上也能运行。",
         "install.tab.auto": "自动检测",
         "install.copy": "复制",
         "install.cta1": "在 GitHub 上查看",
         "install.cta2": "安装文档",
         "install.native": "# …或者不用 Docker，直接原生安装",
+        "install.mac": "不想在 Mac 上用终端？搭载 Apple 芯片的 Mac 可以使用最新版本中的应用。",
+        "install.maclink": "安装 Mac 应用",
         "install.note.auto": "自动检测你的硬件：16 GB 显卡使用 16 GB 配置档；没有显卡则回退到 CPU。",
-        "install.note.legacy": "仅使用 CPU——无需显卡。全部运算都在处理器上完成（速度较慢，但哪里都能跑）。",
+        "install.note.legacy": "无需显卡：评分、人脸和搜索都在处理器上运行，只是较慢。文字说明、点评和 AI 生成的标签需要 12 GB 或以上的显卡。",
         "install.note.8gb": "适用于 6–11.5 GB 的 NVIDIA 显卡。需要 NVIDIA Container Toolkit。",
         "install.note.12gb": "适用于 12 GB（11.5–14 GB）的 NVIDIA 显卡——与 16 GB 相同的强大照片理解模型，分更多轮运行。需要 NVIDIA Container Toolkit。",
         "install.note.16gb": "适用于约 16 GB 的 NVIDIA 显卡——可解锁最强的照片理解模型。需要 NVIDIA Container Toolkit。",
