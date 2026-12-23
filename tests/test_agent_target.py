@@ -14,7 +14,8 @@ from PIL import Image
 
 from api import config as api_config
 from api.agent.target import view_filters
-from tests.conftest import _TEST_DB_FILE, AGENT_DIR, intercept_internal_call
+from db.thumbnails import save_thumbnails
+from tests.conftest import _TEST_DB_FILE, AGENT_DIR, agent_db, intercept_internal_call
 from tests import test_agent_write
 
 # The on-disk library of test_agent_write, reused as fixtures (the nonce tests need real files).
@@ -115,6 +116,23 @@ class TestPathsSelection:
         assert added["ok"], added
         tagged = env.call(token, "add_tags", {"tags": ["picked"], "target": "selection"})
         assert tagged["ok"] and tagged["data"]["target"]["count"] == 2
+
+    @pytest.mark.parametrize("tool, change, column", [
+        ("set_location", {"latitude": 1.5, "longitude": 2.5}, "gps_manually_set"),
+        ("set_capture_dates", {"set_date": "2026-01-02 03:04:05"}, "date_manually_set")])
+    def test_places_and_dates_take_the_selection(self, setup, tool, change, column):
+        """Preview and real run both read the tab's selection and say so."""
+        agent_db("UPDATE photos SET date_taken = NULL, gps_latitude = NULL, gps_longitude = NULL WHERE path LIKE ?", PFX + "%")
+        env, token, _ = setup(paths_selection(PATHS[:2]))
+        request = {"target": "selection", "tab_id": "tab-1", **change}
+        preview = env.call(token, tool, request)["data"]
+        done = env.call(token, tool, {**request, "dry_run": False, "confirm": preview["confirm"]})
+        assert done["ok"], done
+        assert (preview["would_change"], done["data"]["affected"]) == (2, 2)
+        assert preview["target"] == done["data"]["target"] == {
+            "source": "tab_selection", "tab_id": "tab-1", "scope": "paths", "count": 2}
+        assert agent_db(f"SELECT path FROM photos WHERE {column} = 1 AND path LIKE ? ORDER BY path", PFX + "%") == [
+            (path,) for path in PATHS[:2]]
 
 
 class TestViewSelection:
@@ -531,7 +549,7 @@ class TestReadToolsTakeTheSelection:
         shot = BytesIO()
         Image.new("RGB", (32, 24), (200, 30, 30)).save(shot, format="JPEG")
         conn = sqlite3.connect(_TEST_DB_FILE.name)
-        conn.execute("UPDATE photos SET thumbnail = ? WHERE path = ?", (shot.getvalue(), PATHS[5]))
+        save_thumbnails(conn, [(PATHS[5], shot.getvalue())])
         conn.commit()
         conn.close()
         env, token, _ = setup(paths_selection(PATHS[5:6]))

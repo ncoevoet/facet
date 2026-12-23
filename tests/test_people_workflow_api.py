@@ -256,6 +256,41 @@ def _vector(*head):
     return vector.tobytes()
 
 
+def test_the_persons_list_gives_one_person_by_id(regular_client, seed_people):
+    """Unlike ``search``, which also finds the digits in somebody else's name."""
+    anna = seed_people.person("Anna", is_hidden=1)
+    other = seed_people.person(f"Room {anna}")
+
+    def found(**query):
+        return [p["id"] for p in regular_client.get("/api/persons", params=query).json()["persons"]]
+    assert set(found(search=str(anna), include_hidden=True)) >= {anna, other}
+    assert found(person_id=anna, include_hidden=True) == [anna]
+    assert found(person_id=anna) == []
+    assert regular_client.get("/api/persons", params={"person_id": 2 ** 63}).status_code == 422
+
+
+def test_only_the_list_of_one_person_carries_the_digest_of_their_faces(regular_client, seed_people):
+    anna = seed_people.person("Anna")
+    seed_people.person("Bob")
+    listed = regular_client.get("/api/persons", params={"per_page": 200}).json()["persons"]
+    assert listed and not any("faces_digest" in p for p in listed)
+    alone = regular_client.get("/api/persons", params={"person_id": anna}).json()["persons"]
+    assert [bool(p["faces_digest"]) for p in alone] == [True]
+
+
+def test_unassigning_several_faces_leaves_the_invisible_ones(edition_client, seed_people):
+    anna = seed_people.person("Anna")
+    mine = seed_people.face(seed_people.photo(MINE, "mine.jpg"), anna)
+    theirs = seed_people.face(seed_people.photo(THEIRS, "theirs.jpg"), anna)
+    with _multi_user({"test": [MINE]}):
+        resp = edition_client.post("/api/faces/unassign", json={"face_ids": [mine, theirs], "refuse_last_face": True})
+    assert resp.status_code == 200, resp.text
+    assert [(r["face_id"], r["outcome"]) for r in resp.json()["results"]] == [(mine, "unassigned"), (theirs, "not_found")]
+    assert _person_row(anna) == (1, theirs)
+    for face_ids in ([], [0], [2 ** 63], list(range(1, 502))):
+        assert edition_client.post("/api/faces/unassign", json={"face_ids": face_ids}).status_code == 422
+
+
 def test_possible_faces_unnamed_scope_through_rest(regular_client, seed_people):
     target = seed_people.person("Anna")
     unnamed = seed_people.person(None)

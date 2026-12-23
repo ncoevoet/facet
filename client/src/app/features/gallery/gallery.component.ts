@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
@@ -73,7 +74,7 @@ import { PhotoTooltipComponent } from './photo-tooltip.component';
 import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/confirm-dialog.component';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { CardActionsService } from './card-actions.service';
-import { SlideshowComponent } from './slideshow.component';
+import { LazySlideshowComponent } from './lazy-slideshow.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { GalleryPhotoMenuComponent, PhotoMenuAction, PhotoMenuActionEvent, isSheetAction } from './gallery-photo-menu.component';
 import type { SheetAction } from './gallery-actions-sheet.component';
@@ -83,8 +84,9 @@ import {
   GalleryRow, aspectOf, buildGridRows, buildMosaicRows, buildListRows, metadataRowHeight,
   gridColumnCount, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
 } from './gallery-rows.util';
+import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
-import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode } from './gallery-filters.util';
+import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
@@ -114,6 +116,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 @Component({
   selector: 'app-gallery',
   imports: [ControlPopoverComponent,
+    FirstScanHintComponent,
     MovableToolbarDirective,
     NgTemplateOutlet,
     MatSidenavModule,
@@ -136,7 +139,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     PhotoSetKindLabelPipe,
     MatSnackBarModule,
     PhotoTooltipComponent,
-    SlideshowComponent,
+    LazySlideshowComponent,
     GalleryFilterSidebarComponent,
     GalleryViewControlsComponent, GalleryCriteriaComponent,
     PhotoCardComponent,
@@ -241,7 +244,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         @if (detailsRailVisible()) {
           <!-- Deselect stays put above the scrolling details; the tooltip
                background covers the whole rail instead of a rounded card. -->
-          <div class="flex flex-col h-full bg-[var(--facet-tooltip-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
+          <div class="flex flex-col h-full bg-[var(--facet-rail-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
                (focusout)="onGridFocusOut($event)">
             <header class="flex items-center gap-2 px-4 py-2 border-b border-[var(--mat-sys-outline-variant)] shrink-0">
               <div class="min-w-0 flex-1">
@@ -431,6 +434,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
               <div class="flex gap-[8px] mb-[8px]" [class.items-start]="naturalGridFit()" [style.height.px]="row.height">
                 @for (photo of row.photos; track photo.path; let i = $index) {
                   <app-photo-card
+                [clickOpens]="!selectingPhotos()"
                 [collapsedSetKinds]="collapsedSetKinds()"
                 [burstFramesVisible]="burstFramesVisible()"
                     [tabStop]="photo.path === tabStopPath()"
@@ -444,6 +448,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                     [hideDetails]="rowCardHideDetails()"
                     [mosaicMode]="effectiveGalleryMode() === 'mosaic'"
                     [listMode]="listMode()"
+                    [inAlbum]="inAlbumScope()"
                     [attr.aria-setsize]="listMode() ? store.photos().length : null"
                     [attr.aria-posinset]="listMode() ? row.startIndex + i + 1 : null"
                     [config]="store.config()"
@@ -502,6 +507,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
             >
               @for (photo of store.photos(); track photo.path; let i = $index) {
                 <app-photo-card
+                  [clickOpens]="!selectingPhotos()"
                   [collapsedSetKinds]="collapsedSetKinds()"
                   [burstFramesVisible]="burstFramesVisible()"
                   [tabStop]="photo.path === tabStopPath()"
@@ -515,6 +521,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                   [naturalFit]="naturalGridFit()"
                   [hideDetails]="effectiveHideDetails()"
                   [listMode]="listMode()"
+                  [inAlbum]="inAlbumScope()"
                   [style.height.px]="listMode() ? listRowHeight() : null"
                   [attr.aria-setsize]="listMode() ? store.photos().length : null"
                   [attr.aria-posinset]="listMode() ? i + 1 : null"
@@ -567,6 +574,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                 <div class="flex gap-[8px]">
                   @for (photo of row.photos; track photo.path; let i = $index) {
                     <app-photo-card
+                  [clickOpens]="!selectingPhotos()"
                   [collapsedSetKinds]="collapsedSetKinds()"
                   [burstFramesVisible]="burstFramesVisible()"
                       [tabStop]="photo.path === tabStopPath()"
@@ -661,18 +669,20 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 
         <!-- Empty state -->
         @if (!store.loading() && !store.loadError() && store.photos().length === 0 && store.total() === 0) {
-          <div class="flex flex-col items-center justify-center gap-4 p-16 opacity-60">
-            <mat-icon class="!text-6xl !w-16 !h-16">photo_library</mat-icon>
-            <p class="text-lg">{{ I18N.gallery.no_photos | translate }}</p>
+          <div class="flex flex-col items-center justify-center gap-4 p-16 @max-[639px]:px-4">
+            <mat-icon class="!text-6xl !w-16 !h-16 opacity-60">photo_library</mat-icon>
+            <p class="text-lg opacity-60">{{ I18N.gallery.no_photos | translate }}</p>
             @if (store.activeFilterCount()) {
               <button mat-stroked-button (click)="store.resetFilters()">
                 {{ I18N.gallery.reset_filters | translate }}
               </button>
             } @else if (scan.canLaunch()) {
-              <button mat-flat-button color="primary" (click)="openScanLauncher()">
+              <button mat-flat-button color="primary" id="gallery-scan" (click)="openScanLauncher()">
                 <mat-icon>add_photo_alternate</mat-icon>
                 {{ I18N.scan.get_started | translate }}
               </button>
+            } @else if (showFirstScanHint()) {
+              <app-first-scan-hint />
             }
           </div>
         }
@@ -1017,7 +1027,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 
     <!-- Slideshow overlay -->
     @if (store.slideshowActive()) {
-      <app-slideshow
+      <app-lazy-slideshow
         [photos]="store.photos()"
         [hasMore]="store.hasMore()"
         [loading]="store.loading()"
@@ -1062,7 +1072,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
       (closed)="onPhotoMenuClosed($event)"
     />
   `,
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'block h-full',
     '(focusin)': 'saveCurrentHistoryPosition()',
@@ -1091,6 +1101,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly i18n = inject(I18nService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly comparisonSession = inject(ComparisonSessionService);
   private readonly albumService = inject(AlbumService);
   private readonly photoActions = inject(PhotoActionsService);
@@ -1349,6 +1360,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   );
 
   readonly listMode = computed(() => this.effectiveGalleryMode() === 'list');
+  protected readonly inAlbumScope = computed(() => inAlbum(this.store.filters()));
   protected readonly showSelectionIndicators = computed(() =>
     this.selectionAffordance() || (this.selectingPhotos() && !this.isDesktop()),
   );
@@ -2221,10 +2233,14 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (!current()) return;
       this.awaitingInitialScope = false;
       // Photos first — a slow filter-option endpoint must never hold back the grid
-      await this.store.loadPhotos(current);
+      const firstPage = this.store.loadPhotos(current);
+      // The sidebar's type list is on screen with the grid, and only now are the hide toggles it counts under known.
+      void this.store.loadTypeCounts();
+      await firstPage;
       if (!current()) return;
       this.store.initializing.set(false);
-      this.refreshSideData();
+      void this.store.loadFilterOptions();
+      void this.followRunningScan(current);
       await this.restoreHistoryPosition();
       if (!current()) return;
       // IntersectionObserver fires too early before DOM paint — defer recheck
@@ -2832,7 +2848,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   protected async openStack(photo: Photo): Promise<void> {
-    if (!photo.stack_id || this.parked || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
+    if (!photo.stack_id) return;
     this.downloadPhoto(photo);
   }
 
@@ -2846,6 +2862,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   protected downloadPhoto(photo: Photo): void {
+    if (this.parked || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
     this.router.navigate(['/photo'], {
       queryParams: { path: photo.path },
       state: { photo, photoSession: this.photoSession },
@@ -2854,7 +2871,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** Open the mobile bulk-actions bottom sheet and dispatch the chosen action. */
   protected async openActionsSheet(): Promise<void> {
-    const { GalleryActionsSheetComponent } = await import('./gallery-actions-sheet.component');
+    const loadedAction = await this.loadAction(() => import('./gallery-actions-sheet.component'));
+    if (!loadedAction) return;
+    const { GalleryActionsSheetComponent } = loadedAction;
     const ref = this.bottomSheet.open(GalleryActionsSheetComponent, {
       data: {
         count: this.selectionCount(),
@@ -2912,11 +2931,27 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
 
+  /** An empty listing of the whole library, on a single-user install whose scan button is off or still locked. */
+  protected readonly showFirstScanHint = computed(() => {
+    const filters = this.store.filters();
+    return !this.auth.isMultiUser() && this.store.pinnedPaths() === null && !this.store.hiddenSummary().total
+      && !inAlbum(filters) && !filters.similar_to && !filters.semanticQuery && !filters.path_prefix;
+  });
+
   async openScanLauncher(): Promise<void> {
     if (await this.scan.openLauncher()) {
       await this.store.loadTypeCounts();
       await this.store.reloadPhotos();
     }
+  }
+
+  /** An empty library while a scan the viewer started runs (the first scan, or one from another
+   *  tab or the macOS menu bar) shows that scan's progress instead of "No photos found"; the launcher
+   *  reloads the grid when the scan finishes. */
+  private async followRunningScan(current: () => boolean): Promise<void> {
+    if (this.store.total() !== 0 || this.store.loadError() || this.store.activeFilterCount()
+      || this.store.currentAlbum() || !this.scan.canLaunch()) return;
+    if (await this.scan.isRunning() && current()) await this.openScanLauncher();
   }
 
 

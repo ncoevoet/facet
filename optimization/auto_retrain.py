@@ -252,9 +252,10 @@ def _run_retrain(db_path, scope, pending=0):
                 "learned_scores unchanged.", scope,
             )
         else:
+            accuracy = result.get("cv_accuracy")  # None after a prior-only write
             logger.info(
-                "Auto-retrain (scope=%s) wrote %s learned_scores (held-out %.1f%%).",
-                scope, result.get("written"), result.get("cv_accuracy", 0.0),
+                "Auto-retrain (scope=%s) wrote %s learned_scores (%s).", scope, result.get("written"),
+                "accuracy not measured" if accuracy is None else f"held-out {accuracy:.1f}%",
             )
         # Culling confirms accumulate source='culling' pairs; refresh the keeper
         # head on the same trigger (best-effort — its own gate is intact).

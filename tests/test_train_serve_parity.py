@@ -85,8 +85,8 @@ def served(tmp_path, cfg_path):
     captured = {}
     real = Facet.calculate_aggregate_logic
 
-    def spy(self, m, config=None):
-        result = real(self, m, config)
+    def spy(self, m, config=None, category=None):
+        result = real(self, m, config, category)
         captured[m['path']] = (dict(m), result[1])
         return result
 
@@ -110,7 +110,7 @@ class TestMetricVectorIsTheServedVector:
             for path, (served_row, category) in captured.items():
                 stored = dict(conn.execute("SELECT * FROM photos WHERE path = ?", (path,)).fetchone())
                 got = opt._metric_vector(stored, category)
-                vec = build_metric_vector(served_row, cfg, category)
+                vec = build_metric_vector(served_row, cfg)
                 want = [max(0.0, min(10.0, vec.get(c, 0.0))) for c in opt.SCORE_COMPONENTS]
                 for comp, g, w in zip(opt.SCORE_COMPONENTS, got, want):
                     assert g == pytest.approx(w, abs=1e-3), f'{comp} on {path} ({category})'
@@ -131,7 +131,7 @@ class TestMetricVectorIsTheServedVector:
         idx = opt.SCORE_COMPONENTS.index
         assert vec[idx('eye_sharpness')] == pytest.approx(served_row['eye_sharpness'], abs=1e-3)
         assert vec[idx('tech_sharpness')] == pytest.approx(
-            build_metric_vector(served_row, opt.cfg, captured[path][1])['tech_sharpness'], abs=1e-3)
+            build_metric_vector(served_row, opt.cfg)['tech_sharpness'], abs=1e-3)
         assert vec[idx('color')] == pytest.approx(served_row['color_score'], abs=1e-3)
 
     def test_without_a_snapshot_the_stored_columns_are_what_is_served(self, tmp_path, cfg_path):

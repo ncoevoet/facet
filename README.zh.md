@@ -4,6 +4,8 @@
 
 Facet 是一款本地的照片分析与选片引擎。它从美观度到人脸清晰度，在 9 个维度上为每张照片评分，然后让你通过网页照片库浏览、选片和整理。一切都在你自己的机器上运行，无需云服务、账号或 API 密钥。
 
+Facet 会关闭 Hugging Face 各库、ONNX Runtime、OpenVINO 以及 Angular CLI（用于构建网页客户端）的使用情况统计。已设置的值只有在允许统计时才会保留：`HF_HUB_DISABLE_TELEMETRY` 和 `ORT_DISABLE_TELEMETRY` 为 `0`、`false`、`no` 或 `off`，`OPENVINO_TELEMETRY_OPTOUT` 仅为 `0`。在 Windows 上，ONNX Runtime 只允许 Facet 屏蔽非必要事件：启动事件仍可能被写入，是否发送由 Windows 的诊断数据设置决定。Facet 仍会连接 Hugging Face、GitHub、Google 等主机下载模型，加载模型时也可能再次访问 Hugging Face。
+
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688)
@@ -199,8 +201,10 @@ Facet 会为本地照片库评分、排序和选片，并提供一个照片库�
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # 打开 .env，把 PHOTOS_DIR 设为你的照片文件夹
-docker compose up -d      # 然后打开 http://localhost:5000
+cp .env.example .env                                              # 打开 .env，把 PHOTOS_DIR 设为你的照片文件夹
+docker compose up -d --wait                                       # 启动 Facet
+docker compose exec -u facet facet python facet.py /data/photos   # 为照片评分，然后打开 http://localhost:5000
+docker compose logs facet                                         # 显示用于解锁编辑的密码
 ```
 
 有 NVIDIA 显卡？请使用
@@ -218,6 +222,8 @@ python viewer.py                       # 照片库 → http://localhost:5000
 ```
 
 > **macOS：**控制中心的“隔空播放接收器”默认占用 5000 端口。如果看到 “Address already in use”，请运行 `python viewer.py --port 5001`。
+>
+> **没有终端的 Mac：**[macOS 应用](docs/zh/INSTALLATION.md#macos-应用)会完成 Facet 的设置，并让它常驻菜单栏。
 
 完整指南：**[安装](docs/zh/INSTALLATION.md)**——按硬件区分的配置说明、首次运行时的
 下载内容，以及[依赖冲突排查](docs/zh/INSTALLATION.md#排查依赖冲突)。

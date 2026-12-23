@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+from api.db_helpers import KEEP_WHOLE_SET_KINDS
 from api.models.culling import BurstGroupsResponse
 from api.routers.burst_culling import (
     _CULLING_GROUP_BY,
@@ -72,14 +73,17 @@ class TestComputeBurstScore:
         assert score_ok - score_blink == pytest.approx(1.5)
 
     def test_none_values_treated_as_zero(self):
+        # All zero except is_blink: NULL means the face pass failed (unknown),
+        # so the blink term is skipped instead of crediting eyes-open.
         photo = {'aggregate': None, 'aesthetic': None, 'tech_sharpness': None, 'is_blink': None}
         score = _compute_burst_score(photo)
-        # All zero except blink_score = 10 (not blinked) * 0.15 = 1.5
-        assert score == pytest.approx(1.5)
+        assert score == pytest.approx(0.0)
 
     def test_missing_keys_treated_as_zero(self):
+        # A missing/NULL is_blink means the face pass never scored it: the
+        # blink term is skipped (unknown), not credited as eyes-open.
         score = _compute_burst_score({})
-        assert score == pytest.approx(1.5)
+        assert score == pytest.approx(0.0)
 
 
 class TestFormatGroup:
@@ -530,6 +534,14 @@ class TestCullingGroupsEndpoint:
         similar_count.assert_not_called()
 
 
+@pytest.fixture()
+def single_user_mode(monkeypatch):
+    from api import config
+
+    # Keep the visibility helper real even when a confirm lazily imports logical_culling.
+    monkeypatch.setitem(config._FULL_CONFIG, 'users', {})
+
+
 class TestConfirmBracketGroup:
     """The bracket branch of POST /api/culling-groups/confirm.
 
@@ -559,7 +571,7 @@ class TestConfirmBracketGroup:
         return conn
 
     @pytest.fixture()
-    def client(self):
+    def client(self, single_user_mode):
         from fastapi.testclient import TestClient
         from api import create_app
         from api.auth import get_optional_user, require_edition, CurrentUser
@@ -573,11 +585,7 @@ class TestConfirmBracketGroup:
 
     @staticmethod
     def _confirm(client, conn, body):
-        with (
-            mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-            mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
-        ):
+        with mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)):
             return client.post("/api/culling-groups/confirm", json={
                 "group_id": 1, "type": "bracket", **body,
             })
@@ -670,11 +678,7 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
 
     @staticmethod
     def _confirm(client, conn, body):
-        with (
-            mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-            mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
-        ):
+        with mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)):
             return client.post("/api/culling-groups/confirm", json={
                 "group_id": 7, "type": "burst", **body,
             })
@@ -708,16 +712,13 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
             "AND COALESCE(burst_reviewed, 0) = 0").fetchone()[0]
         assert unreviewed == 0
 
-    def test_a_mixed_group_is_still_culled_as_competing_takes(self, client):
-        """Only an unmixed set gets the group-wide no-pairs treatment.
+    def test_a_mixed_group_never_decides_its_set_frames(self, client):
+        """A mixed body still reaches `select_burst_photos`, which leaves the set alone.
 
-        A burst that merely contains a panorama frame still reaches
-        `select_burst_photos` -- it is not routed to `_confirm_sequence_group`
-        -- so the group as a whole still resolves keep/reject exactly like an
-        ordinary burst, and saying otherwise would tell the user not to choose
-        where choosing is exactly what is left to do. The panorama frame's own
-        protection from comparison pairs is a separate, narrower guarantee --
-        see test_sequence_member_is_excluded_from_pairs_but_ordinary_members_still_pair.
+        The feeds no longer put a set frame in a burst (issue #584), but a stale
+        client or an assistant can still name one. Only the ordinary member is
+        decided; the panorama frames keep whatever state they had, so a set is
+        never split one tile at a time.
         """
         conn = self._db()
         conn.execute("INSERT INTO photos (path, filename, sequence_kind, burst_group_id) "
@@ -726,15 +727,15 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
         resp = self._confirm(client, conn, {
             "paths": self._SWEEP + ["/other.jpg"], "keep_paths": ["/s1.jpg"]})
         assert resp.status_code == 200
-        assert resp.json() == {'status': 'ok', 'kept': 1, 'rejected': 3}
-        assert self._rejected(conn) == {"/s0.jpg", "/s2.jpg", "/other.jpg"}
+        assert resp.json() == {'status': 'ok', 'kept': 0, 'rejected': 1}
+        assert self._rejected(conn) == {"/other.jpg"}
 
     def test_sequence_member_is_excluded_from_pairs_but_ordinary_members_still_pair(self, client):
-        """A mixed group's sequence-kind frame stays out of comparisons entirely,
+        """A mixed group's sequence-kind frame stays out of the decision and of comparisons,
 
-        win or lose, while two ordinary members choosing between each other
-        still records a pair -- that comparison says nothing about how the set
-        was shot, unlike one panorama tile beating another.
+        while two ordinary members choosing between each other still record a
+        pair -- that comparison says nothing about how the set was shot, unlike
+        one panorama tile beating another.
         """
         conn = self._db()
         conn.execute("INSERT INTO photos (path, filename, sequence_kind, burst_group_id) "
@@ -747,7 +748,7 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
             "keep_paths": ["/other_a.jpg"],
         })
         assert resp.status_code == 200
-        assert self._rejected(conn) == {"/s0.jpg", "/s1.jpg", "/s2.jpg", "/other_b.jpg"}
+        assert self._rejected(conn) == {"/other_b.jpg"}
         rows = conn.execute(
             "SELECT photo_a_path, photo_b_path, winner FROM comparisons").fetchall()
         assert len(rows) == 1
@@ -758,8 +759,7 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
     # Inherited from TestConfirmBracketGroup but not applicable to a
     # burst-typed feed: a present-but-different-kind path never reaches the
     # per-path skip logic here -- it makes the group mixed instead, which
-    # test_a_mixed_group_is_still_culled_as_competing_takes above already
-    # covers.
+    # test_a_mixed_group_never_decides_its_set_frames above already covers.
     #
     # `test_empty_paths_is_rejected_as_a_bad_request` used to need the same
     # treatment: before `CullingConfirmBody.paths` carried `Field(min_length=1)`,
@@ -775,7 +775,7 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
     def test_an_unknown_path_is_skipped_not_rejected(self, client):
         """An unmatched path is invisible to `_keep_whole_kind_for`, not mixed.
 
-        Unlike a present-but-different-kind path (test_a_mixed_group above),
+        Unlike a present-but-different-kind path (test_a_mixed_group_never_decides_its_set_frames above),
         a path absent from the DB contributes no row to the kind lookup, so
         the group still resolves to the single 'panorama' kind and reaches
         `_confirm_sequence_group`, which is where the per-path skip actually
@@ -807,15 +807,15 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
             "AND COALESCE(burst_reviewed, 0) = 0").fetchone()[0]
         assert unreviewed == 3
 
-    def test_a_mixed_group_with_empty_keep_paths_rejects_the_whole_group(self, client):
+    def test_a_mixed_group_with_empty_keep_paths_rejects_every_ordinary_member(self, client):
         """Empty `keep_paths` legitimately means "reject all of these".
 
         The defect the guard above closes is an empty `paths`, not an empty
         `keep_paths` -- with a non-empty `paths` this still reaches
         `select_burst_photos` (via the mixed-kind group used by
-        `test_a_mixed_group_is_still_culled_as_competing_takes` above) and
-        rejects the whole group, exactly as an explicit "keep nothing"
-        selection should.
+        `test_a_mixed_group_never_decides_its_set_frames` above) and rejects
+        every ordinary member, exactly as an explicit "keep nothing" selection
+        should. The set frames stay untouched (issue #584).
         """
         conn = self._db()
         conn.execute("INSERT INTO photos (path, filename, sequence_kind, burst_group_id) "
@@ -824,8 +824,8 @@ class TestConfirmPanoramaServedAsBurst(TestConfirmBracketGroup):
         resp = self._confirm(client, conn, {
             "paths": self._SWEEP + ["/other.jpg"], "keep_paths": []})
         assert resp.status_code == 200
-        assert resp.json() == {'status': 'ok', 'kept': 0, 'rejected': 4}
-        assert self._rejected(conn) == {"/s0.jpg", "/s1.jpg", "/s2.jpg", "/other.jpg"}
+        assert resp.json() == {'status': 'ok', 'kept': 0, 'rejected': 1}
+        assert self._rejected(conn) == {"/other.jpg"}
 
 
 class TestConfirmSimilarWithSequenceMember:
@@ -879,8 +879,9 @@ class TestConfirmSimilarWithSequenceMember:
             "keep_paths": ["/other.jpg"],
         })
         assert resp.status_code == 200
+        # The set frames are left undecided rather than rejected (issue #584).
         assert {r['path'] for r in conn.execute(
-            "SELECT path FROM photos WHERE is_rejected = 1").fetchall()} == {"/s0.jpg", "/s1.jpg"}
+            "SELECT path FROM photos WHERE is_rejected = 1").fetchall()} == set()
         assert conn.execute("SELECT COUNT(*) FROM comparisons").fetchone()[0] == 0
 
     def test_two_ordinary_photos_still_record_a_pair_via_similar_feed(self, client, tmp_path):
@@ -962,8 +963,9 @@ class TestConfirmSceneWithSequenceMember:
             "keep_paths": ["/other.jpg"],
         })
         assert resp.status_code == 200
+        # The set frames are left undecided rather than rejected (issue #584).
         assert {r['path'] for r in conn.execute(
-            "SELECT path FROM photos WHERE is_rejected = 1").fetchall()} == {"/k0.jpg", "/k1.jpg"}
+            "SELECT path FROM photos WHERE is_rejected = 1").fetchall()} == set()
         assert conn.execute("SELECT COUNT(*) FROM comparisons").fetchone()[0] == 0
 
 
@@ -1420,7 +1422,7 @@ class TestCullingGroupsMemoAcrossConfirm:
     confirm just changed: every later GET would be served it until the TTL ran out.
     """
 
-    def test_a_confirm_during_a_get_is_not_undone_by_the_memo(self, tmp_path):
+    def test_a_confirm_during_a_get_is_not_undone_by_the_memo(self, tmp_path, single_user_mode):
         import threading
         from fastapi.testclient import TestClient
         from api import create_app
@@ -1470,10 +1472,6 @@ class TestCullingGroupsMemoAcrossConfirm:
         try:
             with (
                 mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
-                mock.patch("api.routers.burst_culling.get_visibility_clause",
-                           return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=False),
                 mock.patch("api.routers.burst_culling._fetch_unreviewed_burst_groups",
                            side_effect=fetch_bursts),
                 mock.patch("api.routers.burst_culling.attach_keeper_probs"),
@@ -1556,7 +1554,18 @@ class TestCullingGroupsUserMarks:
             for key in self.MARK_KEYS:
                 assert type(photo[key]) is int, (key, photo[key])
 
-    def test_multi_user_reads_user_preferences_not_the_photos_columns(self, client):
+    @pytest.fixture()
+    def multi_user_client(self, client, monkeypatch):
+        from api import config
+
+        # A lazy import of logical_culling would retain a patched visibility helper
+        # after the test. Scope the real user to the seeded photos instead.
+        monkeypatch.setitem(config._FULL_CONFIG, 'users', {
+            'cgmarks-user': {'directories': [self.PREFIX]},
+        })
+        return client
+
+    def test_multi_user_reads_user_preferences_not_the_photos_columns(self, multi_user_client):
         from tests.conftest import _TEST_DB_FILE
         path = self.PREFIX + "c.jpg"
         conn = sqlite3.connect(_TEST_DB_FILE.name)
@@ -1565,13 +1574,7 @@ class TestCullingGroupsUserMarks:
         conn.commit()
         conn.close()
         try:
-            with (
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            ):
-                photos = self._photos(client)
+            photos = self._photos(multi_user_client)
         finally:
             conn = sqlite3.connect(_TEST_DB_FILE.name)
             conn.execute("DELETE FROM user_preferences WHERE photo_path LIKE ?", (self.PREFIX + "%",))
@@ -1582,28 +1585,22 @@ class TestCullingGroupsUserMarks:
         # The photos-table values (a rejected, b favourite) belong to nobody in multi-user mode.
         assert (photos[self.PREFIX + "a.jpg"]["is_rejected"], photos[self.PREFIX + "b.jpg"]["star_rating"]) == (0, 0)
 
-    def test_keep_marks_are_per_user_and_refreshed_after_a_cached_fetch(self, client):
+    def test_keep_marks_are_per_user_and_refreshed_after_a_cached_fetch(self, multi_user_client):
         from tests.conftest import _TEST_DB_FILE
         path = self.PREFIX + "c.jpg"
         conn = sqlite3.connect(_TEST_DB_FILE.name)
         try:
-            with (
-                mock.patch("api.db_helpers.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.is_multi_user_enabled", return_value=True),
-                mock.patch("api.routers.burst_culling.get_visibility_clause", return_value=("1=1", [])),
-                mock.patch("api.db_helpers.get_visibility_clause", return_value=("1=1", [])),
-            ):
-                conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('other-user', ?, 1)", (path,))
-                conn.commit()
-                before = self._photos(client)
-                assert before[path]["is_kept"] == 0
-                assert before[self.PREFIX + "b.jpg"]["is_kept"] == 0
-                conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('cgmarks-user', ?, 1)", (path,))
-                conn.commit()
-                assert self._photos(client)[path]["is_kept"] == 1
-                conn.execute("UPDATE user_preferences SET is_kept = 0 WHERE user_id = 'cgmarks-user' AND photo_path = ?", (path,))
-                conn.commit()
-                assert self._photos(client)[path]["is_kept"] == 0
+            conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('other-user', ?, 1)", (path,))
+            conn.commit()
+            before = self._photos(multi_user_client)
+            assert before[path]["is_kept"] == 0
+            assert before[self.PREFIX + "b.jpg"]["is_kept"] == 0
+            conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_kept) VALUES ('cgmarks-user', ?, 1)", (path,))
+            conn.commit()
+            assert self._photos(multi_user_client)[path]["is_kept"] == 1
+            conn.execute("UPDATE user_preferences SET is_kept = 0 WHERE user_id = 'cgmarks-user' AND photo_path = ?", (path,))
+            conn.commit()
+            assert self._photos(multi_user_client)[path]["is_kept"] == 0
         finally:
             conn.execute("DELETE FROM user_preferences WHERE photo_path LIKE ?", (self.PREFIX + "%",))
             conn.commit()
@@ -1625,6 +1622,7 @@ class TestLegacyNullBurstReviewed:
     def _legacy_db(tmp_path):
         conn = _real_schema_db(tmp_path)
         conn.execute("DROP INDEX IF EXISTS idx_burst_reviewed")
+        conn.execute("DROP INDEX IF EXISTS idx_burst_members")
         conn.execute("ALTER TABLE photos DROP COLUMN burst_reviewed")
         conn.execute("ALTER TABLE photos ADD COLUMN burst_reviewed INTEGER")
         conn.executemany(
@@ -1653,3 +1651,278 @@ class TestLegacyNullBurstReviewed:
         conn.execute("UPDATE photos SET burst_reviewed = 1")
         conn.commit()
         assert _query_burst_groups(conn, "1=1", [])[1] == 0
+
+
+class TestSimilarFeedNullBlink:
+    """The similar/scene feeds rank with the same formula as every other feed:
+    a NULL ``is_blink`` (face pass failed or blink not measured) must not be
+    coerced to 0 -- "eyes open" -- before the burst score is computed."""
+
+    def test_null_blink_is_scored_before_the_wire_coercion(self):
+        from api.routers.burst_culling import _fetch_similar_group_photos
+        conn = sqlite3.connect(':memory:')
+        initialize_photo_database(conn)
+        conn.row_factory = sqlite3.Row
+        for path, blink in (('/s/unknown.jpg', None), ('/s/open.jpg', 0)):
+            conn.execute(
+                "INSERT INTO photos (path, filename, aggregate, aesthetic, tech_sharpness, is_blink) "
+                "VALUES (?, ?, 8, 6, 7, ?)", (path, path.rsplit('/', 1)[1], blink))
+        conn.commit()
+        groups = [{'paths': ['/s/unknown.jpg', '/s/open.jpg'], 'best_path': '/s/open.jpg', 'count': 2}]
+        photos = {p['path']: p for p in _fetch_similar_group_photos(conn, groups)[0]}
+        conn.close()
+        raw = {'aggregate': 8, 'aesthetic': 6, 'tech_sharpness': 7}
+        assert photos['/s/unknown.jpg']['burst_score'] == round(_compute_burst_score({**raw, 'is_blink': None}), 2)
+        assert photos['/s/open.jpg']['burst_score'] == round(_compute_burst_score({**raw, 'is_blink': 0}), 2)
+        assert photos['/s/unknown.jpg']['burst_score'] < photos['/s/open.jpg']['burst_score']
+        # The response model declares is_blink: int, so the wire value stays 0.
+        assert photos['/s/unknown.jpg']['is_blink'] == 0
+
+
+class TestKeepWholeSetsStayOutOfOrdinaryGroups:
+    """Issue #584: a bracket or panorama frame never sits in a burst, similar or scene group.
+
+    The reporter's shape: one standalone shot plus two three-frame brackets, all
+    one burst. Confirming the brackets as kept in their own feed left the burst
+    unreviewed, so `All` still offered the seven frames as competing takes and
+    its confirm rejected the kept rungs one by one.
+    """
+
+    GID = 584
+    STANDALONE = ("/a.jpg", "/b.jpg")
+    BRACKET_1 = ("/k1-0.jpg", "/k1-1.jpg", "/k1-2.jpg")
+    BRACKET_2 = ("/k2-0.jpg", "/k2-1.jpg", "/k2-2.jpg")
+
+    @pytest.fixture(autouse=True, params=KEEP_WHOLE_SET_KINDS)
+    def _set_kind(self, request):
+        """Every keep-whole kind is held out the same way, so each test runs once per kind."""
+        self.kind = request.param
+
+    def _db(self, tmp_path, standalone=STANDALONE, kept_sets=False):
+        conn = _real_schema_db(tmp_path)
+        for second, path in enumerate(standalone):
+            conn.execute(
+                "INSERT INTO photos (path, filename, date_taken, aggregate, aesthetic, "
+                "tech_sharpness, burst_group_id, is_burst_lead, category) "
+                "VALUES (?, ?, ?, 5.0, 5.0, 5.0, ?, ?, 'default')",
+                (path, path.lstrip('/'), f"2026:12:01 10:00:{second:02d}", self.GID, int(second == 0)))
+        for seq_id, frames in ((1, self.BRACKET_1), (2, self.BRACKET_2)):
+            for rung, path in enumerate(frames):
+                conn.execute(
+                    "INSERT INTO photos (path, filename, date_taken, aggregate, aesthetic, "
+                    "tech_sharpness, burst_group_id, is_burst_lead, sequence_kind, "
+                    "sequence_group_id, sequence_ev_offset, is_kept, category) "
+                    "VALUES (?, ?, ?, 4.0, 4.0, 4.0, ?, 0, ?, ?, ?, ?, 'default')",
+                    (path, path.lstrip('/'), f"2026:12:01 10:01:{seq_id * 10 + rung:02d}",
+                     self.GID, self.kind, seq_id,
+                     (rung - 1) * 2.0 if self.kind == 'bracket' else None, int(kept_sets)))
+        conn.commit()
+        return conn
+
+    def _set_frames(self):
+        return set(self.BRACKET_1 + self.BRACKET_2)
+
+    @pytest.mark.parametrize("exclude_rejected", [False, True])
+    def test_burst_feed_drops_the_set_frames(self, tmp_path, exclude_rejected):
+        from api.routers.burst_culling import _query_burst_groups
+        conn = self._db(tmp_path)
+        groups, total, _ = _query_burst_groups(conn, "1=1", [], exclude_rejected=exclude_rejected)
+        assert [{p['path'] for p in g['photos']} for g in groups] == [set(self.STANDALONE)]
+        assert groups[0]['count'] == 2
+        assert total == 1
+
+    @pytest.mark.parametrize("exclude_rejected", [False, True])
+    def test_a_burst_left_with_one_ordinary_frame_is_no_group(self, tmp_path, exclude_rejected):
+        """Neither listed nor counted: a counted group the list drops pages an empty page."""
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _query_burst_groups
+        conn = self._db(tmp_path, standalone=self.STANDALONE[:1])
+        groups, total, _ = _query_burst_groups(
+            conn, "1=1", [], page=1, per_page=1, exclude_rejected=exclude_rejected)
+        assert (groups, total) == ([], 0)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=exclude_rejected) == 0
+
+    @pytest.mark.parametrize("exclude_rejected", [False, True])
+    def test_the_unreviewed_count_matches_the_feed(self, tmp_path, exclude_rejected):
+        from api.routers.burst_culling import _count_unreviewed_burst_groups
+        conn = self._db(tmp_path)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=exclude_rejected) == 1
+
+    def test_a_lone_ordinary_frame_beside_a_set_lead_is_a_similar_candidate(self, tmp_path):
+        """The burst feed has no group for it, so the similar feed must not skip it as a non-lead."""
+        import struct
+        from api.similarity_groups import compute_similarity_groups
+        conn = self._db(tmp_path, standalone=())
+        conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (self.BRACKET_1[1],))
+        conn.execute(
+            "INSERT INTO photos (path, filename, burst_group_id, is_burst_lead, aggregate, category) "
+            "VALUES ('/lone.jpg', 'lone.jpg', ?, 0, 5.0, 'default')", (self.GID,))
+        conn.execute(
+            "INSERT INTO photos (path, filename, aggregate, category) "
+            "VALUES ('/elsewhere.jpg', 'elsewhere.jpg', 5.0, 'default')")
+        conn.execute("UPDATE photos SET clip_embedding = ?", (struct.pack('3f', 1.0, 0.0, 0.0),))
+        conn.commit()
+        groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [{'/lone.jpg', '/elsewhere.jpg'}]
+
+    def _lone_after_a_rejection(self, tmp_path):
+        """A set frame leads the burst; of its two ordinary mates one is rejected."""
+        import struct
+        conn = self._db(tmp_path, standalone=())
+        conn.execute("UPDATE photos SET is_burst_lead = 1 WHERE path = ?", (self.BRACKET_1[1],))
+        for path, rejected in (('/a.jpg', 0), ('/b.jpg', 1)):
+            conn.execute(
+                "INSERT INTO photos (path, filename, burst_group_id, is_burst_lead, is_rejected, "
+                "aggregate, category) VALUES (?, ?, ?, 0, ?, 5.0, 'default')",
+                (path, path.lstrip('/'), self.GID, rejected))
+        conn.execute(
+            "INSERT INTO photos (path, filename, aggregate, category) "
+            "VALUES ('/elsewhere.jpg', 'elsewhere.jpg', 5.0, 'default')")
+        conn.execute("UPDATE photos SET clip_embedding = ?", (struct.pack('3f', 1.0, 0.0, 0.0),))
+        conn.commit()
+        return conn
+
+    def test_a_frame_whose_only_mate_is_rejected_is_a_similar_candidate(self, tmp_path):
+        """The burst feed hides the rejected mate and so has no group; similar must offer the frame."""
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=True) == 0
+        _, groups = _count_unreviewed_similar_groups(
+            conn, 0.9, None, seed=1, exclude_rejected=True, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [{'/a.jpg', '/elsewhere.jpg'}]
+
+    def test_a_mate_rejected_by_this_user_frees_the_frame_in_multi_user_mode(self, tmp_path, monkeypatch):
+        """Only the caller's own rejections count: photos.is_rejected is not theirs."""
+        from api import config
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        from api.db_helpers import get_visibility_clause
+        monkeypatch.setitem(config._FULL_CONFIG, 'users', {'u1': {'directories': ['/']}, 'u2': {'directories': ['/']}})
+        conn = self._lone_after_a_rejection(tmp_path)
+        conn.execute("UPDATE photos SET is_rejected = 0")
+        conn.execute("INSERT INTO user_preferences (user_id, photo_path, is_rejected) VALUES ('u1', '/b.jpg', 1)")
+        conn.commit()
+        vis_sql, vis_params = get_visibility_clause('u1')
+        assert _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=True, user_id='u1') == 0
+        _, groups = _count_unreviewed_similar_groups(
+            conn, 0.9, 'u1', seed=1, exclude_rejected=True, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [{'/a.jpg', '/elsewhere.jpg'}]
+        assert _count_unreviewed_similar_groups(
+            conn, 0.9, 'u2', seed=1, exclude_rejected=True, use_cache=False) == (0, [])
+
+    def test_a_frame_with_a_rejected_mate_stays_in_its_burst_when_rejected_photos_are_shown(self, tmp_path):
+        from api.routers.burst_culling import _count_unreviewed_burst_groups, _count_unreviewed_similar_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        assert _count_unreviewed_burst_groups(conn, "1=1", [], exclude_rejected=False) == 1
+        assert _count_unreviewed_similar_groups(
+            conn, 0.9, None, seed=1, exclude_rejected=False, use_cache=False) == (0, [])
+
+    def test_burst_non_leads_with_a_burst_group_stay_out_of_similar(self, tmp_path):
+        """The positive control: two ordinary frames still belong to the burst feed alone."""
+        import struct
+        from api.similarity_groups import compute_similarity_groups
+        conn = self._db(tmp_path, standalone=self.STANDALONE + ('/c.jpg',))
+        conn.execute("UPDATE photos SET clip_embedding = ?", (struct.pack('3f', 1.0, 0.0, 0.0),))
+        conn.commit()
+        groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
+        assert groups == []
+
+    def test_similar_candidates_never_include_a_set_frame(self, tmp_path):
+        import struct
+        from api.similarity_groups import compute_similarity_groups
+        conn = self._db(tmp_path)
+        conn.execute("UPDATE photos SET burst_group_id = NULL, clip_embedding = ?",
+                     (struct.pack('3f', 1.0, 0.0, 0.0),))
+        conn.commit()
+        groups = compute_similarity_groups(conn, threshold=0.9, user_id=None, use_cache=False)
+        assert [set(g['paths']) for g in groups] == [set(self.STANDALONE)]
+
+    def test_scene_groups_drop_the_set_frames(self, tmp_path):
+        from api.routers.burst_culling import _fetch_scene_groups
+        conn = self._db(tmp_path)
+        scenes = [
+            {"scene_id": 1, "start": None, "end": None, "count": 8, "best_path": self.BRACKET_1[1],
+             "photos": [{"path": p} for p in self.STANDALONE + self.BRACKET_1 + self.BRACKET_2]},
+            {"scene_id": 2, "start": None, "end": None, "count": 3, "best_path": self.BRACKET_2[1],
+             "photos": [{"path": p} for p in self.BRACKET_2]},
+        ]
+        with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
+            groups = _fetch_scene_groups(conn, exclude_rejected=False)
+        assert len(groups) == 1
+        assert {p['path'] for p in groups[0]['photos']} == set(self.STANDALONE)
+        assert groups[0]['count'] == 2
+        assert groups[0]['best_path'] in self.STANDALONE
+
+    def test_a_scene_whose_other_photo_is_rejected_is_no_group(self, tmp_path):
+        from api.routers.burst_culling import _fetch_scene_groups
+        conn = self._db(tmp_path)
+        conn.execute("UPDATE photos SET is_rejected = 1 WHERE path = ?", (self.STANDALONE[1],))
+        conn.commit()
+        scenes = [{"scene_id": 1, "start": None, "end": None, "count": 2, "best_path": self.STANDALONE[0],
+                   "photos": [{"path": p} for p in self.STANDALONE]}]
+        with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
+            assert _fetch_scene_groups(conn, exclude_rejected=True) == []
+            assert [g['count'] for g in _fetch_scene_groups(conn, exclude_rejected=False)] == [2]
+
+    def test_each_rejected_setting_keeps_its_own_similarity_cache_entry(self, tmp_path):
+        from api.similarity_groups import compute_similarity_groups
+        conn = self._lone_after_a_rejection(tmp_path)
+        conn.execute(
+            "INSERT INTO photos (path, filename, aggregate, category, clip_embedding) "
+            "SELECT '/elsewhere-2.jpg', 'elsewhere-2.jpg', 5.0, 'default', clip_embedding "
+            "FROM photos WHERE path = '/elsewhere.jpg'")
+        conn.commit()
+        for _ in range(2):
+            hiding = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=True)
+            showing = compute_similarity_groups(conn, threshold=0.9, user_id=None, exclude_rejected=False)
+            assert [set(g['paths']) for g in hiding] == [{'/a.jpg', '/elsewhere.jpg', '/elsewhere-2.jpg'}]
+            assert [set(g['paths']) for g in showing] == [{'/elsewhere.jpg', '/elsewhere-2.jpg'}]
+        keys = [r[0] for r in conn.execute("SELECT key FROM stats_cache WHERE key LIKE 'similarity_groups_%'")]
+        assert len(keys) == 2
+
+    def test_a_scene_left_with_one_ordinary_frame_is_no_group(self, tmp_path):
+        from api.routers.burst_culling import _fetch_scene_groups
+        conn = self._db(tmp_path, standalone=self.STANDALONE[:1])
+        scenes = [{"scene_id": 1, "start": None, "end": None, "count": 4, "best_path": self.BRACKET_1[1],
+                   "photos": [{"path": p} for p in self.STANDALONE[:1] + self.BRACKET_1]}]
+        with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
+            assert _fetch_scene_groups(conn, exclude_rejected=False) == []
+
+    @pytest.fixture()
+    def client(self):
+        from fastapi.testclient import TestClient
+        from api import create_app
+        from api.auth import get_optional_user, require_edition, CurrentUser
+
+        app = create_app()
+        fake_user = CurrentUser(user_id="test", edition_authenticated=True)
+        app.dependency_overrides[get_optional_user] = lambda: fake_user
+        app.dependency_overrides[require_edition] = lambda: fake_user
+        yield TestClient(app)
+        app.dependency_overrides.clear()
+
+    def _confirm(self, client, conn, group_type):
+        with (
+            mock.patch("api.routers.burst_culling.get_db", lambda: _cm(conn)),
+            mock.patch("api.routers.scenes.get_db", lambda: _cm(conn)),
+        ):
+            return client.post("/api/culling-groups/confirm", json={
+                "group_id": self.GID, "type": group_type,
+                "paths": list(self.STANDALONE + self.BRACKET_1 + self.BRACKET_2),
+                # A stale client may name a set rung as a keeper too; it must not be counted.
+                "keep_paths": [self.STANDALONE[0], self.BRACKET_1[1]],
+            })
+
+    @pytest.mark.parametrize("group_type", ["burst", "similar", "scene"])
+    def test_an_ordinary_confirm_never_decides_a_kept_set_frame(self, client, tmp_path, group_type):
+        """The reporter's repro: a stale group naming kept bracket rungs must leave them kept."""
+        conn = self._db(tmp_path, kept_sets=True)
+        resp = self._confirm(client, conn, group_type)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {'status': 'ok', 'kept': 1, 'rejected': 1}
+        rows = {r['path']: (r['is_kept'], r['is_rejected'], r['burst_reviewed'], r['similarity_reviewed'])
+                for r in conn.execute(
+                    "SELECT path, is_kept, is_rejected, burst_reviewed, similarity_reviewed FROM photos")}
+        for path in self._set_frames():
+            assert rows[path][:2] == (1, 0), (path, rows[path])
+            assert not rows[path][2] and not rows[path][3], (path, rows[path])
+        assert rows[self.STANDALONE[1]][1] == 1
+        assert conn.execute("SELECT COUNT(*) FROM comparisons").fetchone()[0] == 1

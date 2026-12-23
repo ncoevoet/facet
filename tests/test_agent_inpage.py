@@ -6,7 +6,9 @@ the real write routes against seeded rows. The session grant is exercised throug
 directly where the claims themselves are the subject.
 """
 
+import json
 import os
+import re
 import sqlite3
 
 import pytest
@@ -210,6 +212,29 @@ class TestExposure:
         for tool in IMAGE_AND_ACTION_TOOLS | {"ui_get_context"}:
             result = call(env, headers, tool, {})
             assert result["error"] == "invalid_input" and "in-page" in result["message"], tool
+
+    def test_descriptions_promise_no_automatic_show_and_no_tab_id(self, agent_app):
+        env = agent_app("legacy", allow_destructive=True)
+        tools = {t["name"]: t for t in listed(env, env.login(edition=True))["tools"]}
+        texts = {name: json.dumps([t["description"], t["inputSchema"]]) for name, t in tools.items()}
+        refused = re.compile(r"shown_in_tab|show=|`show`|tab_id")
+        assert {name: refused.findall(text) for name, text in texts.items() if refused.search(text)} == {}
+        for name in ("search_photos", "semantic_search", "possible_faces", "similar_photos"):
+            assert "`ui_show_photos`" in tools[name]["description"], name
+        assert "`ui_show_culling_plan`" in tools["auto_cull"]["description"]
+        assert "plus the values of `knobs_from_tab`" in tools["auto_cull"]["description"]
+        for name, route, key in (("list_persons", "/persons", "search"), ("list_albums", "/albums", "search"),
+                                 ("junk_list", "/junk", "kind")):
+            assert f"`ui_navigate` with route {route}" in tools[name]["description"], name
+            assert f'`query` {{"{key}": ' in tools[name]["description"], name
+
+    def test_mcp_descriptions_keep_the_automatic_show(self, agent_app):
+        env = agent_app("legacy")
+        headers = env.login(edition=True)
+        inpage = {t["name"]: t["description"] for t in listed(env, headers)["tools"]}
+        over_mcp = {t["name"]: t["description"] for t in env.rpc(env.token(headers, "edition"), "tools/list").json()["result"]["tools"]}
+        assert "`show`, default true" in over_mcp["search_photos"] and "`shown_in_tab`" in over_mcp["auto_cull"]
+        assert over_mcp["library_stats"] == inpage["library_stats"]
 
     @pytest.mark.parametrize("mode,who,edition", [("legacy", None, False), ("multi", "alice", False),
                                                     ("legacy", None, True)])
@@ -518,16 +543,12 @@ def post_json(env, headers, tool, arguments=None, tab_id=None, sid="tab-a"):
     return resp.json()
 
 
-def changed_frames(tab):
-    return [m for m in tab.inbox if m.get("type") == "changed"]
-
-
 def frames_within(tab, count, timeout=5.0):
     import time
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline and len(changed_frames(tab)) < count:
+    while time.monotonic() < deadline and len(tab.changed) < count:
         time.sleep(0.05)
-    return changed_frames(tab)
+    return tab.changed
 
 
 class TestChangedPaths:
@@ -674,22 +695,81 @@ class TestChangedPaths:
         assert resp.status_code == 422
 
 
-class TestAutoCullReadsNothingFromTheTab:
-    """In-page: auto_cull reads no review state back from the caller tab, and the call body has no field to carry one."""
+class TestAutoCullReadsOnlyTheCallingTab:
+    """In-page: auto_cull reads the plan and the knobs of the tab that calls, never another tab, whichever has the
+    focus. The call body has no field to carry a review state."""
 
-    def test_an_in_page_auto_cull_makes_no_bridge_read(self, agent_app, fake_tab, seed_photos_prefix,
-                                                                    monkeypatch):
+    @pytest.fixture(params=["legacy", "multi"])
+    def rig(self, request, agent_app, fake_tab, seed_photos_prefix):
+        """The caller's tab on /culling with a plan that can change, and another tab that has the focus."""
         from tests import test_agent_culling as culling
         seed_photos_prefix(culling.PREFIX, culling.ROWS)
         nonce.reset()
-        env = agent_app("legacy")
-        headers = env.login(edition=True)
-        tab = fake_tab(env, headers["Authorization"].split(" ", 1)[1])
-        result = call(env, headers, "auto_cull", {"group_by": "burst", "strictness": 0, **culling.SCOPE})
+        env = agent_app(request.param)
+        headers = env.login("root") if request.param == "multi" else env.login(edition=True)
+        jwt = headers["Authorization"].split(" ", 1)[1]
+        pins = {"tab-caller": None, "tab-other": None}
+
+        def page(tab_id):
+            return lambda call: {"ok": True, "data": {
+                "route": "/culling", "culling": {"plan_digest": pins[tab_id]} if pins[tab_id] else None}}
+        caller = fake_tab(env, jwt, "tab-caller", focused=False, reply=page("tab-caller"))
+        other = fake_tab(env, jwt, "tab-other", focused=True, reply=page("tab-other"))
+        args = {"group_by": "burst", "strictness": 0, **culling.SCOPE}
+        return type("Rig", (), {"env": env, "headers": headers, "pins": pins, "caller": caller, "other": other,
+                                "args": args})
+
+    @staticmethod
+    def apply(r, preview):
+        return post_json(r.env, r.headers, "auto_cull",
+                         {**r.args, "dry_run": False, "confirm": preview["confirm"]}, tab_id="tab-caller")
+
+    def test_an_in_page_auto_cull_reads_the_calling_tab_once(self, rig):
+        r = rig
+        result = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
         assert result["ok"], result
         # The one read is the plan digest the tab has pinned, kept so an apply can check the tab still shows
         # this plan; nothing it returns feeds the plan, and no review state is read back.
-        assert [c["tool"] for c in tab.calls] == ["ui_get_context"]
+        assert [c["tool"] for c in r.caller.calls] == ["ui_get_context"]
+        assert r.other.calls == []
+
+    def test_a_plan_replaced_in_the_calling_tab_refuses_the_apply_though_another_tab_has_the_focus(self, rig):
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
+        r.pins["tab-caller"] = "f" * 64
+        result = self.apply(r, preview)
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert "re-planned" in result["message"] and "changed_paths" not in result
+
+    def test_a_plan_in_another_focused_tab_does_not_refuse_the_apply(self, rig):
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
+        r.pins["tab-other"] = "f" * 64
+        result = self.apply(r, preview)
+        assert result["ok"], result
+        assert r.other.calls == []
+
+    def test_an_in_page_apply_after_a_reload_reads_the_calling_tab_once(self, rig):
+        """The preview remembered the id the tab had before the reload."""
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-before-reload")
+        result = self.apply(r, preview)
+        assert result["ok"], result
+        assert [c["tool"] for c in r.caller.calls] == ["ui_get_context"] and r.other.calls == []
+
+    def test_a_call_that_names_no_tab_reads_none(self, rig):
+        r = rig
+        result = post_json(r.env, r.headers, "auto_cull", r.args)
+        assert result["ok"], result
+        assert r.caller.calls == [] and r.other.calls == []
+
+    def test_the_knobs_come_from_the_calling_tab(self, rig):
+        r = rig
+        r.caller.reply = lambda call: {"ok": True, "data": {"culling_defaults": {"strictness": 7}}}
+        r.other.reply = lambda call: {"ok": True, "data": {"culling_defaults": {"strictness": 93}}}
+        args = {key: value for key, value in r.args.items() if key != "strictness"}
+        result = post_json(r.env, r.headers, "auto_cull", args, tab_id="tab-caller")
+        assert result["ok"] and result["data"]["knobs_from_tab"] == {"strictness": 7}, result
 
     def test_the_request_body_carries_only_the_call_and_the_selection(self):
         from pydantic import ValidationError

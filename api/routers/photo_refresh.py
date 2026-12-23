@@ -18,7 +18,8 @@ from api.routers.thumbnails import _image_render_budget
 from db.maintenance import evict_derived_stats_cache
 from db.manual_faces import apply_review_states, is_current
 from db.render_version import render_version_for
-from exiftool.exiftool_batch import get_exif_batch
+from db.thumbnails import save_thumbnails, thumbnail_sql
+from exiftool.exiftool_batch import EXIF_META_COLUMNS, get_exif_batch
 from utils.capture_dates import format_capture_date, parse_capture_date
 from utils.image_loading import RAW_EXTENSIONS, load_image_from_path
 from utils.image_transforms import generate_photo_thumbnail, thumbnail_has_signal
@@ -48,14 +49,16 @@ class PhotoRefreshResponse(BaseModel):
 
 
 _METADATA_FIELDS = ('camera_model', 'lens_model', 'iso', 'f_stop', 'shutter_speed',
-                    'focal_length', 'focal_length_35mm')
+                    'focal_length', 'focal_length_35mm', *EXIF_META_COLUMNS)
+
+_STATE_SQL = f'SELECT {thumbnail_sql()}, preview_revision, sequence_kind FROM photos WHERE path = ?'
 
 
 def _refresh(path, user):
     with get_db() as conn, conn:
         conn.execute('BEGIN')
         _require_writable_photo(conn, user, path)
-        before = conn.execute('SELECT thumbnail, preview_revision, sequence_kind FROM photos WHERE path=?', (path,)).fetchone()
+        before = conn.execute(_STATE_SQL, (path,)).fetchone()
         if before is None:
             raise HTTPException(404, 'Photo unavailable')
         before = tuple(before)
@@ -75,10 +78,10 @@ def _refresh(path, user):
                 width, height = metrics.size
             finally:
                 metrics.close()
-            image = load_viewer_image(disk, before[2], max_edge=640)
-        else:
-            # Upright full frame: JPEG draft dimensions must not be stored.
-            image = load_viewer_image(disk, before[2])
+        # No max_edge: a draft decode gives neither the dimensions to store nor
+        # the thumbnail a scan stores.
+        image = load_viewer_image(disk, before[2])
+        if Path(disk).suffix.lower() not in RAW_EXTENSIONS:
             width, height = image.size
         try:
             thumbnail = generate_photo_thumbnail(image)
@@ -101,7 +104,7 @@ def _refresh(path, user):
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         _require_writable_photo(conn, user, path)
-        current = conn.execute('SELECT thumbnail,preview_revision,sequence_kind FROM photos WHERE path=?', (path,)).fetchone()
+        current = conn.execute(_STATE_SQL, (path,)).fetchone()
         if tuple(current) != before or resolve_photo_disk_path(path) != disk or _identity(disk) != identity:
             raise HTTPException(409, 'Photo changed')
         assignments = [f'{key}=?' for key in updates]
@@ -114,11 +117,12 @@ def _refresh(path, user):
             assignments += ['gps_latitude=CASE WHEN gps_manually_set=1 THEN gps_latitude ELSE ? END',
                             'gps_longitude=CASE WHEN gps_manually_set=1 THEN gps_longitude ELSE ? END']
             params += [latitude, longitude]
-        # The photos_preview_revision trigger only fires when the thumbnail
-        # bytes change; an identical re-render must still bust warm caches.
-        assignments += ['thumbnail=?', 'image_width=?', 'image_height=?', 'render_version=?', 'histogram_data=NULL', 'preview_revision=lower(hex(randomblob(16)))']
-        params += [thumbnail, width, height, render_version_for(before[2]), path]
+        # Saving a thumbnail changes preview_revision only when its bytes change;
+        # an identical re-render must still bust warm caches.
+        assignments += ['image_width=?', 'image_height=?', 'render_version=?', 'histogram_data=NULL', 'preview_revision=lower(hex(randomblob(16)))']
+        params += [width, height, render_version_for(before[2]), path]
         conn.execute('UPDATE photos SET '+','.join(assignments)+' WHERE path=?', params)
+        save_thumbnails(conn, [(path, thumbnail)])
         apply_review_states(conn, review_states)
         conn.execute('DELETE FROM iqa_declined WHERE photo_path=?', (path,))
         evict_derived_stats_cache(conn)

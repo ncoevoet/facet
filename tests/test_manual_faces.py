@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from api.database import get_db
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 
 
 @pytest.fixture
@@ -313,6 +314,16 @@ def test_updating_manual_crop_refreshes_stored_representative_avatar(edition_cli
         row = conn.execute('SELECT p.face_thumbnail AS avatar,f.face_thumbnail AS crop FROM persons p JOIN faces f '
                            'ON p.representative_face_id=f.id WHERE f.id=?', (created['id'],)).fetchone()
         assert row['avatar'] == row['crop']
+
+
+def test_manual_crop_is_stored_at_the_face_thumbnail_quality(edition_client, manual_photo):
+    created = edition_client.post('/api/photo/manual-faces', json=payload(edition_client, manual_photo)).json()
+    with get_db() as conn:
+        stored = conn.execute('SELECT face_thumbnail FROM faces WHERE id = ?', (created['id'],)).fetchone()[0]
+    expected = BytesIO()
+    Image.new('RGB', (8, 8)).save(expected, format='JPEG', quality=DEFAULT_FACE_THUMBNAIL_QUALITY)
+    with Image.open(BytesIO(stored)) as crop, Image.open(expected) as reference:
+        assert crop.quantization == reference.quantization
 
 
 def test_deleted_manual_uuid_cannot_be_reused(edition_client, manual_photo):

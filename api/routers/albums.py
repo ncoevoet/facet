@@ -13,10 +13,10 @@ import time
 from typing import Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from db.preview_versions import attach_preview_versions
-from api.auth import CurrentUser, get_optional_user, require_edition
+from api.auth import CurrentUser, get_optional_user, require_authenticated, require_edition
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db, get_db
 from api.db_helpers import (
@@ -25,9 +25,13 @@ from api.db_helpers import (
     split_photo_tags, attach_person_data_async, format_date, paginate,
     is_access_controlled_install, resolve_hide_defaults, get_preference_columns,
 )
-from api.models.albums import AlbumPhotosResponse, SharedAlbumResponse
+from api.models.albums import AlbumName, AlbumPhotosResponse, PhotoAlbum, SharedAlbumResponse
 from api.models.gallery import BY_PATHS_MISSING_CAP
-from api.top_picks import get_top_picks_score_sql, with_top_picks_alias
+from api.page_query import (
+    COMPUTED_SORT_COLS, expanded_order_by, page_builder, page_order_by, plan_page, read_steps,
+)
+from api.shared_assets import OWNER_HISTORY_FIELDS
+from api.top_picks import with_top_picks_alias
 from db.stats_cache import cache_stats_best_effort
 from metric_columns import SCORE_RANGE_COLUMNS
 from api.types import (
@@ -42,7 +46,7 @@ logger = logging.getLogger(__name__)
 # --- Request models ---
 
 class CreateAlbumRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
+    name: AlbumName
     description: str = ''
     is_smart: bool = False
     smart_filter_json: Optional[str] = None
@@ -89,6 +93,11 @@ def _get_user_id(user):
     return user.user_id if user else None
 
 
+def _may_open_album(album, user_id):
+    """The album-ownership rule: only the owner on an access-controlled install, anyone otherwise."""
+    return not is_access_controlled_install() or album['user_id'] == user_id
+
+
 def _check_album_access(conn, album_id, user_id):
     """Fetch album and verify ownership. Returns album row or raises 404/403.
 
@@ -101,7 +110,7 @@ def _check_album_access(conn, album_id, user_id):
     album = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()
     if not album:
         raise HTTPException(status_code=404, detail="Album not found")
-    if is_access_controlled_install() and album['user_id'] != user_id:
+    if not _may_open_album(album, user_id):
         raise HTTPException(status_code=403, detail="Access denied")
     return album
 
@@ -113,7 +122,7 @@ async def _check_album_access_async(conn, album_id, user_id):
     await cur.close()
     if not album:
         raise HTTPException(status_code=404, detail="Album not found")
-    if is_access_controlled_install() and album['user_id'] != user_id:
+    if not _may_open_album(album, user_id):
         raise HTTPException(status_code=403, detail="Access denied")
     return album
 
@@ -203,11 +212,12 @@ async def _fetch_album_photos(conn, album_row, user_id, page, per_page, sort_col
         safe_sort = sort_col if sort_col in VALID_SORT_COLS else 'aggregate'
         select_cols = with_top_picks_alias(
             select_cols, safe_sort == 'top_picks_score' or saved_filters.get('top_picks_filter') == '1')
-        cur = await conn.execute(
-            f"SELECT {', '.join(select_cols)} FROM {from_clause}{where_str} "
-            f"ORDER BY {order_by_clause(safe_sort, sort_dir, tiebreak='photos.path ASC')} LIMIT ? OFFSET ?",
-            all_params + [per_page, (page - 1) * per_page]
-        )
+        offset = (page - 1) * per_page
+        build_page = page_builder(select_cols, from_clause, all_params, per_page, offset, owner_id)
+        query, page_values = await plan_page(
+            conn, build_page, where_str, page_order_by(safe_sort, sort_dir), safe_sort, total, per_page, offset,
+            owner_id)
+        cur = await conn.execute(query, page_values)
         rows = await cur.fetchall()
         await cur.close()
     else:
@@ -339,20 +349,6 @@ async def _get_album_filter_options(conn, album_id, owner_id):
 _COVER_CACHE_TTL = 86400  # 24h — a smart album cover is just a thumbnail; staleness is fine
 
 
-def _get_first_photo_path(conn, album_row):
-    """Get the first photo path for an album (for cover display)."""
-    if album_row['cover_photo_path']:
-        return album_row['cover_photo_path']
-    if album_row['is_smart'] and album_row['smart_filter_json']:
-        return _smart_album_cover(conn, album_row)
-    # Manual album: get first photo from album_photos
-    row = conn.execute(
-        "SELECT photo_path FROM album_photos WHERE album_id = ? ORDER BY position ASC LIMIT 1",
-        (album_row['id'],)
-    ).fetchone()
-    return row['photo_path'] if row else None
-
-
 def _cover_cache_key(album_row):
     """stats_cache key for a smart album's cover (id + filter/owner hash)."""
     digest = hashlib.md5(
@@ -360,29 +356,72 @@ def _cover_cache_key(album_row):
     return f"album_cover_{album_row['id']}_{digest}"
 
 
-def _smart_album_cover(conn, album_row):
-    """Resolve a smart album's cover, caching the result in stats_cache.
+def _smart_album_covers(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> dict[int, str | None]:
+    """Batch the page's cache hits, including cached empty albums.
 
-    Picking a smart album's cover means running its full gallery filter + sort
-    over the whole library — cheap once, but the albums list does it for every
-    smart album on every page load. The cover is picked with the album OWNER's
-    visibility (matching how ``_fetch_album_photos`` evaluates the album body),
-    so it is stable across viewers and the ``--refresh-stats`` pre-warm actually
-    hits. Cache the chosen path keyed by the album id plus a hash of its filter
-    and owner, so a filter edit recomputes while an unchanged album is a single
-    key lookup for ``_COVER_CACHE_TTL`` — turning the list from N full-library
-    sorts into N key reads (see ``warm_smart_album_covers``).
+    A miss still needs the album's full filter and sort, using the owner's
+    visibility just like warm_smart_album_covers. Write all misses together
+    after the reads so no expensive filter runs under a cache write lock.
     """
-    owner_id = album_row['user_id']
-    cache_key = _cover_cache_key(album_row)
-    cached = conn.execute(
-        "SELECT value, updated_at FROM stats_cache WHERE key = ?", (cache_key,)
-    ).fetchone()
-    if cached and (time.time() - cached['updated_at']) < _COVER_CACHE_TTL:
-        return cached['value'] or None
-    path = _compute_smart_album_cover(conn, album_row, owner_id)
-    cache_stats_best_effort(conn, [(cache_key, path or '')])
-    return path
+    by_key = {_cover_cache_key(row): row for row in rows}
+    if not by_key:
+        return {}
+    placeholders = ",".join("?" for _ in by_key)
+    cached = dict(conn.execute(
+        f"SELECT key, value FROM stats_cache WHERE key IN ({placeholders}) AND updated_at > ?",
+        [*by_key, time.time() - _COVER_CACHE_TTL],
+    ))
+    covers = {}
+    updates = []
+    for key, row in by_key.items():
+        if key in cached:
+            path = cached[key] or None
+        else:
+            path = _compute_smart_album_cover(conn, row, row['user_id'])
+            updates.append((key, path or ''))
+        covers[row['id']] = path
+    if updates:
+        cache_stats_best_effort(conn, updates)
+    return covers
+
+
+def _album_summaries(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]:
+    """Fetch member counts and first paths together, bounded by the 200-row page."""
+    smart = []
+    member_ids = []
+    for row in rows:
+        if row['is_smart'] and row['smart_filter_json']:
+            if not row['cover_photo_path']:
+                smart.append(row)
+        else:
+            member_ids.append(row['id'])
+
+    counts = {}
+    covers = _smart_album_covers(conn, smart)
+    if member_ids:
+        # The scalar lookup uses idx_album_photos_position once per group.
+        # Keep position ties in insertion order, including legacy NULL positions.
+        placeholders = ",".join("?" for _ in member_ids)
+        members = conn.execute(
+            f"""SELECT m.album_id, COUNT(*) AS cnt,
+                       (SELECT p.photo_path FROM album_photos p WHERE p.album_id = m.album_id
+                        ORDER BY p.position, p.id LIMIT 1) AS first_photo_path
+                  FROM album_photos m WHERE m.album_id IN ({placeholders})
+                 GROUP BY m.album_id""",
+            member_ids,
+        ).fetchall()
+        for member in members:
+            counts[member['album_id']] = member['cnt']
+            covers[member['album_id']] = member['first_photo_path']
+
+    albums = []
+    for row in rows:
+        album = _album_to_dict(row)
+        # _stored_photo_count explains why smart albums have no stored count.
+        album['photo_count'] = None if album['is_smart'] else counts.get(row['id'], 0)
+        album['first_photo_path'] = row['cover_photo_path'] or covers.get(row['id'])
+        albums.append(album)
+    return albums
 
 
 def warm_smart_album_covers(db_path):
@@ -426,13 +465,19 @@ def _compute_smart_album_cover(conn, album_row, user_id=None):
         sort_col = saved_filters.get('sort', 'aggregate')
         if sort_col not in VALID_SORT_COLS:
             sort_col = 'aggregate'
-        if sort_col == 'top_picks_score':
-            sort_col = f"({get_top_picks_score_sql()})"
         sort_dir = 'ASC' if saved_filters.get('sort_direction') == 'ASC' else 'DESC'
-        row = conn.execute(
-            f"SELECT path FROM {from_clause}{where_str} ORDER BY {order_by_clause(sort_col, sort_dir, 'path ASC')} LIMIT 1",
-            all_params
-        ).fetchone()
+        order_by = expanded_order_by(page_order_by(sort_col, sort_dir), user_id)
+        cover = f"SELECT path FROM {from_clause}{where_str} ORDER BY {order_by} LIMIT 1"
+        if sort_col not in COMPUTED_SORT_COLS:
+            step, sorts = read_steps(conn.execute(f"EXPLAIN QUERY PLAN {cover}", all_params))
+            # A range of the sort's own index already stops at the first member.
+            if 'COVERING INDEX' not in step and (sorts or step.startswith('SCAN')):
+                # List the album first, then walk the sort's index to its first member. The ``+``
+                # keeps SQLite from reading every member's row to sort them.
+                cover = (f"SELECT path FROM {from_clause} WHERE +photos.rowid IN "
+                         f"(SELECT photos.rowid FROM {from_clause}{where_str}) ORDER BY {order_by} LIMIT 1")
+                all_params = from_params + all_params
+        row = conn.execute(cover, all_params).fetchone()
         return row['path'] if row else None
     except (sqlite3.Error, json.JSONDecodeError, KeyError, TypeError):
         logger.debug("Failed to resolve smart album cover photo", exc_info=True)
@@ -440,6 +485,54 @@ def _compute_smart_album_cover(conn, album_row, user_id=None):
 
 
 # --- Endpoints ---
+
+@router.get("/api/photo/albums", response_model=list[PhotoAlbum])
+def photo_albums(
+    path: str = Query(...),
+    token: Optional[str] = Query(None),
+    user: CurrentUser = Depends(require_authenticated),
+):
+    """Albums (manual and smart) the caller may open that contain ``path``.
+
+    Registered before the ``/api/albums/{album_id}`` routes and under a distinct
+    prefix, so it cannot collide with them. Never reachable through a share token.
+    """
+    if token is not None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    source, source_params = get_photos_from_clause(user.user_id)
+    visibility, visibility_params = get_visibility_clause(user.user_id)
+    try:
+        with get_db() as conn:
+            conn.execute("BEGIN")
+            if not conn.execute(
+                f"SELECT 1 FROM {source} WHERE photos.path = ? AND {visibility}",
+                [*source_params, path, *visibility_params],
+            ).fetchone():
+                raise HTTPException(status_code=404, detail="Photo not found")
+            member_ids = {row['album_id'] for row in conn.execute(
+                "SELECT album_id FROM album_photos WHERE photo_path = ?", (path,)).fetchall()}
+            albums = []
+            for album in conn.execute(
+                "SELECT id, name, is_smart, smart_filter_json, user_id FROM albums "
+                "ORDER BY name COLLATE NOCASE, id",
+            ).fetchall():
+                if not _may_open_album(album, user.user_id):
+                    continue
+                if album['is_smart'] and album['smart_filter_json']:
+                    try:
+                        member = _photo_in_album(conn, album, path)
+                    except (sqlite3.Error, ValueError, KeyError, TypeError):
+                        logger.warning("Skipping smart album %s with unusable filter", album['id'], exc_info=True)
+                        continue
+                else:
+                    member = album['id'] in member_ids
+                if member:
+                    albums.append({'id': album['id'], 'name': album['name'], 'is_smart': bool(album['is_smart'])})
+            return albums
+    except sqlite3.Error:
+        logger.exception("Failed to read photo albums")
+        raise HTTPException(status_code=503, detail="Albums could not be read") from None
+
 
 @router.get("/api/albums")
 def list_albums(
@@ -486,28 +579,11 @@ def list_albums(
             order_by = '(SELECT COUNT(*) FROM album_photos WHERE album_id = albums.id) DESC'
         total_pages, offset = paginate(total, page, per_page)
         rows = conn.execute(
-            f"SELECT * FROM albums{where_str} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            f"SELECT * FROM albums{where_str} ORDER BY {order_by}, id DESC LIMIT ? OFFSET ?",
             params + [per_page, offset]
         ).fetchall()
 
-        # Batch-fetch photo counts for this page's albums (avoids N+1 queries)
-        album_ids = [row['id'] for row in rows]
-        count_map = {}
-        if album_ids:
-            placeholders = ','.join(['?'] * len(album_ids))
-            count_rows = conn.execute(
-                f"SELECT album_id, COUNT(*) as cnt FROM album_photos WHERE album_id IN ({placeholders}) GROUP BY album_id",
-                album_ids
-            ).fetchall()
-            count_map = {r['album_id']: r['cnt'] for r in count_rows}
-
-        albums = []
-        for row in rows:
-            album = _album_to_dict(row)
-            # Counted in one query for the page; _stored_photo_count says why a smart album has none.
-            album['photo_count'] = None if album.get('is_smart') else count_map.get(row['id'], 0)
-            album['first_photo_path'] = _get_first_photo_path(conn, row)
-            albums.append(album)
+        albums = _album_summaries(conn, rows)
         attach_preview_versions(conn, albums, 'first_photo_path')
         return {
             'albums': albums,
@@ -706,13 +782,45 @@ def _other_context_albums(conn, exclude_album_id):
     ).fetchall()
 
 
+def _album_membership_probe(conn, album_row):
+    """Compile one album's membership check: ``(album, probe(path) -> bool)``.
+
+    The smart branch re-parsed the stored filter and rebuilt the WHERE clause
+    for every (path, album) pair; a large removal against a few context albums
+    re-derived the same clauses thousands of times inside the write
+    transaction. Compiled once, the loop only binds the path.
+    """
+    if album_row['is_smart'] and album_row['smart_filter_json']:
+        from api.routers.gallery import _build_gallery_where
+        owner_id = album_row['user_id']
+        saved_filters = _normalize_smart_filters(json.loads(album_row['smart_filter_json']))
+        where_clauses, sql_params = _build_gallery_where(saved_filters, conn, user_id=owner_id, single_photo=True)
+        from_clause, from_params = get_photos_from_clause(owner_id)
+        where_str = f" WHERE {' AND '.join(list(where_clauses) + ['path = ?'])}"
+        sql = f"SELECT 1 FROM {from_clause}{where_str} LIMIT 1"
+        params = [*from_params, *sql_params]
+
+        def probe(path, _sql=sql, _params=params, _conn=conn):
+            return _conn.execute(_sql, [*_params, path]).fetchone() is not None
+
+        return album_row, probe
+
+    album_id = album_row['id']
+
+    def probe(path, _sql="SELECT 1 FROM album_photos WHERE album_id = ? AND photo_path = ?",
+              _params=(album_id,), _conn=conn):
+        return _conn.execute(_sql, (*_params, path)).fetchone() is not None
+
+    return album_row, probe
+
+
 def _photo_in_album(conn, album_row, path):
     """Whether ``path`` is currently a member of ``album_row`` (smart or manual)."""
     if album_row['is_smart'] and album_row['smart_filter_json']:
         from api.routers.gallery import _build_gallery_where
         owner_id = album_row['user_id']
         saved_filters = _normalize_smart_filters(json.loads(album_row['smart_filter_json']))
-        where_clauses, sql_params = _build_gallery_where(saved_filters, conn, user_id=owner_id)
+        where_clauses, sql_params = _build_gallery_where(saved_filters, conn, user_id=owner_id, single_photo=True)
         from_clause, from_params = get_photos_from_clause(owner_id)
         where_str = f" WHERE {' AND '.join(list(where_clauses) + ['path = ?'])}"
         row = conn.execute(
@@ -756,7 +864,7 @@ def _clear_album_context_overrides(conn, album_id, paths=None):
     if paths is not None:
         if not paths:
             return 0
-        from api.db_helpers import select_in_chunks
+        from db.connection import select_in_chunks
         rows = list(select_in_chunks(
             conn,
             "SELECT photo_path FROM photo_scoring_overrides "
@@ -772,9 +880,20 @@ def _clear_album_context_overrides(conn, album_id, paths=None):
     cleared_paths = [r['photo_path'] for r in rows]
     other_albums = _other_context_albums(conn, album_id) if paths is not None else []
 
+    # Each album's probe is compiled the first time a path needs it, not up
+    # front: most removals clear nothing, and building every smart album's
+    # filter would also let one malformed filter fail removals it never affects.
+    probes = {}
+
+    def _member_of(album, path):
+        probe = probes.get(album['id'])
+        if probe is None:
+            probe = probes[album['id']] = _album_membership_probe(conn, album)[1]
+        return probe(path)
+
     cleared = 0
     for path in cleared_paths:
-        other = next((a for a in other_albums if _photo_in_album(conn, a, path)), None)
+        other = next((album for album in other_albums if _member_of(album, path)), None)
         if other is not None:
             set_photo_scoring_override(
                 conn, path, scoring_context=other['scoring_context'], source=f"album:{other['id']}"
@@ -795,7 +914,7 @@ def _existing_photo_paths(conn, paths):
     """
     if not paths:
         return []
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
     known = {r[0] for r in select_in_chunks(
         conn, "SELECT path FROM photos WHERE path IN ({placeholders})", paths)}
     return [p for p in paths if p in known]
@@ -811,7 +930,7 @@ def _manual_override_paths(conn, paths):
     """
     if not paths:
         return set()
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
     rows = select_in_chunks(
         conn,
         "SELECT photo_path FROM photo_scoring_overrides "
@@ -899,6 +1018,10 @@ def remove_photos_from_album(
     context instead of being left unscored (see
     ``_clear_album_context_overrides``).
 
+    Removing the stored cover of a manual album promotes its first remaining
+    member, or clears the cover when the album is empty. An explicit cover
+    outside the album is not affected by a request to remove a non-member.
+
     A no-op for smart albums: ``album_photos`` carries no rows for them (their
     membership is resolved live from ``smart_filter_json``), so there is
     nothing to remove — and the removed photos would typically still be
@@ -914,12 +1037,26 @@ def remove_photos_from_album(
             return {'ok': True, 'photo_count': 0}
 
         placeholders = ','.join(['?'] * len(body.photo_paths))
+        # Test membership before deletion, within the same write transaction.
+        removed_cover = conn.execute(
+            "UPDATE albums SET cover_photo_path = NULL WHERE id = ? "
+            "AND cover_photo_path IN (SELECT photo_path FROM album_photos "
+            f"WHERE album_id = albums.id AND photo_path IN ({placeholders}))",
+            [album_id] + body.photo_paths,
+        ).rowcount > 0
         conn.execute(
             f"DELETE FROM album_photos WHERE album_id = ? AND photo_path IN ({placeholders})",
             [album_id] + body.photo_paths
         )
         _clear_album_context_overrides(conn, album_id, paths=body.photo_paths)
-        conn.execute("UPDATE albums SET updated_at = datetime('now') WHERE id = ?", (album_id,))
+        conn.execute(
+            """UPDATE albums SET updated_at = datetime('now'),
+               cover_photo_path = CASE WHEN ? THEN (
+                   SELECT photo_path FROM album_photos WHERE album_id = albums.id
+                   ORDER BY position, photo_path LIMIT 1
+               ) ELSE cover_photo_path END WHERE id = ?""",
+            (removed_cover, album_id),
+        )
         conn.commit()
 
         row = conn.execute(
@@ -1073,7 +1210,7 @@ def get_album_suggested_context(
     Suggestion only — writes nothing; the caller confirms via
     ``PUT .../scoring_context``.
     """
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
 
     with get_db() as conn:
         user_id = _get_user_id(user)
@@ -1220,7 +1357,7 @@ async def get_shared_album(
                 pass
 
         sort = explicit_sort or saved_sort or 'aggregate'
-        private_sort_columns = get_preference_columns()
+        private_sort_columns = {*get_preference_columns(), *OWNER_HISTORY_FIELDS}
         if sort not in VALID_SORT_COLS or sort in private_sort_columns:
             sort = 'aggregate'
         effective_sort_dir = explicit_sort_dir or saved_sort_dir or 'DESC'

@@ -1,22 +1,25 @@
-import { Component, inject, signal, effect, untracked, OnDestroy, afterNextRender, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, signal, computed, effect, untracked, OnDestroy, afterNextRender, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, map, tap } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { CapsuleFiltersService } from './capsule-filters.service';
+import { localizeCapsule } from './capsule-title';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { DateRangeFilterComponent } from '../../shared/components/date-range-filter/date-range-filter.component';
 import { ThumbnailUrlPipe, ThumbnailSrcsetPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { Photo, normalisePhotoFlagsAll } from '../../shared/models/photo.model';
 import { SlideshowComponent } from '../gallery/slideshow.component';
+import { ALBUM_NAME_MAX_LENGTH, CreateAlbumDialogComponent, CreateAlbumDialogData } from '../albums/create-album-dialog.component';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 
 interface Capsule {
@@ -26,7 +29,7 @@ interface Capsule {
   title_key: string;
   title_params: Record<string, string>;
   subtitle: string;
-  cover_photo_path: string;
+  cover_photo_path?: string | null;
   preview_revision?: string | null;
   photo_count: number;
   icon: string;
@@ -78,7 +81,7 @@ interface CapsulesResponse {
       </div>
     }
 
-    @if (capsules().length === 0 && !loading() && !loadError()) {
+    @if (capsules().length === 0 && !hasMore() && !loading() && !loadError()) {
       <div class="text-center py-16 text-[var(--mat-sys-on-surface-variant)]">
         <mat-icon class="!text-5xl !w-12 !h-12 mb-4">auto_stories</mat-icon>
         <p>{{ I18N.capsules.empty | translate }}</p>
@@ -94,22 +97,23 @@ interface CapsulesResponse {
 
     <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
       @for (capsule of capsules(); track capsule.id) {
+        @let cardTitle = capsule.title_key | translate:capsule.title_params;
         <div
           class="group flex flex-col rounded-xl overflow-hidden bg-[var(--mat-sys-surface-container)] hover:shadow-lg transition-shadow cursor-pointer text-left w-full"
           role="button"
           tabindex="0"
-          [attr.aria-label]="capsule.title"
+          [attr.aria-label]="cardTitle"
           (click)="playCapsule(capsule)"
-          (keydown.enter)="playCapsule(capsule)"
-          (keydown.space)="playCapsule(capsule); $event.preventDefault()"
+          (keydown.enter)="onCardKeydown($event, capsule)"
+          (keydown.space)="onCardKeydown($event, capsule, true)"
         >
           @if (capsule.cover_photo_path) {
             <div class="relative w-full aspect-[4/3] overflow-hidden">
               <img [src]="capsule.cover_photo_path | thumbnailUrl:320:capsule.preview_revision" [srcset]="capsule.cover_photo_path | thumbnailSrcset:capsule.preview_revision" sizes="(min-width: 1280px) 17vw, (min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 34vw, 50vw"
-                   [alt]="capsule.title" loading="lazy" decoding="async"
+                   [alt]="cardTitle" loading="lazy" decoding="async"
                    class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
               <div class="absolute inset-x-0 top-0 z-[5] flex items-start gap-1 bg-gradient-to-b from-black/70 to-transparent px-2 pt-1.5 pb-4 pointer-events-none">
-                <span class="text-white text-xs font-medium truncate">{{ capsule.title_key | translate:capsule.title_params }}</span>
+                <span class="text-white text-xs font-medium truncate">{{ cardTitle }}</span>
               </div>
               <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
               <div class="absolute bottom-2 right-2">
@@ -120,7 +124,7 @@ interface CapsulesResponse {
             <div class="relative w-full aspect-[4/3] flex items-center justify-center overflow-hidden bg-[var(--mat-sys-surface-container-high)]">
               <mat-icon class="!text-4xl !w-10 !h-10 opacity-30">{{ capsule.icon }}</mat-icon>
               <div class="absolute inset-x-0 top-0 z-[5] flex items-start gap-1 bg-gradient-to-b from-black/70 to-transparent px-2 pt-1.5 pb-4 pointer-events-none">
-                <span class="text-white text-xs font-medium truncate">{{ capsule.title_key | translate:capsule.title_params }}</span>
+                <span class="text-white text-xs font-medium truncate">{{ cardTitle }}</span>
               </div>
             </div>
           }
@@ -138,7 +142,6 @@ interface CapsulesResponse {
                 class="shrink-0"
                 [matTooltip]="I18N.capsules.save_as_album | translate"
                 [attr.aria-label]="I18N.capsules.save_as_album | translate"
-                [disabled]="savingAlbum()"
                 (click)="saveAsAlbumFromCard($event, capsule)"
               >
                 <mat-icon class="opacity-60">playlist_add</mat-icon>
@@ -192,19 +195,25 @@ export class CapsulesComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   private readonly i18n = inject(I18nService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
   protected readonly capsuleFilters = inject(CapsuleFiltersService);
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
   private readonly capsulesToolbar = viewChild<TemplateRef<unknown>>('capsulesToolbar');
+  private readonly scrollSentinel = viewChild(InfiniteScrollDirective);
 
-  protected readonly capsules = signal<Capsule[]>([]);
+  private readonly loadedCapsules = signal<Capsule[]>([]);
+  private readonly titleContext = {
+    locale: () => this.i18n.locale(),
+    t: (key: string) => this.i18n.t(key),
+  };
+  /** Titles are rewritten when the interface language changes. */
+  protected readonly capsules = computed(() => this.loadedCapsules().map(c => localizeCapsule(c, this.titleContext)));
   protected readonly loading = signal(false);
   protected readonly hasMore = signal(false);
   protected readonly total = signal(0);
   /** A failed load: the empty state must not read as "you have no capsules". */
   protected readonly loadError = signal(false);
-
-  protected readonly savingAlbum = signal(false);
 
   // Slideshow state
   protected readonly slideshowActive = signal(false);
@@ -242,6 +251,8 @@ export class CapsulesComponent implements OnDestroy {
   private readonly perPage = 24;
   private transitionTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
+  private capsuleRequest = 0;
+  private photoRequest = 0;
 
   constructor() {
     this.pageHelp.setDescription(I18N.capsules.intro);
@@ -253,13 +264,39 @@ export class CapsulesComponent implements OnDestroy {
       if (t) this.headerSlot.set(t);
     });
     // Watch for regenerate trigger from header button
+    let previousRegenerate = this.capsuleFilters.regenerate();
     effect(() => {
-      this.capsuleFilters.regenerate();
+      const regenerate = this.capsuleFilters.regenerate();
+      // afterNextRender owns the first load.
+      if (regenerate === previousRegenerate) return;
+      previousRegenerate = regenerate;
       untracked(() => {
-        if (this.capsules().length > 0) {
+        // With nothing on the grid yet, a load in flight is already building the list.
+        if (!this.loading() || this.capsules().length > 0) {
           this.currentPage = 1;
-          this.loadCapsules(true);
+          this.loadCapsules(true, true);
         }
+      });
+    });
+    // A date-range change re-fetches the grid (the regenerate button already
+    // did) and drops the per-capsule shuffle/resume caches, whose photos were
+    // captured under the old dates — replaying them would show the old range.
+    let previousFrom = this.capsuleFilters.dateFrom();
+    let previousTo = this.capsuleFilters.dateTo();
+    effect(() => {
+      const from = this.capsuleFilters.dateFrom();
+      const to = this.capsuleFilters.dateTo();
+      // afterNextRender owns the first load, including a preset date range.
+      if (from === previousFrom && to === previousTo) return;
+      // A date input commits on every typed year digit (0002, 0020, 0202,
+      // 2025): skip the partial years rather than generate capsules for each.
+      if ((from && from < '1000') || (to && to < '1000')) return;
+      previousFrom = from;
+      previousTo = to;
+      untracked(() => {
+        this.currentPage = 1;
+        this.invalidatePlayback();
+        this.loadCapsules(false, true);
       });
     });
   }
@@ -273,33 +310,40 @@ export class CapsulesComponent implements OnDestroy {
     this.clearTransitionTimer();
   }
 
-  private async loadCapsules(refresh = false): Promise<void> {
-    if (this.loading()) return;
+  private async loadCapsules(refresh = false, replace = false): Promise<void> {
+    if (this.destroyed || (this.loading() && !replace)) return;
+    const request = ++this.capsuleRequest;
     const page = this.currentPage;
     this.loading.set(true);
-    if (refresh) this.capsuleFilters.refreshing.set(true);
+    this.capsuleFilters.refreshing.set(refresh);
     try {
       const res = await firstValueFrom(
         this.api.get<CapsulesResponse>('/capsules', {
-          page: this.currentPage,
+          page,
           per_page: this.perPage,
           date_from: this.capsuleFilters.dateFrom(),
           date_to: this.capsuleFilters.dateTo(),
           ...(refresh ? { refresh: true } : {}),
         }),
       );
-      const resolved = res.capsules.map(c => this.resolveParams(c));
+      if (this.destroyed || request !== this.capsuleRequest) return;
       // Compare the page this response is FOR, not the current field: a slow
       // page-2 answer landing after a regenerate must not replace the grid.
       if (page === 1) {
-        this.capsules.set(resolved);
+        // Regeneration may change the photos behind the same capsule ID.
+        if (refresh) this.invalidatePlayback();
+        this.loadedCapsules.set(res.capsules);
         this.loadError.set(false);
       } else {
-        this.capsules.update(prev => [...prev, ...resolved]);
+        this.loadedCapsules.update(prev => [...prev, ...res.capsules]);
       }
       this.hasMore.set(res.has_more);
       this.total.set(res.total);
+      // The server leaves out capsules whose photos are gone, so a page can come back short or
+      // empty with the sentinel still in view, and the observer only reports changes.
+      setTimeout(() => this.scrollSentinel()?.recheck());
     } catch {
+      if (this.destroyed || request !== this.capsuleRequest) return;
       if (page > 1) {
         // Roll the page back: loadMore already incremented it, and a failed
         // append must be refetched, not skipped. The grid still holds earlier
@@ -308,14 +352,16 @@ export class CapsulesComponent implements OnDestroy {
         this.currentPage = page - 1;
         this.snackBar.open(this.i18n.t(I18N.capsules.load_error), '', { duration: 3000 });
       } else {
-        this.capsules.set([]);
+        this.loadedCapsules.set([]);
         this.total.set(0);
         this.hasMore.set(false);
         this.loadError.set(true);
       }
     } finally {
-      this.loading.set(false);
-      this.capsuleFilters.refreshing.set(false);
+      if (!this.destroyed && request === this.capsuleRequest) {
+        this.loading.set(false);
+        this.capsuleFilters.refreshing.set(false);
+      }
     }
   }
 
@@ -323,6 +369,13 @@ export class CapsulesComponent implements OnDestroy {
     if (this.loading() || !this.hasMore()) return;
     this.currentPage++;
     this.loadCapsules();
+  }
+
+  protected onCardKeydown(event: Event, capsule: Capsule, preventScroll = false): void {
+    // A nested Save as album button handles keyboard activation natively.
+    if (event.target !== event.currentTarget) return;
+    if (preventScroll) event.preventDefault();
+    void this.playCapsule(capsule);
   }
 
   protected async playCapsule(capsule: Capsule): Promise<void> {
@@ -338,6 +391,7 @@ export class CapsulesComponent implements OnDestroy {
   }
 
   private async loadAndStartCapsule(capsule: Capsule): Promise<void> {
+    const request = ++this.photoRequest;
     this.currentPlayingCapsuleId = capsule.id;
     this.currentTransition.set(this.typeTransitions[capsule.type] || 'crossfade');
     this.slideshowLoading.set(true);
@@ -359,7 +413,7 @@ export class CapsulesComponent implements OnDestroy {
           date_to: this.capsuleFilters.dateTo(),
         }),
       );
-      if (this.destroyed) return;
+      if (this.destroyed || request !== this.photoRequest) return;
 
       // Shuffle photos for playback variety
       const shuffled = normalisePhotoFlagsAll(res.photos);
@@ -368,38 +422,36 @@ export class CapsulesComponent implements OnDestroy {
       this.slideshowStartIndex.set(0);
       this.slideshowPhotos.set(shuffled);
     } catch {
+      if (this.destroyed || request !== this.photoRequest) return;
       this.slideshowActive.set(false);
       this.snackBar.open(this.i18n.t(I18N.capsules.load_error), '', { duration: 3000 });
     } finally {
-      this.slideshowLoading.set(false);
+      if (!this.destroyed && request === this.photoRequest) this.slideshowLoading.set(false);
     }
   }
 
-  protected async saveAsAlbumFromCard(event: Event, capsule: Capsule): Promise<void> {
+  protected saveAsAlbumFromCard(event: Event, capsule: Capsule): void {
     event.stopPropagation();
-    if (this.savingAlbum()) return;
-    this.savingAlbum.set(true);
-    try {
-      const params = new URLSearchParams();
-      if (this.capsuleFilters.dateFrom()) params.set('date_from', this.capsuleFilters.dateFrom());
-      if (this.capsuleFilters.dateTo()) params.set('date_to', this.capsuleFilters.dateTo());
-      const qs = params.toString();
-      await firstValueFrom(
-        this.api.post<{ album_id: number; name: string }>(
-          `/capsules/${capsule.id}/save-album${qs ? '?' + qs : ''}`,
+    const params = new URLSearchParams();
+    if (this.capsuleFilters.dateFrom()) params.set('date_from', this.capsuleFilters.dateFrom());
+    if (this.capsuleFilters.dateTo()) params.set('date_to', this.capsuleFilters.dateTo());
+    const qs = params.toString();
+    const url = `/capsules/${capsule.id}/save-album${qs ? '?' + qs : ''}`;
+    const data: CreateAlbumDialogData = {
+      // The title on the card, within the length an album name may have.
+      name: this.i18n.t(capsule.title_key, capsule.title_params).slice(0, ALBUM_NAME_MAX_LENGTH),
+      create: (name, description) => this.api
+        .post<{ album_id: number; name: string }>(url, { name, description })
+        .pipe(
+          // Here, not on close: the album is stored even if the dialog was cancelled meanwhile.
+          tap(() => this.snackBar.open(
+            this.i18n.t(I18N.capsules.saved_as_album),
+            '', { duration: 3000, horizontalPosition: 'right', verticalPosition: 'bottom' },
+          )),
+          map(res => ({ id: res.album_id, name: res.name })),
         ),
-      );
-      this.snackBar.open(
-        this.i18n.t(I18N.capsules.saved_as_album),
-        '', { duration: 3000, horizontalPosition: 'right', verticalPosition: 'bottom' },
-      );
-    } catch {
-      this.snackBar.open(
-        this.i18n.t(I18N.capsules.save_album_error), '', { duration: 3000 },
-      );
-    } finally {
-      this.savingAlbum.set(false);
-    }
+    };
+    this.dialog.open(CreateAlbumDialogComponent, { width: '400px', data });
   }
 
   protected onSlideIndexChanged(index: number): void {
@@ -408,8 +460,17 @@ export class CapsulesComponent implements OnDestroy {
     }
   }
 
+  private invalidatePlayback(): void {
+    this.closeSlideshow();
+    this.currentPlayingCapsuleId = '';
+    this.capsuleShuffledPhotos.clear();
+    this.capsuleResumeIndex.clear();
+  }
+
   protected closeSlideshow(): void {
+    this.photoRequest++;
     this.slideshowActive.set(false);
+    this.slideshowLoading.set(false);
     this.slideshowPhotos.set([]);
     this.transitionVisible.set(false);
     this.clearTransitionTimer();
@@ -421,6 +482,7 @@ export class CapsulesComponent implements OnDestroy {
   }
 
   private async chainNextCapsule(): Promise<void> {
+    const request = this.photoRequest;
     this.currentCapsuleIndex++;
     if (this.currentCapsuleIndex >= this.shuffledOrder.length) {
       // All capsules played — stop instead of looping
@@ -439,7 +501,7 @@ export class CapsulesComponent implements OnDestroy {
       this.transitionTimer = setTimeout(resolve, 2000);
     });
 
-    if (this.destroyed) return;
+    if (this.destroyed || request !== this.photoRequest) return;
 
     this.transitionVisible.set(false);
     this.nextCapsulePreview.set(null);
@@ -453,21 +515,6 @@ export class CapsulesComponent implements OnDestroy {
       clearTimeout(this.transitionTimer);
       this.transitionTimer = null;
     }
-  }
-
-  /** Resolve i18n-dependent title params (e.g. translate season names). */
-  private resolveParams(capsule: Capsule): Capsule {
-    if ((capsule.type === 'seasonal' || capsule.type === 'favorites') && capsule.title_params['season']) {
-      const seasonKey = 'capsules.season_' + capsule.title_params['season'];
-      return {
-        ...capsule,
-        title_params: {
-          ...capsule.title_params,
-          season: this.i18n.t(seasonKey),
-        },
-      };
-    }
-    return capsule;
   }
 
   private shuffleArray<T>(arr: T[]): void {

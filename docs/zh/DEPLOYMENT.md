@@ -174,7 +174,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # 安装依赖（仅查看器需要）
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### 导出轻量数据库
@@ -199,7 +199,7 @@ python database.py --export-viewer-db
 python database.py --export-viewer-db --force-export
 ```
 
-> **警告：** `--force-export` 会丢弃 NAS 上在查看器中设置的评分、位置、手动标签以及私有的已保存/最近地点。
+> **警告：** `--force-export` 会丢弃 NAS 上在查看器中设置的评分、位置、手动标签、移到废纸篓和移动的标记，以及私有的已保存/最近地点。
 > 只有增量导出会保留它们。
 
 **完成与重试。** 完整导出会先在目标旁的仅所有者可访问的临时目录中准备，剥离源端的私有状态，压缩，并在发布前检查 SQLite 与外键的一致性。新的输出只有在就绪后才会出现。替换已有输出时使用 SQLite 的备份事务，为已打开的读取者和 WAL 连接保留其 inode；失败时保留之前的数据库。SQLite 无法打开的已有输出（不是数据库或已损坏）会作为文件被替换。新输出和备份快照要求文件系统支持硬链接。若不支持，命令会失败且不会发布不完整的文件；请选择兼容的输出目录。
@@ -228,10 +228,12 @@ python database.py --export-viewer-db --force-export
 再同步到 NAS：
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -259,7 +261,6 @@ ln -sf photo_scores_viewer.db photo_scores_pro.db
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -329,10 +330,10 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 
 **规划好磁盘空间：** 镜像，加上每个配置档首次运行时下载的模型。
 
-- 解压后的镜像：CPU 约 3.34 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
+- 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
   `latest-cuda-legacy`（`sm_50`-`sm_90`）约 13.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
-- 模型：`legacy` 4.69 GB、`8gb` 6.93 GB、`12gb`/`16gb` 14.55 GB、`24gb` 19.32 GB
+- 模型：`legacy` 3.79 GB、`8gb` 3.79 GB、`12gb`/`16gb` 11.41 GB、`24gb` 16.18 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
 - `docker compose down -v` 会删除模型卷并强制重新下载。
 
@@ -349,20 +350,37 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 `REQUIREMENTS_LOCK` 推导而来（legacy lock 对应 `requirements.legacy.restricted.lock.txt`）。参见
 [安装](INSTALLATION.md#商业安装与受限软件包)。
 
-如果需要只跑查看器的小镜像（不带 CUDA），可以构建一个精简镜像。每个 `COPY` 源都必须被
-git 跟踪，这也是这里不复制 `scoring_config.json` 的原因；没有它，容器
-就跑在 `config/` 里的默认值上。
+如果需要只跑查看器的小镜像（不带 CUDA），可以构建一个精简镜像。`.dockerignore` 会把
+`client/dist/` 和 `scoring_config.json` 排除在构建之外：第一阶段构建客户端，
+容器则使用 `config/` 里的默认值。
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -429,17 +447,17 @@ v1 上是 `memory.limit_in_bytes`），而不是宿主机的内存。它据此�
   `8gb`（7.56 GB）都跑完了，对于 18-20 MP 的 JPEG，离上限只差约半个 GB。更大的画幅、RAW
   解码或更繁忙的宿主机需要更多，所以推荐 12 GB。
 - **`12gb`、`16gb` 和 `24gb` 没有实测。** 18 GB 是暂定的占位值。
-- **`12gb` 显存峰值：9.4–11.3 GiB（模拟）。** 在 11.7 与 12.0 GiB 上限下的整卡峰值，含约 2 GiB 桌面占用；PyTorch 峰值为已分配 6.3 GiB、已预留 8.8 GiB（Qwen3.5 标签 VLM 阶段）。 在 16 GB 显卡上以模拟的 12 GiB 上限测得；ONNX Runtime 模型（InsightFace）不受该上限约束；未在真实的 12 GB 显卡上测量。
+- **`12gb` 显存峰值：9.4–11.3 GiB（模拟）。** 在 11.7 与 12.0 GiB 上限下的整卡峰值，含约 2 GiB 桌面占用；PyTorch 峰值为已分配 6.3 GiB、已预留 8.8 GiB（Qwen3.5 标签 VLM 阶段，开启 Q-ReAlign 时测得）。 在 16 GB 显卡上以模拟的 12 GiB 上限测得；ONNX Runtime 模型（InsightFace）不受该上限约束；未在真实的 12 GB 显卡上测量。
 - **留意匿名内存。** `docker stats` 的 MemUsage 和 cgroup 的 `memory.current`
   都把可回收的页缓存算了进去，因此会产生误导。
 - **模型缓存。** 当 `models.keep_in_ram` 为 `"auto"` 时，只有该模型的大小加上
   `models.ram_cache_reserve_gb`（默认 4 GB）的内存可用时，模型才会在
   分块之间留在内存中。预留量越小，缓存越多（[配置](CONFIGURATION.md#模型)）。
 
-在 CPU 上，`8gb` 配置档无论限制多少，永远规划出同样的 5 趟：
-`Pass 1: qrealign [~5.0GB RAM]`、`Pass 2: clip + topiq_iaa [~5.0GB RAM]`、
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`、`Pass 4: saliency + samp_net [~4.0GB RAM]`、
-`Pass 5: insightface [~2.0GB RAM]`。
+在 CPU 上使用默认设置时，只要限制不低于 `7g`，`8gb` 配置档规划出的都是同样的 4 趟：
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`、`Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`、
+`Pass 3: saliency + samp_net [~4.0GB RAM]`、`Pass 4: insightface [~2.0GB RAM]`。
+限制更低时这些分组会被拆开。开启 Q-ReAlign 时会另加单独的一趟。
 
 在 `docker-compose.yml`（或一个覆盖文件）里设置这个限制：
 
@@ -539,8 +557,9 @@ curl -s localhost:5000/health          # -> ok
 
 - **版本被钉死。** 镜像基于 `requirements.lock.txt` 构建，那是一个经过验证的容器的
   `pip freeze`，不含 `torch`/`torchvision` 和 `nvidia-*`（由 CUDA 基础镜像
-  提供）。BiRefNet 需要的 `kornia` 也固定在其中。在有意升级之后重新生成：
-  `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`。
+  提供），也不含 Facet 从不使用的开发工具。BiRefNet 需要的 `kornia` 也固定在其中；CPU 镜像另外加入 `requirements.cpu.txt` 中的
+  两个 OpenVINO 版本。在有意升级之后重新生成：
+  `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`。
 - **内置 GPU 人脸聚类。** RAPIDS cuML（`cuml-cu12`，约 5.75 GB）让 GPU 配置档
   在 GPU 上做人脸聚类（`face_clustering.use_gpu="auto"`）。`legacy` 以及没有 CUDA 的宿主机
   在 CPU 上聚类。
@@ -556,7 +575,7 @@ curl -s localhost:5000/health          # -> ok
 
 | 镜像 | 磁盘占用（实测） | 基础镜像 |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.34 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
+| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.42 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
 | `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 13.1 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell）+ RAPIDS cuML |
 | `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 13.8 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper）+ RAPIDS cuML |
 
@@ -568,7 +587,7 @@ curl -s localhost:5000/health          # -> ok
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
@@ -681,6 +700,30 @@ photos.yourdomain.com {
 > 警告，但无法阻止这种情况：请一次只从一台机器上运行库任务。Linux 客户端之间的
 > NFS 不受影响。
 
+### 从 1.33 或更早版本升级
+
+缩略图现在有了自己的表。第一次用新版本打开旧数据库时（启动查看器、扫描或运行
+`python database.py`），缩略图会被移动过去，只需一次。12.7 万张照片（15 GB）在 SSD 上
+用了 2 分 15 秒；机械硬盘或网络驱动器需要更长时间。
+
+1. 在每台机器上**停止所有使用该数据库的查看器和扫描**。
+2. **复制数据库。** 旧版 Facet 无法再扫描升级后的图库，显示时也没有缩略图，
+   因此要退回旧版本就需要这份副本。
+3. 运行 `python database.py`，或启动新的查看器。
+
+- **磁盘空间：** 数据库旁边每张照片需要 30 KB 的可用空间，另加 256 MB。空间不足时
+  不会移动任何缩略图，日志会说明需要多少。
+- **升级期间**，查看器只显示进度页面，不响应其他请求。`/health` 报告
+  `library_upgrade`（`state`：`waiting`、`running`、`no_space`、`failed` 或 `ready`；
+  `progress` 为百分比）。
+- **中断了？** 下一次启动会从中断处继续。
+- **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
+  `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
+- **预览**（`--dry-run`）从不移动缩略图。针对数据库中已有照片的任务，例如 `--detect-junk` 或 `--import-sidecars`，
+  其预览遇到较旧的数据库会停止，并要求先完成此升级。扫描的预览仍会添加缺少的列、表和索引，请先复制数据库。
+- **导出的查看器数据库**以同样的方式升级：由它自己的查看器，或运行
+  `python database.py --db <文件>`。在此之前，增量 `--export-viewer-db` 会拒绝它们。
+
 ### 查看器启动与图库索引
 
 从 1.20 升级后的第一次启动会构建缺失的图库索引
@@ -688,7 +731,7 @@ photos.yourdomain.com {
 这需要几分钟，并使数据库增大约 130 MB。
 
 **建议：** 升级后，在启动查看器**之前**运行一次 `python database.py`（Docker：
-`docker compose exec facet python database.py`）。一次
+`docker compose run --rm facet python database.py`）。一次
 `python facet.py` 扫描也会在启动时构建它们。
 
 如果改由查看器来构建：
@@ -706,8 +749,7 @@ photos.yourdomain.com {
 - 使用 `--workers N` 时，一个 worker 负责构建，其余的提供服务。
 - 在 Docker 中，健康检查 30 秒的 `start_period` 无需改动：构建期间 `/health` 仍会应答。
 
-在低于 3.48.0 的 SQLite 上（CPU 镜像自带 3.46.1），全景检测无法仅从新索引读取；
-那里的速度没有测量过。在 3.51 以外的 SQLite 上，
+在 3.51 以外的 SQLite 上，
 升级后的第一次连拍遍次中，时间戳完全相同的照片可能被分到不同的组
 （参见 CHANGELOG）。
 

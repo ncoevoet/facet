@@ -39,22 +39,22 @@ class Config:
 
 @pytest.mark.parametrize('iso,expected', [(800, 5), (1600, 5.5), (3200, 6), (12800, 7)])
 def test_iso_compensation_reachable_for_real_exif_values(iso, expected):
-    result = scorer.build_metric_vector({'tech_sharpness': 5, 'iso': iso}, Config(), 'default')
+    result = scorer.build_metric_vector({'tech_sharpness': 5, 'iso': iso}, Config())
     assert result['tech_sharpness'] == expected
-    assert scorer.build_metric_vector({'tech_sharpness': 5, 'iso': iso}, Config(False), 'default')['tech_sharpness'] == 5
+    assert scorer.build_metric_vector({'tech_sharpness': 5, 'iso': iso}, Config(False))['tech_sharpness'] == 5
 
 
 @pytest.mark.parametrize('spread', [100, 100.0001, 120.0, 127.5])
 def test_population_std_keeps_legitimate_high_range(spread):
-    assert scorer.build_metric_vector({'histogram_spread': spread}, Config(), 'default')['dynamic_range'] == 10
+    assert scorer.build_metric_vector({'histogram_spread': spread}, Config())['dynamic_range'] == 10
 
 
 def test_population_std_refuses_impossible_range():
-    assert scorer.build_metric_vector({'histogram_spread': 127.5001}, Config(), 'default')['dynamic_range'] == 0
+    assert scorer.build_metric_vector({'histogram_spread': 127.5001}, Config())['dynamic_range'] == 0
 
 
 def test_raw_variance_is_valid_and_existing_aggregate_clamp_unchanged(monkeypatch, native_scorer):
-    value = scorer.build_metric_vector({'face_sharpness': 2500.0}, Config(), 'default')['face_sharpness']
+    value = scorer.build_metric_vector({'face_sharpness': 2500.0}, Config())['face_sharpness']
     assert value == 2500.0
     monkeypatch.setattr(native_scorer.config, 'get_weights', lambda category: {'face_sharpness': 1.0})
     score, _ = native_scorer.calculate_aggregate_logic({'face_sharpness': 2500.0, 'noise_sigma': 0})
@@ -62,10 +62,10 @@ def test_raw_variance_is_valid_and_existing_aggregate_clamp_unchanged(monkeypatc
 
 
 def test_unbounded_valid_measurements_keep_native_penalty_and_saturation():
-    assert scorer.build_metric_vector({'isolation_bonus': 101}, Config(), 'default')['isolation'] == 10
+    assert scorer.build_metric_vector({'isolation_bonus': 101}, Config())['isolation'] == 10
     penalties = scorer._calculate_scoring_penalties({'noise_sigma': 101}, Config())
     assert penalties['noise_penalty'] == 1.5
-    assert scorer.build_metric_vector({'noise_sigma': 101}, Config(), 'default')['noise'] == 0
+    assert scorer.build_metric_vector({'noise_sigma': 101}, Config())['noise'] == 0
 
 
 @pytest.mark.parametrize('bad', [None, b'5', {}, [], 'bad', math.nan, math.inf, -math.inf, 'nan', 'inf', '-inf', 10**400])
@@ -125,11 +125,11 @@ def test_fractional_and_long_positive_shutters_and_filter_parsing():
 
 
 def test_saturation_luminance_and_aperture_boundaries():
-    assert scorer.build_metric_vector({'mean_saturation': 1}, Config(), 'default')['saturation'] == 10
-    assert scorer.build_metric_vector({'mean_saturation': 0}, Config(), 'default')['saturation'] == 0
-    assert scorer.build_metric_vector({'mean_saturation': 1.1}, Config(), 'default')['saturation'] == 5
-    assert scorer.build_metric_vector({'isolation_bonus': 1, 'f_stop': 2}, Config(), 'default')['isolation'] == 2.5
-    assert scorer.build_metric_vector({'isolation_bonus': 1, 'f_stop': 2.8}, Config(), 'default')['isolation'] == pytest.approx(1.5)
+    assert scorer.build_metric_vector({'mean_saturation': 1}, Config())['saturation'] == 10
+    assert scorer.build_metric_vector({'mean_saturation': 0}, Config())['saturation'] == 0
+    assert scorer.build_metric_vector({'mean_saturation': 1.1}, Config())['saturation'] == 5
+    assert scorer.build_metric_vector({'isolation_bonus': 1, 'f_stop': 2}, Config())['isolation'] == 2.5
+    assert scorer.build_metric_vector({'isolation_bonus': 1, 'f_stop': 2.8}, Config())['isolation'] == pytest.approx(1.5)
 
 
 def test_existing_fractional_exif_category_parsing_preserved():
@@ -139,7 +139,7 @@ def test_existing_fractional_exif_category_parsing_preserved():
     assert values['iso'] == 3200
     assert values['f_stop'] == 2.8
     assert values['focal_length'] == 200
-    assert scorer.build_metric_vector({'tech_sharpness': 5, 'iso': '3200/1'}, Config(), 'default')['tech_sharpness'] == 6
+    assert scorer.build_metric_vector({'tech_sharpness': 5, 'iso': '3200/1'}, Config())['tech_sharpness'] == 6
 
 
 @pytest.mark.parametrize('field', ['iso', 'f_stop', 'focal_length'])
@@ -152,15 +152,15 @@ def test_nonpositive_or_nonfinite_exif_stored_as_none_in_category_data(field, ba
 
 @pytest.mark.parametrize('bad', [0, -3200, math.nan])
 def test_invalid_iso_gives_no_sharpness_compensation(bad):
-    vector = scorer.build_metric_vector({'tech_sharpness': 5, 'iso': bad}, Config(), 'default')
+    vector = scorer.build_metric_vector({'tech_sharpness': 5, 'iso': bad}, Config())
     assert vector['tech_sharpness'] == 5
 
 
 def test_negative_raw_measurements_fall_back_to_supplied_default():
     vector = scorer.build_metric_vector(
-        {'face_sharpness': -1, 'noise_sigma': -1, 'histogram_spread': -1, 'isolation_bonus': 0.5}, Config(), 'default')
+        {'face_sharpness': -1, 'noise_sigma': -1, 'histogram_spread': -1, 'isolation_bonus': 0.5}, Config())
     assert vector['face_sharpness'] == 5.0
-    assert vector['noise'] == scorer.build_metric_vector({'noise_sigma': 0}, Config(), 'default')['noise']
+    assert vector['noise'] == scorer.build_metric_vector({'noise_sigma': 0}, Config())['noise']
     assert vector['dynamic_range'] == 0
     assert vector['isolation'] == 0
     assert scorer._calculate_scoring_penalties({'noise_sigma': -1}, Config())['noise_penalty'] == \

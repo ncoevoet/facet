@@ -7,7 +7,7 @@ from datetime import timedelta
 from types import MappingProxyType
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
@@ -108,7 +108,9 @@ class TestAllowlist:
                      "/api/comparison/category_weights", "/api/comparison/preview_score",
                      # the optimizer's suggestion (stores nothing), the snapshot list and the recompute status
                      "/api/comparison/learned_weights", "/api/comparison/confidence", "/api/config/weight_snapshots",
-                     "/api/scan/recompute_status", "/api/organization_history")
+                     "/api/scan/recompute_status", "/api/organization_history",
+                     # the saved places, the picks a dry run counts and the capture-date preview (no write)
+                     "/api/places", "/api/albums/{album_id}/picks", "/api/photos/capture_date/preview")
     ALLOWED_PREFIXED = ("/api/scan/start", "/api/scan/status", "/api/scan/directories", "/api/config/scoring_contexts",
                         "/api/config/weight_snapshots", "/api/config/update_weights", "/api/config/restore_weights",
                         "/api/scan/recompute", "/api/scan/recompute_status")
@@ -116,7 +118,8 @@ class TestAllowlist:
     def test_allowlist_is_frozen_and_only_writes_demand_a_level(self):
         assert isinstance(ROUTE_ALLOWLIST, MappingProxyType)
         assert all(spec.min_level == "readonly" or spec.write or spec.template.endswith("/api/cull/apply")
-                   or spec.template.endswith("/api/photo/delete") or spec.template in self.EDITION_READS
+                   or spec.template.endswith(("/api/photo/delete", "/api/photos/batch_gps"))
+                   or spec.template in self.EDITION_READS
                    for spec in ROUTE_ALLOWLIST.values())
         assert all(spec.min_level != "readonly" for spec in ROUTE_ALLOWLIST.values() if spec.write)
         assert not any(spec.template.startswith(("/api/admin", "/api/config", "/api/scan",
@@ -299,6 +302,48 @@ class TestStatusMapping:
         client = InternalClient(_fake_app(), allowlist={"big": RouteSpec("GET", "/big", "readonly")})
         result = _run(client.call(tokens.verify(token), "big"))
         assert result["ok"] is True and result["data"]["total"] == 500
+
+
+@pytest.mark.parametrize("kind,probes", [
+    ("cameras", True), ("lenses", True), ("tags", True), ("persons", True), ("categories", False),
+])
+def test_filter_options_probes_only_filtered_dropdowns(agent_app, kind, probes):
+    header = "X-Facet-Filter-Options-Overflow"
+    app = FastAPI()
+
+    @app.get("/api/filter_options/{route_kind}")
+    async def report_probe(route_kind: str, request: Request, response: Response):
+        probe = request.headers.get(header)
+        if probe == "1":
+            response.headers[header] = "1"
+        return {"kind": route_kind, "probe": probe}
+
+    env = agent_app("open")
+    grant = tokens.verify(env.token(env.login(), "readonly"))
+    client = InternalClient(app)
+    for query in (None, {"query": ""}, {"query": "sun"}):
+        expected = "1" if probes and query and query["query"] else None
+        result = _run(client.call(grant, f"filter_options.{kind}", query=query))
+        assert result["ok"] is True, result
+        assert result["data"] == {"kind": kind, "probe": expected}
+        if expected:
+            assert result["truncated"] is True
+        else:
+            assert "truncated" not in result
+
+
+def test_in_process_calls_ask_for_an_uncompressed_answer(agent_app):
+    """Compressing a body only to unpack it in the same process costs time and saves no traffic."""
+    app = FastAPI()
+
+    @app.get("/api/filter_options/{route_kind}")
+    async def report_encoding(route_kind: str, request: Request):
+        return {"encoding": request.headers.get("accept-encoding")}
+
+    env = agent_app("open")
+    grant = tokens.verify(env.token(env.login(), "readonly"))
+    result = _run(InternalClient(app).call(grant, "filter_options.cameras"))
+    assert result["data"] == {"encoding": "identity"}
 
 
 class TestCaps:

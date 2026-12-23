@@ -3,7 +3,7 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -69,7 +69,11 @@ def _logical_context(conn, user, entry, changes) -> Optional[_LogicalContext]:
 
 
 @router.get('/api/organization_history', response_model=OrganizationHistory)
-def list_history(response: Response, user: CurrentUser = Depends(require_edition)) -> dict[str, Any]:
+def list_history(
+    response: Response,
+    user: CurrentUser = Depends(require_edition),
+    max_changes: Annotated[Optional[int], Query(ge=1, description='Return at most this many changes per entry; all of them by default.')] = None,
+) -> dict[str, Any]:
     response.headers['Cache-Control'] = 'no-store'
     with get_db() as conn, conn:
         conn.execute('BEGIN')
@@ -96,18 +100,17 @@ def list_history(response: Response, user: CurrentUser = Depends(require_edition
                     continue
                 changes = context.visible_changes
             if row['kind'] == 'logical_review' or _visible(conn, user, changes):
-                entries.append({**{key: row[key] for key in ('id', 'kind', 'created_at', 'part', 'parts', 'reverted', 'origin')}, 'superseded': superseded, 'changes': changes})
+                entries.append({**{key: row[key] for key in ('id', 'kind', 'created_at', 'part', 'parts', 'reverted', 'origin')}, 'superseded': superseded,
+                                'photos': len(changes), 'changes': changes[:max_changes]})
         return {'entries': entries}
 
 
 @router.post('/api/organization_history/{entry_id}/revert', response_model=OrganizationRevert)
 @retry_on_locked()
-def revert_history(entry_id: int, response: Response, user: CurrentUser = Depends(require_edition),
-                   kind: Annotated[Optional[Literal['stack']], Query(description='Refuse an entry of another kind')] = None
-                   ) -> dict[str, int]:
+def revert_history(entry_id: int, response: Response, user: CurrentUser = Depends(require_edition)) -> dict[str, int]:
     response.headers['Cache-Control'] = 'no-store'
     try:
-        return _revert(entry_id, user, kind)
+        return _revert(entry_id, user)
     except sqlite3.Error as exc:
         if is_locked_error(exc):
             raise
@@ -115,12 +118,12 @@ def revert_history(entry_id: int, response: Response, user: CurrentUser = Depend
         raise HTTPException(500, 'Could not restore history', headers={'Cache-Control': 'no-store'}) from exc
 
 
-def _revert(entry_id: int, user: CurrentUser, kind_filter: Optional[str] = None) -> dict[str, int]:
+def _revert(entry_id: int, user: CurrentUser) -> dict[str, int]:
     headers = {'Cache-Control': 'no-store'}
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         entry = conn.execute("SELECT * FROM organization_history WHERE id=? AND ((owner=? AND kind!='stack') OR (owner=? AND kind='stack'))", (entry_id, user.user_id or '', stack_owner(user.user_id))).fetchone()
-        if not entry or (kind_filter is not None and entry['kind'] != kind_filter):
+        if not entry:
             raise HTTPException(404, 'History entry not found', headers=headers)
         changes = json.loads(entry['payload'])
         if entry['kind'] == 'logical_review':

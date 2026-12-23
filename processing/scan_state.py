@@ -19,6 +19,11 @@ from db import get_connection
 logger = logging.getLogger("facet.scan_state")
 VIEWER_JOB_ID_ENV = 'FACET_SCAN_JOB_ID'
 JOB_PHASES = frozenset({'scoring', 'bursts', 'sequences', 'tagging', 'moments', 'junk', 'vec', 'done'})
+# scan_runs.mode of the row for an earlier scan's library-wide steps, done by a scan that saved nothing.
+POST_SCAN_MODE = 'post-scan'
+# Failures kept for retry while the bookkeeping database stays unwritable;
+# beyond this the newest are dropped and the run is reported as failed.
+MAX_PENDING_FAILURES = 10_000
 
 
 def viewer_job_id():
@@ -42,6 +47,7 @@ class ScanRun:
         self.run_id = run_id
         self._lock = threading.Lock()
         self._pending_failures = []
+        self._dropped_failures = 0
         self._processed = 0
         self._last_flush = 0.0
 
@@ -81,6 +87,7 @@ class ScanRun:
             failures = self._pending_failures
             self._pending_failures = []
             processed = self._processed
+        committed = False
         try:
             with get_connection(self.db_path, row_factory=False) as conn:
                 if failures:
@@ -106,11 +113,19 @@ class ScanRun:
                     (processed, self.run_id, self.run_id),
                 )
                 conn.commit()
+                committed = True
         except Exception as e:
-            # Re-queue the drained failures ahead of newer ones so a later flush
-            # retries them; a lost heartbeat is simply overwritten by the next.
-            with self._lock:
-                self._pending_failures[:0] = failures
+            if not committed:
+                # Re-queue the drained failures ahead of newer ones so a later
+                # flush retries them; a lost heartbeat is simply overwritten by
+                # the next. Once committed they are stored, and a retry would
+                # append their error text a second time.
+                with self._lock:
+                    self._pending_failures[:0] = failures
+                    overflow = len(self._pending_failures) - MAX_PENDING_FAILURES
+                    if overflow > 0:
+                        del self._pending_failures[MAX_PENDING_FAILURES:]
+                        self._dropped_failures += overflow
             logger.warning("Scan bookkeeping flush failed: %s", e)
 
     def finish(self, status='completed'):
@@ -119,7 +134,7 @@ class ScanRun:
         # Failure records still pending after the final flush are lost, and a
         # captured retry must not then erase its source receipts.
         with self._lock:
-            persisted = not self._pending_failures
+            persisted = not self._pending_failures and not self._dropped_failures
         if status == 'completed' and not persisted:
             status = 'failed'
         try:
@@ -128,6 +143,20 @@ class ScanRun:
                     "UPDATE scan_runs SET status = ?, finished_at = datetime('now') WHERE id = ?",
                     (status, self.run_id),
                 )
+                if persisted:
+                    # A photo saved in full since its failure, by this run or by one that was
+                    # killed before this point, is no longer failed. A `--pass` run leaves a new photo without its
+                    # total score, and a failed subject detection leaves it without a prominence (a photo
+                    # without a subject has 0.0): both still count as failed. A run never clears its own rows.
+                    conn.execute(
+                        "DELETE FROM scan_failures WHERE EXISTS ("
+                        "SELECT 1 FROM photos WHERE photos.path = scan_failures.path "
+                        "AND photos.scanned_at > (SELECT MIN(started_at) FROM scan_runs "
+                        "WHERE id > scan_failures.scan_run_id AND (id = :run OR finished_at IS NULL)) "
+                        "AND photos.aggregate IS NOT NULL "
+                        "AND (scan_failures.stage IS NOT 'saliency' OR photos.subject_prominence IS NOT NULL))",
+                        {'run': self.run_id},
+                    )
                 conn.commit()
         except Exception as e:
             logger.warning("Could not close scan run #%d: %s", self.run_id, e)
@@ -195,24 +224,96 @@ class ScanJobLifecycle:
         return self.run.finish_job(status)
 
 
-def get_last_resumable_run(db_path, stale_seconds=120):
+def _recorded_args(args_json):
+    try:
+        args = json.loads(args_json)
+    except (TypeError, ValueError):
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def recorded_scan_directories(args_json):
+    """Read a complete list of reusable paths from a saved directory scan."""
+    args = _recorded_args(args_json)
+    if 'retry_of' in args:
+        return []
+    paths = args.get('directories')
+    if not isinstance(paths, list) or not all(
+        isinstance(path, str) and path and '\0' not in path for path in paths
+    ):
+        return []
+    return paths
+
+
+def get_last_resumable_run(db_path, stale_seconds=120, *, require_directories=False):
     """Return the most recent resumable run as a dict, or None.
 
     Resumable = an interrupted/failed run (clean exit recorded a status), OR a
     hard-crashed run still marked 'running' whose heartbeat has gone stale
     (SIGKILL/OOM/power-loss never reach finish()). COALESCE falls back to
     started_at for runs that died before their first heartbeat write.
+    With no explicit paths, resume can only use records with reusable paths.
     """
     with get_connection(db_path) as conn:
-        row = conn.execute(
+        rows = conn.execute(
             "SELECT id, started_at, mode, args_json, total_files, processed_files, heartbeat_at, status "
             "FROM scan_runs WHERE status IN ('interrupted', 'failed') "
             "OR (status = 'running' AND finished_at IS NULL "
             "AND COALESCE(heartbeat_at, started_at) < datetime('now', ?)) "
-            "ORDER BY id DESC LIMIT 1",
+            "ORDER BY id DESC",
             (f'-{int(stale_seconds)} seconds',),
-        ).fetchone()
-        return dict(row) if row else None
+        )
+        for row in rows:
+            if not require_directories or recorded_scan_directories(row['args_json']):
+                return dict(row)
+        return None
+
+
+def unfinished_post_scan_run(db_path, current_run_id=None):
+    """Return the newest run whose library-wide steps are still to be done, or None.
+
+    Those steps cover the whole library, so the newest completed run settles all
+    before it. Left out: the caller's own run, runs from before the job fields
+    (``job_status`` NULL), runs that skip the steps on purpose (``finalization``
+    in their arguments) and runs that ended in scoring without saving a photo.
+    A stopped ``--pass`` always counts: on a photo that has a row already it
+    keeps ``scanned_at``, so what it saved cannot be seen.
+    A ``running`` row counts: the caller holds the library lock, so its process
+    is dead. That lock covers one computer; a scan that another one runs on the
+    same shared database is taken for a dead one too.
+    """
+    with get_connection(db_path) as conn:
+        for run in conn.execute(
+            "SELECT id, started_at, mode, args_json, job_status, job_phase FROM scan_runs "
+            "WHERE job_status IS NOT NULL ORDER BY id DESC"
+        ):
+            if run['id'] == current_run_id or 'finalization' in _recorded_args(run['args_json']):
+                continue
+            if run['job_status'] == 'completed':
+                return None
+            if (run['mode'] == POST_SCAN_MODE or run['mode'].startswith('pass:') or run['job_phase'] != 'scoring'
+                    or conn.execute("SELECT 1 FROM photos WHERE scanned_at >= ? LIMIT 1",
+                                    (run['started_at'],)).fetchone()):
+                return dict(run)
+    return None
+
+
+def interrupt_stopped_job(db_path, job_id, since):
+    """Close as interrupted what the scan the viewer just stopped left open.
+
+    Ending a process on Windows gives it no chance to record that itself, and an
+    open ``post-scan`` row reads as a failed attempt. ``since`` is when the
+    viewer started the scan (epoch seconds). The row for an earlier scan's steps
+    may carry no job id; a row the scan closed itself keeps its outcome.
+    """
+    with get_connection(db_path, row_factory=False) as conn:
+        conn.execute(
+            "UPDATE scan_runs SET job_status = 'interrupted', job_finished_at = datetime('now') "
+            "WHERE job_status = 'running' AND started_at >= datetime(?, 'unixepoch') "
+            "AND (viewer_job_id = ? OR (viewer_job_id IS NULL AND mode = ?))",
+            (since, job_id, POST_SCAN_MODE),
+        )
+        conn.commit()
 
 
 def scan_in_progress(db_path, stale_seconds=120):
@@ -253,25 +354,47 @@ def get_failed_paths(db_path, scope='last'):
         return [r[0] for r in rows]
 
 
+def _paths_without_row(db_path, paths, chunk, condition="1", params=()):
+    """The ``paths`` that no ``photos`` row meeting ``condition`` holds.
+
+    Uses chunked IN() probes against the path primary key instead of
+    loading the entire path column into memory, so memory stays O(chunk)
+    regardless of library size.
+    """
+    paths = [str(p) for p in paths]
+    left = set(paths)
+    with get_connection(db_path, row_factory=False) as conn:
+        for i in range(0, len(paths), chunk):
+            batch = paths[i:i + chunk]
+            placeholders = ','.join('?' * len(batch))
+            rows = conn.execute(
+                f"SELECT path FROM photos WHERE path IN ({placeholders}) AND {condition}",
+                [*batch, *params],
+            )
+            left.difference_update(r[0] for r in rows)
+    return left
+
+
+def filter_unscanned_paths(db_path, paths, chunk=900):
+    """Return the subset of paths not yet present in the photos table.
+
+    Args:
+        paths: Iterable of resolved path strings
+        chunk: Paths per query (SQLite parameter limit is 999)
+
+    Returns:
+        Set of paths from the input that are NOT in the database
+    """
+    return _paths_without_row(db_path, paths, chunk)
+
+
 def filter_paths_scanned_before(db_path, paths, before_iso, chunk=450):
     """Return paths last scanned before the given date (or never scanned).
 
     Used by --force-since: everything scanned at/after the date is dropped
     from the worklist.
     """
-    paths = [str(p) for p in paths]
-    keep = set(paths)
-    with get_connection(db_path, row_factory=False) as conn:
-        for i in range(0, len(paths), chunk):
-            batch = paths[i:i + chunk]
-            placeholders = ','.join('?' * len(batch))
-            rows = conn.execute(
-                f"SELECT path FROM photos WHERE path IN ({placeholders}) "
-                f"AND scanned_at >= ?",
-                batch + [before_iso],
-            ).fetchall()
-            keep.difference_update(r[0] for r in rows)
-    return keep
+    return _paths_without_row(db_path, paths, chunk, "scanned_at >= ?", (before_iso,))
 
 
 def filter_paths_scanned_since(db_path, paths, since_iso, config_version, chunk=450):
@@ -281,16 +404,5 @@ def filter_paths_scanned_since(db_path, paths, since_iso, config_version, chunk=
     timestamp; everything else (older, different config, or never scanned)
     stays in the worklist.
     """
-    paths = [str(p) for p in paths]
-    keep = set(paths)
-    with get_connection(db_path, row_factory=False) as conn:
-        for i in range(0, len(paths), chunk):
-            batch = paths[i:i + chunk]
-            placeholders = ','.join('?' * len(batch))
-            rows = conn.execute(
-                f"SELECT path FROM photos WHERE path IN ({placeholders}) "
-                f"AND config_version = ? AND scanned_at >= ?",
-                batch + [config_version, since_iso],
-            ).fetchall()
-            keep.difference_update(r[0] for r in rows)
-    return keep
+    return _paths_without_row(
+        db_path, paths, chunk, "config_version = ? AND scanned_at >= ?", (config_version, since_iso))

@@ -148,6 +148,8 @@ interface FacePress {
 export class PhotoFaceLayerComponent {
   protected readonly I18N = i18nKeys();
   private readonly api = inject(ApiService);
+  private readonly destroyRef = inject(DestroyRef);
+  private generation = 0;
 
   readonly path = input.required<string>();
   readonly imageWidth = input<number | null>(null);
@@ -169,6 +171,8 @@ export class PhotoFaceLayerComponent {
 
   private readonly menu = viewChild.required(PersonFaceMenuComponent);
   private readonly rows = signal<PhotoFaceRow[]>([]);
+  private readonly loadFailed = signal(false);
+  readonly canRetry = computed(() => this.loadFailed() && this.mode() !== 'off');
   private press: FacePress | null = null;
   private pendingOpen: ReturnType<typeof setTimeout> | null = null;
 
@@ -209,22 +213,41 @@ export class PhotoFaceLayerComponent {
   });
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.cancelPendingOpen());
+    this.destroyRef.onDestroy(() => this.cancelPendingOpen());
     effect(() => {
       if (this.mode() === 'off') this.cancelPendingOpen();
     });
-    effect(() => {
+    effect(onCleanup => {
       const path = this.path();
       void this.load(path);
+      onCleanup(() => { this.generation++; });
     });
   }
 
-  async load(path: string = this.path()): Promise<void> {
+  private shownPath = '';
+
+  retry(): Promise<void> {
+    return this.load(this.path());
+  }
+
+  private async load(path: string): Promise<void> {
+    const token = ++this.generation;
+    // A reread of the same photo (after an edit, or Retry) keeps the boxes
+    // until it lands; only a new photo blanks the previous one's.
+    if (path !== this.shownPath) this.rows.set([]);
+    this.shownPath = path;
+    this.loadFailed.set(false);
     try {
       const res = await firstValueFrom(this.api.get<{ faces: PhotoFaceRow[] }>('/photo/faces', { path }));
-      if (path === this.path()) this.rows.set(res.faces ?? []);
+      if (!this.destroyRef.destroyed && token === this.generation && path === this.path()) {
+        this.loadFailed.set(false);
+        this.rows.set(res.faces ?? []);
+      }
     } catch {
-      if (path === this.path()) this.rows.set([]);
+      if (!this.destroyRef.destroyed && token === this.generation && path === this.path()) {
+        this.rows.set([]);
+        this.loadFailed.set(true);
+      }
     }
   }
 
@@ -293,7 +316,7 @@ export class PhotoFaceLayerComponent {
   }
 
   protected async afterChange(): Promise<void> {
-    await this.load();
+    await this.load(this.path());
     this.changed.emit();
   }
 }

@@ -83,6 +83,6 @@ async def call_tool(
         raise HTTPException(status_code=400, detail=f"{inpage.SESSION_HEADER} must be 1-64 of A-Z a-z 0-9 _ -")
     grant, _ = _resolved(user, request)
     return await inpage.call(
-        request.app.state.mcp_server, grant.with_call(session_id, body.selection_snapshot),
+        request.app.state.mcp_server, grant.with_call(session_id, body.selection_snapshot, body.tab_id),
         mcp_settings(), body.tool, body.arguments,
-        registry=request.app.state.tab_registry, tab_id=body.tab_id)
+        registry=request.app.state.tab_registry)

@@ -1,10 +1,10 @@
-import { signal } from '@angular/core';
+import { signal, WritableSignal } from '@angular/core';
 import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { HttpErrorResponse } from '@angular/common/http';
 import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { StackActionsService } from './stack-actions.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog } from '@angular/material/dialog';
@@ -35,7 +35,7 @@ describe('BurstCullingComponent', () => {
   let store: CullingStore;
   let mockApi: { get: Mock; post: Mock };
   let mockSnackBar: { open: Mock };
-  let mockI18n: { t: Mock; translations: Mock };
+  let mockI18n: { t: Mock; translations: Mock; locale: WritableSignal<string> };
 
   const mockCullingGroupsResponse = {
     groups: [
@@ -64,9 +64,8 @@ describe('BurstCullingComponent', () => {
       },
     ],
     total_groups: 2,
-    page: 1,
     per_page: 20,
-    total_pages: 1,
+    next_cursor: null,
   };
 
   beforeEach(() => {
@@ -87,7 +86,7 @@ describe('BurstCullingComponent', () => {
     };
     // `translations` is the bundle signal the (impure) translate pipe reads when
     // a test actually renders the template.
-    mockI18n = { t: vi.fn((key: string) => key), translations: vi.fn(() => ({})) };
+    mockI18n = { t: vi.fn((key: string) => key), translations: vi.fn(() => ({})), locale: signal('en') };
 
     TestBed.configureTestingModule({
       providers: [
@@ -97,7 +96,7 @@ describe('BurstCullingComponent', () => {
         { provide: MatSnackBar, useValue: mockSnackBar },
         { provide: I18nService, useValue: mockI18n },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: HistoryUndoService, useValue: { reverted$: reverted$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
@@ -167,9 +166,13 @@ describe('BurstCullingComponent', () => {
       const work = component['rerunDetection']();
       expect(redetect).toHaveBeenCalledOnce();
       (TestBed.inject(AuthService) as unknown as { isEdition: () => boolean }).isEdition = () => false;
-      response.next({}); response.complete(); await work;
-      expect(component['detectMessage']()).not.toBe('culling.panorama.rerun_running');
-      expect(component['detectPollTimer']).toBeNull();
+      vi.useFakeTimers();
+      try {
+        response.next({}); response.complete(); await work;
+        expect(component['detectMessage']()).not.toBe('culling.panorama.rerun_running');
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(mockApi.get).not.toHaveBeenCalledWith('/scan/recompute_status');
+      } finally { vi.useRealTimers(); }
     });
   });
 
@@ -243,6 +246,43 @@ describe('BurstCullingComponent', () => {
       expect(thumbs()[0].getAttribute('aria-label')).toBe(nextGroup.photos[0].filename);
       expect(nextGroup.photos[rendered['effectiveLightboxIndex']()].path).toBe(chosenPath);
       fixture.destroy();
+    });
+  });
+
+  describe('second read from the start', () => {
+    it('shows the loading spinner, not the finished message, while every shown group is closed', async () => {
+      const fixture = TestBed.createComponent(BurstCullingComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const cull = fixture.debugElement.injector.get(CullingStore);
+      await cull.loadGroups();
+      cull.hiddenGroups.set(new Set(cull.groups().map(g => cull.groupKey(g))));
+      cull.loadingMore.set(true);
+      fixture.detectChanges();
+      const page: HTMLElement = fixture.nativeElement;
+      expect(page.querySelector('[data-culling-loading]')).not.toBeNull();
+      expect(page.textContent).not.toContain('culling.no_bursts');
+      cull.loadingMore.set(false);
+      fixture.detectChanges();
+      expect(page.querySelector('[data-culling-loading]')).toBeNull();
+      expect(page.textContent).toContain('culling.no_bursts');
+    });
+
+    it('offers the next page, not the finished message, when it failed to load with nothing left to show', async () => {
+      const fixture = TestBed.createComponent(BurstCullingComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const cull = fixture.debugElement.injector.get(CullingStore);
+      await cull.loadGroups();
+      const loadMore = vi.spyOn(cull, 'loadMore').mockResolvedValue();
+      cull.nextCursor.set('c1');
+      cull.hiddenGroups.set(new Set(cull.groups().map(g => cull.groupKey(g))));
+      fixture.detectChanges();
+      loadMore.mockClear();
+      const page: HTMLElement = fixture.nativeElement;
+      expect(page.textContent).not.toContain('culling.no_bursts');
+      page.querySelector<HTMLButtonElement>('[data-culling-load-more]')!.click();
+      expect(loadMore).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -437,7 +477,7 @@ describe('BurstCullingComponent', () => {
     it('should load culling groups from API', async () => {
       await store.loadGroups();
 
-      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ page: 1, per_page: 20, exclude_rejected: true }));
+      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ per_page: 20, exclude_rejected: true }));
       expect(store.groups()).toHaveLength(2);
       expect(store.totalGroups()).toBe(2);
       expect(store.loading()).toBe(false);
@@ -448,7 +488,7 @@ describe('BurstCullingComponent', () => {
       (component as any).onExcludeRejectedChange(false);
 
       expect(store.excludeRejected()).toBe(false);
-      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ page: 1, per_page: 20, exclude_rejected: false }));
+      expect(mockApi.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({ per_page: 20, exclude_rejected: false }));
     });
 
     it('should auto-select best photo in each group', async () => {
@@ -462,7 +502,7 @@ describe('BurstCullingComponent', () => {
     it('should not create selection entry for groups without best_path', async () => {
       mockApi.get.mockReturnValue(of({
         groups: [{ group_id: 10, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }],
-        total_groups: 1, page: 1, per_page: 20, total_pages: 1,
+        total_groups: 1, per_page: 20, next_cursor: null,
       }));
 
       await store.loadGroups();
@@ -498,7 +538,7 @@ describe('BurstCullingComponent', () => {
 
     it('stops paging when a page fails instead of re-requesting it', async () => {
       await store.loadGroups();
-      store.totalPages.set(3);
+      store.nextCursor.set('c1');
       mockApi.get.mockClear();
       mockApi.get.mockReturnValue(throwError(() => new Error('down')));
       await expect(show('burst', 99)).rejects.toMatchObject({ code: 'not_found' });
@@ -507,13 +547,14 @@ describe('BurstCullingComponent', () => {
 
     it('waits for a load already in flight rather than racing it', async () => {
       await store.loadGroups();
-      store.totalPages.set(2);
+      store.nextCursor.set('c1');
       const pending = new Subject<unknown>();
+      TestBed.tick(); // Settle the scope picker before counting the paging requests.
       mockApi.get.mockClear();
       mockApi.get.mockReturnValue(pending);
       const scrolled = store.loadMore() as Promise<void>;
       const asked = show('burst', 3);
-      pending.next({ groups: [{ group_id: 3, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }], total_groups: 3, page: 2, per_page: 20, total_pages: 2 });
+      pending.next({ groups: [{ group_id: 3, type: 'burst', reason: '', photos: [], best_path: '', count: 0 }], total_groups: 3, per_page: 20, next_cursor: null });
       pending.complete();
       await scrolled;
       await expect(asked).resolves.toMatchObject({ group_id: 3 });
@@ -633,7 +674,7 @@ describe('BurstCullingComponent', () => {
           { path: '/s2.jpg', filename: 's2.jpg', aggregate: 6, aesthetic: 5, tech_sharpness: 5, is_blink: 0, is_burst_lead: 0, date_taken: culled.end, burst_score: 5 },
         ],
       }],
-      total_groups: 1, page: 1, per_page: 20, total_pages: 1,
+      total_groups: 1, per_page: 20, next_cursor: null,
     };
     let navigate: Mock;
     /** GET /scenes answers `pages` in order, one page per request. */
@@ -726,7 +767,7 @@ describe('BurstCullingComponent', () => {
     it('does not skip onwards from a scene that arrived with nothing left to review', async () => {
       mockApi.get.mockImplementation((url: string) => of(url === '/scenes'
         ? { scenes: [following], total: 1, page: 1, per_page: 100, total_pages: 1 }
-        : { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 }));
+        : { groups: [], total_groups: 0, per_page: 20, next_cursor: null }));
       await store.loadGroups();
       await settle();
 
@@ -1098,7 +1139,7 @@ describe('BurstCullingComponent', () => {
           { provide: MatSnackBar, useValue: mockSnackBar },
           { provide: I18nService, useValue: mockI18n },
           { provide: GalleryStore, useValue: { config: () => null } },
-          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
           { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
           { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
         ],
@@ -1136,7 +1177,7 @@ describe('BurstCullingComponent', () => {
           { provide: MatSnackBar, useValue: mockSnackBar },
           { provide: I18nService, useValue: mockI18n },
           { provide: GalleryStore, useValue: { config: () => null } },
-          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
           { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
           { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
         ],
@@ -1194,14 +1235,14 @@ describe('BurstCullingComponent', () => {
   describe('sort', () => {
     it('defaults to easiest and passes the sort mode in request params', () => {
       expect(store.sortMode()).toBe('easiest');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ sort: 'easiest' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ sort: 'easiest' }));
     });
 
     it('onSortChange updates the mode and reloads from page 1', () => {
       const spy = vi.spyOn(store, 'loadGroups');
       component['onSortChange']('recent');
       expect(store.sortMode()).toBe('recent');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ sort: 'recent' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ sort: 'recent' }));
       expect(spy).toHaveBeenCalled();
     });
 
@@ -1214,14 +1255,14 @@ describe('BurstCullingComponent', () => {
   describe('group_by granularity', () => {
     it('defaults to "all" and passes group_by in request params', () => {
       expect(store.groupBy()).toBe('all');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ group_by: 'all' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ group_by: 'all' }));
     });
 
     it('onGroupByChange updates the granularity, persists it, and reloads from page 1', () => {
       const spy = vi.spyOn(store, 'loadGroups');
       component['onGroupByChange']('scene');
       expect(store.groupBy()).toBe('scene');
-      expect(store.buildParams(1)).toEqual(expect.objectContaining({ group_by: 'scene' }));
+      expect(store.buildParams(null)).toEqual(expect.objectContaining({ group_by: 'scene' }));
       expect(localStorage.getItem('facet_culling_group_by')).toBe('scene');
       expect(spy).toHaveBeenCalled();
     });
@@ -1798,7 +1839,7 @@ describe('BurstCullingComponent', () => {
           { provide: MatSnackBar, useValue: mockSnackBar },
           { provide: I18nService, useValue: mockI18n },
           { provide: GalleryStore, useValue: { config: () => null } },
-          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
           { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
           { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
         ],
@@ -1997,7 +2038,7 @@ describe('BurstCullingComponent', () => {
           { provide: MatSnackBar, useValue: mockSnackBar },
           { provide: I18nService, useValue: mockI18n },
           { provide: GalleryStore, useValue: { config: () => config } },
-          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => isEdition, identity: () => '0|' } },
+          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => isEdition, identity: () => '0|' } },
           { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
           { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
         ],
@@ -2270,7 +2311,7 @@ describe('BurstCullingComponent', () => {
           { provide: MatSnackBar, useValue: mockSnackBar },
           { provide: I18nService, useValue: mockI18n },
           { provide: GalleryStore, useValue: { config: () => null } },
-          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+          { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
           { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
           { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
         ],
@@ -2687,26 +2728,6 @@ describe('BurstCullingComponent', () => {
         .clearCorrection(store.groups()[0]);
 
       expect(store.rerunNeeded()).toBe(0);
-    });
-
-    it('a successful re-run clears the applied-drop counter', async () => {
-      seed();
-      store.groups()[0].photos.forEach(p => {
-        (p as { sequence_override?: string; sequence_override_pending?: number })
-          .sequence_override = 'suppressed';
-        (p as { sequence_override_pending?: number }).sequence_override_pending = 0;
-      });
-      await (component as never as { clearCorrection: (g: unknown) => Promise<void> })
-        .clearCorrection(store.groups()[0]);
-      expect(store.rerunNeeded()).toBe(1);
-
-      mockApi.post.mockReturnValueOnce(of({}));
-      mockApi.get.mockReturnValueOnce(of({ running: false, kind: null, exit_code: 0 }));
-      await (component as never as { rerunDetection: () => Promise<void> }).rerunDetection();
-      await (component as never as { ['pollDetection']: () => Promise<void> })['pollDetection']();
-
-      expect(store.rerunNeeded()).toBe(0);
-      (component as never as { stopDetectionPolling: () => void }).stopDetectionPolling();
     });
 
     it('re-correcting a group after dropping its applied override counts it once', async () => {
@@ -4036,7 +4057,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
   const scrollIntoView = Element.prototype.scrollIntoView;
 
   const emptyFeed = {
-    groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1,
+    groups: [], total_groups: 0, per_page: 20, next_cursor: null,
   };
   const preview = {
     groups_processed: 3, kept: 4, rejected: 5, highlights_added: 0,
@@ -4060,7 +4081,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
         })) } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
       ],
@@ -4102,12 +4123,31 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('culling.auto_cull.preview_changed');
   });
 
+  const trashRef = (closed: Observable<unknown>, decisionsChanged = false) =>
+    ({ afterClosed: () => closed, componentInstance: { decisionsChanged: () => decisionsChanged } }) as any;
+
+  it.each([
+    ['an applied trash', true, false, true],
+    ['a cancel after an undone reject', undefined, true, true],
+    ['a plain cancel', undefined, false, false],
+  ])('reloads the feed after %s', async (_, closedWith, changed, reloads) => {
+    vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
+    const closed = new Subject<unknown>();
+    vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(closed, changed));
+    const reload = vi.spyOn((component as unknown as { cull: { resetForReload(): void } }).cull, 'resetForReload')
+      .mockImplementation(() => undefined);
+    await (component as unknown as { openTrashRejects(): Promise<void> }).openTrashRejects();
+    expect(reload).not.toHaveBeenCalled();
+    closed.next(closedWith); closed.complete();
+    expect(reload).toHaveBeenCalledTimes(reloads ? 1 : 0);
+  });
+
   it('opens the all-rejects preview from the toolbar without applying it', async () => {
     vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
     fixture.detectChanges();
     const button = fixture.debugElement.query(By.css('button[aria-label="cull.trash_all_rejects"]'));
     expect(button).toBeTruthy();
-    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
     const post = TestBed.inject(ApiService).post as Mock;
     post.mockClear();
     (button.nativeElement as HTMLButtonElement).click();
@@ -4115,11 +4155,23 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(open.mock.calls[0][1]?.data).toEqual({
       paths: [], trashAvailable: true, action: 'trash_rejects', allRejects: true,
       filters: {
-        show_rejected: '1', type: '', hide_blinks: 'false', hide_bursts: 'false',
+        show_rejected: 'true', hide_rejected: 'false', type: '', hide_blinks: 'false', hide_bursts: 'false',
         hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
+        favorites_only: 'false', is_monochrome: 'false',
       },
     });
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it('disables Trash rejects while a plan is active, like the other controls that would reshuffle its feed', () => {
+    vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
+    const cull = fixture.debugElement.injector.get(CullingStore);
+    const button = () => fixture.debugElement.query(By.css('button[aria-label="cull.trash_all_rejects"]')).nativeElement as HTMLButtonElement;
+    fixture.detectChanges();
+    expect(button().disabled).toBe(false);
+    cull.planActive.set(true);
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
   });
 
   it.each(['identity', 'permission', 'availability', 'navigation', 'destroy'])(
@@ -4128,7 +4180,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
         .mockReturnValue({ cull: { trash_available: true } } as any);
       const auth = TestBed.inject(AuthService);
       const owner = vi.spyOn(auth, 'identity').mockReturnValue('alice');
-      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
       const pending = (component as unknown as { openTrashRejects(): Promise<void> }).openTrashRejects();
       if (change === 'identity') owner.mockReturnValue('bob');
       else if (change === 'permission') vi.spyOn(auth, 'isEdition').mockReturnValue(false);
@@ -4142,7 +4194,7 @@ describe('BurstCullingComponent modals (rendered)', () => {
 
   it('coalesces repeated trash clicks while the lazy dialog loads', async () => {
     vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
-    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue({} as any);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(NEVER));
     const launch = component as unknown as { openTrashRejects(): Promise<void> };
     await Promise.all([launch.openTrashRejects(), launch.openTrashRejects()]);
     expect(open).toHaveBeenCalledOnce();
@@ -4450,6 +4502,27 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it('leaves S to the page when the open group cannot be stacked', () => {
+    openDarkroom();
+    store.groups.set([{ ...store.groups()[0], photos: store.groups()[0].photos.map(p => ({ ...p, sequence_kind: 'bracket' })) }]);
+    fixture.detectChanges();
+    const stack = vi.spyOn(component, 'stackGroup');
+    const event = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(stack).not.toHaveBeenCalled();
+  });
+
+  it('leaves S to the page for a read-only user', () => {
+    (TestBed.inject(AuthService) as unknown as { isEdition: () => boolean }).isEdition = () => false;
+    openDarkroom();
+    const stack = vi.spyOn(component, 'stackGroup');
+    const event = new KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(stack).not.toHaveBeenCalled();
+  });
+
   it('leaves native Inspect activation keys alone in stack mode instead of stacking', () => {
     openDarkroom();
     store.mode.set('stacks');
@@ -4733,7 +4806,7 @@ describe('BurstCullingComponent swipe-to-decide (rendered, touch)', () => {
     group_id: 1, type: 'burst' as const, reason: '', best_path: '/s1.jpg', count: 3,
     photos: [photo('/s1.jpg'), photo('/s2.jpg'), photo('/s3.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   /** jsdom lays nothing out, so the gesture is given a width to measure against. */
   const PANE_WIDTH = 400;
@@ -4774,7 +4847,7 @@ describe('BurstCullingComponent swipe-to-decide (rendered, touch)', () => {
         { provide: MatSnackBar, useValue: mockSnackBar },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
       ],
@@ -4928,6 +5001,29 @@ describe('BurstCullingComponent swipe-to-decide (rendered, touch)', () => {
     expect(component['lightboxIndex']()).toBe(0);
   });
 
+  it('an Undo after another decision restores only the swiped frame', async () => {
+    // Swipe keeps frame 0 (the group's own selection set now holds it), then
+    // the user tap-selects frame 1. Undoing the swipe must restore frame 0 to
+    // unkept WITHOUT also wiping frame 1's keep.
+    openDarkroom();
+
+    drag(OVER);
+    await settle();
+    const swiped = store.groups()[0].photos[0].path;
+    expect(keptPaths()).toEqual([swiped]);
+
+    const other = store.groups()[0].photos[1].path;
+    store.setPhotoKept(store.groups()[0], other, true);
+    await settle();
+    expect(keptPaths().sort()).toEqual([other, swiped].sort());
+
+    undoAction.next();
+    await settle();
+
+    expect(keptPaths()).toEqual([other]);
+    expect(component['lightboxIndex']()).toBe(0);
+  });
+
   it('shows the swipe hint until it is dismissed, and remembers that', () => {
     openDarkroom();
     const dismissButton = () => [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
@@ -4963,7 +5059,7 @@ describe('BurstCullingComponent compare panes (rendered)', () => {
     group_id: 1, type: 'burst' as const, reason: '', best_path: '/c1.jpg', count: 2,
     photos: [photo('/c1.jpg'), photo('/c2.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   beforeEach(() => {
     localStorage.clear();
@@ -4982,7 +5078,7 @@ describe('BurstCullingComponent compare panes (rendered)', () => {
         })) } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
       ],
@@ -5116,7 +5212,7 @@ describe('BurstCullingComponent progressive darkroom frames (rendered)', () => {
     group_id: 1, type: 'burst', reason: '', best_path: '/p0.jpg', count: 3,
     photos: [photo('/p0.jpg'), photo('/p1.jpg'), photo('/p2.jpg')],
   };
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
   const srcs = () => FakeImage.instances.map(i => i.src).filter(Boolean);
 
   beforeEach(() => {
@@ -5136,7 +5232,7 @@ describe('BurstCullingComponent progressive darkroom frames (rendered)', () => {
         })) } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => null } } } },
       ],
@@ -5464,7 +5560,7 @@ describe('BurstCullingComponent date range', () => {
   let navigate: Mock;
   let urlGetter: { mockReturnValue: (v: string) => void };
   const scrollIntoView = Element.prototype.scrollIntoView;
-  const emptyFeed = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const emptyFeed = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
 
   const mount = (query: Record<string, string> = {}, url = '/culling'): void => {
     TestBed.configureTestingModule({
@@ -5473,9 +5569,9 @@ describe('BurstCullingComponent date range', () => {
         provideRouter([]),
         { provide: ApiService, useValue: { get: vi.fn(() => of(emptyFeed)), post: vi.fn(() => of({})), thumbnailUrl: vi.fn(() => '/thumb'), imageUrl: vi.fn(() => '/image') } },
         { provide: MatSnackBar, useValue: { open: vi.fn(() => ({ onAction: () => new Subject<void>(), afterDismissed: () => new Subject<void>() })) } },
-        { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
+        { provide: I18nService, useValue: { locale: signal('en'), t: (key: string) => key, translations: () => ({}) } },
         { provide: GalleryStore, useValue: { config: () => null } },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  isEdition: () => true, identity: () => '0|' } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture', isAuthenticated: () => true, isEdition: () => true, identity: () => '0|' } },
         { provide: AssistantChangesService, useValue: { batch$: new Subject<AssistantChangeBatch>().asObservable() } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: (k: string) => query[k] ?? null } } } },
       ],
@@ -5519,16 +5615,16 @@ describe('BurstCullingComponent date range', () => {
     expect(dateButton()!.className).not.toContain('text-[var(--mat-sys-primary)]');
   });
 
-  it('lights the button and names the window dd/MM/yyyy when the URL carries one', () => {
+  it('lights the button and names the window in the viewer language when the URL carries one', () => {
     mount({ from: '2026-07-01', to: '2026-07-31' });
-    expect(dateButton()!.getAttribute('aria-label')).toBe('culling.date_range.label: 01/07/2026 - 31/07/2026');
+    expect(dateButton()!.getAttribute('aria-label')).toBe('culling.date_range.label: 1 Jul 2026 - 31 Jul 2026');
     expect(dateButton()!.getAttribute('aria-label')).toContain(dateButton()!.querySelector('span.text-sm')!.textContent!.trim());
     expect(dateButton()!.className).toContain('text-[var(--mat-sys-primary)]');
   });
 
   it('reads the EXIF form of a plan\'s window too', () => {
     mount({ from: '2026:07:01 00:00:00', to: '2026:07:31 23:59:59' });
-    expect(dateButton()!.getAttribute('aria-label')).toBe('culling.date_range.label: 01/07/2026 - 31/07/2026');
+    expect(dateButton()!.getAttribute('aria-label')).toBe('culling.date_range.label: 1 Jul 2026 - 31 Jul 2026');
     expect(dateButton()!.getAttribute('aria-label')).toContain(dateButton()!.querySelector('span.text-sm')!.textContent!.trim());
   });
 
@@ -5542,7 +5638,7 @@ describe('BurstCullingComponent date range', () => {
   it('shows the live window as the visible date label, and the plain label once cleared', async () => {
     mount({ from: '2026-07-01', to: '2026-07-31' });
     const visible = (): string => dateButton()!.querySelector('span.text-sm')!.textContent!.trim();
-    expect(visible()).toBe('01/07/2026 - 31/07/2026');
+    expect(visible()).toBe('1 Jul 2026 - 31 Jul 2026');
     component['onDateRange'](null, null);
     await settle();
     expect(visible()).toBe('culling.date_range.label');

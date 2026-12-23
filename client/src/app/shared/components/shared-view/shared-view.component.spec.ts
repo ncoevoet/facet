@@ -93,7 +93,9 @@ describe('SharedViewComponent', () => {
     };
     mockI18n = {
       t: vi.fn((key: string) => key),
-    };
+      // Read by the translate pipe inside the selection download's progress snackbar.
+      translations: () => ({}),
+    } as typeof mockI18n;
   });
 
   it('wires shared slideshow paging and close to the shared collection', async () => {
@@ -103,8 +105,13 @@ describe('SharedViewComponent', () => {
     const fixture = TestBed.createComponent(SharedViewComponent);
     fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
     const shared = fixture.componentInstance as any;
-    shared.slideshowActive.set(true); fixture.detectChanges();
-    const slide = fixture.debugElement.query(By.directive(SlideshowComponent)).componentInstance as SlideshowComponent;
+    shared.slideshowActive.set(true);
+    const slide = await vi.waitFor(() => {
+      fixture.detectChanges();
+      const loaded = fixture.debugElement.query(By.directive(SlideshowComponent));
+      expect(loaded).not.toBeNull();
+      return loaded.componentInstance as SlideshowComponent;
+    });
     expect(slide.sharedAlbum()).toEqual({ albumId: 1, token: 'fixture-token' });
     mockApi.get.mockClear();
     slide.loadMore.emit();
@@ -155,6 +162,87 @@ describe('SharedViewComponent', () => {
     } finally { restore(); }
   });
 
+  it('the first-page failure offers a retry that reloads the album', async () => {
+    mockApi.get.mockReturnValue(throwError(() => ({ status: 500 })));
+    createComponent('1', 'fixture-token');
+    await component.ngOnInit();
+    expect(component.error()).toBe('albums.load_error');
+    expect(component.photos()).toHaveLength(0);
+
+    // The network is back: retry clears the error page and loads the album.
+    mockApi.get.mockReturnValue(of(sharedAlbumResponse));
+    component.retryAlbumLoad();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(component.error()).toBe('');
+    expect(component.photos().length).toBeGreaterThan(0);
+  });
+
+  it('keeps the grid and tells the guest when the next page fails', async () => {
+    mockApi.get.mockReturnValue(of({ ...sharedAlbumResponse, has_more: true }));
+    createComponent('1', 'fixture-token');
+    await component.ngOnInit();
+    const before = component.photos().length;
+    const notice = vi.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue({} as never);
+
+    mockApi.get.mockReturnValue(throwError(() => ({ status: 500 })));
+    component.onScrollReached();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+
+    expect(component.error()).toBe('');
+    expect(component.photos().length).toBe(before);
+    expect(notice).toHaveBeenCalled();
+  });
+
+  it('does not re-arm the scroll sentinel after a failed next page', async () => {
+    mockApi.get.mockReturnValue(of({ ...sharedAlbumResponse, has_more: true }));
+    createComponent('1', 'fixture-token');
+    await component.ngOnInit();
+    vi.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue({} as never);
+    const recheck = vi.fn();
+    component.scrollDirective = () => ({ recheck });
+
+    // Re-arming a sentinel that is still on screen fires the same failing
+    // request again at once: a retry loop for as long as the server fails.
+    mockApi.get.mockReturnValue(throwError(() => ({ status: 500 })));
+    component.onScrollReached();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(recheck).not.toHaveBeenCalled();
+
+    mockApi.get.mockReturnValue(of({ ...sharedAlbumResponse, page: 2, has_more: true }));
+    component.onScrollReached();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops paging the kept grid when a filter refresh fails', async () => {
+    mockApi.get.mockReturnValue(of({ ...sharedAlbumResponse, has_more: true }));
+    createComponent('1', 'fixture-token');
+    await component.ngOnInit();
+    vi.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue({} as never);
+
+    // The kept grid holds the OLD filter's photos: appending the next page of
+    // the new filter onto it would mix two result sets.
+    mockApi.get.mockReturnValue(throwError(() => ({ status: 500 })));
+    component.updateFilter('camera', 'X100');
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(component.photos().length).toBeGreaterThan(0);
+    expect(component.hasMore()).toBe(false);
+  });
+
+  it('offers no retry for an invalid share link', async () => {
+    Object.assign(mockI18n, { translations: () => ({}), locale: () => 'en' });
+    createComponent(null, 'abc123');
+    const fixture = TestBed.createComponent(SharedViewComponent);
+    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const shared = fixture.componentInstance as any;
+    expect(shared.error()).toBe('albums.invalid_share_link');
+    // Retrying a link that never had a scope would spin forever.
+    const buttons = [...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
+    expect(buttons.some(b => b.textContent?.includes('gallery.load_error.retry'))).toBe(false);
+    fixture.destroy();
+  });
+
   it('keeps the shared album open when a selected download fails', async () => {
     createComponent('1', 'fixture-token'); await component.ngOnInit();
     component.toggleSelection(component.photos()[0]);
@@ -163,7 +251,7 @@ describe('SharedViewComponent', () => {
     await component.downloadSelected();
     expect(component.error()).toBe('');
     expect(component.photos()).toHaveLength(2);
-    expect(notice).toHaveBeenCalled();
+    expect(notice).toHaveBeenCalledWith('gallery.selection.download_partial', '', { duration: 5000 });
   });
 
   it('retains the filter drawer while a filter refresh is pending', async () => {

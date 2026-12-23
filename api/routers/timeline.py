@@ -4,6 +4,7 @@ Timeline router — date-grouped photo browsing and calendar heatmap.
 """
 
 import logging
+from datetime import date
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -16,7 +17,7 @@ from api.db_helpers import (
     build_date_range_clauses,
     build_photo_select_columns, sanitize_float_values,
     split_photo_tags, attach_person_data_async,
-    get_visibility_clause,
+    get_on_disk_visibility_clause,
     format_date, hide_toggle_params, hide_clauses_from_toggles,
 )
 from api.logical_collection import read_source_async
@@ -27,6 +28,45 @@ from api.models.discovery import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["timeline"])
+
+# Each year on a page adds two OR terms; SQLite refuses an expression nested deeper than 1000.
+_MAX_CAPTURE_YEARS = 100
+
+
+def _capture_range_clause(group_keys, granularity):
+    """Index bounds on ``date_taken`` that hold every photo of the page's groups.
+
+    Only a superset: the caller still matches the exact group. It lets SQLite read a few months
+    from the ``date_taken`` index instead of computing the group of every photo in the library.
+    Returns ``(sql, params)``, or ``("", [])`` when a key is no calendar date Python can represent.
+    """
+    try:
+        if granularity == 'week':
+            days = [date.fromisocalendar(int(key[:4]), int(key[6:]), weekday)
+                    for key in group_keys for weekday in range(1, 8)]
+        elif granularity == 'month':
+            # The month is taken from the stored text, so no other month can hold its photos.
+            days = [date.fromisoformat(f"{key}-28") for key in group_keys]
+        else:
+            days = [date.fromisoformat(key) for key in group_keys]
+    except (TypeError, ValueError, OverflowError):
+        return "", []
+    years: dict[int, tuple[int, int]] = {}
+    for day in days:
+        # SQLite's DATE() rolls 30 February into March, so the first three days of a month can
+        # hold photos stored under the previous one. December has 31 days: no year is crossed.
+        first = day.month - 1 if day.day <= 3 and day.month > 1 else day.month
+        low, high = years.get(day.year, (first, day.month))
+        years[day.year] = (min(low, first), max(high, day.month))
+    if len(years) > _MAX_CAPTURE_YEARS:
+        return "", []
+    params = []
+    for year, (low, high) in years.items():
+        for separator in "-:":
+            # '~' sorts after both separators, so the upper bound takes in the whole last month.
+            params += [f"{year:04d}{separator}{low:02d}", f"{year:04d}{separator}{high:02d}~"]
+    return "(" + " OR ".join(["(date_taken >= ? AND date_taken < ?)"] * (len(params) // 2)) + ")", params
+
 
 def _get_photos_per_group():
     """Read timeline.photos_per_group from scoring_config.json."""
@@ -125,7 +165,7 @@ async def api_timeline(
             # Counts, rendered membership and preview revisions share a read snapshot.
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}", f"{capture_day} IS NOT NULL"]
             sql_params = list(from_params) + list(vis_params)
@@ -164,9 +204,9 @@ async def api_timeline(
             date_rows = date_rows[:limit]
 
             # build_photo_select_columns reads the startup-warmed
-            # _existing_columns_cache and never touches conn — safe to call
-            # with an aiosqlite Connection.
-            select_cols = build_photo_select_columns(conn, user_id, logical=logical)
+            # _existing_columns_cache; pass conn=None so a cache miss opens a
+            # sync sqlite3 connection instead of passing an aiosqlite Connection.
+            select_cols = build_photo_select_columns(conn=None, user_id=user_id, logical=logical)
 
             tags_limit = VIEWER_CONFIG['display']['tags_per_photo']
             groups = []
@@ -200,6 +240,10 @@ async def api_timeline(
                 batch_params = list(sql_params)
                 batch_where.append(f"{date_expr} IN ({placeholders})")
                 batch_params.extend(date_list)
+                range_clause, range_params = _capture_range_clause(date_list, granularity)
+                if range_clause:
+                    batch_where.append(range_clause)
+                    batch_params.extend(range_params)
 
                 batch_where_str = " WHERE " + " AND ".join(batch_where)
 
@@ -279,7 +323,7 @@ async def api_timeline_dates(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
             sql_params = list(from_params) + list(vis_params)
@@ -337,7 +381,7 @@ async def api_timeline_years(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
             sql_params = list(from_params) + list(vis_params)
@@ -381,7 +425,7 @@ async def api_timeline_months(
         async with get_async_db() as conn:
             await conn.execute("BEGIN")
             from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}",
                              "SUBSTR(date_taken,1,4) = ?"]

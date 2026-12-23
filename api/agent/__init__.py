@@ -8,3 +8,7 @@ Named ``agent`` rather than ``mcp`` so a module of ours can never shadow the SDK
 Everything here reaches library data through the existing ``/api`` routes
 (``internal_client``), never through a second SQL path.
 """
+
+# Here rather than in ``server``, which needs the ``mcp`` package: an install without it still
+# has to build its middleware.
+MCP_PATH = "/mcp"

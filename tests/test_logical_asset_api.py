@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from api.agent.tools_organize import _history_row
 from db import DEFAULT_DB_PATH
 
 
@@ -81,6 +82,33 @@ def test_marked_object_search_keeps_logical_pair_and_fts_identity(edition_client
     progress = edition_client.get('/api/photos/review_progress', params=query)
     assert progress.status_code == 200, progress.text
     assert progress.json()['total'] == 1
+
+
+@pytest.mark.parametrize('semantic', [False, True])
+def test_gone_logical_primary_leaves_the_other_file_in_the_gallery(edition_client, bundle, monkeypatch, semantic):
+    created = submit(edition_client, bundle, draft(edition_client, bundle), acknowledge_review_conflicts=True)
+    assert created.status_code == 200, created.text
+    primary, survivor = bundle['paths']
+    Path(primary).unlink()
+    marked = edition_client.post('/api/photos/mark_missing', json={'paths': [primary]})
+    assert marked.status_code == 200, marked.text
+    assert marked.json()['marked'] == [primary]
+
+    query = {'path_prefix': str(Path(primary).parent), 'hide_rejected': False}
+    if semantic:
+        from api.routers import gallery as gallery_router
+        from api.routers.search import Candidates
+
+        async def candidates(*_args):
+            return Candidates({survivor: 0.9}, {survivor: 0.9}, json.dumps([survivor]))
+
+        monkeypatch.setattr(gallery_router, 'semantic_candidates', candidates)
+        query['semantic_q'] = 'fixture'
+
+    for state, expected in [('', survivor), ('gone', primary), ('all', primary)]:
+        gallery = edition_client.get('/api/photos', params={**query, 'file_state': state})
+        assert gallery.status_code == 200, gallery.text
+        assert [photo['path'] for photo in gallery.json()['photos']] == [expected]
 
 
 @pytest.mark.parametrize('changed', ['file', 'review', 'permission', 'request', 'secret'])
@@ -782,6 +810,9 @@ def test_logical_history_http_capture_list_and_revert_never_exposes_internal_sta
     change = entry['changes'][0]
     assert change['before'] == [5, 0, 0, 1] and change['after'] == [4, 0, 0, 1]
     assert set(change) == {'path', 'before', 'after', 'revision'}
+    row = _history_row(entry)
+    assert (row['before'], row['after']) == tuple(
+        {'star_rating': rating, 'is_favorite': 0, 'is_rejected': 0, 'is_kept': 1} for rating in (5, 4))
     assert 'input_token' not in response.text and 'override_before' not in response.text
     restored = edition_client.post(f"/api/organization_history/{entry['id']}/revert")
     assert restored.status_code == 200 and restored.json()['changed'] == 1

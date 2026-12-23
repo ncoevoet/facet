@@ -1,0 +1,65 @@
+import { ErrorHandler, signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { AuthService } from './auth.service';
+import { I18nService } from './i18n.service';
+import { injectLazyAction } from './lazy-action';
+
+describe('lazy actions', () => {
+  const owner = signal('alice');
+  const open = vi.fn();
+  const handleError = vi.fn();
+
+  beforeEach(() => {
+    owner.set('alice');
+    open.mockClear();
+    handleError.mockClear();
+    TestBed.configureTestingModule({ providers: [
+      provideRouter([]),
+      { provide: AuthService, useValue: { identity: owner, isEdition: () => false } },
+      { provide: I18nService, useValue: { t: (key: string) => key } },
+      { provide: MatSnackBar, useValue: { open } },
+      { provide: ErrorHandler, useValue: { handleError } },
+    ] });
+  });
+
+  it('reports rejected loads for read-only actions and leaves a retry available', async () => {
+    const load = TestBed.runInInjectionContext(injectLazyAction);
+    const failure = new Error('offline');
+    expect(await load(() => Promise.reject(failure))).toBeUndefined();
+    expect(handleError).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
+    const chunk = { dialog: 'shortcuts' };
+    expect(await load(() => Promise.resolve(chunk))).toBe(chunk);
+  });
+
+  it('honours a caller that invalidates the target while the page stays open', async () => {
+    const load = TestBed.runInInjectionContext(injectLazyAction);
+    let current = true;
+    const pending = load(() => Promise.reject(new Error('offline')), () => current);
+    current = false;
+    expect(await pending).toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+    expect(handleError).toHaveBeenCalledTimes(1);
+  });
+
+  for (const change of ['navigation', 'account']) {
+    it('suppresses both a late notice and a late dialog after ' + change, async () => {
+      const load = TestBed.runInInjectionContext(injectLazyAction);
+      let reject!: (error: Error) => void;
+      let finish!: (module: string) => void;
+      const failed = load(() => new Promise<string>((_, fail) => { reject = fail; }), () => true);
+      const success = load(() => new Promise<string>(resolve => { finish = resolve; }), () => true);
+      if (change === 'account') owner.set('bob');
+      else await TestBed.inject(Router).navigateByUrl('/?elsewhere=1');
+      const error = new Error('offline');
+      reject(error);
+      finish('stale dialog');
+      expect(await failed).toBeUndefined();
+      expect(await success).toBeUndefined();
+      expect(handleError).toHaveBeenCalledExactlyOnceWith(error);
+      expect(open).not.toHaveBeenCalled();
+    });
+  }
+});

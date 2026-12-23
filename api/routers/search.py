@@ -6,6 +6,7 @@ Fully migrated to aiosqlite per the R7 closure batch.
 """
 
 import asyncio
+import gc
 import hashlib
 import json
 import logging
@@ -14,9 +15,8 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Optional
 
 import aiosqlite
@@ -29,14 +29,15 @@ from api.change_token import db_change_token
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db
 from api.db_helpers import (
-    get_visibility_clause, get_photos_from_clause,
+    get_visibility_clause, get_photos_from_clause, on_disk_where, is_file_state_available,
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
 )
-from api.model_cache import AcceleratorBusy, accelerator_lock
+from api.model_cache import AcceleratorBusy, accelerator_lock, register_idle_model
 from api.models.discovery import PhotoSearchResponse
-from db.connection import HAS_SQLITE_VEC
-from db.embedding_revision import TRIGGER_NAMES, is_valid_revision
+from db.connection import HAS_SQLITE_VEC, read_only_uri
+from db.embedding_revision import GENERATION_SQL, TRIGGER_NAMES, generation
+from db.file_state import path_on_disk_sql
 from db.manual_tags import ManualTagError, normalize_manual_tag
 
 router = APIRouter(tags=["search"])
@@ -47,8 +48,13 @@ _text_encoder = None
 # searches would each load the model. Inference is serialized separately, on
 # MPS only, by api.model_cache.accelerator_lock.
 _text_encoder_lock = threading.Lock()
-# Total MPS lock-wait budget, including a cold encoder waiting for its load lock.
+# MPS lock-wait budget of one encoding, including a cold encoder waiting for its
+# load lock. Leaving a full card, and the encoding after it, each start a new one.
 _MPS_WAIT_SECONDS = 15
+# Search moves to the CPU when the graphics card has no room for its encoder, and
+# tries the card again after this long.
+_CARD_RETRY_SECONDS = 300
+_card_full_until = None  # time.monotonic() of that next try; None while the card has room.
 # (stored embedding dim, torch-free resolved models.clip[_legacy] block). Keyed
 # rather than bare, which is what lets the embedding-less answer be cached too --
 # see _resolve_clip_config.
@@ -203,9 +209,11 @@ def _reset_clip_config_cache():
 def _reset_text_encoder_cache():
     """Clear the loaded text encoder, the resolved-config cache and the candidate cache together.
 
-    Must be called wherever `_text_encoder` itself is reset, so a
+    Must be called wherever the next encoder may be another model, so a
     `_resolve_clip_config()` answer, or a candidate set ranked by the old
-    encoder, never outlives the encoder it was resolved for.
+    encoder, never outlives the encoder it was resolved for. Giving back the
+    memory of an idle encoder, or leaving a full graphics card, loads the same
+    model again and keeps both caches.
     """
     global _text_encoder
     with _text_encoder_lock:
@@ -327,54 +335,103 @@ def search_threshold_default() -> float:
     return min(max(percent, 0.0), 100.0) / 100
 
 
+def _build_text_encoder(clip_config, device):
+    """Load the text encoder that ``clip_config`` names onto ``device``."""
+    import torch
+
+    from utils.device import clear_device_cache
+    from utils.system_memory import release_freed_heap
+    backend = clip_config.get('backend', 'open_clip')
+    model_name = clip_config.get('model_name')
+    if backend == 'transformers':
+        # The text half only, as the scan loads it, but in fp32: moving search
+        # to the scan's fp16 needs its ranking measured again first.
+        from utils.siglip import load_siglip_text_encoder
+        logger.info(f"Loading SigLIP text encoder: {model_name}")
+        model = load_siglip_text_encoder(model_name, device, dtype=torch.float32)
+    else:
+        backend = 'open_clip'
+        import open_clip
+        pretrained = clip_config.get('pretrained', 'openai')
+        logger.info(f"Loading CLIP text encoder: {model_name}")
+        model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained, device=device)
+        model.eval()
+        # A query only uses the text half. Dropped after the load rather than
+        # built on the CPU first, which would hold model and checkpoint in RAM.
+        del model.visual
+        clear_device_cache(device)
+        # A second load takes its tensors from the heap, where the dropped half would stay.
+        release_freed_heap()
+    return {'backend': backend, 'model': model, 'model_name': model_name, 'device': device}
+
+
 def _load_text_encoder(mps_deadline=None):
     """Load and cache the text encoder matching the stored embeddings."""
-    global _text_encoder
-    if _text_encoder is not None:
+    global _text_encoder, _card_full_until
+    card_full = _card_full_until is not None and time.monotonic() < _card_full_until
+    if _text_encoder is not None and (card_full or _card_full_until is None):
         return _text_encoder
-
-    import torch
 
     clip_config = _resolve_clip_config()
 
-    from utils.device import get_device
-    device = get_device()
-    backend = clip_config.get('backend', 'open_clip')
-    model_name = clip_config.get('model_name')
+    from utils.device import get_device, is_out_of_memory_error
+    device = 'cpu' if card_full else get_device()
+    kept = _text_encoder  # The CPU encoder that works, when the card is only tried again.
 
     wait = _MPS_WAIT_SECONDS if mps_deadline is None else max(0, mps_deadline - time.monotonic())
-    with accelerator_lock(device, wait):
-        if backend == 'transformers':
-            # Deliberately fp32 and NOT routed through utils.siglip.load_siglip_model
-            # (which loads fp16 on CUDA): this is the text-only query encoder, it
-            # lives for the API process outside the scan's VRAM planner, and it
-            # must be re-measured against search ranking before it is ever moved
-            # onto the shared helper. The single-site test in
-            # tests/test_siglip_loader.py allow-lists this file for that reason.
-            from transformers import AutoModel
-            logger.info(f"Loading SigLIP text encoder: {model_name}")
-            model = AutoModel.from_pretrained(model_name, dtype=torch.float32).to(device)
-            model.eval()
-            _text_encoder = {
-                'backend': 'transformers',
-                'model': model,
-                'model_name': model_name,
-                'device': device,
-            }
-        else:
-            import open_clip
-            pretrained = clip_config.get('pretrained', 'openai')
-            logger.info(f"Loading CLIP text encoder: {model_name}")
-            model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained, device=device)
-            model.eval()
-            _text_encoder = {
-                'backend': 'open_clip',
-                'model': model,
-                'model_name': model_name,
-                'device': device,
-            }
-
+    try:
+        with accelerator_lock(device, 0 if kept else wait):
+            try:
+                _text_encoder = _build_text_encoder(clip_config, device)
+                if not card_full:
+                    _card_full_until = None
+                return _text_encoder
+            except Exception as ex:
+                if kept is None and (device == 'cpu' or not is_out_of_memory_error(ex)):
+                    raise
+                _use_cpu_for_a_while(device, ex)
+            # After the except block, which drops the exception and the half-loaded model with it.
+            _clear_card(device)
+            if kept is None:
+                _text_encoder = _build_text_encoder(clip_config, 'cpu')
+    except AcceleratorBusy:
+        if kept is None:
+            raise
     return _text_encoder
+
+
+def _use_cpu_for_a_while(device, reason):
+    """Leave the card alone until ``_CARD_RETRY_SECONDS`` have passed."""
+    global _card_full_until
+    _card_full_until = time.monotonic() + _CARD_RETRY_SECONDS
+    # Formatted here: a log record that kept the exception would keep the model it was raised in.
+    logger.warning(f"The search encoder cannot use {device} now, using the CPU: {reason}")
+
+
+def _clear_card(device):
+    """Give back what an encoder held on ``device``, also if reference cycles still hold it."""
+    from utils.device import clear_device_cache
+    gc.collect()
+    clear_device_cache(device)
+
+
+def _leave_full_card(device, reason):
+    """Drop an encoder that ran out of memory on ``device``; the next load takes the CPU."""
+    global _text_encoder
+    with _text_encoder_lock, accelerator_lock(device, _MPS_WAIT_SECONDS):
+        if _text_encoder is not None and _text_encoder['device'] == device:
+            _use_cpu_for_a_while(device, reason)
+            _text_encoder = None
+        _clear_card(device)
+
+
+def _drop_text_encoder():
+    global _text_encoder
+    _text_encoder = None
+
+
+text_encoder_model = register_idle_model(
+    'search encoder', lambda: _text_encoder and _text_encoder['device'], _drop_text_encoder)
 
 
 def _encode_text(query: str) -> np.ndarray:
@@ -382,6 +439,7 @@ def _encode_text(query: str) -> np.ndarray:
     return _encode_texts([query])[0]
 
 
+@text_encoder_model.use()
 def _encode_texts(queries: list[str]) -> np.ndarray:
     """Encode a batch of text queries into normalized embeddings.
 
@@ -391,7 +449,31 @@ def _encode_texts(queries: list[str]) -> np.ndarray:
     similarities to noise) is allowed to live, per that function's own
     docstring. No partial re-implementation is kept here "for speed."
     """
-    from models.tagger import encode_text_prompts
+    from utils.device import is_out_of_memory_error
+
+    enc, deadline = _ready_text_encoder()
+    device = enc['device']
+    embeddings = reason = None
+    try:
+        embeddings = _run_text_encoder(enc, queries, deadline)
+    except Exception as ex:
+        if device == 'cpu' or not is_out_of_memory_error(ex):
+            raise
+        reason = str(ex)
+    # After the except block, which drops the exception and its hold on the encoder.
+    del enc
+    if embeddings is None:
+        _leave_full_card(device, reason)
+        return _encode_texts(queries)
+    if device != 'cpu' and _card_full_until is not None:
+        # Another search left the card meanwhile: only now can its memory be given back.
+        with suppress(AcceleratorBusy), accelerator_lock(device, _MPS_WAIT_SECONDS):
+            _clear_card(device)
+    return embeddings
+
+
+def _ready_text_encoder():
+    """The loaded encoder, and until when its caller may wait for MPS (None: no limit yet)."""
     from utils.device import get_device
 
     cached = _text_encoder
@@ -401,69 +483,20 @@ def _encode_texts(queries: list[str]) -> np.ndarray:
     if not _text_encoder_lock.acquire(timeout=wait):
         raise AcceleratorBusy('MPS is busy loading the search encoder')
     try:
-        enc = _load_text_encoder(deadline)
+        return _load_text_encoder(deadline), deadline
     finally:
         _text_encoder_lock.release()
+
+
+def _run_text_encoder(enc, queries, deadline):
+    from models.tagger import encode_text_prompts
+
     wait = _MPS_WAIT_SECONDS if deadline is None else max(0, deadline - time.monotonic())
     with accelerator_lock(enc['device'], wait):
         text_features = encode_text_prompts(
             enc['model'], enc['model_name'], enc['backend'], enc['device'], list(queries)
         )
         return text_features.cpu().numpy().astype(np.float32)
-
-
-async def _search_vec(conn, text_emb, limit, threshold, vis_sql, vis_params):
-    """KNN search via sqlite-vec, filtered by visibility (async).
-
-    sqlite-vec vec_distance_cosine returns distance (0 = identical, 2 = opposite).
-    Similarity = 1 - distance.
-    """
-    # sqlite-vec MATCH queries don't support WHERE clauses directly,
-    # so we fetch more candidates and post-filter by visibility
-    k = min(limit * 4, 1000)
-    query_bytes = text_emb.tobytes()
-
-    cur = await conn.execute(
-        '''
-        SELECT v.path, v.distance
-        FROM photos_vec v
-        WHERE v.embedding MATCH ? AND k = ?
-        ''',
-        [query_bytes, k]
-    )
-    rows = await cur.fetchall()
-    await cur.close()
-
-    if not rows:
-        return {}
-
-    # Post-filter by visibility and threshold
-    candidate_paths = [r['path'] for r in rows]
-    candidate_dist = {r['path']: r['distance'] for r in rows}
-
-    if vis_sql != '1=1':
-        placeholders = ','.join(['?'] * len(candidate_paths))
-        cur = await conn.execute(
-            f"SELECT path FROM photos WHERE path IN ({placeholders}) AND {vis_sql}",
-            candidate_paths + vis_params
-        )
-        visible = await cur.fetchall()
-        await cur.close()
-        visible_paths = {r['path'] for r in visible}
-    else:
-        visible_paths = set(candidate_paths)
-
-    scores = {}
-    for path in candidate_paths:
-        if path not in visible_paths:
-            continue
-        similarity = 1.0 - candidate_dist[path]
-        if similarity >= threshold:
-            scores[path] = similarity
-        if len(scores) >= limit:
-            break
-
-    return scores
 
 
 @asynccontextmanager
@@ -487,35 +520,25 @@ async def _embedding_snapshot(conn):
         return
     # database_list names the current pathname, not necessarily the file held by
     # an older request connection. BEGIN keeps both subsequent reads on this inode.
-    async with aiosqlite.connect(Path(path).as_uri() + '?mode=ro', uri=True) as reader:
+    async with aiosqlite.connect(read_only_uri(path), uri=True) as reader:
         reader.row_factory = aiosqlite.Row
         await reader.execute('BEGIN')
         try:
-            revision = None
+            row = None
             try:
-                async with reader.execute('SELECT revision FROM embedding_cache_revision WHERE id=1') as cursor:
-                    rows = await cursor.fetchall()
-                if len(rows) == 1:
-                    value = rows[0][0]
-                    if is_valid_revision(value):
-                        revision = value
+                async with reader.execute(GENERATION_SQL, TRIGGER_NAMES) as cursor:
+                    row = await cursor.fetchone()
             except sqlite3.OperationalError as error:
                 # Older read-only databases have no revision schema. Read them
                 # uncached; never migrate or seed state while serving a search.
                 if 'no such table' not in str(error).lower() and 'no such column' not in str(error).lower():
                     raise
             async with reader.execute('PRAGMA schema_version') as cursor:
-                schema_version = (await cursor.fetchone())[0]
+                current = generation(row, (await cursor.fetchone())[0])
             # A legacy/rebuilt photos table may have lost one tracking trigger.
             # Without the complete tracking set, later writes cannot invalidate.
-            async with reader.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='photos' "
-                f"AND name IN ({','.join('?' * len(TRIGGER_NAMES))})", TRIGGER_NAMES
-            ) as cursor:
-                tracked = len(await cursor.fetchall()) == len(TRIGGER_NAMES)
-            cacheable = revision is not None and tracked
-            key = (path, revision, schema_version) if cacheable else None
-            yield reader, key, cacheable
+            cacheable = current is not None
+            yield reader, (path, current) if cacheable else None, cacheable
         finally:
             await reader.rollback()
 
@@ -601,8 +624,8 @@ async def _visible_embedding_paths(reader, vis_sql, vis_params):
         return {row[0] for row in await cursor.fetchall()}
 
 
-async def _search_numpy(conn, text_emb, limit, threshold, vis_sql, vis_params):
-    """Fallback: brute-force cosine similarity search via NumPy (async)."""
+async def _search_numpy(conn, text_emb, threshold, vis_sql, vis_params) -> dict:
+    """Every visible photo whose cosine similarity reaches ``threshold``, by NumPy (async)."""
     async with _embedding_snapshot(conn) as (reader, key, cacheable):
         # Authorization precedes vector reads and allocation. A restricted
         # account must not build private vectors, even on its first cold search.
@@ -630,12 +653,19 @@ async def _search_numpy(conn, text_emb, limit, threshold, vis_sql, vis_params):
         indices = np.where(mask)[0]
         if visible is not None:
             indices = np.array([index for index in indices if paths[index] in visible], dtype=np.intp)
-        ranked = indices[np.argsort(-similarities[indices])]
-        # limit=None is the uncapped threshold-passing set (semantic_candidates).
-        top_indices = ranked if limit is None else ranked[:limit]
-        return {paths[i]: float(similarities[i]) for i in top_indices}
+        return {paths[i]: float(similarities[i]) for i in indices}
 
     return await asyncio.to_thread(_compute)
+
+
+async def _gone_paths(conn) -> frozenset:
+    """Paths Facet recorded as gone from disk (trashed, moved or missing)."""
+    if not is_file_state_available():
+        return frozenset()
+    cur = await conn.execute("SELECT photo_path FROM photo_file_state")
+    rows = await cur.fetchall()
+    await cur.close()
+    return frozenset(row[0] for row in rows)
 
 
 async def _has_fts(conn):
@@ -682,16 +712,23 @@ async def _has_fts(conn):
         return False
 
 
-async def _fts_search(conn, query, limit, scope=None):
+async def _fts_search(conn, query, limit, scope=None, on_disk=False, vis_sql='1=1', vis_params=(), gone=frozenset()):
     """Run FTS5 search and return {path: normalized_score} dict (async).
 
-    BM25 rank values are negative (lower = better match).
-    Scores are normalized to 0..1 range relative to the best match.
+    BM25 rank values are negative (lower = better match). A score is the rank as a
+    share of the best one: 1.0 for the best match, above 0 for every other, and the
+    same whatever ``limit`` is. Best first, equal ranks by path.
 
     When ``scope == 'text'`` the MATCH is restricted to the text-bearing
     columns (OCR text + AI captions) using FTS5 column filters, so a query
     only hits words found *in* the image or its caption — not filenames,
     camera models, or tags.
+
+    ``on_disk`` leaves gone photos out inside the query, so they never take a
+    slot of ``limit``; ``gone`` keeps them, but the best rank is that of a photo on disk.
+    ``vis_sql`` leaves out photos the caller may not see: a hidden photo takes no place
+    in the list and does not set the best rank; the word statistics behind the ranks are
+    those of the library.
     """
     # Sanitize the raw user text into a safe FTS5 expression (shared with the
     # gallery search): unbalanced parens/quotes or a bare NOT would otherwise
@@ -706,11 +743,12 @@ async def _fts_search(conn, query, limit, scope=None):
         match_expr = f"{{caption caption_translated ocr_text}} : ({safe_query})"
     else:
         match_expr = safe_query
+    gone_filter = f" AND {path_on_disk_sql('photos.path')}" if on_disk and is_file_state_available() else ''
     try:
         cur = await conn.execute(
-            "SELECT path, rank FROM photos_fts WHERE photos_fts MATCH ? "
-            "ORDER BY rank LIMIT ?",
-            (match_expr, limit)
+            "SELECT photos.path, f.rank FROM photos_fts f CROSS JOIN photos ON photos.rowid = f.rowid "
+            f"WHERE f.photos_fts MATCH ?{gone_filter} AND ({vis_sql}) ORDER BY f.rank, photos.path LIMIT ?",
+            (match_expr, *vis_params, limit)
         )
         rows = await cur.fetchall()
         await cur.close()
@@ -722,43 +760,68 @@ async def _fts_search(conn, query, limit, scope=None):
     if not rows:
         return {}
 
-    best_rank = rows[0]['rank']
-    worst_rank = rows[-1]['rank'] if len(rows) > 1 else best_rank - 1.0
-
-    scores = {}
-    for row in rows:
-        if best_rank == worst_rank:
-            normalized = 1.0
-        else:
-            normalized = (worst_rank - row['rank']) / (worst_rank - best_rank)
-        scores[row['path']] = normalized
-
-    return scores
+    best_rank = next((row['rank'] for row in rows if row['path'] not in gone), rows[0]['rank'])
+    return {row['path']: min(1.0, row['rank'] / best_rank) if best_rank else 1.0 for row in rows}
 
 
-async def _manual_tag_search(conn, query, limit, vis_sql, vis_params):
-    """Photos whose manual tag equals the whole normalized query, as {path: 1.0}.
+async def _manual_tag_search(conn, query, vis_sql, vis_params) -> set:
+    """Paths of the photos whose manual tag equals the whole normalized query.
 
     Manual tags are not in the FTS index, so this runs as its own query and
-    never depends on FTS5 being available. A hit takes the top score: a 0.0
-    would be cut by the blend/truncation in ``api_search``. The match is phrase
+    never depends on FTS5 being available. A hit is listed before every photo
+    without the tag (see ``_mix``). The match is phrase
     equality (the stored form of a tag), a documented limitation next to the
     token-AND FTS match. Visibility-scoped like every other count or list.
     """
     if not is_manual_tags_available(conn):
-        return {}
+        return set()
     try:
         tag = normalize_manual_tag(query)
     except ManualTagError:
-        return {}
+        return set()
     cur = await conn.execute(
         "SELECT DISTINCT photo_path FROM photo_manual_tags "
-        f"WHERE tag = ? AND photo_path IN (SELECT path FROM photos WHERE {vis_sql}) LIMIT ?",
-        [tag, *vis_params, limit],
+        f"WHERE tag = ? AND photo_path IN (SELECT path FROM photos WHERE {vis_sql})",
+        [tag, *vis_params],
     )
     rows = await cur.fetchall()
     await cur.close()
-    return {row[0]: 1.0 for row in rows}
+    return {row[0] for row in rows}
+
+
+# How much cosine similarity the best text match of a query is worth, per embedding size.
+# Raw cosines are small and each encoder has its own scale, so the value was measured for each
+# of the two shipped encoders. It is fixed, not taken from the result list: that would make a
+# photo's score depend on the other results.
+_TEXT_WORTH = {1152: 0.07, 768: 0.15}
+_TEXT_WORTH_DEFAULT = 0.15
+
+# A word that looks like a name, a model or a date (IMG_0412, 85mm, D850, 2024), not a count ("2 dogs").
+_NAME_LIKE = re.compile(r'\d{3}|[^\W\d_]\d|\d[^\W\d_]')
+
+
+def _mix(query: str, embedding: dict, text: dict, tagged: set, dimension: int, floor: float) -> dict:
+    """One relevance score per photo from its cosine, its text score and an exact manual tag.
+
+    ``floor`` is the cosine that counts as no picture match at all, so a photo found by its
+    text alone is not rated below one that barely passes the threshold. No picture looks like
+    a file name, a camera model or a date, yet the encoders give many photos a fair cosine for
+    one, so for a query with such a word every text match comes before every picture match. An
+    exact manual tag comes before both. Each score depends on the photo and the query only,
+    never on how many results are asked for.
+    """
+    worth = _TEXT_WORTH.get(dimension, _TEXT_WORTH_DEFAULT)
+    # A cosine is at most 1, so 1 lifts a photo above every other one without it.
+    text_first = 1.0 if _NAME_LIKE.search(query) else 0.0
+    scores = {}
+    for path in embedding.keys() | text.keys() | tagged:
+        score = embedding[path] - floor if path in embedding else 0.0
+        if path in tagged:
+            score += 1.0 + text_first + worth
+        elif path in text:
+            score += text_first + worth * text[path]
+        scores[path] = score
+    return scores
 
 
 # sqlite-vec's vec0 KNN refuses k above 4096.
@@ -771,7 +834,11 @@ _candidates_lock = threading.Lock()
 
 @dataclass(frozen=True)
 class Candidates:
-    """The photos a semantic query passes: ``embedding`` and ``blended`` map path to similarity."""
+    """The photos a semantic query passes, best first through ``ordered_json(True)``.
+
+    ``blended`` maps every one of them to its relevance score, ``embedding`` those whose
+    picture reaches the threshold to their cosine.
+    """
     embedding: dict
     blended: dict
     paths_json: str
@@ -792,6 +859,14 @@ class Candidates:
         return cached
 
 
+# Candidates in similarity order, probed by primary key: the outer loop is the ordered array,
+# so ``ORDER BY sem.pos`` needs no sort and each row costs one photos PK lookup.
+# json_each exposes a ``path`` column that would make the gallery's bare ``path`` ambiguous,
+# hence the renaming subquery; ordering by its rowid (array position) is what avoids a temp B-tree.
+RELEVANCE_FROM = "(SELECT rowid AS pos, value AS sem_path FROM json_each(?)) AS sem CROSS JOIN "
+RELEVANCE_CLAUSE = "photos.path = sem.sem_path"
+
+
 async def _vec_declared_dim_async(conn) -> Optional[int]:
     """Dimension ``photos_vec`` was declared with (``embedding float[N]``), None if unreadable."""
     cur = await conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='photos_vec'")
@@ -801,30 +876,59 @@ async def _vec_declared_dim_async(conn) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-async def _vec_threshold_set(conn, text_emb, threshold) -> dict:
+# The distance limit keeps out rows without a distance (a zero or NaN vector). Unlimited, such a row
+# at the start of a vec0 chunk makes the KNN drop nearer rows, and nothing in the result shows it.
+_VEC_KNN = "SELECT path, distance FROM photos_vec WHERE embedding MATCH ? AND k = ? AND distance <= ?"
+_VEC_LIMIT_TOLERANCE = 1e-6  # distances are 32-bit; the exact threshold is applied to the result
+_VEC_SCAN = "SELECT path, vec_distance_cosine(embedding, ?) AS distance FROM photos_vec"
+# The outer loop is the list of paths, each one key lookup: ``path IN (...)`` reads the whole table.
+_VEC_BY_PATH = ("SELECT v.path, vec_distance_cosine(v.embedding, ?) AS distance "
+                "FROM json_each(?) AS wanted CROSS JOIN photos_vec v ON v.path = wanted.value")
+
+
+async def _vec_limits_knn(conn) -> bool:
+    """Whether sqlite-vec applies ``distance <= ?`` inside the KNN: 0.1.6 only filters its result."""
+    cur = await conn.execute("SELECT vec_version()")
+    row = await cur.fetchone()
+    await cur.close()
+    version = re.fullmatch(r'v(\d+)\.(\d+)\.(\d+)', row[0])
+    return version is not None and tuple(map(int, version.groups())) >= (0, 1, 7)
+
+
+async def _vec_similarities(conn, sql, params) -> dict:
+    """The rows as {path: similarity}, without those that have none: a zero or NaN vector."""
+    cur = await conn.execute(sql, params)
+    rows = await cur.fetchall()
+    await cur.close()
+    return {r['path']: 1.0 - r['distance'] for r in rows if r['distance'] is not None}
+
+
+async def _vec_threshold_set(conn, text_emb, threshold, floor, others) -> dict:
     """Every ``photos_vec`` row whose cosine similarity reaches ``threshold``, as {path: similarity}.
 
-    KNN first (k = vec0's 4096 ceiling): when the last hit no longer passes, the passing
-    set is complete. Only a saturated KNN pays the full scan, which computes the distance
-    once per row. A query whose dimension differs from the index's is an empty set (vec0
-    raises on it).
+    The rows of ``others`` (paths) come in from the lower ``floor`` on.
+
+    KNN down to ``floor`` first: below k (vec0's 4096 ceiling) rows it is complete. A full one
+    still holds every row that reaches ``threshold`` when its last row does not, and only the
+    ``others`` it lacks are looked up by path. Otherwise, or when sqlite-vec cannot limit a KNN,
+    the full scan computes the distance once per row. A query whose dimension differs from the
+    index's is an empty set (vec0 raises on it).
     """
     declared = await _vec_declared_dim_async(conn)
     if declared is not None and declared != text_emb.shape[0]:
         return {}
     query_bytes = text_emb.tobytes()
-    cur = await conn.execute(
-        "SELECT path, distance FROM photos_vec WHERE embedding MATCH ? AND k = ?",
-        [query_bytes, _VEC_KNN_MAX_K])
-    rows = await cur.fetchall()
-    await cur.close()
-    max_distance = 1.0 - threshold
-    if len(rows) >= _VEC_KNN_MAX_K and rows[-1]['distance'] <= max_distance:
-        cur = await conn.execute(
-            "SELECT path, vec_distance_cosine(embedding, ?) AS distance FROM photos_vec", [query_bytes])
-        rows = await cur.fetchall()
-        await cur.close()
-    return {r['path']: 1.0 - r['distance'] for r in rows if r['distance'] <= max_distance}
+    similarities = None
+    if await _vec_limits_knn(conn):
+        similarities = await _vec_similarities(
+            conn, _VEC_KNN, [query_bytes, _VEC_KNN_MAX_K, 1.0 - floor + _VEC_LIMIT_TOLERANCE])
+    full = similarities is not None and len(similarities) >= _VEC_KNN_MAX_K
+    if similarities is None or (full and min(similarities.values()) >= threshold):
+        similarities = await _vec_similarities(conn, _VEC_SCAN, [query_bytes])
+    elif full and floor < threshold and (missing := others - similarities.keys()):
+        similarities |= await _vec_similarities(conn, _VEC_BY_PATH, [query_bytes, json.dumps(list(missing))])
+    return {path: similarity for path, similarity in similarities.items()
+            if similarity >= threshold or (similarity >= floor and path in others)}
 
 
 def _candidates_lookup(key) -> Optional[Candidates]:
@@ -852,40 +956,55 @@ def _candidate_model_key() -> tuple:
     return (block.get('model_name'), block.get('embedding_dim'))
 
 
-async def semantic_candidates(conn, q: str, threshold: Optional[float], user_id: Optional[str]) -> Candidates:
-    """The uncapped set of photos a semantic query passes, for the gallery to filter, sort and page.
+def _ranked_candidates(query, cosines, text, tagged, dimension, floor, threshold) -> Candidates:
+    """Mix and sort a complete result. Slow for a large library, so never on the event loop."""
+    embedding = {path: cosine for path, cosine in cosines.items() if cosine >= threshold}
+    kept = {path: cosine for path, cosine in cosines.items() if path in embedding or path in text or path in tagged}
+    blended = _mix(query, kept, text, tagged, dimension, floor)
+    candidates = Candidates(embedding, blended, json.dumps(list(blended)))
+    candidates.ordered_json(True)
+    return candidates
 
-    Pure embedding gate plus every FTS5 / manual-tag hit (the union ``/api/search`` blends),
-    with no result cap. NumPy/manual-tag hits apply visibility here; the gallery's
-    WHERE enforces it for the combined vector/FTS union. The candidate cache stays per
-    user while equal visible NumPy cohorts can share a matrix. Cached 120 s under
+
+async def semantic_candidates(conn, q: str, threshold: Optional[float], user_id: Optional[str]) -> Candidates:
+    """The uncapped set of photos a semantic query passes, for ``/api/search`` and the gallery.
+
+    Every photo whose picture reaches the threshold plus every FTS5 / manual-tag hit, with no
+    result cap; the caller filters, sorts and cuts it. The NumPy, FTS5 and manual-tag searches
+    leave out photos the user may not see; the sqlite-vec search does not, and gone photos are
+    in the set, so the caller's WHERE must apply visibility and its file state. The threshold
+    decides which photos come in by their picture alone and changes no score, unless it is
+    below the encoder's default. The candidate cache stays per user while equal visible
+    NumPy cohorts can share a matrix. Cached 120 s under
     ``(q, threshold, model, user_id, db_change_token)`` so later pages skip the encode and
     the scan. Raises ``AcceleratorBusy`` / whatever the encoder raises; never returns a
     partial set.
     """
-    resolved = await asyncio.to_thread(search_threshold_default) if threshold is None else threshold
+    default_threshold = await asyncio.to_thread(search_threshold_default)
+    resolved = default_threshold if threshold is None else threshold
     model_key = await asyncio.to_thread(_candidate_model_key)
     token = await asyncio.to_thread(db_change_token, str(_database.DEFAULT_DB_PATH))
     key = (q, resolved, model_key, user_id, token)
     cached = _candidates_lookup(key)
     if cached is not None:
         return cached
+    # Plain visibility: the caller's WHERE applies its own file_state filter,
+    # which may ask for gone photos too.
     vis_sql, vis_params = get_visibility_clause(user_id)
     text_emb = await asyncio.to_thread(_encode_text, q)
+    floor = min(resolved, default_threshold)
+    fts: dict[str, float] = {}
+    if await _has_fts(conn):
+        fts = await _fts_search(conn, q, -1, vis_sql=vis_sql, vis_params=vis_params, gone=await _gone_paths(conn))
+    tagged = await _manual_tag_search(conn, q, vis_sql, vis_params)
     if await _check_vec_available(conn):
-        embedding = await _vec_threshold_set(conn, text_emb, resolved)
+        cosines = await _vec_threshold_set(conn, text_emb, resolved, floor, fts.keys() | tagged)
     else:
         global _search_vec_fallback_total
         _search_vec_fallback_total += 1
-        embedding = await _search_numpy(conn, text_emb, None, resolved, vis_sql, vis_params)
-    fts: dict[str, float] = {}
-    if await _has_fts(conn):
-        fts = await _fts_search(conn, q, -1)
-    for path, score in (await _manual_tag_search(conn, q, -1, vis_sql, vis_params)).items():
-        fts[path] = max(fts.get(path, 0.0), score)
-    blended = {path: embedding.get(path, 0.0) * 0.7 + fts.get(path, 0.0) * 0.3
-               for path in embedding.keys() | fts.keys()}
-    candidates = Candidates(embedding, blended, json.dumps(list(blended)))
+        cosines = await _search_numpy(conn, text_emb, floor, vis_sql, vis_params)
+    candidates = await asyncio.to_thread(
+        _ranked_candidates, q, cosines, fts, tagged, text_emb.shape[0], floor, resolved)
     _candidates_store(key, candidates)
     return candidates
 
@@ -929,71 +1048,27 @@ async def api_search(
             # cache, safe to call from this aiosqlite context.
             select_cols = build_photo_select_columns(conn=None, user_id=user_id)
 
+            scores: dict[str, float] = {}
             embedding_scores: dict[str, float] = {}
-            fts_scores: dict[str, float] = {}
-
-            # --- FTS5 text search ---
-            if await _has_fts(conn):
-                fts_scores = await _fts_search(conn, q, limit, scope='text' if text_only else None)
-
-            # --- Manual-tag companion (outside the FTS path so it works without FTS5;
-            # skipped for scope='text', which excludes tags by design) ---
             if not text_only:
-                for path, score in (await _manual_tag_search(conn, q, limit, vis_sql, vis_params)).items():
-                    fts_scores[path] = max(fts_scores.get(path, 0.0), score)
+                candidates = await semantic_candidates(conn, q, threshold, user_id)
+                scores, embedding_scores = candidates.blended, candidates.embedding
+                ranked = candidates.ordered_json(True)
+            elif await _has_fts(conn):
+                scores = await _fts_search(conn, q, limit, scope='text', on_disk=True,
+                                           vis_sql=vis_sql, vis_params=vis_params)
+                ranked = json.dumps(list(scores))
 
-            # --- Embedding-based search (skipped in text-only scope) ---
-            if not text_only:
-                # Resolved here, not before the `if`, so a text-scope query
-                # never pays for `_resolve_clip_config()`'s stored-embedding-dim
-                # lookup on a path that does no embedding search -- and in a
-                # worker thread, because that lookup hits SQLite and, on a
-                # library with no embeddings yet, imports torch. It sat on the
-                # event loop one line above the `to_thread` that exists for
-                # exactly this reason.
-                resolved_threshold = (
-                    await asyncio.to_thread(search_threshold_default)
-                    if threshold is None else threshold
-                )
-
-                # Text encoding is GPU/CPU work — push to a worker thread so the
-                # event loop stays responsive during the typically 5-30ms encode.
-                text_emb = await asyncio.to_thread(_encode_text, q)
-
-                if await _check_vec_available(conn):
-                    embedding_scores = await _search_vec(conn, text_emb, limit, resolved_threshold, vis_sql, vis_params)
-                else:
-                    global _search_vec_fallback_total
-                    _search_vec_fallback_total += 1
-                    embedding_scores = await _search_numpy(conn, text_emb, limit, resolved_threshold, vis_sql, vis_params)
-
-            # --- Merge results ---
-            # Embedding weight 0.7, FTS weight 0.3 (text-only scope: FTS at full weight)
-            all_paths = set(embedding_scores) | set(fts_scores)
-            sim_by_path = {}
-            for path in all_paths:
-                emb_score = embedding_scores.get(path, 0.0)
-                fts_score = fts_scores.get(path, 0.0)
-                if text_only:
-                    sim_by_path[path] = fts_score
-                else:
-                    sim_by_path[path] = emb_score * 0.7 + fts_score * 0.3
-
-            if not sim_by_path:
+            if not scores:
                 return {'photos': [], 'total': 0, 'query': q}
 
-            # Keep only the top results after merging
-            if len(sim_by_path) > limit:
-                top_paths = sorted(sim_by_path, key=lambda p: sim_by_path[p], reverse=True)[:limit]
-                sim_by_path = {p: sim_by_path[p] for p in top_paths}
-
-            # Fetch full photo data for all matching paths
-            matching_paths = list(sim_by_path.keys())
-            placeholders = ','.join(['?'] * len(matching_paths))
+            # The semantic list is complete and cut here only; the text one is already cut in
+            # ``_fts_search``. Both cuts come after photos the caller may not see and gone ones
+            # are left out: they take no place, and a smaller ``limit`` gives the start of the list.
             cur = await conn.execute(
-                f"SELECT {', '.join(select_cols)} FROM {from_clause} "
-                f"WHERE photos.path IN ({placeholders}) AND ({vis_sql})",
-                from_params + matching_paths + vis_params
+                f"SELECT {', '.join(select_cols)} FROM {RELEVANCE_FROM}{from_clause} "
+                f"WHERE {RELEVANCE_CLAUSE} AND ({vis_sql}){on_disk_where()} ORDER BY sem.pos LIMIT ?",
+                [ranked, *from_params, *vis_params, limit]
             )
             rows = await cur.fetchall()
             await cur.close()
@@ -1002,18 +1077,14 @@ async def api_search(
             photos = split_photo_tags(rows, tags_limit)
             for photo in photos:
                 photo['date_formatted'] = format_date(photo.get('date_taken'))
-                photo['similarity'] = round(sim_by_path.get(photo['path'], 0), 4)
-                # Present only when an embedding score was actually computed
-                # for this path (per `exclude_unset`) — never written as
-                # `None`, which would put a `null` on the wire instead of
-                # omitting the key entirely for FTS-only / scope=text hits.
+                photo['similarity'] = round(scores.get(photo['path'], 0), 4)
+                # Present only when the picture itself reached the threshold (per
+                # `exclude_unset`) — never written as `None`, which would put a
+                # `null` on the wire instead of omitting the key for a text-only hit.
                 if photo['path'] in embedding_scores:
                     photo['embedding_similarity'] = round(embedding_scores[photo['path']], 4)
 
             await attach_person_data_async(photos, conn)
-
-            # Sort by similarity (descending)
-            photos.sort(key=lambda p: p.get('similarity', 0), reverse=True)
 
             sanitize_float_values(photos)
 

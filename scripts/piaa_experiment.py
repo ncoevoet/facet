@@ -29,7 +29,6 @@ Example::
 import argparse
 import json
 import os
-import sqlite3
 import sys
 
 import numpy as np
@@ -37,6 +36,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from models.piaa_prior import PiaaPrior  # noqa: E402
+from optimization.eval_common import ro_connection  # noqa: E402
 from optimization.personal_ranker import (  # noqa: E402
     _baseline_accuracy, _fit_logistic, _fit_logistic_offset, _lambda_n,
     _pairwise_accuracy, _scaled_feature, build_ranker_dataset,
@@ -50,12 +50,6 @@ DEFAULT_SHRINKAGE_K = 10
 DEFAULT_C = 1.0
 TEST_FRACTION = 0.30
 CONDITIONS = ['C0', 'C1', 'C2', 'C3']
-
-
-def _ro_connection(db_path):
-    conn = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 def _pairwise_sweep(data, n_values, k, C, seed):
@@ -184,7 +178,7 @@ def run(db_path, prior_path, dims, n_values, seeds, k, C):
     if prior.dim != dims:
         raise SystemExit(f"Prior dim {prior.dim} != --dims {dims}")
 
-    conn = _ro_connection(db_path)
+    conn = ro_connection(db_path)
     optimizer = WeightOptimizer(db_path)
     prior_dir = os.path.dirname(os.path.abspath(prior_path))
     data = build_ranker_dataset(conn, optimizer, prior_models_dir=prior_dir)

@@ -8,6 +8,7 @@ from typing import Any, Dict, List
 
 
 from db import get_connection
+from models.composition_patterns import COMPOSITION_PATTERNS
 from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE
 from validation.validation_result import ValidationResult
 
@@ -30,12 +31,6 @@ FACE_DEPENDENT_COLUMNS = ['face_quality', 'eye_sharpness', 'face_sharpness', 'fa
 BOOLEAN_COLUMNS = ['is_blink', 'is_burst_lead', 'is_monochrome', 'is_silhouette',
                    'is_group_portrait', 'shadow_clipped', 'highlight_clipped']
 
-# Valid composition patterns from SAMP-Net (matches scoring_config.json)
-VALID_COMPOSITION_PATTERNS = [
-    'none', 'center', 'rule_of_thirds', 'golden_ratio', 'triangle',
-    'horizontal', 'vertical', 'diagonal', 'symmetric', 'curved',
-    'radial', 'vanishing_point', 'pattern', 'fill_frame'
-]
 class DatabaseValidator:
     """Validates Facet database for consistency issues."""
 
@@ -567,16 +562,15 @@ class DatabaseValidator:
         self.results.append(result2)
         self._print_result(result2)
 
-        # Check 3: Orphaned persons (persons with no assigned faces)
+        # Check 3: Persons with no assigned faces. Report-only: an empty person
+        # is a legitimate assignment target (created empty on purpose and filled
+        # by the review flow), so there is no safe automatic delete -- a person
+        # being populated would be wiped by the old fix. The faces side of real
+        # orphans is cleaned by reassign_faces_to_person instead.
         result3 = ValidationResult(
             "orphaned_persons",
             "Person records with no assigned faces"
         )
-        result3.fixable = True
-        result3.fix_query = """
-            DELETE FROM persons
-            WHERE id NOT IN (SELECT DISTINCT person_id FROM faces WHERE person_id IS NOT NULL)
-        """
 
         cursor.execute("""
             SELECT p.id, p.name, p.face_count
@@ -594,6 +588,24 @@ class DatabaseValidator:
 
         self.results.append(result3)
         self._print_result(result3)
+
+        # Check 4: every declared foreign key, the same check the viewer export
+        # runs (db/maintenance.py) and refuses on. Report-only: most of these
+        # tables hold what a user set by hand (ratings, comparisons, albums), and
+        # a row orphaned by a path edit is recovered by fixing its path, which
+        # deleting it would make impossible.
+        result4 = ValidationResult(
+            "foreign_key_violations",
+            "Rows whose foreign key references a missing parent row"
+        )
+        for table, rowid, parent, _fkid in conn.execute('PRAGMA main.foreign_key_check'):
+            result4.add_issue(
+                {'filename': f'{table} rowid {rowid}', 'table': table, 'rowid': rowid, 'parent': parent},
+                f"references a missing {parent} row"
+            )
+
+        self.results.append(result4)
+        self._print_result(result4)
 
     def _check_statistical_outliers(self, conn: sqlite3.Connection):
         """Check for statistical outliers in score columns."""
@@ -684,7 +696,7 @@ class DatabaseValidator:
         cursor = conn.cursor()
 
         # Build placeholder string for valid patterns
-        placeholders = ', '.join(['?' for _ in VALID_COMPOSITION_PATTERNS])
+        placeholders = ', '.join(['?' for _ in COMPOSITION_PATTERNS])
 
         cursor.execute(f"""
             SELECT path, filename, composition_pattern
@@ -693,7 +705,7 @@ class DatabaseValidator:
               AND composition_pattern != ''
               AND composition_pattern NOT IN ({placeholders})
             LIMIT 100
-        """, VALID_COMPOSITION_PATTERNS)
+        """, COMPOSITION_PATTERNS)
 
         for row in cursor.fetchall():
             result.add_issue(

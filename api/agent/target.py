@@ -23,12 +23,13 @@ from api.agent.album_filters import BOOLEAN_KEYS, unsupported as unsupported_fil
 from api.agent.bridge import TabRegistry
 from api.agent.internal_client import InternalClient, err
 from api.agent.tokens import ResolvedGrant
+from api.agent.tools_common import OPTIONAL_TAB_ID
 from api.agent.ui_tools import SMART_ALBUM_EXCLUDE_KEYS, TAB_UNSUPPORTED_FILTER_KEYS, conflicting_rejected_filters
 from api.models.gallery import GALLERY_PAGING_KEYS, gallery_filter_keys, query_value
 
 SELECTION = "selection"
 SELECTION_RULE = (
-    'Or pass `target: "selection"` (and optionally `tab_id`) to act on exactly what the user has '
+    'Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' to act on exactly what the user has '
     "selected in their open Facet tab, instead of `paths` / `filters`. Exactly one of the three. "
     "A whole-view selection includes folded matching stack members, and the real photo count and whole-view "
     "scope must be shown before applying. A selected collapsed tile alone names only its displayed photo. "

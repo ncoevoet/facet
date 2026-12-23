@@ -21,13 +21,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from api.auth import CurrentUser, require_edition
-from api.config import VIEWER_CONFIG
+from api.config import VIEWER_CONFIG, config_number
 from api.database import get_db
 from api.db_helpers import get_visibility_clause
 from api.models.media import MediaSocialCropPreviewResponse
 from api.subject_bbox import parse_subject_bbox
 from api.path_validation import resolve_photo_disk_path
 from processing.social_crop import compute_crop_rect, parse_aspect
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -182,9 +183,9 @@ def api_social_crop(
     )
     cropped = pil_img.crop((x0, y0, x1, y1))
 
-    quality = int(_social_export_config().get("jpeg_quality", 92))
+    quality = int(config_number(_social_export_config(), "jpeg_quality", default=92, name="social_crop.jpeg_quality"))
     buf = io.BytesIO()
-    cropped.save(buf, format="JPEG", quality=quality)
+    cropped.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(cropped))
     buf.seek(0)
 
     stem = _safe_disposition_stem(os.path.splitext(os.path.basename(row["path"]))[0])

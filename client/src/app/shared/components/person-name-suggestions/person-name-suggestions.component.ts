@@ -4,6 +4,7 @@ import { Pipe, PipeTransform } from '@angular/core';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { PluralKeyPipe } from '../../pipes/plural-key.pipe';
 import { PersonThumbnailUrlPipe } from '../../pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../directives/face-fallback.directive';
 import { i18nKeys } from '../../../core/i18n/keys';
 import { PersonNameOption, matchPersonNames } from '../../utils/person-name';
 
@@ -25,7 +26,7 @@ export class PersonNameMatchesPipe implements PipeTransform {
  */
 @Component({
   selector: 'app-person-name-suggestions',
-  imports: [MatAutocompleteModule, TranslatePipe, PluralKeyPipe, PersonThumbnailUrlPipe, PersonNameMatchesPipe],
+  imports: [MatAutocompleteModule, TranslatePipe, PluralKeyPipe, PersonThumbnailUrlPipe, FaceFallbackDirective, PersonNameMatchesPipe],
   changeDetection: ChangeDetectionStrategy.Eager,
   host: { class: 'contents' },
   template: `
@@ -33,7 +34,7 @@ export class PersonNameMatchesPipe implements PipeTransform {
       @for (o of options() | personNameMatches:query(); track o.id) {
         <mat-option [value]="o.name">
           <span class="flex items-center gap-2 min-w-0">
-            <img [src]="o.id | personThumbnailUrl" alt="" loading="lazy"
+            <img appFaceFallback [src]="o.id | personThumbnailUrl" alt="" loading="lazy"
                  class="w-8 h-8 rounded-full object-cover shrink-0 bg-[var(--mat-sys-surface-container-high)]" />
             <span class="truncate flex-1">{{ o.name }}</span>
             <span class="text-xs text-[var(--mat-sys-on-surface-variant)] shrink-0">

@@ -11,10 +11,14 @@ import cv2
 import numpy as np
 
 import licensing
+from analyzers.image_cache import laplacian_variance
 
 logger = logging.getLogger("facet.face_analyzer")
 
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
+from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
+from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
@@ -26,7 +30,7 @@ class FaceAnalyzer:
     """Uses InsightFace to detect people and evaluate facial features."""
 
     def __init__(self, device='cuda', min_confidence=0.7, min_face_size=30,
-                 thumbnail_size=128, thumbnail_quality=85, blink_ear_threshold=0.21,
+                 thumbnail_size=128, thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY, blink_ear_threshold=0.21,
                  min_faces_for_group=4, enable_3d_landmarks=False,
                  enable_blendshapes=False, blendshape_min_crop=192):
         licensing.require('insightface')
@@ -45,10 +49,12 @@ class FaceAnalyzer:
         self.blendshape_min_crop = blendshape_min_crop
         self._blendshape_scorer = None
         # 3D landmarks (head pose: yaw / pitch / roll) — enables future refinements
-        # for silhouette/profile detection. Costs ~5MB extra ONNX weights.
+        # for silhouette/profile detection. Opens another 144 MB of ONNX weights.
         self.enable_3d_landmarks = enable_3d_landmarks
         try:
-            from insightface.app import FaceAnalysis
+            if device == 'cuda':
+                from utils.device import preload_cuda_runtime_libraries
+                preload_cuda_runtime_libraries()
             # IMPORTANT: We include 'recognition' for face embeddings used in clustering
             allowed = ['detection', 'landmark_2d_106', 'recognition']
             if enable_3d_landmarks:
@@ -63,12 +69,7 @@ class FaceAnalyzer:
                         if device == 'cuda'
                         else ['CPUExecutionProvider']
                     )
-                    self.face_app = FaceAnalysis(
-                        name='buffalo_l',
-                        root='~/.insightface',
-                        allowed_modules=allowed,
-                        providers=providers
-                    )
+                    self.face_app = open_face_pack(allowed, providers)
                     self.face_app.prepare(
                         ctx_id=0 if device == 'cuda' else -1,
                         det_size=(640, 640),
@@ -78,6 +79,7 @@ class FaceAnalyzer:
             self.available = True
         except Exception as e:
             licensing.reraise_if_refused()
+            note_error(e)
             logger.warning("InsightFace not available: %s", e)
         if self.available and device == 'cuda':
             self._warn_if_sessions_on_cpu()
@@ -251,7 +253,9 @@ class FaceAnalyzer:
                     eye_roi = img_cv[max(0, ey1):min(h, ey2), max(0, ex1):min(w, ex2)]
                     if eye_roi.size > 0:
                         gray_eye = cv2.cvtColor(eye_roi, cv2.COLOR_BGR2GRAY)
-                        eye_vars.append(cv2.Laplacian(gray_eye, cv2.CV_64F).var() / (np.mean(gray_eye) + 1))
+                        # CV_16S: exact integer Laplacian, ~5x the float64 path,
+                        # same variance to ~6e-15 relative (see laplacian_variance).
+                        eye_vars.append(laplacian_variance(gray_eye) / (np.mean(gray_eye) + 1))
 
                 eye_score = max(eye_vars) if eye_vars else 0
 
@@ -561,4 +565,4 @@ class FaceAnalyzer:
         crop = img[y1:y2, x1:x2]
         if crop.size == 0:
             return 0
-        return cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var()
+        return laplacian_variance(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))

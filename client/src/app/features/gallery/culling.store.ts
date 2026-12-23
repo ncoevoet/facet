@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { updateMapSignal, deleteMapKey } from '../../shared/utils/map-signal';
 import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory, StalenessGuard } from '../../core/services/staleness-guard.service';
@@ -38,9 +39,9 @@ type StackSuggestionRow = CullingGroup & { type: 'burst' | 'duplicate'; suggesti
 export interface CullingGroupsResponse {
   groups: CullingGroup[];
   total_groups: number;
-  page: number;
   per_page: number;
-  total_pages: number;
+  /** Where the next page starts; null at the end of the list. */
+  next_cursor: string | null;
 }
 
 /** Response of POST /culling/plan: the groups come back as feed rows plus their `plan` block. */
@@ -85,23 +86,18 @@ export type GroupBy = typeof GROUP_BY_VALUES[number];
 const SORT_VALUES = ['easiest', 'redundant', 'best', 'recent', 'needs_comparisons', 'chronological'];
 
 export function readStoredGroupBy(): GroupBy {
-  const v = localStorage.getItem(CULL_GROUP_BY_KEY);
+  const v = localSettings.getItem(CULL_GROUP_BY_KEY);
   return (GROUP_BY_VALUES as readonly string[]).includes(v ?? '') ? v as GroupBy : 'all';
 }
 
 export function readStoredSort(): string {
-  const v = localStorage.getItem(CULL_SORT_KEY);
+  const v = localSettings.getItem(CULL_SORT_KEY);
   return v && SORT_VALUES.includes(v) ? v : 'easiest';
 }
 
 /** The stored strictness when it is an integer in 0..100, else null; a blocked localStorage reads as nothing stored. */
 export function readStoredStrictnessOrNull(): number | null {
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(CULL_STRICTNESS_KEY);
-  } catch {
-    return null;
-  }
+  const raw = localSettings.getItem(CULL_STRICTNESS_KEY);
   if (raw === null || !/^\d{1,3}$/.test(raw)) return null;
   const value = Number(raw);
   return value <= 100 ? value : null;
@@ -114,7 +110,7 @@ export function readStoredStrictness(): number {
 
 /** Stored sort direction. '' means "whatever the active mode naturally does". */
 export function readStoredSortDirection(): '' | 'asc' | 'desc' {
-  const v = localStorage.getItem(CULL_SORT_DIR_KEY);
+  const v = localSettings.getItem(CULL_SORT_DIR_KEY);
   return v === 'asc' || v === 'desc' ? v : '';
 }
 
@@ -558,6 +554,12 @@ export class CullingStore {
       : this.hasUncommittedDecisions())));
     destroyRef.onDestroy(this.plan.registerClosedGroupsProbe(() => this.cullWritesAllowed() ? this.closedGroupKeys() : new Set()));
     destroyRef.onDestroy(() => { this.visitEpoch++; this.cancelReplan(); });
+    // Closed groups leave the list and the scroll sentinel with them, so no scroll can ask for these reads.
+    // Runs again only after a page arrived: a failed read is not repeated here.
+    effect(() => {
+      this.currentPage();
+      if (this.nothingLeftToDecide()) untracked(() => void this.loadMore());
+    });
   }
 
   /** The assistant's suggestions on the plan on screen (the service stays private to the store). */
@@ -630,7 +632,7 @@ export class CullingStore {
   });
   /** The scope as a whole (album, scene, else the date range): names the highlights album. */
   readonly scopeLabel = computed(() =>
-    this.albumScopeLabel() ?? (this.dateRangeActive() ? new CullDateRangePipe().transform(this.scopeFrom(), this.scopeTo()) : null));
+    this.albumScopeLabel() ?? (this.dateRangeActive() ? new CullDateRangePipe().transform(this.scopeFrom(), this.scopeTo(), this.i18n.locale()) : null));
 
   /** The darkroom lightbox's current photo, mirrored by the component for `ui_get_context`; null when no lightbox is open. */
 
@@ -657,9 +659,15 @@ export class CullingStore {
   readonly totalGroups = signal(0);
   readonly loading = signal(true);
   readonly loadingMore = signal(false);
+  /** Pages loaded into the feed; two callers compare it to detect a load that failed. */
   readonly currentPage = signal(1);
+  /** Where the feed continues; null once its end is reached. Plan mode does not use it. */
+  readonly nextCursor = signal<string | null>(null);
+  /** Plan mode's page count: the plan arrives whole and is revealed a page at a time. */
   readonly totalPages = signal(1);
-  readonly hasMore = computed(() => this.cullWritesAllowed() && this.currentPage() < this.totalPages());
+  readonly hasMore = computed(() => this.cullWritesAllowed() && (this.planActive()
+    ? this.currentPage() < this.totalPages()
+    : this.nextCursor() !== null || this.rereadDue()));
 
   /** groupKey -> set of kept paths (ids collide across types, so the type is part of the key) */
   readonly selectionsMap = signal<Map<string, Set<string>>>(new Map());
@@ -683,6 +691,27 @@ export class CullingStore {
     ...this.confirmedGroups(), ...this.passingGroups().keys(), ...this.hiddenGroups(),
   ]));
   readonly confirming = signal(false);
+
+  /** `committedConfirms` as it stood when the feed was last read from the start. */
+  private readonly confirmsAtStartRead = signal(0);
+  private readonly allLoadedClosed = computed(() => {
+    const closed = this.closedGroupKeys();
+    return this.groups().every(group => closed.has(this.groupKey(group)));
+  });
+
+  /**
+   * The end is reached, nothing loaded is left to decide and a confirm landed since the last read from
+   * the start: confirming changes other groups, so a recomputed list can hold one behind the cursor.
+   * Waits for pending countdowns and commits, so one read answers for all of them.
+   */
+  private readonly rereadDue = computed(() => {
+    if (this.planActive() || this.nextCursor() !== null || this.committedConfirms() <= this.confirmsAtStartRead()
+      || this.passingGroups().size > 0 || this.confirming() || !this.commitsSettled()) return false;
+    return this.allLoadedClosed();
+  });
+
+  /** Every loaded group is closed and the feed or the plan goes on. */
+  private readonly nothingLeftToDecide = computed(() => this.hasMore() && this.allLoadedClosed());
 
   /** Group keys in the feed carrying a correction the detector has not applied yet. */
   readonly pendingCorrectionKeys = computed(
@@ -719,7 +748,7 @@ export class CullingStore {
   private readonly passTimers = new Map<string, { timeoutId: ReturnType<typeof setTimeout>; intervalId: ReturnType<typeof setInterval>; onElapsed: () => Promise<void> | void; commit: boolean; onCancel?: () => void }>();
 
   /** Active preset id ('' = custom / none). Persisted; re-applied on open. */
-  readonly selectedProfile = signal<string>(localStorage.getItem(CULL_PROFILE_KEY) ?? '');
+  readonly selectedProfile = signal<string>(localSettings.getItem(CULL_PROFILE_KEY) ?? '');
   /** The preset the current scope's own content argues for
    *  (GET /culling/suggest_profile), or null while none was inferred. */
   readonly profileSuggestion = signal<ProfileSuggestion | null>(null);
@@ -787,9 +816,9 @@ export class CullingStore {
     return cullingGroupKey(group);
   }
 
-  buildParams(page: number): Record<string, string | number | boolean> {
+  buildParams(cursor: string | null): Record<string, string | number | boolean> {
     const params: Record<string, string | number | boolean> = {
-      page,
+      ...(cursor === null ? {} : { cursor }),
       per_page: CULL_PAGE_SIZE,
       similarity_threshold: (this.similarityThreshold() / 100).toString(),
       seed: this.similarSeed,
@@ -828,9 +857,11 @@ export class CullingStore {
     this.loadingMore.set(false);
     this.pendingReload.set(false);
     this.currentPage.set(1);
+    this.nextCursor.set(null);
     this.groups.set([]);
     this.confirmedGroups.set(new Set());
     this.committedConfirms.set(0);
+    this.confirmsAtStartRead.set(0);
     this.selectionsMap.set(new Map());
     this.touchedGroups.set(new Set());
   }
@@ -848,14 +879,16 @@ export class CullingStore {
     this.dropPlan();
     const gen = this.loadGenerationId;
     this.loading.set(true);
+    const confirms = this.committedConfirms();
     try {
       const data = await firstValueFrom(
-        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(1)),
+        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(null)),
       );
       if (gen !== this.loadGenerationId) return;
+      this.confirmsAtStartRead.set(confirms);
+      this.nextCursor.set(data.next_cursor);
       this.groups.set(data.groups);
       this.totalGroups.set(data.total_groups);
-      this.totalPages.set(data.total_pages);
       this.currentPage.set(1);
       this.selectionsMap.set(this.autoSelectBest(data.groups));
     } catch {
@@ -879,21 +912,63 @@ export class CullingStore {
     const gen = this.loadGenerationId;
     this.loadingMore.set(true);
     try {
-      const nextPage = this.currentPage() + 1;
-      const data = await firstValueFrom(
-        this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(nextPage)),
-      );
-      if (gen !== this.loadGenerationId) return;
-      this.groups.update(existing => [...existing, ...data.groups]);
-      this.totalPages.set(data.total_pages);
-      this.currentPage.set(nextPage);
-      this.selectionsMap.set(this.autoSelectBest(data.groups, this.selectionsMap()));
+      let cursor = this.nextCursor();
+      let restarted = false;
+      // A page of held groups adds nothing to scroll to, so read on until one does or the list ends.
+      for (;;) {
+        const confirms = this.committedConfirms();
+        let data: CullingGroupsResponse;
+        try {
+          data = await firstValueFrom(
+            this.api.get<CullingGroupsResponse>('/culling-groups', this.buildParams(cursor)),
+          );
+        } catch (error) {
+          if (gen !== this.loadGenerationId) return;
+          // The server no longer accepts this cursor: start over once, keeping what is held.
+          if (cursor === null || restarted || (error as { status?: number } | null)?.status !== 400) throw error;
+          restarted = true;
+          cursor = null;
+          continue;
+        }
+        if (gen !== this.loadGenerationId) return;
+        if (cursor === null) this.confirmsAtStartRead.set(confirms);
+        const fresh = this.unheldGroups(data.groups);
+        this.groups.update(existing => [...existing, ...fresh]);
+        this.selectionsMap.set(this.autoSelectBest(fresh, this.selectionsMap()));
+        this.currentPage.update(page => page + 1);
+        cursor = data.next_cursor;
+        this.nextCursor.set(cursor);
+        if (fresh.length > 0 || cursor === null) return;
+      }
     } catch {
       if (gen !== this.loadGenerationId) return;
       this.notice$.next({ key: I18N.culling.error_loading, duration: 2000 });
     } finally {
       if (gen === this.loadGenerationId) this.loadingMore.set(false);
     }
+  }
+
+  /**
+   * The groups of a page the feed does not show yet. A held key is skipped even when it now names other
+   * photos (a scan renumbered the library), so held selections never move. A group sharing a photo with a
+   * held one of its type is that group under another id. Not so for two look-alike pairs, nor for scenes: a
+   * confirm splits them again, so photos still to decide come back beside kept ones.
+   */
+  private unheldGroups(incoming: CullingGroup[]): CullingGroup[] {
+    const photoKey = (group: CullingGroup, path: string) => `${group.type}\n${path}`;
+    const keys = new Set(this.groups().map(group => this.groupKey(group)));
+    const photos = new Set(this.groups().flatMap(group => group.photos.map(photo => photoKey(group, photo.path))));
+    const isHeld = (group: CullingGroup) => {
+      if (group.type === 'lookalike') return false;
+      const held = group.photos.filter(photo => photos.has(photoKey(group, photo.path))).length;
+      return group.type === 'scene' ? held === group.photos.length : held > 0;
+    };
+    return incoming.filter(group => {
+      const key = this.groupKey(group);
+      if (keys.has(key) || isHeld(group)) return false;
+      keys.add(key);
+      return true;
+    });
   }
 
   /**
@@ -1039,7 +1114,7 @@ export class CullingStore {
     // still supplies its other knobs (the keeper floor), and a later no-knob `auto_cull` uses the pair.
     if (request.profile) {
       this.selectedProfile.set(request.profile);
-      localStorage.setItem(CULL_PROFILE_KEY, request.profile);
+      localSettings.setItem(CULL_PROFILE_KEY, request.profile);
       this.profileChosen.set(true);
     }
     if (request.strictness != null) {
@@ -1145,8 +1220,8 @@ export class CullingStore {
       this.scopeTo.set(prev.to);
       this.scopeScene.set(prev.scene);
       this.selectedProfile.set(prev.profile);
-      if (prev.profile) localStorage.setItem(CULL_PROFILE_KEY, prev.profile);
-      else localStorage.removeItem(CULL_PROFILE_KEY);
+      if (prev.profile) localSettings.setItem(CULL_PROFILE_KEY, prev.profile);
+      else localSettings.removeItem(CULL_PROFILE_KEY);
       this.notice$.next({ key: I18N.culling.error_loading, duration: 2000 });
       return;
     }
@@ -1265,6 +1340,10 @@ export class CullingStore {
    * to destroy the set. Trimming a bracket stays available deliberately,
    * through auto-cull's `trim_brackets`, which first checks the base exposure
    * clips nothing.
+   *
+   * A photo the user already kept starts kept too, whatever its score: a
+   * decision made in another group must not be proposed for rejection here,
+   * where confirming would silently overwrite it (issue #584).
    */
   private computeAutoKeep(group: CullingGroup): Set<string> {
     if (group.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(group.sequence_kind)) {
@@ -1284,6 +1363,9 @@ export class CullingStore {
           kept.add(photo.path);
         }
       }
+    }
+    for (const photo of group.photos) {
+      if (photo.is_kept) kept.add(photo.path);
     }
     return kept;
   }
@@ -1688,6 +1770,10 @@ export class CullingStore {
         for (const photo of response.photos) fresh.set(photo.path, photo);
       }
     } catch {
+      // One transient failure must not wedge the chain (the next batch still
+      // lands), but it cannot be silent either: the user keeps making
+      // decisions on rows an assistant write may have changed.
+      this.notice$.next({ key: 'culling.error_external_changes', duration: 4000 });
       return;
     }
     if (gen !== this.loadGenerationId) return;
@@ -1765,18 +1851,14 @@ export class CullingStore {
   /** The one writer of the strictness: the slider, a preset and a shown plan all store what they set. */
   setStrictness(value: number): void {
     this.strictnessState.set(value);
-    try {
-      localStorage.setItem(CULL_STRICTNESS_KEY, String(value));
-    } catch {
-      // Storage full or blocked: the value still applies for this visit.
-    }
+    localSettings.setItem(CULL_STRICTNESS_KEY, String(value));
   }
 
   /** Moving a knob by hand drops the preset label — the mix is now custom. */
   clearProfileSelection(): void {
     if (this.selectedProfile()) {
       this.selectedProfile.set('');
-      localStorage.removeItem(CULL_PROFILE_KEY);
+      localSettings.removeItem(CULL_PROFILE_KEY);
     }
   }
 
@@ -1827,7 +1909,7 @@ export class CullingStore {
     if (!this.cullWritesAllowed()) return;
     this.selectedProfile.set(p.id);
     if (persist) {
-      localStorage.setItem(CULL_PROFILE_KEY, p.id);
+      localSettings.setItem(CULL_PROFILE_KEY, p.id);
       this.profileChosen.set(true);
     }
     if (p.strictness != null) this.setStrictness(p.strictness);

@@ -38,7 +38,7 @@ export const SUPPRESSED_OVERRIDE = 'suppressed';
  * bracket/panorama/hdr_panorama set as a unit -- the gallery's and
  * photo-detail's delete guards (a lone frame from one of these sets cannot be
  * deleted without pulling in the rest), and the culling darkroom's own
- * `_KEEP_WHOLE_KINDS`.
+ * `KEEP_WHOLE_SET_KINDS`.
  *
  * Kept as `readonly string[]` rather than `SequenceKind[]` for historical
  * reasons only -- the two lists happen to name the same three kinds today.

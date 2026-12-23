@@ -15,6 +15,8 @@ Les deux sens n'utilisent que l'API REST d'Immich. Aucun des deux outils ne touc
 
 ## Table des matières
 
+- [Où se trouve la configuration](#où-se-trouve-la-configuration)
+- [Exécuter dans Docker](#exécuter-dans-docker)
 - [Comment les deux voient le même fichier](#comment-les-deux-voient-le-même-fichier)
 - [Étape 1 — partager la bibliothèque avec Immich](#étape-1--partager-la-bibliothèque-avec-immich)
 - [Étape 2 — créer une clé API](#étape-2--créer-une-clé-api)
@@ -29,11 +31,31 @@ Les deux sens n'utilisent que l'API REST d'Immich. Aucun des deux outils ne touc
 
 ---
 
+## Où se trouve la configuration
+
+Chaque réglage `immich` de cette page va dans votre `scoring_config.json`, une surcharge des valeurs par défaut livrées.
+
+- **Docker :** `./facet-config/scoring_config.json` sur l'hôte, `/config/scoring_config.json` dans le conteneur. Il existe après le premier `docker compose up`.
+- **Natif :** `scoring_config.json` à la racine de l'installation, ou le fichier que nomme `$FACET_CONFIG`. Il n'existe pas avant la première écriture de configuration. Créez-le avec le seul bloc `immich`.
+- **Ne modifiez jamais** `config/scoring_config.default.json`.
+
+La visionneuse lit le fichier à son démarrage : une modification à la main exige donc un redémarrage de la visionneuse (Docker : `docker compose restart facet`). Cela compte pour le webhook et le panneau de diagnostic. Chaque commande CLI lit le fichier au moment où elle s'exécute, donc `--immich-test` et `--immich-sync` voient votre modification tout de suite. Voir [Valeurs par défaut et votre surcharge](CONFIGURATION.md#valeurs-par-défaut-et-votre-surcharge).
+
+## Exécuter dans Docker
+
+Préfixez chaque commande `python facet.py …` de cette page par `docker compose exec -u facet facet`, et donnez les chemins tels que le conteneur les voit :
+
+```bash
+docker compose exec -u facet facet python facet.py --immich-test
+```
+
+Utilisez `-u facet` : un `exec` simple s'exécute en root et peut laisser des fichiers appartenant à root que la visionneuse ne peut pas lire. Les modifications de `.env` ou des fichiers compose exigent `docker compose up -d` ; `docker compose restart facet` ne les applique pas. Plus de détails dans [Commandes du quotidien](INSTALLATION.md#commandes-du-quotidien).
+
 ## Comment les deux voient le même fichier
 
 Facet et Immich voient le même fichier sur le disque sous des chemins différents :
 
-- **Facet** utilise le chemin absolu sur la machine qui exécute l'analyse, p. ex. `/mnt/photos/2026/07/IMG_1234.jpg`.
+- **Facet** utilise le chemin absolu sur la machine qui exécute l'analyse, p. ex. `/mnt/photos/2026/07/IMG_1234.jpg`. Dans Docker, c'est le chemin à l'intérieur du conteneur Facet, pas le chemin de l'hôte.
 - **Immich** utilise son `originalPath` : le chemin tel qu'il est vu *depuis l'intérieur du conteneur Immich*. C'est souvent `/usr/src/app/upload/…` pour les envois, ou le point de montage d'une bibliothèque externe.
 
 Vous indiquez une fois à Facet la réécriture de préfixe, dans `immich.path_map`. Toute résolution y passe. Si elle est incorrecte, tout rapporte « unmatched » — voir [Dépannage](#dépannage).
@@ -45,6 +67,18 @@ Facet path                              Immich originalPath
 ```
 
 La correspondance fonctionne dans les deux sens. `--immich-sync` l'utilise pour trouver la ressource Immich d'un chemin Facet. Le webhook l'utilise pour trouver la photo Facet d'un `originalPath` Immich.
+
+Avec Docker, il y a trois couches. Le même fichier ressemble à ceci :
+
+```
+host                   /mnt/photos/2026/IMG_1.jpg
+Facet container        /data/photos/2026/IMG_1.jpg              <- facet_prefix  "/data/photos/"
+Immich container       /usr/src/app/external/2026/IMG_1.jpg     <- immich_prefix "/usr/src/app/external/"
+```
+
+Le chemin de l'hôte n'apparaît jamais dans la correspondance. Utilisez le chemin du conteneur Facet comme `facet_prefix`.
+
+La configuration la plus simple n'exige aucune réécriture : montez la bibliothèque dans le conteneur Facet au même chemin que celui d'Immich (par exemple `/usr/src/app/external`). Les deux côtés voient alors des chemins identiques et le `path_map` par défaut, qui laisse les chemins inchangés, fonctionne. Si `viewer.scan_directories` est défini, ajoutez-y ce chemin et conservez `/data/photos`. Voir [Autres dossiers de photos et surcharges locales](INSTALLATION.md#autres-dossiers-de-photos-et-surcharges-locales).
 
 ## Étape 1 — partager la bibliothèque avec Immich
 
@@ -68,7 +102,13 @@ La configuration la plus simple est une **bibliothèque externe** Immich : Immi
 
 Aucun fichier n'est dupliqué sur le disque.
 
-Vous pouvez aussi envoyer vers Immich comme d'habitude (sauvegarde mobile, uploader web) et pointer Facet vers le répertoire d'upload d'Immich. Seuls les préfixes changent. Relancez l'analyse Facet après les envois, ou utilisez `--watch`.
+**Facet sur une autre machine qu'Immich.** Montez le même stockage sur l'hôte Facet (NFS ou SMB), puis faites correspondre les chemins tels que le conteneur Facet les voit, comme ci-dessus. `--immich-sync` et le webhook ne parlent à Immich qu'en HTTP : les deux machines ne partagent rien d'autre.
+
+**Plusieurs bibliothèques.** Ajoutez chaque dossier comme un montage de plus dans `docker-compose.override.yml`, comme dans [Autres dossiers de photos et surcharges locales](INSTALLATION.md#autres-dossiers-de-photos-et-surcharges-locales), et une paire `path_map` par dossier.
+
+> **Avertissement :** Montez en lecture seule, dans le conteneur Facet, un dossier qu'un autre outil synchronise (Syncthing, icloudpd, Lightroom). Facet peut écrire des fichiers annexes XMP à côté des photos, et un fichier annexe écrit là se propage à toutes les machines qui synchronisent le dossier.
+
+Vous pouvez aussi envoyer vers Immich comme d'habitude (sauvegarde mobile, uploader web) et pointer Facet vers le répertoire d'upload d'Immich. Seuls les préfixes changent. Relancez l'analyse Facet après les envois, ou utilisez `--watch` : il trouve en 10 minutes au plus les photos écrites depuis une autre machine (`--watch-poll`).
 
 ## Étape 2 — créer une clé API
 
@@ -81,13 +121,14 @@ Immich ≥ 3.0 permet de restreindre une clé à certaines portées. La synchron
 | `server.about` | Contrôle de connectivité/authentification pour `--immich-test` |
 | `asset.read` | Résoudre les ressources par `originalPath` |
 | `asset.update` | Écrire `rating` et `isFavorite` |
-| `album.read` | Trouver un album de coups de cœur existant par son nom |
+| `album.read` | Trouver l'album de coups de cœur par son nom et lire ses membres |
 | `album.create` | Créer l'album de coups de cœur la première fois |
 | `albumAsset.create` | Ajouter des photos à l'album de coups de cœur |
+| `albumAsset.delete` | Retirer les photos repassées sous le seuil des coups de cœur |
 
-Vous pouvez omettre les trois portées d'album si `push.top_picks_album` est vide. Facet ne touche aux albums que lorsque ce nom est défini.
+Vous pouvez omettre les quatre portées d'album si `push.top_picks_album` est vide. Facet ne touche aux albums que lorsque ce nom est défini. Sans `albumAsset.delete`, la synchronisation continue : les retraits refusés sont ignorés et comptabilisés dans le résumé, et la simulation les prévisualise.
 
-Facet envoie la clé dans un en-tête `x-api-key`. Placez-la dans `scoring_config.json` :
+Facet envoie la clé dans un en-tête `x-api-key`. Placez-la dans votre `scoring_config.json` (voir [Où se trouve la configuration](#où-se-trouve-la-configuration)) :
 
 ```json
 "immich": {
@@ -100,7 +141,7 @@ Facet envoie la clé dans un en-tête `x-api-key`. Placez-la dans `scoring_confi
 
 ## Étape 3 — mettre en correspondance les chemins
 
-Ajoutez une paire par racine partagée. Règles :
+Ajoutez une paire par racine partagée, dans votre `scoring_config.json` (voir [Où se trouve la configuration](#où-se-trouve-la-configuration)). Règles :
 
 - La première correspondance de préfixe l'emporte. C'est une comparaison de chaîne simple, pas de répertoire.
 - Terminez les préfixes de répertoire par `/`.
@@ -123,11 +164,13 @@ Deux racines, deux paires :
 ]
 ```
 
-L'exemple fourni par défaut (`{"facet_prefix": "", "immich_prefix": ""}`) laisse les chemins inchangés. Cela ne fonctionne que si Facet et Immich voient des chemins absolus identiques, ce qui est rare sauf si Facet s'exécute dans le conteneur Immich.
+L'exemple fourni par défaut (`{"facet_prefix": "", "immich_prefix": ""}`) laisse les chemins inchangés. Cela ne fonctionne que si Facet et Immich voient des chemins absolus identiques. Dans Docker, vous l'obtenez en montant la bibliothèque au même chemin dans les deux conteneurs.
 
 Pour trouver la vraie valeur, ouvrez une photo dans Immich et appuyez sur `i` pour afficher le panneau d'informations. Comparez son chemin de fichier avec le chemin que Facet affiche pour la même photo.
 
 ## Étape 4 — tester, puis pousser
+
+**Notez d'abord une photo.** La synchronisation ne considère que les photos notées de 1 à 5 ou mises en favori (et les photos rejetées quand `push.rejected` est activé). Sur une bibliothèque sans notes, la simulation affiche des zéros partout, ce qui ne teste rien. Notez ou mettez en favori une photo dans Facet, puis lancez :
 
 ```bash
 # Connectivité + authentification uniquement. Aucune écriture.
@@ -140,16 +183,22 @@ python facet.py --immich-sync --dry-run
 python facet.py --immich-sync
 ```
 
-La synchronisation rapporte `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / albums créés. Lors d'une simulation, `updated` compte les ressources qui changeraient, et rien n'est écrit. Un nombre élevé de `unmatched` au premier lancement signifie presque toujours que la correspondance des chemins est incorrecte — voir [Dépannage](#dépannage).
+La synchronisation rapporte `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / albums créés. Lors d'une simulation, `updated` compte les ressources qui changeraient, et rien n'est écrit. Avec une photo notée, attendez-vous à `1 matched, 0 unmatched`. Un nombre élevé de `unmatched` au premier lancement signifie presque toujours que la correspondance des chemins est incorrecte — voir [Dépannage](#dépannage).
+
+En mode multi-utilisateur, les notes sont propres à chaque utilisateur : ajoutez donc `--user <name>` à la simulation et à la synchronisation. Sans cela, la synchronisation lit les notes globales, qui peuvent être vides.
+
+La couverture des chemins du [diagnostic Immich](#diagnostic-dans-le-visualiseur) de la visionneuse n'exige aucune note, mais elle ne vérifie que le côté Facet de la correspondance. Elle ne peut pas prouver que `immich_prefix` est correct. Seule une photo appariée dans la simulation le prouve.
 
 Ce qui est poussé :
 
 - **Notes en étoiles 1–5** → le `rating` d'Immich. Une photo non notée ne pousse rien.
 - **Favoris** → l'`isFavorite` d'Immich.
 - **Effacements.** Si vous avez noté une photo, synchronisé, puis réinitialisé sa note, la synchronisation suivante envoie `rating: null` pour qu'Immich l'efface aussi. Facet se souvient de ce qu'il a poussé en dernier (dans `stats_cache`) pour cela. Il envoie `null`, jamais `0` : Immich v3 rejette `0`, et un seul lot rejeté interrompt toute la synchronisation.
-- **Un album de coups de cœur** (facultatif), rempli avec les photos notées au moins `push.top_picks_min_rating`, lorsque `push.top_picks_album` est défini.
+- **Un album de coups de cœur** (facultatif), lorsque `push.top_picks_album` est défini : les photos notées au moins `push.top_picks_min_rating` en sont membres, et un membre repassé sous le seuil en est retiré lors d'une synchronisation globale tant que Facet sait l'y attribuer (une photo supprimée ou l'asset d'une autre application reste en place) ; un membre existant n'est jamais réajouté.
 
 En mode multi-utilisateurs, `--immich-sync --user alice` pousse les notes propres à Alice (`user_preferences`) au lieu des notes globales, et suit son état de synchronisation séparément.
+
+En mode multi-utilisateur, l’album des meilleures photos est partagé : une synchronisation globale utilise les notes de repli de `photos` et peut retirer une photo ajoutée par une synchronisation utilisateur si sa note globale est sous le seuil. Les synchronisations utilisateur ne retirent jamais de membres.
 
 ## Pousser les rejets
 
@@ -227,11 +276,28 @@ Le webhook fonctionne dans l'autre sens : Immich indique à Facet qu'une ressou
 
 Le jeton est un secret : il vit donc dans une variable d'environnement, pas dans `scoring_config.json` (ce fichier est lisible par tout le monde sur la plupart des installations). La configuration nomme la variable ; la variable détient la valeur.
 
-1. Générez un jeton et exportez-le partout où la visionneuse démarre — votre unité systemd, `docker-compose.yml`, ou votre profil de shell :
+1. Générez un jeton et exportez-le partout où la visionneuse démarre — votre unité systemd ou votre profil de shell :
 
    ```bash
    export FACET_IMMICH_WEBHOOK_TOKEN="$(openssl rand -hex 32)"
    ```
+
+   **Dans Docker**, le conteneur doit recevoir la variable. Mettez la valeur dans `.env` :
+
+   ```
+   FACET_IMMICH_WEBHOOK_TOKEN=<the generated token>
+   ```
+
+   et transmettez-la dans `docker-compose.override.yml` :
+
+   ```yaml
+   services:
+     facet:
+       environment:
+         - FACET_IMMICH_WEBHOOK_TOKEN=${FACET_IMMICH_WEBHOOK_TOKEN:-}
+   ```
+
+   Lancez ensuite `docker compose up -d` pour l'appliquer. Voir [Autres dossiers de photos et surcharges locales](INSTALLATION.md#autres-dossiers-de-photos-et-surcharges-locales) pour le fichier de surcharge.
 
 2. Nommez cette variable dans `scoring_config.json` :
 
@@ -245,7 +311,7 @@ Le jeton est un secret : il vit donc dans une variable d'environnement, pas dan
    }
    ```
 
-3. Redémarrez la visionneuse (`python viewer.py`).
+3. Redémarrez la visionneuse (`python viewer.py`). Dans Docker, lancez `docker compose up -d` après avoir modifié `.env` ou le fichier de surcharge, et `docker compose restart facet` après avoir modifié seulement `scoring_config.json`.
 
 Si `token_env` est vide, ou si la variable est non définie ou vide, le point d'accès est désactivé et renvoie **404** (comme `frame.tokens` et `upload.username`).
 
@@ -278,7 +344,7 @@ Les chemins en attente sont rapportés par la synchronisation suivante :
 WARNING  Immich webhook saw an asset Facet has not scored: /mnt/photos/2026/08/IMG_9999.jpg
 ```
 
-Analysez ces photos (`python facet.py /mnt/photos`) et elles quittent la liste à la synchronisation suivante. La liste garde au plus `max_pending` entrées et supprime les plus anciennes en premier.
+Analysez ces photos (`python facet.py /mnt/photos` ; dans Docker, `docker compose exec -u facet facet python facet.py /data/photos`) et elles quittent la liste à la synchronisation suivante. La liste garde au plus `max_pending` entrées et supprime les plus anciennes en premier.
 
 ### Notes de sécurité
 
@@ -336,11 +402,11 @@ Le bloc `immich` complet, avec les valeurs par défaut fournies :
 | `push.ratings` | `true` | Pousse les notes en étoiles 1–5 (et leurs effacements). |
 | `push.favorites` | `true` | Pousse `isFavorite` (et son effacement). |
 | `push.rejected` | `false` | Pousse `rating: -1` pour les photos rejetées dans Facet. Nécessite `push.ratings`. |
-| `push.top_picks_album` | `""` | Nom de l'album à remplir. Vide signifie que Facet ne touche jamais aux albums. |
+| `push.top_picks_album` | `""` | Nom de l'album à remplir en continu : les membres sous `push.top_picks_min_rating` en sont retirés lors d'une synchronisation globale tant que Facet sait les y attribuer. Vide signifie que Facet ne touche jamais aux albums. |
 | `push.top_picks_min_rating` | `4` | Note en étoiles minimale pour cet album. |
 | `webhook.token_env` | `""` | Variable d'environnement contenant le secret du webhook. Vide désactive le point d'accès. |
 | `webhook.header` | `"x-facet-token"` | En-tête dans lequel Immich envoie le jeton. |
-| `webhook.max_pending` | `500` | Longueur maximale de la liste des chemins en attente (non notés). |
+| `webhook.max_pending` | `500` | Longueur maximale de la liste des chemins en attente (non notés). Une valeur de 0 ou moins signifie la valeur par défaut, 500. |
 | `timeout_seconds` | `30` | Délai d'expiration HTTP par requête. |
 
 ## Dépannage
@@ -356,7 +422,7 @@ La correspondance des chemins est incorrecte. C'est de loin la panne la plus fr�
 Pièges courants :
 
 - **Une barre oblique finale manquante.** `"/mnt/photos"` → `"/usr/src/app/external"` réécrit aussi `/mnt/photosXYZ/a.jpg`. Terminez les deux préfixes par `/`.
-- **Chemin hôte contre chemin conteneur.** Le chemin Immich est ce que voit le *conteneur*. Vérifiez avec `docker compose exec immich-server ls /usr/src/app/external`.
+- **Chemin hôte contre chemin conteneur.** Le chemin Immich est ce que voit le *conteneur*. Vérifiez avec `docker compose exec immich-server ls /usr/src/app/external`. Il en va de même côté Facet : avec Docker, `facet_prefix` est le chemin à l'intérieur du conteneur Facet (`/data/photos/…`), pas le chemin de l'hôte (`/mnt/photos/…`). Le chemin affiché par la galerie est le chemin du conteneur : copiez donc `facet_prefix` à partir de là.
 - **Liens symboliques et montages liés (bind mounts).** Immich stocke le chemin qu'il a parcouru. Un lien symbolique d'un seul côté fait différer les chaînes.
 - **Casse et Unicode.** La comparaison est exacte. Sur un partage insensible à la casse, `/Photos/` et `/photos/` ne correspondent pas l'un à l'autre.
 - **Immich n'a pas encore indexé le fichier.** Lancez **Scan All Libraries** et vérifiez que la ressource existe dans Immich.
@@ -367,7 +433,7 @@ Pièges courants :
 
 - `Unsupported Immich URL scheme` — `url` a besoin de `http://` ou `https://`.
 - `HTTP 401` — la clé API est incorrecte ou a été révoquée.
-- `HTTP 403` — il manque `server.about` à la clé. Recréez-la avec les six portées ci-dessus.
+- `HTTP 403` — il manque `server.about` à la clé. Recréez-la avec les sept portées ci-dessus.
 - Connexion refusée / délai dépassé — le port est incorrect, ou Facet ne peut pas atteindre le conteneur. Testez avec `curl -H "x-api-key: …" http://immich.local:2283/api/server/about` depuis la machine qui exécute Facet.
 
 ### Le webhook renvoie 404

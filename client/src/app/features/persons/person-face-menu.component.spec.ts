@@ -4,7 +4,7 @@ import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { Router } from '@angular/router';
-import { Subject, of, throwError } from 'rxjs';
+import { NEVER, Subject, of, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -18,7 +18,7 @@ describe('PersonFaceMenuComponent', () => {
   let mockApi: { post: Mock };
   let mockStore: { reloadPersonOptions: Mock; resetFilters: Mock; updateFilters: Mock };
   let mockSnackBar: { open: Mock };
-  let mockRouter: { navigate: Mock; url: string };
+  let mockRouter: { navigate: Mock; url: string; events: typeof NEVER };
   /** The Undo action of the last snackbar opened. */
   let snackAction: Subject<void>;
   const identity = signal('owner');
@@ -46,7 +46,7 @@ describe('PersonFaceMenuComponent', () => {
     };
     snackAction = new Subject<void>();
     mockSnackBar = { open: vi.fn(() => ({ onAction: () => snackAction, afterDismissed: () => new Subject<void>() })) };
-    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/persons' };
+    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/persons', events: NEVER };
     TestBed.configureTestingModule({
       imports: [PersonFaceMenuComponent],
       providers: [

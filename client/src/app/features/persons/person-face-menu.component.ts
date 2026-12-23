@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { Component, inject, input, output, signal, computed, viewChild, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -111,6 +112,7 @@ export class PersonFaceMenuComponent {
   protected readonly I18N = i18nKeys();
   private readonly api = inject(ApiService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly store = inject(GalleryStore);
@@ -210,7 +212,9 @@ export class PersonFaceMenuComponent {
     const face = this.target()?.face;
     const path = this.path();
     if (!face || !path) return;
-    const { PersonSelectorDialogComponent } = await import('../gallery/person-selector-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../gallery/person-selector-dialog.component'));
+    if (!loadedAction) return;
+    const { PersonSelectorDialogComponent } = loadedAction;
     const ref = this.dialog.open(PersonSelectorDialogComponent, { width: '95vw', maxWidth: '400px' });
     const result = await firstValueFrom(ref.afterClosed()) as
       | { kind: 'select'; person: { id: number; name: string | null } }
@@ -283,7 +287,9 @@ export class PersonFaceMenuComponent {
   async findMore(): Promise<void> {
     const person = this.target()?.person;
     if (!person) return;
-    const { FindMoreFacesDialogComponent } = await import('./find-more-faces-dialog.component');
+    const loadedAction = await this.loadAction(() => import('./find-more-faces-dialog.component'));
+    if (!loadedAction) return;
+    const { FindMoreFacesDialogComponent } = loadedAction;
     const ref = this.dialog.open(FindMoreFacesDialogComponent, {
       data: { personId: person.id, personName: person.name },
       width: '95vw',

@@ -27,8 +27,11 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+import facet
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VENV_PY = REPO_ROOT / 'venv' / 'bin' / 'python'
@@ -88,6 +91,70 @@ def seeded_db(tmp_path):
     conn.commit()
     conn.close()
     return str(db_path)
+
+
+# ---------------------------------------------------------------------------
+# Watch mode flag forwarding + spawned-viewer environment (B149/B150)
+# ---------------------------------------------------------------------------
+
+def test_watch_scan_args_forwards_the_modifier_flags_the_user_started_watch_with():
+    # --force is not forwarded to every scan: it rides the initial scan only.
+    args = SimpleNamespace(force=True, force_since='2024-01-01', single_pass=False,
+                           single_pass_name=None)
+    assert facet._watch_scan_args(args) == ['--force-since', '2024-01-01']
+    args = SimpleNamespace(force=False, force_since=None, single_pass=True,
+                           single_pass_name='portrait')
+    assert facet._watch_scan_args(args) == ['--single-pass', '--pass', 'portrait']
+    args = SimpleNamespace(force=False, force_since=None, single_pass=False,
+                           single_pass_name=None)
+    assert facet._watch_scan_args(args) == []
+
+
+def test_suggest_person_merges_spawns_the_viewer_on_the_given_library(tmp_path, monkeypatch):
+    import socket
+    import time
+    import webbrowser
+    spawned = []
+
+    class _Viewer:
+        def wait(self):
+            pass
+
+    def fake_popen(cmd, **kw):
+        spawned.append(kw.get('env'))
+        return _Viewer()
+
+    monkeypatch.setattr(subprocess, 'Popen', fake_popen)
+    monkeypatch.setattr(socket.socket, 'connect_ex', lambda self, addr: 1)
+    monkeypatch.setattr(webbrowser, 'open', lambda url: None)
+    monkeypatch.setattr(time, 'sleep', lambda s: None)
+    monkeypatch.setenv('DB_PATH', '/somewhere/else.db')
+    db = tmp_path / 'mine.db'
+    monkeypatch.setattr(sys, 'argv', ['facet.py', '--suggest-person-merges',
+                                      '--merge-threshold', '0.5', '--db', str(db)])
+    with pytest.raises(SystemExit):
+        facet.main()
+    assert [env['DB_PATH'] for env in spawned] == [str(db.resolve())]
+
+
+def test_viewer_spawn_env_targets_the_library_the_command_targets(tmp_path, monkeypatch):
+    monkeypatch.setenv('DB_PATH', '/somewhere/else.db')
+    db = tmp_path / 'mine.db'
+    db.write_text('')
+    env = facet._viewer_spawn_env(str(db))
+    assert env['DB_PATH'] == str(db.resolve())
+
+
+def test_migrate_user_preferences_missing_table_exits_non_zero(tmp_path, monkeypatch):
+    # The missing-table branch used to log and return: cron read the migration
+    # as applied while not one rating moved.
+    import database
+    db = tmp_path / 'x.db'
+    sqlite3.connect(str(db)).close()
+    monkeypatch.setattr(database, 'init_database', lambda *a, **k: None)
+    with pytest.raises(SystemExit) as raised:
+        database.migrate_user_preferences('someone', str(db))
+    assert raised.value.code == 1
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +338,7 @@ class TestDatabaseCli:
         conn.close()
 
         # Both seeded photos are missing → all-missing guard requires --force.
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--force')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--force', '--purge')
         assert result.returncode == 0
         combined = result.stdout + result.stderr
         assert 'Successfully removed 2 missing files from the database.' in combined
@@ -287,7 +354,7 @@ class TestDatabaseCli:
 
     def test_cleanup_missing_photos_all_missing_refused_without_force(self, seeded_db):
         # Every photo missing looks like an unmounted volume → refuse to wipe.
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--purge')
         assert result.returncode != 0
         assert 'refusing to wipe' in (result.stdout + result.stderr)
         conn = sqlite3.connect(seeded_db)
@@ -313,7 +380,7 @@ class TestDatabaseCli:
         conn.commit()
         conn.close()
 
-        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos')
+        result = _run(DATABASE, '--db', seeded_db, '--cleanup-missing-photos', '--purge')
         assert result.returncode == 0, result.stderr
 
         conn = sqlite3.connect(seeded_db)
@@ -1002,6 +1069,18 @@ class TestWatchExitCode:
     """--watch exits 1 when the watch loop gave up after consecutive failures,
     so a supervisor can tell a fault from a user's Ctrl+C (exit 0)."""
 
+    @staticmethod
+    def _handed_over(monkeypatch, tmp_path, *arguments):
+        """The arguments that ``facet.py --watch`` with ``arguments`` gives to the watch loop."""
+        import processing.watcher
+
+        calls = []
+        monkeypatch.setattr(processing.watcher, 'run_watch_loop', lambda *a, **kw: calls.append((a, kw)) or True)
+        monkeypatch.setattr(sys, 'argv', ['facet.py', *arguments, '--watch', '--db', str(tmp_path / 'x.db')])
+        with pytest.raises(SystemExit):
+            facet.main()
+        return calls[0]
+
     @pytest.mark.parametrize('watch_ok, code', [(False, 1), (True, 0)])
     def test_watch_exit_code_follows_the_loop_outcome(self, monkeypatch, tmp_path, watch_ok, code):
         import facet
@@ -1013,3 +1092,90 @@ class TestWatchExitCode:
         with pytest.raises(SystemExit) as stopped:
             facet.main()
         assert (stopped.value.code or 0) == code
+
+    def test_watch_forwards_force_to_the_initial_scan_only(self, monkeypatch, tmp_path):
+        import facet
+        import processing.watcher
+
+        calls = []
+        monkeypatch.setattr(processing.watcher, 'run_watch_loop',
+                            lambda *a, **kw: calls.append(kw) or True)
+        monkeypatch.setattr(sys, 'argv', ['facet.py', str(tmp_path), '--watch', '--force',
+                                          '--single-pass', '--db', str(tmp_path / 'x.db')])
+        with pytest.raises(SystemExit):
+            facet.main()
+        assert calls[0]['extra_scan_args'] == ['--single-pass']
+        assert calls[0]['initial_scan_args'] == ['--force']
+
+    @pytest.mark.parametrize('flags, seconds', [([], 600), (['--watch-poll', '0'], 0)])
+    def test_watch_lists_the_folders_as_the_scan_does(self, monkeypatch, tmp_path, flags, seconds):
+        library = tmp_path / 'library'
+        for name in ('new.jpg', 'notes.txt', '.hidden/a.jpg', 'proxies/b.jpg', '2026/c.jpg'):
+            (library / name).parent.mkdir(parents=True, exist_ok=True)
+            (library / name).write_bytes(b'x')
+        config = tmp_path / 'config.json'
+        config.write_text(json.dumps({'scanning': {'skip_directories': ['proxies']}}), encoding='utf-8')
+        monkeypatch.chdir(tmp_path)
+        (folders,), options = self._handed_over(monkeypatch, tmp_path, 'library', *flags, '--config', str(config))
+        assert folders == [str(library.resolve())]  # Events then spell a path as the listing does.
+        files, unreadable, _ = options['list_photos'](folders)
+        assert sorted(files) == [library.resolve() / '2026' / 'c.jpg', library.resolve() / 'new.jpg']
+        assert unreadable == []
+        assert options['poll_seconds'] == seconds
+
+    def test_watch_lists_with_the_scanning_settings_of_the_moment(self, monkeypatch, tmp_path, caplog):
+        library, config = tmp_path / 'library', tmp_path / 'config.json'
+        (library / 'proxies').mkdir(parents=True)
+        for name in ('new.cr2', 'proxies/b.jpg'):
+            (library / name).write_bytes(b'x')
+        config.write_text('{"scanning": {"skip_raw": true}}', encoding='utf-8')
+        (folders,), options = self._handed_over(monkeypatch, tmp_path, str(library), '--config', str(config))
+        assert options['list_photos'](folders)[0] == [library.resolve() / 'proxies' / 'b.jpg']
+        config.write_text('{"scanning": {"skip_raw": false, "skip_directories": ["proxies"]}}', encoding='utf-8')
+        assert options['list_photos'](folders)[0] == [library.resolve() / 'new.cr2']
+        for unreadable in (lambda: config.write_text('{"scann', encoding='utf-8'), config.unlink):
+            unreadable()
+            caplog.clear()
+            assert options['list_photos'](folders)[0] == [library.resolve() / 'new.cr2']  # With the last ones.
+            assert 'last scanning settings' in caplog.text
+
+    def test_watch_can_ask_which_job_holds_the_library(self, monkeypatch, tmp_path):
+        library_job = self._handed_over(monkeypatch, tmp_path, str(tmp_path))[1]['library_job']
+        assert library_job() is None
+        with facet.LibraryLock(str(tmp_path / 'x.db'), 'recompute'):
+            assert library_job().startswith('A recompute is already running')
+        assert library_job() is None
+
+    @pytest.mark.parametrize('value', ['-1', 'often'])
+    def test_watch_poll_refuses_a_value_that_is_no_time(self, monkeypatch, tmp_path, capsys, value):
+        import facet
+        import processing.watcher
+
+        monkeypatch.setattr(processing.watcher, 'run_watch_loop', lambda *a, **kw: pytest.fail('started watching'))
+        monkeypatch.setattr(sys, 'argv', ['facet.py', str(tmp_path), '--watch', '--watch-poll', value,
+                                          '--db', str(tmp_path / 'x.db')])
+        with pytest.raises(SystemExit) as stopped:
+            facet.main()
+        assert stopped.value.code == 2
+        assert '--watch-poll' in capsys.readouterr().err
+
+    @pytest.mark.parametrize('flags, message', [
+        (['--retry-failed'], 'one-shot worklists'),
+        (['PATH', '--retry-failed'], 'one-shot worklists'),
+    ])
+    def test_watch_refuses_worklists(self, monkeypatch, tmp_path, caplog, flags, message):
+        import facet
+        import processing.watcher
+
+        calls = []
+        monkeypatch.setattr(processing.watcher, 'run_watch_loop',
+                            lambda *a, **kw: calls.append(kw) or True)
+        argv = [str(tmp_path) if f == 'PATH' else f
+                for f in flags]
+        monkeypatch.setattr(sys, 'argv', ['facet.py', *argv, '--watch',
+                                          '--db', str(tmp_path / 'x.db')])
+        with caplog.at_level('ERROR'), pytest.raises(SystemExit) as stopped:
+            facet.main()
+        assert stopped.value.code == 1
+        assert message in caplog.text
+        assert calls == []

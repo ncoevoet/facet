@@ -841,7 +841,9 @@ def _blazeface_detector_factory(device, conf):
     from mediapipe.tasks.python import vision
     from mediapipe.tasks.python.core.base_options import BaseOptions
 
+    from analyzers.face_blendshapes import warn_once_if_newer
     from models.weights import download_weights, pretrained_model_path
+    warn_once_if_newer()
     path = pretrained_model_path(BLAZEFACE_WEIGHTS_FILENAME)
     if not path.exists():
         download_weights(BLAZEFACE_WEIGHTS_URL, Path(path), BLAZEFACE_WEIGHTS_SHA256)
@@ -2025,9 +2027,11 @@ def _ort_providers(device):
 
 
 def _insightface_app(device, modules):
-    from insightface.app import FaceAnalysis
-    app = FaceAnalysis(name='buffalo_l', root='~/.insightface', allowed_modules=modules,
-                       providers=_ort_providers(device))
+    if device == 'cuda':
+        from utils.device import preload_cuda_runtime_libraries
+        preload_cuda_runtime_libraries()
+    from utils.fast_load import open_face_pack
+    app = open_face_pack(modules, _ort_providers(device))
     app.prepare(ctx_id=0 if device == 'cuda' else -1, det_size=(640, 640))
     return app
 

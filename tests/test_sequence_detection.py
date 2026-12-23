@@ -148,31 +148,31 @@ class TestFindBracketRuns:
             + [_frame(10, 8.0), _frame(11, 10.0), _frame(12, 12.0)]
             + [_frame(40, 8.0)]
         )
-        runs = _find_bracket_runs(photos, DEFAULTS)
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
         assert len(runs) == 1
         assert [p['ev'] for p in runs[0]] == [8.0, 10.0, 12.0]
 
     def test_a_long_gap_breaks_the_run(self):
         photos = [_frame(0, 8.0), _frame(1, 10.0), _frame(2, 12.0, gap_seconds=60.0)]
-        assert _find_bracket_runs(photos, DEFAULTS) == []
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
 
     def test_a_different_camera_breaks_the_run(self):
         photos = [_frame(0, 8.0), _frame(1, 10.0), _frame(2, 12.0, camera='Nikon Z6')]
-        assert _find_bracket_runs(photos, DEFAULTS) == []
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
 
     def test_reframing_breaks_the_run(self):
         photos = [_frame(0, 8.0), _frame(1, 10.0), _frame(2, 12.0, phash='00ff00ff00ff00ff')]
-        assert _find_bracket_runs(photos, DEFAULTS) == []
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
 
     def test_a_burst_at_one_exposure_is_not_a_bracket(self):
         # Same EV throughout: competing takes, which is burst detection's job.
-        assert _find_bracket_runs(_ladder([9.0, 9.0, 9.0, 9.0]), DEFAULTS) == []
+        assert list(_find_bracket_runs(_ladder([9.0, 9.0, 9.0, 9.0]), DEFAULTS)) == []
 
     def test_a_base_first_capture_order_is_found_as_one_run(self):
         # Base exposure fires first (0, -1, +1): non-monotonic in EV, still one
         # deliberate ladder.
         photos = _ladder([9.0, 10.0, 8.0])
-        runs = _find_bracket_runs(photos, DEFAULTS)
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
         assert len(runs) == 1
         assert [p['ev'] for p in runs[0]] == [9.0, 10.0, 8.0]
 
@@ -181,7 +181,7 @@ class TestFindBracketRuns:
             [_frame(0, 8.0), _frame(1, 10.0), _frame(2, 12.0)]
             + [_frame(30, 6.0), _frame(31, 8.0), _frame(32, 10.0)]
         )
-        assert len(_find_bracket_runs(photos, DEFAULTS)) == 2
+        assert len(list(_find_bracket_runs(photos, DEFAULTS))) == 2
 
 
 class TestCompensationOffset:
@@ -352,9 +352,9 @@ class TestDetectSequencesEndToEnd:
         first_labels = _labels(db)
         second = detect_sequences(str(db))
         assert first == second
-        # The summary alone cannot see a renumbering: the pass clears and
-        # rewrites every label each run, so the sets have to come back with the
-        # same ids, the same offsets and the same lead, not merely the same count.
+        # The summary alone cannot see a renumbering: every run numbers the
+        # sets anew, so they have to come back with the same ids, the same
+        # offsets and the same lead, not merely the same count.
         assert _labels(db) == first_labels
 
     def test_relabelling_clears_frames_that_no_longer_qualify(self, tmp_path):
@@ -991,7 +991,7 @@ def _analyzed_library(tmp_path, name):
     with sqlite3.connect(db_path) as conn:
         conn.executemany(
             "INSERT INTO photos (path, filename, date_taken, camera_model, f_stop, "
-            "shutter_speed, iso, phash, scanned_at, thumbnail) VALUES (?,?,?,?,?,?,?,?,?,zeroblob(2500))",
+            "shutter_speed, iso, phash, scanned_at, clip_embedding) VALUES (?,?,?,?,?,?,?,?,?,zeroblob(2500))",
             [(f"/p/{i:04d}.jpg", f"{i:04d}.jpg", f"2024:05:{1 + i % 28:02d} 10:00:00",
               "Canon EOS R6", 4.0, "0.01", 100, f"{i:016x}", "2026-01-01 00:00:00")
              for i in range(300)])
@@ -1013,8 +1013,7 @@ def test_load_photos_sql_is_an_index_only_read_with_no_sorter(tmp_path):
 
     # Control, and the stated fault: the same index without `phash` (a column the
     # statement names) can no longer answer the read, so the assertion above flips.
-    cols = ", ".join(c if c is not None else "length(thumbnail)"
-                     for c in IDX_DATE_ASC_COVER if c != "phash")
+    cols = ", ".join(c for c in IDX_DATE_ASC_COVER if c != "phash")
     with sqlite3.connect(db_path) as conn:
         conn.execute("DROP INDEX idx_date_asc_cover")
         conn.execute(f"CREATE INDEX idx_date_asc_cover ON photos({cols})")
@@ -1100,3 +1099,103 @@ def test_dropping_the_covering_indexes_changes_the_plan_never_the_answer(tmp_pat
     assert any(r['sequence_kind'] == 'panorama' and r['sequence_group_id'] == 7 for r in rows_with)
     assert with_idx == without
     assert rows_with == rows_without
+
+
+def test_brackets_stream_past_a_run_without_reading_the_whole_library(tmp_path):
+    from utils.sequence import _load_photos
+
+    db = tmp_path / 'stream.db'
+    _seed(db, _parity_rows())
+    with sqlite3.connect(db) as conn:
+        seen = []
+
+        def track(cursor, row):
+            seen.append(row[0])
+            return sqlite3.Row(cursor, row)
+
+        conn.row_factory = track
+        first = next(_find_bracket_runs(_load_photos(conn), DEFAULTS))
+        assert [photo['path'] for photo in first] == ['/a0.jpg', '/a1.jpg', '/a2.jpg']
+        assert seen == ['/a0.jpg', '/a1.jpg', '/a2.jpg', '/b0.jpg']
+
+
+def test_bracket_leads_are_chosen_and_updated_in_batches(tmp_path):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'leads.db'
+    # Cross a batch boundary for both promoted and lapsed groups. Reverse the
+    # path order relative to capture order to make a scored tie observable.
+    # Every group starts led by a frame it must not end on, so both the promote
+    # and the lapse write are observed.
+    groups = 1006
+    rows = [(f'/{g}/{2 - i}.jpg', *row[1:8], 6.0, g, int(i == (2 if g % 2 else 0)))
+            for g in range(groups) for i, row in enumerate(_bracket_rows(g))]
+    _seed(db, rows)
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("UPDATE photos SET sequence_kind = 'bracket', sequence_group_id = burst_group_id, "
+                     "sequence_ev_offset = CASE WHEN shutter_speed = '0.005' THEN 1 ELSE 0 END "
+                     "WHERE burst_group_id % 2 = 0")
+        # On tied offsets prefer the smaller path; on tied scores prefer the
+        # earlier frame. Only the personal score separates the last group.
+        conn.execute("UPDATE photos SET learned_score = 10 WHERE path = ?", (f'/{groups - 1}/1.jpg',))
+        statements = set()
+        conn.set_trace_callback(statements.add)
+        assert _promote_bracket_leads(conn, set(range(groups))) == (groups // 2, groups // 2)
+        conn.set_trace_callback(None)
+        assert {row[0] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")} == {
+            f'/{g}/{1 if g == groups - 1 else 2 if g % 2 else 0}.jpg' for g in range(groups)}
+        # SQLite reports the outer UPDATE again for every triggered row.
+        assert sum(s.startswith('SELECT') for s in statements) < 20
+        assert sum(s.startswith('UPDATE') for s in statements) < 20
+
+        changes = conn.total_changes
+        _promote_bracket_leads(conn, set(range(groups)))
+        assert conn.total_changes == changes
+
+
+def test_a_disqualified_ladder_releases_frames_but_does_not_start_a_new_tail(monkeypatch):
+    import utils.sequence as module
+
+    lengths = []
+    check = module._is_bracket
+
+    def track(run, settings):
+        lengths.append(len(run))
+        return check(run, settings)
+
+    monkeypatch.setattr(module, '_is_bracket', track)
+    photos = _ladder([7, 8] * 100 + [9, 10])
+    photos.extend(_frame(300 + i, ev) for i, ev in enumerate([7, 8, 9]))
+    assert list(_find_bracket_runs(photos, DEFAULTS)) == [photos[-3:]]
+    assert max(lengths) <= 3
+
+
+@pytest.mark.parametrize('kind,replacement', [('bracket', 'panorama'), ('panorama', 'bracket')])
+def test_override_replacement_cannot_be_stamped_by_the_previous_pass(tmp_path, monkeypatch, kind, replacement):
+    from utils import panorama, sequence
+
+    module, detect = (sequence, detect_sequences) if kind == 'bracket' else (panorama, panorama.detect_panoramas)
+    db = tmp_path / 'corrections.db'
+    rows = _bracket_rows()
+    _seed(db, rows)
+    paths = [r[0] for r in rows]
+    original = module.load_overrides
+    with sqlite3.connect(db, timeout=0) as writer:
+        set_sequence_overrides(writer, paths, kind)
+        writer.commit()
+
+        def replace_after_lookup(conn):
+            forced = original(conn)
+            with pytest.raises(sqlite3.OperationalError, match='locked'):
+                set_sequence_overrides(writer, paths, replacement)
+            writer.rollback()
+            return forced
+
+        monkeypatch.setattr(module, 'load_overrides', replace_after_lookup)
+        assert detect(str(db))['sets'] == 1
+        assert writer.execute('SELECT COUNT(applied_at) FROM photo_sequence_overrides').fetchone()[0] == 3
+        set_sequence_overrides(writer, paths, replacement)
+        writer.commit()
+        assert writer.execute("SELECT COUNT(*) FROM photo_sequence_overrides WHERE "
+                              "sequence_kind = ? AND applied_at IS NULL", (replacement,)).fetchone()[0] == 3

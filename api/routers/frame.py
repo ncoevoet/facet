@@ -19,10 +19,13 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
+from api.config import config_number, warn_bad_config_once
 from api.database import get_db
 from api.path_validation import resolve_photo_disk_path
 from api.token_auth import TokenFailureLimiter, require_static_token_throttled
 from api.types import JUNK_NOT_JUNK
+from db.thumbnails import thumbnail_sql
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +49,7 @@ _ID_SEP = "."
 _BEARER_SCHEME = "bearer"
 
 _META_COLS = "rowid, caption, date_taken, image_width, image_height, preview_revision"
-_RENDER_COLS = "rowid, path, thumbnail, image_width, image_height"
+_RENDER_COLS = f"rowid, path, {thumbnail_sql()} AS thumbnail, image_width, image_height"
 
 _IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
@@ -82,57 +85,81 @@ def _resolve_token(query_token: str, header_token: Optional[str],
     return query_token
 
 
-def _sign_rowid(rowid: int, revision: Optional[str] = None) -> str:
+def _sign_rowid(rowid: int, revision: Optional[str] = None,
+                edge: Optional[int] = None) -> str:
     """Signed opaque id for a photo row.
 
-    The optional content revision (``preview_revision``) rides along so a
-    display's ``immutable`` cache key changes when the image is re-rendered in
-    place — photo refresh keeps the rowid, so a revision-less id would pin the
-    old pixels for a year on every client that honoured the header. Old-format
-    ids keep resolving until the display's next poll delivers revised ones."""
-    payload = str(rowid) if revision is None else f"{rowid}.{revision}"
+    Cache-key ingredients ride along so a display's ``immutable`` id changes
+    whenever the pixels it addresses would change: the content revision
+    (``preview_revision``, bumped by photo refresh, which keeps the rowid) and
+    the frame's configured ``max_edge`` cap (bumped by a config edit, which
+    keeps everything else). Old-format ids keep resolving — and keep honouring
+    their ``?max_edge=`` query — until the display's next poll delivers ids
+    that carry the edge.
+    """
+    payload = str(rowid)
+    if edge is not None:
+        # Always the full three-ingredient shape: a bare "rowid.edge" would be
+        # indistinguishable from a legacy "rowid.revision".
+        payload += f"{_ID_SEP}{revision if revision is not None else ''}{_ID_SEP}{edge}"
+    elif revision is not None:
+        payload += f"{_ID_SEP}{revision}"
     sig = hmac.new(
         _secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
     ).hexdigest()[:_SIG_LEN]
     return f"{payload}{_ID_SEP}{sig}"
 
 
-def _resolve_id(photo_id: str) -> Optional[int]:
-    """Return the rowid for a valid signed id, or None for a forged/malformed one.
+def _resolve_id(photo_id: str) -> Optional[tuple]:
+    """Return ``(rowid, edge)`` for a valid signed id, or None for a forged one.
 
-    Both ``rowid`` and ``rowid.revision`` payloads resolve: the revision exists
-    to change the cache key, not the identity, so any authentic revision serves
-    the row's current image."""
+    ``rowid``, ``rowid.revision``, ``rowid.revision.edge`` and ``rowid..edge``
+    payloads all resolve: the trailing ingredients exist to change the cache
+    key, not the identity, so any authentic combination serves the row's
+    current image. The edge is set only by ids minted after the config's
+    ``max_edge`` joined the payload; it caps the rendering together with the
+    current config, and a ``?max_edge=`` query can only lower it further.
+    """
     if not photo_id or _ID_SEP not in photo_id:
         return None
     parts = photo_id.split(_ID_SEP)
-    if len(parts) == 3:
-        rowid_str, revision, sig = parts
-        payload = f"{rowid_str}.{revision}"
-    elif len(parts) == 2:
-        rowid_str, sig = parts
-        payload = rowid_str
-    else:
+    if len(parts) < 2:
         return None
-    if not rowid_str.isdigit():
+    payload = _ID_SEP.join(parts[:-1])
+    sig = parts[-1]
+    if not parts[0].isdigit():
         return None
     expected = hmac.new(
         _secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
     ).hexdigest()[:_SIG_LEN]
     if not hmac.compare_digest(expected.encode("utf-8"), sig.encode("utf-8")):
         return None
-    return int(rowid_str)
+    edge = None
+    if len(parts) >= 4 and parts[-2].isdigit():
+        # The edge is the ingredient before the signature, present only in ids
+        # minted after it joined the payload (parts: rowid[.revision].edge.sig).
+        edge = int(parts[-2])
+    return int(parts[0]), edge
 
 
 def _clamp_count(count: Optional[int], cfg: dict) -> int:
-    default = int(cfg.get("count", _DEFAULT_COUNT))
-    max_count = int(cfg.get("max_count", _DEFAULT_MAX_COUNT))
+    default = int(config_number(cfg, "count", default=_DEFAULT_COUNT, name="frame.count"))
+    max_count = int(config_number(cfg, "max_count", default=_DEFAULT_MAX_COUNT, name="frame.max_count"))
     requested = default if count is None else count
     return max(1, min(requested, max_count))
 
 
-def _clamp_edge(max_edge: Optional[int], cfg: dict) -> int:
-    cap = int(cfg.get("max_edge", _DEFAULT_MAX_EDGE))
+def _edge_cap(cfg: dict) -> int:
+    """``frame.max_edge``, falling back to the default on a value ``int()`` refuses."""
+    raw = cfg.get("max_edge", _DEFAULT_MAX_EDGE)
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError, OverflowError):
+        warn_bad_config_once("frame.max_edge", raw, f"{_DEFAULT_MAX_EDGE} px")
+        return _DEFAULT_MAX_EDGE
+
+
+def _clamp_edge(max_edge: Optional[int], cap: int) -> int:
     requested = cap if max_edge is None else max_edge
     return max(1, min(requested, cap))
 
@@ -146,7 +173,7 @@ def _curation_clause(cfg: dict):
         "aggregate IS NOT NULL",
         "aggregate >= ?",
     ]
-    params = [JUNK_NOT_JUNK, float(cfg.get("min_aggregate", _DEFAULT_MIN_AGGREGATE))]
+    params = [JUNK_NOT_JUNK, config_number(cfg, "min_aggregate", default=_DEFAULT_MIN_AGGREGATE, name="frame.min_aggregate")]
     if cfg.get("favorites_only", _DEFAULT_FAVORITES_ONLY):
         clauses.append("is_favorite = 1")
     categories = [c for c in (cfg.get("categories") or []) if isinstance(c, str) and c]
@@ -168,7 +195,7 @@ def _sample(cfg: dict, count: int, columns: str):
     where, params = _curation_clause(cfg)
     pool = max(count, count * _POOL_MULTIPLIER)
     sql = (
-        f"SELECT {columns} FROM ("
+        f"SELECT * FROM ("
         f" SELECT {columns} FROM photos WHERE {where}"
         f" ORDER BY aggregate DESC LIMIT ?"
         f") ORDER BY RANDOM() LIMIT ?"
@@ -190,7 +217,7 @@ def _encode_jpeg(pil, max_edge: int) -> bytes:
             (max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS
         )
     buf = BytesIO()
-    pil.save(buf, format="JPEG", quality=_JPEG_QUALITY)
+    pil.save(buf, format="JPEG", quality=_JPEG_QUALITY, icc_profile=rgb_profile(pil))
     return buf.getvalue()
 
 
@@ -230,9 +257,10 @@ def frame_photos(
                                    limiter=_token_limiter)
     rows = _sample(cfg, _clamp_count(count, cfg), _META_COLS)
     photos = []
+    edge = _edge_cap(cfg)
     for row in rows:
         entry = {
-            "id": _sign_rowid(row["rowid"], row["preview_revision"]),
+            "id": _sign_rowid(row["rowid"], row["preview_revision"], edge=edge),
             "width": row["image_width"],
             "height": row["image_height"],
         }
@@ -258,18 +286,27 @@ def frame_image(
     require_static_token_throttled(request, cfg.get("tokens"),
                                    _resolve_token(token, x_frame_token, authorization), _FEATURE,
                                    limiter=_token_limiter)
-    rowid = _resolve_id(photo_id)
-    if rowid is None:
+    resolved = _resolve_id(photo_id)
+    if resolved is None:
         raise HTTPException(status_code=404, detail="Unknown photo")
+    rowid, signed_edge = resolved
     where, params = _curation_clause(cfg)
     with get_db() as conn:
         row = conn.execute(
-            f"SELECT path, thumbnail FROM photos WHERE rowid = ? AND {where}",
+            f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE rowid = ? AND {where}",
             (rowid, *params),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Unknown photo")
-    data = _render_jpeg(row["path"], row["thumbnail"], _clamp_edge(max_edge, cfg))
+    # The id carries the cap it was minted with, so raising the config cap
+    # reaches a display on its next poll (new ids, new immutable cache keys)
+    # rather than by changing the pixels behind a live id. Lowering it binds at
+    # once: ids never expire, and an old one must not keep fetching the larger
+    # rendering. The query can only lower the edge further.
+    cap = _edge_cap(cfg)
+    if signed_edge is not None:
+        cap = min(signed_edge, cap)
+    data = _render_jpeg(row["path"], row["thumbnail"], _clamp_edge(max_edge, cap))
     if data is None:
         raise HTTPException(status_code=404, detail="Image unavailable")
     return Response(content=data, media_type="image/jpeg", headers=_IMMUTABLE_HEADERS)
@@ -292,7 +329,7 @@ def frame_next(
     if not rows:
         raise HTTPException(status_code=404, detail="No photos available")
     row = rows[0]
-    data = _render_jpeg(row["path"], row["thumbnail"], _clamp_edge(max_edge, cfg))
+    data = _render_jpeg(row["path"], row["thumbnail"], _clamp_edge(max_edge, _edge_cap(cfg)))
     if data is None:
         raise HTTPException(status_code=404, detail="Image unavailable")
     return Response(content=data, media_type="image/jpeg", headers=_NO_STORE_HEADERS)

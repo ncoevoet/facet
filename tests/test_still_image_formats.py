@@ -23,6 +23,7 @@ end-to-end SDR-AVIF test beside them, which only proves the negative
 import struct
 import mimetypes
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -59,7 +60,7 @@ class TestExtensionTables:
 
 
 # ---------------------------------------------------------------------------
-# Step 1b -- RAW pairing stays JPEG+HEIF only (facet.py:1505 jpeg_like)
+# Step 1b -- RAW pairing stays JPEG+HEIF only (facet.JPEG_LIKE_EXTENSIONS)
 # ---------------------------------------------------------------------------
 
 class _FakeFacet:
@@ -67,17 +68,13 @@ class _FakeFacet:
     surface for facet.main()'s file-collection/pairing logic to run without
     loading any real model."""
 
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
-        from config import ScoringConfig
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
 
     def preflight_models(self):
         pass
-
-    def filter_unscanned_paths(self, paths):
-        return set(paths)
 
     def commit(self):
         pass
@@ -90,7 +87,7 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
 
     Stubs out every heavy dependency the same way test_scan_interrupt.py
     does, so this exercises the REAL pairing predicate in facet.py's
-    _run_scan (jpeg_like = JPEG_EXTENSIONS | HEIF_EXTENSIONS) against the
+    _run_scan (facet.JPEG_LIKE_EXTENSIONS) against the
     real SCANNABLE_IMAGE_EXTENSIONS constants, without a GPU or any model.
     """
     import facet
@@ -108,7 +105,8 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
         )
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
     monkeypatch.setattr("processing.scorer.process_single_photo", _fake_process_single_photo)
     monkeypatch.setattr(
@@ -123,7 +121,7 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
 class TestRawPairingStaysJpegHeifOnly:
     @pytest.mark.timeout(30)
     def test_raw_and_tif_sibling_both_scan(self, tmp_path, monkeypatch):
-        # decision (this session): jpeg_like is NOT widened to include TIFF/PNG,
+        # decision (this session): JPEG_LIKE_EXTENSIONS is NOT widened to include TIFF/PNG,
         # so a darktable/Lightroom "RAW + edited TIFF export" layout scans as
         # TWO photos rather than the TIFF silently suppressing the RAW.
         photo_dir = tmp_path / "photos_tif"
@@ -560,7 +558,7 @@ class TestImageEndpointConversion:
         def _ctx():
             yield mock_conn
 
-        monkeypatch.setattr(thumbnails, "get_db", _ctx)
+        monkeypatch.setattr(thumbnails, "get_read_db", _ctx)
         monkeypatch.setattr(thumbnails, "resolve_photo_disk_path", lambda p: str(real_disk))
 
     def test_tiff_is_converted_to_jpeg(self, tmp_path, client, monkeypatch):

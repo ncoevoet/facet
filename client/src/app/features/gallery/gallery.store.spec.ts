@@ -89,10 +89,12 @@ describe('GalleryStore', () => {
   let queryParams: Record<string, string>;
   let assistantBatches: Subject<AssistantChangeBatch>;
   let authIdentity: ReturnType<typeof signal<string>>;
+  let authToken: string | null;
 
   beforeEach(() => {
     localStorage.clear();
     authIdentity = signal('0|');
+    authToken = 'first';
     apiGet = vi.fn();
     apiPost = vi.fn(() => of({}));
     snackOpen = vi.fn();
@@ -110,7 +112,7 @@ describe('GalleryStore', () => {
           provide: ActivatedRoute,
           useValue: { snapshot: { queryParams } },
         },
-        { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: authIdentity, isEdition: vi.fn(() => false) } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: authIdentity, get token() { return authToken; }, isEdition: vi.fn(() => false) } },
         { provide: AlbumService, useValue: { list: vi.fn(() => of({ albums: [] })), update: vi.fn(() => of({})) } },
         { provide: MatSnackBar, useValue: { open: snackOpen } },
         { provide: I18nService, useValue: { t: (k: string) => k } },
@@ -911,6 +913,68 @@ describe('GalleryStore', () => {
       pending.next(makeConfig());
       expect(await startup).toBe(false);
       expect(store.filters()).toBe(filters);
+    });
+
+    describe('config read shared with the page load', () => {
+      const configCalls = () => apiGet.mock.calls.filter(([path]) => path === '/config').length;
+      const startup = () => store.loadConfig(() => store.galleryMounts() === 0, { startup: true });
+      const mountGallery = () => {
+        store.galleryMounts.update(n => n + 1);
+        return store.loadConfig();
+      };
+
+      it.each(['pending', 'finished'] as const)('hands a %s startup read to the first gallery, defaults and URL filters applied', async state => {
+        const response = new Subject<ViewerConfig>();
+        apiGet.mockReturnValue(response);
+        const atStartup = startup();
+        const answer = () => { response.next(makeConfig({ defaults: { ...makeConfig().defaults, hide_blinks: false } })); response.complete(); };
+        if (state === 'finished') { answer(); await atStartup; }
+        queryParams['sort'] = 'filename';
+        const gallery = mountGallery();
+        if (state === 'pending') answer();
+        expect(await gallery).toBe(true);
+        expect(configCalls()).toBe(1);
+        expect(store.filters().hide_blinks).toBe(false);
+        expect(store.filters().sort).toBe('filename');
+      });
+
+      it('serves one gallery only: the next one reads the config again', async () => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        await mountGallery();
+        await mountGallery();
+        expect(configCalls()).toBe(2);
+      });
+
+      it.each([
+        ['another account', () => authIdentity.set('1|bob')],
+        ['a new token for the same account', () => { authToken = 'second'; }],
+        ['a config refresh', () => store.refreshConfig()],
+        ['a later navigation', () => routerEvents.next(new NavigationStart(2, '/'))],
+      ] as const)('is dropped by %s', async (_reason, change) => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        await change();
+        apiGet.mockClear();
+        expect(await mountGallery()).toBe(true);
+        expect(configCalls()).toBe(1);
+      });
+
+      it('survives the navigation that opens the page', async () => {
+        apiGet.mockImplementation(() => of(makeConfig()));
+        await startup();
+        routerEvents.next(new NavigationStart(1, '/'));
+        await mountGallery();
+        expect(configCalls()).toBe(1);
+      });
+
+      it('reads the config again when the startup read failed', async () => {
+        apiGet.mockReturnValueOnce(throwError(() => new Error('offline')));
+        await startup();
+        apiGet.mockReturnValue(of(makeConfig({ defaults: { ...makeConfig().defaults, sort: 'filename' } })));
+        expect(await mountGallery()).toBe(true);
+        expect(store.filters().sort).toBe('filename');
+      });
     });
 
     it.each(['success', 'failure'] as const)('ignores a superseded config %s from another startup caller', async outcome => {
@@ -2291,6 +2355,199 @@ describe('gallery session query (nav-icon return)', () => {
     await store.loadTypeCounts();
     previous.error(new Error('old read failed')); await oldLoad;
     expect(store.types()).toEqual([{ id: 'portrait', label: 'Portrait', count: 2 }]);
+  });
+
+  describe('folder filter lists', () => {
+    type Params = Record<string, string> | undefined;
+    const A = '/photos/a/', B = '/photos/b/';
+    const answers = (who: string, id: number) => (path: string) => {
+      switch (path) {
+        case '/type_counts': return { types: [{ id: who, label: who, count: 1 }] };
+        case '/filter_options/cameras': return { cameras: [[`${who} camera`, 1]] };
+        case '/filter_options/lenses': return { lenses: [[`${who} lens`, 1]] };
+        case '/filter_options/tags': return { tags: [[`${who} tag`, 1]] };
+        case '/filter_options/persons': return { persons: [[id, `${who} person`, 1]] };
+        case '/filter_options/patterns': return { patterns: [[`${who} pattern`, 1]] };
+        case '/filter_options/colors': return { temps: [[`${who} temp`, 1]], hue_buckets: [[`${who} hue`, 1]] };
+        case '/photos': return makePhotosResponse();
+        default: return {};
+      }
+    };
+    const folderAnswers: Record<string, ReturnType<typeof answers>> = { [A]: answers('a', 2), [B]: answers('b', 3) };
+    const library = answers('library', 1);
+    const respond = (path: string, params?: Params) => of((folderAnswers[params?.['path_prefix'] ?? ''] ?? library)(path));
+    const settle = () => new Promise(resolve => setTimeout(resolve));
+    const folderCalls = () => apiGet.mock.calls.filter(call => /^\/(type_counts|filter_options)/.test(call[0] as string) && (call[1] as Params)?.['path_prefix']);
+    const shownCameras = () => store.shownCameras().map(c => c.value);
+    async function openFolder(prefix: string): Promise<void> {
+      await store.updateFilter('path_prefix', prefix);
+      await settle();
+    }
+
+    beforeEach(async () => {
+      apiGet.mockImplementation(respond);
+      await store.loadFilterOptions();
+    });
+
+    it('shows the folder lists after a folder change and keeps the library lists', async () => {
+      await openFolder(A);
+
+      expect(store.shownTypes().map(t => t.id)).toEqual(['a']);
+      expect(shownCameras()).toEqual(['a camera']);
+      expect(store.shownLenses().map(l => l.value)).toEqual(['a lens']);
+      expect(store.shownTags().map(t => t.value)).toEqual(['a tag']);
+      expect(store.shownPersons().map(p => p.id)).toEqual([2]);
+      expect(store.shownPatterns().map(p => p.value)).toEqual(['a pattern']);
+      expect(store.shownColorTemps().map(c => c.value)).toEqual(['a temp']);
+      expect(store.shownHueBuckets().map(h => h.value)).toEqual(['a hue']);
+      expect(store.cameras().map(c => c.value)).toEqual(['library camera']);
+      expect(store.persons().map(p => p.id)).toEqual([1]);
+    });
+
+    it('asks for the folder lists only after the first page of photos', async () => {
+      const page = new Subject<PhotosResponse>();
+      apiGet.mockImplementation((path: string, params?: Params) => path === '/photos' ? page : respond(path, params));
+      const load = store.updateFilter('path_prefix', A);
+      await settle();
+      expect(folderCalls()).toEqual([]);
+      page.next(makePhotosResponse()); page.complete(); await load; await settle();
+      expect(folderCalls()).toHaveLength(7);
+    });
+
+    it('leaves the folder lists to the option load while the gallery starts', async () => {
+      store.initializing.set(true);
+      await openFolder(A);
+      expect(folderCalls()).toEqual([]);
+      await store.loadFilterOptions();
+      expect(shownCameras()).toEqual(['a camera']);
+    });
+
+    it('drops the folder lists as soon as the folder is cleared', async () => {
+      await openFolder(A);
+      const cleared = store.updateFilter('path_prefix', '');
+      expect(shownCameras()).toEqual(['library camera']);
+      await cleared;
+    });
+
+    it('ignores the answer of an older folder', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/cameras' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      await openFolder(B);
+      slow.next({ cameras: [['late a camera', 1]] }); slow.complete(); await settle();
+      expect(shownCameras()).toEqual(['b camera']);
+    });
+
+    it('keeps the lists of a folder left and opened again before the other one answered', async () => {
+      const slow = new Subject<object>(), page = new Subject<PhotosResponse>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/cameras' && params?.['path_prefix'] === A ? slow
+          : path === '/photos' && params?.['path_prefix'] === B ? page : respond(path, params));
+      await openFolder(A);
+      void store.updateFilter('path_prefix', B);
+      await settle();
+      slow.next({ cameras: [['a camera', 1]] }); slow.complete(); await settle();
+      expect(shownCameras()).toEqual(['library camera']);
+      await openFolder(A);
+      expect(shownCameras()).toEqual(['a camera']);
+    });
+
+    it('does not load the lists again when another filter changes', async () => {
+      await openFolder(A);
+      apiGet.mockClear();
+      await store.updateFilter('camera', 'a camera');
+      await settle();
+      expect(apiGet).toHaveBeenCalledWith('/photos', expect.objectContaining({ camera: 'a camera' }));
+      expect(folderCalls()).toEqual([]);
+    });
+
+    it('asks for the folder types once when the gallery is opened again', async () => {
+      await openFolder(A);
+      apiGet.mockClear();
+      await Promise.all([store.loadTypeCounts(), store.loadFilterOptions()]);
+      expect(folderCalls().map(call => call[0]).sort()).toEqual(['/filter_options/cameras', '/filter_options/colors',
+        '/filter_options/lenses', '/filter_options/patterns', '/filter_options/persons', '/filter_options/tags', '/type_counts']);
+    });
+
+    it('ignores a late folder answer of the previous account while the gallery is parked', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/cameras' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      store.parkListingReads();
+      authIdentity.set('bob'); TestBed.tick();
+      slow.next({ cameras: [['Alice private camera', 1]] }); slow.complete(); await settle();
+      store.filters.update(f => ({ ...f, path_prefix: A }));
+      expect(shownCameras()).not.toContain('Alice private camera');
+    });
+
+    it('ignores a folder answer that an account change overtook', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/cameras' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      expect(store.shownTags().map(t => t.value)).toEqual(['a tag']);
+      apiGet.mockImplementation((path: string) => of(library(path)));
+      authIdentity.set('bob'); TestBed.tick();
+      expect(store.shownTags().map(t => t.value)).not.toContain('a tag');
+      slow.next({ cameras: [['Alice private camera', 1]] }); slow.complete(); await settle();
+      expect(shownCameras()).not.toContain('Alice private camera');
+    });
+
+    it('keeps the library list of a family whose folder request fails', async () => {
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/cameras' && params?.['path_prefix'] ? throwError(() => new Error('failed')) : respond(path, params));
+      await openFolder(A);
+      expect(shownCameras()).toEqual(['library camera']);
+      expect(store.shownLenses().map(l => l.value)).toEqual(['a lens']);
+    });
+
+    it('names a person outside the library list, also after the folder is cleared', async () => {
+      await openFolder(A);
+      await store.updateFilter('person_id', '2');
+      expect(store.knownPersons().find(p => p.id === 2)?.name).toBe('a person');
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/persons' && params?.['ids'] === '2' && !params['path_prefix']
+          ? of({ persons: [[1, 'library person', 1], [2, 'a person', 9]] }) : respond(path, params));
+      await openFolder('');
+      expect(apiGet).toHaveBeenCalledWith('/filter_options/persons', { ids: '2' });
+      expect(store.knownPersons().find(p => p.id === 2)?.name).toBe('a person');
+    });
+
+    it('sends the selected persons with the folder persons request', async () => {
+      store.filters.update(f => ({ ...f, person_id: '9' }));
+      await openFolder(A);
+      expect(apiGet).toHaveBeenCalledWith('/filter_options/persons', { path_prefix: A, ids: '9' });
+    });
+
+    it('adds a created person to the folder list too', async () => {
+      await openFolder(A);
+      apiPost.mockReturnValue(of({ id: 4, name: 'New person', face_count: 0 }));
+      await store.createPerson('New person');
+      expect(store.persons().map(p => p.id)).toEqual([4, 1]);
+      expect(store.shownPersons().map(p => p.id)).toEqual([4, 2]);
+    });
+
+    it('keeps a created person when an older folder request answers', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/persons' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      apiPost.mockReturnValue(of({ id: 4, name: 'New person', face_count: 0 }));
+      await store.createPerson('New person');
+      slow.next({ persons: [[2, 'a person', 1]] }); slow.complete(); await settle();
+      expect(store.shownPersons().map(p => p.id)).toContain(4);
+    });
+
+    it('reloads the folder types and persons with the library ones', async () => {
+      await openFolder(A);
+      apiGet.mockClear();
+      await store.loadTypeCounts();
+      await store.reloadPersonOptions();
+      expect(folderCalls().map(call => call[0]).sort()).toEqual(['/filter_options/persons', '/type_counts']);
+      expect(apiGet).toHaveBeenCalledWith('/type_counts', expect.objectContaining({ path_prefix: A, hide_bursts: '1' }));
+    });
   });
 
   describe('loadFilterOptions()', () => {
@@ -3994,6 +4251,13 @@ describe('GalleryStore optimistic mutations', () => {
       await store.createPerson('Anna', [8], '/a.jpg');
       await store.unassignPerson('/a.jpg', 9);
       expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('unassignPerson failure tells the user instead of leaving a silent chip', async () => {
+      apiPost.mockReturnValue(throwError(() => new Error('offline')));
+      snackOpen.mockClear();
+      await store.unassignPerson('/a.jpg', 9);
+      expect(snackOpen).toHaveBeenCalledTimes(1);
     });
 
     it('applies the real naming refresh while preserving selection on an unrelated row', async () => {

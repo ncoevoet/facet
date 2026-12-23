@@ -90,7 +90,8 @@
     "light_mode": "浅色模式",
     "version": "Facet {version}",
     "display_menu": "显示",
-    "jobs_diagnostics": "任务与诊断"
+    "jobs_diagnostics": "任务与诊断",
+    "copy_failed": "复制失败"
   },
   "dialog": {
     "cancel": "取消",
@@ -121,6 +122,8 @@
       "revoke_failed": "无法撤销令牌",
       "mint_limit": "您的有效令牌已达上限，请先撤销一个。",
       "open_install_remote": "在开放安装中，助手令牌只能在运行 Facet 的电脑上管理。设置 viewer.password 后即可从其他设备管理。",
+      "open_install_locked": "在此安装中，助手令牌只能在运行 Facet 的电脑上管理，或在解锁编辑后在此处管理。",
+      "unlock_for_full_editing": "解锁编辑后还可选择“完全编辑”。",
       "copied": "已复制",
       "revoke_aria": "撤销令牌 {name}",
       "revoke_confirm_yes_aria": "是，撤销令牌 {name}",
@@ -143,8 +146,9 @@
       "prompt_token_rules": "令牌只能保存在你的 MCP 客户端配置中。不要在回复中重复它，也不要将它写入任何其他文件或笔记。我可以随时在 Facet 中撤销它。",
       "prompt_verify": "配置完成后，调用此工具以确认连接：",
       "prompt_capabilities": "你可以搜索图库，并打开或浏览此 Facet 标签页。只有上方授予的权限允许时，你才能修改照片。",
-      "inpage_toggle": "允许此浏览器中的智能体使用 Facet 工具",
-      "inpage_hint": "开启后，在此浏览器中运行的助手可以搜索，并在您的会话允许时通过页面修改您的图库。默认关闭，仅对此浏览器生效。",
+      "inpage_toggle": "允许此浏览器中的助手使用图库工具",
+      "inpage_hint": "开启后，在此浏览器中运行的助手可以搜索，并在您的会话允许时通过页面修改您的图库。默认关闭，仅对此浏览器生效。登录期间，页面工具（筛选、选择、导航）始终可用。",
+      "inpage_insecure": "此地址无法使用：浏览器仅在 HTTPS 或 localhost 上允许。使用令牌连接助手仍然可行。",
       "inpage_changed": "助手更改了 {count} 张照片",
       "inpage_changed_plural": "助手更改了 {count} 张照片"
     },
@@ -213,7 +217,30 @@
     "color_harmony": "色彩和谐度",
     "caption": "照片描述",
     "filter_by_person": "按 {name} 筛选",
-    "histogram": "直方图"
+    "histogram": "直方图",
+    "focal_35mm": "35 毫米等效",
+    "exposure_compensation": "曝光补偿",
+    "flash": "闪光灯",
+    "flash_fired": "已闪光",
+    "flash_off": "未闪光",
+    "white_balance": "白平衡",
+    "white_balance_auto": "自动",
+    "white_balance_manual": "手动",
+    "metering": "测光",
+    "metering_unknown": "未知",
+    "metering_average": "平均",
+    "metering_center_weighted": "中央重点",
+    "metering_spot": "点测光",
+    "metering_multi_spot": "多点测光",
+    "metering_pattern": "多区评价",
+    "metering_partial": "局部",
+    "metering_other": "其他",
+    "dimensions": "尺寸",
+    "file_size": "文件大小",
+    "folder": "文件夹",
+    "copy_folder": "复制文件夹路径",
+    "artist": "作者",
+    "copyright": "版权"
   },
   "photoCard": {
     "embed_to_file": "将元数据写入文件",
@@ -230,6 +257,8 @@
     "copied_count_plural": "已复制 {count} 个文件名",
     "link_copied": "链接已复制到剪贴板",
     "copy_failed": "复制链接失败",
+    "folder_copied": "已复制文件夹路径",
+    "folder_copy_failed": "无法复制文件夹路径",
     "person_renamed": "人物已重命名为“{name}”",
     "failed_rename": "重命名人物失败",
     "error_merging": "合并人物出错",
@@ -487,6 +516,8 @@
     "aesthetic": "美观度",
     "qrealign_score": "Q-ReAlign（美观度）",
     "date_taken": "拍摄日期",
+    "date_added": "添加日期",
+    "date_added_library": "添加到图库的日期",
     "star_rating": "星级评分",
     "face_quality": "人脸画质",
     "eye_sharpness": "眼睛清晰度",
@@ -567,6 +598,7 @@
     "access_denied": "无权访问",
     "edition_expired": "编辑模式已失效，请解锁编辑模式后重试",
     "server_error": "服务器出错，请重试",
+    "action_load_failed": "无法加载此操作。请重试或刷新页面。",
     "action_failed": "操作失败，已恢复原状",
     "library_busy": "图库正忙，很可能正在完成一次性升级，暂时无法保存更改，请稍后重试",
     "server_detail": "服务器提示："
@@ -1084,6 +1116,7 @@
     "invalid_credentials": "登录信息错误",
     "error": "登录失败",
     "config_unreadable": "无法读取服务器配置，请查看服务器日志",
+    "storage_blocked": "此浏览器阻止了网站存储，因此无法保持登录状态 — 请允许此页面的网站数据或退出隐私浏览模式",
     "user_menu": "用户菜单"
   },
   "gallery": {
@@ -1169,7 +1202,8 @@
     "sort_face_quality": "人脸画质",
     "sort_my_taste": "我的偏好",
     "sort_relevance": "相关度",
-    "my_taste_badge_tooltip": "基于 {comparisons} 次对比训练 · 留出验证集准确率 {accuracy}%，当前评分方式为 {baseline}%",
+    "my_taste_badge_tooltip": "基于 {comparisons} 次对比训练 · 对未见过的选择判断正确率为 {accuracy}%，当前评分方式为 {baseline}%",
+    "my_taste_badge_unmeasured": "目前有 {comparisons} 次选择 · 还不足以衡量准确率",
     "sort_desc": "降序",
     "sort_asc": "升序",
     "filters": "筛选",
@@ -1188,6 +1222,13 @@
     "photo_count_one": "{count} 张照片",
     "photo_count": "{count} 张照片",
     "no_photos": "未找到照片",
+    "first_scan": {
+      "hint": "新的照片库？Facet 评分后，照片就会显示在这里。请在 Facet 文件夹中运行与你的安装方式对应的命令，然后重新加载此页面。Windows 或 Mac 应用请参阅安装指南。",
+      "native": "Linux 或 macOS，不使用 Docker",
+      "docker": "Docker",
+      "unlock": "解锁编辑以从此页面扫描",
+      "guide": "安装指南"
+    },
     "load_error": {
       "message": "无法加载照片，服务器未响应",
       "retry": "重试",
@@ -1288,6 +1329,12 @@
       "paths_too_many": "此操作涉及的照片过多，请缩小筛选范围后重试",
       "download_confirm_title": "下载 {count} 张照片？",
       "download_confirm_message": "每张照片都会单独下载为一个文件。{count} 张需要较长时间，并可能导致浏览器不堪重负。",
+      "download_progress": "正在下载 {done}/{total}…",
+      "download_progress_failed": "{failed} 张失败",
+      "download_done": "已下载 {count} 张照片",
+      "download_done_one": "照片已下载",
+      "download_partial": "已下载 {saved}/{total} 张，{failed} 张失败",
+      "download_cancelled": "下载已停止 — 已保存 {saved}/{total} 张",
       "mark_bracket": "标记为一组曝光包围",
       "marked_bracket": "{count} 张照片已标记为一组曝光包围",
       "select": "选择",
@@ -1362,11 +1409,13 @@
         "manual_faces_need_review": "显示人脸修正尚未被检测运行应用的照片。",
         "sequence_override": "显示你修正过包围曝光或全景分组的照片。",
         "favorites_only": "只显示你收藏的照片。",
-        "monochrome_only": "只显示黑白照片。"
+        "monochrome_only": "只显示黑白照片。",
+        "file_state": "Facet 在把文件移到回收站或移走后仍保留该照片，这样你的决定会继续训练“我的偏好”。除非在这里选择显示，这些照片默认隐藏。"
       },
       "review": {
         "decision": "决定",
         "rejected": "已拒绝",
+        "files": "文件",
         "sets": "成组",
         "bursts": "连拍",
         "duplicates": "重复",
@@ -1387,7 +1436,9 @@
           "only_these": "仅这些",
           "base_exposure": "基准曝光",
           "middle_frame": "中间帧",
-          "only_rejected": "仅已拒绝"
+          "only_rejected": "仅已拒绝",
+          "on_disk": "在磁盘上",
+          "gone": "已不在磁盘上"
         },
         "desc": {
           "decision_all": "所有照片，不论审阅决定。",
@@ -1408,10 +1459,15 @@
           "panoramas_all": "每组全景的所有帧。",
           "rejected_hide": "隐藏你已拒绝的照片。",
           "rejected_show": "将已拒绝的照片与其他照片一起显示。",
-          "rejected_only": "只显示你已拒绝的照片。"
+          "rejected_only": "只显示你已拒绝的照片。",
+          "files_on_disk": "显示文件仍在磁盘上的照片。",
+          "files_gone": "只显示 Facet 已将文件移到回收站或其他文件夹、或你已标记为丢失的照片。",
+          "files_all": "显示磁盘上的照片和文件已不在的照片。"
         },
         "quick": "快速筛选",
         "rejected_locked": "上方已选择决定时不可用",
+        "rejected_locked_gone": "“已不在磁盘上”也会显示已拒绝的照片，因为其中大多是被拒绝的",
+        "rejected_locked_all": "“全部”也会显示已拒绝的照片，因为已丢失的照片大多是被拒绝的",
         "rating_any": "全部",
         "rating_min": "{count}★ 及以上",
         "rating_range": "{min}–{max}★",
@@ -1424,7 +1480,7 @@
         "aesthetic_iaa_range": "艺术价值，由在 AVA 上训练的 TOPIQ IAA 评分（0–10）；与技术质量无关。最适合艺术和创意类照片。",
         "face_quality_iqa_range": "人脸区域的质量，由 TOPIQ NR-Face 评分（0–10）。没有人脸的照片没有数值。",
         "liqe_range": "整体画质，由 LIQE 评分（0–10），同时诊断运动模糊、过曝和噪点等失真。",
-        "qrealign_range": "Q-ReAlign 给出的美学分（0–10）。在 8gb、12gb、16gb 和 24gb 配置档上默认开启。",
+        "qrealign_range": "Q-ReAlign 给出的美学分（0–10）。默认关闭：将 iqa_extended.qrealign 设为 true，或在某个类别中给它权重（8gb 及以上配置档）。商业模式下会自动开启。",
         "aesthetic_v25_range": "美学吸引力，由 Aesthetic Predictor v2.5 评分（0–10）。默认关闭，已被 Q-ReAlign 取代。",
         "deqa_range": "画质，由 DeQA-Score 评分（0–10）。默认关闭。",
         "face_count_range": "InsightFace 在照片中检测到的人脸数量。",
@@ -1768,6 +1824,11 @@
       "tooltip_mode": "照片详情的打开方式：悬停、点击、在侧边面板中，或不显示",
       "tile_fit": "将缩略图裁切为正方形，或按原有比例显示每张照片",
       "reset_display": "恢复默认的布局、缩略图大小和照片详情。筛选、排序和选择保持不变。"
+    },
+    "file_state": {
+      "trashed": "在回收站",
+      "moved": "已移动",
+      "missing": "已丢失"
     }
   },
   "composition_patterns": {
@@ -1776,8 +1837,8 @@
     "rule_of_thirds": "三分法构图",
     "golden_ratio": "黄金分割构图",
     "triangle": "三角形构图",
-    "horizontal": "水平构图",
-    "vertical": "垂直构图",
+    "left_right": "左右分区",
+    "diagonal_down": "下降对角线",
     "diagonal": "对角线构图",
     "symmetric": "对称构图",
     "curved": "曲线构图",
@@ -1785,9 +1846,9 @@
     "vanishing_point": "消失点构图",
     "pattern": "图案／重复构图",
     "fill_frame": "填满画面",
-    "global": "全局",
+    "top_bottom": "上下分区",
     "surround": "中心／周边",
-    "triangular": "三角形",
+    "diagonal_up": "上升对角线",
     "quarter": "象限",
     "cross": "十字形"
   },
@@ -2078,9 +2139,8 @@
     "close": "关闭",
     "get_started": "扫描照片以开始使用",
     "loading_directories": "正在加载目录…",
-    "no_directories": "尚未配置扫描目录。",
+    "no_directories": "尚未配置扫描文件夹。请在 scoring_config.json 的 viewer.scan_directories 中添加一个，然后重启查看器。",
     "pick_directory": "选择要扫描的目录：",
-    "eta": "预计剩余时间",
     "starting": "正在启动…",
     "running": "运行中",
     "completed": "扫描已完成",
@@ -2117,6 +2177,7 @@
         "save": "保存",
         "composition": "构图分析",
         "embedding": "嵌入分析",
+        "gpu_thread": "GPU 线程崩溃",
         "other": "其他阶段"
       },
       "pipeline": "处理流程：{state} · 最后记录阶段：{phase}",
@@ -2150,7 +2211,37 @@
         "duplicate": "已省略重复目标",
         "raw_paired": "已省略具有已捕获 JPEG/HEIF 配对文件的 RAW 文件"
       }
-    }
+    },
+    "step": {
+      "decode": "正在读取照片",
+      "models": "正在加载模型",
+      "analyze": "正在分析照片",
+      "save": "正在保存结果"
+    },
+    "analyze": {
+      "content": "正在理解每张照片的内容",
+      "quality": "正在评估画质",
+      "subject": "正在寻找主体",
+      "composition": "正在分析构图",
+      "faces": "正在检测人脸"
+    },
+    "stage": {
+      "find": "查找",
+      "analyze": "分析",
+      "organize": "整理"
+    },
+    "stages_label": "扫描步骤",
+    "count": "{current} / {total} 张照片",
+    "time_left_seconds": "大约还需 {n} 秒",
+    "time_left_minutes": "大约还需 {n} 分钟",
+    "details": "技术日志",
+    "added": "已添加 {count} 张新照片",
+    "added_plural": "已添加 {count} 张新照片",
+    "none_new": "未发现新照片",
+    "progress_label": "扫描进度",
+    "total": "{total} 张照片",
+    "total_plural": "{total} 张照片",
+    "run_in_background": "在后台运行"
   },
   "persons": {
     "help": "通过人脸识别检测到的人物。你可以为未命名的人脸组命名、合并重复人物、设置头像或隐藏人物。点击人物可查看其照片。",
@@ -3003,7 +3094,8 @@
       "reject_sequence_title": "拒绝这些序列帧？",
       "reject_sequence_body": "这 {count} 张照片中，{sequence_count} 张属于通常保持帧完整的 {kinds} 集合。拒绝它们会覆盖该默认行为。不会删除任何文件。保存前仍可取消待确认操作。",
       "reject_sequence_confirm": "拒绝所有这些照片"
-    }
+    },
+    "error_external_changes": "无法获取选片列表的外部变更。"
   },
   "scenes": {
     "title": "场景",
@@ -3108,6 +3200,70 @@
     "time_gap": "不同活动之间的时间间隔（小时）",
     "embedding_threshold": "视觉相似度阈值"
   },
+  "tag_names": {
+    "painting": "绘画",
+    "statue": "雕像",
+    "drawing": "素描",
+    "cartoon": "卡通",
+    "anime": "动漫",
+    "stars": "星空",
+    "milky_way": "银河",
+    "galaxy": "星系",
+    "nebula": "星云",
+    "astrophotography": "天文摄影",
+    "pedestrian": "行人",
+    "documentary": "纪实",
+    "urban_culture": "城市文化",
+    "insect": "昆虫",
+    "butterfly": "蝴蝶",
+    "flower": "花卉",
+    "dewdrop": "露珠",
+    "crystal": "水晶",
+    "texture_macro": "微距纹理",
+    "pollen": "花粉",
+    "animal": "动物",
+    "bird": "鸟类",
+    "marine": "海洋生物",
+    "reptile": "爬行动物",
+    "primate": "灵长类",
+    "motion": "动感",
+    "athlete": "运动员",
+    "competition": "比赛",
+    "action_sport": "极限运动",
+    "dance": "舞蹈",
+    "building": "建筑物",
+    "interior": "室内",
+    "historic": "历史古迹",
+    "modern_arch": "现代建筑",
+    "bridge": "桥梁",
+    "city": "城市",
+    "texture": "纹理",
+    "mural": "壁画",
+    "city_lights": "城市灯光",
+    "moonlight": "月光",
+    "neon": "霓虹",
+    "fog": "雾",
+    "rain": "雨",
+    "snow": "雪",
+    "storm": "风暴",
+    "mountain": "山峰",
+    "beach": "海滩",
+    "forest": "森林",
+    "sunset": "日落",
+    "water": "水景",
+    "sky": "天空",
+    "reflection": "倒影",
+    "sunrise": "日出",
+    "valley": "山谷",
+    "meadow": "草地",
+    "waterfall": "瀑布",
+    "glacier": "冰川",
+    "bokeh": "焦外虚化",
+    "surreal": "超现实",
+    "flat_lay": "平铺摆拍",
+    "portrait_tag": "人像",
+    "wedding": "婚礼"
+  },
   "capsules": {
     "title": "照片胶囊",
     "intro": "精选照片故事：按主题、地点、人物和时间自动生成的幻灯片。点击任意照片胶囊即可播放。",
@@ -3123,6 +3279,21 @@
     "season_summer": "夏季",
     "season_autumn": "秋季",
     "season_winter": "冬季",
+    "time_golden_morning": "清晨黄金时刻",
+    "time_morning": "晨光",
+    "time_midday": "正午",
+    "time_afternoon": "下午",
+    "time_golden_evening": "傍晚黄金时刻",
+    "time_night": "夜晚",
+    "mood_vibrant": "鲜艳",
+    "mood_muted": "淡雅",
+    "visual_story": "视觉故事",
+    "focal_ultra_wide": "超广角（<24mm）",
+    "focal_wide": "广角（24–35mm）",
+    "focal_standard": "标准（36–70mm）",
+    "focal_portrait": "人像焦段（71–135mm）",
+    "focal_telephoto": "长焦（136–300mm）",
+    "focal_super_telephoto": "超长焦（300mm+）",
     "photos_count": "{count} 张照片",
     "play": "播放照片胶囊",
     "next_capsule": "下一个照片胶囊",
@@ -3142,7 +3313,7 @@
     "type_tag_collection": "标签",
     "lens_title": "{lens}",
     "camera_lens_title": "{combo}",
-    "day_of_week_title": "{day}精选",
+    "day_of_week_title": "精选照片：{day}",
     "week_title": "{year} 年第 {week} 周",
     "person_year_title": "{year} 年的{name}",
     "type_lens": "镜头",
@@ -3166,13 +3337,13 @@
     "best_face_quality_title": "人脸质量最佳",
     "save_as_album": "保存为相册",
     "saved_as_album": "已保存为相册",
-    "save_album_error": "保存相册失败",
     "load_error": "加载照片胶囊中的照片失败",
     "seeded_time_title": "{date} 前后",
     "seeded_similar_title": "视觉相似",
     "seeded_person_title": "更多{name}的照片",
     "seeded_tag_title": "{tag}合集",
     "seeded_location_title": "附近地点",
+    "seeded_location_place_title": "{place}附近",
     "seeded_mood_title": "色彩氛围",
     "progress_title": "你的摄影水平正在提升",
     "color_palette_title": "{mood} — {date}",
@@ -3216,7 +3387,7 @@
     "composition_title": "{pattern}",
     "focal_range_title": "{range}",
     "category_title": "{category}",
-    "time_of_day_title": "{time}精选",
+    "time_of_day_title": "精选照片：{time}",
     "star_rating_title": "{stars}",
     "type_composition": "构图",
     "type_focal_range": "焦距",
@@ -3245,9 +3416,15 @@
     "date_from": "从",
     "date_to": "至",
     "no_gps_title": "没有带位置的照片",
-    "no_gps_hint": "当前范围内的照片都没有 GPS 坐标。打开一张照片，用其位置面板标注地点——标注后会显示在这里。"
+    "no_gps_hint": "当前范围内的照片都没有 GPS 坐标。打开一张照片，用其位置面板标注地点——标注后会显示在这里。",
+    "basemap": "地图来源",
+    "basemap_osm": "OpenStreetMap",
+    "basemap_custom": "自定义源",
+    "load_failed": "地图照片加载失败。平移或缩放即可重试。"
   },
   "photo_detail": {
+    "retry_face_boxes": "重试加载人脸框",
+    "retry_object_boxes": "重试加载物体框",
     "copy_image": "复制图像",
     "copy_image_done": "图像已复制",
     "copy_image_failed": "无法复制图像，请尝试下载。",
@@ -3367,7 +3544,8 @@
       "maps_moved": "图钉已移到 {lat}, {lng}。请确认后保存。",
       "maps_unrecognized": "未找到坐标。请粘贴 Google 地图链接，或在 Google 地图中右键点击地图并复制数字。",
       "maps_unreachable": "无法打开该链接。请检查网络连接，或改为复制坐标。",
-      "maps_pick": "在 Google 地图上选择"
+      "maps_pick": "在 Google 地图上选择",
+      "osm_pick": "在 OpenStreetMap 中打开"
     },
     "distribution": {
       "scope": "分布范围",
@@ -3400,7 +3578,8 @@
       "note": "源图像指服务器提供的显示图像，并非可编辑的 RAW 渲染。尺寸描述解码后的像素。缩放相对于适应窗格时的图像大小，并非传感器像素的 100%。已存直方图测量描述所分析的渲染图像；缩略图估计和溢出标记不能证明 RAW 传感器发生溢出。",
       "base_render": "基础显示图像",
       "edited_failed": "已调整预览不可用",
-      "source_failed": "源图像不可用"
+      "source_failed": "源图像不可用",
+      "show_info": "显示源图像信息"
     },
     "remove_catalog": {
       "title": "从 Facet 移除？",
@@ -3417,7 +3596,8 @@
     "tag_refine_collection": "细化此集合",
     "tag_search_library": "搜索图库",
     "add_caption": "添加照片描述",
-    "capture_settings": "拍摄参数"
+    "capture_settings": "拍摄参数",
+    "labelled_value": "{label}：{value}"
   },
   "manual_tags": {
     "batch": {
@@ -3574,18 +3754,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "本次操作的文件",
-      "help": "应用前请检查文件。点击图片可放大。取消操作后可更改照片决定。",
-      "back": "返回文件列表",
+      "title": "本次操作的照片",
+      "help": "应用前请逐张检查。点击照片可放大。“撤销拒绝”会把照片改回“未决定”，并将其排除在本次操作之外。",
+      "back": "返回全部照片",
       "unavailable": "预览不可用",
-      "sidecar": "XMP 附属文件",
       "enlarge": "放大 {name}",
-      "pages": "文件预览分页",
+      "pages": "照片预览分页",
       "previous": "上一页",
       "next": "下一页",
-      "range": "文件 {start}–{end}，共 {total} 个",
+      "range": "照片 {start}–{end}，共 {total}",
       "trash": "将 {count} 个文件移至系统回收站",
-      "trash_one": "将 1 个文件移至系统回收站"
+      "trash_one": "将 1 个文件移至系统回收站",
+      "undo_reject": "撤销拒绝",
+      "undo_reject_label": "撤销拒绝：将 {name} 改回“未决定”并排除在本次操作之外",
+      "undone": "{name} 已改回“未决定”",
+      "undo_failed": "无法更改决定",
+      "companions_one": "+1 个附属文件",
+      "companions": "+{count} 个附属文件",
+      "stat_photos": "照片",
+      "stat_files": "文件",
+      "stat_size": "大小",
+      "position": "第 {index} 张，共 {total} 张",
+      "previous_photo": "上一张照片",
+      "next_photo": "下一张照片",
+      "reject_again": "重新拒绝"
     },
     "action": "选片后导出／清理…",
     "title": "选片后导出／清理",
@@ -3601,8 +3793,6 @@
     "target_dir": "目标文件夹",
     "include_companions": "包含配套的 RAW／XMP 文件",
     "include_sequence_siblings": "包含同组其他照片（包围曝光／全景组）",
-    "would_affect": "个文件将受影响",
-    "skipped": "个已跳过（磁盘上不存在）",
     "excluded_by_state": "个已排除（不在本次操作范围内）",
     "sequence_siblings": "张同组其他照片",
     "nothing_matched": "选中的照片均不符合此操作的条件",
@@ -3619,7 +3809,18 @@
     "delete_failed": "删除失败 — 没有任何内容被发送到回收站",
     "delete_disabled_view_scope_tooltip": "请明确选择照片以删除——此处不能使用整视图选择",
     "remove_missing_rows": "同时移除磁盘上已缺失文件的库记录",
-    "preview_error": "无法预览"
+    "preview_error": "无法预览",
+    "gone": {
+      "title": "已不在磁盘上：{count}",
+      "help": "Facet 仍记录着这些照片，但它们的文件已不在磁盘上。将它们标记为已丢失，即可在图库和此列表中隐藏。它们的决定会继续训练“我的偏好”。",
+      "mark": "标记为已丢失",
+      "marked_one": "已将 {count} 张标记为已丢失",
+      "marked": "已将 {count} 张标记为已丢失",
+      "failed": "无法将这些照片标记为已丢失",
+      "unconfirmed_one": "有 {count} 张无法确认已丢失，因此未作更改。它们所属的图库文件夹似乎处于离线状态或为空。",
+      "unconfirmed": "有 {count} 张无法确认已丢失，因此未作更改。它们所属的图库文件夹似乎处于离线状态或为空。"
+    },
+    "open_gallery": "在图库中查看所有被拒绝的照片"
   },
   "shortcuts": {
     "title": "键盘快捷键",
@@ -3636,6 +3837,8 @@
     "section_detail": "照片视图",
     "section_comparison": "对比",
     "section_global": "全局",
+    "section_slideshow": "幻灯片播放",
+    "play_pause": "播放／暂停",
     "rate": "评星（1–5 星）",
     "reject": "淘汰",
     "favorite": "切换收藏状态",
@@ -3779,7 +3982,9 @@
       "stored": "已存渲染图像直方图",
       "thumbnail": "缩略图估计",
       "note": "此曲线描述渲染后的图像，并非 RAW 传感器数值。溢出标记优先使用已存测量值；缩略图采样不能确定传感器是否发生溢出。"
-    }
+    },
+    "unavailable": "直方图不可用",
+    "retry": "重试"
   },
   "manual_faces": {
     "title": "标记遗漏的人脸或物体 / 管理标记",
@@ -3856,8 +4061,18 @@
       "create_photo_stack": "已创建照片堆叠",
       "update_photo_stack": "已更新照片堆叠",
       "unstack_photos": "已取消照片堆叠",
-      "undo_photo_stack": "已撤销照片堆叠更改",
-      "import_ai_edit": "导入了 AI 编辑版本"
+      "import_ai_edit": "导入了 AI 编辑版本",
+      "update_person": "已更新人物",
+      "create_person": "已创建人物",
+      "unassign_faces": "已取消指定人脸",
+      "merge_persons": "已合并人物",
+      "delete_person": "已删除人物",
+      "set_location": "已设置位置",
+      "set_capture_dates": "已校正拍摄日期",
+      "reset_from_file": "已恢复文件中的数据",
+      "update_album": "已更新相册",
+      "delete_album": "已删除相册",
+      "undo_change": "已撤销更改"
     },
     "ui": {
       "ui_navigate": "已打开页面",
@@ -4196,5 +4411,131 @@
       "help_label": "关于关键词编辑"
     },
     "help_label": "关于关键词树"
+  },
+  "macos_app": {
+    "onboarding": {
+      "welcome_title": "欢迎使用 Facet",
+      "welcome_body": "Facet 在这台 Mac 上为你的照片评分和排序，让最好的照片排在前面。设置只需几分钟。",
+      "welcome_private": "一切都在你的 Mac 上运行，照片不会离开这台电脑。",
+      "continue": "继续",
+      "back": "返回",
+      "skip": "暂时跳过",
+      "open_facet": "打开 Facet",
+      "step_of": "第 {current} 步，共 {total} 步"
+    },
+    "this_mac": {
+      "title": "你的 Mac",
+      "body": "Facet 使用 Apple 芯片的 GPU 为照片评分。",
+      "chip": "芯片",
+      "memory": "内存",
+      "disk": "可用空间",
+      "free_gb": "{gb} GB 可用",
+      "gpu": "GPU（Metal）",
+      "gpu_after_setup": "设置完成后检测",
+      "gpu_ok": "就绪",
+      "gpu_cpu": "不可用，Facet 将使用 CPU",
+      "models_note": "首次扫描还会下载 Facet 的模型：4 至 16 GB，取决于你的 Mac 内存大小。",
+      "low_disk": "仅剩 {gb} GB 可用：首次扫描需要空间存放模型。"
+    },
+    "folders": {
+      "title": "选择照片文件夹",
+      "body": "Facet 会扫描这些文件夹。之后可以在菜单栏中添加更多。",
+      "none": "还没有文件夹",
+      "add": "添加文件夹…",
+      "photos_note": "会跳过 Apple“照片”图库：Facet 读取普通的照片文件夹。"
+    },
+    "setup": {
+      "title": "正在设置 Facet",
+      "body": "Facet 正在下载所需组件，约 450 MB。",
+      "downloaded": "{done} / {total}",
+      "phase_environment": "正在准备…",
+      "phase_library": "正在创建图库…",
+      "phase_check": "正在检查 GPU…",
+      "done_gpu": "已就绪，使用 GPU",
+      "done_cpu": "已就绪，使用 CPU",
+      "failed": "设置未完成",
+      "failed_generic": "设置意外停止。",
+      "error_no_space": "Facet 需要 {needed} GB 可用空间才能完成设置，这台 Mac 只有 {free} GB。请释放一些空间后重试。",
+      "error_busy": "另一个 Facet 副本正在进行设置。请先退出它，然后重试。",
+      "error_download": "Facet 无法下载所需组件。请检查网络连接后重试。",
+      "error_library": "Facet 无法创建图库。原因请查看日志。",
+      "error_check": "Facet 的组件已安装但无法启动。原因请查看日志。",
+      "retry": "重试"
+    },
+    "ready": {
+      "title": "Facet 已就绪",
+      "body": "Facet 会在浏览器中打开，并继续在菜单栏中运行。",
+      "scan_now": "立即开始扫描我的文件夹",
+      "menu_note": "使用菜单栏中的相机图标打开 Facet、添加文件夹和开始扫描。",
+      "no_folders": "还没有文件夹。可随时通过菜单栏中的“添加文件夹”添加。"
+    },
+    "menu": {
+      "open": "打开 Facet",
+      "add_folder": "添加文件夹…",
+      "scan_all": "扫描所有文件夹",
+      "scanning": "正在扫描…",
+      "setup_window": "设置…",
+      "show_logs": "显示日志",
+      "copy_diagnostics": "复制诊断信息",
+      "restart": "重新启动 Facet",
+      "quit": "退出 Facet",
+      "check_updates": "检查更新…",
+      "install_update": "更新到 Facet {version}…",
+      "updating": "正在更新…"
+    },
+    "status": {
+      "stopped": "Facet 已停止",
+      "starting": "正在启动…",
+      "running": "Facet 正在运行",
+      "scanning": "正在扫描…",
+      "scanning_count": "正在扫描 {current} / {total}",
+      "setting_up": "正在设置…",
+      "setting_up_percent": "正在设置… {percent}%",
+      "setup_failed": "设置未完成",
+      "error": "错误：{message}"
+    },
+    "server": {
+      "no_port": "5000 至 5049 之间没有可用端口。",
+      "no_answer": "Facet 未在 2 分钟内启动。请查看日志。",
+      "crashed": "Facet 意外停止（代码 {code}）。请查看日志。",
+      "not_running": "Facet 未在运行。",
+      "open_from_menu": "请从菜单栏图标打开 Facet，以便在此浏览器中使用。"
+    },
+    "scan": {
+      "no_folders": "请先添加一个照片文件夹。"
+    },
+    "install": {
+      "dmg_title": "将 Facet 拷贝到“应用程序”",
+      "dmg_body": "Facet 不能从磁盘映像运行。请将其拷贝到“应用程序”，然后从那里打开。",
+      "copy": "拷贝并打开",
+      "quit": "退出",
+      "move_title": "将 Facet 移到“应用程序”",
+      "move_body": "macOS 正在从临时的只读副本运行 Facet。请退出，将 Facet 拖到“应用程序”文件夹，然后从那里打开。"
+    },
+    "update": {
+      "available_title": "Facet {version} 已发布",
+      "available_body": "你当前使用的是 {current}。Facet 会退出、安装更新并重新打开。照片库、设置和模型都会保留。",
+      "install": "安装并重新打开",
+      "later": "稍后",
+      "open_page": "打开发布页面",
+      "not_writable": "Facet 无法在此文件夹中替换自身。请从发布页面下载新版本，并拖到当前版本上覆盖。",
+      "up_to_date_title": "Facet 已是最新版本",
+      "up_to_date_body": "{current} 是最新版本。",
+      "check_failed": "Facet 无法检查更新：{reason}",
+      "install_failed": "Facet 无法安装更新：{reason}。已安装的版本没有变化。",
+      "no_download": "该发布不包含带校验和的 Facet 磁盘映像",
+      "bad_checksum": "下载的文件与其校验和不符",
+      "bad_app": "下载的应用不是有效的 Facet {version}",
+      "scan_running": "正在扫描，安装更新会中断扫描。请在扫描完成后从菜单中再次选择更新。",
+      "scan_status_unavailable": "Facet 无法确认是否正在扫描。请等待所有扫描完成，退出 Facet 后手动安装更新。",
+      "viewer_busy": "Facet 正在启动或停止其查看器。请稍后重试。"
+    }
+  },
+  "library_upgrade": {
+    "intro": "Facet 正在升级您的图库。此操作只进行一次，大型图库需要几分钟。完成后，本页会自动进入图库。",
+    "running": "正在更新已存储的照片。停止 Facet 不会丢失任何内容：下次启动时会从此处继续。",
+    "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
+    "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
+    "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"
   }
 }

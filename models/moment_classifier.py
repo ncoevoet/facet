@@ -16,7 +16,6 @@ import json
 import numpy as np
 
 from models.prompt_scorer import build_prompt_matrix, pooled_cosine
-from models.tagger import encode_text_prompts
 
 OTHER = 'other'
 
@@ -55,7 +54,7 @@ class MomentClassifier:
         self._index = {m: i for i, m in enumerate(self.moments)}
 
         self.prompt_matrix, self.prompt_moment_idx = build_prompt_matrix(
-            encode_text_prompts, clip_model, model_name, backend, device,
+            'moment', clip_model, model_name, backend, device,
             embedding_dim, self.moments, vocab, template)
 
     def score_vector(self, embedding_bytes):

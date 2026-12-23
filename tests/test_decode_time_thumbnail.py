@@ -12,6 +12,7 @@ from unittest import mock
 
 import pytest
 
+from db.thumbnails import get_thumbnail
 from tests import thumbnail_inputs as ti
 from utils import image_loading
 from utils.image_transforms import generate_photo_thumbnail
@@ -126,7 +127,7 @@ class TestSaveContract:
             facet.save_photos_batch([res])
         conn = sqlite3.connect(str(tmp_path / 'c.db'))
         try:
-            stored = conn.execute("SELECT thumbnail FROM photos").fetchone()[0]
+            stored = get_thumbnail(conn, '/photos/a.jpg')
         finally:
             conn.close()
         assert stored == b'\xff\xd8carried'

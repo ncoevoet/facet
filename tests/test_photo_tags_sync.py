@@ -23,6 +23,7 @@ pytest.importorskip("cv2")
 from db import get_connection, init_database  # noqa: E402
 import db.tags as db_tags  # noqa: E402
 from db.tags import migrate_tags_to_lookup  # noqa: E402
+from db.thumbnails import save_thumbnails  # noqa: E402
 from processing.scorer import Facet, _load_image_modules  # noqa: E402
 
 _load_image_modules()
@@ -166,6 +167,8 @@ def test_tag_untagged_photos_syncs(lib):
         conn.commit()
 
     class _Tagger:
+        model_name = 'ViT-L-14'
+
         def get_tags_from_embedding(self, _blob, threshold=None, max_tags=None):
             return ['sunset', 'beach']
 
@@ -192,14 +195,14 @@ class _FakeModelManager:
     def load_model_only(self, _key):
         return _FakeImageTagger()
 
-    def unload_all(self):
+    def unload_all(self, keep_cached=()):
         pass
 
 
 class _FakeClipFacet:
     def __init__(self, *_a, **_k):
         self.tagger = SimpleNamespace(
-            get_tags_from_embedding=lambda *_a, **_k: ['cliptag'])
+            model_name='ViT-L-14', get_tags_from_embedding=lambda *_a, **_k: ['cliptag'])
 
 
 def _scratch_config(tmp_path, tagging_model):
@@ -227,8 +230,8 @@ def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expect
     _populate(lib)
     lib.facet.save_photos_batch([_result(lib.b, 'old')])
     with get_connection(lib.db, row_factory=False) as conn:
-        conn.execute("UPDATE photos SET clip_embedding = ?, thumbnail = ?",
-                     (b'\x00' * 16, generate_photo_thumbnail(_IMG)))
+        conn.execute("UPDATE photos SET clip_embedding = ?, tag_model = 'older'", (b'\x00' * 16,))
+        save_thumbnails(conn, [(path, generate_photo_thumbnail(_IMG)) for path in (lib.a, lib.b)])
         conn.commit()
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeClipFacet)
@@ -243,6 +246,10 @@ def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expect
 
     assert _rows(lib.db) == {(lib.a, expected), (lib.b, expected)}
     assert _rows(lib.db) == _parsed(lib.db)
+    # Only CLIP ranks its tags; a vision model must clear what CLIP recorded.
+    ranked_by = 'ViT-L-14' if expected == 'cliptag' else None
+    with get_connection(lib.db, row_factory=False) as conn:
+        assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [(ranked_by,)]
 
 
 def test_photo_tags_equals_parsed_tags_after_mixed_writes(lib):

@@ -7,9 +7,11 @@ import json
 import asyncio
 import logging
 import math
+import re
 import sqlite3
 import unicodedata
 from typing import NoReturn, Optional, Any
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import ValidationError
 
@@ -17,7 +19,7 @@ from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api import database as _database
 from api import stack_gallery
 from api.change_token import db_change_token
-from api.config import VIEWER_CONFIG, _FULL_CONFIG, cull_allow_trash
+from api.config import VIEWER_CONFIG, _FULL_CONFIG, cull_allow_trash, config_number
 from api.database import get_async_db, get_db
 from api.model_cache import AcceleratorBusy
 from api.models.gallery import (
@@ -28,7 +30,9 @@ from api.models.gallery import (
 from api.models.discovery import PhotoSetResponse, PhotoTypeCountsResponse, ViewerConfigResponse
 from api.models.provenance import PhotoProvenance
 from api.models.related_files import RelatedFilesResponse
+from db.file_state import gone_sql, on_disk_sql
 from api.db_helpers import (
+    is_file_state_available,
     CAPTURE_DATE_MISSING_SQL,
     get_existing_columns, get_cached_count_async,
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
@@ -36,24 +40,25 @@ from api.db_helpers import (
     hide_toggle_params,
     split_photo_tags, attach_person_data_async, sanitize_float_values,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
-    build_photo_select_columns, album_filter_clause,
+    build_photo_select_columns, album_filter_clause, folder_filter_clause,
     format_date, to_exif_date, paginate, person_unnamed_clause,
 )
-from api.routers.search import semantic_candidates
+from api.routers.search import RELEVANCE_CLAUSE, RELEVANCE_FROM, semantic_candidates
+from api.page_query import expanded_order_by, page_builder, page_order_by, plan_page
 from api.top_picks import get_top_picks_score_sql, get_top_picks_threshold, with_top_picks_alias
 from api.types import (
-    VALID_SORT_COLS, TYPE_FILTERS, normalize_params, get_photo_types, order_by_clause,
+    VALID_SORT_COLS, TYPE_FILTERS, normalize_params, get_photo_types,
     JUNK_ANY, JUNK_NOT_JUNK,
     SEQUENCE_OVERRIDE_FORCED, SEQUENCE_OVERRIDE_SUPPRESSED, SEQUENCE_OVERRIDE_VALUES,
 )
 from metric_columns import SCORE_RANGE_COLUMNS
 from score_presence import score_presence_policies
-from api.visual_similarity import find_visual_page
+from api.visual_similarity import find_visual_page, iter_batches
 from db.ai_edits import attach_ai_edit_sources_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
-from utils.histogram import unpack_histogram
+from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram, unpack_histograms
 from utils.sequence import BRACKET as BRACKET_KIND
 
 try:
@@ -150,12 +155,12 @@ def bucket_for_hue(hue):
     return None
 
 
-_VALID_COLOR_TEMPS = {'warm', 'cool', 'neutral'}
+COLOR_TEMPS = ('warm', 'cool', 'neutral')
 
 # Quality tiers map a fraction of the aggregate (0-10) scale onto the configured
 # quality_thresholds (good/great/excellent/best). Bands are computed on the fly
 # in SQL, so no new column is needed.
-_QUALITY_TIER_KEYS = {'excellent', 'good', 'fair', 'poor'}
+QUALITY_TIERS = ('excellent', 'good', 'fair', 'poor')
 
 
 def _fts5_query_from(term: str) -> Optional[str]:
@@ -178,7 +183,21 @@ def _fts5_query_from(term: str) -> Optional[str]:
     return ' '.join(f'"{token}"*' for token in tokens) if tokens else None
 
 
-def _apply_search_filter(where_clauses, sql_params, term: str, conn, include_manual=True):
+def _membership(outer: str, key: str, source: str, condition: str, correlated: bool) -> str:
+    """``outer`` is among ``source``'s ``key`` values that meet ``condition``.
+
+    The uncorrelated form, ``outer IN (SELECT key ...)``, resolves the subquery
+    once and suits a library-wide scan. The correlated form, ``EXISTS (... key =
+    outer ...)``, probes ``source`` by its index for each outer row, which is the
+    fast one when the outer query is pinned to a single photo: the ``IN`` form
+    would build the whole match list to test one row.
+    """
+    if correlated:
+        return f"EXISTS (SELECT 1 FROM {source} WHERE {key} = {outer} AND {condition})"
+    return f"{outer} IN (SELECT {key} FROM {source} WHERE {condition})"
+
+
+def _apply_search_filter(where_clauses, sql_params, term: str, conn, include_manual=True, *, correlated=False):
     """Apply the gallery free-text search filter.
 
     Prefers a single ``photos_fts MATCH`` query over the covering FTS5
@@ -191,33 +210,35 @@ def _apply_search_filter(where_clauses, sql_params, term: str, conn, include_man
     the labels of user-marked objects (``photo_objects``), neither of which is in
     the FTS index, via companion ``IN`` subqueries; ``include_manual=False``
     (share-link requests) leaves both out.
+
+    ``correlated=True`` writes the same predicates as correlated ``EXISTS``
+    probes, for a query already restricted to one photo (smart-album membership
+    of a single path); see ``_membership``.
     """
     from db.fts import has_fts_table
     from api.db_helpers import is_manual_tags_available, is_photo_objects_available
 
     use_manual = include_manual and is_manual_tags_available(conn)
-    manual_clause = (
-        "photos.path IN (SELECT photo_path FROM photo_manual_tags WHERE tag LIKE ? ESCAPE '\\')"
-    )
+    manual_clause = _membership("photos.path", "photo_manual_tags.photo_path", "photo_manual_tags",
+                                "photo_manual_tags.tag LIKE ? ESCAPE '\\'", correlated)
     use_objects = include_manual and is_photo_objects_available(conn)
-    object_clause = (
-        "photos.path IN (SELECT photo_path FROM photo_objects WHERE label LIKE ? ESCAPE '\\')"
-    )
+    object_clause = _membership("photos.path", "photo_objects.photo_path", "photo_objects",
+                                "photo_objects.label LIKE ? ESCAPE '\\'", correlated)
 
     fts_query = _fts5_query_from(term)
 
     if fts_query and has_fts_table(conn):
         person_like = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        # IN-subquery rather than EXISTS per row: the persons.name LIKE
-        # scan runs once on the small persons table (a few thousand rows)
-        # instead of N times against the photos table. On a no-match query
-        # this collapses the worst-case from ~580 ms to ~2 ms.
+        # IN-subquery rather than EXISTS per row for a library-wide scan: the
+        # persons.name LIKE scan runs once on the small persons table (a few
+        # thousand rows) instead of N times against the photos table. On a
+        # no-match query this collapses the worst-case from ~580 ms to ~2 ms.
         where_clauses.append(
             "("
-            "photos.rowid IN (SELECT rowid FROM photos_fts WHERE photos_fts MATCH ?)"
-            " OR photos.path IN ("
-            "SELECT f.photo_path FROM faces f JOIN persons p ON f.person_id = p.id"
-            " WHERE p.name LIKE ? ESCAPE '\\')"
+            + _membership("photos.rowid", "photos_fts.rowid", "photos_fts", "photos_fts MATCH ?", correlated)
+            + " OR "
+            + _membership("photos.path", "f.photo_path", "faces f JOIN persons p ON f.person_id = p.id",
+                          "p.name LIKE ? ESCAPE '\\'", correlated)
             + (f" OR {manual_clause}" if use_manual else "")
             + (f" OR {object_clause}" if use_objects else "")
             + ")"
@@ -293,7 +314,7 @@ def _add_range_filter(where_clauses, sql_params, params, column, min_key, max_ke
             pass
 
 
-def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=True, *, hierarchy_available=None):
+def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=True, *, hierarchy_available=None, correlated_search=False):
     """Apply camera, lens, search, tag, composition, person, category filters."""
     if params.get('camera'):
         where_clauses.append("camera_model = ?")
@@ -304,7 +325,8 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
         sql_params.append(f"{clean_search}%")
 
     if params.get('search'):
-        _apply_search_filter(where_clauses, sql_params, params['search'], conn, include_manual=include_manual)
+        _apply_search_filter(where_clauses, sql_params, params['search'], conn, include_manual=include_manual,
+                             correlated=correlated_search)
 
     _add_tag_filter(
         where_clauses, sql_params,
@@ -477,12 +499,15 @@ def _quality_tier_bounds(tier):
       poor:      aggregate < good
     A bound of None means "open" on that side.
     """
-    if tier not in _QUALITY_TIER_KEYS:
+    if tier not in QUALITY_TIERS:
         return None
     thresholds = VIEWER_CONFIG.get('quality_thresholds', {}) or {}
-    good = float(thresholds.get('good', 6))
-    great = float(thresholds.get('great', 7))
-    excellent = float(thresholds.get('excellent', 8))
+    # A bad threshold value must not shift the good/great/excellent tier
+    # boundaries (a raw float() here 500'd the gallery, and a hand-rolled
+    # except would silently re-tier the whole library).
+    good = config_number(thresholds, 'good', default=6, name='quality_thresholds.good')
+    great = config_number(thresholds, 'great', default=7, name='quality_thresholds.great')
+    excellent = config_number(thresholds, 'excellent', default=8, name='quality_thresholds.excellent')
     if tier == 'excellent':
         return (excellent, None)
     if tier == 'good':
@@ -495,7 +520,7 @@ def _quality_tier_bounds(tier):
 def _apply_color_quality_filters(where_clauses, sql_params, params):
     """Apply colour-temperature, hue-bucket, and quality-tier filters."""
     temp = params.get('color_temp')
-    if temp in _VALID_COLOR_TEMPS:
+    if temp in COLOR_TEMPS:
         where_clauses.append("color_temp = ?")
         sql_params.append(temp)
 
@@ -569,7 +594,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
     # suppresses the toggles for.
     blinks_only = params.get('blinks_only') in ('1', 'true')
     duplicates_only = params.get('duplicates_only') in ('1', 'true')
-    if blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true'):
+    if (blinks_only or duplicates_only or params.get('show_rejected') in ('1', 'true')
+            or params.get('file_state') == 'gone'):
         hide_blinks_val = ''
         hide_bursts_val = ''
         hide_duplicates_val = ''
@@ -630,7 +656,9 @@ def _apply_preference_filters(where_clauses, sql_params, params, user_id, prefer
         return
     if params.get('show_rejected') in ('1', 'true'):
         where_clauses.append(f"{pref_cols['is_rejected']} = 1")
-    elif params.get('hide_rejected') in ('1', 'true'):
+    # Nearly every gone photo is a reject (that is how it got trashed), so the
+    # default rejected-hiding would leave the gone view empty and hide them from "all".
+    elif params.get('hide_rejected') in ('1', 'true') and params.get('file_state') not in ('gone', 'all'):
         where_clauses.append(f"({pref_cols['is_rejected']} = 0 OR {pref_cols['is_rejected']} IS NULL)")
 
 
@@ -642,6 +670,24 @@ EXIF_RANGE_COLUMNS = [
     ("f_stop", "min_aperture", "max_aperture", True),
     ("focal_length", "min_focal_length", "max_focal_length", True),
 ]
+
+
+def _apply_file_state_filter(where_clauses, params, conn, correlated=False):
+    """Only photos still on disk unless ``file_state`` asks for the gone ones too.
+
+    A photo whose file Facet trashed or moved, or that was confirmed missing,
+    keeps its row (its decisions train the taste model) but has nothing left
+    to look at, act on or export. A schema without the table has no gone photo.
+    """
+    file_state = params.get('file_state') or ''
+    if not is_file_state_available(conn):
+        if file_state == 'gone':
+            where_clauses.append('0=1')
+        return
+    if file_state == 'gone':
+        where_clauses.append(gone_sql(correlated=correlated))
+    elif file_state != 'all':
+        where_clauses.append(on_disk_sql(correlated=correlated))
 
 
 def _apply_score_range_filters(where_clauses, sql_params, params, user_id=None, preference_columns=None):
@@ -720,18 +766,20 @@ def _apply_date_album_geo_filters(where_clauses, sql_params, params, *, logical=
         except (ValueError, TypeError):
             pass
 
-    if params.get('path_prefix'):
-        norm_prefix = params['path_prefix'].replace('\\', '/').rstrip('/') + '/'
-        escaped = norm_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-        where_clauses.append("REPLACE(photos.path, '\\', '/') LIKE ? ESCAPE '\\'")
-        sql_params.append(escaped + '%')
+    folder_sql, folder_params = folder_filter_clause(params.get('path_prefix'))
+    if folder_sql:
+        where_clauses.append(folder_sql)
+        sql_params.extend(folder_params)
 
 
-def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *, stack_owner=None, include_stacks=True, hierarchy_available=None, logical=False):
+def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *, stack_owner=None, include_stacks=True, hierarchy_available=None, logical=False, single_photo=False):
     """Build WHERE clauses for gallery queries.
 
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
+    ``single_photo=True`` is for a caller that pins the query to one path: the
+    text search and the file-state filter then probe their side tables per row
+    instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart
     # album JSON is user-controlled even when its keys begin with an underscore.
@@ -742,9 +790,11 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     where_clauses = []
     sql_params = []
     _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_id, stack_owner, logical=logical)
-    _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=include_manual, hierarchy_available=hierarchy_available)
+    _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=include_manual, hierarchy_available=hierarchy_available,
+                        correlated_search=single_photo)
     preference_columns = {field: f'photos.{field}' for field in ('star_rating', 'is_favorite', 'is_kept', 'is_rejected')} if logical else None
     _apply_preference_filters(where_clauses, sql_params, params, user_id, preference_columns)
+    _apply_file_state_filter(where_clauses, params, conn, correlated=single_photo)
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)
@@ -867,8 +917,14 @@ def gallery_scope_sql(conn, filters, user_id, exclude=None, prepared=None, *, lo
         visibility, values = get_visibility_clause(user_id)
         multi_user = is_multi_user_enabled()
         collection_source = source(sorted(get_existing_columns(conn)), owner=(user_id or '') if multi_user else '',
-                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values)
+                                   multi_user=multi_user, visibility_sql=visibility, visibility_params=values,
+                                   file_state=_logical_file_state(filters) if is_file_state_available(conn) else None)
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner, collection_source=collection_source)
+
+
+def _logical_file_state(filters):
+    state = (filters or {}).get('file_state')
+    return state if state in ('all', 'gone') else 'on_disk'
 
 
 async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared=None, *, logical=False, logical_collapse=True):
@@ -894,7 +950,8 @@ async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared
     collection_source = None
     if logical:
         from api.logical_collection import for_user_async
-        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse)
+        collection_source = await for_user_async(conn, user_id, collapse=logical_collapse,
+                                                 file_state=_logical_file_state(filters))
     return _gallery_scope_sql_checked(conn, filters, user_id, exclude, prepared, owner,
                                       hierarchy_available=hierarchy_available, collection_source=collection_source)
 
@@ -1081,9 +1138,10 @@ async def api_photo_set(
 @router.get("/api/type_counts", response_model=PhotoTypeCountsResponse, response_model_exclude_unset=True)
 def api_type_counts(
     hide_toggles: dict = Depends(hide_toggle_params),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Get photo type counts for sidebar."""
+    """Get photo type counts for sidebar, of one folder when ``path_prefix`` is set."""
     user_id = user.user_id if user else None
     types = get_photo_types(
         hide_toggles['hide_blinks'] in ('1', 'true'),
@@ -1091,7 +1149,8 @@ def api_type_counts(
         hide_toggles['hide_duplicates'] in ('1', 'true'),
         hide_toggles['hide_brackets'] in ('1', 'true'),
         hide_toggles['hide_panoramas'] in ('1', 'true'),
-        user_id=user_id
+        user_id=user_id,
+        path_prefix=path_prefix,
     )
     return {'types': types}
 
@@ -1125,16 +1184,19 @@ def _prepare_gallery_params(qp: dict):
     return gallery_params, params
 
 
+def _sort_column(params: dict) -> str:
+    return params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate'
+
+
 def _resolve_order_by(params: dict) -> str:
     """Build the ORDER BY clause matching the gallery's sort semantics.
 
     The nullable columns (``api.types.NULLABLE_SORT_COLS``) and the missing or
     invalid ``shutter_speed`` values always sink; the clause itself lives in
-    ``api.types.order_by_clause``, shared with the albums.
+    ``api.page_query.page_order_by``, shared with the smart albums.
     """
-    sort_col = params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate'
     sort_dir = 'ASC' if params['dir'] == 'ASC' else 'DESC'
-    return order_by_clause(sort_col, sort_dir, 'path ASC')
+    return page_order_by(_sort_column(params), sort_dir)
 
 
 def _raise_422_for_invalid_gallery_params(exc: ValidationError, log: logging.Logger,
@@ -1187,7 +1249,6 @@ async def api_select_bottom_percent(
     except ValidationError as e:
         _raise_422_for_invalid_gallery_params(e, logger, "Selection parameter validation failed: %s")
 
-    order_by_clause = _resolve_order_by(params)
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
@@ -1203,19 +1264,21 @@ async def api_select_bottom_percent(
             if cut <= 0:
                 return {"total": total, "keep": keep, "cut": 0, "truncated": False, "paths": []}
 
-            # top_picks_score is a computed SELECT alias (not a column); learned_score
-            # is now a denormalized photos column, so only top_picks needs injecting.
-            select_cols = with_top_picks_alias(["path"], 'top_picks_score' in order_by_clause)
             limit = min(cut, _SELECT_BOTTOM_MAX)
             # Offset to the bottom of the ranking so a capped selection returns the
             # WORST `limit` photos, not the best of the cut. When not truncated
             # (limit == cut) this equals `keep`, so the whole cut is returned.
             offset = total - limit
-            query = (
-                f"SELECT {', '.join(select_cols)} FROM {from_clause}{where_str} "
-                f"ORDER BY {order_by_clause} LIMIT ? OFFSET ?"
-            )
-            cur = await conn.execute(query, all_params + [limit, offset])
+
+            def build(where, order_by, ranked=False):
+                # Only the path is read, so ranking the rows first would save nothing.
+                return (f"SELECT path FROM {from_clause}{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                        [*all_params, limit, offset])
+
+            query, values = await plan_page(
+                conn, build, where_str, expanded_order_by(_resolve_order_by(params), user_id),
+                _sort_column(params), total, limit, offset, user_id)
+            cur = await conn.execute(query, values)
             rows = await cur.fetchall()
             await cur.close()
             paths = [r['path'] for r in rows]
@@ -1257,7 +1320,8 @@ async def api_review_progress(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
+                    file_state=_logical_file_state(qp))
             pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
@@ -1305,7 +1369,8 @@ async def api_photos_count(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1344,10 +1409,8 @@ async def api_photos_paths(
     """Every path in the current gallery view, for a whole-view selection.
 
     Unordered: the client builds a Set from these, so an ORDER BY would sort
-    the entire view for nothing (and would drag in the ``top_picks_score``
-    SELECT alias that the ranked percentile selection needs). ``total`` is
-    ``len(paths)``, never a cached count, so the two halves of the payload
-    cannot disagree.
+    the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+    count, so the two halves of the payload cannot disagree.
 
     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
     the count and the cap, never truncated. There is no fallback and no partial
@@ -1373,7 +1436,8 @@ async def api_photos_paths(
             if semantic_q is not None:
                 _require_semantic_search_enabled()
                 _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical)
+                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
+                    file_state=_logical_file_state(qp))
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1433,12 +1497,6 @@ def _semantic_params(qp: dict) -> tuple[Optional[str], Optional[float]]:
 
 
 RELEVANCE_SORT = 'relevance'
-# Candidates in similarity order, probed by primary key: the outer loop is the ordered array,
-# so ``ORDER BY sem.pos`` needs no sort and each row costs one photos PK lookup.
-# json_each exposes a ``path`` column that would make the gallery's bare ``path`` ambiguous,
-# hence the renaming subquery; ordering by its rowid (array position) is what avoids a temp B-tree.
-_RELEVANCE_FROM = "(SELECT rowid AS pos, value AS sem_path FROM json_each(?)) AS sem CROSS JOIN "
-_RELEVANCE_CLAUSE = "photos.path = sem.sem_path"
 
 
 def _require_semantic_search_enabled():
@@ -1446,7 +1504,7 @@ def _require_semantic_search_enabled():
         raise HTTPException(status_code=400, detail="Semantic search is disabled")
 
 
-async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False):
+async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, params, label, *, logical=False, file_state='on_disk'):
     """Narrow a scope to the semantic candidates: ``(candidates, where_str, params)``.
 
     Never degrades to the whole library: a gate that cannot be resolved is a 503 (busy accelerator or any
@@ -1457,7 +1515,7 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         candidates = await semantic_candidates(conn, semantic_q, threshold, user_id)
         if logical:
             from api.logical_collection import remap_candidates
-            candidates = await remap_candidates(conn, candidates, user_id)
+            candidates = await remap_candidates(conn, candidates, user_id, file_state=file_state)
     except AcceleratorBusy:
         logger.warning("Semantic %s gave up waiting for the MPS lock: %s", label, semantic_q)
         raise HTTPException(status_code=503, detail="Search model is busy with another task, try again in a moment")
@@ -1514,7 +1572,7 @@ async def api_photos(
     per_page = gallery_params.per_page
 
     relevance = params['sort'] == RELEVANCE_SORT
-    sort_col = RELEVANCE_SORT if relevance else (params['sort'] if params['sort'] in VALID_SORT_COLS else 'aggregate')
+    sort_col = RELEVANCE_SORT if relevance else _sort_column(params)
     order_by_clause = 'sem.pos ASC' if relevance else _resolve_order_by(params)
     semantic_q, semantic_threshold = _semantic_params(qp)
     if relevance and semantic_q is None:
@@ -1540,7 +1598,8 @@ async def api_photos(
             candidates = None
             if semantic_q is not None:
                 candidates, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical)
+                    conn, semantic_q, semantic_threshold, user_id, where_str, all_params, "gallery search", logical=logical,
+                    file_state=_logical_file_state(qp))
 
             total_count = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token)
@@ -1627,17 +1686,26 @@ async def api_photos(
                 page_from, page_where, page_params = from_clause, where_str, all_params
                 if relevance and candidates is not None:
                     # The ordered array replaces the IN gate (same set), so the join is the only probe.
-                    page_from = _RELEVANCE_FROM + from_clause
+                    page_from = RELEVANCE_FROM + from_clause
                     base_where = where_str[:-len(_SEMANTIC_CLAUSE) - 4] if where_str.endswith(f" AND{_SEMANTIC_CLAUSE}") else ""
-                    page_where = f"{base_where} AND {_RELEVANCE_CLAUSE}" if base_where else f" WHERE {_RELEVANCE_CLAUSE}"
+                    page_where = f"{base_where} AND {RELEVANCE_CLAUSE}" if base_where else f" WHERE {RELEVANCE_CLAUSE}"
                     descending = params['dir'] != 'ASC'
                     page_params = [candidates.ordered_json(descending)] + all_params[:-1]
+
                 if display:
-                    query, page_values = display.page_query(
-                        select_cols, page_from, page_where, page_params, order_by_clause, per_page, offset)
+                    # The stack projection has no ranked form: such a page is sorted in full.
+                    def build_page(where, order_by, ranked=False):
+                        return display.page_query(
+                            select_cols, page_from, where, page_params, order_by, per_page, offset)
                 else:
-                    query = f"SELECT {', '.join(select_cols)} FROM {page_from}{page_where} ORDER BY {order_by_clause} LIMIT ? OFFSET ?"
-                    page_values = page_params + [per_page, offset]
+                    build_page = page_builder(select_cols, page_from, page_params, per_page, offset, user_id)
+
+                if relevance or logical:
+                    query, page_values = build_page(page_where, order_by_clause)
+                else:
+                    query, page_values = await plan_page(
+                        conn, build_page, page_where, order_by_clause, sort_col, photo_total, per_page, offset,
+                        user_id)
                 cur = await conn.execute(query, page_values)
                 rows = await cur.fetchall()
                 await cur.close()
@@ -1782,6 +1850,50 @@ def _find_similar_visual(conn, source, photo_path, min_similarity, vis_sql, vis_
     )
 
 
+# Rows the colour and person modes hold in memory and score at a time.
+_SIMILAR_BATCH = 2048
+
+
+def _best_matches(conn, scored, min_similarity):
+    """The 500 best result dicts from ``(path, similarity)`` pairs, ties in given order.
+
+    The display fields are read for those 500 photos only.
+    """
+    matches = [(path, round(sim, 4)) for path, sim in scored if sim >= min_similarity]
+    matches.sort(key=lambda match: match[1], reverse=True)
+    del matches[500:]
+    rows = conn.execute(
+        "SELECT path, filename, date_taken, aggregate, aesthetic FROM photos"
+        " WHERE path IN (SELECT value FROM json_each(?))",
+        [json.dumps([path for path, _ in matches])],
+    ).fetchall()
+    by_path = {row['path']: dict(row) for row in rows}
+    return [_similar_result(by_path[path], sim) for path, sim in matches if path in by_path]
+
+
+def _histogram_scores(source_channels, blobs):
+    """Histogram intersection of each source channel with each same-format blob.
+
+    Returns an array of shape ``(len(blobs), len(source_channels))``; the
+    candidates' channels are matched to the source's in stored order.
+    """
+    import numpy as np
+
+    channels = unpack_histograms(blobs)[:, :len(source_channels)]
+    totals = channels.sum(axis=2, keepdims=True)
+    channels /= np.where(totals > 0, totals, 1.0)
+    return np.minimum(np.stack(source_channels), channels).sum(axis=2)
+
+
+def _row_dots(left, right):
+    """Dot product of each row of ``left`` with the same row of ``right``.
+
+    Bit for bit what ``np.dot`` gives per pair; ``left @ vector`` sums in another
+    order, which can change the fourth decimal of a similarity.
+    """
+    return (left[:, None, :] @ right[:, :, None])[:, 0, 0]
+
+
 def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
     """Find photos with similar color palette using histogram intersection + saturation/luminance."""
     import numpy as np
@@ -1794,58 +1906,68 @@ def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_p
     src_sat = source.get('mean_saturation', 0) or 0
     src_lum = source.get('mean_luminance', 0) or 0
 
-    # Luminance only, even for a photo whose blob carries the R/G/B channels: a
-    # library mid-rescan holds both formats, so a per-channel term would score
-    # rescanned candidates on a different scale than legacy ones and shuffle the
-    # ranking by scan order rather than by colour. The chroma signal stays in the
-    # saturation and monochrome terms below, which every row has.
-    src_hist = src_decoded['luma']
-    src_norm = src_hist.sum()
-    if src_norm > 0:
-        src_hist = src_hist / src_norm
+    def _norm_hist(arr):
+        if arr is None:
+            return None
+        total = arr.sum()
+        return arr / total if total > 0 else arr
+
+    src_hist = _norm_hist(src_decoded['luma'])
+    src_rgb = tuple(_norm_hist(c) for c in src_decoded['rgb']) if src_decoded.get('rgb') is not None else None
 
     # Pre-filter: match monochrome flag, limit saturation distance
-    rows = conn.execute(f"""
-        SELECT path, filename, histogram_data, mean_saturation, mean_luminance,
-               is_monochrome, date_taken, aggregate, aesthetic
+    batches = iter_batches(conn, f"""
+        SELECT path, histogram_data, mean_saturation, mean_luminance
         FROM photos
         WHERE path != ? AND histogram_data IS NOT NULL
               AND is_monochrome = ?
               AND ABS(COALESCE(mean_saturation, 0) - ?) <= 3.0
               AND {vis_sql}
-    """, [photo_path, src_mono, src_sat] + vis_params).fetchall()
+    """, [photo_path, src_mono, src_sat] + vis_params, _SIMILAR_BATCH)
 
-    results = []
-    for r in rows:
-        r = dict(r)
-        cand_decoded = unpack_histogram(r['histogram_data'])
-        if cand_decoded is None:
-            continue
-        cand_hist = cand_decoded['luma']
-        cand_norm = cand_hist.sum()
-        if cand_norm > 0:
-            cand_hist = cand_hist / cand_norm
+    # Blend R/G/B with luminance only when the source AND every candidate carry the
+    # 4-channel format. A library mid-rescan holds both formats; scoring some
+    # pairs on four channels and the rest on luma alone would put rescanned and
+    # legacy candidates on different scales and order the list by scan date, not
+    # by colour. One legacy candidate therefore puts the whole request on luma,
+    # which is known only after the last batch: both scores are kept until then.
+    use_rgb = src_rgb is not None
+    src_channels = [src_hist, *src_rgb] if src_rgb is not None else [src_hist]
+    # Every candidate passed the ``is_monochrome = src_mono`` filter.
+    mono_bonus = 1.0 if src_mono else 0.0
+    paths, luma_parts, rgb_parts, sat_parts, lum_parts = [], [], [], [], []
+    for rows in batches:
+        # Row order is kept throughout: it decides the order of equal similarities.
+        kept = [r for r in rows if len(r['histogram_data']) in (HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE)]
+        blobs = [r['histogram_data'] for r in kept]
+        current = [i for i, blob in enumerate(blobs) if len(blob) == HISTOGRAM_BLOB_SIZE]
+        legacy = [i for i, blob in enumerate(blobs) if len(blob) == LEGACY_HISTOGRAM_BLOB_SIZE]
+        use_rgb = use_rgb and not legacy
+        luma = np.empty(len(kept))
+        blended = np.empty(len(kept))
+        if current:
+            scores = _histogram_scores(src_channels, [blobs[i] for i in current])
+            luma[current] = scores[:, 0]
+            if src_rgb is not None:
+                blended[current] = (0.4 * scores[:, 0] + 0.2 * scores[:, 1]
+                                    + 0.2 * scores[:, 2] + 0.2 * scores[:, 3])
+        if legacy:
+            luma[legacy] = _histogram_scores([src_hist], [blobs[i] for i in legacy])[:, 0]
+        paths.extend(r['path'] for r in kept)
+        luma_parts.append(luma)
+        rgb_parts.append(blended)
+        sat_parts.append(np.array([r['mean_saturation'] or 0 for r in kept], dtype=np.float64))
+        lum_parts.append(np.array([r['mean_luminance'] or 0 for r in kept], dtype=np.float64))
 
-        # Histogram intersection (0..1)
-        hist_sim = float(np.minimum(src_hist, cand_hist).sum())
+    if not paths:
+        return [], None
 
-        # Saturation distance (0..1, inverted)
-        cand_sat = r.get('mean_saturation', 0) or 0
-        sat_sim = max(0.0, 1.0 - abs(src_sat - cand_sat) / 10.0)
-
-        # Luminance distance (0..1, inverted)
-        cand_lum = r.get('mean_luminance', 0) or 0
-        lum_sim = max(0.0, 1.0 - abs(src_lum - cand_lum) / 10.0)
-
-        # Monochrome bonus
-        mono_bonus = 1.0 if (src_mono and r.get('is_monochrome')) else 0.0
-
-        sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
-        if sim >= min_similarity:
-            results.append(_similar_result(r, sim))
-
-    results.sort(key=lambda x: x['similarity'], reverse=True)
-    return results[:500], None
+    # Saturation and luminance distance (0..1, inverted)
+    sat_sim = np.maximum(0.0, 1.0 - np.abs(src_sat - np.concatenate(sat_parts)) / 10.0)
+    lum_sim = np.maximum(0.0, 1.0 - np.abs(src_lum - np.concatenate(lum_parts)) / 10.0)
+    hist_sim = np.concatenate(rgb_parts if use_rgb else luma_parts)
+    sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
+    return _best_matches(conn, zip(paths, sim.tolist()), min_similarity), None
 
 
 def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_params, user_id=None):
@@ -1903,30 +2025,34 @@ def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_
     if not src_embeddings:
         return [], 'no_faces'
 
-    all_faces = conn.execute(f"""
-        SELECT f.photo_path as path, f.embedding, p.filename, p.date_taken, p.aggregate, p.aesthetic
+    batches = iter_batches(conn, f"""
+        SELECT f.photo_path as path, f.embedding
         FROM faces f
         JOIN photos p ON p.path = f.photo_path
         WHERE f.photo_path != ? AND f.embedding IS NOT NULL AND {model_sql} AND {p_vis_sql}
-        LIMIT 50000
-    """, [photo_path] + model_params + p_vis_params).fetchall()
+    """, [photo_path] + model_params + p_vis_params, _SIMILAR_BATCH)
 
     # Group best similarity per photo
     photo_sims: dict = {}
-    for r in all_faces:
-        r = dict(r)
-        cand_emb = bytes_to_normalized_embedding(r['embedding'], dim)
-        if cand_emb is None:
+    for rows in batches:
+        rows = [r for r in rows if len(r['embedding']) == dim * 4]
+        if not rows:
             continue
-        best = max(float(np.dot(src_e, cand_emb)) for src_e in src_embeddings)
-        best = max(0.0, best)
-        path = r['path']
-        if path not in photo_sims or best > photo_sims[path]['similarity']:
-            photo_sims[path] = _similar_result(r, best)
+        candidates = np.frombuffer(b''.join(r['embedding'] for r in rows), dtype=np.float32)
+        candidates = candidates.reshape(len(rows), dim)
+        norms = np.sqrt(_row_dots(candidates, candidates))
+        usable = ~(norms < 1e-10)
+        candidates = candidates / np.where(usable, norms, 1.0)[:, None]
+        best = np.fmax.reduce(
+            [_row_dots(np.broadcast_to(src, candidates.shape), candidates) for src in src_embeddings])
+        best = np.where(best > 0, best, 0.0)
+        for r, keep, sim in zip(rows, usable.tolist(), best.tolist()):
+            if keep and sim > photo_sims.get(r['path'], -1.0):
+                photo_sims[r['path']] = sim
 
-    results = [v for v in photo_sims.values() if v['similarity'] >= min_similarity]
-    results.sort(key=lambda x: x['similarity'], reverse=True)
-    return results[:500], None
+    # ``min_similarity`` applies to the rounded value in this mode.
+    rounded = ((path, round(sim, 4)) for path, sim in photo_sims.items())
+    return _best_matches(conn, rounded, min_similarity), None
 
 
 # Mode-specific default min_similarity values
@@ -1952,7 +2078,7 @@ async def api_similar_photos(
 
     Modes:
       - visual: scored on the features both photos carry -- pHash similarity
-        (70%) + CLIP/SigLIP cosine (30%) when both are shared, the one shared
+        (30%) + CLIP/SigLIP cosine (70%) when both are shared, the one shared
         feature at full weight otherwise; a photo sharing neither is never
         listed. ``total`` counts the complete thresholded set.
       - color: histogram intersection + saturation/luminance distance
@@ -2095,6 +2221,59 @@ def api_config(user: Optional[CurrentUser] = Depends(get_optional_user)):
     from utils.version import build_label, current_version
     from api.types import QUALITY_LEVELS, TYPE_LABELS, available_sort_options, populated_gated_cols, unavailable_columns
 
+    def _map_tile_url() -> str:
+        """The operator's ``viewer.map_tile_url``, or '' for the OSM default.
+
+        The CSP permits tile images from 'self' and https: only, so an
+        http:// absolute URL would silently render a grey map in the browser
+        — refuse it here where the misconfiguration is visible, and keep
+        same-origin paths (a tile server behind the same reverse proxy) and
+        https:// URLs. Leaflet interpolates only {s}/{z}/{x}/{y}; a URL
+        without the three coordinate placeholders throws synchronously in
+        every browser instead of failing per tile, so it is refused too.
+        """
+        url = str(VIEWER_CONFIG.get('map_tile_url', '') or '').strip()
+        if not url:
+            return ''
+        placeholders = set(re.findall(r'\{ *([\w_ -]+) *\}', url))
+        # Leaflet interpolates only its own template variables, throws
+        # synchronously on an unknown one, and cannot render without the three
+        # coordinate placeholders — both shapes kill the whole map surface.
+        known = {'s', 'z', 'x', 'y', 'r'}
+        if not placeholders <= known or not {'z', 'x', 'y'} <= placeholders:
+            logger.warning("viewer.map_tile_url must interpolate exactly Leaflet's variables "
+                           "{s}/{r}/{z}/{x}/{y}, always including {z}/{x}/{y}; got %r", url)
+            return ''
+        if url.startswith('/') and not url.startswith('//'):
+            return url
+        if urlparse(url).scheme == 'https' and urlparse(url).netloc and '@' not in urlparse(url).netloc:
+            return url
+        logger.warning("viewer.map_tile_url must be a same-origin path starting with a single '/' "
+                       "or an https:// URL (the CSP blocks other image sources); got %r", url)
+        return ''
+
+    def _map_tile_attribution() -> str:
+        """``viewer.map_tile_attribution``, guarded like its siblings: the
+        JSON-schema string constraint is advisory, and a non-string value
+        would fail the /api/config response model on every request."""
+        raw = VIEWER_CONFIG.get('map_tile_attribution', '')
+        if isinstance(raw, str):
+            return raw
+        logger.warning("viewer.map_tile_attribution must be a string; got %r", raw)
+        return ''
+
+    def _map_tile_max_zoom() -> int:
+        """``viewer.map_tile_max_zoom``, guarded like the URL: the JSON-schema
+        integer constraint is advisory, and an unparseable value would 500 the
+        SPA's startup endpoint on every request. Clamped to Leaflet's sane range;
+        JSON booleans are ints to Python (``int(True) == 1``) and rejected."""
+        raw = VIEWER_CONFIG.get('map_tile_max_zoom', 19)
+        # json.load accepts NaN/Infinity, and int() of those raises.
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+            logger.warning("viewer.map_tile_max_zoom must be an integer; got %r", raw)
+            return 19
+        return max(0, min(int(raw), 30))
+
     features = dict(VIEWER_CONFIG.get('features', {}))
     with get_db() as conn:
         populated_scores = populated_gated_cols(conn)
@@ -2146,6 +2325,9 @@ def api_config(user: Optional[CurrentUser] = Depends(get_optional_user)):
         'notification_duration_ms': VIEWER_CONFIG.get('notification_duration_ms', 2000),
         'search_threshold_default': search_threshold_default(),
         'place_search_enabled': bool(place_search_endpoint()),
+        'map_tile_url': _map_tile_url(),
+        'map_tile_attribution': _map_tile_attribution(),
+        'map_tile_max_zoom': _map_tile_max_zoom(),
         'translation_target_language': _FULL_CONFIG.get('translation', {}).get('target_language', ''),
         'is_multi_user': is_multi_user_enabled(),
         'edition_enabled': is_edition_enabled(),

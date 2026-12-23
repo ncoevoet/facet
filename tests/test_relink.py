@@ -4,15 +4,19 @@ import json
 import os
 import sqlite3
 import stat
-from pathlib import Path
+import subprocess
+import sys
+from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
 import pytest
 from PIL import Image
 
-from db import relink
+from db import connection, relink
 from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
 from db.schema import init_database
-from tests.conftest import symlink_or_skip
+from db.thumbnails import get_thumbnail
+from tests.conftest import admin_share_or_skip, insert_photo, symlink_or_skip
 from utils import manual_face_frame
 
 
@@ -36,8 +40,8 @@ def library(tmp_path):
     init_database(db)
     with closing(sqlite3.connect(db)) as conn:
         conn.execute('PRAGMA foreign_keys=ON')
-        conn.execute('INSERT INTO photos(path,filename,image_width,image_height,thumbnail,star_rating,is_kept) '
-                     'VALUES (?,?,?,?,?,?,?)', (old, 'a.jpg', 40, 30, b'thumbnail', 5, 1))
+        insert_photo(conn, {'path': old, 'filename': 'a.jpg', 'image_width': 40, 'image_height': 30,
+                            'thumbnail': b'thumbnail', 'star_rating': 5, 'is_kept': 1})
         conn.commit()
     config = {'viewer': {'scan_directories': [str(root)]}, 'users': {}}
     return db, old, new, config
@@ -117,7 +121,8 @@ def test_all_current_associations_survive_and_manual_marks_require_review(librar
     with sqlite3.connect(db) as conn:
         conn.execute('PRAGMA foreign_keys=ON')
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
-        assert conn.execute('SELECT rowid,filename,star_rating,is_kept,thumbnail FROM photos WHERE path=?', (new,)).fetchone() == (rowid, 'renamed.jpg', 5, 1, b'thumbnail')
+        assert conn.execute('SELECT rowid,filename,star_rating,is_kept FROM photos WHERE path=?', (new,)).fetchone() == (rowid, 'renamed.jpg', 5, 1)
+        assert get_thumbnail(conn, new) == b'thumbnail'
         for (table, col), count in expected.items():
             if table == 'organization_revisions':
                 # Existing path-change triggers invalidate private revision caches,
@@ -143,6 +148,16 @@ def test_all_current_associations_survive_and_manual_marks_require_review(librar
         assert conn.execute("SELECT value FROM stats_cache WHERE key='auto_retrain_pending:alice'").fetchone()[0] == '9'
         assert conn.execute("SELECT 1 FROM stats_cache WHERE key='count_all'").fetchone() is None
     assert Path(new).is_file() and not Path(old).exists()
+
+
+def test_date_added_survives_relink(library):
+    db, old, new, _ = library
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE photos SET date_added='2020-05-06T07:08:09Z' WHERE path=?", (old,))
+        conn.commit()
+    apply(library, preview(library))
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute('SELECT path, date_added FROM photos').fetchall() == [(new, '2020-05-06T07:08:09Z')]
 
 
 @pytest.mark.skipif(not HAS_SQLITE_VEC, reason='sqlite-vec unavailable')
@@ -853,6 +868,87 @@ def test_destination_changing_while_decoded_is_refused(library, monkeypatch):
     with pytest.raises(ValueError, match='Destination changed while decoding'):
         preview(library)
     assert _photo_rows(db) == before
+
+
+@pytest.mark.parametrize('stage', ['hashing', 'decoding'])
+def test_a_same_size_edit_with_its_time_put_back_is_refused(library, monkeypatch, stage):
+    # Size and modification time match again, so only the change time gives the edit away.
+    import types
+    db, old, new, _ = library
+    original, before = os.stat(new), _photo_rows(db)
+
+    def edit():
+        data = bytearray(Path(new).read_bytes())
+        data[-3] ^= 0xFF
+        with open(new, 'r+b') as handle:
+            handle.write(data)
+        os.utime(new, ns=(original.st_atime_ns, original.st_mtime_ns))
+        edited = os.stat(new)
+        assert (edited.st_size, edited.st_mtime_ns) == (original.st_size, original.st_mtime_ns)
+
+    if stage == 'hashing':
+        real = relink.hashlib.sha256
+
+        class Editing:
+            def __init__(self):
+                self.digest = real()
+
+            def update(self, data):
+                self.digest.update(data)
+                edit()
+
+            def hexdigest(self):
+                return self.digest.hexdigest()
+
+        monkeypatch.setattr(relink, 'hashlib',
+                            types.SimpleNamespace(sha256=lambda *args: real(*args) if args else Editing()))
+    else:
+        real = manual_face_frame.source_identity
+
+        def decode_then_edit(path):
+            identity = real(path)
+            edit()
+            return identity
+
+        monkeypatch.setattr(manual_face_frame, 'source_identity', decode_then_edit)
+    with pytest.raises(ValueError, match=f'Destination changed while {stage}'):
+        preview(library)
+    assert _photo_rows(db) == before
+
+
+def test_a_network_share_database_keeps_its_server_in_the_filename():
+    # SQLite refuses a URI whose authority is a server name ("invalid uri authority").
+    path = PureWindowsPath('//server/share/library #100%.db')
+    for mode in ('ro', 'rw'):
+        uri = urlsplit(connection._uri_for(path, mode))
+        assert (uri.netloc, unquote(uri.path), uri.query) == ('', path.as_posix(), f'mode={mode}')
+
+
+def test_a_database_on_a_network_share_is_previewed_and_relinked(library):
+    db, old, new, config = library
+    on_share = admin_share_or_skip(db), old, new, config
+    assert apply(on_share, preview(on_share))['relinked'] == 1
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute('SELECT path,star_rating FROM photos').fetchall() == [(new, 5)]
+
+
+def test_preview_succeeds_when_the_output_encoding_cannot_hold_a_path(library, tmp_path):
+    # Redirected output on Windows uses the ANSI code page; the plan is already saved by then.
+    db, old, new, config = library
+    renamed = str(Path(new).with_name('写真.jpg'))
+    os.replace(new, renamed)
+    config_file, mapping_file, plan_file = (tmp_path / name for name in ('config.json', 'mapping.json', 'plan.json'))
+    config_file.write_text(json.dumps(config), encoding='utf-8')
+    mapping_file.write_text(json.dumps([{'old': old, 'new': renamed}]), encoding='utf-8')
+    result = subprocess.run(
+        [sys.executable, '-m', 'db.relink', '--db', db, '--config', str(config_file),
+         '--mapping', str(mapping_file), '--plan-out', str(plan_file)],
+        capture_output=True, cwd=Path(relink.__file__).parents[1],
+        env={**os.environ, 'PYTHONUTF8': '0', 'PYTHONIOENCODING': 'cp1252'})
+    assert result.returncode == 0, result.stderr
+    plan = json.loads(result.stdout.decode('cp1252'))
+    assert plan['entries'][0]['new'] == renamed
+    assert plan == json.loads(plan_file.read_text(encoding='utf-8'))
 
 
 @pytest.fixture(params=['database', 'module'])

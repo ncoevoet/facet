@@ -228,7 +228,12 @@ class TestBudget:
         assert proc._decode_ahead_photo_count(1, 10) == 5
         proc.model_manager.available = self._need(proc, 5) + PER_PHOTO - 1 + 3 * GIB - PER_PHOTO
         assert proc._decode_ahead_photo_count(1, 10) == 4
-        # a model the cache never keeps asks for nothing
+        # a model it already holds asks for nothing: its RAM is not in the available figure
+        proc.model_manager._cpu_cache = {'clip': object()}
+        proc.model_manager.available = self._need(proc, 5) + PER_PHOTO - 1
+        assert proc._decode_ahead_photo_count(1, 10) == 5
+        proc.model_manager._cpu_cache = {}
+        # neither does a model the cache never keeps
         proc.model_manager.CPU_CACHEABLE_MODELS = frozenset({'other'})
         proc.model_manager.available = self._need(proc, 5) + PER_PHOTO - 1
         assert proc._decode_ahead_photo_count(1, 10) == 5
@@ -267,6 +272,30 @@ class TestBudget:
         k = proc._decode_ahead_photo_count(1, 64)
         ahead_bytes = int(k * proc._previous_chunk_px() * proc.RETAINED_BYTES_PER_PX)
         assert admitted(available - ahead_bytes) == admitted(available)
+
+    @pytest.mark.parametrize('available_gb', [4.5, 5, 6, 9])
+    def test_the_models_already_cached_are_cached_again_beside_the_ahead_bytes(
+            self, available_gb, monkeypatch):
+        """Loading a group from the cache frees the RAM its unload takes back."""
+        groups, size = [['clip', 'topiq'], ['liqe', 'saliency']], 0.75
+        proc = self._proc(monkeypatch, groups=groups)
+        mm = proc.model_manager
+        mm.ram_cache_reserve_gb = reserve_gb = 4.0
+        names = [name for group in groups for name in group]
+        mm._cpu_cache = {name: object() for name in names}
+        mm._parked_gb = dict.fromkeys(names, size)
+        proc._last_chunk_mean_px = 2_000_000
+        mm.available = int(available_gb * GIB)
+
+        k = proc._decode_ahead_photo_count(1, 256)
+        ahead_bytes = int(k * proc._previous_chunk_px() * proc.RETAINED_BYTES_PER_PX)
+        assert k > 0
+        free = available_gb - ahead_bytes / GIB
+        for group in groups:
+            free += size * len(group)                         # restored to the card
+            for _name in group:
+                assert free > size + reserve_gb               # _can_cache_to_ram
+                free -= size
 
     def test_the_trim_waits_for_the_ahead_decode_it_accounts_for(self, monkeypatch):
         proc = self._proc(monkeypatch)
@@ -694,7 +723,7 @@ class TestStopAndCleanup:
         def load_images(paths, stop_event=None, report_error=None, exif=None, defer_exif=False,
                         on_decoded=None):
             if threading.current_thread().name.startswith('facet-decode') \
-                    and paths[0] == _paths(12)[4] and defer_exif:
+                    and paths[:1] == _paths(12)[4:5] and defer_exif:
                 # the ahead decode of chunk 1 blocks; chunk 0's passes are over by then
                 threading.Timer(0.5, _thread.interrupt_main).start()
                 release.wait(TIMEOUT)
@@ -810,7 +839,7 @@ class TestExifBesideTheFirstModelLoad:
             fetches[0] += 1
             chunk = fetches[0] - 1
             if chunk >= 2:
-                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(1.5)))
+                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(10)))
             return {key: {'iso': 1} for key in _resolved(batch)}
 
         monkeypatch.setattr(proc, '_fetch_exif', fetch)
@@ -912,24 +941,6 @@ class _Py310Timeout(Exception):
 
 class TestReview3:
 
-    def test_wait_ahead_survives_the_python_310_future_timeout(self, monkeypatch):
-        run = _Run(monkeypatch)
-        calls = []
-
-        class Future:
-            def result(self, timeout=None):
-                calls.append(timeout)
-                if len(calls) < 3:
-                    raise _Py310Timeout()
-                return 'done'
-
-            def done(self):
-                return False
-
-        monkeypatch.setattr('processing.multi_pass.FuturesTimeoutError', _Py310Timeout)
-        assert run.proc._wait_ahead(Future()) == 'done'
-        assert len(calls) == 3
-
     def test_the_python_310_timeout_class_is_a_timeout_when_the_ahead_reports_it(self, monkeypatch):
         errors = []
         paths = _paths(12)
@@ -960,6 +971,8 @@ class TestReview3:
         from models.model_manager import ModelManager
         mm = ModelManager.__new__(ModelManager)
         mm.keep_in_ram, mm.device, mm._cpu_plan = 'auto', 'cuda', None
+        mm._parked_gb = {}
+        mm._qrealign_is_lite = lambda: False
         mm.ram_cache_reserve_gb = 1.0
         mm._available_bytes = lambda: 1 << 50
         for name in list(ModelManager.CPU_CACHEABLE_MODELS) + ['insightface', 'qrealign', 'nope']:

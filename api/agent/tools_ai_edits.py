@@ -5,21 +5,16 @@ from typing import Annotated, Optional
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import CallToolResult, ToolAnnotations
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from api.agent.internal_client import InternalClient
 from api.agent.runtime import run_tool
-from api.agent.tools_common import register_tool
+from api.agent.tools_common import UNREPEATABLE_ANNOTATIONS, register_tool
 from api.agent.tools_write import WRITE_TOOL_LEVELS
 from api.models.ai_edits import MAX_IMAGE_DATA_CHARS
 
 ImportPath = Annotated[str, Field(min_length=1, max_length=4096)]
-# A second call imports a second revision, so the tool is not idempotent. It is additive only: it
-# writes one new file under a free name and never deletes, moves or overwrites a file (the image
-# comes as bytes, or is read from the drop folder and left there), hence destructive_hint=False.
-IMPORT_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=False,
-                                     idempotent_hint=False, open_world_hint=False)
 # How long the tool waits for the edit's scan, so the assistant can confirm the photo is in
 # Facet instead of guessing; a slower scan answers ready=false and the edit shows up later.
 READY_WAIT_S = 180
@@ -95,4 +90,7 @@ def register_ai_edit_tools(server: MCPServer, client: InternalClient) -> None:
         'Facet, with its `caption` and `photo_page` (a path on the Facet server): tell the user it is ready '
         'only then. `ready: false` means it is placed and linked and will appear when the scan finishes. '
         'Not idempotent: each call adds a revision.',
-        IMPORT_ANNOTATIONS, WRITE_TOOL_LEVELS['import_ai_edit'])
+        # A second call imports a second revision, so the tool is not idempotent. It is additive only: it
+        # writes one new file under a free name and never deletes, moves or overwrites a file (the image
+        # comes as bytes, or is read from the drop folder and left there), hence destructive_hint=False.
+        UNREPEATABLE_ANNOTATIONS, WRITE_TOOL_LEVELS['import_ai_edit'])

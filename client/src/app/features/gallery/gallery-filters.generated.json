@@ -17,6 +17,7 @@
   "exclude_tags",
   "faces_need_names",
   "favorites_only",
+  "file_state",
   "gps_lat",
   "gps_lng",
   "gps_radius_km",

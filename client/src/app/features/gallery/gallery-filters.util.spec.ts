@@ -243,6 +243,12 @@ describe('applyQueryParams', () => {
     expect(r.camera).toBe('Nikon');
     expect(r.tag).toBe('sky');
   });
+  it.each([['gone', 'gone'], ['all', 'all'], ['trashed', ''], ['', '']])(
+    'reads file_state=%s from the URL as %s and sends only a known value', (value, expected) => {
+      const r = applyQueryParams(DEFAULT_FILTERS, { file_state: value });
+      expect(r.file_state).toBe(expected);
+      expect(buildApiParams(r, true, 0.15)['file_state']).toBe(expected || undefined);
+    });
   it('parses boolean params', () => {
     const r = applyQueryParams(DEFAULT_FILTERS, { hide_blinks: 'false', favorites_only: 'true' });
     expect(r.hide_blinks).toBe(false);

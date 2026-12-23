@@ -148,6 +148,8 @@ COMPONENTS: dict[str, Component] = {c.id: c for c in (
        'https://huggingface.co/Qwen/Qwen3.5-4B', 'tagging (24gb)'),
     _c('birefnet', 'BiRefNet_dynamic', 'weights', 'MIT', 'MIT', 'yes',
        'https://huggingface.co/ZhengPeng7/BiRefNet_dynamic', 'subject saliency'),
+    _c('openvino', 'OpenVINO', 'package', 'Apache-2.0', '-', 'yes',
+       'https://github.com/openvinotoolkit/openvino', 'runs BiRefNet on x86-64 CPUs (Windows, Linux)'),
     # --- aesthetic / composition ---
     _c('clip_mlp_head', 'CLIP-MLP aesthetic head (LAION)', 'weights', 'Apache-2.0',
        'No licence stated; trained on AVA', 'unclear',
@@ -155,9 +157,7 @@ COMPONENTS: dict[str, Component] = {c.id: c for c in (
        'aesthetic (legacy, 8gb)', 'qrealign_native'),
     _c('samp_net', 'SAMP-Net (CADB)', 'weights', 'MIT', 'No licence stated; Facet re-hosts',
        'unclear', 'https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB',
-       'composition (14 patterns)', None, 'Commercial mode falls back to rule-based composition.'),
-    _c('u2netp', 'U2-Net-P', 'weights', 'Apache-2.0', 'No licence stated; Facet re-hosts',
-       'unclear', 'https://github.com/xuebinqin/U-2-Net', 'SAMP-Net saliency input'),
+       'composition (8 patterns)', None, 'Commercial mode falls back to rule-based composition.'),
     _c('deqa', 'DeQA-Score', 'weights', 'MIT', 'MIT (Llama-2 base; treat as unclear)',
        'unclear', 'https://github.com/zhiyuanyou/DeQA-Score', 'extended IQA (off by default)'),
     _c('aesthetic_v25', 'aesthetic-predictor-v2-5', 'package', 'AGPL-3.0', '-', 'no',
@@ -170,6 +170,7 @@ COMPONENTS: dict[str, Component] = {c.id: c for c in (
 # registry id. Every other loader name (the pyiqa ones included) IS an id.
 LOADER_COMPONENTS: dict[str, str] = {
     'clip_aesthetic': 'clip_mlp_head',
+    'clip_text': 'siglip2',
     'vlm_tagger': 'qwen2_5_vl_7b',
     'qwen3_vl_tagger': 'qwen3_vl_2b',
     'qwen3_5_tagger': 'qwen3_5_2b',

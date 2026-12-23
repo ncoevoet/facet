@@ -7,7 +7,8 @@ under closed eyes, subtle smiles and off-axis heads.
 
 MediaPipe is an optional dependency (installed without its bundled
 opencv-contrib-python to avoid a second cv2 namespace: ``pip install
-mediapipe==0.10.35 --no-deps``). Both the ``mediapipe`` import and the
+mediapipe==0.10.33 --no-deps``; no newer: later wheels send usage statistics to
+Google and cannot be told not to). Both the ``mediapipe`` import and the
 ``face_landmarker.task`` model bundle are resolved lazily on first use; any
 absence degrades silently to the geometric scores.
 """
@@ -15,12 +16,24 @@ absence degrades silently to the geometric scores.
 import logging
 import math
 import os
+import platform
+import sys
 import threading
 import urllib.request  # noqa: F401  (tests patch urllib.request.urlretrieve, which weights.download_weights calls)
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+
+from packaging.version import Version
 
 from models.weights import download_weights, pretrained_model_path
 from utils.image_transforms import padded_face_bbox
+from utils.prepare_ahead import note_error
+
+#: Newest release known to be free of Google's usage-statistics uploader (google-ai-edge/mediapipe#6291).
+MEDIAPIPE_PIN = "0.10.33"
+#: ``(sys.platform, machine)`` pairs the pinned release has a wheel for (PyPI, checked 2026-12-22).
+MEDIAPIPE_PIN_WHEELS = (("linux", "x86_64"), ("win32", "amd64"), ("darwin", "arm64"))
 
 logger = logging.getLogger("facet.face_blendshapes")
 
@@ -113,6 +126,73 @@ def crop_face_region(img_cv, bbox, padding=CROP_PADDING):
     return crop if crop.size else None
 
 
+def _landmarker_options(vision, base_options_cls, model_path):
+    """FaceLandmarker options shared by the scorer and :func:`probe_runtime`, so they cannot drift."""
+    return vision.FaceLandmarkerOptions(
+        base_options=base_options_cls(model_asset_path=model_path),
+        running_mode=vision.RunningMode.IMAGE,
+        num_faces=1,
+        output_face_blendshapes=True,
+        output_facial_transformation_matrixes=True,
+    )
+
+
+def _platform_tag():
+    return sys.platform, platform.machine().lower()
+
+
+def newer_than_pin_warning():
+    """What to tell the user when the installed MediaPipe is newer than :data:`MEDIAPIPE_PIN`, else None."""
+    try:
+        installed = version("mediapipe")
+    except PackageNotFoundError:
+        return None
+    if Version(installed) <= Version(MEDIAPIPE_PIN):
+        return None
+    command = (f"pip install mediapipe=={MEDIAPIPE_PIN} --no-deps" if _platform_tag() in MEDIAPIPE_PIN_WHEELS
+               else "pip uninstall mediapipe")
+    return f"{installed} is not known to be free of Google's usage-statistics uploader — run: {command}"
+
+
+@lru_cache(maxsize=None)
+def warn_once_if_newer():
+    warning = newer_than_pin_warning()
+    if warning:
+        logger.warning("MediaPipe %s", warning)
+
+
+def probe_runtime(model_path=MODEL_PATH):
+    """``(status, detail)`` for whether MediaPipe can run here; never downloads, never warns.
+
+    ``status`` is ``'missing'`` (package absent), ``'ok'`` or ``'error'`` (installed but
+    unusable: a native library such as ``libGLESv2.so.2`` the loader cannot find, a missing
+    ``absl-py``...). With the model bundle on disk a real FaceLandmarker is built and
+    closed; without it only the native library is loaded, since the bundle downloads on
+    the first face pass.
+    """
+    try:
+        import mediapipe  # noqa: F401
+    except ModuleNotFoundError as e:
+        if e.name == 'mediapipe':
+            return 'missing', 'MediaPipe is not installed'
+        return 'error', str(e)
+    except Exception as e:
+        return 'error', str(e)
+    try:
+        if os.path.exists(model_path):
+            from mediapipe.tasks.python import vision
+            from mediapipe.tasks.python.core.base_options import BaseOptions
+            landmarker = vision.FaceLandmarker.create_from_options(
+                _landmarker_options(vision, BaseOptions, model_path))
+            landmarker.close()
+            return 'ok', f"FaceLandmarker loads ({model_path})"
+        from mediapipe.tasks.python.core import mediapipe_c_bindings
+        mediapipe_c_bindings.load_raw_library()
+        return 'ok', "native library loads; the model bundle downloads on the first face pass"
+    except Exception as e:
+        return 'error', str(e)
+
+
 class BlendshapeScorer:
     """Lazy MediaPipe FaceLandmarker (IMAGE mode) mapping one face crop to scores."""
 
@@ -142,25 +222,26 @@ class BlendshapeScorer:
             if self._load_failed:
                 return False
             try:
+                warn_once_if_newer()
                 import mediapipe as mp
                 from mediapipe.tasks.python import vision
                 from mediapipe.tasks.python.core.base_options import BaseOptions
                 self._ensure_model_file()
-                options = vision.FaceLandmarkerOptions(
-                    base_options=BaseOptions(model_asset_path=self.model_path),
-                    running_mode=vision.RunningMode.IMAGE,
-                    num_faces=1,
-                    output_face_blendshapes=True,
-                    output_facial_transformation_matrixes=True,
-                )
+                options = _landmarker_options(vision, BaseOptions, self.model_path)
                 self._mp = mp
                 self._landmarker = vision.FaceLandmarker.create_from_options(options)
                 return True
             except Exception as e:
+                note_error(e)
                 self._load_failed = True
-                logger.warning(
-                    "MediaPipe blendshapes unavailable (%s); using landmark-geometry "
-                    "face scores. To enable: pip install mediapipe==0.10.35 --no-deps", e)
+                if isinstance(e, ModuleNotFoundError) and e.name == 'mediapipe':
+                    # Optional, and absent by design in the macOS app, whose users can't run pip.
+                    logger.info("MediaPipe is not installed; using landmark-geometry face scores "
+                                "(docs/FACE_RECOGNITION.md says how to add it).")
+                else:
+                    # Includes a missing dependency of an installed MediaPipe (absl-py after --no-deps).
+                    logger.warning("MediaPipe blendshapes unavailable (%s); using landmark-geometry "
+                                   "face scores. See docs/FACE_RECOGNITION.md.", e)
                 return False
 
     def analyze_face_crop(self, bgr_crop):
@@ -208,6 +289,7 @@ class BlendshapeScorer:
                 pose = pose_from_matrix(matrixes[0])
             return eyes_open, smile, names, landmarks, pose
         except Exception as e:
+            note_error(e)
             logger.debug("Blendshape scoring failed: %s", e)
             return None
 

@@ -8,6 +8,8 @@ import math
 from io import BytesIO
 
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil_full
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
+from utils.prepare_ahead import note_error
 
 
 def _ensure_pil():
@@ -67,7 +69,17 @@ def _fitted_size(width, height, size):
     return x, y
 
 
-def generate_photo_thumbnail(pil_img, size=640, quality=80):
+def rgb_profile(pil_img):
+    """The colour profile the image carries, or None when it does not describe RGB pixels.
+
+    A CMYK or gray profile stays on an image after its conversion to RGB. A damaged TIFF
+    can hold a number where the profile belongs.
+    """
+    profile = pil_img.info.get('icc_profile')
+    return profile if isinstance(profile, bytes) and profile[16:20] == b'RGB ' else None
+
+
+def generate_photo_thumbnail(pil_img, size=640, quality=80, keep_profile=False):
     """
     Generate JPEG thumbnail from PIL image.
 
@@ -75,6 +87,7 @@ def generate_photo_thumbnail(pil_img, size=640, quality=80):
         pil_img: PIL Image to create thumbnail from
         size: Maximum dimension for thumbnail (default: 640)
         quality: JPEG quality 1-100 (default: 80)
+        keep_profile: Embed the source's RGB colour profile (default: False)
 
     Returns:
         bytes: JPEG thumbnail as bytes
@@ -92,7 +105,8 @@ def generate_photo_thumbnail(pil_img, size=640, quality=80):
     else:
         thumb = pil_img.resize(final, Image.Resampling.LANCZOS, reducing_gap=2.0)
     buf = BytesIO()
-    thumb.save(buf, format="JPEG", quality=quality)
+    thumb.save(buf, format="JPEG", quality=quality,
+               icc_profile=rgb_profile(pil_img) if keep_profile else None)
     return buf.getvalue()
 
 
@@ -116,7 +130,7 @@ def padded_face_bbox(shape, bbox, padding):
     return x1, y1, x2, y2
 
 
-def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2=True):
+def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=DEFAULT_FACE_THUMBNAIL_QUALITY, use_cv2=True):
     """
     Crop face region from image with padding and resize to thumbnail.
 
@@ -124,8 +138,8 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2
         img: Image (OpenCV BGR array if use_cv2=True, PIL Image otherwise)
         bbox: Face bounding box [x1, y1, x2, y2]
         padding: Padding ratio around face (default: 0.3 = 30%)
-        size: Output thumbnail size (default: 128)
-        quality: JPEG quality 1-100 (default: 85)
+        size: Longest side of the thumbnail at most; a smaller crop is not enlarged
+        quality: JPEG quality 1-100 (default: 80)
         use_cv2: If True, input is OpenCV array; if False, input is PIL Image
 
     Returns:
@@ -145,11 +159,12 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2
             if face_crop.size == 0:
                 return None
 
-            # Resize to thumbnail size (maintain aspect ratio within square)
+            # Shrink to the maximum size, keeping the aspect ratio
             crop_h, crop_w = face_crop.shape[:2]
             scale = size / max(crop_h, crop_w)
-            new_w, new_h = int(crop_w * scale), int(crop_h * scale)
-            face_crop = cv2.resize(face_crop, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            if scale < 1:
+                new_w, new_h = max(1, int(crop_w * scale)), max(1, int(crop_h * scale))
+                face_crop = cv2.resize(face_crop, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
             # Encode as JPEG
             _, jpeg = cv2.imencode('.jpg', face_crop, [cv2.IMWRITE_JPEG_QUALITY, quality])
@@ -182,5 +197,6 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=85, use_cv2
             face_crop.save(buf, format="JPEG", quality=quality)
             return buf.getvalue()
 
-    except Exception:
+    except Exception as ex:
+        note_error(ex)
         return None

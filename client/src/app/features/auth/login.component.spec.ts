@@ -113,6 +113,15 @@ describe('LoginComponent', () => {
       expect(mockRouter.navigate).not.toHaveBeenCalled();
     });
 
+    it("should name blocked browser storage when login reports 'storage'", async () => {
+      mockAuth.login.mockResolvedValue('storage');
+
+      await component.login();
+
+      expect(component.error()).toBe('auth.storage_blocked');
+      expect(mockRouter.navigate).not.toHaveBeenCalled();
+    });
+
     it('should set error message when login throws an exception', async () => {
       mockAuth.login.mockRejectedValue(new Error('Network error'));
 

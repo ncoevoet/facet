@@ -8,6 +8,8 @@ Callers must keep source, predicates, counts and paging in one read snapshot.
 
 from dataclasses import dataclass
 
+from db.file_state import path_on_disk_sql
+
 REVIEW_FIELDS = ("star_rating", "is_favorite", "is_kept", "is_rejected")
 
 
@@ -17,7 +19,7 @@ class CollectionSource:
     params: list
 
 
-def source(columns, *, owner, multi_user, visibility_sql, visibility_params=(), collapse=True):
+def source(columns, *, owner, multi_user, visibility_sql, visibility_params=(), collapse=True, file_state=None):
     """Build an aliased photos source from trusted schema column names.
 
     Partially visible groups stay separate authorized file rows: no hidden
@@ -70,10 +72,13 @@ def source(columns, *, owner, multi_user, visibility_sql, visibility_params=(), 
         else:
             select.append(f"p.{quoted}")
     params.extend([owner, owner, owner])
-    representative = """CASE WHEN EXISTS(
-        SELECT 1 FROM logical_asset_members x WHERE x.asset_id=g.id AND x.photo_path=g.primary_path)
+    eligible = {None: '1=1', 'all': '1=1', 'on_disk': path_on_disk_sql('x.photo_path'),
+                'gone': f"NOT ({path_on_disk_sql('x.photo_path')})"}[file_state]
+    representative = f"""CASE WHEN EXISTS(
+        SELECT 1 FROM logical_asset_members x
+        WHERE x.asset_id=g.id AND x.photo_path=g.primary_path AND {eligible})
         THEN g.primary_path ELSE (
-        SELECT x.photo_path FROM logical_asset_members x WHERE x.asset_id=g.id
+        SELECT x.photo_path FROM logical_asset_members x WHERE x.asset_id=g.id AND {eligible}
         ORDER BY x.position,x.photo_path LIMIT 1) END"""
     representative_filter = f"g.id IS NULL OR p.path=({representative})" if collapse else "1=1"
     # Pin the durable primary-key lookup: stale small-table ANALYZE statistics
@@ -158,27 +163,29 @@ async def enabled_async(conn):
         await cursor.close()
 
 
-async def for_user_async(conn, user_id, *, collapse=True):
+async def for_user_async(conn, user_id, *, collapse=True, file_state='on_disk'):
     from api.config import is_multi_user_enabled
-    from api.db_helpers import get_visibility_clause
+    from api.db_helpers import get_visibility_clause, is_file_state_available
 
     cursor = await conn.execute('PRAGMA table_info(photos)')
     try:
         columns = [row[1] for row in await cursor.fetchall()]
     finally:
         await cursor.close()
+    if collapse and file_state != 'all' and not is_file_state_available(conn):
+        file_state = None
     visibility, params = get_visibility_clause(user_id)
     multi_user = is_multi_user_enabled()
     return source(columns, owner=(user_id or '') if multi_user else '', multi_user=multi_user,
-                  visibility_sql=visibility, visibility_params=params, collapse=collapse)
+                  visibility_sql=visibility, visibility_params=params, collapse=collapse, file_state=file_state)
 
 
-async def remap_candidates(conn, candidates, user_id):
+async def remap_candidates(conn, candidates, user_id, *, file_state='on_disk'):
     """Map authorized semantic hits to representatives without changing shared caches."""
     import json
     from api.routers.search import Candidates
 
-    collection = await for_user_async(conn, user_id)
+    collection = await for_user_async(conn, user_id, file_state=file_state)
     mapping = mapped_paths('SELECT value AS photo_path FROM json_each(?)')
     cursor = await conn.execute(
         f'WITH candidate_paths AS ({mapping}) '

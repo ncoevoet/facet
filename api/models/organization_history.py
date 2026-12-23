@@ -1,5 +1,6 @@
 from typing import Literal
-from pydantic import BaseModel
+
+from pydantic import BaseModel, Field
 
 
 class OrganizationChange(BaseModel):
@@ -19,6 +20,7 @@ class OrganizationEntry(BaseModel):
     # 'undo' when a revert of an action (or a redo) recorded it, 'redo' when a revert of an undo did.
     origin: Literal['action', 'undo', 'redo']
     superseded: bool
+    photos: int = Field(description='How many photos the entry changed, whatever `max_changes` returns of them.')
     changes: list[OrganizationChange]
 
 

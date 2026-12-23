@@ -5,8 +5,9 @@ from uuid import uuid4
 from PIL import Image
 import pytest
 
-from api import config, database
+from api import config, database, read_pool
 from db.schema import init_database
+from db.thumbnails import save_thumbnails
 
 
 def jpeg(color):
@@ -102,7 +103,8 @@ def legacy_crops(crops, monkeypatch):
     client, path, pid, fid, _ = crops
     source = jpeg('red') + uuid4().bytes
     with database.get_db() as conn, conn:
-        conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source, path))
+        save_thumbnails(conn, [(path, source)])
+        conn.execute('UPDATE photos SET image_width=100,image_height=100 WHERE path=?', (path,))
         conn.execute('UPDATE faces SET face_thumbnail=NULL,bbox_x1=5,bbox_y1=5,bbox_x2=50,bbox_y2=60 WHERE id=?', (fid,))
         conn.execute('UPDATE persons SET representative_face_id=? WHERE id=?', (fid, pid))
     opened = []
@@ -135,7 +137,7 @@ def test_legacy_crop_cache_tracks_current_inputs(legacy_crops, monkeypatch, chan
     assert first.status_code == 200
     if change == 'source':
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (jpeg('blue') + uuid4().bytes, path))
+            save_thumbnails(conn, [(path, jpeg('blue') + uuid4().bytes)])
     elif change == 'bbox':
         with database.get_db() as conn, conn:
             conn.execute('UPDATE faces SET bbox_x1=10 WHERE id=?', (fid,))
@@ -159,7 +161,7 @@ def test_large_crop_inputs_are_not_retained(legacy_crops, monkeypatch, oversized
     client, path, _, fid, opened, source = legacy_crops
     if oversized == 'source':
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + b'x' * (128 * 1024), path))
+            save_thumbnails(conn, [(path, source + b'x' * (128 * 1024))])
     else:
         monkeypatch.setitem(thumbnails.VIEWER_CONFIG, 'face_thumbnails', {
             **thumbnails.VIEWER_CONFIG['face_thumbnails'], 'output_size_px': 512,
@@ -173,10 +175,10 @@ def test_legacy_crop_cache_evicts_after_64_distinct_renders(legacy_crops):
     client, path, _, fid, opened, source = legacy_crops
     for index in range(65):
         with database.get_db() as conn, conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + index.to_bytes(2, 'big'), path))
+            save_thumbnails(conn, [(path, source + index.to_bytes(2, 'big'))])
         assert client.get(f'/face_thumbnail/{fid}').status_code == 200
     with database.get_db() as conn, conn:
-        conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (source + (0).to_bytes(2, 'big'), path))
+        save_thumbnails(conn, [(path, source + (0).to_bytes(2, 'big'))])
     assert client.get(f'/face_thumbnail/{fid}').status_code == 200
     assert len(opened) == 66
 
@@ -188,17 +190,19 @@ def test_person_only_sorts_when_representative_is_unavailable(crops, monkeypatch
         with database.get_db() as conn, conn:
             conn.execute('UPDATE persons SET representative_face_id=? WHERE id=?', (fid, pid))
     statements = []
-    original_connection = database.get_db_connection
+    original_open = read_pool._open
 
-    def traced_connection():
-        conn = original_connection()
+    def traced_open(path):
+        conn = original_open(path)
         conn.set_trace_callback(statements.append)
         return conn
 
-    monkeypatch.setattr(database, 'get_db_connection', traced_connection)
+    read_pool.close_read_pool()
+    monkeypatch.setattr(read_pool, '_open', traced_open)
     response = client.get(f'/person_thumbnail/{pid}')
     assert response.status_code == 200
     assert response.content == jpeg('red')  # The stored global avatar is the hidden green crop.
+    assert statements
     sorted_faces = [query for query in statements if 'ORDER BY' in query.upper() and 'faces' in query.lower()]
     assert bool(sorted_faces) is not representative_visible
 

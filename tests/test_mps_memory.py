@@ -44,6 +44,7 @@ def _make_processor(device, model_group):
     proc.pass_groups = [model_group]
     proc.restricted = True
     proc._decode_executor = None  # no scan running: the chunk decodes synchronously
+    proc.on_step = None  # no scan dialog listening for step progress
     proc.metrics = {
         'save_time': 0.0,
         'io_time': 0.0,
@@ -52,8 +53,9 @@ def _make_processor(device, model_group):
         'inference_time': 0.0,
         'passes_executed': 0,
         'model_unload_time': 0.0,
+        'kept_loaded_chunks': 0,
     }
-    proc._load_images = mock.MagicMock(return_value={})
+    proc._load_images = mock.MagicMock(return_value={'a.jpg': {}})
     proc._load_pass_models = mock.MagicMock(
         return_value={name: object() for name in model_group}
     )
@@ -87,6 +89,7 @@ class TestPerModelDeviceCacheClear:
         proc = _make_processor('cuda', model_group)
         with mock.patch('processing.multi_pass.clear_device_cache') as mock_clear:
             proc._process_chunk(['a.jpg'], 0, 1)
+        assert proc._run_model_pass.call_count == len(model_group)
         mock_clear.assert_not_called()
 
     def test_cpu_has_no_per_model_clears(self):
@@ -94,6 +97,7 @@ class TestPerModelDeviceCacheClear:
         proc = _make_processor('cpu', model_group)
         with mock.patch('processing.multi_pass.clear_device_cache') as mock_clear:
             proc._process_chunk(['a.jpg'], 0, 1)
+        assert proc._run_model_pass.call_count == len(model_group)
         mock_clear.assert_not_called()
 
     def test_mps_clears_cache_even_when_a_model_raises(self):

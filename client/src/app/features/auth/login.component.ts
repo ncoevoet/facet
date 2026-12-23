@@ -44,7 +44,7 @@ import { I18N, i18nKeys } from '../../core/i18n/keys';
             <input matInput type="password" [(ngModel)]="password" (keyup.enter)="login()" />
           </mat-form-field>
           @if (error()) {
-            <p class="text-red-400 text-sm mt-1">{{ error() }}</p>
+            <p role="alert" class="text-red-400 text-sm mt-1">{{ error() }}</p>
           }
         </mat-card-content>
         <mat-card-actions class="!px-4 !pb-4">
@@ -87,6 +87,8 @@ export class LoginComponent {
         // The rate limiter rejected the request before any password check ran.
         // Retyping "invalid" credentials here would only extend the lockout.
         this.error.set(this.i18n.t(I18N.errors.rate_limited));
+      } else if (outcome === 'storage') {
+        this.error.set(this.i18n.t(I18N.auth.storage_blocked));
       } else {
         this.error.set(this.i18n.t(I18N.auth.invalid_credentials));
       }

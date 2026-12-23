@@ -20,8 +20,7 @@ def _embedding(dim, seed):
     return rng.standard_normal(dim).astype(np.float32).tobytes()  # distinct bytes per row
 
 
-def test_mixed_dimension_seeds_do_not_raise(tmp_path, monkeypatch):
-    monkeypatch.setattr("api.db_helpers.is_photo_tags_available", lambda *a, **k: False)
+def test_mixed_dimension_seeds_do_not_raise(tmp_path):
 
     db_path = str(tmp_path / "cap.db")
     init_database(db_path)

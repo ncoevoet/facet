@@ -7,6 +7,7 @@ and load balancers.
 
 import collections
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
-from api.config import _FULL_CONFIG
+from api.config import _FULL_CONFIG, viewer_cache_ttl
 from api.database import get_async_db, get_db
 from db import DEFAULT_DB_PATH
 
@@ -76,17 +77,50 @@ class GalleryIndexStatus(BaseModel):
     total: int
 
 
+class LibraryUpgradeStatus(BaseModel):
+    """The one-time upgrade of a library from an older release (api/schema_startup.py).
+
+    Any state but ``ready``: the other routes answer 503 ``library_busy``. ``waiting`` for
+    another job to end, ``no_space`` and ``failed`` are tried again without a restart.
+    ``progress`` is a percentage, absent in a worker process that does not run the upgrade.
+    """
+    state: Literal['ready', 'waiting', 'running', 'no_space', 'failed']
+    progress: int | None
+
+
 class HealthResponse(BaseModel):
     status: Literal['ok']
     gallery_indexes: GalleryIndexStatus
+    library_upgrade: LibraryUpgradeStatus
 
 
 @router.get(LIVENESS_PATH, response_model=HealthResponse)
 def health():
-    """Liveness check — confirms the process is running, and reports the gallery
-    index build that follows an upgrade (in-process state, no database access)."""
-    from api.schema_startup import index_build_status
-    return {"status": "ok", "gallery_indexes": index_build_status()}
+    """Liveness check — confirms the process is running, and reports the library upgrade
+    and the gallery index build that follow an update (in-process state, no database access)."""
+    from api.schema_startup import index_build_status, library_upgrade_status
+    return {"status": "ok", "gallery_indexes": index_build_status(), "library_upgrade": library_upgrade_status()}
+
+
+async def _vector_readiness(conn) -> Literal["ok", "unpopulated", "not_indexed", "unavailable"]:
+    """Check the extension and index on this connection, without cached search state."""
+    try:
+        async with conn.execute("SELECT vec_version()") as cursor:
+            await cursor.fetchone()
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='photos_vec'"
+        ) as cursor:
+            has_index = await cursor.fetchone() is not None
+        if has_index:
+            async with conn.execute("SELECT 1 FROM photos_vec LIMIT 1") as cursor:
+                if await cursor.fetchone() is not None:
+                    return "ok"
+
+        # Keep readiness inexpensive on libraries where embeddings are disabled.
+        async with conn.execute("SELECT 1 FROM photos LIMIT 1") as cursor:
+            return "not_indexed" if await cursor.fetchone() is not None else "unpopulated"
+    except sqlite3.Error:
+        return "unavailable"
 
 
 @router.get("/ready")
@@ -98,7 +132,7 @@ async def ready():
     fast paths are unavailable — load balancers should keep routing traffic.
     The ``degraded`` array lists subsystems running in fallback mode so
     operators can see "did the production deploy actually wire up
-    sqlite-vec?" with one curl.
+    sqlite-vec?" with one curl. An unpopulated vector index is normal on a fresh library.
 
     Reference implementation of the get_async_db() migration pattern: the
     endpoint is fully async, opens an aiosqlite connection, runs a trivial
@@ -113,15 +147,10 @@ async def ready():
             await cursor.fetchone()
             await cursor.close()
             checks["database"] = "ok"
-            # Probe fast-path availability on the same async connection so a
-            # /ready call after a fresh restart populates the cached state
-            # before the first /api/search hits production traffic.
             try:
-                from api.routers.search import _check_vec_available, _has_fts
-                vec_ok = await _check_vec_available(conn)
-                fts_ok = await _has_fts(conn)
-                checks["vec"] = "ok" if vec_ok else "unavailable"
-                checks["fts"] = "ok" if fts_ok else "unavailable"
+                from api.routers.search import _has_fts
+                checks["vec"] = await _vector_readiness(conn)
+                checks["fts"] = "ok" if await _has_fts(conn) else "unavailable"
             except Exception:
                 logger.warning("Fast-path probe failed in /ready", exc_info=True)
     except Exception:
@@ -136,7 +165,7 @@ async def ready():
     if len(_ready_latency_samples) > _LATENCY_RING_SIZE:
         _ready_latency_samples.pop(0)
 
-    degraded = [name for name in ("vec", "fts") if checks.get(name) == "unavailable"]
+    degraded = [name for name in ("vec", "fts") if checks.get(name) in {"unavailable", "not_indexed"}]
     return {
         "status": "ready",
         "checks": checks,
@@ -328,7 +357,7 @@ def metrics(request: Request):
         # huge positive (it's roughly wall-clock time) which the `ttl - …`
         # then clamps to 0.
         if _stats_cache:
-            ttl = max(0.0, float(_FULL_CONFIG.get("viewer", {}).get("cache_ttl_seconds", 3600)))
+            ttl = max(0.0, viewer_cache_ttl())
             now_wall = time.time()
             ages = [max(0.0, ttl - (e["expires"] - now_wall)) for e in _stats_cache.values()]
             gauge(

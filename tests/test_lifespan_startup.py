@@ -39,7 +39,7 @@ from facet import LIBRARY_JOB_MAINTENANCE, LibraryLock
 GALLERY_INDEXES = (
     'idx_gallery_aggregate', 'idx_gallery_date_desc', 'idx_date_asc_cover',
     'idx_gallery_category', 'idx_gallery_camera', 'idx_star_rating_path',
-    'idx_gallery_iaa_asc', 'idx_stats_categories', 'idx_post_scan',
+    'idx_gallery_iaa_asc', 'idx_stats_columns', 'idx_post_scan',
 )
 
 
@@ -93,10 +93,13 @@ def _ready_change_token(db_path, seconds=5.0):
     """A busy first read has not attached the sentinel to the WAL yet."""
     deadline = time.monotonic() + seconds
     while True:
+        # Judge the deadline before the read: a slow read (or a slow release in a
+        # test's side effect) must still be followed by one more attempt.
+        expired = time.monotonic() >= deadline
         token = db_change_token(db_path)
         if not token.startswith("x"):
             return token
-        assert time.monotonic() < deadline, "change-token sentinel stayed busy"
+        assert not expired, "change-token sentinel stayed busy"
         time.sleep(0.01)
 
 
@@ -595,3 +598,14 @@ def test_shutdown_closes_sentinels_before_the_final_checkpoint(tmp_path):
         with TestClient(create_app()):
             assert calls == []
     assert calls == ["close_sentinels", "checkpoint"]
+
+
+def test_the_idle_model_timer_lives_as_long_as_the_server(tmp_path):
+    def timers():
+        return [t for t in threading.enumerate() if t.name == "idle-model-release"]
+
+    before = timers()
+    with _patched_server(_make_db(tmp_path)):
+        with TestClient(create_app()):
+            assert len(timers()) == len(before) + 1
+        assert timers() == before

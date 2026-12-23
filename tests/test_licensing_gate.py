@@ -246,6 +246,65 @@ class TestLoaderLayer:
         assert a is b
         assert built == [('mini', 'cpu')]
 
+    @pytest.mark.parametrize('device', ['cuda', 'cpu', 'mps'])
+    @pytest.mark.parametrize('commercial_mode', [False, True])
+    def test_both_qrealign_names_are_one_entry_in_the_ram_cache(self, manager, device, commercial_mode):
+        built, unloaded, ram_gb = [], [], [64]
+
+        class Stub:
+            def __init__(self, size, device):
+                built.append(self)
+
+            def load(self):
+                return self
+
+            def unload(self):
+                unloaded.append(self)
+
+        manager.device, manager.keep_in_ram, manager.ram_cache_reserve_gb = device, 'auto', 4.0
+        manager._parked_gb, manager._cpu_plan = {}, None
+        manager._memory_provider = lambda: SimpleNamespace(available=ram_gb[0] * 1024 ** 3)
+        names = ('qrealign', 'qrealign_quality')
+        with mock.patch.object(licensing, 'is_commercial', lambda *a, **k: commercial_mode), \
+                mock.patch.object(licensing, 'require', lambda *a, **k: None), \
+                mock.patch('models.qrealign_native.QReAlignNativeScorer', Stub):
+            parked = manager.is_cacheable_model('qrealign')
+            # A pass each: the second name finds what the first one left.
+            for name in names:
+                manager.load_model_only(name)
+                manager.unload_model(name, reclaim=False)
+            assert len(built) == (1 if parked else 2)
+            assert list(manager._cpu_cache) == (['qrealign'] if parked else [])
+            assert manager.ram_cache_claim_gb(names) == (
+                0 if parked else manager.get_model_ram('qrealign'))
+
+            # One pass, and no room left once the model is parked.
+            unloaded.clear()
+            for name in names:
+                manager.load_model_only(name)
+            manager.unload_model('qrealign', reclaim=False)
+            ram_gb[0] = 6
+            manager.unload_model('qrealign_quality', reclaim=False)
+            assert len(unloaded) == (0 if parked else 1)
+            assert list(manager._cpu_cache) == (['qrealign'] if parked else [])
+
+    def test_qrealign_quality_is_resident_when_qrealign_is_parked(self, manager):
+        manager._cpu_cache = {'qrealign': object()}
+        assert manager.is_resident_or_cached('qrealign_quality')
+
+    def test_a_cpu_pass_with_both_qrealign_names_is_charged_one_model(self, manager):
+        manager._cpu_plan = [['qrealign', 'qrealign_quality']]
+        assert manager._cpu_cache_peak_gb({'qrealign'}) == manager.get_model_ram('qrealign')
+
+    def test_a_next_use_of_qrealign_quality_keeps_qrealign_cached(self, manager):
+        order = manager._eviction_order(['qrealign', 'liqe'], ['qrealign_quality', 'liqe'])
+        assert order == ['liqe', 'qrealign']
+
+    def test_unload_all_keeps_qrealign_cached_under_its_other_name(self, manager):
+        manager.models, manager._cpu_cache = {}, {'qrealign': object()}
+        manager.unload_all(keep_cached=('qrealign_quality',))
+        assert list(manager._cpu_cache) == ['qrealign']
+
     def test_build_face_analyzer_refuses(self, commercial, poison):
         from models.model_manager import build_face_analyzer
         with pytest.raises(LicenceError):
@@ -439,7 +498,7 @@ SWALLOW_SITES = [
     ('processing/batch_processor.py', '_process_batch'),
     ('processing/scorer.py', 'score_photo_from_pil'),
     ('processing/scorer.py', 'process_single_photo'),
-    ('faces/processor.py', '_worker_thread_extract'),
+    ('faces/processor.py', 'run'),  # Worker exceptions surface at future.result().
     ('facet.py', '_run_scan_pipeline'),
 ]
 
@@ -794,19 +853,22 @@ class TestNullHonestFaces:
 # Numeric-domain correction: ISO 6400 now reaches the existing compensation,
 # +0.5*log2(6400/800) = +1.5 sharpness at weight .04, so the default
 # sample gains .06. Other sample values/categories and strict equality remain.
+# Leading lines no longer raise comp_score: outside the portrait categories the composition input
+# loses .30 * 1.77 * 1.0 = .531, so landscape and no_face (weight .11) lose .05841 and default
+# (weight .18) loses .09558.
 GOLDEN_SAMPLES = [
     dict(aesthetic=7.2, face_count=1, face_quality=6.5, eye_sharpness=7.0, face_sharpness=6.0,
          face_ratio=0.22, is_group_portrait=0, is_blink=0, isolation_bonus=1.4, comp=6.1,
          tags='portrait,person', iso=200, f_stop=1.8, want=(6.985, 'portrait')),
     dict(aesthetic=5.5, face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0,
          face_ratio=0, is_group_portrait=0, is_blink=0, isolation_bonus=1.0, comp=7.5,
-         tags='landscape,mountain', iso=100, f_stop=8.0, want=(6.424743333333333, 'landscape')),
+         tags='landscape,mountain', iso=100, f_stop=8.0, want=(6.366333333333333, 'landscape')),
     dict(aesthetic=8.8, face_count=5, face_quality=7.1, eye_sharpness=6.2, face_sharpness=5.5,
          face_ratio=0.3, is_group_portrait=1, is_blink=1, isolation_bonus=1.0, comp=5.0,
          tags='group,people', iso=800, f_stop=4.0, want=(3.6820000000000004, 'group_portrait')),
     dict(aesthetic=3.1, face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0,
          face_ratio=0, is_group_portrait=0, is_blink=0, isolation_bonus=1.0, comp=4.2,
-         tags='', iso=6400, f_stop=None, want=(3.928913333333333, 'default')),
+         tags='', iso=6400, f_stop=None, want=(3.833333333333333, 'default')),
     dict(aesthetic=9.4, face_count=2, face_quality=8.2, eye_sharpness=8.5, face_sharpness=7.7,
          face_ratio=0.08, is_group_portrait=0, is_blink=0, isolation_bonus=2.1, comp=8.0,
          tags='street,city', iso=400, f_stop=2.0, want=(8.395, 'portrait')),
@@ -1194,11 +1256,11 @@ class TestNativeQRealignDtype:
         assert QReAlignNativeScorer('mini', device='cpu', dtype='bfloat16').dtype == 'bfloat16'
 
     @staticmethod
-    def _passes_membership_gate(name):
+    def _passes_membership_gate(name, device='cpu'):
         from types import SimpleNamespace
         from models.model_manager import ModelManager
         # keep_in_ram='always' returns True right after the membership gate.
-        stub = SimpleNamespace(keep_in_ram='always', device='cpu', _cpu_plan=None,
+        stub = SimpleNamespace(keep_in_ram='always', device=device, _cpu_plan=None,
                                CPU_CACHEABLE_MODELS=ModelManager.CPU_CACHEABLE_MODELS)
         return ModelManager._can_cache_to_ram(stub, name)
 
@@ -1206,10 +1268,12 @@ class TestNativeQRealignDtype:
         assert self._passes_membership_gate('qrealign')
         assert self._passes_membership_gate('qrealign_quality')
 
-    def test_qrealign_is_not_ram_cacheable_in_default_mode(self):
+    def test_default_mode_caches_qrealign_only_where_a_cached_model_leaves_the_card(self):
         licensing.set_policy(licensing.MODE_DEFAULT)
-        assert not self._passes_membership_gate('qrealign')
-        assert not self._passes_membership_gate('qrealign_quality')
+        for name in ('qrealign', 'qrealign_quality'):
+            assert self._passes_membership_gate(name, 'cuda')
+            assert not self._passes_membership_gate(name, 'cpu')
+            assert not self._passes_membership_gate(name, 'mps')
 
 
 class TestUpgradeDbIqaStep:
@@ -1232,16 +1296,32 @@ class TestUpgradeDbIqaStep:
 
 
 class TestRefusedPassExit:
-    def test_a_pass_that_processed_nothing_exits_nonzero(self):
-        tree = ast.parse((ROOT / 'facet.py').read_text(encoding='utf-8'))
-        run_scan = next(n for n in ast.walk(tree)
-                        if isinstance(n, ast.FunctionDef) and n.name == '_run_scan_pipeline')
-        guards = [n for n in ast.walk(run_scan)
-                  if isinstance(n, ast.If) and ast.unparse(n.test) == 'processed == 0']
-        assert guards, "no `processed == 0` guard after run_single_pass"
-        assert any(isinstance(c, ast.Call) and getattr(c.func, 'id', '') == 'exit'
-                   and ast.unparse(c.args[0]) == '1'
-                   for g in guards for c in ast.walk(g))
+    def test_a_pass_that_processed_nothing_exits_nonzero(self, tmp_path, monkeypatch):
+        from PIL import Image
+
+        import facet
+        from db.connection import get_connection
+        from db.schema import init_database
+        from tests.test_still_image_formats import _FakeFacet
+
+        db = str(tmp_path / 'scan.db')
+        init_database(db)
+        photo = tmp_path / 'one.jpg'
+        Image.new('RGB', (8, 8)).save(photo)
+        # Keep the real pass dispatcher: commercial mode refuses TOPIQ before loading it.
+        monkeypatch.setenv('FACET_LICENSING_MODE', 'commercial')
+        monkeypatch.setattr('processing.scorer.Facet', _FakeFacet)
+        monkeypatch.setattr('models.model_manager.ModelManager', lambda config: object())
+        monkeypatch.setattr('plugins.init_global_plugin_manager', lambda **kwargs: None)
+        monkeypatch.setattr(sys, 'argv', ['facet.py', str(photo), '--db', db, '--pass', 'quality-iaa'])
+
+        with pytest.raises(SystemExit) as result:
+            facet.main()
+        assert result.value.code == 1
+        with get_connection(db, row_factory=False) as conn:
+            assert conn.execute('SELECT mode, status, job_status FROM scan_runs').fetchall() == [
+                ('pass:quality-iaa', 'failed', 'failed'),
+            ]
 
 
 # ---------------------------------------------------------------------------
@@ -1273,7 +1353,7 @@ _NO_FACE = dict(
     results=dict(face_count=0, face_quality=0, eye_sharpness=0, face_sharpness=0, face_ratio=0,
                  face_confidence=0, is_blink=0, is_group_portrait=0, isolation_bonus=1.0,
                  raw_eye_sharpness=0, face_details=[], tags='landscape,mountain'),
-    stored=dict(aesthetic=7.2, aggregate=7.199743333333334, category='landscape',
+    stored=dict(aesthetic=7.2, aggregate=7.141333333333334, category='landscape',
                 scoring_model='topiq', quality_score=7.2, topiq_score=7.2, face_count=0,
                 face_quality=0.0, eye_sharpness=0.0, face_sharpness=0.0, face_ratio=0.0,
                 face_confidence=0.0, is_blink=0, is_group_portrait=0, isolation_bonus=1.0,

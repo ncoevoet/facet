@@ -4,6 +4,7 @@ Every DB here is a temp file built with init_database; no test touches a
 library DB or any photo file.
 """
 
+import contextlib
 import gc
 import hashlib
 import json
@@ -108,6 +109,17 @@ def test_fetch_decisive_pairs_separates_ties(eval_db):
     pairs, n_ties = me.fetch_decisive_pairs(conn)
     conn.close()
     assert len(pairs) == 4 and n_ties == 1  # skip rows are neither
+
+
+def test_ro_connection_opens_a_path_with_uri_characters(tmp_path):
+    folder = tmp_path / "50%20 #1"
+    folder.mkdir()
+    db = folder / "library.db"
+    with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE t (x)")
+    with contextlib.closing(ec.ro_connection(str(db))) as conn:
+        assert [row["name"] for row in conn.execute("SELECT name FROM sqlite_master")] == ["t"]
+    assert [entry.name for entry in tmp_path.iterdir()] == [folder.name]
 
 
 def test_ro_connection_cannot_write(eval_db):

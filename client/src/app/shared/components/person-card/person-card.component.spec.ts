@@ -2,6 +2,7 @@ import { Component, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { I18nService } from '../../../core/services/i18n.service';
 import { PersonCardComponent, Person } from './person-card.component';
+import { PERSON_FALLBACK_SRC } from '../../directives/face-fallback.directive';
 
 /* eslint-disable @angular-eslint/component-selector */
 @Component({
@@ -40,6 +41,14 @@ describe('PersonCardComponent', () => {
   function getCard(): PersonCardComponent {
     return fixture.debugElement.children[0].componentInstance as PersonCardComponent;
   }
+
+  it('shows the person icon in the same <img> when the face picture fails', () => {
+    const img = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    img.dispatchEvent(new Event('error'));
+
+    expect(img.getAttribute('src')).toBe(PERSON_FALLBACK_SRC);
+    expect(img.alt).toBe('Alice');
+  });
 
   it('double-clicking the card opens the person photos', () => {
     const emitted: number[] = [];

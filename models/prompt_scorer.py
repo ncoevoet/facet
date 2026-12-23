@@ -10,27 +10,27 @@ guard — so each classifier only layers its own gating / priors on top.
 
 import numpy as np
 
+from models.tagger import encode_vocabulary
 from utils.embedding import bytes_to_normalized_embedding
 
 
-def build_prompt_matrix(encode_fn, clip_model, model_name, backend, device,
+def build_prompt_matrix(name, clip_model, model_name, backend, device,
                         embedding_dim, labels, vocab, template):
     """Encode each label's prompts into one matrix row per prompt.
 
-    ``encode_fn`` is the text-tower encoder (injected so each classifier's own
-    module-level ``encode_text_prompts`` — the monkeypatch target in tests — is
-    the one that runs). Returns ``(prompt_matrix, label_idx)`` where
+    ``name`` names the file that keeps the vectors between runs
+    (``models.tagger.encode_vocabulary``). Returns ``(prompt_matrix, label_idx)`` where
     ``prompt_matrix`` is ``(P, embedding_dim)`` float32 (``(0, embedding_dim)``
     when no label carries prompts) and ``label_idx`` maps each row back to its
     index in ``labels``, so pooling can fold the per-prompt cosines back to a
     label.
     """
+    prompts = [(li, [template.format(desc=d) for d in vocab[label]])
+               for li, label in enumerate(labels) if vocab.get(label)]
+    encoded = encode_vocabulary(clip_model, model_name, backend, device, name,
+                                [texts for _, texts in prompts]) if prompts else []
     vectors, label_idx = [], []
-    for li, label in enumerate(labels):
-        prompts = [template.format(desc=d) for d in vocab.get(label, [])]
-        if not prompts:
-            continue
-        emb = encode_fn(clip_model, model_name, backend, device, prompts)
+    for (li, _), emb in zip(prompts, encoded):
         emb = emb.detach().cpu().numpy().astype(np.float32)
         for row in emb:
             vectors.append(row)

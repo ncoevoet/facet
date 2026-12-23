@@ -15,6 +15,7 @@ call; (3) mint a 60-second JWT whose role/edition MATCH the effective level.
 import asyncio
 import inspect
 import logging
+import os
 from dataclasses import dataclass
 from datetime import timedelta
 from types import MappingProxyType
@@ -24,14 +25,17 @@ from urllib.parse import quote
 import httpx
 from pydantic import ValidationError
 
+from api.access_key import ACCESS_KEY_ENV, ACCESS_KEY_HEADER
 from api.agent import tokens
 from api.agent.live_updates import LIVE_SINK_OVERRIDE
 from api.auth import create_access_token
+from api.types import FILTER_OPTIONS_OVERFLOW_HEADER
 
 logger = logging.getLogger(__name__)
 
 INTERNAL_BASE_URL = "http://facet.internal"
 INTERNAL_JWT_SECONDS = 60
+_FILTER_OPTIONS_PROBED = frozenset(f"filter_options.{kind}" for kind in ("cameras", "lenses", "tags", "persons"))
 
 
 @dataclass(frozen=True)
@@ -52,7 +56,8 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "import_ai_edit": RouteSpec("POST", "/api/photo/ai_edits/import", "edition", write=True),
     "update_photo_stack": RouteSpec("PUT", "/api/stacks/{stack_id}", "edition", write=True),
     "unstack_photos": RouteSpec("DELETE", "/api/stacks/{stack_id}", "edition", write=True),
-    "undo_photo_stack": RouteSpec("POST", "/api/organization_history/{entry_id}/revert", "edition", write=True),
+    "list_changes": RouteSpec("GET", "/api/organization_history", "edition"),
+    "undo_change": RouteSpec("POST", "/api/organization_history/{entry_id}/revert", "edition", write=True),
     "thumbnail": RouteSpec("GET", "/thumbnail", "readonly"),
     "possible_faces": RouteSpec("GET", "/api/person/{person_id}/possible_faces", "readonly"),
     "similar_photos": RouteSpec("GET", "/api/similar_photos/{path}", "readonly"),
@@ -98,9 +103,27 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "batch_manual_tags": RouteSpec("POST", "/api/photos/batch_manual_tags", "edition", write=True),
     "clear_junk": RouteSpec("POST", "/api/photo/clear_junk", "edition", write=True),
     "assign_faces": RouteSpec("POST", "/api/persons/{person_id}/assign_faces", "edition", write=True),
+    "photo_faces": RouteSpec("GET", "/api/photo/faces", "readonly"),
+    "person_faces": RouteSpec("GET", "/api/person/{person_id}/faces", "readonly"),
+    "rename_person": RouteSpec("POST", "/api/persons/{person_id}/rename", "edition", write=True),
+    "hide_person": RouteSpec("POST", "/api/persons/{person_id}/hide", "edition", write=True),
+    "unhide_person": RouteSpec("POST", "/api/persons/{person_id}/unhide", "edition", write=True),
+    "create_person": RouteSpec("POST", "/api/persons", "edition", write=True),
+    "unassign_faces": RouteSpec("POST", "/api/faces/unassign", "edition", write=True),
+    "merge_persons": RouteSpec("POST", "/api/persons/merge", "edition", write=True),
+    "delete_person": RouteSpec("POST", "/api/persons/{person_id}/delete", "edition", write=True),
+    "saved_places": RouteSpec("GET", "/api/places", "edition"),
+    "set_location": RouteSpec("POST", "/api/photos/batch_gps", "edition", write=True),
+    "set_capture_dates": RouteSpec("POST", "/api/photos/capture_date/apply", "edition", write=True),
+    "reset_location": RouteSpec("DELETE", "/api/photo/gps", "edition", write=True),
+    "reset_capture_date": RouteSpec("DELETE", "/api/photo/capture_date", "edition", write=True),
     "set_caption": RouteSpec("PUT", "/api/caption", "edition", write=True),
     "export_metadata": RouteSpec("POST", "/api/export/sidecars", "edition", write=True),
     "create_album": RouteSpec("POST", "/api/albums", "edition", write=True),
+    "get_album": RouteSpec("GET", "/api/albums/{album_id}", "readonly"),
+    "album_picks": RouteSpec("GET", "/api/albums/{album_id}/picks", "edition"),
+    "update_album": RouteSpec("PUT", "/api/albums/{album_id}", "edition", write=True),
+    "delete_album": RouteSpec("DELETE", "/api/albums/{album_id}", "edition", write=True),
     "album_add_photos": RouteSpec("POST", "/api/albums/{album_id}/photos", "edition", write=True),
     "album_remove_photos": RouteSpec("DELETE", "/api/albums/{album_id}/photos", "edition", write=True),
     "cull_apply": RouteSpec("POST", "/api/cull/apply", "edition", write=True),
@@ -136,10 +159,12 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     # The background recompute: returns after the spawn, so a slow job can never read as outcome_unknown.
     "recompute_start": RouteSpec("POST", "/api/scan/recompute", "edition", write=True),
     "recompute_status": RouteSpec("GET", "/api/scan/recompute_status", "edition"),
-    # The same two routes with ``dry_run=true``: nothing is written, so a timeout is a
-    # plain upstream error rather than ``outcome_unknown``.
+    # Previews of the write routes above: nothing is written, so a timeout is a plain
+    # upstream error rather than ``outcome_unknown`` and no tab is told to refresh.
     "cull_apply.preview": RouteSpec("POST", "/api/cull/apply", "edition"),
     "delete_photos.preview": RouteSpec("POST", "/api/photo/delete", "edition"),
+    "set_location.preview": RouteSpec("POST", "/api/photos/batch_gps", "edition"),
+    "set_capture_dates.preview": RouteSpec("POST", "/api/photos/capture_date/preview", "edition"),
 })
 
 
@@ -241,7 +266,14 @@ class InternalClient:
             if not text or any(part in (".", "..") for part in text.split("/")):
                 return err("invalid_input",
                            "A path argument may not be empty or contain '.' or '..' segments"), None, resolved
-        headers = {}
+        # The answer never leaves this process, so compressing it would only cost time.
+        headers = {"Accept-Encoding": "identity"}
+        # The macOS app's access gate wraps the whole app, so this in-process request passes it too.
+        access_key = os.environ.get(ACCESS_KEY_ENV)
+        if access_key:
+            headers[ACCESS_KEY_HEADER] = access_key
+        if tool in _FILTER_OPTIONS_PROBED and (query or {}).get("query"):
+            headers[FILTER_OPTIONS_OVERFLOW_HEADER] = "1"
         claims = resolved.jwt_claims()
         if claims is not None:
             jwt_token = create_access_token(claims, expires_delta=timedelta(seconds=INTERNAL_JWT_SECONDS))
@@ -286,6 +318,8 @@ class InternalClient:
             return _status_to_error(response.status_code, detail)
         if self._allowlist[tool].write:
             await self._notify_write(resolved, tool, json, body)
+        if tool in _FILTER_OPTIONS_PROBED and response.headers.get(FILTER_OPTIONS_OVERFLOW_HEADER) == "1":
+            return ok(body, truncated=True)
         return ok(body)
 
     async def call_bytes(

@@ -9,24 +9,21 @@ scan_runs row is recorded 'interrupted'.
 """
 
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 import facet
-from config import ScoringConfig
 from db import get_connection
 from db.schema import init_database
 
 
 class _FakeFacet:
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
-
-    def filter_unscanned_paths(self, paths):
-        return set(paths)
 
     def commit(self):
         pass
@@ -63,7 +60,8 @@ def test_keyboard_interrupt_skips_post_processing(tmp_path, monkeypatch):
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _RaisingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
     monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
 
     monkeypatch.setattr("processing.scorer.process_bursts", _spy("process_bursts"))
@@ -78,7 +76,7 @@ def test_keyboard_interrupt_skips_post_processing(tmp_path, monkeypatch):
 
     with pytest.raises(SystemExit) as exc_info:
         facet.main()
-    assert exc_info.value.code == facet.INTERRUPTED_EXIT_CODE
+    assert exc_info.value.code == 130  # Status observed by the supervising process.
 
     assert calls["process_bursts"] == 0
     assert calls["run_tagging"] == 0

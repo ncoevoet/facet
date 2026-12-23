@@ -176,7 +176,7 @@ The header, **Find a filter**, the smart-album notice and the filename search st
 
 The numeric count beside **Filters** includes every active criterion, including unavailable metrics. A range counts once. **Reset filters** appears beside the collection chips even for a single active criterion; the drawer does not duplicate it. **X** closes the drawer.
 
-In the Review popover, the decision and each set (for example Duplicates) is one row showing its current value (such as Hidden, Shown or Only these) that opens a menu of choices, each with a one-line explanation. A row left on its default value does not count toward the tab or header badge. *Only* and *Hidden* exclude each other. While a decision is chosen, Rejected is locked, and its tooltip says why. A **Star Rating** row opens a menu (Any, 1★ and up through 5★ and up, 0 stars). Below it, the labelled **Favorites Only** and **Monochrome Only** checkboxes have tooltips. On the Quality, Technical and Subject tabs, hovering a setting's name explains what is scored and by which model, and the Review controls have tooltips too.
+In the Review popover, the decision and each set (for example Duplicates) is one row showing its current value (such as Hidden, Shown or Only these) that opens a menu of choices, each with a one-line explanation. A row left on its default value does not count toward the tab or header badge. *Only* and *Hidden* exclude each other. While a decision is chosen, Rejected is locked, and its tooltip says why. A **Star Rating** row opens a menu (Any, 1★ and up through 5★ and up, 0 stars). Below it, the labelled **Favorites Only** and **Monochrome Only** checkboxes have tooltips. On the Quality, Technical and Subject tabs, hovering a setting's name explains what is scored and by which model, and the Review controls have tooltips too. **Files** shows photos still on disk (the default), only the photos whose file Facet trashed or moved or that you marked as gone, or all of them.
 
 ### Primary Filters
 
@@ -213,8 +213,8 @@ Some range filters match only photos that have a value, so even a filter startin
 
 ### Composition Patterns
 
-Filter by the 8 patterns SAMP-Net detects (from `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filter by the 8 patterns SAMP-Net detects (from `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sorting
@@ -229,11 +229,13 @@ The sort button in the header (and mobile toolbar) shows the current sort's icon
 
 Shutter speeds sort by duration, so `1/250` and `0.004` are equal. Missing or invalid values sort last in either direction.
 
+**Date Added** sorts by when Facet first scanned a photo, so a new import comes first in descending order whatever its capture date. A rescan, even with `--force`, keeps it. A photo you moved yourself comes back as a new one unless you run [`--relink-photos`](RELINK.md). Photos already in the library when you upgrade have no date until a scan rewrites them (they then take the time of their previous scan), and sort last in either direction. Until at least one photo has a date, the option is left out of the sort menu. Inside an album it reads **Date Added to Library**, because it is not when the photo joined the album. Shared-album links neither show this date nor sort by it. Only list view shows the added date; grid cards keep showing the capture date.
+
 Sortable columns by group (from `viewer.sort_options`):
 
 | Group | Columns |
 |-------|---------|
-| **General** | Aggregate Score, Aesthetic, Quality Score, Date Taken, Star Rating, Aesthetic (IAA), LIQE Score, Q-ReAlign (Aesthetic), DeQA, Aesthetic v2.5 (the last three appear once a photo has that score) |
+| **General** | Aggregate Score, Aesthetic, Quality Score, Date Taken, Date Added, Star Rating, Aesthetic (IAA), LIQE Score, Q-ReAlign (Aesthetic), DeQA, Aesthetic v2.5 (the last three appear once a photo has that score) |
 | **Face Metrics** | Face Quality, Face Quality (IQA), Eye Sharpness, Face Sharpness, Face Ratio, Face Count |
 | **Technical** | Tech Sharpness, Contrast, Noise Level |
 | **Color** | Color Score, Saturation |
@@ -244,7 +246,7 @@ Sortable columns by group (from `viewer.sort_options`):
 
 ### My Taste
 
-Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`.
+Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`. The accuracy is measured only on choices whose photos were left out of the training, together with the other frames of their bursts. The badge appears once My Taste scores exist and says when there are too few such choices to measure it. If a retraining does not beat the current scoring by at least 2 percentage points, only this accuracy changes: the My Taste scores you have stay until a later training replaces them.
 
 Controlled by `viewer.features.show_my_taste` (default: `true`). Ranker status: `GET /api/ranker/status`.
 
@@ -282,6 +284,8 @@ Use **Review status → Needs review** in the gallery to work through undecided 
 **Dismiss all** closes every current notice for this tab without changing filters, review decisions or the saved queue. Cards open and close with a short animation, disabled when reduced motion is requested. A square checkbox and outline identify selected photos; a thin green line along the bottom edge identifies kept photos. Hover it for **Kept**; the same label is available to screen readers.
 
 ## Gallery Features
+
+If a dialog or the mobile actions sheet fails to load, try the action again. If the viewer was updated while the tab was open, save any pending edits and reload the page to get the current version.
 
 ### Manual photo stacks
 
@@ -334,7 +338,7 @@ Open the count badge or a stacked photo to browse permitted members in the photo
 - Category badge
 - Right-click (or Shift+F10) opens the [context menu](#multi-select--bulk-actions)
 
-Photo-detail metrics use EXIF, Quality, Composition, Technical and Histogram tabs. The last tab is remembered. A chart button beside each finite score opens its distribution on demand, marks the current photo, and switches between your visible library and the current category. These scopes ignore gallery filters and exclude photos you cannot access. Failed reads offer Retry. Shared-album viewers do not expose library distribution controls.
+Photo-detail metrics use EXIF, Quality, Composition, Technical and Histogram tabs. The last tab is remembered. A chart button beside each finite score opens its distribution on demand, marks the current photo, and switches between your visible library and the current category. These scopes ignore gallery filters and exclude photos you cannot access. Failed reads offer Retry. Shared-album viewers do not expose library distribution controls. The EXIF tab also shows the 35 mm equivalent focal length, exposure compensation, flash (fired or did not fire), white balance, metering mode, image dimensions with megapixels, file size, folder, artist and copyright; it appears when the photo has camera EXIF or a recorded file size. The detail page's summary line includes the lens, and its sidebar lists the albums that contain the photo (manual and smart, only those you may open; hidden when albums are disabled). Clicking the folder copies its path. On an existing library the new fields stay empty until `python facet.py --backfill-exif-meta` (or a forced rescan with `--force`) runs. Shared-album links leave out the artist and copyright.
 
 **Collection sidebar.** On wide screens (1280 px and up), a photo that is in the gallery's loaded collection (outside Timeline navigation) shows those photos in a sidebar on its left, in the same filters and sort. Click a thumbnail to open it; with a thumbnail focused, `↑`/`↓` open the previous or next photo (one photo per key, in one or two columns), and Home/End open the first/last photo in the visible section. `←`/`→` there behave as on the rest of the page. **Load more** fetches the next page. Drag the divider, or focus it and use Left/Right, Home and End, to resize it: one photo per row when narrow, two when wide. The chevron collapses it. The sidebar never changes the gallery's filters, selection or the Back destination. For large loaded collections, use Previous loaded photos and Next loaded photos to move between sections.
 
@@ -342,7 +346,7 @@ Photo-detail sets show and count every file, including both files of a grouped R
 
 ### Multi-Select & Bulk Actions
 
-Select photos using the selection controls or Space; Shift+Click selects a range on desktop. On a phone, tap Select before tapping photos, and Cancel to leave selection mode. The contextual bar names its targets and offers Clear and Compare; editing access adds Keep/Reject and other write actions. On desktop, **Actions** opens a menu at most two levels deep: Select all and Invert; then **Review** (favorite, reset decision, 1–5 stars, Clear rating), **Add to Album**, **Mark as a set**, **Edit metadata** (capture date, location, tags) and **Download**, a submenu of download types when darktable profiles exist; then Stack photos, Copy filenames, Export to editor, Cull to folder and refresh; last, Remove from Facet and Delete. Without editing access it holds only selection, download and Copy filenames. A command the selection cannot drive, such as Delete on a whole-view selection, stays listed but disabled, and its tooltip says why. On phones, Actions opens the action sheet. Read-only commands retain their ordinary access controls.
+Select photos using the selection controls or Space; Shift+Click selects a range on desktop, in Select mode. On a phone, tap Select before tapping photos, and Cancel to leave selection mode. The contextual bar names its targets and offers Clear and Compare; editing access adds Keep/Reject and other write actions. On desktop, **Actions** opens a menu at most two levels deep: Select all and Invert; then **Review** (favorite, reset decision, 1–5 stars, Clear rating), **Add to Album**, **Mark as a set**, **Edit metadata** (capture date, location, tags) and **Download**, a submenu of download types when darktable profiles exist; then Stack photos, Copy filenames, Export to editor, Cull to folder and refresh; last, Remove from Facet and Delete. Without editing access it holds only selection, download and Copy filenames. A command the selection cannot drive, such as Delete on a whole-view selection, stays listed but disabled, and its tooltip says why. On phones, Actions opens the action sheet. Read-only commands retain their ordinary access controls.
 
 The comparison thumbnail strip identifies the reference and lets you choose a candidate directly. The active pane is highlighted independently. Remove from comparison changes this view only, never Keep/Reject or the gallery selection; Restore returns removed photos. One remaining photo stays inspectable. Grid cards with details fit the entire photo into a uniform 4:3 frame; Mosaic keeps justified aspect-ratio rows.
 
@@ -364,7 +368,7 @@ The selection bar counts selected photos outside the loaded tiles; batch actions
 - **Download** — download the selected photos
 - Clear the selection with Escape or the Clear button. Changing the filters, search or album also clears it, with a notice, so no hidden selection stays the target of an action. Changing only the sort keeps it.
 
-Double-click a photo to open it.
+Click a photo to open it. To select, press **Select** in the toolbar (or press Space on a focused photo): in Select mode a click toggles a photo and Shift+Click selects a range. Select mode ends when you cancel it, when a batch action (Keep, Reject, rating, album, cull…) finishes and clears the selection, or when the filters, search or album change. A mode started by selecting directly also ends when the last photo is deselected.
 
 **Context menu.** Right-click a photo, or focus it and press Shift+F10 / the Menu key.
 
@@ -383,6 +387,8 @@ Rating offers Set or Clear. Manual tags offer Add, Remove, Replace and Clear; un
 
 Inspection belongs to the displayed photo, independently of the selected batch. AI assessments, personal stars, Keep/Reject and a group's suggested best are separate. Missing measurements say Unavailable; zero is a valid measurement. Rendition labels report the decoded image and dimensions, with loading, failure and Retry states. Magnification and the loupe inspect displayed pixels, not RAW sensor data. Histogram provenance distinguishes stored renders from thumbnail estimates. Stored face/subject crops can help manual inspection; unavailable or ambiguous correspondence leaves manual framing available. Linking movement is not subject alignment.
 
+In **User menu → Display**, turn off **Show image source information** to hide the source name and pixel dimensions on the photo page. Zoom and Fit remain available as floating controls at the bottom right, without a separate row beneath the image. Loading status, failures and Retry remain visible. This preference is on by default and is saved in this browser.
+
 On the opened-photo page, the inspector starts with the review controls, without a title or a rule above them: Keep/Undecided/Reject, then the rating stars with the favorite button on the same row. The three decision segments have visible labels and indicate the current state. The image readout offers **−**, **Fit** and **+** controls; Fit also ends an active pan. Previous/Next buttons step through the current gallery collection and load another page when needed, including when the current collection entry is a stack cover. The stack strip browses within a stack; `←`/`→` continue into the collection at its boundaries. On phones, the filename can wrap and face-box settings are in **More**.
 
 Collection arrows and the position indicator remain available on every stack member, using the loaded stack cover’s collection position. `←`/`→` browse the stack, then continue through the collection at the first or last member. When the gallery shows one frame of a burst, bracket, panorama or duplicate group, the same keys step through the group's frames in the order of its strip, then continue through the collection; a frame the gallery hides keeps the collection position of the frame it shows. When the gallery lists several frames of the group, or the photo is in a stack, the collection order is used instead. On wide screens (1024 px and up), `↑`/`↓` skip the set and move to the previous or next photo of the collection or Timeline. The Photo details panel is laid out like the gallery's details panel: the review controls, the date line and the description fields, then the EXIF, Quality, Composition, Technical and Histogram tabs; Ready remains available to screen readers without adding visual text.
@@ -393,7 +399,7 @@ On phones, the photo filename has its own full-width row, up to two lines. Very 
 
 When a comparison image is zoomed in, a small overview shows the whole photo with a red box marking the visible region. The box follows panning and zooming, including linked panes, and disappears at Fit.
 
-Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
+Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit the page shows a render of up to 1920 px; the full-size image loads when you zoom in, or at once on a screen that has room for more pixels and for a GIF, WebP or AVIF, which can be animated. On an HDR screen, the full-size image of a JPEG replaces the render as soon as it has loaded. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
 
 Enlarged inspection reserves touch drags for panning; Fit restores normal page scrolling. Pan bounds follow the fitted image in each direction, so every edge is reachable at high magnification and zooming out keeps the image within bounds. Long captions and person names wrap within the inspector.
 
@@ -428,7 +434,9 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 **Cull to folder…** on the bulk-action bar (edition mode) copies keeps, or moves/trashes rejects, to a target folder. Trash means the OS trash, never a permanent delete, and needs `viewer.cull.allow_trash`.
 
 - **Every run starts as a dry run.** You see a preview before anything is written; move/trash run only with an explicit `dry_run=false`.
-- The preview lists the exact affected files, 24 per page, with thumbnails and filenames. Click an image to enlarge it. XMP sidecars and unavailable images remain listed. Cancel to change photo decisions; changing an option requires a new preview. The trash confirmation states the number of files, including enabled companions.
+- The preview shows one tile per photo, newest capture first, 24 per page: thumbnail, filename, capture date, AI score, category, size and how many companion files go with it. Above the tiles are the number of photos, the number of files and their total size. Click a photo to enlarge it beside its details and every file the action touches; the arrow buttons or the ←/→ keys step through the photos. On a move or trash, **Undo reject**, on a tile or in the enlarged view, moves that photo back to Undecided and refreshes the preview without it; **Reject again** in the message that follows takes that back. Changing an option requires a new preview. The trash confirmation states the number of files, including enabled companions.
+- **Photos already gone from disk** are counted in their own box. **Mark as gone** hides them from the gallery and from later previews; their decisions keep training My Taste. A photo is marked when the library folder it belongs to (its scan directory) is there and not empty, even if you emptied or deleted its own subfolder; a photo on an unplugged drive is left alone.
+- **Trashed or moved photos stay in the library.** Their rows and decisions are kept for My Taste, and each card shows **In Trash**, **Moved** or **Gone**. The gallery, smart albums and the culling darkroom leave them out; the **Files** row in the Review tab shows them again (On disk, Gone from disk, All; Gone from disk and All include rejected photos). A scan that finds the file again, or [relinking](RELINK.md) a moved file, clears the mark. Sidebar counts, folders, the timeline, the map, memories, search and statistics leave them out too, so their numbers match the gallery. For a logical RAW/JPEG photo, On disk and Gone from disk each use a matching file when one is available. The chosen primary stays the same.
 - **The server picks the files from each photo's own state.** Copy acts only on keeps, move/trash only on rejects. Anything else is reported as `excluded_by_state`. The client cannot hand over a list of files to delete.
 - **Companions are opt-in.** Rejecting a JPEG does not take its RAW unless you tick **Include companion RAW / XMP** (`include_companions`).
 - **Companion safety also applies to Delete.** With companions enabled, preview and apply refuse the whole request before any changes if a companion belongs to a hidden indexed photo or the file inventory is unavailable, linked or ambiguous. Inspect the files or disable companions to act only on the selected photos.
@@ -459,7 +467,7 @@ A filter-scoped cull follows the same filter rules as the gallery, Photo Type in
 - **Scope.** The named file only by default. **Include companion RAW / XMP** (`include_companions`) and **Include sequence siblings** (`include_sequence_siblings`) widen it, as in Cull to folder. Both default off.
 - **Bracket base exposures are protected.** A bracket's base frame (`sequence_ev_offset = 0`) is refused (`refused_bracket_lead`) unless you include siblings; then the whole bracket goes together. A deleted panorama lead promotes a surviving sibling.
 - **Partial results.** Each path is reported separately. A refused bracket lead does not stop the rest. A file whose trash attempt failed (`errors`) keeps its row.
-- **Files already missing from disk.** **Also remove library entries whose file is already missing from disk** (on by default) removes those rows too, reported as `removed_missing`. Unchecked, they come back in `skipped` with their rows kept. A path outside the scan directories, or in a missing or empty folder (an offline volume), always stays in `skipped`. Use `--cleanup-missing-photos` to sweep a whole library.
+- **Files already missing from disk.** **Also remove library entries whose file is already missing from disk** (on by default) removes those rows too, reported as `removed_missing`. Unchecked, they come back in `skipped` with their rows kept. A path outside the scan directories, or in a missing or empty folder (an offline volume), always stays in `skipped`. Use `--cleanup-missing-photos` to hide every missing photo in the library, or add `--purge` to remove their rows.
 
 Response fields and status codes: [API.md](API.md).
 
@@ -470,12 +478,12 @@ Response fields and status codes: [API.md](API.md).
 - **Hide Details** — hide metadata on cards (grid mode only)
 - **Thumbnail shape** — square crop (the default) or the photo's original ratio for the detail-less tiles; greyed while Mosaic is active, which already keeps the ratio, or while details are shown.
 - **Tooltip** — how photo details appear: **Side panel** (default), **Hover**, **Click** or **Off**.
-  - The side panel shows full details in the right-hand drawer, laid out like photo detail. Under **Panel activation**, choose **Hover**, **Click**, or **Hover or click** (default). Choose a click-enabled option for touch screens. The panel opens on the first photo you hover, click or move the keyboard cursor to, so until then the grid keeps the full width. It keeps the last photo when the cursor leaves the grid.
-  - Clicking a photo holds the panel on it until you press **Deselect** (which also deselects the photo and closes the panel). **Escape** does the same and clears the selection. When its photo leaves the results (a re-sort or a filter), the panel stays open, empty until the next photo enters it.
+  - The side panel shows full details in the right-hand drawer, laid out like photo detail. Under **Panel activation**, choose **Hover**, **Click**, or **Hover or click** (default). Choose a click-enabled option for touch screens; the click applies only in Select mode, outside it a tap opens the photo. The panel opens on the first photo you hover, click or move the keyboard cursor to, so until then the grid keeps the full width. It keeps the last photo when the cursor leaves the grid.
+  - In Select mode, clicking a photo holds the panel on it until you press **Deselect** (which also deselects the photo and closes the panel). **Escape** does the same and clears the selection. When its photo leaves the results (a re-sort or a filter), the panel stays open, empty until the next photo enters it. Outside Select mode a click opens the photo and does not move the panel.
   - A **Why this score?** icon button at the end of the panel's AI score line opens the score explainer (the critique dialog) for the photo the panel holds.
   - The panel shares the drawer with the filters; opening the filters hides it. It needs a viewport at least 1280px wide. Where the panel cannot dock, a saved **Side panel** setting shows its details in the floating bubble instead, and **Escape** closes it.
-  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and one EXIF line.
-  - Below 768px, **Hover** is disabled unless already selected; resizing preserves the saved trigger. **Hover** is disabled on touch devices as well, here and under **Panel activation**, since a tap cannot hover.
+  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and one EXIF line. The **Click** bubble appears only in Select mode; on phones, where tooltips are off while selecting, it is unavailable, so use Hover or Panel there.
+  - Below 768px, **Hover** is disabled unless already selected; resizing preserves the saved trigger. **Hover** is disabled on touch devices as well, here and under **Panel activation**, since a tap cannot hover. Under **Panel activation**, the click part of **Click** and **Hover or click** applies only in Select mode.
 - **Customize card buttons** — reorder and show/hide the buttons on a card's hover row. Nine actions are available: find similar, why-this-score, write metadata, assign a face, open the duplicate group, burst group, bracket/panorama set or photo stack, and open the photo page. Group buttons appear only on photos in such a group. Duplicate-group and photo-stack buttons are on by default; the others are opt-in. Saved per browser.
 - **Hide Blinks** — hide photos with detected blinks
 - **Blinks Only / Duplicates Only** — show only blinked photos, or every member of each duplicate group. The hide toggles are suspended for that view.
@@ -490,7 +498,7 @@ Response fields and status codes: [API.md](API.md).
 
 Click **Similar** on a photo and choose a mode:
 
-- **Visual** (default) — pHash similarity (70%) + CLIP/SigLIP similarity (30%). When two photos share only one of the two signals, it counts at full weight; photos sharing neither are never listed. All matches above the threshold are returned, page by page. If the photo has neither signal, rescan it with `--force` (a plain `python facet.py <dir>` skips processed files).
+- **Visual** (default) — pHash similarity (30%) + CLIP/SigLIP similarity (70%). When two photos share only one of the two signals, it counts at full weight; photos sharing neither are never listed. All matches above the threshold are returned, page by page. If the photo has neither signal, rescan it with `--force` (a plain `python facet.py <dir>` skips processed files).
 - **Color** — histogram intersection (70%) + saturation distance (10%) + luminance distance (10%) + monochrome bonus (10%). Pre-filters by monochrome flag and saturation range.
 - **Person** — photos with the same person(s), by `person_id` when available, otherwise face embedding similarity.
 
@@ -602,7 +610,7 @@ Saving, editing or removing a manual face updates the photo’s face boxes and p
 
 The legacy `viewer.performance.face_cache_size` setting is ignored and can be removed.
 
-**Objects.** The same editor can mark an object instead: choose **Object**, draw the box, type a label (for example "birthday cake") and save. Objects show as blue labelled boxes on the photo, the gallery search finds them by label, and assistants can read them (`GET /api/photo/objects`, or the `objects` field of the `get_photo` tool) to know which region is meant. Marks are always drawn by you, never detected automatically: they tell an assistant where to act, for example a box labelled "remove" on one of three bottles in a shot. An object is never a face: it does not touch detection, clustering, people or face scores.
+**Objects.** The same editor can mark an object instead: choose **Object**, draw the box, type a label (for example "birthday cake") and save. Objects show as blue labelled boxes on the photo, the gallery search finds them by label, and assistants can read them (`GET /api/photo/objects`, or the `objects` field of the `get_photo` tool) to know which region is meant. Marks are always drawn by you, never detected automatically: they tell an assistant where to act, for example a box labelled "remove" on one of three bottles in a shot. An object is never a face: it does not touch detection, clustering, people or face scores. If the face and object overlays fail to load, each has its own labeled retry button on the photo. Retrying one does not reload the other; the face retry is hidden when face boxes are **Off**.
 
 ## Scan Trigger
 
@@ -613,10 +621,12 @@ Start a scan from the browser. The Scan button appears when **both** hold:
 
 On an open single-user install (empty `viewer.edition_password`, the default), nobody can scan from the browser. Exception: under `viewer.trusted_local_editing`, a trusted-local browser session, or a local assistant with a Full-editing token, can scan without `show_scan_button` or an edition password.
 
-The empty gallery offers **Scan photos to get started**. **Scan for new photos** is also available in the global navigation area at every width. Both open the scan launcher:
+The empty gallery offers **Scan photos to get started**. When this page cannot start a scan, a single-user install shows the command to run instead, for Docker and for an install without it, and a button to unlock editing if that is all that is missing. **Scan for new photos** is also available in the global navigation area at every width. Both open the scan launcher. An empty gallery opened while a scan the viewer started is running (from another tab, or from the macOS app's menu bar) opens it by itself, showing that scan (one run with `facet.py` in a terminal is not shown):
 
-- Pick a directory from the list and start the scan.
-- Live progress and output lines stream into the dialog. The gallery refreshes when the scan ends.
+- Pick a folder from the list (its name first, its full path below) and start the scan. When only one folder is configured it is already selected.
+- While it runs, the dialog shows the three stages of a scan (**Find**, **Analyze**, **Organize**), what the current step is doing in plain words ("Finding the main subject"), how many photos the scan holds and how many are done, and roughly how long the analysis has left (the Organize stage has no estimate). Above the steps, the photos the scan has added to the library fill a small panel as they arrive, newest first, so a long first scan shows your library taking shape (a rescan of photos already in the library leaves it empty); it steps aside while the technical log is open and holds still when the system asks for reduced motion. The raw output lines are folded under **Technical log**, which keeps the newest line in view and opens by itself when a scan fails.
+- **Run in background** closes the dialog without stopping the scan; **Stop scan** stops it.
+- The gallery refreshes when the scan ends, and a message says how many new photos were added.
 - The scan runs `facet.py` in the background; one scan at a time.
 - The directory list combines each user's `directories`, shared directories, `path_mapping` targets and `viewer.scan_directories`. Seed `viewer.scan_directories` (e.g. `/data/photos`) so single-user and Docker installs have a target.
 
@@ -626,7 +636,7 @@ To rescore existing photos without scanning new files, use `POST /api/scan/recom
 
 ## Semantic Search
 
-Type a query like "sunset over mountains" and get matching photos. Ranking blends CLIP/SigLIP embedding similarity (70%) with FTS5 BM25 text matching on captions and tags (30%).
+Type a query like "sunset over mountains" and get matching photos. Ranking adds CLIP/SigLIP embedding similarity and FTS5 BM25 text matching (captions, tags, file name, camera and lens). The best text match counts as much as a fixed amount of similarity, set for each model, so a photo that very clearly shows the subject can come before one that only has the word in its file name. When a word of the search looks like a file name, a camera or lens model or a date (`IMG_0412`, `85mm`, `2024`), every text match comes before the picture matches. An exact manual tag always comes first.
 
 - **Requirements.** Photos need stored `clip_embedding` data (computed during scoring). Run `database.py --rebuild-fts` to enable the caption/tag text part.
 - **Model.** Uses the active VRAM profile's embedding model (SigLIP 2 for 12gb/16gb/24gb, CLIP ViT-L-14 for legacy/8gb), or whichever of `models.clip`/`clip_legacy` matches the stored embeddings (see [CONFIGURATION.md](CONFIGURATION.md)).
@@ -639,7 +649,7 @@ Type a query like "sunset over mountains" and get matching photos. Ranking blend
 - **Selection.** Select all covers only the loaded photos; whole-view scope is not available here.
 - Controlled by `viewer.features.show_semantic_search` (default: `true`).
 
-Results report `similarity` (the blended score) and `embedding_similarity` (the raw cosine tested against the threshold, absent on text-only hits). Gallery parameters `semantic_q`, `semantic_threshold` and `sort=relevance` are documented in [API.md](API.md).
+Results report `similarity` (the ranking score: it orders one result list, can be above 1 and is not comparable between searches or models) and `embedding_similarity` (the closeness of the picture to the search from 0 to 1, the raw cosine tested against the threshold; absent on text-only hits). Gallery parameters `semantic_q`, `semantic_threshold` and `sort=relevance` are documented in [API.md](API.md).
 
 ## Albums
 
@@ -654,6 +664,8 @@ Create albums and add photos from the gallery with multi-select. Albums support:
 - Custom cover photo
 - Custom ordering
 - Browse album contents at `/album/:albumId`
+
+The album menus in Scenes and Culling list all your manual albums, most recently updated first. Smart albums stay out of these menus.
 
 ### Smart Albums
 
@@ -670,7 +682,7 @@ An album can carry a scoring context that decides which category wins for its ph
 - Photos added to a manual album later inherit the context. New matches of a smart album do not; set the context again.
 - **Clear context** (not the same as choosing `default`) removes the stamp. A photo still in another album with a context gets that context instead.
 - Facet can suggest a context from the album's dominant narrative moment (via each context's `suggest_from_moments`). It writes nothing until you confirm.
-- Run a recompute (`POST /api/scan/recompute`) for the new context to change stored categories.
+- Run a recompute (`POST /api/scan/recompute`) for the new context to change stored categories. Closing the dialog stops its progress checks, not the recompute running on the server.
 
 Endpoints and response counts: [API.md](API.md#albums).
 
@@ -688,7 +700,7 @@ See [Portfolio Export configuration](CONFIGURATION.md#portfolio-export). Endpoin
 
 ### Photo Sharing
 
-Share albums through tokenized links. Viewing a shared album needs no login.
+Share albums through tokenized links. Viewing a shared album needs no login. If the browser refuses to copy a link, the dialog reports the failure and leaves the link visible for manual copying.
 
 | Action | How To |
 |--------|--------|
@@ -797,7 +809,7 @@ python facet.py --extract-gps    # Extract GPS lat/lng from EXIF into database
 
 New photos get their coordinates during scoring.
 
-Open `/map`. Controlled by `viewer.features.show_map` (default: `true`). Map backgrounds come from OpenStreetMap and need an internet connection, even in the installed app.
+Open `/map`. Controlled by `viewer.features.show_map` (default: `true`). The default OpenStreetMap background needs an internet connection, even in the installed app; a same-origin self-hosted source does not. With `viewer.map_tile_url` configured, a **Map source** button on the map switches between OpenStreetMap and your self-hosted tiles (the choice is stored per browser, and the same switch appears above the location dialog's map). OpenStreetMap plots the WGS-84 coordinates EXIF GPS carries exactly, which matters inside mainland China where commercial basemaps shift pins by the GCJ-02 datum. In dark mode the tiles are shown inverted, so the map matches the theme.
 
 ### Saved places and manual GPS
 
@@ -833,13 +845,14 @@ Use **Address or business → Search online** to look up a place with Photon (Op
 The location dialog (one photo, or **Set location** for a selection or a whole album view) also takes points from Google Maps. Nothing is saved until you click **Save** (or preview and apply a batch), as with any other point.
 
 - **Pick on Google Maps** opens Google Maps in a new tab at the current pin, else at the first geotagged photo of the selection, else at the map's centre. Find the spot there and copy it.
+- **Open in OpenStreetMap** opens openstreetmap.org at the same point, with a marker on the coordinates — the fuller basemap inside mainland China, plotted on the same WGS-84 the GPS coordinates carry.
 - **Google Maps link or coordinates**: paste, then press Enter or click **Go to point**. The pin moves to the point for you to check. Accepted:
   - the pair Google copies when you right-click the map, e.g. `32.6064, -116.3239` (a space instead of the comma works too);
   - degrees, minutes, seconds such as `32°36'23.0"N 116°19'26.0"W`;
   - a full Google Maps URL. The dropped pin (`!3d…!4d…`) wins over a `q=`, `query=`, `ll=` or `center=` value, which wins over the `@lat,lon` view centre;
   - a short link (`maps.app.goo.gl/…`, `goo.gl/maps/…`). The browser cannot open these, so the viewer follows the redirect (`POST /api/geo/resolve_maps_link`, edition only).
 - The short-link lookup only requests `maps.app.goo.gl`, `goo.gl`, `maps.google.com`, `www.google.com` and `google.com` over HTTPS, at public addresses only, at most 5 redirects within 5 seconds, and never reads a page body. Any other host is refused without a request. Links are not logged.
-- Facet uses no Google API, API key or Google map tiles: Google's terms do not allow its tiles inside another map, so the dialog's map stays OpenStreetMap.
+- Facet uses no Google API, API key or Google map tiles: Google's terms do not allow its tiles inside another map, so the dialog's map is never Google's — it stays OpenStreetMap, or shows the operator's self-hosted tiles when `viewer.map_tile_url` is configured.
 
 ## Capsules
 
@@ -854,10 +867,12 @@ Facet generates capsules from your library:
 - **Seasonal Palette** — photos grouped by season + year
 - **Golden Collection** — top 1% by aggregate score
 - **Color Story** — visually similar groups via CLIP embedding clustering
-- **This Week, Years Ago** — extended "On This Day" across ±3 days
+- **This Week, Years Ago** — "On This Day" extended to the Monday-to-Sunday calendar week
 - **Location** — geotagged photo clusters with place names
 - **Favorites** — favorited photos grouped by year and season
 - **Dimension-based** — by camera, lens, category, composition pattern, focal length range, time of day, star rating, and combinations
+
+Photos you have rejected never appear in a capsule: not as its cover, not in its slideshow and not in an album saved from it. In multi-user mode, each user's own rejections count.
 
 ### Slideshow
 
@@ -866,11 +881,12 @@ Click a capsule card to start a slideshow:
 - **Auto-chaining** — when a capsule ends, a card previews the next one
 - **Shuffle & resume** — photos are shuffled; your position is kept per capsule
 - **Adaptive grouping** — portrait photos are shown side by side to fit the screen
-- **Save as album** — keep any capsule as an album
+- **Save as album** — keep any capsule as an album: a dialog asks for its name, filled with the title shown
+- **Controls** — Space pauses and resumes, ← → go back or forward, F toggles fullscreen and Esc closes. Move the pointer to show the bottom bar: its slider sets 1–15 seconds per photo (a slide of side-by-side portraits lasts that long per photo). The browser remembers the duration for every slideshow, including the gallery's and shared albums'.
 
 ### Freshness
 
-Capsules rotate on a schedule (default: 24 hours). **Regenerate** in the header refreshes them now.
+Capsules are rebuilt on a schedule (default: once a week, 168 hours, turning over on Monday) and when the viewer starts. **Regenerate** in the header refreshes them now. Open a capsule again to play its refreshed photos. Photos that were trashed, moved or marked missing never fill a capsule. Between two rebuilds the list's counts and covers follow what you can still open, and a capsule left with fewer photos than it needs is not listed.
 
 ### Reverse Geocoding
 
@@ -896,7 +912,7 @@ Browse by directory at `/folders`.
 
 The filter sidebar's **Folder** section has **Choose folder…**, a picker that walks the tree. Applying it restricts the gallery to that folder **and its subfolders**. It shows as a chip, combines with other filters, survives a reload (`path_prefix` URL parameter) and saves into smart albums.
 
-It narrows the photo grid only. Sidebar dropdowns, type counts, statistics, timeline, map and search stay library-wide.
+It narrows the photo grid, the type counts and the camera, lens, tag, person, composition pattern and colour lists of the sidebar, which then show what the folder holds. List numbers count all photos of the folder, before the hide toggles, as the library numbers do; type counts follow the hide toggles. A person is offered when you can see enough of their photos in the whole library (`min_photos_for_person`) and at least one is in the folder. Statistics, timeline, map, search and sliders stay library-wide.
 
 ## GPS Filter Dialog
 
@@ -947,6 +963,8 @@ Download photos from photo detail or the selection bar. The per-photo download m
 
 A newly added RAW companion can take up to five minutes to appear in this menu.
 
+Downloading several selected photos — in the gallery or a shared album — shows a notification with the running count, a progress bar and **Cancel**, then a message once the last file is saved. A photo that fails (a darktable render error, a file gone from disk) is skipped and counted, and the rest still download. A lost connection or session, or three failures in a row (a revoked shared link, a server that is down), stops the batch instead. The final message waits for an **Undo** offer still on screen rather than replacing it.
+
 **Saliency-aware social crop.** With `viewer.features.show_social_export` on (default `true`) and edition unlocked, the photo detail download bar has a **Social crop** menu. It lists `social_export.presets` (square 1:1, portrait 4:5, story 9:16 by default). Choosing one downloads a full-resolution JPEG cropped to that aspect and centered on the subject. The subject comes from the BiRefNet subject box (`photos.subject_bbox`, from `--recompute-saliency`), else the detected faces, else the center. The menu tooltip shows which was used (`saliency` / `faces` / `center`).
 
 Endpoints: [API.md — Download](API.md#download).
@@ -961,11 +979,11 @@ An empty keeper draft disables Confirm in both the contact sheet and darkroom; c
 
 During a confirmation countdown, the captured keeper set cannot be edited; Undo restores editing. With no keepers, ordinary Confirm is disabled and explains why. Reject entire group remains a separate confirmation flow.
 
-The culling page (`/culling`, edition mode) groups near-identical shots so you keep the best of each and reject the rest. Pick the keeper(s) in each group; confirming rejects the others. Confirms are deferred and can be undone (see [Undo](#undo)).
+The culling page (`/culling`, edition mode) groups near-identical shots so you keep the best of each and reject the rest. Pick the keeper(s) in each group; confirming rejects the others. A photo you already kept (**Kept**) starts kept in every group, so confirming never rejects it unless you deselect it. Confirms are deferred and can be undone (see [Undo](#undo)).
 
 **Granularity** (the first toolbar control) chooses how photos are grouped:
 
-- **All** (default) — bursts and similar groups merged.
+- **All** (default) — bursts and similar groups merged. Frames of an exposure bracket or panorama are never in it (see **Keep-whole sets**).
 - **Bursts** — photos shot close together in time.
 - **Similar** — photos that look alike whatever their time, by CLIP/SigLIP similarity. A slider sets how strict (lower finds looser look-alikes). A scene larger than `similarity_groups.max_group_size` is split at a stricter threshold instead of dropped, and a card that shows fewer photos than its group holds says "N of M photos shown".
 - **Look-alikes** — a second look at near-duplicates the other views leave out. Facet scores *pairs* of photos from three signals: how alike they look (the stored image embeddings), near-identical content (the perceptual hash, which catches re-saves and resizes) and how close in time they were taken (on the same camera). It also reads photos that were already reviewed or sit inside a burst, so a new shot that resembles an earlier keeper finally meets it: the earlier keeper starts out kept and the card says "one kept earlier". Each card lists its evidence ("96% alike · 10 s apart · same camera"). A frame of a bracket or panorama set is never paired (those sets are kept whole), and pairs that share a burst or whose photos are both already decided are left out; each photo appears in one pair, strongest match first. Nothing here is automatic: there is no auto-cull, sort or threshold, and confirming a pair works like confirming a similar group.
@@ -974,9 +992,9 @@ The culling page (`/culling`, edition mode) groups near-identical shots so you k
 - **Panoramas** — sweeps found by [`--detect-panoramas`](COMMANDS.md), in capture order, middle frame marked.
 - **HDR panoramas** — panorama sweeps with an exposure spread past `hdr_min_span_stops`. A tripod HDR set first appears under **Exposure brackets** and moves here (as `hdr_panorama`) once the panorama pass recognizes the sweep. If it never does, it stays a bracket.
 
-**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas are not part of **All**. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
+**Keep-whole sets.** Exposure brackets, Panoramas and HDR panoramas have feeds of their own. Their frames never appear in All, Bursts, Similar or Scenes, even when the set was shot in the same burst as other photos, and confirming one of those groups never keeps or rejects a set frame. A photo left alone in such a burst joins **Similar** instead. Every frame starts kept and confirming records no comparison pairs. Double-click ("keep only this one") does nothing there. These feeds ignore the gallery's `hide_*` toggles and show every frame. To drop flanking exposures, use auto-cull's bracket trimming (below).
 
-A group left with fewer than 2 frames after already-rejected photos are removed is dropped from the feed.
+A group left with fewer than 2 frames after already-rejected photos are removed is dropped from the feed. In **Bursts**, the frame left over joins **Similar** instead, as does the one frame of a burst that falls inside the album you are culling.
 
 **Sorting.** The **sort mode** (easiest first, most redundant, best, most recent, needs comparisons, **oldest first**) sits beside the granularity, with an arrow button that reverses it. Oldest first also orders photos *inside* each group by capture time, which suits brackets and pans.
 
@@ -984,8 +1002,9 @@ Granularity, sort and category persist in `localStorage`. Controls that don't ap
 
 **Frame size.** Frames are sized to the width available. A group of up to four sits in one row; a larger group flows into a grid of frames at least 224 px wide. On phones the frames stack, one per row. Every frame shows the whole photo, uncropped.
 
-**Trash all rejects (to OS trash).** This toolbar button previews every rejected photo visible to you across the library, hidden frames included. It ignores album, date and gallery filters. **Apply** sends the files to the OS trash on the Facet machine. Unlike **Delete**, library rows and decisions stay, for My Taste.
+**Trash all rejects (to OS trash).** This toolbar button previews every rejected photo visible to you across the library, hidden frames included. It ignores album, date and gallery filters. **Apply** sends the files to the OS trash on the Facet machine. Unlike **Delete**, library rows and decisions stay, for My Taste; the trashed photos are marked **In Trash** and leave the gallery and the darkroom.
 
+- The preview works like [Cull to folder](#cull-to-folder)'s: **Undo reject** takes a photo back out, and **Mark as gone** hides rejected photos whose file is already missing. **Review all rejects in the gallery** opens the gallery on every rejected photo, frames of sets included.
 - Needs edition access, `viewer.cull.allow_trash` and trash support.
 - Capped at 10,000 photos. For more, use Show Rejected Only in the gallery, narrow by date or album, and use Cull to folder → Trash rejects in batches. Turn off group-hiding filters to include every rejected frame.
 - Companion RAW/XMP files are opt-in.
@@ -997,7 +1016,7 @@ Granularity, sort and category persist in `localStorage`. Controls that don't ap
 
 **Scoped culling.** Narrow the darkroom with URL parameters: `?group_by=scene` for scenes, `?album=<id>` for an album, `?from=&to=` for a capture-time window (EXIF text or ISO dates such as `2026-06-01`). A banner shows the scope with **Exit scene**. Bursts that cross the window's edge still show all their frames.
 
-**Date range.** The **date range** button (icon `date_range`) offers **Last 7 days**, **Last 30 days**, **This year**, **Last year**, **Custom range...** and **All dates**. Dates show as dd/MM/yyyy.
+**Date range.** The **date range** button (icon `date_range`) offers **Last 7 days**, **Last 30 days**, **This year**, **Last year**, **Custom range...** and **All dates**. Dates are written the way the viewer's language writes them (English `1 Jul 2026`).
 
 - It combines with the album scope. Photos without a capture date drop out of a dated range.
 - Presets resolve when picked, so a bookmarked "Last 7 days" is a fixed window.
@@ -1098,6 +1117,7 @@ A **read-only** view of the library as chronological scenes, in story order with
 
 - A new scene starts when more than `scenes.gap_minutes` pass between shots (widened on sparse shoots). Very long runs are split.
 - Open **Scenes** in the main nav for the whole library, or an album's **Display scenes of this album** action in the Albums grid; a picker switches albums. The nav item follows `viewer.features.show_scenes`.
+- Browser Back and Forward restore the selected album. If the first page fails to load, use **Retry** to fetch it again without changing albums.
 - Each scene has an edition-only **Cull this scene** button that opens [Culling](#culling) on that scene (`/culling?group_by=scene&album=&from=&to=`). Once every group of the scene is confirmed, Culling moves on to the next scene in this list and names it; after the last one it returns here. A failed confirm stays on the scene.
 - With narrative moments computed, each scene is titled by its main moment, and `scenes.split_on_moment_change` can split a run where the moment changes.
 - Scenes smaller than `scenes.min_size` are omitted; at most `scenes.max_photos` photos load.
@@ -1140,7 +1160,7 @@ Controlled by `viewer.features.show_junk_sweep` (default: `true`).
 
 ## Pairwise Comparison Mode
 
-Rank photos by judging two at a time; the votes feed weight tuning. Open `/compare` (Compare button in the header). Requires a non-empty `edition_password` (single-user) or `admin`/`superadmin` role (multi-user).
+Rank photos by judging two at a time; the votes feed weight tuning. Open `/compare` (Compare button in the header). Requires a non-empty `edition_password` (single-user) or `admin`/`superadmin` role (multi-user). The page opens on the **Weights** tab.
 
 ### A/B Compare tab
 
@@ -1187,7 +1207,7 @@ Categories are checked in ascending `priority` order; the first match wins. See 
 - **Global priority** — reorder the base evaluation order.
 - **Scoring contexts** — presets (`default`, `action_stage`, `party_event`, `portrait_session`, `wildlife`, `landscape`, `motorsport`) that promote some categories and exclude others, without changing the global order. Edit any non-`default` preset in the **Scoring Context** tab: drag (or move up/down) the promoted categories, toggle exclusions, save. A category listed in both wins as excluded. `label_key` and `suggest_from_moments` are not editable here. Assign a context per album (see [Scoring Context](#scoring-context)) or per photo (below).
 
-Neither rescores photos by itself. Afterwards, run a recompute (`POST /api/scan/recompute`) and watch `GET /api/scan/recompute_status`. A scan or recompute already running from a terminal blocks a new one from the viewer. With `normalization.per_category` on, one recompute may not fully converge — see [Normalization](CONFIGURATION.md#normalization) and [Reordering the global priority](CONFIGURATION.md#reordering-the-global-priority).
+Neither rescores photos by itself. Afterwards, run a recompute (`POST /api/scan/recompute`) and watch `GET /api/scan/recompute_status`. Leaving the view stops its progress checks, not the recompute running on the server. A scan or recompute already running from a terminal blocks a new one from the viewer. With `normalization.per_category` on, one recompute may not fully converge — see [Normalization](CONFIGURATION.md#normalization) and [Reordering the global priority](CONFIGURATION.md#reordering-the-global-priority).
 
 **Category collisions** (`GET /api/stats/categories/overlap`) shows which higher-priority category is capturing a category's photos. Per category it lists **Assigned**, **Matches filters** (if evaluated alone) and **Captured by higher priority** (`matched - assigned`, floored at 0). **Top colliding pairs** ranks categories by shared photos. The `default` catch-all is left out, since it matches everything.
 
@@ -1249,8 +1269,8 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | `Space` | Select / deselect the focused photo |
 | `Ctrl+A` / `Cmd+A` | Select all — the whole filtered view from an empty selection, otherwise the loaded photos |
 | `Escape` | Clear selection (in side-panel mode, also releases the held photo) / close filter drawer |
-| `Shift+Click` | Range-select photos between last selected and clicked |
-| `Double-click` | Open photo |
+| `Click` | Open photo (toggle selection in Select mode) |
+| `Shift+Click` | Range-select photos between last selected and clicked, in Select mode |
 | `Shift+F10` / `Menu` | Open the context menu of the focused photo card (right-click does the same) |
 | `1`–`5` | Rate the focused photo 1–5 stars (edition mode) |
 | `K` | Keep the focused photo (edition mode) |
@@ -1310,7 +1330,7 @@ Smart photo frames, Home Assistant dashboards and ImmichFrame / Immich-Kiosk sty
 | Endpoint | Returns | Cache |
 |----------|---------|-------|
 | `GET /api/frame/photos?token=&count=` | `{photos: [{id, caption?, date_taken?, width, height}]}` — `count` capped at `frame.max_count` (default 100), defaults to `frame.count` (20) | — |
-| `GET /api/frame/image/{id}?token=&max_edge=` | the photo JPEG — original downscaled to `max_edge` (capped by `frame.max_edge`, default 1920), or the stored thumbnail if the original is unreachable | long immutable |
+| `GET /api/frame/image/{id}?token=&max_edge=` | the photo JPEG — original downscaled to `max_edge` (capped by `frame.max_edge`, default 1920, and by the cap the id was minted with), or the stored thumbnail if the original is unreachable | long immutable |
 | `GET /api/frame/next?token=` | one random curated JPEG, different on every call — for simple frames and Home Assistant | `no-store` |
 
 ### Generating a token
@@ -1349,7 +1369,7 @@ camera:
 
 Add the camera to a Picture Glance / Picture Entity card to get a self-updating photo frame.
 
-For an **ImmichFrame-style** client that runs its own slideshow, poll `GET /api/frame/photos?token=…&count=30` for ids, then fetch each `GET /api/frame/image/{id}?token=…&max_edge=1920`. Ids are stable and images are cached long-term, so each photo downloads once.
+For an **ImmichFrame-style** client that runs its own slideshow, poll `GET /api/frame/photos?token=…&count=30` for ids, then fetch each `GET /api/frame/image/{id}?token=…&max_edge=1920`. An id changes only when the photo's preview or `frame.max_edge` changes, and images are cached long-term, so each photo downloads once.
 
 ## Phone Auto-Upload
 
@@ -1395,7 +1415,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after.
+`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after. Without `watchdog`, as in the Docker image, or with the viewer on another machine, `--watch` finds it at its next listing of the folders, within 10 minutes ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuration
 
@@ -1487,7 +1507,7 @@ Raise `min_photos_for_person` to hide persons with few photos from the filter dr
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1536,7 +1556,7 @@ The HTTP API reference is in [API.md](API.md). Interactive docs are served at `/
 
 Facet scans JPEG XL (`.jxl`) with the core `imagecodecs` dependency, included in standard installs and Docker. No extra package is needed; scans skip `.jxl` only if that codec is unavailable.
 
-- **Viewing.** Browsers that accept `image/jxl` get the original file; others get a JPEG. Gallery thumbnails are JPEGs.
+- **Viewing.** For the full-size image, browsers that accept `image/jxl` get the original file; others get a JPEG. Gallery thumbnails and the fitted picture of the photo page are JPEGs.
 - **Metadata.** Originals stay `.jxl`. Review edits go to sidecars, not into the file.
 - **Animations.** Only the first frame is used.
 - **Color.** A JXL that reconstructs a JPEG keeps its ICC profile and previews are converted to sRGB. For native JXL, the embedded color profile is not available, so scores and previews of wide-gamut or HDR files may not be color-accurate. Original downloads keep their bit depth and profile.

@@ -75,7 +75,11 @@ class QReAlignNativeScorer:
             return self
         from transformers import AutoModelForImageTextToText, AutoProcessor
         self.processor = AutoProcessor.from_pretrained(self.repo)
-        model = AutoModelForImageTextToText.from_pretrained(self.repo, dtype=self.dtype)
+        # On CUDA each tensor goes to the card as it is read. Without a device_map the whole
+        # model is built in RAM first, below the RAM cache's reserve if that has no room for it.
+        placement = {'device_map': self.device} if str(self.device).split(':')[0] == 'cuda' else {}
+        model = AutoModelForImageTextToText.from_pretrained(
+            self.repo, dtype=self.dtype, **placement)
         self.model = model.to(self.device).eval()
         self._level_ids = level_token_ids(self.processor.tokenizer)
         return self

@@ -265,6 +265,8 @@ class ResolvedGrant:
     # An open-install edition grant held through ``viewer.edition_password`` from a local /mcp request.
     # Unlike ``trusted_local`` it waives nothing (scanning still needs show_scan_button).
     local_edition: bool = False
+    # The bridge id of the tab an in-page call came from: the only tab such a call may read.
+    caller_tab: Optional[str] = None
 
     def jwt_claims(self) -> Optional[dict]:
         """Claims for the 60-second internal JWT, or None on an open install.
@@ -322,6 +324,7 @@ class SessionGrant:
     viewer_gen: str = ""
     session_id: Optional[str] = None
     selection_snapshot: Optional[dict] = None
+    tab_id: Optional[str] = None
 
     @property
     def id(self) -> str:
@@ -339,9 +342,10 @@ class SessionGrant:
     def token_id(self) -> Optional[int]:
         return None
 
-    def with_call(self, session_id: Optional[str], selection_snapshot: Optional[dict]) -> "SessionGrant":
+    def with_call(self, session_id: Optional[str], selection_snapshot: Optional[dict],
+                  tab_id: Optional[str]) -> "SessionGrant":
         """This grant scoped to one tab's call."""
-        return replace(self, session_id=session_id, selection_snapshot=selection_snapshot)
+        return replace(self, session_id=session_id, selection_snapshot=selection_snapshot, tab_id=tab_id)
 
     def resolve(self) -> Optional[ResolvedGrant]:
         """The level the session holds against the live config, or None when it no longer exists."""
@@ -356,12 +360,12 @@ class SessionGrant:
             level = _lower(self.level, "edition" if role in ("admin", "superadmin") else "user")
             return ResolvedGrant(None, self.principal, level, role if level == "edition" else "user",
                                  user.get("display_name", self.user_id), False, level, True,
-                                 self.selection_snapshot)
+                                 self.selection_snapshot, caller_tab=self.tab_id)
         if self.user_gen != password_generation(VIEWER_PASSWORD_KEY):
             return None
         level = _legacy_level(self.level, self.edition_gen)
         return ResolvedGrant(None, self.principal, level, "user", "", mode == "open" and level == "readonly",
-                             level, True, self.selection_snapshot)
+                             level, True, self.selection_snapshot, caller_tab=self.tab_id)
 
 
 def _legacy_level(level: str, edition_gen: str) -> str:

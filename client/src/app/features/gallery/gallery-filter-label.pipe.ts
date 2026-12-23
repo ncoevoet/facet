@@ -23,7 +23,7 @@ export function galleryFilterLabel(key: string, translate: (key: string) => stri
     date_from: I18N.gallery.date_from, date_to: I18N.gallery.date_to, no_capture_date: I18N.gallery.no_capture_date,
     composition_pattern: I18N.gallery.composition_pattern, sequence_override: I18N.gallery.sequence_override.label,
     path_prefix: I18N.folders.title, no_gps: I18N.gallery.no_geolocation,
-    review_status: I18N.gallery.sidebar.review.decision, favorites_only: I18N.gallery.favorites_only,
+    review_status: I18N.gallery.sidebar.review.decision, file_state: I18N.gallery.sidebar.review.files, favorites_only: I18N.gallery.favorites_only,
     show_rejected: I18N.gallery.sidebar.review.values.only_rejected,
     blinks_only: I18N.gallery.criteria.field_labels.blinks_only,
     duplicates_only: I18N.gallery.criteria.field_labels.duplicates_only,

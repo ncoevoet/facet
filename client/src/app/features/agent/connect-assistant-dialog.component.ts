@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, NgZone, OnDestroy, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, NgZone, OnDestroy, afterNextRender, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
-import { MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -11,17 +11,22 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { AgentBridgeService } from '../../core/agent/agent-bridge.service';
+import { AgentWebMcpService } from '../../core/agent/agent-web-mcp.service';
 import { ServerToolRegistry } from '../../core/agent/server-tool-registry.service';
 import { McpTokenItem } from '../../core/api/types';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { i18nKeys } from '../../core/i18n/keys';
+import { openEditionDialog } from '../../shared/components/edition-dialog/edition-dialog.component';
 import { copyText } from '../../shared/utils/clipboard';
 import { buildAssistantPrompt } from './assistant-prompt';
+import { TimestampPipe } from '../../shared/pipes/timestamp.pipe';
 
 /** Gap between clearing the live region and re-setting it, long enough for the empty text to render. */
 const ANNOUNCE_GAP_MS = 100;
 /** How often the token list is re-read while the dialog is open. */
 export const TOKENS_POLL_MS = 15000;
+// Consecutive quiet poll failures before the blind 15s poll stops and shows the error.
+export const TOKENS_POLL_FAILURES_LIMIT = 5;
 
 type TokenLevel = McpTokenItem['level'];
 
@@ -34,7 +39,7 @@ interface LevelOption {
 @Component({
   selector: 'app-connect-assistant-dialog',
   standalone: true,
-  imports: [FormsModule, DatePipe, MatDialogModule, MatButtonModule, MatIconModule, TranslatePipe],
+  imports: [FormsModule, TimestampPipe, MatDialogModule, MatButtonModule, MatIconModule, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <h2 mat-dialog-title>{{ I18N.dialog.connect_assistant.title | translate }}</h2>
@@ -57,7 +62,10 @@ interface LevelOption {
         </section>
       } @else {
         @if (managementRefused()) {
-          <p class="text-sm" role="alert" data-testid="management-refused">{{ I18N.dialog.connect_assistant.open_install_remote | translate }}</p>
+          <p class="text-sm" role="alert" data-testid="management-refused">{{ (canUnlock() ? I18N.dialog.connect_assistant.open_install_locked : I18N.dialog.connect_assistant.open_install_remote) | translate }}</p>
+          @if (canUnlock()) {
+            <button mat-flat-button type="button" class="self-start" data-testid="unlock" (click)="unlock()">{{ I18N.edition.unlock_button | translate }}</button>
+          }
         } @else {
         <p class="text-sm opacity-80">{{ I18N.dialog.connect_assistant.intro | translate }}</p>
         <div class="flex flex-col gap-3">
@@ -75,6 +83,12 @@ interface LevelOption {
               }
             </select>
           </label>
+          @if (canUnlock() && auth.loginPasswordRequired()) {
+            <p class="flex flex-wrap items-center gap-2 text-xs text-[var(--mat-sys-on-surface-variant)]">
+              {{ I18N.dialog.connect_assistant.unlock_for_full_editing | translate }}
+              <button mat-button type="button" data-testid="unlock" (click)="unlock()">{{ I18N.edition.unlock_button | translate }}</button>
+            </p>
+          }
           <div>
             <button mat-flat-button type="button" [disabled]="!canMint()" (click)="mint()">
               {{ I18N.dialog.connect_assistant.mint | translate }}
@@ -88,10 +102,10 @@ interface LevelOption {
         </p>
         @if (inpageAvailable()) {
           <label class="flex items-start gap-2 text-sm" data-testid="inpage-optin">
-            <input type="checkbox" class="mt-1" name="inpage-optin" [checked]="inpageOptIn()" (change)="setInpage($event)" />
+            <input type="checkbox" class="mt-1" name="inpage-optin" [checked]="inpageOptIn()" [disabled]="inpageInsecure()" (change)="setInpage($event)" />
             <span class="flex flex-col">
               <span>{{ I18N.dialog.connect_assistant.inpage_toggle | translate }}</span>
-              <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.dialog.connect_assistant.inpage_hint | translate }}</span>
+              <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ inpageHintKey() | translate }}</span>
             </span>
           </label>
         }
@@ -105,10 +119,10 @@ interface LevelOption {
             @if (token.level === 'edition') {
               <span class="rounded bg-amber-500/20 px-1.5 text-xs text-amber-800 dark:text-amber-300" data-testid="edition-badge">{{ I18N.dialog.connect_assistant.level_edition_badge | translate }}</span>
             }
-            <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.dialog.connect_assistant.col_created | translate }} {{ token.created_at | date: 'dd/MM/yyyy' }}</span>
+            <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.dialog.connect_assistant.col_created | translate }} {{ token.created_at | timestamp: locale(): 'date' }}</span>
             <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">
               {{ I18N.dialog.connect_assistant.col_last_used | translate }}
-              {{ token.last_used_at ? (token.last_used_at | date: 'dd/MM/yyyy') : (I18N.dialog.connect_assistant.never_used | translate) }}
+              {{ token.last_used_at ? (token.last_used_at | timestamp: locale(): 'date') : (I18N.dialog.connect_assistant.never_used | translate) }}
             </span>
             <span class="ml-auto flex items-center gap-1">
               @if (confirmRevokeId() === token.id) {
@@ -136,14 +150,19 @@ interface LevelOption {
 export class ConnectAssistantDialogComponent implements OnDestroy {
   protected readonly I18N = i18nKeys();
   private readonly api = inject(ApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly i18n = inject(I18nService);
+  /** The viewer's language, the argument of the date pipes. */
+  protected readonly locale = this.i18n.locale;
   private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
   private readonly bridge = inject(AgentBridgeService);
   private readonly serverTools = inject(ServerToolRegistry);
+  private readonly web = inject(AgentWebMcpService);
 
   private readonly injector = inject(Injector);
   private readonly zone = inject(NgZone);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly promptHeading = viewChild<ElementRef<HTMLElement>>('promptHeading');
   private readonly nameField = viewChild<ElementRef<HTMLElement>>('nameField');
   private readonly tokensSummary = viewChild<ElementRef<HTMLElement>>('tokensSummary');
@@ -160,13 +179,24 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
   protected readonly error = signal<string | null>(null);
   protected readonly confirmRevokeId = signal<number | null>(null);
   private pollTimer: ReturnType<typeof setInterval> | undefined;
+  private pollFailures = 0;
   private announceTimer: ReturnType<typeof setTimeout> | undefined;
   protected readonly copied = signal(false);
   protected readonly tokensOpen = signal(false);
   /** Set by the first 403 on an open install: token management there is local-only, so stop asking and say why. */
   protected readonly managementRefused = signal(false);
+  /** Unlocking editing lifts the refusal; the full-editing level it adds only reaches an assistant on another
+   *  machine when `viewer.password` is set, so an open install is not told of it. */
+  protected readonly canUnlock = this.auth.canUnlockEdition;
   protected readonly inpageAvailable = computed(() => this.auth.status()?.features['mcp_inpage'] === true);
   protected readonly inpageOptIn = computed(() => this.serverTools.optedIn());
+  /** Over plain HTTP the browser offers no in-page tools at all, so the switch would do nothing. */
+  protected readonly inpageInsecure = computed(() => this.web.state() === 'insecure_context');
+  protected readonly inpageHintKey = computed(() =>
+    this.inpageInsecure()
+      ? this.I18N.dialog.connect_assistant.inpage_insecure
+      : this.I18N.dialog.connect_assistant.inpage_hint,
+  );
   protected readonly bridgeConnected = computed(() => this.bridge.connected());
   protected readonly bridgeStatusKey = computed(() =>
     this.bridgeConnected()
@@ -214,6 +244,12 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
       if (connected && !wasConnected) untracked(() => void this.refresh(true));
       wasConnected = connected;
     });
+    this.startPoll();
+  }
+
+  private startPoll(): void {
+    if (this.destroyRef.destroyed || this.managementRefused()) return;
+    clearInterval(this.pollTimer);
     // Outside the zone: a repeating timer inside it would keep the app from ever reporting stable.
     this.zone.runOutsideAngular(() => {
       this.pollTimer = setInterval(() => void this.refresh(true), TOKENS_POLL_MS);
@@ -237,11 +273,37 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
   }
 
   private async refresh(quiet = false): Promise<void> {
-    if (this.managementRefused()) return;
+    if (this.destroyRef.destroyed || this.managementRefused()) return;
     try {
-      this.tokens.set((await firstValueFrom(this.api.listMcpTokens())).tokens.filter(t => !t.revoked));
+      const data = await firstValueFrom(this.api.listMcpTokens().pipe(takeUntilDestroyed(this.destroyRef)));
+      // Cancellation can race an already-resolved read or a concurrent 403.
+      // Neither may update a closed/refused dialog or re-arm its polling.
+      if (this.destroyRef.destroyed || this.managementRefused()) return;
+      this.tokens.set(data.tokens.filter(t => !t.revoked));
+      // A good read re-arms the strike counter (same policy as scan.service),
+      // and one after the cap stopped the poll (a mint's refresh, the bridge
+      // connecting) means the server is back: drop the cap's error and poll again.
+      if (this.pollFailures >= TOKENS_POLL_FAILURES_LIMIT) {
+        if (this.error() === this.I18N.dialog.connect_assistant.load_failed) this.error.set(null);
+        this.startPoll();
+      }
+      this.pollFailures = 0;
     } catch (err) {
-      if (!this.refuseIfNotLocal(err) && !quiet) this.error.set(this.I18N.dialog.connect_assistant.load_failed);
+      if (this.destroyRef.destroyed || this.managementRefused()) return;
+      if (this.refuseIfNotLocal(err)) return;
+      // A user-visible read reports its own failure; only the quiet background
+      // poll counts strikes. The dialog's lifetime bounds the blast radius, but
+      // an unreachable server must not leave a permanently blind 15s poll
+      // either: five consecutive quiet failures show the error and stop it.
+      if (!quiet) {
+        this.error.set(this.I18N.dialog.connect_assistant.load_failed);
+        return;
+      }
+      this.pollFailures++;
+      if (this.pollFailures >= TOKENS_POLL_FAILURES_LIMIT) {
+        this.error.set(this.I18N.dialog.connect_assistant.load_failed);
+        clearInterval(this.pollTimer);
+      }
     }
   }
 
@@ -265,6 +327,19 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** The button that opened the unlock window goes away with it, so focus lands on the form. */
+  protected unlock(): void {
+    openEditionDialog(this.dialog).afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(unlocked => {
+      if (!unlocked) return;
+      if (this.managementRefused()) {
+        this.managementRefused.set(false);
+        void this.refresh();
+        this.startPoll();
+      }
+      afterNextRender(() => this.nameField()?.nativeElement.focus(), { injector: this.injector });
+    });
   }
 
   protected setInpage(event: Event): void {
@@ -325,7 +400,12 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
   }
 
   protected async copy(text: string): Promise<void> {
-    if (!await copyText(text)) return;
+    if (!await copyText(text)) {
+      // Carrying the token to the assistant is the whole point of this dialog:
+      // a clipboard refusal must not pass silently.
+      this.snackBar.open(this.i18n.t(this.I18N.ui.copy_failed), '', { duration: 3000 });
+      return;
+    }
     this.copied.set(true);
     this.announce(this.i18n.t(this.I18N.dialog.connect_assistant.copied));
     setTimeout(() => this.copied.set(false), 2000);

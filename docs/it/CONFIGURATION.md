@@ -51,6 +51,15 @@ Ogni impostazione è distribuita in `config/scoring_config.default.json`. Il tuo
 
 `scoring_config.json` contiene **solo ciò che hai modificato**. Facet lo risolve sopra `config/scoring_config.default.json`, quindi qualunque cosa tu ometta mantiene il valore fornito. Un'installazione nuova non ha alcun `scoring_config.json` e funziona con i valori predefiniti.
 
+### Dove si trova il file
+
+- **Docker:** `./facet-config/scoring_config.json` sull'host, `/config/scoring_config.json` nel container (`FACET_CONFIG`). L'entrypoint lo crea al primo `docker compose up`. Vedi [Impostazioni Docker che puoi modificare](INSTALLATION.md#impostazioni-docker-che-puoi-modificare).
+- **Nativo:** il viewer legge `$FACET_CONFIG`, oppure `scoring_config.json` nella radice dell'installazione. La CLI cerca `--config`, poi `$FACET_CONFIG`, poi `scoring_config.json` nella directory di lavoro, poi la radice dell'installazione.
+- Il file non esiste finché non avviene la prima scrittura della configurazione. Puoi crearlo tu con le sole chiavi che cambi, ad esempio solo il blocco `immich` ([configurazione di Immich](IMMICH.md#dove-si-trova-la-configurazione)).
+- Non modificare mai `config/scoring_config.default.json`. Gli aggiornamenti lo sostituiscono, e le tue modifiche lì andrebbero perse.
+
+Il viewer legge il file all'avvio e di nuovo solo dopo i propri salvataggi. Dopo una modifica a mano, riavvialo (Docker: `docker compose restart facet`). Ogni comando CLI legge il file quando viene eseguito, quindi non serve alcun riavvio.
+
 Per aumentare il peso estetico dei ritratti e impostare una password di edizione, l'intero file è:
 
 ```json
@@ -162,7 +171,8 @@ Controlla quali directory visita la scansione.
 {
   "scanning": {
     "skip_hidden_directories": true,
-    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle"]
+    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary"],
+    "skip_raw": false
   }
 }
 ```
@@ -170,11 +180,12 @@ Controlla quali directory visita la scansione.
 | Impostazione | Predefinito | Descrizione |
 |---------|---------|-------------|
 | `skip_hidden_directories` | `true` | Salta le directory il cui nome inizia con `.` |
-| `skip_directories` | `["@eaDir", "#recycle", "#snapshot", "@Recycle"]` | Glob di nomi di cartella saltati a qualsiasi profondità |
+| `skip_directories` | `["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary"]` | Glob di nomi di cartella saltati a qualsiasi profondità |
+| `skip_raw` | `false` | Salta i file RAW della fotocamera durante la scansione delle cartelle |
 
 Note su `skip_directories`:
 - I glob usano `fnmatch`, distinguono le maiuscole e confrontano solo il nome della cartella.
-- I predefiniti coprono `@eaDir` di Synology (le sue miniature `SYNOPHOTO_THUMB_*.jpg`), `#recycle`, `#snapshot` e `@Recycle` di QNAP.
+- I predefiniti coprono `@eaDir` di Synology (le sue miniature `SYNOPHOTO_THUMB_*.jpg`), `#recycle`, `#snapshot`, `@Recycle` di QNAP e le librerie di Foto di Apple (`*.photoslibrary`), i cui originali e derivati verrebbero altrimenti scansionati come duplicati di foto che conservi altrove.
 - L'elenco sostituisce quello predefinito; `[]` disattiva l'esclusione per nome. La radice della scansione non viene mai saltata.
 - Le foto già indicizzate da queste cartelle restano nel database.
 
@@ -418,7 +429,6 @@ Penalità al punteggio per problemi tecnici.
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -430,7 +440,6 @@ Penalità al punteggio per problemi tecnici.
 | `noise_sigma_threshold` | `4.0` | Rumore superiore a questo valore attiva la penalità |
 | `noise_max_penalty_points` | `1.5` | Penalità massima per il rumore |
 | `noise_penalty_per_sigma` | `0.3` | Punti per sigma oltre la soglia |
-| `leading_lines_blend_percent` | `30` | Fusione nel comp_score |
 | `oversaturation_threshold` | `0.9` | Soglia di saturazione media |
 | `oversaturation_penalty_points` | `0.5` | Penalità per sovrasaturazione |
 
@@ -494,6 +503,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -503,7 +513,8 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "keep_loaded": ["samp_net", "insightface"],
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -512,6 +523,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -575,6 +587,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
 | `ram_cache_reserve_gb` | `4.0` (opzionale, assente dal file fornito) | RAM (GB) da lasciare libera accanto a un modello in cache con `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | Modelli PyIQA da eseguire per questo profilo (tutti e quattro i profili eseguono il set completo) |
 | `profiles.*.saliency_enabled` | `true` (tutti i profili) | Esegue la saliency del soggetto BiRefNet per questo profilo |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); assente in legacy e 24gb | Piccoli modelli che restano su una scheda CUDA tra un blocco e l'altro; `[]` lo disattiva (vedi le note) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | Modello di embedding SigLIP 2 NaFlex (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) o `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Dimensioni dell'embedding (1152 per SigLIP 2) |
@@ -590,13 +603,17 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Immagini per batch di inferenza VLM |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Modello di tagging per il profilo 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Immagini per batch di inferenza VLM |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Modello di tagging più vecchio, usato solo quando un profilo imposta `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Deprecato: preferisci `qwen3.5-2b` o `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Modello di tagging più vecchio, usato quando un profilo imposta `tagging_model: "qwen3-vl-2b"` e da `--recompute-tags-vlm` sui profili che assegnano i tag con CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Anch'esso deprecato |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modello di saliency BiRefNet |
 | `saliency.resolution` | `1024` | Risoluzione di inferenza |
 | `saliency.mask_threshold` | `0.3` | Soglia sigmoide per la maschera binaria del soggetto |
 | `saliency.min_subject_pixels` | `50` | Pixel minimi del soggetto perché venga considerato rilevato |
+| `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | Pesi di SAMP-Net. Un valore che inizia con `pretrained_models/` indica la cartella dei modelli (`FACET_MODELS_DIR`, predefinita `<install>/pretrained_models`); i percorsi assoluti vengono usati così come sono |
 
 Note:
-- **`ram_cache_reserve_gb`:** un modello viene mantenuto solo finché la RAM libera supera la sua dimensione più questa riserva. `"always"` salta il controllo; `"never"` non mette nulla in cache. Deve essere un numero >= 0, altrimenti la scansione si ferma all'avvio. Sotto pressione di memoria la cache rilascia per primo il modello che servirà più tardi (vedi [Come funziona il multi-passaggio](#come-funziona-il-multi-passaggio)).
+- **`ram_cache_reserve_gb`:** un modello viene mantenuto solo finché la RAM libera supera la sua dimensione più questa riserva. Su una GPU CUDA questa dimensione è quella dei pesi che occupava sulla scheda; su CPU e Apple MPS è la RAM di cui il modello ha bisogno per girare lì. Q-ReAlign viene mantenuto su una GPU CUDA; su CPU e MPS solo in modalità di licenza commerciale. `"always"` salta il controllo; `"never"` non mette nulla in cache. Deve essere un numero >= 0, altrimenti la scansione si ferma all'avvio. Sotto pressione di memoria la cache rilascia per primo il modello che servirà più tardi (vedi [Come funziona il multi-passaggio](#come-funziona-il-multi-passaggio)).
+- **`keep_loaded`:** solo CUDA. Questi modelli restano sulla scheda tra un blocco e l'altro invece di essere caricati per ciascuno. Possono restare solo modelli dell'ultimo passaggio: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. Il primo blocco carica tutto come sempre e mostra di quanto ha bisogno ogni passaggio. I modelli restano solo finché ogni passaggio lascia libero accanto a loro un decimo della scheda, almeno 1,5 GiB, e all'inizio un sedicesimo della scheda in più. `nvidia-smi` viene interrogato dopo ogni passaggio, quindi la memoria usata da altri programmi conta. Se manca spazio, se `nvidia-smi` non risponde, dopo qualsiasi errore di memoria esaurita o se un modello non si carica, vengono rimossi dalla memoria e ogni blocco ricarica i propri modelli per il resto della scansione; il log ne indica il motivo una volta. Le schede sotto i 7 GB, la CPU e Apple MPS non mantengono mai così un modello sulla scheda. Un passaggio che esaurisce la memoria accanto a loro ricomincia senza di loro. I punteggi sono gli stessi in entrambi i casi.
 - **Soglie dei tag e della ricerca:** `tag_threshold_percent` governa il tagging (scansione, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` è il predefinito del cursore di ricerca 0-50% della galleria (`search_threshold_default` in `/api/config`). Il predefinito SigLIP `5` favorisce il richiamo: su un campione di 34 foto ha mantenuto tutte le 21 corrispondenze vere e ha lasciato passare 3 non corrispondenze su 13.
 
 **Ricerca semantica e libreria incorporata con un profilo diverso:** `GET /api/search` sceglie l'encoder di testo e la sua `search_threshold_percent` da quello tra `clip` / `clip_legacy` che corrisponde alla dimensione di embedding *memorizzata*, non al `vram_profile` attivo. Una libreria incorporata con CLIP a 768 dimensioni e sfogliata su una macchina 16gb cerca quindi con `clip_legacy`. Se la dimensione memorizzata non corrisponde a nessuno dei due blocchi, viene usato il blocco del profilo attivo.
@@ -615,7 +632,7 @@ Quando `vram_profile` è `"auto"` (predefinito), Facet rileva la VRAM GPU all'av
 
 Una GPU CUDA conta solo se PyTorch riesce a vederla. Senza dispositivi visibili (per esempio `CUDA_VISIBLE_DEVICES=''`), la scansione viene eseguita sulla CPU, riporta 0 GB di VRAM e seleziona `legacy`. `FACET_DEVICE=cuda` senza dispositivi visibili si ferma con «FACET_DEVICE=cuda was requested, but that device is not available».
 
-**Una scheda da 12GB viene scelta automaticamente.** Da 11,5GB fino a meno di 14GB, il rilevamento automatico seleziona `12gb`, che esegue gli stessi modelli di `16gb` (SigLIP 2, TOPIQ, il tagging Qwen3.5-2B, Q-ReAlign e la salienza), così una libreria resta intercambiabile tra una macchina da 12GB e una da 16GB. Le schede sotto 11,5GB, come una GTX 1080 Ti da 11,0GB o una da 10GB, restano su `8gb`. I modelli vengono eseguiti in quattro passaggi, o tre su una scheda che riporta 11,8 GiB o più (vedi [Raggruppamento dinamico dei passaggi](#raggruppamento-dinamico-dei-passaggi)). Una foto che la salienza non riesce ancora a valutare memorizza NULL e registra un ERROR.
+**Una scheda da 12GB viene scelta automaticamente.** Da 11,5GB fino a meno di 14GB, il rilevamento automatico seleziona `12gb`, che esegue gli stessi modelli di `16gb` (SigLIP 2, TOPIQ, il tagging Qwen3.5-2B e la salienza), così una libreria resta intercambiabile tra una macchina da 12GB e una da 16GB. Le schede sotto 11,5GB, come una GTX 1080 Ti da 11,0GB o una da 10GB, restano su `8gb`. I modelli vengono eseguiti per impostazione predefinita in tre passaggi (vedi [Raggruppamento dinamico dei passaggi](#raggruppamento-dinamico-dei-passaggi)). Una foto che la salienza non riesce ancora a valutare memorizza NULL e registra un ERROR.
 
 > **Avvertenza:** Passare una libreria `8gb` esistente a `12gb` / `16gb` cambia il modello di embedding (CLIP ViT-L-14 768 dimensioni → SigLIP 2 1152 dimensioni). Riscansiona o esegui `--recompute-embeddings`, altrimenti la libreria mescola due dimensioni di embedding. Fino ad allora, la ricerca si comporta come descritto in *Ricerca semantica e libreria incorporata con un profilo diverso* in [Models](#models).
 
@@ -718,7 +735,7 @@ Impostazioni di batching GPU e multi-passaggio.
 ### Concetti chiave
 
 - **`gpu_batch_size`**: immagini elaborate insieme in un singolo forward pass sulla GPU. Limitato dalla VRAM; la regolazione automatica lo riduce quando la memoria GPU supera il limite.
-- **`ram_chunk_size`**: immagini mantenute in RAM tra i passaggi del modello (solo multi-passaggio), così ogni immagine viene letta dal disco una volta per blocco. Limitato da `memory_limit_percent`. La regolazione automatica lo riduce subito quando la memoria supera il limite, e lo aumenta solo dopo un blocco il cui utilizzo di *picco* è rimasto sotto il limite.
+- **`ram_chunk_size`**: immagini mantenute in RAM tra i passaggi del modello (solo multi-passaggio), così ogni immagine viene letta dal disco una volta per blocco. Limitato da `memory_limit_percent`. La regolazione automatica lo riduce subito quando la memoria supera il limite, e lo aumenta solo dopo un blocco il cui utilizzo di *picco* è rimasto sotto il limite. Su macOS lo riduce anche un blocco durante il quale lo swap in uso è cresciuto di oltre 256 MB, e da quel momento non viene più aumentato fino alla fine della scansione.
 
 ### Riferimento delle impostazioni
 
@@ -732,6 +749,9 @@ Impostazioni di batching GPU e multi-passaggio.
 | `raw_decode_concurrency` | `0` (auto) | Massimo numero di decodifiche RAW simultanee; dimensionato automaticamente da CPU/RAM (1-4), `1` = completamente serializzato |
 | `raw_decode_timeout_seconds` | `120` | Abbandona una decodifica RAW bloccata dopo questo ritardo (`0` = disabilitato); la scansione fallisce rapidamente dopo blocchi ripetuti |
 | `exif_prefetch` | `true` | Modalità single-pass: precarica gli EXIF in background invece di bloccare il thread GPU |
+| `bytes_per_photo_estimate` | `256000` | Spazio su disco che una scansione riserva per ogni nuova foto. La scansione rifiuta di partire quando il disco del database ha meno spazio libero; `--force-low-space` salta il controllo |
+| `disk_safety_margin` | `1.2` | Fattore applicato a questa stima |
+| `scan_stale_seconds` | `120` | Una scansione registrata che non dà segni di vita da questo tempo è considerata andata in crash, quindi `--resume` può riprenderla |
 | **auto_tuning** | | |
 | `enabled` | `true` | Abilita la regolazione automatica |
 | `monitor_interval_seconds` | `5` | Intervallo di controllo delle risorse |
@@ -765,7 +785,7 @@ Su `12gb`/`16gb`/`24gb` (estetica TOPIQ), `single-pass` registra un avviso ed es
 Invece di caricare tutti i modelli contemporaneamente, il multi-passaggio:
 
 1. Carica le immagini in blocchi RAM (predefinito `ram_chunk_size`: 32)
-2. Per ogni blocco, esegue i modelli in sequenza: carica modello → elabora blocco → scarica modello
+2. Per ogni blocco, esegue i modelli in sequenza: carica modello → elabora blocco → scarica modello (su una GPU CUDA con abbastanza memoria libera, i modelli di `keep_loaded` restano caricati)
 3. Combina i risultati in un passaggio di aggregazione finale
 
 Ogni immagine viene decodificata una sola volta per blocco e condivisa da tutti i passaggi. I passaggi sono raggruppati per adattarsi alla VRAM disponibile, quindi i VLM più grandi funzionano anche su schede piccole.
@@ -774,6 +794,7 @@ Ogni immagine viene decodificata una sola volta per blocco e condivisa da tutti 
 - Un errore di composizione fa fallire solo quella foto. Viene registrato in `scan_failures` con la fase `composition`; riprova con `--retry-failed`.
 - Su una GPU CUDA, un blocco viene decodificato mentre si caricano i modelli successivi, quando la memoria libera dell'host lo consente e `keep_in_ram` non è `"never"`. Altrimenti (e sempre su CPU e Apple MPS) viene decodificato prima. I risultati sono identici in entrambi i casi. Una volta decodificato un chunk, il worker decodifica anche le prime foto del successivo mentre girano i modelli di questo, quante ne consentono la memoria libera, il margine di commit di Windows e la soglia di crescita (nessuna per il primo chunk, con la regolazione automatica attiva dopo un chunk più breve dell'intervallo del monitor di memoria, con `keep_in_ram: "never"` o quando la cache RAM non potrebbe tenere i modelli del chunk); vedi [COMMANDS.md](COMMANDS.md).
 - Quando la memoria scarseggia prima di un blocco, la cache RAM rilascia per primo il modello che servirà più tardi e mantiene libero `ram_cache_reserve_gb`.
+- Su una GPU CUDA, i tagger Qwen3-VL e Qwen3.5 e la salienza del soggetto preparano il lotto di foto successivo in un thread in background mentre la GPU elabora quello corrente, con al massimo 512 MiB di RAM oltre `ram_cache_reserve_gb`. Un lotto con una foto molto grande (da circa 77 MP in su) non viene preparato in anticipo. Se resta meno RAM, dopo un errore di memoria esaurita o se un modello non può essere caricato, il resto della scansione prepara un solo lotto alla volta. CPU, Apple MPS e `keep_in_ram: "never"` fanno sempre così. I risultati sono identici in entrambi i casi.
 - Il riepilogo della scansione riporta `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` e `Decode wall`.
 
 ### Comportamento della regolazione automatica
@@ -785,6 +806,7 @@ Facet monitora l'utilizzo delle risorse e si regola come segue. `memory_limit_pe
 | Memoria GPU > limite | Riduce `gpu_batch_size` del 25% |
 | Utilizzo memoria > limite | Riduce `ram_chunk_size` del 25% (immediatamente) |
 | Un blocco terminato il cui utilizzo massimo è rimasto < (limite - 20%) | Aumenta `ram_chunk_size` del 25% |
+| macOS: swap in uso cresciuto di oltre 256 MB durante un blocco | Riduce `ram_chunk_size` del 25%, senza ulteriori aumenti fino alla fine della scansione |
 | CPU > obiettivo | Suggerisce meno worker |
 | Timeout della coda > 5% | Suggerisce più worker |
 
@@ -794,15 +816,13 @@ Quando la VRAM lo consente, più modelli vengono eseguiti nello stesso passaggio
 
 | VRAM | Passaggio 1 | Passaggio 2 | Passaggio 3 | Passaggio 4 |
 |---|---|---|---|---|
-| 8GB (profilo `8gb`) | CLIP | Q-ReAlign + salienza | TOPIQ IAA + TOPIQ NR-Face + LIQE | SAMP-Net + InsightFace |
-| 12GB\* (profilo `12gb`; picco 9,4 GiB, simulato) | Tagger Qwen3.5 + Q-ReAlign | SigLIP + salienza + TOPIQ IAA | TOPIQ + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 16GB (profilo `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | Q-ReAlign + salienza + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace | - |
-| 24GB (profilo `24gb`) | Tagger Qwen3.5 4B + SigLIP + Q-ReAlign + salienza | TOPIQ + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 35GB+ (profilo `24gb`) | Tutti i modelli insieme (single-pass) | - | - | - |
+| 8GB (profilo `8gb`) | CLIP | salienza + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
+| 12GB (profilo `12gb`) | Tagger Qwen3.5 + salienza | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
+| 16GB (profilo `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | salienza + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 24GB (profilo `24gb`) | Tagger Qwen3.5 4B + SigLIP + salienza + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 32GB+ (profilo `24gb`) | Tutti i modelli insieme (single-pass) | - | - | - |
 
-Le righe sono i piani per schede che riportano 8,0, 11,7, 15,99 e 23,99 GiB di VRAM totale; 34,8 GiB o più pianifica un singolo passaggio. Il pianificatore tiene liberi 1,3 GiB per CUDA, ONNX Runtime e il desktop. Una scheda che riporta da 11,5 a meno di 14 GiB viene selezionata automaticamente come `12gb` (vedi [Rilevamento automatico della VRAM](#rilevamento-automatico-della-vram)).
-
-\* La riga 12GB è per una scheda che riporta 11,7 GiB. Una scheda che riporta 11,8 GiB o più (ad esempio 11,99 GiB) pianifica invece tre passaggi: tagger Qwen3.5 + Q-ReAlign; SigLIP + salienza + TOPIQ; TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace.
+Le righe sono i piani per schede che riportano 8,0, 11,7, 15,99 e 23,99 GiB di VRAM totale; 31,8 GiB o più pianifica un singolo passaggio. Il pianificatore tiene liberi 1,3 GiB per CUDA, ONNX Runtime e il desktop. Una scheda che riporta da 11,5 a meno di 14 GiB viene selezionata automaticamente come `12gb` (vedi [Rilevamento automatico della VRAM](#rilevamento-automatico-della-vram)). Le righe non includono Q-ReAlign, come per impostazione predefinita; [se attivato](#extended-iqa-tier-optional), aggiunge un modello al piano.
 
 ### Opzioni CLI
 
@@ -851,7 +871,7 @@ Come i file RAW vengono trasformati in pixel. Facet usa due profili:
 |---------------|-------------|-------------|
 | `bright` | `1.62` | Guadagno di esposizione fisso per ogni demosaicizzazione (`1.0` = il livello proprio di LibRaw; `1.62` ≈ il +0,7 EV di darktable) |
 | `prefer_embedded_preview` | `true` | Mostra l'anteprima della fotocamera quando c'è; `false` demosaicizza tutto (più lento, senza la curva tonale della fotocamera) |
-| `preview_min_sensor_ratio` | `0.5` | Quota del sensore che un'anteprima deve coprire perché `/image` la usi invece di demosaicizzare |
+| `preview_min_sensor_ratio` | `0.5` | Quota del sensore che un'anteprima deve coprire perché `/image` e il `/thumbnail` da 1920 px la usino invece di demosaicizzare; le miniature salvate la ignorano. Quando un'anteprima JPEG la supera e un browser la mostra come l'immagine che Facet codificherebbe, `/image` invia il file della fotocamera invariato, con i suoi metadati; gli album condivisi vengono sempre ricodificati |
 | `viewer_concurrency` | `3` | Numero massimo di demosaicizzazioni RAW simultanee per `/image` e `/thumbnail` del viewer, separate da `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Mostra i fotogrammi di bracketing senza alcuna correzione (nessuna anteprima, nessun guadagno `bright`); vedi [sotto](#i-fotogrammi-di-un-bracketing-vengono-renderizzati-senza-correzioni) |
 
@@ -874,7 +894,7 @@ Aumentare `bright` schiarisce ogni rendering. Le metriche di esposizione si spos
 Una foto il cui `sequence_kind` è `bracket` o `hdr_panorama` viene mostrata senza anteprima della fotocamera e senza guadagno `bright`. Entrambi taglierebbero le alte luci che stai valutando in un bracketing. Un `panorama` semplice non è interessato.
 
 Dove si applica:
-- `/image` (vista dettaglio, lente di confronto, lente di selezione), renderizzato al volo.
+- `/image` (vista dettaglio ingrandita, lente di confronto, lente di selezione) e `/thumbnail?size=1920` (vista dettaglio adattata), renderizzati al volo.
 - Le schede della galleria e la griglia di confronto, dopo `--refresh-thumbnails`.
 - `GET /api/download` con `type=original`.
 
@@ -896,7 +916,7 @@ Solo due cose aggiornano le miniature memorizzate:
 - **Una nuova scansione** riscrive la miniatura e l'istogramma, e marca sempre `1`.
 - **`--refresh-thumbnails`** riscrive le miniature RAW e marca `1` o `2` in base al `sequence_kind` attuale. Ricostruisce ogni riga, quindi rieseguilo dopo una modifica di `bright` o un passaggio di `--detect-sequences`.
 
-La vista dettaglio (`/image`) è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
+La vista dettaglio è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
 
 La galleria mostra un banner rimovibile che conta le foto ancora sul rendering precedente. Può restare indietro fino a un'ora; `python database.py --refresh-stats` lo aggiorna subito.
 
@@ -972,6 +992,7 @@ Raggruppa foto simili scattate in rapida successione.
 | `similarity_threshold_percent` | `70` | Soglia di similarità dell'hash dell'immagine |
 | `time_window_minutes` | `0.8` | Tempo massimo tra le foto |
 | `rapid_burst_seconds` | `0.4` | Foto entro questo intervallo raggruppate automaticamente |
+| `embedding_cosine_threshold` | `0.0` | Facoltativo (assente dal file fornito). Un candidato entra in una raffica solo se il coseno CLIP/SigLIP della coppia è >= questo valore (`0.0` = disattivata). Una coppia in cui una foto non ha embedding, o con dimensioni diverse, viene raggruppata solo con il pHash. Carica tutti gli embedding in memoria durante il raggruppamento (circa `4 x dim` byte per foto, quasi 460 MB con 100.000 foto e SigLIP) |
 
 ---
 
@@ -1092,6 +1113,7 @@ Etichetta i fotogrammi sorgente dei panorami, che il rilevamento delle raffiche 
 Note:
 - `sift_features` richiede circa 2,3 ms per coppia di fotogrammi a 400, e circa 0,12 s a 3000.
 - Modificare un'impostazione non fa nulla finché il rilevamento non viene rieseguito: usa `--detect-panoramas` (o l'azione di riesecuzione del viewer), che rimisura l'intera libreria.
+- Sulle librerie grandi, l'ordinamento dei candidati e la coda delle sequenze non ancora misurate possono usare spazio temporaneo su disco. La coda contiene solo percorsi e valori di esposizione e viene rimossa quando il rilevamento termina o fallisce.
 - Il passaggio panorama dopo una scansione, `--recompute-average` o `--recompute-burst` rimisura solo le serie modificate. Modificare qualsiasi impostazione diversa da `enabled` e `workers` lo fa rimisurare tutto.
 - Le tue correzioni si applicano al passaggio successivo. Due passaggi su una libreria invariata trovano gli stessi insiemi con gli stessi numeri di gruppo.
 
@@ -1157,6 +1179,7 @@ Trova le foto duplicate nell'intera libreria: candidati pHash permissivi, confer
 
 | Impostazione | Predefinito | Descrizione |
 |---------|---------|-------------|
+| `enabled` | `false` | Facoltativo (assente dal file fornito). Esegue il rilevamento globale dei quasi-duplicati alla fine di ogni scansione. Disattivato di default: il passaggio legge tutti i pHash e gli embedding della libreria, e `hide_duplicates` è attivo di default, quindi abilitarlo nasconde foto alla scansione successiva. `--detect-duplicates` lo esegue su richiesta |
 | `similarity_threshold_percent` | `90` | Soglia pHash rigorosa (90% = distanza di Hamming <= 6 su 64 bit); l'unico test quando una delle due foto non ha un embedding |
 | `prefilter_hamming` | `12` | Facoltativo (assente dal file fornito). Soglia di Hamming permissiva per i candidati quando entrambe le foto hanno embedding (almeno pari alla soglia rigorosa) |
 | `embedding_cosine_threshold` | `0.90` | Facoltativo (assente dal file fornito). Un candidato si unisce solo se il coseno SigLIP/CLIP è >= questo valore |
@@ -1170,7 +1193,8 @@ Trova le foto duplicate nell'intera libreria: candidati pHash permissivi, confer
 
 Scorer di qualità aggiuntivi che scrivono le proprie colonne; non sostituiscono mai TOPIQ. Vengono eseguiti durante una normale scansione. Un errore di caricamento o di VRAM viene registrato e lascia la colonna a `NULL`; la scansione prosegue.
 
-- `qrealign` ha come predefinito `"auto"`: **attivo** per i profili `8gb`/`12gb`/`16gb`/`24gb`, **disattivato** per `legacy`/CPU.
+- `qrealign` ha come predefinito `"auto"`: sui profili `8gb`/`12gb`/`16gb`/`24gb` è **attivo solo quando qualcosa ha bisogno del punteggio** (`licensing.mode: "commercial"`, oppure una categoria con `qrealign_percent` maggiore di 0) e **disattivato** altrimenti; su `legacy`, `auto` è sempre disattivato. `true` / `false` prevalgono. La modalità commerciale senza `allow_unclear` usa Q-ReAlign per il suo punteggio estetico anche con `false`.
+- **Foto scansionate senza:** attivalo con `"iqa_extended": {"qrealign": true}` (oppure, con `"auto"` su qualsiasi profilo tranne `legacy`, assegnagli un peso), esegui `python facet.py --recompute-iqa` e, se ha un peso, `--recompute-average`. Fino ad allora una foto pesata senza punteggio vale un 5,0 neutro. Una nuova scansione con Q-ReAlign disattivato conserva il punteggio salvato di un file invariato; un file con immagine o dimensione cambiata lo perde, come anche una foto per cui Q-ReAlign è fallito. Con Q-ReAlign attivo, o dove fornisce il punteggio estetico (modalità commerciale), una nuova scansione single-pass lo cancella.
 - `aesthetic_v25` e `deqa` sono **DISATTIVATI per impostazione predefinita**.
 
 ```json
@@ -1224,7 +1248,7 @@ Controlla quali componenti di modelli Facet può caricare. Vedi [THIRD_PARTY_MOD
 | Impostazione | Predefinito | Valori accettati | Descrizione |
 |---------|---------|-------------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` carica tutti i modelli; `"commercial"` carica solo componenti sicuri per uso commerciale |
-| `allow_unclear` | `false` | `true` / `false` | In modalità commerciale, consente anche i componenti con licenza *incerta* (SAMP-Net, U2-Net-P, la testa estetica CLIP-MLP di LAION); deve essere un booleano JSON |
+| `allow_unclear` | `false` | `true` / `false` | In modalità commerciale, consente anche i componenti con licenza *incerta* (SAMP-Net, la testa estetica CLIP-MLP di LAION); deve essere un booleano JSON |
 
 In modalità `"commercial"`:
 - `pyiqa` (TOPIQ, HyperIQA, LIQE, ...) e InsightFace non vengono mai importati né scaricati.
@@ -1277,7 +1301,7 @@ Impostazioni di rilevamento dei volti InsightFace.
 | `min_face_size` | `20` | Dimensione minima del volto in pixel (solo InsightFace) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio per il rilevamento del battito di palpebre |
 | `min_faces_for_group` | `4` | Volti minimi per classificare come ritratto di gruppo (ricalcolato con `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~5MB, solo informativo |
+| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~144 MB, solo informativo |
 | `eyes_closed_max` | `4.0` | Punteggio occhi aperti (0–10) pari o inferiore al quale la camera oscura di selezione segnala un battito di ciglia (anelli dei volti, cursore occhi) |
 | `poor_expression_min` | `4.0` | Punteggio sorriso/espressione (0–10) sotto il quale la camera oscura segnala un'espressione debole |
 | `blendshapes.enabled` | `true` | Usa i blendshape MediaPipe per `eyes_open_score` / `smile_score` se installato, altrimenti la geometria dei punti di riferimento |
@@ -1286,7 +1310,7 @@ Impostazioni di rilevamento dei volti InsightFace.
 
 Note:
 - Il rilevatore YuNet della modalità commerciale usa valori fissi (confidenza 0,7, 30 px) e ignora `min_confidence_percent` e `min_face_size`.
-- MediaPipe richiede il bundle `face_landmarker.task`. Installalo con `pip install mediapipe==0.10.35 --no-deps`, mai con un semplice `pip install mediapipe`. Vedi [FACE_RECOGNITION.md](FACE_RECOGNITION.md#segnali-di-espressione-per-volto-occhi-aperti--sorriso).
+- MediaPipe richiede il bundle `face_landmarker.task`. Installalo con `pip install mediapipe==0.10.33 --no-deps`, mai con un semplice `pip install mediapipe`. Vedi [FACE_RECOGNITION.md](FACE_RECOGNITION.md#segnali-di-espressione-per-volto-occhi-aperti--sorriso).
 - `blink_pose_gate_deg`: un volto il cui |yaw| o |pitch| la supera non riceve alcun verdetto di battito né punteggio occhi aperti / sorriso (NULL), perché una testa girata sembra avere gli occhi chiusi. Nessuna soglia tra 20° e 45° ha migliorato il rilevamento dei battiti su una libreria di prova, quindi è fornita disattivata. Deve essere un numero positivo; si applica alle foto scansionate di recente (`is_blink` cambia alla nuova scansione).
 
 ---
@@ -1353,7 +1377,7 @@ Controlla l'estrazione dei volti e la generazione delle miniature.
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1372,8 +1396,8 @@ Controlla l'estrazione dei volti e la generazione delle miniature.
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | Rapporto di padding per i ritagli dei volti |
 | `use_db_thumbnails` | `true` | Usa le miniature archiviate |
-| `face_thumbnail_size` | `640` | Dimensione della miniatura in pixel |
-| `face_thumbnail_quality` | `90` | Qualità JPEG |
+| `face_thumbnail_size` | `640` | Lato massimo della miniatura di un volto in pixel; un volto più piccolo non viene ingrandito |
+| `face_thumbnail_quality` | `80` | Qualità JPEG |
 | `extract_workers` | `2` | Worker di estrazione paralleli |
 | `extract_batch_size` | `16` | Dimensione del batch di estrazione |
 | `refill_workers` | `4` | Worker di rigenerazione delle miniature |
@@ -1421,6 +1445,8 @@ Impostazioni generali di tagging. Il modello di tagging è configurato per profi
 |---------|---------|-------------|
 | `enabled` | `true` | Abilita il tagging |
 | `max_tags` | `5` | Numero massimo di tag per foto |
+
+I vettori di testo del vocabolario dei tag e dei prompt dei momenti narrativi, del Junk Sweep e delle distorsioni sono salvati in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) e riutilizzati dalle scansioni successive (quelli delle distorsioni dalle esecuzioni successive di `--recompute-distortions`) sulla CPU e sulle GPU CUDA (non su Apple MPS). Facet li ricalcola quando cambiano il vocabolario, i prompt, il tokenizer, il modello, il tipo di dispositivo o la versione di `torch`, `open_clip` o `transformers`, o se un file è danneggiato; i file si possono eliminare senza rischi.
 
 **Nota:** La soglia dei tag CLIP/SigLIP è `tag_threshold_percent` nel blocco del profilo attivo: `models.clip` per `12gb`/`16gb`/`24gb`, `models.clip_legacy` per `legacy`/`8gb`. La vecchia chiave `similarity_threshold_percent` non viene più letta. Se l'avevi personalizzata, copia il valore in `tag_threshold_percent`; il caricamento della configurazione e `python facet.py --doctor` segnalano la vecchia chiave.
 
@@ -1578,7 +1604,7 @@ Visualizzazione e comportamento della galleria web.
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1618,6 +1644,9 @@ Visualizzazione e comportamento della galleria web.
 | `edition_password` | `""` | Password per sbloccare la modalità di modifica; vuoto = sola lettura (eccetto con `trusted_local_editing`) |
 | `trusted_local_editing` | `false` | Concede i diritti di modifica a un browser sullo stesso computer, senza password. Vedi [Modifica locale attendibile](#modifica-locale-attendibile) |
 | `place_search_url` | `"https://photon.komoot.io/api"` | Endpoint Photon per la ricerca **Cerca online** della galleria; `""` la disattiva. Vedi [Ricerca online di luoghi](#ricerca-online-di-luoghi) |
+| `map_tile_url` | `""` | Tile di base auto-ospitate per le superfici mappa; `""` mantiene il predefinito OpenStreetMap. Percorso stesso-origine (es. `/tiles/{z}/{x}/{y}.png`) o `https://` — `http://` viene rifiutato, la CSP consente solo 'self' e immagini https |
+| `map_tile_attribution` | `""` | Riga di attribuzione mostrata per le tile personalizzate (HTML consentito; configurata dall'operatore, quindi attendibile). Vuoto mostra un'etichetta generica auto-ospitata |
+| `map_tile_max_zoom` | `19` | Livello di zoom massimo servito dal server di tile personalizzato |
 | **comparison_mode** | | |
 | `min_comparisons_for_optimization` | `50` | Confronti decisivi (pareggi esclusi) necessari in una categoria prima che vengano suggeriti i pesi |
 | `pair_selection_strategy` | `"learning"` | Strategia di coppia: `learning`, `uncertainty`, `boundary`, `active`, `random` |
@@ -1652,7 +1681,7 @@ Visualizzazione e comportamento della galleria web.
 | `tags_per_photo` | `4` | Tag mostrati sulle schede |
 | `card_width_px` | `168` | Larghezza della scheda |
 | `image_width_px` | `160` | Larghezza dell'immagine |
-| `image_jpeg_quality` | `96` | Qualità JPEG per la conversione RAW/HEIF in `/api/download` e `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | Qualità JPEG per la conversione RAW/HEIF in `/api/download` e `/image` (1–100). Non si applica quando `/image` invia invariata l'anteprima della fotocamera di un file RAW (vedi `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Dimensione minima della miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Dimensione massima della miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Dimensione predefinita della miniatura (px) |
@@ -1668,7 +1697,7 @@ Visualizzazione e comportamento della galleria web.
 | `excellent` | `8` | Soglia "eccellente" |
 | `best` | `9` | Soglia "il migliore" |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | Minimo per i Top Picks |
+| `top_picks_min_score` | `6.5` | Minimo per i Top Picks |
 | `top_picks_min_face_ratio` | `0.2` | Rapporto volto per i pesi |
 | `low_light_max_luminance` | `0.2` | Soglia di scarsa illuminazione |
 | **defaults** | | |
@@ -1681,8 +1710,8 @@ Visualizzazione e comportamento della galleria web.
 | `hide_brackets` | `true` | Mostra per impostazione predefinita solo l'esposizione base di ogni bracketing |
 | `hide_panoramas` | `true` | Mostrare per impostazione predefinita un solo fotogramma per panorama |
 | `hide_details` | `true` | Nasconde per impostazione predefinita i dettagli della foto sulle schede |
-| `tooltip_mode` | `"panel"` | Attivazione del tooltip: `"hover"`, `"click"`, `"off"` o `"panel"` (barra ancorata); sostituisce `hide_tooltip` |
-| `panel_activation` | `"both"` | Gesto che cambia la foto della barra ancorata in modalità `"panel"`: `"hover"`, `"click"` o `"both"` |
+| `tooltip_mode` | `"panel"` | Attivazione del tooltip: `"hover"`, `"click"`, `"off"` o `"panel"` (barra ancorata); sostituisce `hide_tooltip`; `"click"` vale solo in modalità selezione (fuori da essa un clic apre la foto), quindi non è disponibile sul telefono, dove i tooltip sono disattivati durante la selezione |
+| `panel_activation` | `"both"` | Gesto che cambia la foto della barra ancorata in modalità `"panel"`: `"hover"`, `"click"` o `"both"`; la parte di clic vale solo in modalità selezione |
 | `hide_rejected` | `true` | Nasconde per impostazione predefinita le foto rifiutate |
 | `gallery_mode` | `"mosaic"` | Layout predefinito della galleria (`"grid"` o `"mosaic"`) |
 | **allowed_origins** | | |
@@ -1691,7 +1720,8 @@ Visualizzazione e comportamento della galleria web.
 | `security_headers.content_security_policy` | _(predefinito sicuro per la SPA)_ | Header Content-Security-Policy; `""` lo disattiva, oppure fornisci una policy più restrittiva |
 | `security_headers.hsts` | `false` | Invia `Strict-Transport-Security`. Abilita solo quando il viewer è servito via HTTPS. |
 | **Altro** | | |
-| `cache_ttl_seconds` | `3600` | TTL delle cache in memoria di statistiche/query; tienilo più lungo di un calcolo completo delle statistiche (può richiedere minuti) |
+| `scan_directories` | `[]` | Cartelle che il browser può scansionare, e radici in cui le esportazioni possono scrivere. Una volta impostate, il viewer risponde 404 per una foto al di fuori. In Docker usa i percorsi del container. In modalità multiutente, tutti gli `users.<name>.directories` e `users.shared_directories` si aggiungono a questo elenco. Vedi [Avvio scansione](VIEWER.md#avvio-scansione) |
+| `cache_ttl_seconds` | `3600` | TTL delle cache in memoria di statistiche/query; tienilo più lungo di un calcolo completo delle statistiche (può richiedere minuti); un valore non analizzabile o non finito torna a `3600` con un avviso, `0` o un valore negativo fa scadere subito le voci |
 | `notification_duration_ms` | `2000` | Durata del toast |
 | `moment_confidence_min` | `0` | Le etichette dei momenti sotto questa confidenza (0–1) appaiono attenuate con «(incerto)»; `0` = mai attenuate |
 
@@ -1838,7 +1868,7 @@ Note:
 |---------|---------|-------------|
 | `features.show_proofing` | `false` | Interruttore principale per la revisione del cliente sugli album condivisi |
 | `proofing.pin` | `""` | PIN facoltativo che un cliente deve inserire con il link di condivisione; vuoto = nessun PIN (i tentativi hanno un limite di frequenza) |
-| `proofing.session_minutes` | `1440` | Durata della sessione del cliente in minuti (24h); termina subito se l'album non è più condiviso o la revisione è disattivata |
+| `proofing.session_minutes` | `1440` | Durata della sessione del cliente in minuti (24h); termina subito se l'album non è più condiviso o la revisione è disattivata; un valore non analizzabile o non positivo torna al valore predefinito, al massimo una settimana |
 
 ### Mappatura dei percorsi
 
@@ -1914,7 +1944,7 @@ Una richiesta attendibile ha pieni diritti di modifica su ogni route riservata a
 
 - Il token agisce come `edition` solo per le richieste `/mcp` che superano i controlli sopra: `http://localhost:<porta>` o `127.0.0.1`, su `:5000` o sul proxy di sviluppo `ng serve` `:4200`.
 - Da un client LAN, da un URL con nome host o `0.0.0.0`, o in un deployment Docker, agisce come `readonly`. Impostare una qualsiasi password lo rende `readonly`; rimuoverla lo ripristina.
-- Gli strumenti di eliminazione richiedono comunque `viewer.mcp.allow_destructive`. Vedi [Agenti IA (MCP)](AGENTS.md).
+- Gli strumenti di eliminazione e unione richiedono comunque `viewer.mcp.allow_destructive`. Vedi [Agenti IA (MCP)](AGENTS.md).
 - Su un'installazione aperta, creare, elencare e revocare i token degli assistenti funziona solo da una richiesta che supera questi controlli (o da una sessione di edizione quando `viewer.edition_password` è impostata), qualunque cosa dica `trusted_local_editing`.
 - `ng serve --host 0.0.0.0`, o un proxy sullo stesso host che non aggiunge alcun header di inoltro, permette a un client LAN di passare con `Host: localhost`. Un reverse proxy deve inviare `X-Forwarded-For` o `Forwarded`.
 
@@ -1941,7 +1971,6 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1952,10 +1981,9 @@ Sovrascrive le impostazioni globali di `performance` solo per il viewer, ad es. 
 |---------|---------|-------------|
 | `mmap_size_mb` | *(globale)* | Override della dimensione mmap di SQLite per le connessioni del viewer. `0` disabilita mmap. |
 | `cache_size_mb` | *(globale)* | Override della dimensione della cache di SQLite per le connessioni del viewer |
-| `pool_size` | `5` | Dimensione del pool di connessioni (riduci per sistemi con poca memoria) |
 | `thumbnail_cache_size` | `2000` | Numero massimo di voci nella cache in memoria del ridimensionamento delle miniature |
 
-Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate.
+Quando non impostate, il viewer usa i valori globali di `performance`. Vedi [Deployment](DEPLOYMENT.md) per le impostazioni NAS consigliate. Le miniature vengono sempre lette senza mmap e con la cache SQLite predefinita di 2 MB.
 
 ---
 
@@ -1968,7 +1996,8 @@ Impostazioni delle prestazioni del database.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1979,6 +2008,7 @@ Impostazioni delle prestazioni del database.
 | `cache_size_mb` | `128` | Dimensione della cache di SQLite |
 | `wal_checkpoint_minutes` | `30` | Facoltativo (assente dal file fornito). Minuti tra i checkpoint WAL in background del viewer; `0` li disattiva |
 | `slow_request_ms` | `1000` | Registra le richieste API del viewer più lente di questo valore (WARNING, marcatore `SLOW`); `0` lo disattiva |
+| `viewer_model_idle_minutes` | `30` | Minuti senza utilizzo dopo i quali il viewer scarta un modello caricato per la ricerca, le didascalie, le critiche o l'overlay del soggetto, e ne libera la memoria. Avviare una scansione dal viewer scarta subito quelli inutilizzati. L'uso successivo ricarica il modello (pochi secondi). `0` tiene caricati tutti i modelli, anche all'avvio di una scansione. Con più `--workers`, ogni processo ha i propri modelli e una scansione libera solo quelli del processo che la avvia |
 
 Il checkpoint periodico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantiene piccolo il file WAL nelle installazioni di lunga durata; un checkpoint viene eseguito anche allo spegnimento pulito.
 
@@ -2057,7 +2087,7 @@ Sistema di plugin orientato agli eventi per reagire agli eventi di valutazione. 
 
 ### Scrivere un plugin
 
-Posiziona un file `.py` nella directory `plugins/`. Definisci funzioni con il nome degli eventi che vuoi gestire:
+Posiziona un file `.py` nella directory `plugins/`, o nella cartella indicata dalla variabile d'ambiente `FACET_PLUGINS_DIR`. Definisci funzioni con il nome degli eventi che vuoi gestire:
 
 ```python
 def on_score_complete(data: dict) -> None:
@@ -2117,8 +2147,9 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2136,7 +2167,6 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2157,8 +2187,9 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
 | `max_photo_overlap` | `0.2` | Frazione massima di foto condivise tra due capsule prima che la deduplica ne rimuova una |
 | `mmr_lambda` | `0.5` | Peso della diversità MMR: 0=massimizza la diversità, 1=massimizza la qualità |
 | `mmr_moment_weight` | `0.0` | Peso facoltativo che mescola il `narrative_moment_confidence` di ogni foto nella selezione MMR delle capsule. `0.0` = comportamento invariato |
-| `freshness_hours` | `24` | TTL della cache e periodo di rotazione per le foto di copertina e le capsule seeded |
+| `freshness_hours` | `168` | TTL della cache e periodo di rotazione per le foto di copertina e le capsule seeded. L'elenco finito è tenuto in memoria, quindi viene ricostruito anche all'avvio del visualizzatore; le nuove foto entrano alla ricostruzione successiva o con il pulsante di aggiornamento della pagina. Le rotazioni settimanali cambiano il lunedì alle 00:00, ora del server, e l'elenco non passa mai alla settimana successiva. Un elenco vuoto è conservato solo 5 minuti |
 | `reverse_geocoding` | `true` | Abilita il reverse geocoding offline per i titoli delle capsule di luogo/viaggio (richiede il pacchetto `reverse_geocoder`) |
+| `max_dimension_capsules` | `1000` | Numero massimo di capsule create dalle colonne del database (anno, fotocamera, obiettivo, tag, ... e loro combinazioni) |
 
 ### Tipi di capsula
 
@@ -2169,7 +2200,7 @@ Diaporame curati raggruppati per tema, generati dalla tua libreria e memorizzati
 | `seasonal` | Foto raggruppate per stagione + anno |
 | `golden` | Primo 1% per punteggio aggregato |
 | `color_story` | Gruppi visivamente simili tramite clustering degli embedding CLIP |
-| `this_week` | "Questa settimana, anni fa" — On This Day esteso a ±3 giorni |
+| `this_week` | "Questa settimana, anni fa" — On This Day esteso alla settimana di calendario, da lunedì a domenica |
 | `location` | Cluster di foto geolocalizzate con nomi di luogo da reverse geocoding |
 | `person_pair` | Coppie di persone con nome che appaiono insieme |
 | `seeded` | Scoperta basata su seed tramite tempo, similarità, persona, tag, luogo, umore |
@@ -2191,7 +2222,7 @@ Generate automaticamente dalle colonne del database:
 | `lens` | Modello di obiettivo |
 | `tag` | Tag delle foto (richiede la tabella `photo_tags`) |
 | `day_of_week` | Giorno della settimana (domenica–sabato) |
-| `composition` | Pattern di composizione SAMP-Net (rule_of_thirds, horizontal, ecc.) |
+| `composition` | Pattern di composizione SAMP-Net (rule_of_thirds, left_right, ecc.) |
 | `focal_range` | Fasce di lunghezza focale: ultra grandangolo (<24mm), grandangolo (24–35mm), standard (36–70mm), ritratto (71–135mm), teleobiettivo (136–300mm), super teleobiettivo (300mm+) |
 | `category` | Categoria di contenuto della foto (portrait, landscape, street, ecc.) |
 | `time_of_day` | Fasce orarie: mattino dorato, mattino, mezzogiorno, pomeriggio, sera dorata, notte |
@@ -2295,7 +2326,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Un `threshold` o `idle_seconds` non valido ricade sul valore JSON, poi sul valore predefinito integrato. Entrambi vengono letti all'avvio; le modifiche richiedono un riavvio.
 - Un `auto_retrain.backend` non valido ricade su `"external"` (vedi sotto).
-- Un riaddestramento che non batte il modello attuale sui dati riservati non salva nulla.
+- Un riaddestramento che non supera il punteggio attuale di almeno 2 punti percentuali su scelte tenute fuori conserva i tuoi punteggi "I miei gusti" e aggiorna solo l'accuratezza mostrata.
 
 ### Backend di apprendimento esterno
 
@@ -2307,6 +2338,16 @@ In modalità esterna:
 - Il punteggio normale delle foto e i voti non sono interessati.
 
 Un blocco `auto_retrain` malformato, un `backend` diverso da `"native"` o `"external"`, o una configurazione illeggibile selezionano la modalità esterna e registrano un avviso. Una configurazione valida senza chiave `backend` usa la modalità nativa.
+
+### Punto di partenza per I miei gusti
+
+`piaa_prior` fa partire I miei gusti da un modello di gusto addestrato su molte persone invece che da zero. È disattivato: nel nostro test non ha previsto meglio che partire dalle tue scelte.
+
+| Impostazione | Predefinito | Descrizione |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | Usa il modello di partenza |
+| `piaa_prior.shrinkage_k` | `10` | Con questo numero di confronti, le tue scelte e il modello di partenza contano in ugual misura |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Cartella che contiene `piaa_prior_<dim>.npz` |
 
 ## Profili di scarto per genere
 
@@ -2430,6 +2471,8 @@ Formato di `priors.rules`:
 
 Il confronto VLM per gli spareggi viene eseguito durante `--detect-moments` / `--recompute-moments`.
 
+Ogni scansione etichetta solo le sue foto nuove. La levigatura guarda anche fino a 24 foto prima e dopo di esse, e quelle in mezzo, e usa quelle che hanno già un'etichetta: le foto nuove di un evento importato in due scansioni ricevono così di norma le etichette che darebbe loro una sola. Le etichette delle foto precedenti, anche di quelle vicine alle nuove, cambiano solo con `--recompute-moments`. Le foto senza una data leggibile vengono levigate solo tra loro, all'interno di una stessa esecuzione.
+
 > **Costo del backfill delle didascalie.** Gli embedding delle didascalie vengono calcolati una sola volta e memorizzati. Una scansione codifica solo le sue nuove didascalie, ma il primo passaggio su una libreria esistente le codifica tutte: veloce su GPU, ore su CPU. Esegui `python facet.py --detect-moments` una volta (GPU consigliata); aggiungi `--limit N` per provare prima su un campione.
 
 **Scoprire un vocabolario specifico per la libreria.** `python facet.py --discover-moments` raggruppa i vettori `caption_embedding` memorizzati, assegna un nome a ogni gruppo a partire dalle sue didascalie e scrive un blocco `event_types.discovered` in `scoring_config.discovered.json`. Non modifica mai la configurazione attiva. Per adottarlo, copia `discovered` in `event_types`, imposta `default_event_type` su `discovered` ed esegui `--recompute-moments`. `--discover-min-cluster-size N` controlla la granularità (più piccolo = più momenti, più fini).
@@ -2509,6 +2552,28 @@ Esportazione di album (`POST /api/albums/{id}/export`, modalità `copy`/`symlink
 **Risoluzione dei problemi di "accesso negato".** L'interfaccia web mostra un toast generico "Accesso negato". Per scoprirne il motivo, apri la scheda Rete del browser, trova la richiesta fallita `/api/cull/apply` o `/api/albums/{id}/export` e leggi il campo `detail`: o questa allow-list, o una sessione di edizione scaduta. Un vero errore di permessi del filesystem è diverso: la richiesta riesce, il conteggio `errors` della risposta è diverso da zero e il log del server contiene un traceback per file. Per il caso del container vedi [Deployment — Semantica dei percorsi nel container](DEPLOYMENT.md#semantica-dei-percorsi-nel-container).
 
 Vedi [Visualizzatore web — Scarta in cartella](VIEWER.md#scarta-in-cartella) e [Visualizzatore web — Esportazione per editor](VIEWER.md#esportazione-per-editor).
+
+## Dal punteggio alle stelle
+
+L'esportazione dei sidecar può trasformare il punteggio di una foto in stelle. Disattivato per impostazione predefinita: vengono scritte solo le valutazioni che hai dato tu. Il manifesto per Lightroom contiene sempre le stelle calcolate, in un campo separato `score_stars` accanto alla tua valutazione, e usa solo `thresholds`.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Impostazione | Predefinito | Descrizione |
+|---------|---------|-------------|
+| `enabled` | `false` | Scrive le stelle calcolate dal punteggio `aggregate` |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Punteggio minimo per 5, 4, 3 e 2 stelle. Sotto l'ultimo la foto resta senza valutazione |
+| `only_when_unrated` | `true` | Salta una foto che hai valutato, messo tra i preferiti, tenuto o scartato; `false` lascia che il punteggio sostituisca le tue stelle |
 
 ## Esportazione social
 
@@ -2604,15 +2669,15 @@ Su un'installazione aperta (senza `viewer.password`):
 | `rate_per_min` | `120` | Chiamate di strumento al minuto per token (minimo 1). |
 | `write_rate_per_min` | `30` | Chiamate di scrittura al minuto per token (minimo 1), separate perché le letture non affamino le scritture |
 | `tool_profile` | `"full"` | `"full"` elenca ogni strumento consentito; `"core"` elenca un insieme di 11 strumenti per i modelli piccoli |
-| `allow_destructive` | `false` | Consente `delete_photos`, `move_rejects`/`trash_rejects` di `cull_apply` e `assign_faces` con `allow_reassign` |
+| `allow_destructive` | `false` | Consente `delete_photos`, `delete_album`, `delete_person`, `merge_persons`, `move_rejects`/`trash_rejects` di `cull_apply`, `assign_faces` con `allow_reassign` e `unassign_faces` con `allow_delete_person` |
 | `inpage_tools` | `true` | Consente a una scheda autenticata di chiamare gli strumenti del server dalla pagina (`GET /api/mcp/inpage_tools`, `POST /api/mcp/call`) |
 | `allowed_origins` | `[]` | Origini del browser aggiuntive (es. `["https://photos.example.com"]`) autorizzate ad aprire il ponte della scheda dietro un proxy che riscrive `Host`; non è la chiave CORS `viewer.allowed_origins` |
 
 Note:
 - **`enabled: false`** disattiva `/mcp` e `/api/mcp/*` (il ponte si chiude con il codice 4404). **`bridge: false`** rifiuta il ponte e fa restituire un errore agli strumenti `ui_*`.
-- **`write_rate_per_min`** vale per gli strumenti di scrittura, inclusa la simulazione di `cull_apply` e `delete_photos`; vedi [Agenti IA](AGENTS.md#modificare-la-libreria).
+- **`write_rate_per_min`** vale per gli strumenti di scrittura, comprese le loro simulazioni; vedi [Agenti IA](AGENTS.md#modificare-la-libreria).
 - **`"core"`** elenca `status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`. Cambia solo l'elenco; gli altri strumenti restano chiamabili se il livello della chiave lo consente. Qualsiasi altro valore equivale a `"full"`. Vedi [Agenti IA](AGENTS.md#livelli-di-autorizzazione).
-- **`allow_destructive: false`** nasconde `delete_photos`; gli altri due rispondono `feature_disabled` indicando questa chiave. Vedi [Agenti IA](AGENTS.md#azioni-distruttive-anteprima-poi-conferma).
+- **`allow_destructive: false`** nasconde `delete_photos`, `delete_album`, `delete_person` e `merge_persons`; gli altri rispondono `feature_disabled` indicando questa chiave. Vedi [Agenti IA](AGENTS.md#azioni-distruttive-anteprima-poi-conferma).
 - **`inpage_tools`** esegue gli strumenti come la sessione, al suo livello attuale. Disattivato, `features.mcp_inpage` è false in `/api/auth/status`. Vedi [Agenti IA](AGENTS.md#webmcp-nella-pagina-agenti-del-browser).
 - I numeri fuori intervallo vengono riportati nei limiti; un valore di tipo errato usa il predefinito. Le modifiche si applicano al ricaricamento della configurazione, senza riavvio.
 
@@ -2640,7 +2705,7 @@ Distribuisce gli «scatti migliori» curati a dispositivi in modalità chiosco s
 | `count` | `20` | Numero predefinito di foto restituite da `/api/frame/photos` |
 | `max_count` | `100` | Limite rigido del parametro di query `count` |
 | `min_aggregate` | `7.0` | Punteggio aggregato minimo perché una foto venga curata |
-| `max_edge` | `1920` | Limite del lato lungo (px) dei JPEG serviti; il parametro `max_edge` può solo abbassarlo |
+| `max_edge` | `1920` | Limite del lato lungo (px) dei JPEG serviti; il parametro `max_edge` può solo abbassarlo. Gli id delle foto emessi portano il limite: alzarlo arriva ai display al loro prossimo sondaggio, abbassarlo si applica subito |
 | `favorites_only` | `false` | Se `true`, vengono curate solo le foto preferite |
 | `categories` | `[]` | Elenco consentito di nomi di categoria (vuoto = tutte) |
 

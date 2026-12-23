@@ -11,14 +11,15 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 
 | | Docker | 不使用 Docker |
 |---|---|---|
-| 安装 | 一条命令：所有内容都在镜像里 | `install.sh`（Linux、macOS）或 Windows 安装程序在本机建立 Python 环境 |
-| 更新 | 拉取新镜像 | 更新代码后重新运行 `install.sh`，或安装新的 Windows 安装程序 |
+| 安装 | 一条命令：所有内容都在镜像里 | `install.sh`（Linux、macOS）、macOS 应用或 Windows 安装程序在本机建立 Python 环境 |
+| [更新](#更新) | 拉取新镜像 | 更新代码后重新运行 `install.sh`，或安装新的 macOS 应用或 Windows 安装程序 |
 | 性能 | Facet 与你的文件和显卡之间隔着一层容器；在 Windows 上它运行在 WSL2 里 | Facet 直接使用本机的显卡和文件 |
 
 | 你的情况 | 前往 |
 |----------------|-------|
 | Windows、macOS 或 Linux，使用容器 | [使用 Docker 安装](#使用-docker-安装) |
 | Windows、macOS 或 Linux，不使用容器 | [不使用 Docker 安装](#不使用-docker-安装) |
+| 使用 Apple Silicon 的 Mac，不用终端 | [macOS 应用](#macos-应用) |
 | NAS，或一台希望从其他机器访问的服务器 | [部署](DEPLOYMENT.md) |
 
 ## 哪种配置档适合我的硬件？
@@ -28,7 +29,7 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 
 | 你的硬件 | 配置档 | 你会得到什么 |
 |---------------|---------|--------------|
-| 没有显卡 | `legacy` | 所有功能都可用，只是慢一些。 |
+| 没有显卡 | `legacy` | 评分、人脸、选片和搜索都能使用，只是慢一些。由视觉模型生成的图片说明、点评和标签需要 `12gb` 或以上，或一台[远程服务器](CONFIGURATION.md#vlm-后端)。 |
 | NVIDIA 显卡，6–11.5 GB | `8gb` | 与 `legacy` 相同的模型，只是跑在显卡上。 |
 | NVIDIA 显卡，11.5–14 GB | `12gb` | 与 `16gb` 相同的模型，分更多遍次运行。 |
 | NVIDIA 显卡，14–20 GB | `16gb` | 最强的照片评分，外加 AI 标签和照片描述。 |
@@ -44,6 +45,15 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)。
 在 Windows 上，这意味着要在 WSL2 里运行 Facet
 （[分步指南](DEPLOYMENT.md#windowswsl2搭配-nvidia-gpu)）。
+
+在 Linux 上，装好 Container Toolkit 之后，要把它注册到 Docker 并重启守护进程：
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi
+```
+
+第二条命令必须打印出你的显卡。如果失败，下面的 GPU 命令块同样无法工作。
 
 下面每个命令块都从零开始。只挑**一个**。
 
@@ -119,12 +129,37 @@ docker compose -f docker-compose.yml -f docker-compose.24gb.yml up -d
 `/data/photos`：
 
 ```bash
-docker compose exec facet python facet.py /data/photos   # 给照片评分
-docker compose logs -f                                   # 查看它正在做什么
-docker compose down                                      # 停止运行
+docker compose exec -u facet facet python facet.py /data/photos   # 给照片评分
+docker compose logs -f                                            # 查看它正在做什么
+docker compose down                                               # 停止运行
 ```
 
-想再次启动，重新执行你上面用过的那一行 `docker compose … up -d` 即可。
+`docker compose exec` 一律要加 `-u facet`。直接 `exec` 会以 root 运行，可能留下
+root 所有的文件（例如下载的模型），之后查看器就读不了。
+这些文档里每条 `python facet.py …` 或 `python database.py …` 命令在 Docker 中都要加同样的
+前缀，其中的每个路径都是容器内的路径。
+
+想再次启动，重新执行你上面用过的那一行 `docker compose … up -d` 即可。如果你用的是
+GPU 命令块，请[把 `-f` 列表写进 `.env`](#更多照片文件夹与本地覆盖)，这样直接
+`docker compose up -d` 就够了。
+
+若想改为在浏览器中扫描，请在 `./facet-config/scoring_config.json` 中声明该文件夹。
+把这些键加到它的 `viewer` 块里，放在已有的 `edition_password` 旁边：
+
+```json
+{
+  "viewer": {
+    "scan_directories": ["/data/photos"],
+    "features": {
+      "show_scan_button": true
+    }
+  }
+}
+```
+
+请使用容器内的路径（`/data/photos`），而不是宿主机路径。运行
+`docker compose restart facet`（查看器只在启动时读取该文件），然后在用户菜单中用编辑密码解锁编辑（`docker compose logs facet` 会显示首次启动时打印的密码）。空照片库中随即会出现
+**扫描照片以开始使用**。参见 [触发扫描](VIEWER.md#触发扫描)。
 
 ## 不使用 Docker 安装
 
@@ -145,7 +180,45 @@ python viewer.py                       # 启动照片库
 
 打开 <http://localhost:5000>。
 
-### macOS
+### macOS 应用
+
+Facet.app 是一款菜单栏应用，适用于运行 macOS 15 或更高版本的 Apple Silicon Mac。首次打开时它会完成
+Facet 的安装设置，之后让照片库在后台持续运行。
+
+**获取应用。** 1.31.0 之后的 GitHub Releases 会在附件中提供磁盘映像
+`Facet-<version>-<commit>.dmg`，其校验和在 `SHA256SUMS` 中。`gh attestation verify Facet-<version>-<commit>.dmg --repo ncoevoet/facet` 可验证它由本仓库的发布工作流构建。要自行构建，请使用
+`macos/build-app.sh`，它需要 Xcode Command Line Tools（`xcode-select --install`）和
+已构建的前端（`cd client && npm ci && npm run build`，需 Node.js 24）。它会打包当前提交中的文件，
+并写出 `macos/out/Facet-<version>-<commit>.dmg`。
+
+**首次打开。** 打开磁盘映像，把 Facet 拖进“应用程序”。该应用未经公证，因此 macOS 会阻止下载来的副本：
+先打开一次，然后在“系统设置”的“隐私与安全性”中选择**仍要打开**。随后会有一个窗口引导你完成设置。
+它会下载 Facet 所需的软件包（约 450 MB，安装后 1.5 GB），询问你的照片文件夹并检查 GPU。
+首次扫描还会下载模型，视 Mac 的内存大小为 4 到 16 GB。
+
+| 文件夹 | 内容 |
+|---|---|
+| `~/Library/Application Support/Facet/venv` | Python 环境，当更新改变了 Facet 的依赖项或应用被移动时会重新建立 |
+| `~/Library/Application Support/Facet/library` | 数据库（`photo_scores_pro.db`） |
+| `~/Library/Application Support/Facet/config` | `scoring_config.json` |
+| `~/Library/Application Support/Facet/models`、`huggingface`、`torch` | 下载的模型 |
+| `~/.insightface` | 人脸模型，InsightFace 总是把它们放在这里（约 300 MB） |
+| `~/Library/Logs/Facet` | `setup.log`、`viewer.log`，以及上一次运行留下的 `viewer.previous.log` |
+
+**日常使用。** 菜单栏中的相机图标可以打开照片库、添加文件夹、扫描所有文件夹以及查看日志。
+照片库只在这台 Mac 上响应：如果上次使用的端口仍然空闲就用它，否则用从 5000 开始第一个没有被其他程序
+监听的端口（AirPlay，或你在终端中启动的查看器，常常占用 5000）。该应用会开启 `viewer.trusted_local_editing`，因此它打开的浏览器无需密码即可编辑和启动扫描。它还会给图库一个只有你的用户账户才能读取的密钥（数据文件夹中的 `access.key`）：菜单用它打开一次图库，浏览器把它保存为 Cookie，任何不带它的请求都会被拒绝，并提示从菜单栏打开 Facet。这样，其他设备、这台 Mac 上的其他账户以及试图访问图库的网页都会被挡在外面，而助手仍通过 `/mcp` 上各自的令牌工作。**打开 Facet** 使用你的默认浏览器；其他浏览器会显示这条提示。如果你设置了 `viewer.password` 或 `viewer.edition_password`，这种信任就会关闭，菜单将无法再启动或跟踪扫描，请改从浏览器启动。添加文件夹会重启图库；如果有扫描正在进行，重启会等到该扫描结束后再执行。
+Apple“照片”App 的图库会被跳过：请让 Facet 指向普通的照片文件夹。
+
+**更新。** 应用每天向 GitHub 查询一次最新发布，有新版本时菜单会显示 **更新到 Facet …**；**检查更新…** 会立即查询。更新会下载该发布的磁盘映像，用发布中的 `SHA256SUMS`、bundle ID、版本和签名逐一校验，然后替换应用并重新打开；任何一项校验失败都会保留已安装的应用。用 `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false` 关闭每日检查。把新版本拖到旧版本上覆盖依然可行。当某次更新需要新的环境时，设置窗口会从下载步骤开始打开；
+你的照片数据库、配置和模型都会保留。该应用使用 ad hoc 签名，因此更新后 macOS 可能会再次请求访问
+“文稿”等受保护的文件夹。 安装前，Facet 会再次检查是否正在扫描。如果菜单无法读取扫描状态（例如设置了查看器密码），请等待扫描结束，退出 Facet 后手动安装更新。
+
+**卸载。** 从菜单退出 Facet，删除应用，然后删除
+`~/Library/Application Support/Facet`、`~/Library/Caches/Facet` 和 `~/Library/Logs/Facet`。
+同时删除 `~/.insightface`，除非这台 Mac 上的另一个 Facet 安装仍在使用它。
+
+### macOS（从克隆安装）
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
@@ -231,10 +304,44 @@ cd "$env:LOCALAPPDATA\Facet\app"
 
 Docker 同样可以在 Windows 上使用；如需使用 NVIDIA 显卡，请按 [WSL2 指南](DEPLOYMENT.md#windowswsl2搭配-nvidia-gpu)操作。
 
+## 更新
+
+请先复制一份图库。新版本可能会改变图库格式，之后旧版 Facet 可能无法读取。请让正在进行的扫描先完成。
+
+**Docker**，在 `facet` 文件夹中：
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # 复制图库
+git pull                                                         # 新的 compose 文件
+docker compose pull                                              # 新镜像
+docker compose up -d                                             # 用新镜像重启
+```
+
+- 启动时用了一串 `-f`？请给每条命令带上同样的列表，或[在 `.env` 中一次性设好](#更多照片文件夹与本地覆盖)。
+- `git pull` 因为你改过某个 compose 文件（例如它的 `image:` 行）而拒绝执行？依次运行
+  `git stash`、`git pull`、`git stash pop`。
+
+**Linux 或 macOS（从克隆安装）。** 先停止查看器，然后运行：
+
+```bash
+venv/bin/python database.py --backup   # 复制图库
+git pull
+bash install.sh                        # 新的软件包和图库界面
+venv/bin/python viewer.py              # 启动图库
+```
+
+**macOS 应用。** 在它的菜单中选择 **更新到 Facet …**（[详情](#macos-应用)）。如需复制一份，请先退出
+Facet，再复制它的 `library` 文件夹。
+
+**Windows。** 退出 Facet，复制它的 `data` 文件夹，然后直接运行新的安装程序覆盖旧版本
+（[详情](#windows)）。
+
+副本以 `photo_scores_pro.db.backup-<time>` 的名称写在图库旁边，保留最近三份。在大型图库上，新版本首次启动时需要转换图库，可能要花几分钟：参见[从 1.33 或更早版本升级](DEPLOYMENT.md#从-133-或更早版本升级)。
+
 ## 首次运行会遇到什么
 
-- **一次下载。** 首次扫描会拉取你所选配置档的模型：`legacy` 约 4.7 GB、
-  `8gb` 约 6.9 GB、`12gb`/`16gb` 约 14.6 GB、`24gb` 约 19.3 GB
+- **一次下载。** 首次扫描会拉取你所选配置档的模型：`legacy` 约 3.8 GB、
+  `8gb` 约 3.8 GB、`12gb`/`16gb` 约 11.4 GB、`24gb` 约 16.2 GB
   （[下载体积](#下载体积)）。这只发生一次。
 - **扫描无需设置。** Facet 会在首次扫描时创建数据库。
 - **设置密码之前为只读。** 若要编辑（评分、选片、相册、人物），请在 `scoring_config.json` 中设置
@@ -249,7 +356,7 @@ Docker 同样可以在 Windows 上使用；如需使用 NVIDIA 显卡，请按 [
 
 ```bash
 python facet.py --doctor                             # 不使用 Docker 时
-docker compose exec facet python facet.py --doctor   # 使用 Docker 时
+docker compose exec -u facet facet python facet.py --doctor   # 使用 Docker 时
 ```
 
 这会打印你的显卡、选定的配置档以及任何缺失项。照片库
@@ -290,6 +397,10 @@ docker compose exec facet python facet.py --doctor   # 使用 Docker 时
 | `FACET_VRAM_PROFILE` | `auto` | `auto`、`legacy`、`8gb`、`12gb`、`16gb`、`24gb`；覆盖 `models.vram_profile` |
 | `DB_PATH` | `/app/data/photo_scores_pro.db` | 容器内的数据库路径，保存在 `./data` 绑定挂载上 |
 | `FACET_RETRAIN_THRESHOLD` / `FACET_RETRAIN_IDLE_S` | 配置中的 `auto_retrain` | 个人排序模型的重训练触发条件，面向高频评分的用户 |
+| `HF_TOKEN` | 未设置 | 可选的 Hugging Face 令牌，会传给容器。没有它时，模型下载是匿名的，并会打印“unauthenticated requests”提示 |
+| `COMPOSE_FILE` | 未设置 | 每条 `docker compose` 命令要加载的 compose 文件；参见[更多照片文件夹与本地覆盖](#更多照片文件夹与本地覆盖) |
+
+对 `.env` 或 compose 文件的更改要用 `docker compose up -d` 才会生效。`docker compose restart` 不会应用它。
 
 `scoring_config.json` 是你的**覆盖文件**。Facet 出厂的取值
 在镜像内的 `config/scoring_config.default.json` 里。你的文件只保存
@@ -305,6 +416,53 @@ docker compose exec facet python facet.py --doctor   # 使用 Docker 时
   `docker compose logs facet` 中只打印一次。不带 `FACET_CONFIG` 的普通 `docker run` 会创建一个空的
   覆盖文件，且不生成密码。
 - 已存在的文件绝不会被覆盖，它的属主和权限模式也不会被改动。
+
+### 更多照片文件夹与本地覆盖
+
+`PHOTOS_DIR` 只挂载一个文件夹。要挂载更多文件夹，或做任何其他本地改动，请在
+`docker-compose.yml` 旁边创建 `docker-compose.override.yml`。Compose 会自动合并它，
+但前提是你运行的是不带 `-f` 的普通 `docker compose`：
+
+```yaml
+services:
+  facet:
+    volumes:
+      # Same path as the Immich container sees, so the Immich path map needs no rewriting.
+      - type: bind
+        source: /mnt/photos
+        target: /usr/src/app/external
+        read_only: true
+      - type: bind
+        source: /mnt/archive
+        target: /data/archive
+        read_only: true
+```
+
+- 对由其他工具同步的文件夹（Syncthing、icloudpd、Lightroom）使用 `read_only: true`。
+  Facet 可能会在照片旁边写入 XMP 附属文件，写在那里的附属文件会扩散到
+  每一台同步该文件夹的机器。Facet 无法向只读文件夹写入附属文件。
+- 一旦设置了 `viewer.scan_directories`（见[日常命令](#日常命令)），
+  查看器对该范围之外的任何照片都返回 404。请把每个额外的挂载都加进这个列表，
+  并使用容器内的路径：`["/data/photos", "/usr/src/app/external", "/data/archive"]`。
+  在多用户模式下，这个列表是 `users.<name>.directories`。
+- 用容器内的路径扫描每个文件夹：
+  `docker compose exec -u facet facet python facet.py /data/archive`。
+- 关于 Immich，参见[两者如何看待同一个文件](IMMICH.md#两者如何看待同一个文件)。
+
+上面的 `-f docker-compose.yml -f docker-compose.8gb.yml` 这几行会关闭自动加载，
+因此 override 文件会被跳过，而且没有任何警告。为避免这一点，请在 `.env` 里一次性设好文件列表，
+此后一律使用普通的 `docker compose`：
+
+```bash
+# .env — pick the GPU file you use; use ; instead of : on Windows
+COMPOSE_FILE=docker-compose.yml:docker-compose.8gb.yml
+```
+
+override 文件创建好之后，在这一行末尾加上 `:docker-compose.override.yml`。
+列出的文件缺失时，Compose 会报错并停止。
+
+之后 `docker compose up -d`、`docker compose exec -u facet facet …` 和 `docker compose logs -f`
+都使用同一套配置。
 
 ### 容器内的文件归属
 
@@ -343,7 +501,7 @@ chmod 664 facet-config/scoring_config.json
 >
 > 搬过去的配置是旧默认值的完整副本。它照样能用，但你自己的
 > 改动很难辨认。运行 `python database.py --compact-config`（在 Docker 中则是
-> `docker compose exec facet python database.py --compact-config`），把它精简为
+> `docker compose exec -u facet facet python database.py --compact-config`），把它精简为
 > 只剩你改过的部分。该命令会先做一份 `0600` 权限的备份，并且解析出的配置与之前完全一致。
 
 模型缓存放在具名卷里（`facet-hf-cache`、`facet-torch-cache`、
@@ -395,7 +553,7 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
 |------|------|
 | 全部（默认） | `bash install.sh` 或 `pip install -e .[all]` |
 | 可用于商业用途 | `bash install.sh --commercial` |
-| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install -e .[commercial]` 和 `pip install mediapipe==0.10.35 --no-deps` |
+| 商业用途，手动 | `pip install -r requirements.txt`，然后 `pip install mediapipe==0.10.33 --no-deps` 和 `pip install -e .[commercial]` |
 | 商业用途，Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` 和 `faces-insightface` extra 安装的是 CPU 版 `onnxruntime`。
@@ -403,7 +561,8 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
   中的 GPU 命令。`bash install.sh` 和 CUDA 镜像已经替你做了。
 - `mediapipe` 必须始终使用 `--no-deps` 安装，否则它自带的 `opencv-contrib-python` 会让
   `cv2` 命名空间被重复安装。`commercial` extra 声明了其运行时依赖（`absl-py`、
-  `flatbuffers`）。
+  `flatbuffers`、`matplotlib`）。
+  在 0.10.33 没有 wheel 的平台上（ARM 版 Windows 或 Linux、Intel Mac），请改为运行 `pip uninstall mediapipe`，并且不要为它安装 matplotlib。
 - `python-ofiq`（OFIQ 人脸质量绑定）只提供 Linux x86-64 和 macOS arm64 的 wheel。
   在有 wheel 的平台上请手动 `pip install python-ofiq`。
 
@@ -425,11 +584,14 @@ source venv/bin/activate
 #    cu128 = CUDA 12.8+/13.x，cu126 = 12.6-12.7，cu124 = 12.4-12.5，cu118 = 11.8-12.3。
 #    你的显卡同样重要：Maxwell/Pascal/Volta（GTX 900/10 系列、Titan V）需要 cu126，
 #    即使配 CUDA 12.8 驱动也一样。检查：`nvidia-smi --query-gpu=compute_cap --format=csv`
-#    拿不准？从 https://pytorch.org/get-started/locally/ 复制命令
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#    拿不准？请参阅 https://pytorch.org/get-started/locally/ ，但不要用 cu135：它没有低于 2.16 的版本。
+#    请保留版本上限：PyTorch 2.16 及更新版本无法加载 LIQE、TOPIQ NR-Face 和 SAMP-Net。
+pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch.org/whl/cu128
 
 # 3. 其余依赖一次性装完，让 pip 解算整张依赖图
 pip install -r requirements.txt -r requirements.restricted.txt
+# 没有显卡（x86-64 Windows 或 Linux）：再加装 OpenVINO，主体检测会快得多：
+# pip install -r requirements.cpu.txt
 
 # 4. 仅 CUDA，在第 3 步之后：换成 GPU 版 ONNX Runtime（与你的 PyTorch CUDA 构建匹配）
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -468,7 +630,7 @@ python -c "import torch, cv2, fastapi, insightface, open_clip, pyiqa, numpy, sci
 
 1. 除非设置了 `--skip-client`，先检查 Node.js 24.15.0+（24.x）和 npm，然后找到一个 Python 3.10+ 并创建 `venv`；
 2. 检测操作系统和 GPU（Apple Silicon → Metal，否则用 `nvidia-smi` → 匹配的 CUDA 构建）；
-3. 安装 PyTorch、`requirements.txt`、`transformers` 和 `accelerate`；
+3. 安装 PyTorch、`requirements.txt`、`transformers` 和 `accelerate`；使用 CPU 版 PyTorch 时还会安装 `requirements.cpu.txt`；
 4. 换上对应的 [ONNX Runtime](#用于人脸检测的-onnx-runtime) 和
    [headless 版 OpenCV](#opencv-headless-版本)；
 5. 检查 `exiftool`，构建 Angular 客户端，并验证每一处导入（任何一处失败时以状态码 1 退出）。
@@ -482,6 +644,8 @@ python -c "import torch, cv2, fastapi, insightface, open_clip, pyiqa, numpy, sci
 | `--skip-client` | 跳过 Node/npm 检查和 Angular 前端构建；保留当前前端 |
 | `--no-uv` | 使用 pip 而不是 uv |
 | `--commercial` | 可用于商业用途的安装：跳过 insightface、pyiqa 和 ONNX Runtime，以 `--no-deps` 安装 mediapipe；需自行将 `licensing.mode` 设为 `commercial` |
+
+安装脚本在当前激活的虚拟环境中安装依赖并执行检查，并记录显式选择的 `--cpu`，供 `--doctor` 读取。默认安装只保留无界面版 OpenCV 来提供 `cv2`，因此即使 `import cv2` 成功，`pip check` 仍可能提示 InsightFace 或 facexlib 缺少 `opencv-python`。
 
 | Make 目标 | 执行内容 |
 |-------------|------|
@@ -643,19 +807,18 @@ PYTORCH_MPS_HIGH_WATERMARK_RATIO=1.0 python facet.py /path/to/photos
 因为并发加载可能导致 MPS 上的扫描崩溃。无需任何配置；自行设置
 `HF_DEACTIVATE_ASYNC_LOAD=0` 即可恢复并发加载。
 
-**2. 关闭两个最耗资源的可选模型。** 只需在
-`scoring_config.json` 中添加这些键：
+**2. 关闭最耗资源的可选模型。** 只需在
+`scoring_config.json` 中添加这个键：
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` 关闭主体检测；`qrealign` 关闭一个额外的图像质量
-模型。美感、构图、人脸和技术质量仍会照常评分。请使用你的
+`saliency_enabled` 关闭主体检测。美感、构图、人脸和技术质量仍会照常评分。请使用你的
 Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`。
+如果你开启过 Q-ReAlign 或给过它权重，`"iqa_extended": {"qrealign": false}` 也能将其关闭；同时请删除该权重，否则这些分数会丢掉它所占的份额。
 
 **3. 每次处理更少的照片：**
 
@@ -674,8 +837,10 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 - `~/.cache/huggingface/`（Hugging Face 模型）
 - `~/.cache/torch/hub/`（PyIQA 权重）
 - `~/.insightface/`（人脸检测/识别）
-- 仓库根目录下的 `pretrained_models/`：`samp_net.pth`、`u2netp.pth`、
-  `face_landmarker.task`，以及 `aesthetic_predictor_weights.pth`（仅 `legacy`/`8gb`）
+- 仓库根目录下的 `pretrained_models/`：`samp_net.pth`、
+  `face_landmarker.task`，以及 `aesthetic_predictor_weights.pth`（仅 `legacy`/`8gb`）。
+  设置 `FACET_MODELS_DIR` 可把它们放到别处，例如安装文件夹为只读时。以 `pretrained_models/`
+  开头的已配置路径（`samp_net.model_path`、`piaa_prior.models_dir`）会随之改变。
 
 在 Docker 中这些都是具名卷（`pretrained_models/` 对应 `facet-pretrained`），所以重建容器时
 不会重新下载。镜像中没有烘焙任何模型权重。
@@ -692,22 +857,20 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 | Qwen2-VL-2B（构图） | 4.430 GB | 默认不使用；见注 1 |
 | InsightFace buffalo_l（人脸） | 下载 289 MB / 磁盘 630 MB（zip 包会与解压出的 `.onnx` 文件一同保留） | 全部 |
 | SAMP-Net 权重（构图） | 183 MB | 全部 |
-| U2-Net-P（SAMP-Net 的显著性子模型） | 4.7 MB | 与 SAMP-Net 相同 |
 | BiRefNet_dynamic（主体显著性） | 445 MB | 全部 |
 | TOPIQ NR（美学模型） | 181 MB | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA（补充美学评分） | 873 MB | 全部 |
-| TOPIQ NR-Face（补充人脸画质） | 376 MB | 全部 |
-| LIQE（补充画质/失真诊断） | 708 MB | 全部 |
-| timm resnet50.a1_in1k（PyIQA 共用骨干网络） | 102 MB | 全部 |
-| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**默认开启**（`"auto"`） |
+| TOPIQ IAA（补充美学评分） | 508 MB | 全部 |
+| TOPIQ NR-Face（补充人脸画质） | 291 MB | 全部 |
+| LIQE（补充画质/失真诊断） | 354 MB | 全部 |
+| Q-ReAlign-Mini-0.8B（`iqa_extended.qrealign`） | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`，**仅在需要时**（`true`、类别权重或商业模式）；设为 `true` 或处于商业模式时，`legacy` 也会使用 |
 
 1. 只有当你设置 `composition_model: "qwen2-vl-2b"` **并且**
-   `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net/U2-Net-P。在非商业模式下，
+   `processing.mode: "single-pass"` 时才会加载 Qwen2-VL-2B，它会取代 SAMP-Net。在非商业模式下，
    这只在 `legacy`/`8gb` 上可行：在 `12gb`/`16gb`/`24gb` 上单阶段会回退到多阶段，
    而多阶段没有 Qwen2-VL 阶段。
 
-各配置档的下载总量：`legacy` 4.69 GB · `8gb` 6.93 GB · `12gb`/`16gb` 14.55 GB ·
-`24gb` 19.32 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1）。
+各配置档的下载总量：`legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
+`24gb` 16.18 GB · `24gb` 搭配 Qwen2-VL 构图约为 11.3 GB（仅限商业模式，见注 1；包括 SigLIP 2、Qwen2-VL、Q-ReAlign 和商用人脸模型）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
 Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
 `latest-cuda` 为 13.1 GB、`latest-cuda-legacy` 为 13.8 GB
@@ -721,7 +884,7 @@ Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.3
 | DeQA-Score-Mix3（`iqa_extended.deqa`） | 16.41 GB | 默认关闭 |
 | SigLIP so400m-patch14-384 骨干网络（`iqa_extended.aesthetic_v25`） | 3.515 GB | 默认关闭，且**已弃用**（建议改用 `qrealign`） |
 | Helsinki-NLP OPUS-MT，按目标语言各一份（照片描述翻译） | en→fr 303 MB · en→de 298 MB · en→es 312 MB · en→it 343 MB · en→pt 465 MB | 仅限你启用的语言 |
-| MediaPipe `face_landmarker.task` | 3.76 MB | 仅当安装了 `mediapipe` 时 |
+| MediaPipe `face_landmarker.task` | 3.76 MB | 安装了 `mediapipe` 时，在第一次人脸处理时下载（v1.33.1 之后发布的 x86_64 Docker 镜像已包含它） |
 
 `reverse_geocoder` 无需下载；它的数据随 wheel 一起分发。
 
@@ -766,11 +929,12 @@ SAMP-Net 权重来自
 
 | 软件包 | 解锁的功能 | 没有它时 |
 |---------|----------|-----------|
-| `watchdog` | 监视模式（`--watch`）；**不在 `requirements.txt` 中**，请用 `pip install .[watch]` 安装 | `--watch` 不可用 |
+| `watchdog` | 监视模式（`--watch`）可立即发现新照片；**不在 `requirements.txt` 中**，请用 `pip install .[watch]` 安装 | `--watch` 只会每 10 分钟列出一次文件夹（`--watch-poll`） |
 | `pillow-heif` | HEIF/HEIC 解码 | 跳过 HEIF/HEIC 文件 |
 | `rawpy` | RAW 解码（CR2/CR3/NEF/ARW/……），已包含在 `requirements.txt` 中 | 跳过 RAW 文件 |
 | `cuml`、`cupy` | GPU 人脸聚类（conda + CUDA） | 聚类通过 `hdbscan` 在 CPU 上运行（默认） |
 | `onnxruntime-gpu` | GPU 人脸检测，**替换** `onnxruntime`（[详情](#用于人脸检测的-onnx-runtime)） | 使用 CPU 版 `onnxruntime`（较慢） |
+| `openvino` | 没有显卡时大幅加快主体检测（x86-64 Windows 和 Linux，AVX2，Python 3.11+）：`pip install -r requirements.cpu.txt`（[详情](COMMANDS.md#主体显著性)） | 使用 PyTorch（较慢） |
 | `aesthetic-predictor-v2-5` | `aesthetic_v25` 评分器（`pip install -e .[iqa-extended]`，`iqa_extended.aesthetic_v25`，默认关闭）。**已弃用**（AGPL-3.0，自 2024-12-18 起无人维护）；建议改用 `qrealign`，它不需要额外软件包 | `aesthetic_v25` 不可用 |
 | `darktable-cli`（系统） | 从查看器导出 RAW/darktable 配置文件 | 只提供原图/内嵌图下载 |
 | `exiftool`（系统） | 最佳的 EXIF/GPS 提取 | 回退到 `exifread`，再回退到 PIL |
@@ -798,7 +962,7 @@ Facet 的大部分功能在哪里都能跑（CPU、任意配置档）。少数�
 | 人脸聚类（HDBSCAN） | 否（CPU） | 任意 | — | `cuml`/`cupy`（可选的 GPU 加速） |
 | 语义搜索 | 否 | 任意 | — | `sqlite-vec`（可回退到 NumPy） |
 | RAW / HEIF 解码 | 否 | 任意 | — | `rawpy` / `pillow-heif` |
-| 监视模式（`--watch`） | 否 | 任意 | — | `watchdog` |
+| 监视模式（`--watch`） | 否 | 任意 | — | `watchdog`（否则只列出文件夹） |
 | GPS 提取 / darktable 导出 | 否 | 任意 | — | `exiftool` / `darktable-cli` |
 | 星级、收藏、人脸与人物编辑、选片 | 否 | 任意 | 编辑模式 | — |
 | 从网页界面触发扫描 | 否 | 任意 | 编辑（单用户）/ 超级管理员（多用户） | — |
@@ -829,8 +993,8 @@ Facet 的机器学习软件包（`torch`、`open-clip-torch`、`insightface` 等
 ```bash
 pip install uv
 uv pip install -r requirements.txt
-# 为 PyTorch 加上 CUDA 索引：
-uv pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
+# 或者，为 PyTorch 加上 CUDA 索引：
+uv pip install -r requirements.txt --torch-backend cu128
 ```
 
 **3. 推倒重来：** 执行 `deactivate`、`rm -rf venv`，然后重做

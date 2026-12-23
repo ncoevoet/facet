@@ -61,11 +61,12 @@ almost every row in a real library.
 
 ## BLOB columns
 
-`thumbnail`, `clip_embedding`, `caption_embedding`, `face_embedding`, `histogram_data`
+`photo_thumbnails.thumbnail`, `clip_embedding`, `caption_embedding`, `face_embedding`, `histogram_data`
 are BLOBs, and SQLite will accept a `str` into them without complaint — a stub that
 "works" until something tries to decode it. Write real bytes:
 
-- thumbnails: a small real JPEG via PIL
+- thumbnails: a small real JPEG via PIL, in their own table: `insert_photo(conn, {..., 'thumbnail': jpeg})` from
+  `tests/conftest.py`, or `db.thumbnails.save_thumbnails`. A trigger refuses a value in `photos.thumbnail`
 - embeddings: `np.ndarray.astype(np.float32).tobytes()`, consistent dimension
 - histograms: `utils.histogram.pack_histogram(luma, r, g, b)` — 2048 bytes, uint16
 

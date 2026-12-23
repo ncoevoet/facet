@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import sqlite3
+import sys
 import time
 import json
 import numpy as np
@@ -50,17 +51,92 @@ def _candidate_fingerprint(rows, settings, *, logical=False):
 _THRESHOLD_STEP = 0.02
 
 
+_PAIR_CHUNK_SIZE = 500
+
+
+def _cuda_available() -> bool:
+    """True when this process already runs torch on a usable CUDA device.
+
+    Never imports torch itself: a CPU-only viewer keeps its request paths
+    torch-free (the import alone costs seconds and hundreds of MB), and the
+    CPU path below is already BLAS. The device choice goes through
+    ``utils.device`` so ``FACET_DEVICE=cpu`` and the GPU-arch check apply.
+    """
+    if 'torch' not in sys.modules:
+        return False
+    from utils.device import get_device
+    try:
+        return get_device() == 'cuda'
+    except (RuntimeError, ValueError):
+        return False
+
+
+def _cuda_pair_batches(matrix, threshold):
+    """Transfer only matching indices from one bounded score block at a time."""
+    import torch
+
+    emb = torch.from_numpy(np.ascontiguousarray(matrix)).to(torch.device('cuda'))
+    for start in range(0, len(matrix), _PAIR_CHUNK_SIZE):
+        with torch.inference_mode():
+            sims = emb[start:start + _PAIR_CHUNK_SIZE] @ emb.T
+            # triu uses local row indices, so offset its diagonal by the
+            # block's global start to retain precisely global i < j.
+            mask = torch.triu(sims >= threshold, diagonal=start + 1)
+            pairs = torch.argwhere(mask).cpu().numpy()
+            del sims, mask
+        yield start, pairs
+
+
+def _similar_pairs(matrix, threshold):
+    """Yield every ``(i, j)`` with ``i < j`` whose cosine similarity reaches
+    ``threshold``.
+
+    The embeddings are normalized, so cosine is a plain dot product and the
+    chunked numpy matmul below is BLAS — already the fast path on CPU. When
+    the process already runs torch on CUDA the same computation runs there
+    (the same float32 inputs, C-level there), which matters on the 10k-photo
+    cache-miss path. Both paths yield the same pairs up to float rounding at
+    the threshold boundary. Scores are bounded to 500-row blocks on either
+    backend; a CUDA failure resumes the unfinished rows on CPU.
+
+    Exact, not top-K: every pair above the threshold participates, so the
+    connected components (and the oversized-split downstream) see exactly
+    what the all-pairs computation always saw. A scoped call cannot ride a
+    global KNN — a photo's nearest neighbors may sit outside its album or
+    date window, and a global top-K would drop in-scope edges beyond rank K.
+    """
+    start = 0
+    if _cuda_available():
+        from utils.device import clear_device_cache, is_out_of_memory_error
+        try:
+            for offset, pairs in _cuda_pair_batches(matrix, threshold):
+                for ci, j in pairs.tolist():
+                    yield offset + ci, j
+                start = offset + _PAIR_CHUNK_SIZE
+            return
+        except RuntimeError as ex:
+            # torch.OutOfMemoryError is a RuntimeError, and so is the
+            # AcceleratorError a full device raises at context creation.
+            if not is_out_of_memory_error(ex):
+                raise
+            logger.warning("CUDA similarity allocation failed; resuming on CPU at row %d", start)
+        # Leave the exception scope before releasing cached allocations, so
+        # its traceback no longer retains the failed block's CUDA tensors.
+        clear_device_cache('cuda')
+    for i in range(start, len(matrix), _PAIR_CHUNK_SIZE):
+        sims = matrix[i:i + _PAIR_CHUNK_SIZE] @ matrix.T
+        for ci in range(len(sims)):
+            gi = i + ci
+            for j in np.where(sims[ci, gi + 1:] >= threshold)[0] + gi + 1:
+                yield gi, int(j)
+
+
 def _components(matrix, members, threshold):
     """Connected components of ``members`` whose cosine similarity reaches ``threshold``."""
     sub = matrix[members]
     uf = UnionFind(len(members))
-    chunk_size = 500  # chunked so the n x n similarity matrix never has to exist
-    for i in range(0, len(members), chunk_size):
-        sims = sub[i:i + chunk_size] @ sub.T
-        for ci in range(len(sims)):
-            gi = i + ci
-            for j in np.where(sims[ci, gi + 1:] >= threshold)[0] + gi + 1:
-                uf.union(gi, int(j))
+    for gi, gj in _similar_pairs(sub, threshold):
+        uf.union(int(gi), int(gj))
     grouped = defaultdict(list)
     for k, idx in enumerate(members):
         grouped[uf.find(k)].append(idx)
@@ -90,9 +166,101 @@ def _split_oversized(matrix, members, threshold, max_size):
     return pieces
 
 
+def _logical_touched_bursts_sql(conn, user_id, album_id, exclude_rejected):
+    """``(sql, params)`` selecting the bursts a logical photo can be left alone in.
+
+    A burst counts fewer logical photos than ordinary files only where something
+    is left out: a set frame, a rejection (a file's own, or a pair's decision)
+    or, under an album, the files outside it. Each is read from an index that
+    carries ``burst_group_id``, never from a photo's row. A RAW+JPEG pair alone
+    in its burst with nothing left out is not among them. The path lookups name
+    idx_review_progress only once it exists: indexes are built in the background
+    while the viewer serves, and ``INDEXED BY`` an absent index is an error.
+    """
+    from api.db_helpers import album_filter_clause, KEEP_WHOLE_SET_KINDS_SQL
+    from api.config import is_multi_user_enabled
+    covered = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_review_progress'").fetchone()
+    hint = "INDEXED BY idx_review_progress " if covered else ""
+    by_path = f"SELECT burst_group_id FROM photos {hint}WHERE path IN ({{}})"
+    _, album_params = album_filter_clause(album_id)
+    if album_params:
+        return by_path.format("SELECT photo_path FROM album_photos WHERE album_id = ?"), album_params
+    parts = [f"SELECT burst_group_id FROM photos WHERE burst_group_id IS NOT NULL "
+             f"AND sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL})"]
+    params = []
+    if exclude_rejected:
+        multi_user = bool(user_id) and is_multi_user_enabled()
+        if multi_user:
+            parts.append(by_path.format("SELECT photo_path FROM user_preferences WHERE user_id = ? AND is_rejected = 1"))
+            params.append(user_id)
+        else:
+            parts.append("SELECT burst_group_id FROM photos WHERE burst_group_id IS NOT NULL AND is_rejected = 1")
+        parts.append(by_path.format(
+            "SELECT member.photo_path FROM logical_review_fields AS decision JOIN logical_asset_members AS member "
+            "ON member.asset_id = decision.asset_id WHERE decision.owner = ? AND decision.field = 'decision' "
+            "AND decision.value = 2"))
+        params.append(user_id if multi_user else '')
+    return " UNION ".join(parts), params
+
+
+def _lone_in_burst_sql(conn, logical, user_id, album_id, date_from, date_to, exclude_rejected):
+    """``(sql, params)`` passing a burst frame the burst feed has no group for.
+
+    The burst feed groups a burst only while at least two of its frames count
+    toward it, so the one frame of a burst that counts alone is a similarity
+    candidate: the same grouping with ``HAVING COUNT(*) = 1``. What counts
+    mirrors that feed: an in-album frame that is not a bracket or panorama
+    frame and, when rejected photos are hidden, one the caller has not rejected
+    (wherever that happened: the gallery, a similar confirm, auto-cull) -- on
+    the physical path also one not already burst-reviewed and inside the
+    capture window, as ``_query_physical_burst_groups`` filters them. A burst
+    confirm makes its keepers leads, so only a frame stranded outside that
+    confirm is ever freed.
+
+    Physically the pass reads idx_burst_members alone: every flag it tests is
+    stored after the inline embeddings. Visibility is not applied to the counted
+    frames: in multi-user mode it is a path test, a row read per burst frame.
+    Counting a frame the caller cannot see can only keep its mate in the burst,
+    never offer it twice. A logical source counts its photos, a RAW+JPEG pair
+    once and by its shared decision, as ``_logical_burst_selection`` does, over
+    the bursts ``_logical_touched_bursts_sql`` names: building that source reads
+    every row it returns.
+    """
+    from api.db_helpers import (
+        album_filter_clause, time_window_clauses, hide_rejected_by_rowid_sql,
+        KEEP_WHOLE_SET_KINDS_SQL, NOT_IN_KEEP_WHOLE_SET_SQL, is_file_state_available, path_on_disk_clause,
+    )
+    from db.file_state import on_disk_sql
+    # A frame whose file is gone is no culling candidate, so it holds no mate in its burst either.
+    on_disk = is_file_state_available(conn)
+    if logical is not None:
+        from api.logical_collection import album_predicate
+        album_sql, album_params = album_predicate(album_id)
+        touched, touched_params = _logical_touched_bursts_sql(conn, user_id, album_id, exclude_rejected)
+        unrejected = " AND COALESCE(photos.is_rejected, 0) = 0" if exclude_rejected else ""
+        return (f"photos.rowid IN (SELECT MIN(photos.rowid) FROM {logical.sql} "
+                f"WHERE photos.burst_group_id IN ({touched}) AND {NOT_IN_KEEP_WHOLE_SET_SQL} "
+                f"AND ({album_sql}) AND {path_on_disk_clause(conn, 'photos.path')}{unrejected} "
+                "GROUP BY photos.burst_group_id HAVING COUNT(*) = 1)",
+                [*logical.params, *touched_params, *album_params])
+    album_sql, params = album_filter_clause(album_id, table_alias='m')
+    counted = ["m.burst_group_id IS NOT NULL",
+               f"(m.sequence_kind IS NULL OR m.sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))", album_sql]
+    if on_disk:
+        counted.append(on_disk_sql('m'))
+    if exclude_rejected:
+        unrejected, unrejected_params = hide_rejected_by_rowid_sql(user_id, 'm')
+        window, window_params = time_window_clauses(date_from, date_to, column='m.date_taken')
+        counted += ["m.burst_reviewed IS NOT 1", unrejected, *window]
+        params += [*unrejected_params, *window_params]
+    return (f"photos.rowid IN (SELECT MIN(m.rowid) FROM photos AS m WHERE {' AND '.join(counted)} "
+            "GROUP BY m.burst_group_id HAVING COUNT(*) = 1)", params)
+
+
 def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=None,
                               album_id=None, date_from=None, date_to=None, *,
-                              use_cache=True, path_scope=None):
+                              use_cache=True, path_scope=None, exclude_rejected=False):
     """
     Compute groups of visually similar photos using stored CLIP/SigLIP embeddings.
 
@@ -113,6 +281,10 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
                    cache-free because the cache key does not carry the scope.
         path_scope: Optional ``PathScope`` confining the candidates in SQL, so
                    the ``max_photos`` cap applies inside the scope.
+        exclude_rejected: Mirror a burst feed that hides rejected photos: a burst
+                   mate the caller rejected no longer counts toward the burst's
+                   group, so a frame it leaves alone stays a similarity candidate.
+                   Rejected candidates themselves are filtered by the caller.
 
     Returns:
         List of groups, each: { paths: [...], best_path: str, count: int, threshold: float },
@@ -121,7 +293,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     """
     from api.db_helpers import (
         get_visibility_clause, album_filter_clause, time_window_clauses, HIDE_BURSTS_SQL,
-        scope_sql,
+        NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL, scope_sql, path_on_disk_clause,
     )
 
     sg_config = _get_similarity_config()
@@ -145,7 +317,10 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         # One row per logical photo: a RAW+JPEG capture is not "similar" to itself.
         logical = standalone_source(conn, user_id, extra=('clip_embedding', 'date_taken', 'is_burst_lead', 'is_sequence_lead'))
         album_sql, album_params = (album_filter_clause if logical is None else album_predicate)(album_id)
-        cache_key = f"similarity_groups_{threshold}_{min_size}_{user_id}_{album_id}_{date_from}_{date_to}_split_threshold"
+        # The rejected-photo setting changes which burst frames are candidates, so
+        # each setting keeps its own entry instead of evicting the other's.
+        cache_key = (f"similarity_groups_{threshold}_{min_size}_{user_id}_{album_id}_{date_from}_{date_to}"
+                     f"_{int(exclude_rejected)}_split_threshold")
         cached = None
         if use_cache:
             cached = conn.execute(
@@ -154,15 +329,22 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
             ).fetchone()
 
         # Load embeddings — cap for performance (O(n²) computation)
-        # Exclude burst non-leads to avoid overlap with burst culling. The
-        # similarity_reviewed column is guaranteed present by the lifespan
-        # init_database() migration (api/__init__.py:lifespan).
+        # Exclude burst non-leads to avoid overlap with burst culling, and every
+        # bracket/panorama frame: a set is culled whole in its own feed. A
+        # non-lead stays a candidate when the burst feed has no group for it:
+        # no other frame of its burst would be counted there beside it (see
+        # _lone_in_burst_sql). The similarity_reviewed column is guaranteed
+        # present by the lifespan init_database() migration (api/__init__.py:lifespan).
+        lone_in_burst, lone_params = _lone_in_burst_sql(
+            conn, logical, user_id, album_id, date_from, date_to, exclude_rejected)
         scope_fragment, scope_params = scope_sql(path_scope, 'path')
         where = [
             "clip_embedding IS NOT NULL",
-            HIDE_BURSTS_SQL,
+            f"({HIDE_BURSTS_SQL} OR {lone_in_burst})",
+            NOT_IN_KEEP_WHOLE_SET_SQL if logical is not None else PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
             "(similarity_reviewed IS NULL OR similarity_reviewed = 0)",
             vis_sql,
+            path_on_disk_clause(conn),
             album_sql,
             scope_fragment,
         ] + window_clauses
@@ -172,7 +354,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
                WHERE {' AND '.join(where)}
                ORDER BY date_taken DESC
                LIMIT ?""",
-            from_params + vis_params + album_params + scope_params + window_params + [max_photos]
+            from_params + lone_params + vis_params + album_params + scope_params + window_params + [max_photos]
         ).fetchall()
 
         if len(rows) < 2:
@@ -185,7 +367,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
         fingerprint = None
         if use_cache:
             fingerprint = _candidate_fingerprint(
-                rows, [threshold, min_size, max_photos, max_group_size,
+                rows, [threshold, min_size, max_photos, max_group_size, exclude_rejected,
                        vis_sql, vis_params, album_sql, album_params,
                        window_clauses, window_params], logical=logical is not None)
             if cached and (time.time() - cached['updated_at']) < 3600:

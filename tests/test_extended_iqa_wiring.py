@@ -7,6 +7,8 @@ model->column map, and that _pass_pyiqa writes a stub scorer's score to the
 dedicated column (never clobbering the primary 'aesthetic').
 """
 
+import pytest
+
 from processing.multi_pass import ChunkedMultiPassProcessor
 
 
@@ -67,28 +69,69 @@ def test_select_models_gates_extended_on_config():
     assert "deqa" not in on   # disabled flag stays out
 
 
-def _settings(tmp_path, ext, profile=None):
+def _settings(tmp_path, ext, profile=None, weight=0):
     """get_extended_iqa_settings() for a minimal config with this iqa_extended."""
     import json
     from config import ScoringConfig
 
     cfg = tmp_path / "c.json"
-    doc = {"categories": [{"name": "default", "weights": {}}], "iqa_extended": ext}
+    doc = {"categories": [{"name": "default", "weights": {"qrealign_percent": weight}}], "iqa_extended": ext}
     if profile is not None:
         doc["models"] = {"vram_profile": profile}
     cfg.write_text(json.dumps(doc))
     return ScoringConfig(str(cfg), validate=False).get_extended_iqa_settings()
 
 
-def test_qrealign_auto_follows_the_resolved_vram_profile(tmp_path):
-    """'auto' (the default) is off only on legacy — a ~3GB scorer fits from 8gb up."""
+def test_qrealign_auto_is_off_when_nothing_needs_the_score(tmp_path):
+    """'auto' (the default) with no qrealign weight and default licensing: off everywhere."""
     # Explicit "auto" and an absent key must behave identically.
     assert _settings(tmp_path, {"qrealign": "auto"}, profile="legacy")["qrealign"] is False
     assert _settings(tmp_path, {}, profile="legacy")["qrealign"] is False
 
     for profile in ("8gb", "12gb", "16gb", "24gb"):
-        assert _settings(tmp_path, {"qrealign": "auto"}, profile=profile)["qrealign"] is True
-        assert _settings(tmp_path, {}, profile=profile)["qrealign"] is True
+        assert _settings(tmp_path, {"qrealign": "auto"}, profile=profile)["qrealign"] is False
+        assert _settings(tmp_path, {}, profile=profile)["qrealign"] is False
+
+
+def test_qrealign_auto_is_on_for_a_weighted_category_except_on_legacy(tmp_path):
+    assert _settings(tmp_path, {}, profile="legacy", weight=5)["qrealign"] is False
+    for profile in ("8gb", "12gb", "16gb", "24gb"):
+        assert _settings(tmp_path, {}, profile=profile, weight=5)["qrealign"] is True
+        assert _settings(tmp_path, {"qrealign": False}, profile=profile, weight=5)["qrealign"] is False
+
+
+@pytest.mark.parametrize("values, on", [((0, 5), True), ((None, "5"), False), ((None, 5), True)])
+def test_qrealign_auto_reads_every_category_and_tolerates_bad_values(tmp_path, values, on):
+    import json
+    from config import ScoringConfig
+
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"models": {"vram_profile": "16gb"}, "categories": [
+        {"name": f"c{i}", "weights": {"qrealign_percent": value}} for i, value in enumerate(values)]}))
+    assert ScoringConfig(str(cfg), validate=False).get_extended_iqa_settings()["qrealign"] is on
+
+
+def test_qrealign_auto_is_unchanged_in_commercial_mode(tmp_path):
+    import licensing
+
+    licensing.set_policy("commercial")
+    try:
+        assert _settings(tmp_path, {}, profile="legacy")["qrealign"] is False
+        for profile in ("8gb", "12gb", "16gb", "24gb"):
+            assert _settings(tmp_path, {}, profile=profile)["qrealign"] is True
+    finally:
+        licensing.reset_policy()
+
+
+@pytest.mark.parametrize("weight,listed", [(0, False), (5, True)])
+def test_doctor_and_scan_queue_share_the_auto_rule(weight, listed):
+    import licensing
+    from diagnostics import _components_in_use
+
+    cfg = {"categories": [{"name": "default", "weights": {"qrealign_percent": weight}}],
+           "models": {"profiles": {"16gb": {}}}}
+    ids = _components_in_use(cfg, "16gb", licensing.Policy("default", False))
+    assert ("qrealign_native" in ids) is listed
 
 
 def test_qrealign_explicit_bool_overrides_the_profile(tmp_path):
@@ -96,6 +139,19 @@ def test_qrealign_explicit_bool_overrides_the_profile(tmp_path):
     assert _settings(tmp_path, {"qrealign": True}, profile="legacy")["qrealign"] is True
     # ...and OFF where 'auto' would say on.
     assert _settings(tmp_path, {"qrealign": False}, profile="16gb")["qrealign"] is False
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_explicit_qrealign_does_not_look_for_a_gpu(tmp_path, monkeypatch, on):
+    """Detecting the profile imports torch, and an explicit setting does not depend on it."""
+    from config import ScoringConfig
+
+    searches = []
+    monkeypatch.setattr(ScoringConfig, "detect_gpu_vram_gb", lambda *_: searches.append(1) or 16.0)
+    assert _settings(tmp_path, {"qrealign": on}, profile="auto")["qrealign"] is on
+    assert not searches
+    assert _settings(tmp_path, {"qrealign": "auto"}, profile="auto", weight=5)["qrealign"] is True
+    assert searches
 
 
 def test_extended_iqa_settings_are_plain_bools(tmp_path):
@@ -111,9 +167,9 @@ def test_extended_iqa_settings_are_plain_bools(tmp_path):
 def test_qrealign_auto_honors_the_env_profile_override(tmp_path, monkeypatch):
     """FACET_VRAM_PROFILE is folded in by _load_config, so 'auto' sees it too."""
     monkeypatch.setenv("FACET_VRAM_PROFILE", "legacy")
-    assert _settings(tmp_path, {"qrealign": "auto"}, profile="16gb")["qrealign"] is False
+    assert _settings(tmp_path, {"qrealign": "auto"}, profile="16gb", weight=5)["qrealign"] is False
     monkeypatch.setenv("FACET_VRAM_PROFILE", "16gb")
-    assert _settings(tmp_path, {"qrealign": "auto"}, profile="legacy")["qrealign"] is True
+    assert _settings(tmp_path, {"qrealign": "auto"}, profile="legacy", weight=5)["qrealign"] is True
 
 
 def test_pass_pyiqa_writes_dedicated_extended_column():
@@ -153,14 +209,12 @@ def test_recompute_iqa_labels_a_metal_run_and_keeps_one_model_per_pass(
     from db import get_connection
     from db.schema import init_database
     from processing.scorer import Facet
+    from tests.conftest import insert_photo
 
     db = str(tmp_path / "iqa.db")
     init_database(db)
     with get_connection(db) as conn:
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-            ("/p.jpg", "p.jpg", b"thumb"),
-        )
+        insert_photo(conn, {"path": "/p.jpg", "filename": "p.jpg", "thumbnail": b"thumb"})
         conn.commit()
 
     monkeypatch.setattr(mm.ModelManager, "detect_vram", staticmethod(lambda: 0.0))

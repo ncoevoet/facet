@@ -19,7 +19,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { folderDisplayName } from '../folders/folders.util';
 import { isUnavailableKey, unavailableSet } from '../../shared/utils/unavailable-metrics';
-import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
+import { formatCaptureDate } from '../../shared/utils/date-format';
 import { GalleryAlbumRulesComponent } from './gallery-album-rules.component';
 import { GalleryVisit, GalleryVisitHistoryService } from './gallery-visit-history.service';
 import { DEFAULT_FILTERS, filterUnit, hasZeroStarFilter } from './gallery-filters.util';
@@ -223,7 +223,6 @@ export class GalleryCriteriaComponent {
    settled: event => { if(event instanceof NavigationEnd && this.canAct()) this.history.remember(event.urlAfterRedirects); },
  });
  protected readonly canAct=computed(()=>this.active()&&!this.pending()&&!this.pinned());
- private readonly date = new CaptureDatePipe();
  private readonly tooltips = viewChildren(MatTooltip);
  private readonly quickDetails = viewChild<ElementRef<HTMLDetailsElement>>('quickFilters');
  private readonly quickSummary = viewChild<ElementRef<HTMLElement>>('quickSummary');
@@ -389,6 +388,7 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.semanticQuery && f.search_threshold) chips.push({ id: 'search_threshold', labelKey: I18N.gallery.semantic_search_threshold, value: `${f.search_threshold}%`, clearKeys: ['search_threshold'] });
     if (f.type) chips.push({ id: 'type', labelKey: I18N.ui.filters.type, value: this.i18n.t(f.type === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + f.type), clearKeys: ['type'] });
     if (f.review_status) chips.push({ id: 'review_status', labelKey: I18N.gallery.sidebar.review.decision, value: this.i18n.t('gallery.sidebar.review.values.' + f.review_status), clearKeys: ['review_status'] });
+    if (f.file_state) chips.push({ id: 'file_state', labelKey: I18N.gallery.sidebar.review.files, value: this.i18n.t('gallery.sidebar.review.values.' + f.file_state), clearKeys: ['file_state'] });
     if (f.sequence_override) chips.push({ id: 'sequence_override', labelKey: I18N.gallery.sequence_override.label, value: this.i18n.t('gallery.sequence_override.' + f.sequence_override), clearKeys: ['sequence_override'] });
     if (f.no_gps) chips.push({ id: 'no_gps', labelKey: I18N.gallery.sidebar.location, value: this.i18n.t(I18N.gallery.criteria.no_location), clearKeys: ['no_gps'] });
     if (f.no_capture_date) chips.push({ id: 'no_capture_date', labelKey: I18N.gallery.sidebar.date, value: this.i18n.t(I18N.gallery.no_capture_date), clearKeys: ['no_capture_date'] });
@@ -424,7 +424,7 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.person_id) {
       const ids = f.person_id.split(',').filter(Boolean);
       for (const pid of ids) {
-        const person = this.store.persons().find(p => String(p.id) === pid);
+        const person = this.store.knownPersons().find(p => String(p.id) === pid);
         const name = person?.name || `#${pid}`;
         chips.push({ id: `person_${pid}`, labelKey: 'gallery.person', value: name, clearKeys: [`person_${pid}`], personId: Number(pid) });
       }
@@ -455,8 +455,8 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
       if (scorePolicies?.[minKey] === 'missing_only') continue;
       const rawMin = (f as unknown as Record<string, string>)[minKey];
       const rawMax = (f as unknown as Record<string, string>)[maxKey];
-      const min = minKey === 'date_from' ? this.date.transform(rawMin) : rawMin;
-      const max = maxKey === 'date_to' ? this.date.transform(rawMax) : rawMax;
+      const min = minKey === 'date_from' ? formatCaptureDate(rawMin, this.i18n.locale()) : rawMin;
+      const max = maxKey === 'date_to' ? formatCaptureDate(rawMax, this.i18n.locale()) : rawMax;
       if (min || max) {
         const value = (min && max) ? `${min}–${max}` : min ? `≥${min}` : `≤${max}`;
         chips.push({ id: minKey, labelKey, value, clearKeys: [minKey, maxKey] });

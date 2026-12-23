@@ -44,7 +44,7 @@ class _StubConfig:
 class _StubManager:
     device = 'cpu'
 
-    def load_model_only(self, name):
+    def load_text_encoder(self):   # no load_model_only: the image tower is not needed here
         return {'model': None, 'model_name': 'm', 'backend': 'transformers', 'embedding_dim': 3}
 
 

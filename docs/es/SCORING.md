@@ -94,6 +94,8 @@ Ejemplo: `sports` (prioridad 71) tiene `shutter_speed_max: 0.02`. Un fotograma d
 
 **Las fotos existentes conservan sus etiquetas.** Un cambio de vocabulario solo afecta al etiquetado nuevo; ejecuta `python facet.py --recompute-tags` para aplicarlo a la biblioteca.
 
+**En `legacy` y `8gb`, solo las dos etiquetas más fuertes deciden la categoría.** CLIP ordena las etiquetas de una foto por similitud y llena la lista hasta `max_tags`, así que las últimas suelen ser suposiciones poco fiables. Todas se conservan para la búsqueda y los filtros, pero `required_tags` y `excluded_tags` solo miran las dos primeras. Las etiquetas de un modelo de visión y las del etiquetador SigLIP 2 cuentan todas, como antes. Las fotos etiquetadas antes de esta regla mantienen su categoría hasta que ejecutes `python facet.py --recompute-tags` y después `python facet.py --recompute-average`; con estos perfiles, ninguno de los dos comandos lee los archivos de las fotos.
+
 ### Reordenar la prioridad global
 
 Puedes reordenar la prioridad global en el visor (modo de edición). El reordenamiento intercambia los números de prioridad existentes entre categorías en lugar de renumerarlos, así que los números de la tabla de arriba siguen siendo válidos. `default` (prioridad 999) permanece siempre al final. Cada escritura guarda antes una copia `.backup.<timestamp>` con marca de tiempo de `scoring_config.json`.
@@ -230,11 +232,13 @@ Cuatro dimensiones derivadas de la segmentación del sujeto por BiRefNet:
 
 Usa `subject_sharpness_percent` y `bg_separation_percent` para retrato/fauna; `subject_prominence_percent` para macro.
 
+**Ubicación según la regla de los tercios.** En las fotos sin rostro, tanto los escaneos de una pasada como los de varias pasadas buscan un sujeto a partir de los bordes de la imagen. Si ningún contorno es válido, la puntuación de composición basada en reglas vale 7 por defecto y `power_point_score` queda en NULL. Esta comprobación es independiente de BiRefNet.
+
 **Sin sujeto, sin número.** Cuando no se encuentra sujeto, `subject_sharpness`, `subject_placement` y `bg_separation` se almacenan como NULL (igual que `power_point_score` cuando no hay cuadro de sujeto), `subject_prominence` es 0.0 y `subject_bbox` es NULL.
 
 - Los filtros de rango de la galería omiten un NULL (`min_subject_sharpness=0` no devuelve una foto sin sujeto). Las estadísticas lo dejan fuera de los promedios, y la interfaz lo muestra como ausente.
 - Las entradas de saliencia NULL siguen la regla anterior de valores ausentes; los pesos predeterminados no cambian.
-- Las versiones anteriores almacenaban un 5.0 neutro. Las filas existentes lo conservan hasta que `--recompute-saliency` y `--recompute-composition-cpu` las reescriben.
+- Las versiones anteriores almacenaban un 5.0 neutro. Las filas existentes lo conservan hasta que `--recompute-saliency` lo reescribe; en `power_point_score`, `--backfill-composition` lo borra, salvo en una foto que una ejecución con `--pass` haya actualizado desde entonces: lo conserva hasta un reescaneo completo.
 
 **Cuando falla la saliencia**, no se escribe nada; Facet nunca almacena un número neutro para un resultado fallido. Una foto nunca puntuada conserva NULL en las cinco columnas de saliencia (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), como una foto escaneada antes de que existiera la saliencia. Reglas de reintento y de tamaño de lote: [Saliencia del sujeto](COMMANDS.md#saliencia-del-sujeto).
 

@@ -20,10 +20,13 @@ from typing import Optional, Any
 
 from PIL import Image
 
+from models.transformers_iqa import TransformersIQAScorer
+from utils.prepare_ahead import note_error
+
 logger = logging.getLogger("facet.aesthetic_v25")
 
 
-class AestheticV25Scorer:
+class AestheticV25Scorer(TransformersIQAScorer):
     """Wrapper around Aesthetic Predictor V2.5 (SigLIP-based aesthetic MOS).
 
     Mirrors the :class:`models.pyiqa_scorer.PyIQAScorer` interface so downstream
@@ -101,54 +104,8 @@ class AestheticV25Scorer:
 
     def unload(self):
         """Free the model/processor and release VRAM."""
-        if not self._loaded:
-            return
-
-        import torch
-
-        if self.model is not None:
-            if hasattr(self.model, "cpu"):
-                try:
-                    self.model.cpu()
-                except NotImplementedError:
-                    pass
-            del self.model
-            self.model = None
-        self.processor = None
-        self._loaded = False
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        logger.info("Aesthetic Predictor V2.5 unloaded")
-
-    def _normalize_score(self, raw_score) -> float:
-        """Normalize a raw aesthetic score to the 0-10 range.
-
-        Maps ``score_range`` (1, 10) linearly onto (0, 10) so endpoints land at
-        0.0 and 10.0 — identical in style to PyIQAScorer so all IQA scorers
-        share one downstream convention.
-
-        Args:
-            raw_score: Raw score (tensor, numpy scalar, or Python number).
-
-        Returns:
-            Normalized score in 0-10 as a Python float.
-        """
-        if hasattr(raw_score, "item"):
-            raw_score = raw_score.item()
-        raw_score = float(raw_score)
-
-        min_val, max_val = self.score_range
-
-        # Clamp to expected range before normalizing.
-        raw_score = max(float(min_val), min(float(max_val), raw_score))
-
-        if max_val > min_val:
-            normalized = (raw_score - min_val) / (max_val - min_val)
-        else:
-            normalized = raw_score
-
-        result = float(normalized * 10.0)
-        return max(0.0, min(10.0, result))
+        if self._release_model():
+            logger.info("Aesthetic Predictor V2.5 unloaded")
 
     def _extract_raw(self, output) -> float:
         """Pull a single scalar aesthetic score out of a model forward result."""
@@ -231,12 +188,14 @@ class AestheticV25Scorer:
                 f"batched output has {flat.numel()} elements, expected {len(images)}"
             )
         except Exception as e:  # noqa: BLE001 — defensive per-image fallback
+            note_error(e)
             logger.debug("Aesthetic V2.5 batch fell back to serial: %s", e)
             scores: list[Optional[float]] = []
             for im in images:
                 try:
                     scores.append(self.score_image(im))
                 except Exception as e2:  # noqa: BLE001
+                    note_error(e2)
                     logger.warning("Aesthetic V2.5 skipped an image: %s", e2)
                     scores.append(None)
             return scores

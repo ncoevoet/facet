@@ -397,3 +397,150 @@ class TestIsResidentOrCached:
             m.is_resident_or_cached(name)
         assert m._cpu_cache == {'topiq': cached} and m.models == {}
         assert (m._cache_hits, m._cache_misses) == (hits, misses)
+
+
+class _Weights:
+    """A module that holds ``gb`` GiB of tensors and remembers where they are."""
+
+    def __init__(self, gb, device='cuda'):
+        self._tensor = types.SimpleNamespace(
+            nbytes=int(gb * GIB), device=types.SimpleNamespace(type=device))
+
+    @property
+    def on(self):
+        return self._tensor.device.type
+
+    def parameters(self):
+        yield self._tensor
+
+    def cpu(self):
+        self._tensor.device = types.SimpleNamespace(type='cpu')
+        return self
+
+    def to(self, device):
+        self._tensor.device = types.SimpleNamespace(type=str(device))
+        return self
+
+
+class _Wrapped:
+    """Like PyIQAScorer / QReAlignNativeScorer: the module sits in ``.model``."""
+
+    def __init__(self, gb):
+        self.model = _Weights(gb)
+
+    def unload(self):
+        self.model = None
+
+
+def _cuda_manager(available_gb):
+    manager = _manager(int(available_gb * GIB))
+    manager.device = 'cuda'
+    return manager
+
+
+def _unload(manager, **models):
+    manager.models.update(models)
+    for name in models:
+        manager.unload_model(name, reclaim=False)
+    return set(manager._cpu_cache)
+
+
+class TestCudaAdmissionUsesTheModelsOwnSize:
+    """``MODEL_RAM_REQUIREMENTS`` is what a model needs to RUN on the CPU, in fp32.
+
+    A CUDA scan parks its weights only, so there the size is read off the model.
+    """
+
+    def test_a_small_model_fits_where_its_declared_figure_would_not(self):
+        manager = _cuda_manager(4.5)                       # declared: 2.0 + 4.0 reserve
+        assert _unload(manager, topiq=_Wrapped(0.25)) == {'topiq'}
+        assert manager.ram_cache_gb('topiq') == 0.25
+        assert manager.get_model_ram('topiq') == 2.0       # the CPU plans keep theirs
+
+    def test_the_reserve_stays_free_beside_the_model(self):
+        assert _unload(_cuda_manager(4.25), topiq=_Wrapped(0.25)) == set()
+
+    def test_a_model_larger_than_declared_is_refused_too(self):
+        assert _unload(_cuda_manager(6.5), topiq=_Wrapped(3)) == set()
+        assert _unload(_cuda_manager(7.5), topiq=_Wrapped(3)) == {'topiq'}
+
+    def test_off_cuda_the_declared_figure_decides(self):
+        for device in ('cpu', 'mps'):
+            manager = _manager(int(5.5 * GIB))
+            manager.device = device
+            assert _unload(manager, topiq=_Wrapped(0.25)) == set()
+            assert manager.ram_cache_gb('topiq') == 2.0
+
+    def test_the_declared_figure_stands_in_until_the_first_unload(self):
+        manager = _cuda_manager(6)
+        assert manager.ram_cache_gb('liqe') == 2.0
+        with mock.patch.object(manager, '_qrealign_is_lite', return_value=True):
+            assert manager.ram_cache_gb('qrealign') == manager.QREALIGN_LITE_RAM_GB
+
+    @pytest.mark.parametrize('model', [
+        _Wrapped(0.5),
+        {'model': _Weights(0.75), 'preprocess': object(), 'backend': 'transformers'},
+        {'model': _Weights(0.75), 'mlp': _Weights(0.25)},
+        _Weights(0.5),
+    ], ids=['wrapper', 'clip', 'clip_aesthetic', 'saliency'])
+    def test_the_size_covers_every_tensor_the_move_copies(self, model):
+        manager = _cuda_manager(64)
+        size = manager._weights_gb(model)
+        manager._move_to_cpu(model)
+        holders = [model] if isinstance(model, _Weights) else list(
+            model.values() if isinstance(model, dict) else [model.model])
+        moved = sum(w._tensor.nbytes for w in holders
+                    if isinstance(w, _Weights) and w.on == 'cpu') / GIB
+        assert size == moved > 0
+
+    def test_the_face_helpers_outside_the_module_tree_are_counted(self):
+        model = _Wrapped(0.25)
+        model.model.net = types.SimpleNamespace(
+            helper=types.SimpleNamespace(face_det=_Weights(0.125), face_parse=_Weights(0.0625)))
+        manager = _cuda_manager(64)
+        assert manager._weights_gb(model) == 0.4375
+        manager._move_to_cpu(model)
+        assert model.model.net.helper.face_det.on == model.model.net.helper.face_parse.on == 'cpu'
+
+    def test_buffers_are_counted(self):
+        model = _Wrapped(0.25)
+        model.model.buffers = _Weights(0.125).parameters
+        assert _cuda_manager(64)._weights_gb(model) == 0.375
+
+    def test_a_parked_model_claims_no_more_ram(self):
+        manager = _cuda_manager(64)
+        _unload(manager, topiq=_Wrapped(0.25), liqe=_Wrapped(0.5))
+        assert manager.ram_cache_claim_gb(['topiq', 'liqe']) == 0
+        manager._cpu_cache.pop('liqe')                     # evicted
+        assert manager.ram_cache_claim_gb(['topiq', 'liqe']) == 0.5
+        assert manager.ram_cache_claim_gb(['topiq', 'liqe', 'saliency']) == 2.5
+
+
+class TestQRealignOnCuda:
+    """1.6 GiB of weights, read from disk again for every chunk until it was cacheable."""
+
+    MINI_GB = 1.6
+
+    @pytest.fixture(autouse=True)
+    def _default_mode(self):
+        import licensing
+        licensing.set_policy(licensing.MODE_DEFAULT)
+
+    @pytest.mark.parametrize('available_gb, kept', [
+        pytest.param(5.0, False, id='16 GB PC, busy'),
+        pytest.param(5.5, False, id='just short of size + reserve'),
+        pytest.param(6.0, True, id='room to spare'),
+    ])
+    def test_kept_only_where_the_reserve_stays_free(self, available_gb, kept):
+        manager = _cuda_manager(available_gb)
+        scorer = _Wrapped(self.MINI_GB)
+        assert (_unload(manager, qrealign=scorer) == {'qrealign'}) is kept
+        assert (scorer.model is None) is not kept          # refused: really unloaded
+
+    def test_a_container_limit_counts_not_the_hosts_free_memory(self, monkeypatch, fake_cgroup):
+        fake_cgroup(v2_limit=str(8 * GIB), v2_stat=f'anon {3 * GIB}\n')
+        monkeypatch.setattr(system_memory, '_host_memory',
+                            lambda: EffectiveMemory(64 * GIB, 4 * GIB, 60 * GIB, 6.7))
+        manager = _manager()
+        manager.device = 'cuda'
+        assert _unload(manager, qrealign=_Wrapped(self.MINI_GB)) == set()

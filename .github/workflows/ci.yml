@@ -215,12 +215,24 @@ jobs:
       - name: Install ExifTool for real metadata round trips
         # Pinned: the floor check below only refuses the 13.23-13.27 corruption
         # window, so an unpinned install could ship a future defective 13.x and
-        # pass. 13.55 is the version the metadata suites are verified against;
+        # pass. 13.69 is the version the metadata suites are verified against;
         # bump the pin deliberately alongside them.
+        # The same checksummed SourceForge zip installer/Setup-Facet.ps1 fetches:
+        # the Chocolatey 13.69.0 package fails its own install script.
         run: |
-          # choco matches package versions exactly: the feed lists 13.55.0, not 13.55.
-          choco install exiftool --yes --no-progress --version 13.55.0
-          exiftool -ver
+          $zip = Join-Path $env:RUNNER_TEMP 'exiftool.zip'
+          # A SourceForge mirror sometimes answers 200 with another file: fetch it again, as after a failed request.
+          foreach ($attempt in 1..5) {
+            Invoke-WebRequest 'https://sourceforge.net/projects/exiftool/files/exiftool-13.69_64.zip/download' -OutFile $zip -UseBasicParsing -UserAgent 'Wget' -MaximumRetryCount 5 -RetryIntervalSec 15
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -eq '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04') { break }
+            if ($attempt -eq 5) { throw 'ExifTool download failed its checksum' }
+            Start-Sleep -Seconds 15
+          }
+          Expand-Archive $zip $env:RUNNER_TEMP
+          $dir = Join-Path $env:RUNNER_TEMP 'exiftool-13.69_64'
+          Rename-Item (Join-Path $dir 'exiftool(-k).exe') 'exiftool.exe'
+          Add-Content $env:GITHUB_PATH $dir
+          & (Join-Path $dir 'exiftool.exe') -ver
       - name: ExifTool is new enough
         # 13.23 to 13.27 corrupt darktable XMP sidecars and Facet refuses to write with them.
         shell: bash
@@ -318,11 +330,59 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
 
+  e2e-tests:
+    name: Browser flows (Playwright)
+    # Not a required check: it is new, and its stability on a runner is unproven. It drives the real
+    # viewer on a seeded, model-free library, so it needs the CI Python dependencies (no torch) and
+    # the production Angular build. See client/e2e/README.md.
+    needs: changes
+    if: needs.changes.outputs.client == 'true' || needs.changes.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.ci.txt
+      - run: pip install -r requirements.ci.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: client
+      - run: npx playwright install --with-deps chromium
+        working-directory: client
+      - run: npx ng build
+        working-directory: client
+      - name: Run the flows
+        working-directory: client
+        env:
+          FACET_E2E_PYTHON: python
+          FACET_E2E_CHANNEL: chromium
+        run: npm run e2e
+      - name: Keep the traces and screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failures
+          path: |
+            client/test-results
+            client/playwright-report
+          retention-days: 7
+          if-no-files-found: ignore
+
   lint:
     name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The jscpd step compares against HEAD^1, the base this PR was merged into.
+          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -517,7 +577,7 @@ jobs:
               exit 1
             fi
           done
-          assert_ignore_list pip "* datasets fsspec mpmath pyarrow pydantic-core sympy tokenizers"
+          assert_ignore_list pip "* datasets fsspec mpmath openvino openvino-telemetry pyarrow pydantic-core sympy tokenizers torch torchvision"
           assert_ignore_list docker "* pytorch/pytorch"
           echo "dependabot.yml: pip and docker ignore lists and all four ecosystems intact."
       - name: Translation bundles agree with en.json
@@ -563,6 +623,16 @@ jobs:
         working-directory: client
       - run: npx ng lint
         working-directory: client
+      - name: No new copy-pasted code (jscpd)
+        # Compares against the PR's base tree, built on the fly from the same
+        # .jscpd.json, so the duplication already on master is accepted and only
+        # a clone this PR adds fails. Clones are matched by fingerprint, not
+        # line number, so unrelated edits never trip it, and no baseline file is
+        # committed. The base is HEAD^1 of the merge checkout, as in the filter
+        # job: a freshly fetched origin/<base> can be newer than the merged
+        # tree, and a clone master removed since would then count as added.
+        if: github.event_name == 'pull_request'
+        run: client/node_modules/.bin/jscpd --config .jscpd.json --baseline-from-ref HEAD^1 --fail-on-new-clones --new-only .
       - name: Typecheck the client
         # The two leaf projects, never the root tsconfig.json: that one is
         # solution-style ("files": [] plus references), so -p tsconfig.json

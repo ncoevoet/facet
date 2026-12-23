@@ -6,7 +6,7 @@ Generates capsule types:
 3. Seasonal Palette — photos grouped by season + year
 4. Golden Collection — top 1% by aggregate score
 5. Color Story — visually similar groups via CLIP embedding clustering
-6. This Week, Years Ago — extended "On This Day" across ±3 days
+6. This Week, Years Ago — extended "On This Day" across the calendar (ISO) week
 7. Monthly Highlights — best photos of each month
 8. Year in Review — best photos of each year
 9. Camera Collection — best photos from each camera body
@@ -18,11 +18,13 @@ Generates capsule types:
 """
 
 import re
+import calendar
 import hashlib
 import json
 import logging
 import math
 import random
+import sqlite3
 import time
 from collections import defaultdict
 from datetime import date, timedelta
@@ -34,6 +36,15 @@ from utils.embedding import bytes_to_normalized_embedding, filter_uniform_embedd
 from utils.union_find import UnionFind
 
 logger = logging.getLogger("facet.capsules")
+
+# 1970-01-01 was a Thursday: counting from Monday the 5th makes weekly rotations turn on Mondays.
+_ROTATION_ANCHOR_SECONDS = 4 * 86400
+
+
+def _rotation_bucket(period_seconds, now):
+    """Rotation period number of ``now``, on the server's local clock like the ISO week."""
+    local_seconds = calendar.timegm(time.localtime(now))
+    return int((local_seconds - _ROTATION_ANCHOR_SECONDS) // period_seconds)
 
 # date_taken is stored in EXIF format (2025:11:23 17:07:24); SQLite strftime
 # only parses ISO-8601 ('-' separators) and returns NULL on ':' dates, so date
@@ -108,17 +119,33 @@ def _count_tags(photos):
     return tag_counts
 
 
-def _pick_cover_photo(paths, capsule_id, top_n=5, freshness_seconds=86400, capsule_config=None):
+def _build_time(capsule_config):
+    """The one moment a whole build is dated by (set by ``generate_all_capsules``)."""
+    return capsule_config.get("_now") or time.time()
+
+
+def _pick_cover_photo(paths, capsule_id, top_n=5, capsule_config=None):
     """Pick a cover photo from top candidates with configurable rotation."""
     if not paths:
         return ""
     candidates = paths[:min(top_n, len(paths))]
-    if (capsule_config and capsule_config.get("_shuffle")) or freshness_seconds <= 0:
+    config = capsule_config or {}
+    freshness_seconds = config.get("freshness_hours", 168) * 3600
+    if config.get("_shuffle") or freshness_seconds <= 0:
         rng = random.Random()
     else:
-        rotation_seed = int(time.time() // freshness_seconds)
+        rotation_seed = _rotation_bucket(freshness_seconds, _build_time(config))
         rng = random.Random(f"{rotation_seed}:{capsule_id}")
     return rng.choice(candidates)
+
+
+def _person_photo_visibility(user_id, capsule_config):
+    """The shared `vis` clause for generators that join `photos` as `ph`."""
+    from api.db_helpers import get_on_disk_visibility_clause, hide_bursts_sql, hide_duplicates_sql, hide_rejected_sql
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id, table_alias='ph')
+    rejected_sql, rejected_params = hide_rejected_sql(user_id, 'ph')
+    vis_sql += f" AND {hide_bursts_sql('ph')} AND {hide_duplicates_sql('ph')} AND {rejected_sql}"
+    return _apply_date_range(vis_sql, vis_params + rejected_params, capsule_config, "ph.date_taken")
 
 
 def _apply_date_range(vis_sql, vis_params, capsule_config, date_column):
@@ -320,7 +347,7 @@ def _mmr_select(conn, paths, max_photos, lambda_weight=0.5, moment_weight=0.0):
     return result
 
 
-def generate_all_capsules(conn, config=None, user_id=None, date_from=None, date_to=None, shuffle=False):
+def generate_all_capsules(conn, config=None, user_id=None, date_from=None, date_to=None, shuffle=False, now=None):
     """Generate all capsule types and return a combined list.
 
     Args:
@@ -329,6 +356,8 @@ def generate_all_capsules(conn, config=None, user_id=None, date_from=None, date_
         user_id: Optional user ID for visibility filtering
         date_from: Optional ISO date string (YYYY-MM-DD) for start of range
         date_to: Optional ISO date string (YYYY-MM-DD) for end of range
+        now: Epoch seconds that date the whole build (rotations and "this week");
+            defaults to the current time
 
     Returns:
         list[dict] with keys: type, id, title, subtitle, cover_photo_path,
@@ -336,17 +365,19 @@ def generate_all_capsules(conn, config=None, user_id=None, date_from=None, date_
     """
     if config is None:
         config = {}
-    capsule_config = {**config.get("capsules", {}), "_shuffle": shuffle, "_date_from": date_from, "_date_to": date_to}
+    capsule_config = {**config.get("capsules", {}), "_shuffle": shuffle, "_date_from": date_from, "_date_to": date_to,
+                      "_now": time.time() if now is None else now}
     min_aggregate = capsule_config.get("min_aggregate", 6.0)
 
     # Initialize geocoding cache if enabled
     if capsule_config.get("reverse_geocoding", True):
         _init_geocode_cache(conn)
 
-    from api.db_helpers import get_visibility_clause, to_exif_date, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL
-    vis_sql, vis_params = get_visibility_clause(user_id)
-    vis_params = list(vis_params)
-    vis_sql += f" AND {HIDE_BURSTS_SQL} AND {HIDE_DUPLICATES_SQL}"
+    from api.db_helpers import get_on_disk_visibility_clause, hide_rejected_sql, to_exif_date, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
+    rejected_sql, rejected_params = hide_rejected_sql(user_id)
+    vis_params = vis_params + rejected_params
+    vis_sql += f" AND {HIDE_BURSTS_SQL} AND {HIDE_DUPLICATES_SQL} AND {rejected_sql}"
     if date_from:
         vis_sql += " AND date_taken >= ?"
         vis_params.append(to_exif_date(date_from))
@@ -429,14 +460,14 @@ def generate_all_capsules(conn, config=None, user_id=None, date_from=None, date_
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
     mmr_lambda = capsule_config.get("mmr_lambda", 0.5)
     mmr_moment_weight = capsule_config.get("mmr_moment_weight", 0.0)
-    freshness_seconds = capsule_config.get("freshness_hours", 24) * 3600
     for c in capsules:
         paths = c.get("params", {}).get("paths", [])
         if len(paths) > 5:
             c["params"]["paths"] = _mmr_select(conn, paths, max_photos, mmr_lambda, mmr_moment_weight)
+            if c["subtitle"] == f"{c['photo_count']} photos":
+                c["subtitle"] = f"{len(c['params']['paths'])} photos"
             c["photo_count"] = len(c["params"]["paths"])
             c["cover_photo_path"] = _pick_cover_photo(c["params"]["paths"], c["id"],
-                                                       freshness_seconds=freshness_seconds,
                                                        capsule_config=capsule_config)
     logger.info("  MMR diversity pass: %.1fs for %d capsules", time.time() - t0, len(capsules))
 
@@ -524,6 +555,16 @@ def _deduplicate_capsules(capsules, max_overlap=0.6):
     logger.info("Dedup: %d → %d capsules (removed %d with >%.0f%% overlap)",
                 len(capsules), len(kept), len(capsules) - len(kept), max_overlap * 100)
     return kept
+
+
+def _month_date_params(day):
+    """ISO form of an English "March 2024" title date, for the client to localise."""
+    return {"date_month": day.strftime("%Y-%m")}
+
+
+def _range_date_params(start, end):
+    """ISO form of an English "3\u20136 March 2024" title date, for the client to localise."""
+    return {"date_start": start.strftime("%Y-%m-%d"), "date_end": end.strftime("%Y-%m-%d")}
 
 
 def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
@@ -626,6 +667,8 @@ def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
                 title_date = f"{start_date.strftime('%d %B')}\u2013{end_date.strftime('%d %B %Y')}"
         else:
             title_date = month_key
+        date_params = (_range_date_params(start_date, end_date) if month_counts[month_key] > 1
+                       else _month_date_params(start_date))
         trip_id = _stable_id("journey", start_date.isoformat())
 
         photo_paths = [p["path"] for p in trip[:max_photos]]
@@ -635,11 +678,11 @@ def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
 
         if destination:
             title_key = "capsules.journey_title_destination"
-            title_params = {"destination": destination, "date": title_date}
+            title_params = {"destination": destination, "date": title_date, **date_params}
             title = f"Journey to {destination} \u2014 {title_date}"
         else:
             title_key = "capsules.journey_title"
-            title_params = {"date": title_date}
+            title_params = {"date": title_date, **date_params}
             title = f"Journey \u2014 {title_date}"
 
         capsules.append({
@@ -649,6 +692,7 @@ def _generate_journeys(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": title_params,
             "title": title,
             "subtitle": f"{len(photo_paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(photo_paths, f"journey_{trip_id}", capsule_config=capsule_config),
             "photo_count": len(photo_paths),
             "icon": "flight",
@@ -665,10 +709,7 @@ def _generate_faces_of(conn, capsule_config, min_aggregate, vis, user_id):
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
 
     # Cannot use pre-computed `vis` here: photos table is aliased as `ph` in the JOIN
-    from api.db_helpers import get_visibility_clause, hide_bursts_sql, hide_duplicates_sql
-    vis_sql, vis_params = get_visibility_clause(user_id, table_alias='ph')
-    vis_sql += f" AND {hide_bursts_sql('ph')} AND {hide_duplicates_sql('ph')}"
-    vis_sql, vis_params = _apply_date_range(vis_sql, vis_params, capsule_config, "ph.date_taken")
+    vis_sql, vis_params = _person_photo_visibility(user_id, capsule_config)
 
     rows = conn.execute(
         f"""SELECT p.id, p.name, p.face_count,
@@ -717,6 +758,7 @@ def _generate_faces_of(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"name": name},
             "title": f"Moments with {name}",
             "subtitle": f"{len(unique_paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(unique_paths, f"faces_{pid}", capsule_config=capsule_config),
             "photo_count": len(unique_paths),
             "icon": "face",
@@ -772,6 +814,7 @@ def _generate_seasonal(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"season": season, "year": str(year)},
             "title": f"{season_title} {year}",
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, cid, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": _SEASON_ICONS.get(season, "park"),
@@ -833,6 +876,7 @@ def _generate_golden(conn, capsule_config, min_aggregate, vis, user_id):
         "title_params": {},
         "title": "Golden Collection",
         "subtitle": f"{len(paths)} photos",
+        "min_photos": 1,
         "cover_photo_path": _pick_cover_photo(paths, "golden", capsule_config=capsule_config),
         "photo_count": len(paths),
         "icon": "diamond",
@@ -923,6 +967,7 @@ def _generate_color_story(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"name": name},
             "title": name,
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_group_size,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "palette",
@@ -940,14 +985,16 @@ def _generate_this_week(conn, capsule_config, min_aggregate, vis, user_id):
 
     vis_sql, vis_params = vis
 
-    today = date.today()
-    current_year = today.year
+    today = date.fromtimestamp(_build_time(capsule_config))
+    iso_year = today.isocalendar()[0]
+    monday = today - timedelta(days=today.weekday())
+    week = [monday + timedelta(days=i) for i in range(7)]
 
-    # Build day-of-year window (±3 days), in the stored EXIF colon form
-    window_days = []
-    for delta in range(-3, 4):
-        d = today + timedelta(days=delta)
-        window_days.append(d.strftime("%m:%d"))
+    # Month-day (stored EXIF colon form) -> calendar year of that day this week
+    window = {d.strftime("%m:%d"): d.year for d in week}
+    if "02:28" in window and not calendar.isleap(window["02:28"]):
+        window["02:29"] = window["02:28"]
+    window_days = list(window)
 
     placeholders = ",".join(["?"] * len(window_days))
 
@@ -961,15 +1008,19 @@ def _generate_this_week(conn, capsule_config, min_aggregate, vis, user_id):
              AND date_taken IS NOT NULL
              AND {vis_sql}
            ORDER BY aggregate DESC""",
-        window_days + [current_year, min_aggregate] + vis_params,
+        window_days + [week[-1].year, min_aggregate] + vis_params,
     ).fetchall()
 
     # Group by year
     year_groups = defaultdict(list)
     for r in rows:
         dt = _parse_date(r["date_taken"])
-        if dt:
-            year_groups[dt.year].append(r)
+        if not dt:
+            continue
+        # A week spanning New Year stays one capsule per past week, and this week's own photos are left out
+        years_ago = window[dt.strftime("%m:%d")] - dt.year
+        if years_ago >= 1:
+            year_groups[iso_year - years_ago].append(r)
 
     capsules = []
     for year in sorted(year_groups.keys(), reverse=True):
@@ -987,6 +1038,7 @@ def _generate_this_week(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"year": str(year)},
             "title": f"This Week in {year}",
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos_per_year,
             "cover_photo_path": _pick_cover_photo(paths, f"thisweek_{year}", capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "history",
@@ -1071,6 +1123,7 @@ def _generate_location(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"location": title},
             "title": title,
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "location_on",
@@ -1117,10 +1170,7 @@ def _generate_person_pairs(conn, capsule_config, min_aggregate, vis, user_id):
     min_photos = cfg.get("min_photos", 8)
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
 
-    from api.db_helpers import get_visibility_clause, hide_bursts_sql, hide_duplicates_sql
-    vis_sql, vis_params = get_visibility_clause(user_id, table_alias='ph')
-    vis_sql += f" AND {hide_bursts_sql('ph')} AND {hide_duplicates_sql('ph')}"
-    vis_sql, vis_params = _apply_date_range(vis_sql, vis_params, capsule_config, "ph.date_taken")
+    vis_sql, vis_params = _person_photo_visibility(user_id, capsule_config)
 
     pairs = _fetch_person_pairs(conn, min_aggregate, vis_sql, vis_params, max_photos)
 
@@ -1138,6 +1188,7 @@ def _generate_person_pairs(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"name1": name1, "name2": name2},
             "title": f"{name1} & {name2}",
             "subtitle": f"{len(unique_paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(unique_paths, full_id, capsule_config=capsule_config),
             "photo_count": len(unique_paths),
             "icon": "group",
@@ -1152,24 +1203,21 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
     cfg = capsule_config.get("seeded", {})
     num_seeds = cfg.get("num_seeds", 10)
     min_photos = cfg.get("min_photos", 8)
-    seed_lifetime_minutes = cfg.get("seed_lifetime_minutes", 1440)
     time_window_days = cfg.get("time_window_days", 7)
     embedding_threshold = cfg.get("embedding_threshold", 0.7)
     location_radius_km = cfg.get("location_radius_km", 30)
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
 
     vis_sql, vis_params = vis
-
-    # Align seed lifetime to freshness if not explicitly configured
-    freshness_hours = capsule_config.get("freshness_hours", 24)
-    if "seed_lifetime_minutes" not in cfg:
-        seed_lifetime_minutes = freshness_hours * 60
+    # The person and tag axes join photos under an alias the shared clause can't name.
+    ph_vis_sql, ph_vis_params = _person_photo_visibility(user_id, capsule_config)
 
     # Local RNG with time-bucketed seed for stability (avoids mutating global state)
-    if capsule_config.get("_shuffle") or seed_lifetime_minutes <= 0:
+    freshness_seconds = capsule_config.get("freshness_hours", 168) * 3600
+    if capsule_config.get("_shuffle") or freshness_seconds <= 0:
         rng = random.Random()
     else:
-        rng = random.Random(int(time.time() // (seed_lifetime_minutes * 60)))
+        rng = random.Random(_rotation_bucket(freshness_seconds, _build_time(capsule_config)))
 
     # Fetch candidate high-scoring photos
     rows = conn.execute(
@@ -1233,7 +1281,7 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
                     best_photos = time_rows
                     if seed_dt:
                         title_date = seed_dt.strftime("%B %Y")
-                    best_axis = ("time", {"date": title_date})
+                    best_axis = ("time", {"date": title_date, **_month_date_params(seed_dt)})
 
         # --- Visual similarity axis (vectorized, uses pre-loaded matrix) ---
         seed_emb = bytes_to_normalized_embedding(seed["clip_embedding"])
@@ -1265,15 +1313,15 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
 
         # --- Same person axis ---
         person_rows = conn.execute(
-            f"""SELECT DISTINCT f.photo_path AS path, p.aggregate
+            f"""SELECT DISTINCT f.photo_path AS path, ph.aggregate
                FROM faces f
-               JOIN photos p ON p.path = f.photo_path
+               JOIN photos ph ON ph.path = f.photo_path
                WHERE f.person_id IN (SELECT person_id FROM faces WHERE photo_path = ?)
                  AND f.photo_path != ?
-                 AND p.aggregate >= ? AND {vis_sql}
-               ORDER BY p.aggregate DESC
+                 AND ph.aggregate >= ? AND {ph_vis_sql}
+               ORDER BY ph.aggregate DESC
                LIMIT ?""",
-            [seed_path, seed_path, min_aggregate] + vis_params + [max_photos],
+            [seed_path, seed_path, min_aggregate] + ph_vis_params + [max_photos],
         ).fetchall()
         if person_rows:
             # Get person name for title
@@ -1297,14 +1345,14 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
         if tag_list:
             top_tag = tag_list[0]
             tag_rows = conn.execute(
-                f"""SELECT DISTINCT pt.photo_path AS path, p.aggregate
+                f"""SELECT DISTINCT pt.photo_path AS path, ph.aggregate
                    FROM photo_tags pt
-                   JOIN photos p ON p.path = pt.photo_path
+                   JOIN photos ph ON ph.path = pt.photo_path
                    WHERE pt.tag = ? AND pt.photo_path != ?
-                     AND p.aggregate >= ? AND {vis_sql}
-                   ORDER BY p.aggregate DESC
+                     AND ph.aggregate >= ? AND {ph_vis_sql}
+                   ORDER BY ph.aggregate DESC
                    LIMIT ?""",
-                [top_tag, seed_path, min_aggregate] + vis_params + [max_photos],
+                [top_tag, seed_path, min_aggregate] + ph_vis_params + [max_photos],
             ).fetchall()
             if tag_rows:
                 avg_agg = sum(r["aggregate"] for r in tag_rows) / len(tag_rows)
@@ -1383,7 +1431,8 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
             "similar": "capsules.seeded_similar_title",
             "person": "capsules.seeded_person_title",
             "tag": "capsules.seeded_tag_title",
-            "location": "capsules.seeded_location_title",
+            "location": ("capsules.seeded_location_place_title" if axis_params.get('place')
+                         else "capsules.seeded_location_title"),
             "mood": "capsules.seeded_mood_title",
         }
         title_map = {
@@ -1404,6 +1453,7 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": axis_params,
             "title": title_map[axis_type],
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "auto_awesome",
@@ -1483,6 +1533,7 @@ def _generate_progress(conn, capsule_config, min_aggregate, vis, user_id):
         "title_params": {},
         "title": "Your Photography is Improving",
         "subtitle": f"{len(paths)} photos",
+        "min_photos": min_photos,
         "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
         "photo_count": len(paths),
         "icon": "trending_up",
@@ -1551,6 +1602,7 @@ def _generate_color_palette(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"mood": mood, "date": month_key},
             "title": f"{mood} \u2014 {month_key}",
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "palette",
@@ -1568,10 +1620,7 @@ def _generate_rare_pairs(conn, capsule_config, min_aggregate, vis, user_id):
     min_photos = cfg.get("min_photos", 3)
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
 
-    from api.db_helpers import get_visibility_clause, hide_bursts_sql, hide_duplicates_sql
-    vis_sql, vis_params = get_visibility_clause(user_id, table_alias='ph')
-    vis_sql += f" AND {hide_bursts_sql('ph')} AND {hide_duplicates_sql('ph')}"
-    vis_sql, vis_params = _apply_date_range(vis_sql, vis_params, capsule_config, "ph.date_taken")
+    vis_sql, vis_params = _person_photo_visibility(user_id, capsule_config)
 
     pairs = _fetch_person_pairs(conn, min_score, vis_sql, vis_params, max_photos)
 
@@ -1589,6 +1638,7 @@ def _generate_rare_pairs(conn, capsule_config, min_aggregate, vis, user_id):
             "title_params": {"name1": name1, "name2": name2},
             "title": f"{name1} & {name2} \u2014 Rare Moment",
             "subtitle": f"{len(unique_paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(unique_paths, full_id, capsule_config=capsule_config),
             "photo_count": len(unique_paths),
             "icon": "people_outline",
@@ -1660,6 +1710,7 @@ def _generate_favorites_by_period(conn, capsule_config, min_aggregate, vis, user
             "title_params": {"year": str(year)},
             "title": f"Favorites of {year}",
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "favorite",
@@ -1681,6 +1732,7 @@ def _generate_favorites_by_period(conn, capsule_config, min_aggregate, vis, user
             "title_params": {"season": season, "year": str(year)},
             "title": f"Favorites — {season.title()} {year}",
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": "favorite",
@@ -1740,7 +1792,7 @@ def _generate_score_per_dim(conn, capsules, capsule_config, min_aggregate,
             [min_aggregate] + vis_params + [min_photos_score],
         ).fetchall()
     except Exception:
-        logger.debug("Score-per-dim %s x %s query failed", dim_a_name, dim_b_name)
+        logger.debug("Score-per-dim %s x %s query failed", dim_a_name, dim_b_name, exc_info=True)
         return
 
     for gr in group_rows:
@@ -1769,6 +1821,7 @@ def _generate_score_per_dim(conn, capsules, capsule_config, min_aggregate,
             "title_params": {"score": score_label, "dimension": display},
             "title": title,
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos_score,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths),
             "icon": score_dim["icon"],
@@ -2045,18 +2098,7 @@ _DIMENSIONS = {
 # rather than a grouping dimension (e.g., "Best Aesthetic by Person").
 _CROSS_DIMENSIONS = [
     # Grouping × Grouping
-    ("camera", "year"),
     ("camera", "lens"),
-    ("camera", "month"),
-    ("lens", "year"),
-    ("lens", "month"),
-    ("tag", "year"),
-    ("tag", "month"),
-    ("person", "year"),
-    ("person", "month"),
-    ("person", "lens"),
-    ("person", "camera"),
-    ("person", "tag"),
     # Score × Grouping (best-of per dimension)
     ("score_aesthetic", "person"),
     ("score_aesthetic", "camera"),
@@ -2070,13 +2112,25 @@ _CROSS_DIMENSIONS = [
     ("score_face_quality", "person"),
     # Composition crosses
     ("composition", "camera"),
+    # Category crosses
+    ("category", "camera"),
+    # Keep these last: list order decides who gets the max_dimension_capsules
+    # budget and who survives overlap dedup, and these joined after the rest.
+    ("camera", "year"),
+    ("camera", "month"),
+    ("lens", "year"),
+    ("lens", "month"),
+    ("tag", "year"),
+    ("tag", "month"),
+    ("person", "year"),
+    ("person", "month"),
+    ("person", "lens"),
+    ("person", "camera"),
+    ("person", "tag"),
     ("composition", "year"),
-    # Focal range crosses
     ("focal_range", "category"),
     ("focal_range", "year"),
-    # Category crosses
     ("category", "year"),
-    ("category", "camera"),
 ]
 
 
@@ -2132,6 +2186,7 @@ def _generate_star_rating_capsules(conn, capsule_config, min_aggregate, vis, use
             "title_params": {dim["param_name"]: display},
             "title": display,
             "subtitle": f"{len(paths)} photos",
+            "min_photos": min_photos,
             "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
             "photo_count": len(paths), "icon": dim["icon"],
             "params": {"paths": paths},
@@ -2146,12 +2201,16 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
     one query per group value).  Respects a total capsule budget to avoid
     unbounded generation time on large databases.
     """
-    from api.db_helpers import is_photo_tags_available
-    has_tags = is_photo_tags_available()
+    # Looked up on every build, not through is_photo_tags_available: its 5-minute memory of an
+    # empty library would leave the tag capsules out of a list that is kept for a week.
+    try:
+        has_tags = conn.execute("SELECT 1 FROM photo_tags LIMIT 1").fetchone() is not None
+    except sqlite3.OperationalError:
+        has_tags = False
 
     vis_sql, vis_params = vis
     max_photos = capsule_config.get("max_photos_per_capsule", 40)
-    budget = capsule_config.get("max_dimension_capsules", 200)
+    budget = capsule_config.get("max_dimension_capsules", 1000)
     capsules = []
 
     def _budget_left():
@@ -2186,6 +2245,7 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
                     "title_params": {dim["param_name"]: dim["title_tpl"]},
                     "title": dim["title_tpl"],
                     "subtitle": f"{len(paths)} photos",
+                    "min_photos": min_photos,
                     "cover_photo_path": _pick_cover_photo(paths, dim_name, capsule_config=capsule_config),
                     "photo_count": len(paths), "icon": dim["icon"],
                     "params": {"paths": paths},
@@ -2256,6 +2316,7 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
                 "title_params": title_params,
                 "title": dim["title_tpl"].format(value=display),
                 "subtitle": f"{len(paths)} photos",
+                "min_photos": min_photos,
                 "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
                 "photo_count": len(paths), "icon": dim["icon"],
                 "params": {"paths": paths},
@@ -2314,12 +2375,12 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
         try:
             group_rows = conn.execute(  # lgtm[py/sql-injection]
                 f"""SELECT val_a, lbl_a, val_b, lbl_b, cnt, paths FROM (
-                    SELECT {expr_a} AS val_a, {label_a} AS lbl_a,
-                           {expr_b} AS val_b, {label_b} AS lbl_b,
+                    SELECT val_a, lbl_a, val_b, lbl_b,
                            COUNT(*) AS cnt,
                            GROUP_CONCAT(path, '||') AS paths
                     FROM (
-                        SELECT path, {expr_a}, {label_a}, {expr_b}, {label_b}
+                        SELECT path, {expr_a} AS val_a, {label_a} AS lbl_a,
+                               {expr_b} AS val_b, {label_b} AS lbl_b
                         FROM photos {join_clause}
                         WHERE aggregate >= ? {extra_filter} AND {vis_sql}
                         ORDER BY aggregate DESC
@@ -2332,7 +2393,7 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
                 [min_aggregate] + vis_params + [min_photos_cross],
             ).fetchall()
         except Exception:
-            logger.debug("Cross-dimension %s x %s query failed", dim_a_name, dim_b_name)
+            logger.debug("Cross-dimension %s x %s query failed", dim_a_name, dim_b_name, exc_info=True)
             continue
 
         junk_a = dim_a.get("junk_filter")
@@ -2374,6 +2435,7 @@ def _generate_dimension_capsules(conn, capsule_config, min_aggregate, vis, user_
                 "title_params": {"a": disp_a, "b": disp_b},
                 "title": title,
                 "subtitle": f"{len(paths)} photos",
+                "min_photos": min_photos_cross,
                 "cover_photo_path": _pick_cover_photo(paths, full_id, capsule_config=capsule_config),
                 "photo_count": len(paths), "icon": dim_a["icon"],
                 "params": {"paths": paths},

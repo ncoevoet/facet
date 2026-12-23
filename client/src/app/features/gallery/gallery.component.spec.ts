@@ -1,7 +1,7 @@
 import type { Photo } from '../../shared/models/photo.model';
 import type { Mock } from 'vitest';
 import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
-import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, signal, WritableSignal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, ErrorHandler, signal, WritableSignal } from '@angular/core';
 import { Location } from '@angular/common';
 import { provideLocationMocks } from '@angular/common/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -24,6 +24,7 @@ import { MATERIAL_ANIMATIONS, provideNativeDateAdapter } from '@angular/material
 import { ScrollDispatcher } from '@angular/cdk/scrolling';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
@@ -36,6 +37,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AlbumService } from '../../core/services/album.service';
 import { NOTICE_DISMISSALS_KEY } from './notice-dismiss.util';
 import { ComparisonSessionService } from './comparison-session.service';
+import { FOCUS_AFTER_UNLOCK } from './first-scan-hint.component';
 import { GalleryComponent } from './gallery.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { SlideshowComponent } from './slideshow.component';
@@ -50,6 +52,7 @@ import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { privateImageSessionKey, resetPrivateImageSession } from '../../shared/utils/private-image-session';
 import { makePhoto } from '../../../testing/photo.fixture';
+import { showLibraryLists } from '../../../testing/library-lists';
 
 @Component({ template: 'Photo route' })
 class MenuPhotoRoute {}
@@ -95,6 +98,7 @@ describe('GalleryComponent', () => {
     t: Mock;
     translations: WritableSignal<Record<string, unknown>>;
     lang: WritableSignal<string>;
+    locale: WritableSignal<string>;
   };
   let routeMock: { snapshot: { paramMap: { get: Mock }; queryParams: Record<string, string> } };
   let outletMock: { attachEvents: Subject<unknown>; detachEvents: Subject<unknown> };
@@ -247,6 +251,7 @@ describe('GalleryComponent', () => {
       gpsLocationName: signal(''),
       viewFilterParams: signal({}),
     };
+    showLibraryLists(mockStore);
 
     mockApi = {
       thumbnailUrl: vi.fn((path: string) => `/thumbnail?path=${path}`),
@@ -265,7 +270,7 @@ describe('GalleryComponent', () => {
       hasFeature: vi.fn(() => false),
       isMultiUser: vi.fn(() => false),
       isSuperadmin: vi.fn(() => false),
-      editionPasswordRequired: vi.fn(() => false),
+      canUnlockEdition: vi.fn(() => false),
       loginPasswordRequired: vi.fn(() => false),
     };
 
@@ -273,6 +278,7 @@ describe('GalleryComponent', () => {
       t: vi.fn((key: string) => key),
       translations: signal<Record<string, unknown>>({}),
       lang: signal('en'),
+      locale: signal('en'),
     };
 
     routeMock = { snapshot: { paramMap: { get: vi.fn(() => null) }, queryParams: {} } };
@@ -297,7 +303,8 @@ describe('GalleryComponent', () => {
           },
         },
         { provide: ActivatedRoute, useValue: routeMock },
-        { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn(() => Promise.resolve(false)) } },
+        { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn(() => Promise.resolve(false)),
+          isRunning: vi.fn(() => Promise.resolve(false)) } },
         { provide: RouterOutlet, useValue: outletMock },
         { provide: ChangeDetectorRef, useValue: { detectChanges: vi.fn() } },
         { provide: MatDialog, useValue: { open: vi.fn() } },
@@ -312,6 +319,8 @@ describe('GalleryComponent', () => {
               onAction: () => new Subject<void>(),
               afterDismissed: () => new Subject<void>(),
             })),
+            // The selection download's progress notification.
+            openFromComponent: vi.fn(() => ({ afterDismissed: () => new Subject<void>(), dismiss: vi.fn() })),
           },
         },
       ],
@@ -399,6 +408,24 @@ describe('GalleryComponent', () => {
     expect(header.textContent).not.toContain('4 photos');
     expect(header.querySelector('[role="status"]')).toBe(status);
     expect(status?.textContent).toContain('2 photos');
+    fixture.destroy();
+  });
+
+  // Eager, it was checked after every event of the page, and every mounted card with it.
+  it('is redrawn for a signal, not for a change nothing announces', () => {
+    let matching = 4;
+    mockStore.photoTotal = () => matching;
+    mockStore.total.set(2);
+    const fixture = TestBed.createComponent(GalleryComponent);
+    fixture.detectChanges();
+    const status = () => fixture.nativeElement.querySelector('[data-collection-header] [role="status"]').textContent;
+    const shown = status();
+    matching = 2;
+    fixture.detectChanges();
+    expect(status()).toBe(shown);
+    mockStore.pinnedPaths.set(['/a.jpg']);
+    fixture.detectChanges();
+    expect(status()).not.toBe(shown);
     fixture.destroy();
   });
 
@@ -1580,6 +1607,9 @@ describe('GalleryComponent', () => {
     }
 
     function clickCard(card: HTMLElement): void {
+      // Outside Select mode a click opens the photo; these specs exercise the select-mode click.
+      fixture!.componentInstance['selectionAffordance'].set(true);
+      fixture!.detectChanges();
       (card.querySelector('[role="button"]') as HTMLElement).click();
       fixture!.detectChanges();
     }
@@ -1624,6 +1654,188 @@ describe('GalleryComponent', () => {
         expect(markedCard(cards)).toBe(-1);
       });
     }
+    describe('a click opens the photo outside Select mode', () => {
+      const raw = (card: HTMLElement, init: MouseEventInit = {}) => {
+        card.querySelector<HTMLElement>('[role="button"]')!
+          .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ...init }));
+        fixture!.detectChanges();
+      };
+      const affordance = () => fixture!.componentInstance['selectionAffordance'];
+      let navigate: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        mockStore.toggleSelection.mockClear();
+        navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      });
+
+      it('navigates to /photo and never selects', () => {
+        const cards = render('grid', false);
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate.mock.calls[0][1]).toEqual(expect.objectContaining({ queryParams: { path: '/p2.jpg' } }));
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('Shift+click outside the mode opens and does not select a range', () => {
+        const cards = render('grid', false);
+        raw(cards[3], { shiftKey: true });
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('does not move the cursor or the panel photo', () => {
+        const cards = render('grid', false);
+        const before = fixture!.componentInstance['activeIndex']();
+        raw(cards[2]);
+        expect(fixture!.componentInstance['activeIndex']()).toBe(before);
+        expect(fixture!.componentInstance['tooltipPhoto']()).toBeNull();
+      });
+
+      it('toggles inside the mode and retargets the cursor', () => {
+        const cards = render('grid', false);
+        affordance().set(true);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+        expect(fixture!.componentInstance['activeIndex']()).toBe(2);
+      });
+
+      it('a selection made directly counts as the mode', () => {
+        const cards = render('grid', false);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+        mockStore.selectionCount.set(0);
+      });
+
+      it('the mode ends when a directly made selection drops to zero, so the next click opens', () => {
+        const cards = render('grid', false);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        mockStore.selectionCount.set(0);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      it('the mode started from the toolbar survives an empty selection', () => {
+        const cards = render('grid', false);
+        affordance().set(true);
+        mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+        mockStore.selectionCount.set(0);
+        fixture!.detectChanges();
+        raw(cards[2]);
+        expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+        expect(navigate).not.toHaveBeenCalled();
+      });
+
+      it('a click after a batch action ended the toolbar mode opens the photo and does not select', async () => {
+        (mockAuth['isEdition'] as Mock).mockReturnValue(true);
+        const cards = render('grid', false);
+        mockStore.photos.set(photos);
+        mockStore.clearSelection.mockImplementation(() => {
+          mockStore.selectedPaths.set(new Set());
+          mockStore.selectionCount.set(0);
+        });
+        mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot: new Map(), targeted: 1, count: 1 });
+        affordance().set(true);
+        mockStore.selectedPaths.set(new Set(['/p1.jpg'])); mockStore.selectionCount.set(1);
+        fixture!.detectChanges();
+
+        await fixture!.componentInstance.selectionActions.batchReview('kept');
+        fixture!.detectChanges();
+
+        expect(mockStore.batchReview).toHaveBeenCalled();
+        expect(affordance()()).toBe(false);
+        raw(cards[2]);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+      });
+
+      describe.each([
+        ['mosaic', 'mosaic', false],
+        ['windowed rows', 'mosaic', true],
+      ] as const)('in %s', (_name, mode, virtual) => {
+        it('opens outside the mode and never selects', () => {
+          const cards = render(mode, virtual);
+          raw(cards[cards.length - 2]);
+          expect(navigate).toHaveBeenCalledTimes(1);
+          expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+        });
+
+        it('toggles inside the mode and does not navigate', () => {
+          const cards = render(mode, virtual);
+          affordance().set(true);
+          fixture!.detectChanges();
+          raw(cards[cards.length - 2]);
+          expect(mockStore.toggleSelection).toHaveBeenCalledTimes(1);
+          expect(navigate).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('with the docked rail open on a photo (panel mode)', () => {
+        const panelPhotos = [0, 1, 2].map(n => makePhoto({ path: `/r${n}.jpg`, filename: `r${n}.jpg` }));
+        const hover = { currentTarget: null } as unknown as MouseEvent;
+        function renderRail() {
+          vi.stubGlobal('matchMedia', (media: string) => ({
+            matches: true, media, addEventListener() {}, removeEventListener() {},
+          }));
+          mockStore.photos.set(panelPhotos);
+          Object.assign(mockApi, { get: vi.fn(() => of({})) });
+          mockStore.config.set({ features: { show_rating_controls: true } });
+          mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode: 'panel', panel_activation: 'both' });
+          fixture = TestBed.createComponent(GalleryComponent);
+          const inst = fixture.componentInstance as unknown as {
+            railWide: { setup(): void }; panelPhoto(): { path: string } | null; activeIndex(): number;
+          };
+          inst.railWide.setup();
+          fixture.detectChanges();
+          fixture.componentInstance.showTooltip(hover, panelPhotos[0]);
+          fixture.detectChanges();
+          expect(fixture.componentInstance.detailsRailVisible()).toBe(true);
+          expect(inst.panelPhoto()?.path).toBe('/r0.jpg');
+          const cards = [...fixture.nativeElement.querySelectorAll('app-photo-card')] as HTMLElement[];
+          for (const card of cards) card.scrollIntoView = vi.fn();
+          return { inst, cards };
+        }
+
+        it('keeps the rail photo and the cursor when a click opens outside the mode', () => {
+          const { inst, cards } = renderRail();
+          const index = inst.activeIndex();
+          raw(cards[2]);
+          expect(navigate).toHaveBeenCalledTimes(1);
+          expect(inst.panelPhoto()?.path).toBe('/r0.jpg');
+          expect(inst.activeIndex()).toBe(index);
+          expect(fixture!.nativeElement.querySelector('[data-details-rail]')?.textContent).toContain('r0.jpg');
+        });
+
+        it('retargets the rail inside the mode', () => {
+          const { inst, cards } = renderRail();
+          mockStore.toggleSelection.mockImplementation((photo: Photo) => {
+            mockStore.selectedPaths.set(new Set([photo.path]));
+            mockStore.selectionCount.set(1);
+          });
+          affordance().set(true);
+          fixture!.detectChanges();
+          raw(cards[2]);
+          expect(navigate).not.toHaveBeenCalled();
+          expect(inst.activeIndex()).toBe(2);
+          expect(inst.panelPhoto()?.path).toBe('/r2.jpg');
+        });
+      });
+
+      it('does not navigate while another navigation is in flight', () => {
+        const cards = render('grid', false);
+        vi.spyOn(TestBed.inject(Router), 'currentNavigation').mockReturnValue({} as never);
+        raw(cards[2]);
+        expect(navigate).not.toHaveBeenCalled();
+      });
+    });
+
     it('retains the metadata list cursor during actual focus movement between attached rows', () => {
       const cards = render('list', false);
       document.body.appendChild(fixture!.nativeElement);
@@ -1865,6 +2077,20 @@ describe('GalleryComponent', () => {
       expect(callOrder.indexOf('loadPhotos')).toBeLessThan(
         callOrder.indexOf('loadTypeCounts'),
       );
+    });
+
+    it('asks for the type counts without waiting for the first page', async () => {
+      let pageArrived = (): void => undefined;
+      mockStore.loadPhotos.mockImplementation(() => new Promise<void>(resolve => { pageArrived = resolve; }));
+
+      const init = component.ngOnInit();
+      await vi.waitFor(() => expect(mockStore.loadPhotos).toHaveBeenCalled());
+
+      expect(mockStore.loadTypeCounts).toHaveBeenCalledOnce();
+      expect(mockStore.loadFilterOptions).not.toHaveBeenCalled();
+      pageArrived();
+      await init;
+      expect(mockStore.loadFilterOptions).toHaveBeenCalledOnce();
     });
 
     it('reloads instead of restoring when the URL carries different query params (issue #70)', async () => {
@@ -3455,6 +3681,8 @@ describe('GalleryComponent', () => {
       mockStore.selectedPaths.set(new Set(paths));
       mockStore.selectionCount.set(paths.length);
     }
+    const cullRef = (closed: unknown, decisionsChanged = false) =>
+      ({ afterClosed: () => closed, componentInstance: { decisionsChanged: () => decisionsChanged } });
 
     // The dialog itself is covered by its own spec; this is the wiring — which
     // capability flags reach it, and that both read fail-closed off the config.
@@ -3462,7 +3690,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({ cull: { allow_trash: true, trash_available: true } });
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3475,7 +3703,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({ cull: { allow_trash: true, trash_available: false } });
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3488,7 +3716,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({});
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -3504,7 +3732,7 @@ describe('GalleryComponent', () => {
       mockStore.config.set({});
       select(['/a.jpg', '/b.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(true)));
       const order: string[] = [];
       mockStore.reloadPhotos.mockImplementation(() => {
         order.push('load');
@@ -3523,7 +3751,7 @@ describe('GalleryComponent', () => {
         select(['/a.jpg']);
         const result = new Subject<boolean>();
         const dialog = TestBed.inject(MatDialog);
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => result });
+        (dialog.open as Mock).mockReturnValue(cullRef(result));
         const pending = component.selectionActions.openCullDialog();
         await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
         if (loss === 'navigation')
@@ -3543,7 +3771,7 @@ describe('GalleryComponent', () => {
       mockAuth['isEdition'] = vi.fn(() => true);
       select(['/a.jpg']);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(true)));
       let finish!: () => void;
       mockStore.reloadPhotos.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
       const pending = component.selectionActions.openCullDialog();
@@ -3552,6 +3780,30 @@ describe('GalleryComponent', () => {
       select(['/new.jpg']); finish(); await pending;
       expect(mockStore.clearSelection).not.toHaveBeenCalled();
       expect([...mockStore.selectedPaths()]).toEqual(['/new.jpg']);
+    });
+
+    it('reloads after a cancel that changed a decision, keeping the whole selection', async () => {
+      mockStore.config.set({});
+      select(['/a.jpg', '/b.jpg']);
+      const dialog = TestBed.inject(MatDialog);
+      (dialog.open as Mock).mockReturnValue(cullRef(of(undefined), true));
+
+      await component.selectionActions.openCullDialog(['/a.jpg']);
+
+      expect(mockStore.reloadPhotos).toHaveBeenCalled();
+      expect(mockStore.clearSelection).not.toHaveBeenCalled();
+      expect([...mockStore.selectedPaths()]).toEqual(['/a.jpg', '/b.jpg']);
+    });
+
+    it('does not reload after a plain cancel', async () => {
+      mockStore.config.set({});
+      select(['/a.jpg']);
+      const dialog = TestBed.inject(MatDialog);
+      (dialog.open as Mock).mockReturnValue(cullRef(of(undefined)));
+
+      await component.selectionActions.openCullDialog();
+
+      expect(mockStore.reloadPhotos).not.toHaveBeenCalled();
     });
 
     // The guard reads `if (!viewScoped && !paths.length) return;` -- widened
@@ -3564,7 +3816,7 @@ describe('GalleryComponent', () => {
       mockStore.excludedPaths.set(new Set(['/skip.jpg']));
       mockStore.selectionCount.set(650);
       const dialog = TestBed.inject(MatDialog);
-      (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+      (dialog.open as Mock).mockReturnValue(cullRef(of(null)));
 
       await component.selectionActions.openCullDialog();
 
@@ -4652,6 +4904,23 @@ describe('GalleryComponent', () => {
       expect(remove).toHaveBeenCalledTimes(1);
     });
 
+    it('reports a failed sheet chunk once, opens no sheet and does not throw', async () => {
+      const failure = new TypeError('Failed to fetch dynamically imported module');
+      const report = vi.spyOn(TestBed.inject(ErrorHandler), 'handleError').mockImplementation(() => {});
+      const bottomSheet = TestBed.inject(MatBottomSheet);
+      const snackBar = TestBed.inject(MatSnackBar);
+      // The chunk is an inline import(), which the Angular test runner cannot mock: keep the real
+      // loader (its report, snack bar and staleness guard) and make only the import reject.
+      const host = component as unknown as { loadAction: ReturnType<typeof injectLazyAction>; openActionsSheet(): Promise<void> };
+      const realLoad = host.loadAction;
+      host.loadAction = ((_load: () => Promise<unknown>, valid?: () => boolean) =>
+        realLoad(() => Promise.reject(failure), valid)) as typeof host.loadAction;
+      await expect(host.openActionsSheet()).resolves.toBeUndefined();
+      expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(snackBar.open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
+      expect(bottomSheet.open).not.toHaveBeenCalled();
+    });
+
     it('dispatches to deleteSelected() when the sheet resolves { kind: "delete" }', async () => {
       mockStore.config.set({ cull: { allow_trash: true, trash_available: true } });
       (mockAuth as { isEdition: unknown }).isEdition = vi.fn(() => true);
@@ -5247,6 +5516,23 @@ describe('GalleryComponent', () => {
       expect(mockApi.getRaw).toHaveBeenCalled();
     });
 
+    it('passes the type and profile to each URL and names each file by its basename', async () => {
+      const saved: string[] = [];
+      const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
+      const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        saved.push(this.download);
+      });
+
+      await component.selectionActions.downloadSelected('darktable', 'web', ['/a/b/x.jpg', '/a/c/y.jpg']);
+
+      expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/b/x.jpg', 'darktable', 'web');
+      expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/c/y.jpg', 'darktable', 'web');
+      expect(mockApi.getRaw.mock.calls.map(call => call[0])).toEqual(['/download?path=/a/b/x.jpg', '/download?path=/a/c/y.jpg']);
+      expect(saved).toEqual(['x.jpg', 'y.jpg']);
+      created.mockRestore(); revoked.mockRestore(); click.mockRestore();
+    });
+
     it('downloads without confirming at or under the limit', async () => {
       select(Array.from({ length: 50 }, (_, i) => `/p${i}.jpg`));
       const dialog = TestBed.inject(MatDialog);
@@ -5424,13 +5710,16 @@ describe('GalleryComponent', () => {
       fixture = null;
     });
 
-    function render(canLaunch: boolean, library: typeof photos, launched = true) {
+    function render(canLaunch: boolean, library: typeof photos, launched = true, scanRunning: boolean | Promise<boolean> = false) {
       mockAuth['downloadProfiles'] = vi.fn(() => []);
       mockStore.photos.set(library);
       mockStore.total.set(library.length);
-      const scan = TestBed.inject(ScanService) as unknown as { canLaunch: WritableSignal<boolean>; openLauncher: Mock };
+      const scan = TestBed.inject(ScanService) as unknown as {
+        canLaunch: WritableSignal<boolean>; openLauncher: Mock; isRunning: Mock;
+      };
       scan.canLaunch.set(canLaunch);
       scan.openLauncher.mockResolvedValue(launched);
+      scan.isRunning.mockResolvedValue(scanRunning);
       fixture = TestBed.createComponent(GalleryComponent);
       fixture.detectChanges();
       return { f: fixture, scan };
@@ -5463,12 +5752,96 @@ describe('GalleryComponent', () => {
       expect(getStarted(render(false, []).f)).toHaveLength(0);
     });
 
+    describe('the hint on an empty library this page cannot scan', () => {
+      const hint = (f: ComponentFixture<GalleryComponent>): Element | null => f.nativeElement.querySelector('app-first-scan-hint');
+
+      it('says how to run the first scan', () => {
+        expect(hint(render(false, []).f)).not.toBeNull();
+      });
+
+      it('gives way to the get-started button when scanning is allowed', () => {
+        const { f } = render(true, []);
+        expect(hint(f)).toBeNull();
+        // Focus lands here when the unlock window that removed the hint closes.
+        expect(f.nativeElement.querySelector(FOCUS_AFTER_UNLOCK)).toBe(getStarted(f)[0]);
+      });
+
+      it.each<[string, () => void]>([
+        ['an active filter', () => mockStore.activeFilterCount.set(1)],
+        ['a pinned selection', () => mockStore.pinnedPaths.set(['/a.jpg'])],
+        ['photos hidden by the display toggles', () => mockStore.hiddenSummary.set({ total: 2, blinks: 0, bursts: 2, duplicates: 0, brackets: 0, panoramas: 0 })],
+        ['an album', () => mockStore.filters.set({ ...mockStore.filters(), album_id: '7' })],
+        ['a similar-photos listing', () => mockStore.filters.set({ ...mockStore.filters(), similar_to: '/a.jpg' })],
+        ['a semantic search', () => mockStore.filters.set({ ...mockStore.filters(), semanticQuery: 'beach' })],
+        ['a folder', () => mockStore.filters.set({ ...mockStore.filters(), path_prefix: '/photos/2026' })],
+        ['an install with accounts', () => { mockAuth['isMultiUser'] = vi.fn(() => true); }],
+      ])('stays away from an empty listing with %s', (_label, arrange) => {
+        const { f } = render(false, []);
+        expect(hint(f)).not.toBeNull();
+        arrange();
+        f.destroy();
+        fixture = TestBed.createComponent(GalleryComponent);
+        fixture.detectChanges();
+        expect(hint(fixture)).toBeNull();
+      });
+    });
+
     it('reloads the counts and the photos when the launcher reports a completed scan', async () => {
       const { f, scan } = render(true, []);
       getStarted(f)[0].click();
       await vi.waitFor(() => expect(mockStore.reloadPhotos).toHaveBeenCalledTimes(1));
       expect(scan.openLauncher).toHaveBeenCalledTimes(1);
       expect(mockStore.loadTypeCounts).toHaveBeenCalled();
+    });
+
+    it('shows the progress of a scan already running on an empty library, then reloads', async () => {
+      const { scan } = render(true, [], true, true);
+      await vi.waitFor(() => expect(scan.openLauncher).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(mockStore.reloadPhotos).toHaveBeenCalled());
+    });
+
+    it('leaves an empty library alone when no scan is running', async () => {
+      const { f, scan } = render(true, []);
+      await vi.waitFor(() => expect(scan.isRunning).toHaveBeenCalled());
+      await f.whenStable();
+      expect(scan.openLauncher).not.toHaveBeenCalled();
+    });
+
+    it('never asks about scans over a populated library', async () => {
+      const { f, scan } = render(true, photos, true, true);
+      // Init must have progressed past the point where followRunningScan runs before the negative means anything.
+      await vi.waitFor(() => expect(mockStore.loadPhotos).toHaveBeenCalled());
+      await f.whenStable();
+      expect(scan.isRunning).not.toHaveBeenCalled();
+      expect(scan.openLauncher).not.toHaveBeenCalled();
+    });
+
+    describe.each<[string, () => void, boolean]>([
+      ['an active filter', () => mockStore.activeFilterCount.set(1), true],
+      ['a current album', () => mockStore.currentAlbum.set({ id: 1, name: 'A' } as never), true],
+      ['a load error', () => mockStore.loadError.set(true), true],
+      ['no launch right', () => undefined, false],
+    ])('over an empty library with %s while a scan runs', (_label, arrange, canLaunch) => {
+      it('neither asks about the scan nor opens the launcher', async () => {
+        // init resets currentAlbum, so the state is applied when the photos load, just before the scan check.
+        mockStore.loadPhotos.mockImplementation(async () => { arrange(); });
+        const { f, scan } = render(canLaunch, [], true, true);
+        await vi.waitFor(() => expect(mockStore.loadPhotos).toHaveBeenCalled());
+        await f.whenStable();
+        expect(scan.isRunning).not.toHaveBeenCalled();
+        expect(scan.openLauncher).not.toHaveBeenCalled();
+      });
+    });
+
+    it('does not open the launcher when the status answers after the gallery is destroyed', async () => {
+      let answer!: (running: boolean) => void;
+      const { f, scan } = render(true, [], true, new Promise<boolean>(resolve => { answer = resolve; }));
+      await vi.waitFor(() => expect(scan.isRunning).toHaveBeenCalled());
+      f.destroy();
+      fixture = null;
+      answer(true);
+      await new Promise(resolve => setTimeout(resolve));
+      expect(scan.openLauncher).not.toHaveBeenCalled();
     });
 
     it('reloads nothing when the launcher is dismissed', async () => {
@@ -5658,7 +6031,7 @@ describe('GalleryComponent', () => {
 
       it('sends the given paths with no filter even under view scope', async () => {
         selectView();
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5674,7 +6047,7 @@ describe('GalleryComponent', () => {
       it('keeps the whole-view selection across the reload, with the culled photo now excluded', async () => {
         selectView();
         mockStore.excludedPaths.set(new Set(['/e.jpg']));
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5686,7 +6059,7 @@ describe('GalleryComponent', () => {
       it('drops the target from a path selection, and only it', async () => {
         mockStore.selectedPaths.set(new Set(['/a.jpg', '/x.jpg']));
         mockStore.selectionCount.set(2);
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5696,7 +6069,7 @@ describe('GalleryComponent', () => {
       });
 
       it('leaves a path selection alone when the target was not selected', async () => {
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -5704,9 +6077,59 @@ describe('GalleryComponent', () => {
         expect(mockStore.clearSelection).not.toHaveBeenCalled();
       });
 
+      describe('on the whole selection (no explicit paths)', () => {
+        const reloadDropsViewScope = () => mockStore.reloadPhotos.mockImplementation(() => {
+          if (mockStore.viewScopeSelected()) {
+            mockStore.viewScopeSelected.set(false);
+            mockStore.selectionScope.set('paths');
+            mockStore.selectedPaths.set(new Set());
+            mockStore.excludedPaths.set(new Set());
+          }
+          return Promise.resolve();
+        });
+
+        it('a cancel that changed a decision keeps the whole-view selection and its exclusions', async () => {
+          selectView();
+          mockStore.excludedPaths.set(new Set(['/e.jpg']));
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect(mockStore.viewScopeSelected()).toBe(true);
+          expect(mockStore.selectionScope()).toBe('view');
+          expect([...mockStore.excludedPaths()]).toEqual(['/e.jpg']);
+        });
+
+        it('an applied cull clears the whole-view selection after the reload', async () => {
+          selectView();
+          reloadDropsViewScope();
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(true), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.reloadPhotos).toHaveBeenCalled();
+          expect(mockStore.clearSelection).toHaveBeenCalledTimes(1);
+          expect(mockStore.selectWholeView).not.toHaveBeenCalled();
+        });
+
+        it('a cancel that changed a decision keeps a path selection', async () => {
+          mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
+          mockStore.selectionCount.set(2);
+          (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => true } });
+
+          await component.selectionActions.openCullDialog();
+
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect([...mockStore.selectedPaths()]).toEqual(['/a.jpg', '/b.jpg']);
+        });
+      });
+
       it('touches nothing when the dialog is dismissed', async () => {
         mockStore.selectedPaths.set(new Set(['/x.jpg']));
-        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null) });
+        (dialog.open as Mock).mockReturnValue({ afterClosed: () => of(null), componentInstance: { decisionsChanged: () => false } });
 
         await component.selectionActions.openCullDialog(['/x.jpg']);
 
@@ -7398,10 +7821,14 @@ describe('GalleryComponent', () => {
       expect(mockStore.parkListingReads).toHaveBeenCalledOnce();
     });
 
-    it('destroys an active slideshow when the gallery is parked', () => {
+    it('destroys an active slideshow when the gallery is parked', async () => {
       mockStore.slideshowActive.set(true);
-      fixture.detectChanges();
-      const slideshow = fixture.debugElement.query(By.directive(SlideshowComponent));
+      const slideshow = await vi.waitFor(() => {
+        fixture.detectChanges();
+        const loaded = fixture.debugElement.query(By.directive(SlideshowComponent));
+        expect(loaded).not.toBeNull();
+        return loaded;
+      });
       const destroy = vi.fn();
       slideshow.injector.get(DestroyRef).onDestroy(destroy);
       openPhoto(0);

@@ -38,7 +38,7 @@ const GROUPS_RESPONSE = {
     makeGroup(1, 'burst', ['/a.jpg', '/b.jpg'], '/a.jpg'),
     makeGroup(2, 'similar', ['/c.jpg', '/d.jpg'], '/c.jpg'),
   ],
-  total_groups: 2, page: 1, per_page: 20, total_pages: 1,
+  total_groups: 2, per_page: 20, next_cursor: null,
 };
 
 const PREVIEW = {
@@ -64,7 +64,7 @@ const PHOTO_GROUP_FEED = {
       ],
     },
   ],
-  total_groups: 2, page: 1, per_page: 20, total_pages: 1,
+  total_groups: 2, per_page: 20, next_cursor: null,
 };
 
 describe('CullingStore', () => {
@@ -83,7 +83,7 @@ describe('CullingStore', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: api },
-        { provide: I18nService, useValue: { t: vi.fn((key: string) => key) } },
+        { provide: I18nService, useValue: { locale: signal('en'), t: vi.fn((key: string) => key) } },
         { provide: UserActivityJournal, useValue: { record: journalRecord } },
       ],
     });
@@ -100,12 +100,22 @@ describe('CullingStore', () => {
     it('loads page 1 with the feed params and auto-selects the best frame', async () => {
       await store.loadGroups();
       expect(api.get).toHaveBeenCalledWith('/culling-groups', expect.objectContaining({
-        page: 1, per_page: 20, sort: 'easiest', group_by: 'all', exclude_rejected: true,
+        per_page: 20, sort: 'easiest', group_by: 'all', exclude_rejected: true,
       }));
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty('cursor');
+      expect(api.get.mock.calls[0][1]).not.toHaveProperty('page');
       expect(store.groups()).toHaveLength(2);
       expect(store.totalGroups()).toBe(2);
       expect(store.loading()).toBe(false);
       expect([...store.selectionsMap().get('1_burst') ?? []]).toEqual(['/a.jpg']);
+    });
+
+    it('starts a photo the user already kept as kept, whatever its score (issue #584)', async () => {
+      const group = makeGroup(3, 'similar', ['/a.jpg', '/b.jpg', '/c.jpg'], '/a.jpg');
+      group.photos[2].is_kept = 1;
+      api.get.mockReturnValue(of({ ...GROUPS_RESPONSE, groups: [group], total_groups: 1 }));
+      await store.loadGroups();
+      expect([...store.selectionsMap().get('3_similar') ?? []].sort()).toEqual(['/a.jpg', '/c.jpg']);
     });
 
     it('reports a failed load as a notice and leaves the feed untouched', async () => {
@@ -140,9 +150,9 @@ describe('CullingStore', () => {
 
     it('appends the next page and keeps the earlier selections', async () => {
       await store.loadGroups();
-      store.totalPages.set(2);
+      store.nextCursor.set('c1');
       api.get.mockReturnValue(of({
-        ...GROUPS_RESPONSE, groups: [makeGroup(3, 'burst', ['/e.jpg'], '/e.jpg')], total_pages: 2,
+        ...GROUPS_RESPONSE, groups: [makeGroup(3, 'burst', ['/e.jpg'], '/e.jpg')],
       }));
       await store.loadMore();
       expect(store.groups().map(g => g.group_id)).toEqual([1, 2, 3]);
@@ -153,7 +163,7 @@ describe('CullingStore', () => {
 
     it('clears loadingMore when a feed reset overtakes a page request, so scrolling works again', async () => {
       await store.loadGroups();
-      store.totalPages.set(3);
+      store.nextCursor.set('c1');
       const late = new Subject<typeof GROUPS_RESPONSE>();
       api.get.mockReturnValue(late);
       const pending = store.loadMore();
@@ -169,17 +179,228 @@ describe('CullingStore', () => {
 
     it('does not start a second page request while one is in flight', async () => {
       await store.loadGroups();
-      store.totalPages.set(3);
+      store.nextCursor.set('c1');
       const pending = new Subject<typeof GROUPS_RESPONSE>();
       api.get.mockClear();
       api.get.mockReturnValue(pending);
       const first = store.loadMore();
       await store.loadMore();
       expect(api.get).toHaveBeenCalledTimes(1);
-      pending.next({ ...GROUPS_RESPONSE, groups: [], total_pages: 3 });
+      pending.next({ ...GROUPS_RESPONSE, groups: [] });
       pending.complete();
       await first;
       expect(store.currentPage()).toBe(2);
+    });
+  });
+
+  describe('feed cursor', () => {
+    const burst = (id: number, ...paths: string[]) => makeGroup(id, 'burst', paths, paths[0]);
+    const feed = (groups: CullingGroup[], next: string | null = null) =>
+      of({ groups, total_groups: groups.length, per_page: 20, next_cursor: next });
+    const reads = () => api.get.mock.calls.filter(c => c[0] === '/culling-groups')
+      .map(c => (c[1] as { cursor?: string }).cursor ?? null);
+    /** Answer each feed read with the next queued response. */
+    const queue = (...responses: ReturnType<typeof feed>[]) => {
+      api.get.mockImplementation((path: string) => (path === '/culling-groups' ? responses.shift()! : of({})));
+    };
+    const a = burst(1, '/a.jpg', '/a2.jpg');
+    const b = burst(2, '/b.jpg', '/b2.jpg');
+    const c = burst(3, '/c.jpg', '/c2.jpg');
+    const keys = () => store.groups().map(g => store.groupKey(g));
+
+    /** Confirm every loaded open group and let the countdown, the commits and the effects run. */
+    const closeAll = async () => {
+      const closed = store.closedGroupKeys();
+      for (const group of store.groups()) if (!closed.has(store.groupKey(group))) store.confirmGroup(group);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    beforeEach(() => vi.useFakeTimers());
+
+    it('continues from next_cursor and ends on null', async () => {
+      queue(feed([a], 'c1'), feed([b]));
+      await store.loadGroups();
+      expect(store.hasMore()).toBe(true);
+      await store.loadMore();
+      expect(reads()).toEqual([null, 'c1']);
+      expect(store.currentPage()).toBe(2);
+      expect(store.hasMore()).toBe(false);
+    });
+
+    it('reads from the start once every group is closed, without a scroll, and appends what it lacks', async () => {
+      queue(feed([a]), feed([a, c]));
+      await store.loadGroups();
+      await closeAll();
+      expect(reads()).toEqual([null, null]);
+      expect(keys()).toEqual(['1_burst', '3_burst']);
+      expect([...store.selectionsMap().get('3_burst') ?? []]).toEqual(['/c.jpg']);
+      expect(store.hasMore()).toBe(false);
+    });
+
+    it('does not read again when nothing new was found and nothing was confirmed since', async () => {
+      queue(feed([a]), feed([a]));
+      await store.loadGroups();
+      await closeAll();
+      expect(store.hasMore()).toBe(false);
+      TestBed.tick();
+      await store.loadMore();
+      expect(reads()).toEqual([null, null]);
+    });
+
+    it('reads page after page until a group it does not hold', async () => {
+      queue(feed([a], 'c1'), feed([b]), feed([a], 'd1'), feed([b], 'd2'), feed([c], 'd3'));
+      await store.loadGroups();
+      await store.loadMore();
+      await closeAll();
+      expect(reads()).toEqual([null, 'c1', null, 'd1', 'd2']);
+      expect(keys()).toEqual(['1_burst', '2_burst', '3_burst']);
+      expect(store.hasMore()).toBe(true);
+    });
+
+    it('loads the next page once every loaded group is closed, without a scroll', async () => {
+      queue(feed([a], 'c1'), feed([b]));
+      await store.loadGroups();
+      store.skipGroup(a);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toEqual([null, 'c1']);
+      expect(keys()).toEqual(['1_burst', '2_burst']);
+    });
+
+    it('reads from the start when the last page brought nothing and everything is closed', async () => {
+      const page = new Subject<{ groups: CullingGroup[]; total_groups: number; per_page: number; next_cursor: string | null }>();
+      queue(feed([a], 'c1'), page.asObservable(), feed([c]));
+      await store.loadGroups();
+      await closeAll();
+      expect(reads()).toEqual([null, 'c1']);
+      page.next({ groups: [a], total_groups: 1, per_page: 20, next_cursor: null });
+      page.complete();
+      await vi.advanceTimersByTimeAsync(0);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toEqual([null, 'c1', null]);
+      expect(keys()).toEqual(['1_burst', '3_burst']);
+    });
+
+    it('waits for the last countdown before reading from the start', async () => {
+      queue(feed([a, b]), feed([]));
+      await store.loadGroups();
+      store.confirmGroup(a);
+      await vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      TestBed.tick();
+      store.confirmGroup(b);
+      TestBed.tick();
+      expect(store.hasMore()).toBe(false);
+      expect(reads()).toEqual([null]);
+      await vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      TestBed.tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reads()).toEqual([null, null]);
+    });
+
+    it('does not read from the start while a group is open', async () => {
+      queue(feed([a, b]));
+      await store.loadGroups();
+      store.confirmGroup(a);
+      await vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      TestBed.tick();
+      expect(store.hasMore()).toBe(false);
+      expect(reads()).toEqual([null]);
+    });
+
+    it('does not read from the start when the groups were only skipped', async () => {
+      queue(feed([a]));
+      await store.loadGroups();
+      store.skipGroup(a);
+      await vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      TestBed.tick();
+      expect(store.hasMore()).toBe(false);
+      expect(reads()).toEqual([null]);
+    });
+
+    it('does not retry a failed second read by itself, and can be asked again', async () => {
+      queue(feed([a]), throwError(() => new HttpErrorResponse({ status: 500 })), feed([c]));
+      await store.loadGroups();
+      await closeAll();
+      TestBed.tick();
+      expect(reads()).toEqual([null, null]);
+      expect(notices).toContainEqual({ key: 'culling.error_loading', duration: 2000 });
+      expect(store.hasMore()).toBe(true);
+      await store.loadMore();
+      expect(keys()).toEqual(['1_burst', '3_burst']);
+    });
+
+    it('forgets the cursor and the confirm when the feed is reset during a second read', async () => {
+      const late = new Subject<{ groups: CullingGroup[]; total_groups: number; per_page: number; next_cursor: string | null }>();
+      queue(feed([a]), late as unknown as ReturnType<typeof feed>);
+      await store.loadGroups();
+      await closeAll();
+      expect(store.loadingMore()).toBe(true);
+      store.resetFeed();
+      late.next({ groups: [c], total_groups: 1, per_page: 20, next_cursor: 'c9' });
+      late.complete();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.groups()).toEqual([]);
+      expect(store.nextCursor()).toBeNull();
+      expect(store.hasMore()).toBe(false);
+      expect(store.loadingMore()).toBe(false);
+    });
+
+    it('ignores a held key and a group sharing a photo with a held one of its type', async () => {
+      const shares = burst(9, '/a2.jpg', '/z.jpg');
+      const renumbered = burst(1, '/x.jpg', '/y.jpg');
+      const otherType = makeGroup(9, 'similar', ['/a.jpg', '/q.jpg'], '/a.jpg');
+      queue(feed([a], 'c1'), feed([renumbered, shares, otherType]));
+      await store.loadGroups();
+      store.toggleSelection('/a2.jpg', a);
+      const kept = [...store.selectionsMap().get('1_burst')!];
+      await store.loadMore();
+      expect(keys()).toEqual(['1_burst', '9_similar']);
+      expect([...store.selectionsMap().get('1_burst')!]).toEqual(kept);
+      expect(store.groups()[0].photos.map(p => p.path)).toEqual(['/a.jpg', '/a2.jpg']);
+    });
+
+    it('keeps two look-alike pairs that share a photo', async () => {
+      const first = makeGroup(10, 'lookalike', ['/a.jpg', '/b.jpg'], '/a.jpg');
+      const second = makeGroup(11, 'lookalike', ['/a.jpg', '/c.jpg'], '/a.jpg');
+      queue(feed([first], 'c1'), feed([second]));
+      await store.loadGroups();
+      await store.loadMore();
+      expect(keys()).toEqual(['10_lookalike', '11_lookalike']);
+    });
+
+    it('shows a scene split again while one of its photos is not held, and keeps its kept photos', async () => {
+      const scene = (id: number, ...paths: string[]) => makeGroup(id, 'scene', paths, paths[0]);
+      const again = scene(12, '/3.jpg', '/2.jpg', '/4.jpg');
+      again.photos[1].is_kept = 1;
+      queue(feed([scene(10, '/1.jpg', '/2.jpg', '/3.jpg')], 'c1'), feed([scene(11, '/1.jpg', '/2.jpg'), again]));
+      await store.loadGroups();
+      store.setStrictness(100);
+      await store.loadMore();
+      expect(keys()).toEqual(['10_scene', '12_scene']);
+      expect(store.selectionsMap().get('12_scene')).toEqual(new Set(['/3.jpg', '/2.jpg']));
+    });
+
+    it('reads from the start once after a 400, keeping what is held', async () => {
+      queue(feed([a], 'c1'), throwError(() => new HttpErrorResponse({ status: 400 })), feed([a, c]));
+      await store.loadGroups();
+      await store.loadMore();
+      expect(reads()).toEqual([null, 'c1', null]);
+      expect(keys()).toEqual(['1_burst', '3_burst']);
+      expect(notices).toEqual([]);
+    });
+
+    it('reports a second 400 as a load error', async () => {
+      const refused = () => throwError(() => new HttpErrorResponse({ status: 400 }));
+      queue(feed([a], 'c1'), refused(), feed([a], 'd1'), refused());
+      await store.loadGroups();
+      await store.loadMore();
+      expect(reads()).toEqual([null, 'c1', null, 'd1']);
+      expect(notices).toEqual([{ key: 'culling.error_loading', duration: 2000 }]);
+      expect(store.loadingMore()).toBe(false);
     });
   });
 
@@ -622,11 +843,11 @@ describe('CullingStore', () => {
     describe('loadMore', () => {
       it('should append groups from the next page', async () => {
         await store.loadGroups();
-        store.totalPages.set(2);
+        store.nextCursor.set('c1');
 
         const page2Response = {
           groups: [{ group_id: 3, type: 'burst', reason: '1s apart', photos: [], best_path: '', count: 0 }],
-          total_groups: 3, page: 2, per_page: 20, total_pages: 2,
+          total_groups: 3, per_page: 20, next_cursor: null,
         };
         api.get.mockReturnValue(of(page2Response));
 
@@ -773,7 +994,7 @@ describe('CullingStore', () => {
       });
 
       it('should return true when more pages exist', () => {
-        store.totalPages.set(2);
+        store.nextCursor.set('c1');
         expect(store.hasMore()).toBe(true);
       });
     });
@@ -819,6 +1040,18 @@ describe('CullingStore', () => {
       expect(store.groups()[1].photos).toHaveLength(0);
       expect(store.hiddenGroups().has(store.groupKey(store.groups()[1]))).toBe(true);
       expect(store.selectionsMap().get('2_similar')?.size ?? 0).toBe(0);
+    });
+
+    it('a failed by_paths fetch tells the user and does not wedge the chain', async () => {
+      api.post.mockReturnValue(throwError(() => new Error('boom')));
+      await store.applyExternalChanges(['/a.jpg']);
+      const failureNotices = notices.filter(n => n.key === 'culling.error_external_changes');
+      expect(failureNotices).toHaveLength(1);
+
+      // The next batch still lands: one failure never wedges the chain.
+      api.post.mockReturnValue(of({ photos: [fresh('/a.jpg', { is_rejected: 1 })], total: 1, missing: [] }));
+      await store.applyExternalChanges(['/a.jpg']);
+      expect(store.groups()[0].photos[0].is_rejected).toBe(1);
     });
 
     it('a null batch with a user decision keeps state, raises pendingReload and does not reload', async () => {
@@ -1520,7 +1753,7 @@ describe('CullingStore', () => {
         expect(store.scopeLabel()).toBeNull();
         store.scopeFrom.set('2026-07-01');
         store.scopeTo.set('2026-07-31');
-        expect(store.scopeLabel()).toBe('01/07/2026 - 31/07/2026');
+        expect(store.scopeLabel()).toBe('1 Jul 2026 - 31 Jul 2026');
         expect(store.albumScopeLabel()).toBeNull();
       });
     });
@@ -1947,7 +2180,7 @@ describe('CullingStore suggested stacks HTTP isolation', () => {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(),
       { provide: Router, useValue: { events, url: '/culling?mode=stacks' } },
       { provide: AuthService, useValue: { status: signal({ user_id: 'editor' }), token: 'fixture',  identity, isEdition: edition } },
-      { provide: I18nService, useValue: { t: (key: string) => key } },
+      { provide: I18nService, useValue: { locale: signal('en'), t: (key: string) => key } },
       { provide: GalleryStore, useValue: { refreshPaths: stackRefresh } },
       { provide: UserActivityJournal, useValue: { record: stackJournal } },
       { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command) } },
@@ -2408,7 +2641,7 @@ describe('CullingStore suggested stacks HTTP isolation', () => {
       store.planActive.set(['enterPlan', 'scheduleReplan', 'replan', 'acceptSuggestion'].includes(name));
       store.planDigest.set('guard-plan');
       plan.setPin({ digest: 'guard-plan', request: { group_by: 'burst' } });
-      store.totalPages.set(2); store.currentPage.set(1);
+      store.totalPages.set(2); store.currentPage.set(1); store.nextCursor.set('c1');
       store.autoCullRequest.set({ group_by: 'all', strictness: 100, dry_run: true, trim_brackets: false, highlights_album: 'Highlights' , decision_policy: 'preserve'});
       store.autoCullPreview.set(null); store.trimBrackets.set(false);
       store.cullProfiles.set([{ id: 'sports', label_key: 'sports', strictness: 50, similarity_threshold: null, eyes_closed_max: null, poor_expression_min: null, keep_min_per_group: 1 }]);

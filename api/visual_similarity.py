@@ -4,7 +4,7 @@ Two features can describe a photo: its perceptual hash (``phash``) and its
 CLIP/SigLIP embedding (``clip_embedding``). A pair is scored on the features
 BOTH photos carry in a usable form, with the weights renormalised over them:
 
-* both shared: ``0.7 * phash_similarity + 0.3 * cosine``;
+* both shared: ``0.3 * phash_similarity + 0.7 * cosine``;
 * only one shared: that feature at full weight;
 * none shared: the pair is unknown and never listed, even at threshold zero.
 
@@ -29,8 +29,8 @@ from utils.embedding import bytes_to_embedding
 
 NO_VISUAL_FEATURES = 'no_visual_features'
 
-PHASH_WEIGHT = 0.7
-EMBEDDING_WEIGHT = 0.3
+PHASH_WEIGHT = 0.3
+EMBEDDING_WEIGHT = 0.7
 
 _FETCH_BATCH = 1024
 _HEX_HASH = re.compile(r'[0-9a-fA-F]{1,16}')
@@ -137,20 +137,21 @@ class _EmbeddingEvidence:
                 np.concatenate(self.cosines) if self.cosines else np.zeros(0))
 
 
-def _batches(conn, sql, params):
+def iter_batches(conn, sql, params, size=_FETCH_BATCH):
+    """Yield the rows of a statement in lists of at most ``size``."""
     cursor = conn.execute(sql, params)
-    while batch := cursor.fetchmany(_FETCH_BATCH):
+    while batch := cursor.fetchmany(size):
         yield batch
 
 
 def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
     """Feed every visible candidate's features to the collectors that want them.
 
-    ``phash`` is stored after the inline thumbnail BLOB, so reading it from the
-    table walks each row's overflow chain (~2 s on a 127k-photo library). When
+    ``phash`` is stored after the inline ``clip_embedding``, so reading it from the
+    table walks each row's overflow chain. When
     the ``idx_post_scan`` covering index exists -- the viewer builds it at
     startup -- pHashes come from it and the embeddings from a second, cheap
-    table pass (``clip_embedding`` precedes the thumbnail). Without the index a
+    table pass. Without the index a
     single table pass serves both, so that walk is paid once, not twice.
     """
     params = [photo_path] + vis_params
@@ -169,7 +170,7 @@ def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
         hint = 'INDEXED BY idx_post_scan ' if embeddings is None and has_index else ''
         sql = (f"SELECT {', '.join(columns)} FROM photos {hint}"
                f"WHERE ({' OR '.join(present)}) AND path != ? AND {vis_sql}")
-        for batch in _batches(conn, sql, params):
+        for batch in iter_batches(conn, sql, params):
             if hashes is not None:
                 hashes.add((r[0], r[1], r[2]) for r in batch)
             if embeddings is not None:
@@ -177,11 +178,11 @@ def _collect(conn, hashes, embeddings, photo_path, vis_sql, vis_params):
         return
     hashes_sql = (f'SELECT rowid, path, phash FROM photos INDEXED BY idx_post_scan '
                   f'WHERE phash IS NOT NULL AND path != ? AND {vis_sql}')
-    for batch in _batches(conn, hashes_sql, params):
+    for batch in iter_batches(conn, hashes_sql, params):
         hashes.add(batch)
     embeddings_sql = (f'SELECT rowid, path, clip_embedding FROM photos '
                       f'WHERE clip_embedding IS NOT NULL AND path != ? AND {vis_sql}')
-    for batch in _batches(conn, embeddings_sql, params):
+    for batch in iter_batches(conn, embeddings_sql, params):
         embeddings.add(batch)
 
 

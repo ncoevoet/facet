@@ -22,10 +22,12 @@ from fastapi.responses import FileResponse
 
 from api.auth import CurrentUser, get_optional_user
 from api.config import VIEWER_CONFIG
-from api.database import get_db, get_db_connection
-from api.db_helpers import get_visibility_clause
+from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.path_validation import resolve_photo_disk_path
+from api.read_pool import get_read_db
+from db.thumbnails import get_thumbnail as stored_thumbnail, thumbnail_sql
 from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
+from utils.image_transforms import padded_face_bbox, rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,10 @@ _thumbnail_cache_size = VIEWER_CONFIG.get('performance', {}).get('thumbnail_cach
 _STORED_THUMBNAIL_SIZE = 640
 _RENDERED_SIZE = 1920
 _RENDERED_JPEG_QUALITY = 85
+# Largest aspect difference between a photo and its thumbnail that is only rounding.
+_ASPECT_TOLERANCE = 0.03
+# Faces tried for a person's picture before giving up.
+_PERSON_FACE_TRIES = 5
 # Renders decode originals on the shared threadpool, so cap them.
 _RENDER_SLOTS = 4
 _render_slots = threading.BoundedSemaphore(_RENDER_SLOTS)
@@ -96,15 +102,24 @@ _FULL_IMAGE_CACHE_SIZE = 5
 
 @lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
 def _convert_raw_cached(file_path: str, mtime: float, quality: int = 96,
-                        sequence_kind: Optional[str] = None, revision: Optional[str] = None) -> bytes:
+                        sequence_kind: Optional[str] = None, revision: Optional[str] = None,
+                        camera_bytes: bool = False) -> bytes:
     """Convert a RAW file to JPEG bytes, cached by path+mtime+quality+sequence kind.
 
     The sequence kind is part of the key because it selects the rendering: a
     frame relabelled as a bracket by a later detection pass must not keep
     serving the camera-preview render cached before it.
-    """
-    from api.raw_processing import convert_raw_to_jpeg
 
+    ``camera_bytes`` allows the camera's stored JPEG unchanged, metadata
+    included, and is part of the key: a share link's answer is never one
+    cached for the library's own users.
+    """
+    from api.raw_processing import convert_raw_to_jpeg, stored_preview_jpeg
+
+    if camera_bytes:
+        stored = stored_preview_jpeg(file_path, sequence_kind)
+        if stored is not None:
+            return stored
     return convert_raw_to_jpeg(file_path, quality, sequence_kind)
 
 
@@ -131,7 +146,8 @@ def _encode_nonraw_jpeg(file_path: str, quality: int) -> bytes:
     from utils.image_loading import open_nonraw_image
 
     buf = BytesIO()
-    open_nonraw_image(file_path).save(buf, format="JPEG", quality=quality)
+    img = open_nonraw_image(file_path)
+    img.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(img))
     return buf.getvalue()
 
 
@@ -204,7 +220,7 @@ def _render_from_original_cached(file_path: str, mtime: float,
         img = load_viewer_image(file_path, sequence_kind, max_edge=_RENDERED_SIZE)
         # Keep the slot through encoding while the full pixel plane is alive.
         blob = image_transforms.generate_photo_thumbnail(
-            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY)
+            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY, keep_profile=True)
         del img
     if not image_transforms.thumbnail_has_signal(blob):
         # A truncated RW2 decodes to an all-zero frame without raising.
@@ -321,9 +337,10 @@ def get_thumbnail(
     ``_private_image_headers``) with an ETag, so a client revalidates each time.
     """
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
-    with get_db() as conn:
+    with get_read_db() as conn:
         row = conn.execute(
-            f"SELECT thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
+            f"SELECT {thumbnail_sql()} AS thumbnail, sequence_kind, preview_revision "
+            f"FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
 
@@ -344,43 +361,36 @@ def _thumbnail_response(request: Request, path: str, size: Optional[int], row):
     return _cached_image_response(row['thumbnail'], request)
 
 
-def _render_face_crop(thumbnail, bbox, padding_ratio, min_size, output_size, jpeg_quality):
-    """Render legacy rows missing a stored face crop from their current inputs."""
+def _render_face_crop(thumbnail, bbox, frame_size, padding_ratio, min_size, output_size, jpeg_quality):
+    """Render legacy rows missing a stored face crop from their current inputs.
+
+    ``bbox`` is in pixels of ``frame_size``: a manual face's own frame, otherwise
+    image_width x image_height. None when that size is unknown or does not
+    describe the box or the thumbnail.
+    """
     from PIL import Image
 
     try:
-        bbox_x1, bbox_y1, bbox_x2, bbox_y2 = bbox
-        if bbox_x1 is None or bbox_x2 is None:
+        box = normalized_face_box(*bbox, *frame_size)
+        if box is None:
             return None
 
         thumb_img = Image.open(BytesIO(thumbnail))
         thumb_w, thumb_h = thumb_img.size
 
-        if thumb_w >= thumb_h:
-            estimated_orig_longest = max(bbox_x2, bbox_y2 * thumb_w / thumb_h)
-        else:
-            estimated_orig_longest = max(bbox_y2, bbox_x2 * thumb_h / thumb_w)
+        # A rotated or differently cropped preview cannot be mapped onto.
+        width, height = frame_size
+        if abs(thumb_w * height / (thumb_h * width) - 1) > _ASPECT_TOLERANCE:
+            return None
 
-        estimated_orig_longest = max(estimated_orig_longest * 1.05, 100)
-        scale = max(thumb_w, thumb_h) / estimated_orig_longest
+        x1, y1, x2, y2 = padded_face_bbox(
+            (thumb_h, thumb_w), (box[0] * thumb_w, box[1] * thumb_h, box[2] * thumb_w, box[3] * thumb_h),
+            padding_ratio)
 
-        x1 = max(0, int(bbox_x1 * scale))
-        y1 = max(0, int(bbox_y1 * scale))
-        x2 = min(thumb_w, int(bbox_x2 * scale))
-        y2 = min(thumb_h, int(bbox_y2 * scale))
-
-        pad_x = int((x2 - x1) * padding_ratio)
-        pad_y = int((y2 - y1) * padding_ratio)
-        x1 = max(0, x1 - pad_x)
-        y1 = max(0, y1 - pad_y)
-        x2 = min(thumb_w, x2 + pad_x)
-        y2 = min(thumb_h, y2 + pad_y)
-
-        if x2 - x1 < min_size or y2 - y1 < min_size:
-            cx, cy = thumb_w // 2, thumb_h // 2
-            s = min(thumb_w, thumb_h) // 2
-            x1, y1 = cx - s, cy - s
-            x2, y2 = cx + s, cy + s
+        # Each side grows on its own, around the face: a narrow one keeps its full height.
+        crop_w, crop_h = max(x2 - x1, min_size), max(y2 - y1, min_size)
+        x1, y1 = (x1 + x2 - crop_w) // 2, (y1 + y2 - crop_h) // 2
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(thumb_w, x1 + crop_w), min(thumb_h, y1 + crop_h)
 
         face_crop = thumb_img.crop((x1, y1, x2, y2))
         face_crop.thumbnail((output_size, output_size), Image.Resampling.LANCZOS)
@@ -400,17 +410,16 @@ _cached_face_crop = lru_cache(maxsize=64)(_render_face_crop)
 def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
     """Read the current crop only from a photo visible to this caller."""
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None, table_alias='p')
-    conn = get_db_connection()
-    try:
+    with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2,
-                   f.face_thumbnail, p.thumbnail
+                   f.face_thumbnail, {thumbnail_sql('p')} AS thumbnail,
+                   COALESCE(f.manual_width, p.image_width) AS frame_width,
+                   COALESCE(f.manual_height, p.image_height) AS frame_height
             FROM faces f
             JOIN photos p ON p.path = f.photo_path
             WHERE f.id = ? AND {vis_sql}
         """, [face_id, *vis_params]).fetchone()
-    finally:
-        conn.close()
 
     if not face:
         return None
@@ -428,6 +437,7 @@ def _get_face_thumbnail_data(face_id: int, user: Optional[CurrentUser]):
         cacheable = len(face['thumbnail']) <= 128 * 1024 and 0 < settings['output_size_px'] <= 256
         render = _cached_face_crop if cacheable else _render_face_crop
         return render(face['thumbnail'], (face['bbox_x1'], face['bbox_y1'], face['bbox_x2'], face['bbox_y2']),
+                      (face['frame_width'], face['frame_height']),
                       settings['crop_padding_ratio'], settings['min_crop_size_px'],
                       settings['output_size_px'], settings['jpeg_quality'])
     except (OSError, ValueError, TypeError):
@@ -456,24 +466,30 @@ def person_thumbnail(
 ):
     """Return a current visible face, preferring the person's chosen representative."""
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None, table_alias='p')
-    with get_db() as conn:
+    with get_read_db() as conn:
         face = conn.execute(f"""
             SELECT f.id FROM persons pe
             JOIN faces f ON f.id=pe.representative_face_id AND f.person_id=pe.id
             JOIN photos p ON p.path=f.photo_path
             WHERE pe.id=? AND {vis_sql}
         """, [person_id, *vis_params]).fetchone()
-        if face is None:
-            face = conn.execute(f"""
-                SELECT f.id FROM faces f
-                JOIN photos p ON p.path=f.photo_path
-                JOIN persons pe ON pe.id=f.person_id
-                WHERE pe.id=? AND {vis_sql}
-                ORDER BY (f.id=pe.representative_face_id) DESC, f.confidence DESC, f.id
-                LIMIT 1
-            """, [person_id, *vis_params]).fetchone()
     if face:
         face_bytes = _get_face_thumbnail_data(face['id'], user)
+        if face_bytes:
+            return _cached_image_response(face_bytes, request)
+    with get_read_db() as conn:
+        others = conn.execute(f"""
+            SELECT f.id FROM faces f
+            JOIN photos p ON p.path=f.photo_path
+            JOIN persons pe ON pe.id=f.person_id
+            WHERE pe.id=? AND {vis_sql}
+            ORDER BY (f.id=pe.representative_face_id) DESC, f.confidence DESC, f.id
+            LIMIT ?
+        """, [person_id, *vis_params, _PERSON_FACE_TRIES]).fetchall()
+    for other in others:
+        if face and other['id'] == face['id']:
+            continue
+        face_bytes = _get_face_thumbnail_data(other['id'], user)
         if face_bytes:
             return _cached_image_response(face_bytes, request)
     return Response(content="Person thumbnail not found", status_code=404)
@@ -481,10 +497,10 @@ def person_thumbnail(
 
 def _stored_thumbnail_response(path, request, vary_accept=False):
     """Serve the stored thumbnail as a stand-in for an unavailable original."""
-    with get_db() as conn:
-        row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
-    if row and row['thumbnail']:
-        return _cached_image_response(row['thumbnail'], request, vary_accept=vary_accept)
+    with get_read_db() as conn:
+        thumbnail = stored_thumbnail(conn, path)
+    if thumbnail:
+        return _cached_image_response(thumbnail, request, vary_accept=vary_accept)
     return Response(content="Not found", status_code=404, headers=_private_image_headers(vary_accept=vary_accept))
 
 
@@ -509,7 +525,10 @@ def image(
     fallback: str = Query(""),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+    """Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+
+    A RAW whose stored camera JPEG looks the same in a browser is answered with
+    that JPEG unchanged, metadata included.
 
     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -521,15 +540,15 @@ def image(
     ``utils.image_loading.renders_faithfully``).
     """
     vis_sql, vis_params = get_visibility_clause(user.user_id if user else None)
-    with get_db() as conn:
+    with get_read_db() as conn:
         row = conn.execute(
             f"SELECT path, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
-    return _image_response(request, path, fallback, row)
+    return _image_response(request, path, fallback, row, camera_bytes=True)
 
 
-def _image_response(request: Request, path: str, fallback: str, row):
+def _image_response(request: Request, path: str, fallback: str, row, *, camera_bytes: bool = False):
     if not row:
         return Response(content="Not found", status_code=404)
 
@@ -543,12 +562,13 @@ def _image_response(request: Request, path: str, fallback: str, row):
             return _stored_thumbnail_response(path, request, vary_accept=is_jxl)
         return Response(content="Not found", status_code=404)
 
-    # Convert RAW files to JPEG for browser display (cached to avoid repeated conversion)
+    # RAW: the camera's JPEG or a conversion (cached to avoid repeated conversion)
     if Path(real_disk).suffix.lower() in RAW_EXTENSIONS:
         try:
             mtime = os.path.getmtime(real_disk)
             quality = _get_image_jpeg_quality()
-            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'], row['preview_revision'])
+            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'],
+                                             row['preview_revision'], camera_bytes)
             return _cached_image_response(jpeg_bytes, request)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Failed to convert RAW file: %s", real_disk)

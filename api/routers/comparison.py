@@ -36,7 +36,7 @@ from api.models.comparison import (
     WeightSnapshotsResponse, RestoreWeightsResponse,
     PanoramaDetectionSettingsResponse, PanoramaDetectionUpdateResponse,
 )
-from config.category_filter import _to_float
+from config.category_filter import _to_float, category_tags
 from db import DEFAULT_DB_PATH, record_weight_snapshot, delete_weight_snapshot
 from api.config_writes import update_category_weights
 from optimization.learning_policy import unavailable_if_external
@@ -967,10 +967,15 @@ def api_comparison_preview_score(
         build_metric_vector, fold_quality_weight, weights_for_row, unavailable_for_config,
         weighted_metric_contribution,
     )
+    # A previewed Q-ReAlign weight counts as it would once saved.
+    weighted_qrealign = weights.get('qrealign', 0) > 0
     weights = fold_quality_weight(weights)
     unavailable = unavailable_for_config(config)
     weights = weights_for_row(weights, metrics, unavailable)
-    vector = build_metric_vector(metrics, config, category, unavailable=unavailable)
+    vector = build_metric_vector(metrics, config, unavailable=unavailable)
+    if weighted_qrealign and config.get_extended_iqa_settings(qrealign_weighted=True)['qrealign']:
+        stored = metrics.get('qrealign_score')
+        vector['qrealign'] = 5.0 if stored is None else float(stored)
     preview_score = 0.0
     for weight_key, value in vector.items():
         weight = weights.get(weight_key, 0)
@@ -1024,15 +1029,18 @@ def api_comparison_suggest_filters(
 
     config = server_scoring_config()
 
-    # Build photo_data dict for filter evaluation
+    mean_luminance = metrics.get('mean_luminance')
+
+    # Build photo_data dict for filter evaluation (unknown values count as in scoring)
     photo_data = {
         'tags': metrics.get('tags', '') or '',
+        'tag_model': metrics.get('tag_model'),
         'face_count': metrics.get('face_count', 0) or 0,
         'face_ratio': metrics.get('face_ratio', 0) or 0,
         'is_silhouette': metrics.get('is_silhouette', 0),
         'is_group_portrait': metrics.get('is_group_portrait', 0),
         'is_monochrome': metrics.get('is_monochrome', 0),
-        'mean_luminance': metrics.get('mean_luminance', 0.5),
+        'mean_luminance': 0.5 if mean_luminance is None else mean_luminance,
         'iso': metrics.get('iso'),
         'shutter_speed': metrics.get('shutter_speed'),
         'focal_length': metrics.get('focal_length'),
@@ -1158,8 +1166,7 @@ def api_comparison_suggest_filters(
     match_mode = target_filters.get('tag_match_mode', 'any')
 
     if required_tags:
-        tags_str = photo_data.get('tags') or ''
-        photo_tags = [t.strip().lower() for t in tags_str.split(',') if t.strip()]
+        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'))
         required_lower = [t.lower() for t in required_tags]
 
         if match_mode == 'any':
@@ -1189,8 +1196,7 @@ def api_comparison_suggest_filters(
                 })
 
     if excluded_tags:
-        tags_str = photo_data.get('tags') or ''
-        photo_tags = [t.strip().lower() for t in tags_str.split(',') if t.strip()]
+        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'))
         excluded_lower = [t.lower() for t in excluded_tags]
         found_excluded = [t for t in excluded_lower if t in photo_tags]
 
@@ -1210,14 +1216,15 @@ def api_comparison_suggest_filters(
                 'message': f'Remove from excluded_tags: {", ".join(found_excluded)}',
             })
 
-    # Format photo values for display
+    # Format photo values for display; a NULL column stays null
+    face_ratio = metrics.get('face_ratio')
+    flags = {key: None if photo_data[key] is None else bool(photo_data[key])
+             for key in ('is_monochrome', 'is_silhouette', 'is_group_portrait')}
     photo_values = {
-        'face_ratio': round(photo_data.get('face_ratio', 0), 4),
-        'face_count': photo_data.get('face_count', 0),
-        'is_monochrome': bool(photo_data.get('is_monochrome', 0)),
-        'is_silhouette': bool(photo_data.get('is_silhouette', 0)),
-        'is_group_portrait': bool(photo_data.get('is_group_portrait', 0)),
-        'mean_luminance': round(photo_data.get('mean_luminance', 0), 4),
+        'face_ratio': None if face_ratio is None else round(face_ratio, 4),
+        'face_count': metrics.get('face_count'),
+        **flags,
+        'mean_luminance': None if mean_luminance is None else round(mean_luminance, 4),
         'iso': photo_data.get('iso'),
         'shutter_speed': photo_data.get('shutter_speed'),
         'focal_length': photo_data.get('focal_length'),
@@ -1257,6 +1264,23 @@ def _recompute_category_and_aggregate(row, *, category_override=None, scoring_co
     scorer = Facet(db_path=DEFAULT_DB_PATH, config_path=str(_CONFIG_PATH), lightweight=True)
     new_score, category = scorer.calculate_aggregate_logic(metrics)
     return category, round(new_score, 2)
+
+
+def _save_recomputed_category(conn, path, vis_sql, vis_params, old_category, new_category, aggregate):
+    """Write a recomputed category and aggregate, and build the override response."""
+    conn.execute(
+        f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
+        [new_category, aggregate, path] + vis_params,
+    )
+    conn.commit()
+    invalidate_stats_cache()
+    return {
+        'success': True,
+        'path': path,
+        'old_category': old_category,
+        'new_category': new_category,
+        'aggregate': aggregate,
+    }
 
 
 @router.post("/api/comparison/override_category", response_model=CategoryOverrideResponse, response_model_exclude_unset=True)
@@ -1302,21 +1326,8 @@ def api_comparison_override_category(
 
         new_category, aggregate = _recompute_category_and_aggregate(row, category_override=body.category)
 
-        conn.execute(
-            f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
-            [new_category, aggregate, body.path] + vis_params,
-        )
-        conn.commit()
-
-    invalidate_stats_cache()
-
-    return {
-        'success': True,
-        'path': body.path,
-        'old_category': old_category,
-        'new_category': new_category,
-        'aggregate': aggregate,
-    }
+        return _save_recomputed_category(conn, body.path, vis_sql, vis_params,
+                                         old_category, new_category, aggregate)
 
 
 @router.post("/api/comparison/clear_category_override", response_model=CategoryOverrideResponse, response_model_exclude_unset=True)
@@ -1354,21 +1365,8 @@ def api_comparison_clear_category_override(
 
         new_category, aggregate = _recompute_category_and_aggregate(row, scoring_context=scoring_context)
 
-        conn.execute(
-            f"UPDATE photos SET category = ?, aggregate = ? WHERE path = ? AND {vis_sql}",
-            [new_category, aggregate, body.path] + vis_params,
-        )
-        conn.commit()
-
-    invalidate_stats_cache()
-
-    return {
-        'success': True,
-        'path': body.path,
-        'old_category': old_category,
-        'new_category': new_category,
-        'aggregate': aggregate,
-    }
+        return _save_recomputed_category(conn, body.path, vis_sql, vis_params,
+                                         old_category, new_category, aggregate)
 
 
 @router.get("/api/comparison/history")

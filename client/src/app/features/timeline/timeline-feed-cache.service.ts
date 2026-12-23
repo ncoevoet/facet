@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject } from '@angular/core';
-import { AuthService, type AuthStatus } from '../../core/services/auth.service';
+import { AuthService } from '../../core/services/auth.service';
 import type { Photo } from '../../shared/models/photo.model';
 import { GalleryStore } from '../gallery/gallery.store';
 
@@ -17,8 +17,7 @@ export interface TimelinePage {
 
 export interface TimelineSnapshot extends TimelinePage {
   scope: string;
-  owner: AuthStatus;
-  /** The key, not `owner`: a same-session revalidation replaces the status object and may null it briefly. */
+  /** The key, not the status object: a same-session revalidation replaces it and may null it briefly. */
   session: string;
   token: string | null;
   scrollTop: number;
@@ -56,7 +55,7 @@ export class TimelineFeedCache {
   }, { equal: sameMembership });
   readonly membershipRevision = this.store.timelineMembershipRevision.asReadonly();
   private snapshot: TimelineSnapshot | null = null;
-  private photoSession: { session: string; token: string | null; paths: string[] } | null = null;
+  private photoSession: { session: string; token: string | null; photos: Photo[] } | null = null;
 
   constructor() {
     effect(() => {
@@ -80,15 +79,15 @@ export class TimelineFeedCache {
       && value.membershipRevision === this.membershipRevision()) this.snapshot = value;
   }
 
-  capturePhotos(photos: TimelineGroup[]): void {
+  capturePhotos(groups: TimelineGroup[]): void {
     const session = this.auth.session();
-    if (session) this.photoSession = { session, token: this.auth.token, paths: photos.flatMap(group => group.photos.map(photo => photo.path)) };
+    if (session) this.photoSession = { session, token: this.auth.token, photos: groups.flatMap(group => group.photos) };
   }
 
-  adjacent(path: string, delta: number): string | null {
+  adjacent(path: string, delta: number): Photo | null {
     const session = this.photoSession;
     if (!session || session.session !== this.auth.session() || session.token !== this.auth.token) return null;
-    const index = session.paths.indexOf(path);
-    return index < 0 ? null : session.paths[index + delta] ?? null;
+    const index = session.photos.findIndex(photo => photo.path === path);
+    return index < 0 ? null : session.photos[index + delta] ?? null;
   }
 }

@@ -175,7 +175,7 @@ O cabeçalho, **Encontrar um filtro**, o aviso de álbum inteligente e a busca p
 
 O número junto a **Filtros** inclui todos os critérios ativos, até métricas indisponíveis. Um intervalo conta uma vez. **Redefinir filtros** aparece junto aos critérios da coleção desde o primeiro critério ativo; o painel não o duplica. **X** fecha o painel.
 
-Na aba Revisão, a decisão e cada grupo (por exemplo Duplicatas) é uma linha que mostra o valor atual (como Ocultos, Mostrados ou Só estes) e abre um menu de opções, cada uma com uma explicação de uma linha. Uma linha deixada no valor padrão não conta no emblema da aba nem do cabeçalho. *Só* e *Ocultos* excluem-se mutuamente. Enquanto uma decisão está escolhida, Rejeitadas fica bloqueada, e a dica explica o motivo. Uma linha **Avaliação por estrelas** abre um menu (Todas, de 1★ ou mais a 5★ ou mais, 0 estrelas). Abaixo, as caixas de seleção rotuladas **Apenas favoritas** e **Apenas monocromáticas** têm dicas. Nas abas Qualidade, Técnico e Assunto, passar o mouse sobre o nome de uma configuração explica o que é pontuado e por qual modelo, e os controles de Revisão também têm dicas.
+Na aba Revisão, a decisão e cada grupo (por exemplo Duplicatas) é uma linha que mostra o valor atual (como Ocultos, Mostrados ou Só estes) e abre um menu de opções, cada uma com uma explicação de uma linha. Uma linha deixada no valor padrão não conta no emblema da aba nem do cabeçalho. *Só* e *Ocultos* excluem-se mutuamente. Enquanto uma decisão está escolhida, Rejeitadas fica bloqueada, e a dica explica o motivo. Uma linha **Avaliação por estrelas** abre um menu (Todas, de 1★ ou mais a 5★ ou mais, 0 estrelas). Abaixo, as caixas de seleção rotuladas **Apenas favoritas** e **Apenas monocromáticas** têm dicas. Nas abas Qualidade, Técnico e Assunto, passar o mouse sobre o nome de uma configuração explica o que é pontuado e por qual modelo, e os controles de Revisão também têm dicas. **Arquivos** mostra as fotos que ainda estão no disco (o padrão), só as fotos cujo arquivo o Facet mandou para a lixeira ou moveu, ou que você marcou como sumidas, ou todas.
 
 ### Filtros Primários
 
@@ -212,8 +212,8 @@ Alguns filtros de intervalo só retornam fotos que têm um valor, então até um
 
 ### Padrões de Composição
 
-Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordenação
@@ -228,11 +228,13 @@ O botão de ordenação no cabeçalho (e na barra de ferramentas móvel) mostra 
 
 As velocidades do obturador são ordenadas pela duração, então `1/250` e `0.004` são iguais. Valores ausentes ou inválidos aparecem por último em ambas as direções.
 
+**Data de adição** ordena pelo momento em que o Facet fez a varredura de uma foto pela primeira vez, então uma importação nova aparece primeiro na ordem decrescente, qualquer que seja sua data de captura. Uma nova varredura, mesmo com `--force`, a mantém. Uma foto que você mesmo moveu volta como uma foto nova, a menos que você execute [`--relink-photos`](RELINK.md). As fotos que já estavam na biblioteca na atualização não têm data até que uma varredura as reescreva (elas então recebem o horário da varredura anterior) e aparecem por último em ambas as direções. Enquanto nenhuma foto tiver data, a opção não aparece no menu de ordenação. Dentro de um álbum ela se chama **Data de adição à biblioteca**, porque não é o momento em que a foto entrou no álbum. Links de álbuns compartilhados não mostram essa data nem permitem ordenar por ela.
+
 Colunas ordenáveis por grupo (de `viewer.sort_options`):
 
 | Grupo | Colunas |
 |-------|---------|
-| **Geral** | Pontuação Agregada, Estética, Pontuação de Qualidade, Data de Captura, Avaliação por Estrelas, Estética (IAA), Pontuação LIQE, Q-ReAlign (estética), DeQA, Estética v2.5 (as três últimas aparecem quando uma foto tem essa pontuação) |
+| **Geral** | Pontuação Agregada, Estética, Pontuação de Qualidade, Data de Captura, Data de adição, Avaliação por Estrelas, Estética (IAA), Pontuação LIQE, Q-ReAlign (estética), DeQA, Estética v2.5 (as três últimas aparecem quando uma foto tem essa pontuação) |
 | **Métricas de Rosto** | Qualidade do Rosto, Qualidade do Rosto (IQA), Nitidez dos Olhos, Nitidez do Rosto, Proporção do Rosto, Contagem de Rostos |
 | **Técnica** | Nitidez Técnica, Contraste, Nível de Ruído |
 | **Cor** | Pontuação de Cor, Saturação |
@@ -243,7 +245,7 @@ Colunas ordenáveis por grupo (de `viewer.sort_options`):
 
 ### Meu Gosto
 
-Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`.
+Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`. A precisão é medida apenas em escolhas cujas fotos ficaram fora do treinamento, junto com os outros quadros das suas rajadas. O selo aparece quando já existem pontuações de "Meu gosto" e avisa se ainda há poucas escolhas desse tipo para medi-la. Se um novo treinamento não superar a pontuação atual em pelo menos 2 pontos percentuais, só essa precisão muda: as pontuações de "Meu gosto" que você já tem permanecem até que um treinamento posterior as substitua.
 
 Controlado por `viewer.features.show_my_taste` (padrão: `true`). Status do ranqueador: `GET /api/ranker/status`.
 
@@ -281,6 +283,8 @@ Use **Estado de revisão → Precisa de revisão** na galeria para percorrer fot
 **Dispensar todos** oculta os avisos atuais nesta aba sem alterar filtros, decisões ou a fila salva. A animação breve é desativada quando há preferência por movimento reduzido. Uma caixa quadrada e um contorno indicam a seleção; uma linha verde fina na borda inferior identifica as fotos mantidas. **Mantida** continua na dica e para leitores de tela.
 
 ## Recursos da Galeria
+
+Se uma caixa de diálogo ou a folha de Ações móvel não carregar, tente a ação novamente. Se o visualizador foi atualizado enquanto a aba estava aberta, salve as edições pendentes e recarregue a página para obter a versão atual.
 
 ### Pilhas de fotos manuais
 
@@ -333,7 +337,7 @@ O indicador ou uma foto empilhada abre o visualizador com miniaturas, botões an
 - Selo de categoria
 - O clique direito (ou Shift+F10) abre o [menu de contexto](#seleção-múltipla-e-ações-em-lote)
 
-As métricas do detalhe da foto usam abas EXIF, Qualidade, Composição, Técnica e Histograma; a última fica guardada. O botão de gráfico junto de cada valor finito carrega a distribuição a pedido, marca a foto atual e alterna entre a biblioteca visível e a categoria atual. Não aplica filtros da galeria e exclui fotos sem acesso. Erros oferecem Tentar novamente. Álbuns partilhados não mostram distribuições da biblioteca.
+As métricas do detalhe da foto usam abas EXIF, Qualidade, Composição, Técnica e Histograma; a última fica guardada. O botão de gráfico junto de cada valor finito carrega a distribuição a pedido, marca a foto atual e alterna entre a biblioteca visível e a categoria atual. Não aplica filtros da galeria e exclui fotos sem acesso. Erros oferecem Tentar novamente. Álbuns partilhados não mostram distribuições da biblioteca. A aba EXIF mostra também a distância focal equivalente a 35 mm, a compensação de exposição, o flash (disparado ou não), o balanço de brancos, o modo de medição, as dimensões da imagem com megapixels, o tamanho do ficheiro, a pasta, o artista e o copyright; aparece quando a foto tem EXIF da câmara ou um tamanho de ficheiro registado. A linha de resumo da página de detalhe inclui a objetiva, e a sua barra lateral lista os álbuns que contêm a foto (manuais e inteligentes, só os que pode abrir; oculta quando os álbuns estão desativados). Clicar na pasta copia o seu caminho. Numa biblioteca existente, os novos campos ficam vazios até correr `python facet.py --backfill-exif-meta` (ou uma nova análise forçada com `--force`). Os links de álbuns compartilhados omitem o artista e o copyright.
 
 **Painel da coleção.** Em ecrãs largos (a partir de 1280 px), uma foto presente na coleção carregada da galeria, fora da navegação pela Linha do tempo, mostra essas fotos num painel à esquerda, com os mesmos filtros e a mesma ordenação. Clique numa miniatura para abri-la; com foco numa miniatura, `↑`/`↓` abrem a foto anterior ou seguinte (uma foto por tecla, em uma ou duas colunas) e Home/End abrem a primeira/última foto da seção visível. `←`/`→` ali se comportam como no resto da página. **Carregar mais** busca a página seguinte. Arraste o divisor, ou dê-lhe foco e use Esquerda/Direita, Home e End, para redimensioná-lo: uma foto por linha quando estreito, duas quando largo. A seta recolhe-o. O painel nunca altera os filtros, a seleção nem o destino de Voltar. Em coleções carregadas grandes, use os botões de fotos anteriores e seguintes para percorrer as seções.
 
@@ -341,7 +345,7 @@ Os conjuntos no detalhe da foto mostram e contam cada ficheiro, incluindo ambos 
 
 ### Seleção Múltipla e Ações em Lote
 
-Selecione fotos com os controlos de seleção ou com Espaço; Shift+clique seleciona um intervalo no computador. No telefone, toque em Selecionar antes de tocar nas fotos e em Cancelar para sair do modo de seleção. A barra contextual identifica os destinos e oferece Limpar e Comparar; o acesso de edição acrescenta Manter/Rejeitar e outras ações de escrita. No computador, **Ações** abre um menu de no máximo dois níveis: Selecionar todas e Inverter; depois **Revisão** (favoritar, repor decisão, de 1 a 5 estrelas, Limpar avaliação), **Adicionar ao álbum**, **Marcar como série**, **Editar metadados** (data de captura, localização, etiquetas) e **Baixar**, um submenu com os tipos de download quando existem perfis do darktable; depois Empilhar fotos, Copiar nomes dos arquivos, Exportar para o editor, Selecionar para pasta e a atualização; por fim, Remover do Facet e Excluir. Sem acesso de edição, contém apenas a seleção, o download e Copiar nomes dos arquivos. Um comando que a seleção não pode executar, como Excluir numa seleção da vista inteira, continua listado mas desativado, e a sua dica explica porquê. No telefone, Ações abre a folha de ações. Os comandos só de leitura mantêm os controlos de acesso habituais.
+Selecione fotos com os controlos de seleção ou com Espaço; Shift+clique seleciona um intervalo no computador, em modo de seleção. No telefone, toque em Selecionar antes de tocar nas fotos e em Cancelar para sair do modo de seleção. A barra contextual identifica os destinos e oferece Limpar e Comparar; o acesso de edição acrescenta Manter/Rejeitar e outras ações de escrita. No computador, **Ações** abre um menu de no máximo dois níveis: Selecionar todas e Inverter; depois **Revisão** (favoritar, repor decisão, de 1 a 5 estrelas, Limpar avaliação), **Adicionar ao álbum**, **Marcar como série**, **Editar metadados** (data de captura, localização, etiquetas) e **Baixar**, um submenu com os tipos de download quando existem perfis do darktable; depois Empilhar fotos, Copiar nomes dos arquivos, Exportar para o editor, Selecionar para pasta e a atualização; por fim, Remover do Facet e Excluir. Sem acesso de edição, contém apenas a seleção, o download e Copiar nomes dos arquivos. Um comando que a seleção não pode executar, como Excluir numa seleção da vista inteira, continua listado mas desativado, e a sua dica explica porquê. No telefone, Ações abre a folha de ações. Os comandos só de leitura mantêm os controlos de acesso habituais.
 
 A faixa de miniaturas identifica a referência e permite escolher uma candidata diretamente. O painel ativo é destacado separadamente. Remover da comparação altera apenas esta vista, nunca Manter/Rejeitar nem a seleção da galeria; Restaurar devolve as fotos removidas. Uma foto restante continua disponível para inspeção. A grade com detalhes encaixa a foto inteira numa moldura uniforme 4:3; Mosaico mantém linhas justificadas.
 
@@ -362,7 +366,7 @@ A barra conta fotos selecionadas fora das miniaturas carregadas; as ações abra
 - **Baixar** — baixa as fotos selecionadas
 - Limpe a seleção com Escape ou o botão Limpar. Alterar os filtros, a pesquisa ou o álbum também a limpa, com um aviso, para que nenhuma seleção oculta continue a ser o alvo de uma ação. Alterar só a ordenação mantém-na.
 
-Dê um duplo clique em uma foto para abri-la.
+Clique em uma foto para abri-la. Para selecionar, pressione **Selecionar** na barra de ferramentas (ou Espaço em uma foto em foco): no modo de seleção, um clique alterna uma foto e Shift+clique seleciona um intervalo. O modo de seleção termina quando você o cancela, quando uma ação em lote (Manter, Rejeitar, avaliação, álbum, triagem…) termina e limpa a seleção, ou quando os filtros, a busca ou o álbum mudam. Um modo iniciado ao selecionar diretamente também termina quando a última foto é desmarcada.
 
 **Menu de contexto.** Clique com o botão direito em uma foto, ou dê foco a ela e pressione Shift+F10 / a tecla Menu.
 
@@ -381,6 +385,8 @@ A avaliação oferece Definir ou Limpar. As etiquetas manuais oferecem Adicionar
 
 A inspeção pertence à foto apresentada, independentemente do lote selecionado. As avaliações de IA, as estrelas pessoais, Manter/Rejeitar e a melhor foto sugerida de um grupo são conceitos separados. As medições em falta indicam Indisponível; zero é uma medição válida. Os rótulos de versão indicam a imagem descodificada e as dimensões, com estados de carregamento, falha e Repetir. A ampliação e a lupa inspecionam píxeis apresentados, não dados do sensor RAW. A origem do histograma distingue imagens renderizadas guardadas de estimativas de miniaturas. Os recortes guardados de rostos/sujeitos podem ajudar na inspeção manual; se a correspondência estiver indisponível ou for ambígua, o enquadramento manual continua disponível. Ligar movimentos não alinha sujeitos.
 
+Em **Menu do usuário → Visualização**, desative **Mostrar informações sobre a origem da imagem** para ocultar o nome da origem e as dimensões em píxeis na página da fotografia. O zoom e o ajuste continuam disponíveis como controlos flutuantes no canto inferior direito, sem uma linha separada sob a imagem. Os estados de carregamento, os erros e a opção de tentar novamente continuam visíveis. Esta preferência está ativa por predefinição e é guardada neste navegador.
+
 Na página da foto aberta, o painel de inspeção começa pelos controlos de revisão, sem título nem linha por cima: Manter/Indeciso/Rejeitar e depois as estrelas de classificação com o botão de favorito na mesma linha. Os três segmentos de decisão têm rótulos visíveis e indicam o estado atual. Sob a imagem estão **−**, **Ajustar** e **+**; Ajustar também termina um deslocamento ativo. Anterior/Seguinte percorre a coleção atual da galeria e carrega outra página quando necessário, incluindo a partir da capa de uma pilha. No telefone, o nome do ficheiro pode ocupar várias linhas e os ajustes dos quadros de rostos estão em **Mais**.
 
 As setas e a posição na coleção continuam disponíveis em cada membro da pilha, usando a posição da capa carregada. `←`/`→` percorrem a pilha e continuam na coleção nos seus extremos. Quando a galeria mostra um só fotograma de uma rajada, de um bracketing, de um panorama ou de um grupo de duplicados, as mesmas teclas percorrem os fotogramas do grupo pela ordem da sua faixa e depois continuam na coleção; um fotograma que a galeria oculta mantém a posição na coleção daquele que ela mostra. Quando a galeria lista vários fotogramas do grupo, ou a foto está numa pilha, usa-se em vez disso a ordem da coleção. Em ecrãs largos (a partir de 1024 px), `↑`/`↓` saltam o conjunto e passam à foto anterior ou seguinte da coleção ou da Linha do tempo. O painel Detalhes da foto está organizado como o da galeria: os controlos de revisão, a linha da data e os campos descritivos, e depois os separadores EXIF, Qualidade, Composição, Técnico e Histograma; o estado Pronto continua disponível para leitores de ecrã sem texto visual adicional.
@@ -391,7 +397,7 @@ O indicador de posição na imagem identifica a coleção. As secções expansí
 
 No telefone, o nome ocupa uma linha de largura total, com até duas linhas de texto. Nomes muito longos mantêm o início e o sufixo distintivo. A leitura estreita mantém visível o tipo de imagem; dimensões sem espaço continuam disponíveis para leitores de ecrã. Carregamento e erros permanecem visíveis. Favoritos, zoom e ícones do cabeçalho têm alvos de pelo menos 44 píxeis com ponteiros grosseiros.
 
-Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
+Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Ajustada, a página mostra uma renderização de até 1920 px; a imagem em tamanho real carrega ao ampliar, ou logo num ecrã que consegue mostrar mais píxeis e para um GIF, WebP ou AVIF, que pode ser animado. Num ecrã HDR, a imagem em tamanho real de um JPEG substitui a renderização assim que carrega. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
 
 A inspeção ampliada reserva os arrastos táteis para deslocar a imagem; Ajustar restaura o deslocamento da página. Os limites seguem a imagem ajustada em cada direção para alcançar todos os bordos com grande ampliação e respeitar os limites ao reduzir. Legendas e nomes longos quebram dentro do painel.
 
@@ -426,7 +432,9 @@ Quando um assistente ligado através de [Agentes de IA (MCP)](AGENTS.md) lhe mos
 **Selecionar para pasta…** na barra de ações em lote (modo de edição) copia as mantidas, ou move/descarta as rejeitadas, para uma pasta de destino. Descartar significa a lixeira do sistema, nunca uma exclusão permanente, e exige `viewer.cull.allow_trash`.
 
 - **Toda execução começa como simulação.** Você vê uma prévia antes de qualquer gravação; mover/descartar só rodam com um `dry_run=false` explícito.
-- A pré-visualização lista os ficheiros afetados, 24 por página, com miniaturas e nomes. Clique numa imagem para a ampliar. Os ficheiros XMP e as imagens indisponíveis continuam na lista. Cancele para alterar as decisões sobre as fotos; alterar uma opção exige uma nova pré-visualização. A confirmação do lixo indica o número de ficheiros, incluindo os auxiliares ativados.
+- A pré-visualização mostra um bloco por foto, a captura mais recente primeiro, 24 por página: miniatura, nome do arquivo, data de captura, pontuação de IA, categoria, tamanho e quantos arquivos associados vão junto. Acima dos blocos aparecem o número de fotos, o número de arquivos e o tamanho total. Clique numa foto para ampliá-la ao lado dos detalhes dela e de cada arquivo que a ação toca; os botões de seta ou as teclas ←/→ percorrem as fotos. Ao mover ou descartar, **Desfazer rejeição**, num bloco ou na vista ampliada, volta a foto para Indecisas e atualiza a pré-visualização sem ela; **Rejeitar de novo** na mensagem que aparece desfaz isso. Mudar uma opção exige uma nova pré-visualização. A confirmação da lixeira indica o número de arquivos, incluindo os associados ativados.
+- **Fotos que já não estão no disco** são contadas num quadro próprio. **Marcar como sumidas** as oculta da galeria e das próximas pré-visualizações; as decisões delas continuam treinando Meu Gosto. Uma foto é marcada quando a pasta da biblioteca a que pertence (a pasta de escaneamento) está presente e não vazia, mesmo que você tenha esvaziado ou apagado a subpasta dela; uma foto num disco desconectado fica como está.
+- **Fotos descartadas ou movidas continuam na biblioteca.** As linhas e decisões delas ficam para Meu Gosto, e cada cartão mostra **Na lixeira**, **Movida** ou **Sumida**. A galeria, os álbuns inteligentes e a câmara escura as deixam de fora; a linha **Arquivos** da aba Revisão as mostra de novo (No disco, Fora do disco, Todas; “Fora do disco” e “Todas” incluem as fotos rejeitadas). Um escaneamento que reencontra o arquivo, ou [revincular](RELINK.md) um arquivo movido, remove a marca. As contagens da barra lateral, as pastas, a linha do tempo, o mapa, as memórias, a busca e as estatísticas também as deixam de fora, para que os seus números batam com a galeria. Para uma foto lógica RAW/JPEG, as visualizações No disco e Ausentes do disco usam um arquivo correspondente quando disponível. O arquivo principal escolhido continua o mesmo.
 - **O servidor escolhe os arquivos a partir do estado de cada foto.** Copiar age apenas sobre as mantidas, mover/descartar apenas sobre as rejeitadas. Tudo o mais é reportado como `excluded_by_state`. O cliente não pode entregar uma lista de arquivos a excluir.
 - **Os acompanhantes são opcionais.** Rejeitar um JPEG não leva o seu RAW, a menos que você marque **Incluir RAW/XMP acompanhante** (`include_companions`).
 - **A proteção dos acompanhantes também vale para Excluir.** Com a opção ativada, a prévia e a execução recusam toda a solicitação antes de qualquer alteração se um acompanhante pertence a uma foto indexada oculta ou se o inventário está indisponível, contém links ou é ambíguo. Verifique os arquivos ou desative os acompanhantes para agir apenas nas fotos selecionadas.
@@ -457,7 +465,7 @@ Uma triagem com escopo de filtro segue as mesmas regras de filtro da galeria, Ti
 - **Escopo.** Por padrão, apenas o arquivo indicado. **Incluir RAW/XMP acompanhante** (`include_companions`) e **Incluir irmãos de sequência** (`include_sequence_siblings`) o ampliam, como em Selecionar para pasta. Ambos vêm desativados.
 - **As exposições base de bracketing são protegidas.** O quadro base de um bracketing (`sequence_ev_offset = 0`) é recusado (`refused_bracket_lead`), a menos que você inclua irmãos; então todo o bracketing sai junto. Um líder de panorâmica excluído promove um irmão sobrevivente.
 - **Resultados parciais.** Cada caminho é reportado separadamente. Um líder de bracketing recusado não interrompe o resto. Um arquivo cuja tentativa de lixeira falhou (`errors`) mantém a sua linha.
-- **Arquivos que já faltam no disco.** **Remover também as entradas da biblioteca cujo arquivo já falta no disco** (ligado por padrão) remove também essas linhas, reportadas como `removed_missing`. Desmarcado, elas voltam em `skipped` com as linhas mantidas. Um caminho fora dos diretórios de varredura, ou em uma pasta ausente ou vazia (um volume offline), permanece sempre em `skipped`. Use `--cleanup-missing-photos` para varrer a biblioteca inteira.
+- **Arquivos que já faltam no disco.** **Remover também as entradas da biblioteca cujo arquivo já falta no disco** (ligado por padrão) remove também essas linhas, reportadas como `removed_missing`. Desmarcado, elas voltam em `skipped` com as linhas mantidas. Um caminho fora dos diretórios de varredura, ou em uma pasta ausente ou vazia (um volume offline), permanece sempre em `skipped`. Use `--cleanup-missing-photos` para ocultar todas as fotos ausentes da biblioteca, ou acrescente `--purge` para remover as suas linhas.
 
 Campos de resposta e códigos de status: [API.md](../API.md).
 
@@ -468,12 +476,12 @@ Campos de resposta e códigos de status: [API.md](../API.md).
 - **Ocultar Detalhes** — oculta os metadados nos cartões (apenas no modo grade)
 - **Forma das miniaturas** — recorte quadrado (padrão) ou a proporção original da foto para os cartões sem detalhes; desabilitada enquanto o modo mosaico estiver ativo, que já preserva a proporção, ou enquanto os detalhes estiverem visíveis.
 - **Dica** — como os detalhes das fotos aparecem: **Painel lateral** (padrão), **Passar o mouse**, **Clicar** ou **Desligado**.
-  - O painel lateral mostra todos os detalhes na gaveta da direita, com a mesma disposição do detalhe da foto. Em **Ativação do painel**, escolha **Passar o mouse**, **Clicar** ou **Passar o mouse ou clicar** (padrão). Escolha uma opção com clique para telas de toque. O painel abre na primeira foto sobre a qual você passa o mouse, clica ou move o cursor do teclado, então até lá a grade mantém a largura total. Mantém a última foto quando o cursor sai da grade.
-  - Clicar em uma foto mantém o painel nela até você pressionar **Desmarcar** (que também desmarca a foto e fecha o painel). **Escape** faz o mesmo e limpa a seleção. Quando a foto dele sai dos resultados (uma nova ordenação ou um filtro), o painel continua aberto, vazio até a próxima foto.
+  - O painel lateral mostra todos os detalhes na gaveta da direita, com a mesma disposição do detalhe da foto. Em **Ativação do painel**, escolha **Passar o mouse**, **Clicar** ou **Passar o mouse ou clicar** (padrão). Escolha uma opção com clique para telas de toque; o clique só vale no modo de seleção, fora dele um toque abre a foto. O painel abre na primeira foto sobre a qual você passa o mouse, clica ou move o cursor do teclado, então até lá a grade mantém a largura total. Mantém a última foto quando o cursor sai da grade.
+  - No modo de seleção, clicar em uma foto mantém o painel nela até você pressionar **Desmarcar** (que também desmarca a foto e fecha o painel). **Escape** faz o mesmo e limpa a seleção. Quando a foto dele sai dos resultados (uma nova ordenação ou um filtro), o painel continua aberto, vazio até a próxima foto. Fora do modo de seleção, um clique abre a foto e não move o painel.
   - Um botão de ícone **Por que esta pontuação?** no fim da linha da pontuação de IA do painel abre o explicador de pontuação (o diálogo de crítica) para a foto que o painel mantém.
   - O painel divide a gaveta com os filtros; abrir os filtros o oculta. Exige uma janela de pelo menos 1280px de largura. Onde o painel não pode se acoplar, uma configuração **Painel lateral** salva mostra os detalhes no balão flutuante, e **Escape** o fecha.
-  - **Passar o mouse** e **Clicar** mostram um balão curto: categoria, agregada e posição, estética, composição, nitidez, exposição e uma linha de EXIF.
-  - Abaixo de 768px, **Passar o mouse** fica desabilitado, exceto se já estiver selecionado; redimensionar preserva o gatilho salvo. Em dispositivos de toque ele também fica desabilitado, aqui e em **Ativação do painel**, pois um toque não pode pairar.
+  - **Passar o mouse** e **Clicar** mostram um balão curto: categoria, agregada e posição, estética, composição, nitidez, exposição e uma linha de EXIF. O balão **Clicar** só aparece no modo de seleção; em telefones, onde as dicas ficam desativadas durante a seleção, ele não está disponível, então use Passar o mouse ou Painel.
+  - Abaixo de 768px, **Passar o mouse** fica desabilitado, exceto se já estiver selecionado; redimensionar preserva o gatilho salvo. Em dispositivos de toque ele também fica desabilitado, aqui e em **Ativação do painel**, pois um toque não pode pairar. Em **Ativação do painel**, a parte de clique de **Clicar** e **Passar o mouse ou clicar** só vale no modo de seleção.
 - **Personalizar botões do cartão** — reordene e mostre/oculte os botões da linha que aparece ao passar o cursor em um cartão. Há nove ações: encontrar semelhantes, por que esta pontuação, gravar metadados, atribuir um rosto, abrir o grupo de duplicatas, o grupo de rajada, a série de bracketing/panorâmica ou a pilha de fotos, e abrir a página da foto. Os botões de grupo só aparecem em fotos que pertencem a um grupo. Os botões de grupo de duplicatas e de pilha de fotos vêm ligados; os demais são opcionais. Salvo por navegador.
 - **Ocultar Piscadas** — oculta fotos com piscadas detectadas
 - **Somente piscadas / Somente duplicadas** — mostra apenas as fotos com piscada, ou todos os membros de cada grupo de duplicatas. Os alternadores de ocultação ficam suspensos nessa visualização.
@@ -488,7 +496,7 @@ Campos de resposta e códigos de status: [API.md](../API.md).
 
 Clique em **Semelhante** em uma foto e escolha um modo:
 
-- **Visual** (padrão) — similaridade pHash (70%) + similaridade CLIP/SigLIP (30%). Quando duas fotos compartilham só um dos dois sinais, ele conta com peso total; fotos que não compartilham nenhum nunca são listadas. Todas as correspondências acima do limiar são devolvidas, página a página. Se a foto não tiver nenhum dos sinais, analise-a de novo com `--force` (um simples `python facet.py <dir>` ignora arquivos já processados).
+- **Visual** (padrão) — similaridade pHash (30%) + similaridade CLIP/SigLIP (70%). Quando duas fotos compartilham só um dos dois sinais, ele conta com peso total; fotos que não compartilham nenhum nunca são listadas. Todas as correspondências acima do limiar são devolvidas, página a página. Se a foto não tiver nenhum dos sinais, analise-a de novo com `--force` (um simples `python facet.py <dir>` ignora arquivos já processados).
 - **Cor** — interseção de histograma (70%) + distância de saturação (10%) + distância de luminância (10%) + bônus monocromático (10%). Pré-filtra pela marcação monocromática e faixa de saturação.
 - **Pessoa** — fotos com a(s) mesma(s) pessoa(s), por `person_id` quando disponível, senão por similaridade do embedding facial.
 
@@ -598,7 +606,7 @@ Salvar, editar ou remover um rosto manual atualiza as caixas e as pessoas da fot
 
 A configuração antiga `viewer.performance.face_cache_size` é ignorada e pode ser removida.
 
-**Objetos.** O mesmo editor pode marcar um objeto em vez disso: escolha **Objeto**, desenhe o retângulo, escreva uma etiqueta (por exemplo «bolo de aniversário») e guarde. Os objetos aparecem como retângulos azuis com etiqueta na foto, a pesquisa da galeria encontra-os pela etiqueta e os assistentes podem lê-los (`GET /api/photo/objects`, ou o campo `objects` da ferramenta `get_photo`) para saber a que zona se refere. As marcas são sempre desenhadas por si, nunca detetadas automaticamente: indicam a um assistente onde atuar, por exemplo um retângulo com a etiqueta «remover» numa de três garrafas de uma foto. Um objeto nunca é um rosto: não mexe na deteção, no agrupamento, nas pessoas nem nas pontuações de rosto.
+**Objetos.** O mesmo editor pode marcar um objeto em vez disso: escolha **Objeto**, desenhe o retângulo, escreva uma etiqueta (por exemplo «bolo de aniversário») e guarde. Os objetos aparecem como retângulos azuis com etiqueta na foto, a pesquisa da galeria encontra-os pela etiqueta e os assistentes podem lê-los (`GET /api/photo/objects`, ou o campo `objects` da ferramenta `get_photo`) para saber a que zona se refere. As marcas são sempre desenhadas por si, nunca detetadas automaticamente: indicam a um assistente onde atuar, por exemplo um retângulo com a etiqueta «remover» numa de três garrafas de uma foto. Um objeto nunca é um rosto: não mexe na deteção, no agrupamento, nas pessoas nem nas pontuações de rosto. Se as sobreposições de rostos e objetos não carregarem, cada uma tem o próprio botão identificado na foto para tentar novamente. Tentar carregar uma não recarrega a outra. O botão para rostos fica oculto quando os retângulos dos rostos estão desativados.
 
 ## Disparo de Varredura
 
@@ -609,10 +617,12 @@ Inicie uma varredura pelo navegador. O botão Varrer aparece quando **ambas** as
 
 Em uma instalação aberta de usuário único (`viewer.edition_password` vazio, o padrão), ninguém pode varrer pelo navegador. Exceção: sob `viewer.trusted_local_editing`, uma sessão de navegador local confiável, ou um assistente local com token de Edição completa, pode varrer sem `show_scan_button` nem senha de edição.
 
-A galeria vazia oferece **Escaneie as fotos para começar**. **Procurar novas fotos** também está na área de navegação global em qualquer largura. Ambos abrem o iniciador de varredura:
+A galeria vazia oferece **Escaneie fotos para começar**. Quando esta página não pode iniciar um escaneamento, uma instalação de usuário único mostra no lugar o comando a executar, para Docker e para uma instalação sem ele, e um botão para desbloquear a edição se for só isso que falta. **Procurar novas fotos** também está na área de navegação global em qualquer largura. Ambos abrem o iniciador de varredura. Uma galeria vazia aberta enquanto roda uma varredura iniciada pelo visualizador (em outra aba, ou pela barra de menus do app para macOS) abre o iniciador sozinha e mostra essa varredura (uma execução do `facet.py` em um terminal não aparece):
 
-- Escolha um diretório da lista e inicie a varredura.
-- O progresso ao vivo e as linhas de saída chegam ao diálogo. A galeria é atualizada quando a varredura termina.
+- Escolha uma pasta da lista (primeiro o nome, abaixo o caminho completo) e inicie a varredura. Quando há apenas uma pasta configurada, ela já vem selecionada.
+- Durante a varredura, o diálogo mostra suas três etapas (**Procurar**, **Analisar**, **Organizar**), o que a etapa atual está fazendo em palavras simples ("A procurar o sujeito principal"), quantas fotos a varredura contém e quantas estão prontas, e aproximadamente quanto tempo falta para a análise (a etapa Organizar não tem estimativa). Acima das etapas, as fotos que a varredura adicionou à biblioteca preenchem um pequeno painel à medida que chegam, as mais recentes primeiro, então uma primeira varredura longa mostra a sua biblioteca tomando forma (uma nova varredura de fotos que já estão na biblioteca o deixa vazio); o painel sai do caminho enquanto o log técnico está aberto e fica parado quando o sistema pede movimento reduzido. As linhas de saída brutas ficam recolhidas em **Registo técnico**, que mantém a linha mais recente à vista e se abre sozinho quando uma varredura falha.
+- **Continuar em segundo plano** fecha o diálogo sem parar a varredura; **Parar análise** a interrompe.
+- A galeria é atualizada quando a varredura termina, e uma mensagem informa quantas fotos novas foram adicionadas.
 - A varredura executa o `facet.py` em segundo plano; uma por vez.
 - A lista de diretórios combina os `directories` de cada usuário, os diretórios compartilhados, os destinos de `path_mapping` e `viewer.scan_directories`. Preencha `viewer.scan_directories` (por exemplo, `/data/photos`) para que instalações de usuário único e Docker tenham um destino.
 
@@ -622,7 +632,7 @@ Para repontuar fotos existentes sem varrer arquivos novos, use `POST /api/scan/r
 
 ## Busca Semântica
 
-Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação combina a similaridade de embeddings CLIP/SigLIP (70%) com a correspondência de texto FTS5 BM25 em legendas e tags (30%).
+Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos correspondentes. A classificação soma a similaridade de embeddings CLIP/SigLIP e a correspondência de texto FTS5 BM25 (legendas, tags, nome do arquivo, câmera e lente). A melhor correspondência de texto vale uma quantidade fixa de similaridade, definida para cada modelo; assim, uma foto que mostra muito claramente o assunto pode aparecer antes de outra que só tem a palavra no nome do arquivo. Se uma palavra da busca parece um nome de arquivo, um modelo de câmera ou lente ou uma data (`IMG_0412`, `85mm`, `2024`), todas as correspondências de texto aparecem antes das correspondências de imagem. Uma tag manual exata aparece sempre primeiro.
 
 - **Requisitos.** As fotos precisam de dados `clip_embedding` armazenados (calculados durante a pontuação). Execute `database.py --rebuild-fts` para habilitar a parte de texto de legendas/tags.
 - **Modelo.** Usa o modelo de embeddings do perfil de VRAM ativo (SigLIP 2 para 12gb/16gb/24gb, CLIP ViT-L-14 para legacy/8gb), ou o que de `models.clip`/`clip_legacy` corresponder aos embeddings armazenados (veja [CONFIGURATION.md](CONFIGURATION.md)).
@@ -635,7 +645,7 @@ Digite uma consulta como "pôr do sol sobre as montanhas" e obtenha as fotos cor
 - **Seleção.** Selecionar todas cobre apenas as fotos carregadas; o escopo de toda a visualização não está disponível aqui.
 - Controlado por `viewer.features.show_semantic_search` (padrão: `true`).
 
-Os resultados informam `similarity` (a pontuação combinada) e `embedding_similarity` (o cosseno bruto testado contra o limiar, ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
+Os resultados informam `similarity` (a pontuação de ordenação: ordena uma única lista de resultados, pode passar de 1 e não é comparável entre buscas ou modelos) e `embedding_similarity` (a proximidade da imagem com a busca, de 0 a 1, ou seja, o cosseno bruto testado contra o limiar; ausente em resultados só de texto). Os parâmetros de galeria `semantic_q`, `semantic_threshold` e `sort=relevance` estão documentados em [API.md](../API.md).
 
 ## Álbuns
 
@@ -650,6 +660,8 @@ Crie álbuns e adicione fotos da galeria com a seleção múltipla. Os álbuns s
 - Foto de capa personalizada
 - Ordenação personalizada
 - Navegar pelo conteúdo do álbum em `/album/:albumId`
+
+Os menus de álbuns de Cenas e Seleção listam todos os seus álbuns manuais, do atualizado mais recentemente ao mais antigo. Os álbuns inteligentes ficam fora desses menus.
 
 ### Álbuns Inteligentes
 
@@ -666,7 +678,7 @@ Um álbum pode carregar um contexto de pontuação que decide qual categoria ven
 - Fotos adicionadas depois a um álbum manual herdam o contexto. Novas correspondências de um álbum inteligente, não; defina o contexto de novo.
 - **Limpar contexto** (diferente de escolher `default`) remove a marca. Uma foto que ainda está em outro álbum com contexto passa a ter esse contexto.
 - O Facet pode sugerir um contexto a partir do momento narrativo dominante do álbum (via `suggest_from_moments` de cada contexto). Nada é gravado até você confirmar.
-- Execute um recálculo (`POST /api/scan/recompute`) para que o novo contexto altere as categorias armazenadas.
+- Execute um recálculo (`POST /api/scan/recompute`) para que o novo contexto altere as categorias armazenadas. Fechar a caixa de diálogo interrompe suas consultas de progresso, não o recálculo em execução no servidor.
 
 Endpoints e contagens de resposta: [API.md](../API.md#albums).
 
@@ -684,7 +696,7 @@ Veja [Configuração da Exportação de portfólio](CONFIGURATION.md#exportaçã
 
 ### Compartilhamento de Fotos
 
-Compartilhe álbuns por links com token. Ver um álbum compartilhado não exige login.
+Compartilhe álbuns por links com token. Ver um álbum compartilhado não exige login. Se o navegador impedir a cópia do link, a caixa de diálogo informa a falha e deixa o link visível para que você possa copiá-lo manualmente.
 
 | Ação | Como Fazer |
 |--------|--------|
@@ -793,7 +805,7 @@ python facet.py --extract-gps    # Extrai lat/lng GPS do EXIF para o banco de da
 
 As fotos novas recebem as coordenadas durante a pontuação.
 
-Abra `/map`. Controlado por `viewer.features.show_map` (padrão: `true`). Os fundos do mapa vêm do OpenStreetMap e exigem conexão com a internet, mesmo no aplicativo instalado.
+Abra `/map`. Controlado por `viewer.features.show_map` (padrão: `true`). O fundo padrão do OpenStreetMap exige conexão com a internet, mesmo no aplicativo instalado; uma fonte própria de mesma origem não. Com `viewer.map_tile_url` configurado, um botão **Fonte do mapa** no mapa alterna entre OpenStreetMap e suas tiles auto-hospedadas (a escolha é guardada por navegador, e o mesmo seletor aparece acima do mapa do diálogo de localização). O OpenStreetMap traça exatamente as coordenadas WGS-84 que o GPS EXIF carrega — o que importa na China continental, onde mapas base comerciais deslocam os pinos pelo datum GCJ-02. No modo escuro, os blocos são exibidos invertidos para combinar com o tema.
 
 ### Locais salvos e GPS manual
 
@@ -829,13 +841,14 @@ Use **Endereço ou estabelecimento → Pesquisar online** para procurar um local
 A caixa de localização (uma foto, ou **Definir localização** para uma seleção ou toda uma vista de álbum) também aceita pontos do Google Maps. Nada é salvo até você clicar em **Salvar** (ou pré-visualizar e aplicar um lote), como com qualquer outro ponto.
 
 - **Escolher no Google Maps** abre o Google Maps numa nova aba no alfinete atual; se não houver, na primeira foto geolocalizada da seleção; senão, no centro do mapa. Encontre o lugar lá e copie-o.
+- **Abrir no OpenStreetMap** abre openstreetmap.org no mesmo ponto, com um marcador nas coordenadas — o mapa base mais completo na China continental, traçado sobre o mesmo WGS-84 que as coordenadas GPS carregam.
 - **Link do Google Maps ou coordenadas**: cole e pressione Enter ou clique em **Ir ao ponto**. O alfinete vai para o ponto para você conferir. São aceitos:
   - o par que o Google copia ao clicar com o botão direito no mapa, p. ex. `32.6064, -116.3239` (um espaço no lugar da vírgula também funciona);
   - graus, minutos e segundos como `32°36'23.0"N 116°19'26.0"W`;
   - uma URL completa do Google Maps. O alfinete marcado (`!3d…!4d…`) prevalece sobre um valor `q=`, `query=`, `ll=` ou `center=`, que prevalece sobre o centro da vista `@lat,lon`;
   - um link curto (`maps.app.goo.gl/…`, `goo.gl/maps/…`). O navegador não consegue abri-los, então a galeria segue o redirecionamento (`POST /api/geo/resolve_maps_link`, só no modo de edição).
 - A resolução de links curtos só consulta `maps.app.goo.gl`, `goo.gl`, `maps.google.com`, `www.google.com` e `google.com` por HTTPS, apenas em endereços públicos, com no máximo 5 redirecionamentos em 5 segundos, e nunca lê o corpo de uma página. Qualquer outro host é recusado sem requisição. Os links não são registrados.
-- O Facet não usa API do Google, chave de API nem blocos de mapa do Google: os termos do Google não permitem seus blocos dentro de outro mapa, por isso o mapa da caixa continua sendo o OpenStreetMap.
+- O Facet não usa API do Google, chave de API nem blocos de mapa do Google: os termos do Google não permitem seus blocos dentro de outro mapa, por isso o mapa da caixa nunca é o do Google — continua sendo o OpenStreetMap ou mostra as tiles auto-hospedadas do operador quando `viewer.map_tile_url` está configurado.
 
 ## Cápsulas
 
@@ -850,10 +863,12 @@ O Facet gera cápsulas a partir da sua biblioteca:
 - **Seasonal Palette** — fotos agrupadas por estação + ano
 - **Golden Collection** — o 1% superior por pontuação agregada
 - **Color Story** — grupos visualmente semelhantes por agrupamento de embeddings CLIP
-- **This Week, Years Ago** — "Neste Dia" ampliado a ±3 dias
+- **This Week, Years Ago** — "Neste Dia" ampliado à semana do calendário, de segunda a domingo
 - **Location** — grupos de fotos georreferenciadas com nomes de locais
 - **Favorites** — fotos favoritas agrupadas por ano e estação
 - **Dimension-based** — por câmera, lente, categoria, padrão de composição, faixa de distância focal, hora do dia, avaliação por estrelas e combinações
+
+As fotos que você rejeitou nunca aparecem em uma cápsula: nem como capa, nem na apresentação, nem em um álbum salvo a partir dela. No modo multiusuário, valem as rejeições de cada usuário.
 
 ### Apresentação de slides
 
@@ -862,11 +877,12 @@ Clique no cartão de uma cápsula para iniciar uma apresentação:
 - **Encadeamento automático** — quando uma cápsula termina, um cartão mostra a próxima
 - **Embaralhar e retomar** — as fotos são embaralhadas; a sua posição é salva por cápsula
 - **Agrupamento adaptativo** — fotos em retrato são mostradas lado a lado para caber na tela
-- **Salvar como álbum** — salve qualquer cápsula como álbum
+- **Salvar como álbum** — salve qualquer cápsula como álbum: uma caixa de diálogo pede o nome, já preenchido com o título exibido
+- **Controles** — Espaço pausa e retoma, ← → voltam e avançam, F alterna a tela cheia e Esc fecha. Mova o ponteiro para mostrar a barra inferior: o controle deslizante define de 1 a 15 segundos por foto (um slide de retratos lado a lado dura isso por foto). O navegador lembra a duração para todas as apresentações, incluindo as da galeria e dos álbuns compartilhados.
 
 ### Atualização
 
-As cápsulas giram segundo um agendamento (padrão: 24 horas). **Regenerar** no cabeçalho as atualiza agora.
+As cápsulas são refeitas segundo um agendamento (padrão: uma vez por semana, 168 horas, com virada na segunda-feira) e quando o visualizador inicia. **Regenerar** no cabeçalho as atualiza agora. Abra a cápsula novamente para reproduzir a seleção atualizada de fotos. Fotos enviadas para a lixeira, movidas ou marcadas como ausentes nunca preenchem uma cápsula. Entre duas reconstruções, as contagens e capas da lista acompanham o que ainda pode ser aberto, e uma cápsula que fica com menos fotos do que precisa não é listada.
 
 ### Geocodificação Inversa
 
@@ -892,7 +908,7 @@ Navegue por diretório em `/folders`.
 
 A seção **Pasta** da barra lateral de filtros tem **Escolher pasta…**, um seletor que percorre a árvore. Aplicá-lo restringe a galeria a essa pasta **e às suas subpastas**. Aparece como chip, combina com outros filtros, sobrevive a um recarregamento (parâmetro de URL `path_prefix`) e é salvo em álbuns inteligentes.
 
-Ele restringe apenas a grade de fotos. As listas suspensas da barra lateral, as contagens por tipo, as estatísticas, a linha do tempo, o mapa e a busca continuam em toda a biblioteca.
+Ele restringe a grade de fotos, as contagens por tipo e as listas de câmeras, lentes, tags, pessoas, padrões de composição e cores da barra lateral, que passam a mostrar o que a pasta contém. Os números das listas contam todas as fotos da pasta, antes das opções de ocultar, como os da biblioteca; as contagens por tipo seguem as opções de ocultar. Uma pessoa é oferecida quando você pode ver fotos suficientes dela em toda a biblioteca (`min_photos_for_person`) e pelo menos uma está na pasta. As estatísticas, a linha do tempo, o mapa, a busca e os controles deslizantes continuam em toda a biblioteca.
 
 ## Diálogo de Filtro por GPS
 
@@ -943,6 +959,8 @@ Baixe fotos pelo detalhe da foto ou pela barra de seleção. O menu de download 
 
 Um ficheiro RAW associado recém-adicionado pode demorar até cinco minutos a aparecer neste menu.
 
+O download de várias fotos selecionadas — na galeria ou em um álbum compartilhado — mostra uma notificação com a contagem em andamento, uma barra de progresso e **Cancelar**, e depois uma mensagem quando o último arquivo é salvo. Uma foto que falha (erro de renderização do darktable, arquivo que não está mais no disco) é ignorada e contada, e as demais continuam sendo baixadas. Uma conexão ou sessão perdida, ou três falhas seguidas (um link compartilhado revogado, um servidor fora do ar), interrompem o lote. A mensagem final espera que uma oferta de **Desfazer** ainda na tela desapareça em vez de substituí-la.
+
 **Recorte social orientado pela saliência.** Com `viewer.features.show_social_export` ligado (padrão `true`) e a edição desbloqueada, a barra de download do detalhe da foto tem um menu **Recorte social**. Ele lista `social_export.presets` (quadrado 1:1, retrato 4:5, story 9:16 por padrão). Escolher um baixa um JPEG de resolução total recortado nessa proporção e centrado no sujeito. O sujeito vem da caixa de sujeito do BiRefNet (`photos.subject_bbox`, de `--recompute-saliency`), senão dos rostos detectados, senão do centro. A dica do menu mostra qual foi usado (`saliency` / `faces` / `center`).
 
 Endpoints: [API.md — Download](../API.md#download).
@@ -957,11 +975,11 @@ Um rascunho sem fotos mantidas desativa Confirmar tanto na grade quanto na câma
 
 Durante a contagem decrescente de confirmação, a seleção capturada não pode ser alterada; Anular permite editar novamente. Sem fotografias mantidas, Confirmar fica desativado com uma explicação. Rejeitar o grupo inteiro mantém uma confirmação separada.
 
-A página de triagem (`/culling`, modo de edição) agrupa tomadas quase idênticas para que você fique com a melhor de cada e rejeite o resto. Escolha a(s) melhor(es) de cada grupo; confirmar rejeita as outras. As confirmações são adiadas e podem ser desfeitas (veja [Desfazer](#desfazer)).
+A página de triagem (`/culling`, modo de edição) agrupa tomadas quase idênticas para que você fique com a melhor de cada e rejeite o resto. Escolha a(s) melhor(es) de cada grupo; confirmar rejeita as outras. Uma foto que você já manteve (**Mantida**) começa mantida em todos os grupos, então confirmar nunca a rejeita, a menos que você a desmarque. As confirmações são adiadas e podem ser desfeitas (veja [Desfazer](#desfazer)).
 
 A **Granularidade** (o primeiro controle da barra de ferramentas) escolhe como as fotos são agrupadas:
 
-- **Tudo** (padrão) — rajadas e grupos de semelhantes fundidos.
+- **Tudo** (padrão) — rajadas e grupos de semelhantes fundidos. Os quadros de um bracketing de exposição ou de um panorama nunca estão nele (veja **Séries mantidas inteiras**).
 - **Rajadas** — fotos tiradas em sequência próxima no tempo.
 - **Semelhantes** — fotos de aspecto parecido, seja qual for o horário, por similaridade CLIP/SigLIP. Um controle deslizante define o rigor (mais baixo encontra semelhanças mais amplas). Uma cena maior que `similarity_groups.max_group_size` é dividida com um limiar mais rígido em vez de descartada, e um cartão que mostra menos fotos do que o seu grupo contém indica «N de M fotos mostradas».
 - **Quase iguais** — um segundo olhar sobre os quase duplicados que as outras vistas deixam de fora. O Facet pontua *pares* de fotos com três sinais: o quanto se parecem (os embeddings de imagem guardados), conteúdo quase idêntico (o hash perceptual, que apanha regravações e redimensionamentos) e a proximidade no tempo (com a mesma câmera). Também lê fotos já revistas ou dentro de uma rajada, de modo que uma foto nova parecida com uma mantida antes finalmente a encontra: a mantida antes começa marcada como mantida e o cartão diz «uma mantida antes». Cada cartão lista a sua evidência («96% parecidas · 10 s de diferença · mesma câmera»). Um quadro de uma série de exposições ou de um panorama nunca é emparelhado (esses conjuntos ficam inteiros), e pares que partilham uma rajada ou cujas duas fotos já foram decididas ficam de fora; cada foto aparece num só par, primeiro a correspondência mais forte. Nada é automático: aqui não há seleção automática, ordenação nem limiar, e confirmar um par funciona como confirmar um grupo de semelhantes.
@@ -970,9 +988,9 @@ A **Granularidade** (o primeiro controle da barra de ferramentas) escolhe como a
 - **Panoramas** — varreduras encontradas por [`--detect-panoramas`](COMMANDS.md), em ordem de captura, com o quadro central marcado.
 - **Panoramas HDR** — varreduras de panorâmica com dispersão de exposição acima de `hdr_min_span_stops`. Um conjunto HDR de tripé aparece primeiro em **Bracketings de exposição** e passa para cá (como `hdr_panorama`) quando a passagem de panorâmica reconhece a varredura. Se nunca reconhecer, continua como bracketing.
 
-**Séries mantidas inteiras.** Bracketings de exposição, Panoramas e Panoramas HDR não fazem parte de **Tudo**. Todos os quadros começam mantidos, e confirmar não registra pares de comparação. O duplo clique ("manter só esta") não faz nada ali. Esses fluxos ignoram os alternadores `hide_*` da galeria e mostram todos os quadros. Para descartar as exposições laterais, use a poda de bracketings da seleção automática (abaixo).
+**Séries mantidas inteiras.** Bracketings de exposição, Panoramas e Panoramas HDR têm fluxos próprios. Seus quadros nunca aparecem em Tudo, Rajadas, Semelhantes ou Cenas, mesmo quando a série foi fotografada na mesma rajada que outras fotos, e confirmar um desses grupos nunca mantém nem rejeita um quadro de uma série. Uma foto que fica sozinha numa rajada assim passa para **Semelhantes** em vez disso. Todos os quadros começam mantidos, e confirmar não registra pares de comparação. O duplo clique ("manter só esta") não faz nada ali. Esses fluxos ignoram os alternadores `hide_*` da galeria e mostram todos os quadros. Para descartar as exposições laterais, use a poda de bracketings da seleção automática (abaixo).
 
-Um grupo que fica com menos de 2 quadros depois de removidas as fotos já rejeitadas sai do fluxo.
+Um grupo que fica com menos de 2 quadros depois de removidas as fotos já rejeitadas sai do fluxo. Em **Rajadas**, o quadro restante passa para **Semelhantes** em vez disso, assim como o único quadro de uma rajada dentro do álbum que você está triando.
 
 **Ordenação.** O **modo de ordenação** (mais fáceis primeiro, mais redundantes, melhores, mais recentes, precisa de comparações, **mais antigas primeiro**) fica ao lado da granularidade, com um botão de seta que o inverte. "Mais antigas primeiro" também ordena as fotos *dentro* de cada grupo por horário de captura, o que convém a bracketings e panorâmicas.
 
@@ -980,8 +998,9 @@ Granularidade, ordenação e categoria persistem no `localStorage`. Os controles
 
 **Tamanho dos quadros.** Os quadros são dimensionados conforme a largura disponível. Um grupo de até quatro fica em uma só linha; um grupo maior se distribui numa grade de quadros com pelo menos 224 px de largura. Em celulares os quadros se empilham, um por linha. Cada quadro mostra a foto inteira, sem cortes.
 
-**Enviar todas as rejeitadas à lixeira do sistema.** Este botão da barra de ferramentas pré-visualiza todas as fotos rejeitadas visíveis para você em toda a biblioteca, inclusive quadros ocultos. Ignora álbum, data e filtros da galeria. **Aplicar** envia os arquivos à lixeira do sistema na máquina do Facet. Ao contrário de **Excluir**, as linhas da biblioteca e as decisões permanecem, para o Meu Gosto.
+**Enviar todas as rejeitadas à lixeira do sistema.** Este botão da barra de ferramentas pré-visualiza todas as fotos rejeitadas visíveis para você em toda a biblioteca, inclusive quadros ocultos. Ignora álbum, data e filtros da galeria. **Aplicar** envia os arquivos à lixeira do sistema na máquina do Facet. Ao contrário de **Excluir**, as linhas da biblioteca e as decisões permanecem, para o Meu Gosto. As fotos descartadas ficam marcadas **Na lixeira** e saem da galeria e da câmara escura.
 
+- A pré-visualização funciona como a de [Selecionar para pasta](#selecionar-para-pasta): **Desfazer rejeição** tira uma foto, e **Marcar como sumidas** oculta as fotos rejeitadas cujo arquivo já falta. **Revisar todas as rejeições na galeria** abre a galeria com todas as fotos rejeitadas, incluindo os quadros dos grupos.
 - Exige acesso de edição, `viewer.cull.allow_trash` e suporte a lixeira.
 - Limitado a 10 000 fotos. Para mais, use Mostrar somente rejeitadas na galeria, refine por data ou álbum e use Selecionar para pasta → Descartar rejeitadas em lotes. Desligue os filtros que ocultam grupos para incluir todos os quadros rejeitados.
 - Os arquivos RAW/XMP acompanhantes são opcionais.
@@ -993,7 +1012,7 @@ Granularidade, ordenação e categoria persistem no `localStorage`. Os controles
 
 **Triagem com escopo.** Restrinja a câmara escura com parâmetros de URL: `?group_by=scene` para cenas, `?album=<id>` para um álbum, `?from=&to=` para uma janela de horário de captura (texto EXIF ou datas ISO como `2026-06-01`). Um banner mostra o escopo com **Sair da cena**. As rajadas que cruzam a borda da janela ainda mostram todos os seus quadros.
 
-**Intervalo de datas.** O botão de **intervalo de datas** (ícone `date_range`) oferece **Últimos 7 dias**, **Últimos 30 dias**, **Este ano**, **Ano passado**, **Intervalo personalizado...** e **Todas as datas**. As datas aparecem como dd/MM/yyyy.
+**Intervalo de datas.** O botão de **intervalo de datas** (ícone `date_range`) oferece **Últimos 7 dias**, **Últimos 30 dias**, **Este ano**, **Ano passado**, **Intervalo personalizado...** e **Todas as datas**. As datas são escritas como o idioma do visualizador as escreve (português `1 de jul. de 2026`).
 
 - Combina com o escopo de álbum. Fotos sem data de captura saem de um intervalo com datas.
 - Os padrões são resolvidas quando escolhidas, então um "Últimos 7 dias" nos favoritos é uma janela fixa.
@@ -1094,6 +1113,7 @@ Uma visão **somente leitura** da biblioteca como cenas cronológicas, na ordem 
 
 - Uma nova cena começa quando passam mais de `scenes.gap_minutes` entre as tomadas (ampliado em sessões esparsas). Sequências muito longas são divididas.
 - Abra **Cenas** na navegação principal para a biblioteca inteira, ou a ação **Exibir cenas deste álbum** do álbum na grade de Álbuns; um seletor troca de álbum. O item de navegação segue `viewer.features.show_scenes`.
+- Os botões Voltar e Avançar do navegador restauram o álbum selecionado. Se a primeira página não carregar, use **Tentar novamente** para recarregá-la sem trocar de álbum.
 - Cada cena tem um botão **Fazer a triagem desta cena**, só para edição, que abre a [Triagem](#triagem) nessa cena (`/culling?group_by=scene&album=&from=&to=`). Depois de confirmados todos os grupos da cena, a Triagem passa à cena seguinte desta lista e indica-a; após a última, regressa aqui. Uma confirmação que falha fica na cena.
 - Com os momentos narrativos calculados, cada cena recebe o título do seu momento principal, e `scenes.split_on_moment_change` pode dividir uma sequência onde o momento muda.
 - Cenas menores que `scenes.min_size` são omitidas; no máximo `scenes.max_photos` fotos são carregadas.
@@ -1136,7 +1156,7 @@ Controlado por `viewer.features.show_junk_sweep` (padrão: `true`).
 
 ## Modo de Comparação Pareada
 
-Classifique fotos julgando duas de cada vez; os votos alimentam o ajuste de pesos. Abra `/compare` (botão Comparar no cabeçalho). Exige uma `edition_password` não vazia (usuário único) ou o papel `admin`/`superadmin` (multiusuário).
+Classifique fotos julgando duas de cada vez; os votos alimentam o ajuste de pesos. Abra `/compare` (botão Comparar no cabeçalho). Exige uma `edition_password` não vazia (usuário único) ou o papel `admin`/`superadmin` (multiusuário). A página abre na aba **Pesos**.
 
 ### Aba Comparação A/B
 
@@ -1183,7 +1203,7 @@ As categorias são verificadas em ordem crescente de `priority`; a primeira que 
 - **Prioridade global** — reordene a ordem base de avaliação.
 - **Contextos de pontuação** — padrões (`default`, `action_stage`, `party_event`, `portrait_session`, `wildlife`, `landscape`, `motorsport`) que promovem algumas categorias e excluem outras, sem alterar a ordem global. Edite qualquer padrão que não seja `default` na aba **Contexto de Pontuação**: arraste (ou mova para cima/baixo) as categorias promovidas, alterne as exclusões, salve. Uma categoria listada em ambas vence como excluída. `label_key` e `suggest_from_moments` não são editáveis aqui. Atribua um contexto por álbum (veja [Contexto de Pontuação](#contexto-de-pontuação)) ou por foto (abaixo).
 
-Nenhum dos dois repontua fotos por si só. Depois, execute um recálculo (`POST /api/scan/recompute`) e acompanhe `GET /api/scan/recompute_status`. Uma varredura ou recálculo já em execução a partir de um terminal bloqueia um novo no visualizador. Com `normalization.per_category` ligado, um recálculo pode não convergir totalmente — veja [Normalização](CONFIGURATION.md#normalization) e [Reordenar a prioridade global](CONFIGURATION.md#reordenando-a-prioridade-global).
+Nenhum dos dois repontua fotos por si só. Depois, execute um recálculo (`POST /api/scan/recompute`) e acompanhe `GET /api/scan/recompute_status`. Sair da tela interrompe suas consultas de progresso, não o recálculo em execução no servidor. Uma varredura ou recálculo já em execução a partir de um terminal bloqueia um novo no visualizador. Com `normalization.per_category` ligado, um recálculo pode não convergir totalmente — veja [Normalização](CONFIGURATION.md#normalization) e [Reordenar a prioridade global](CONFIGURATION.md#reordenando-a-prioridade-global).
 
 **Colisões de categoria** (`GET /api/stats/categories/overlap`) mostra qual categoria de maior prioridade está capturando as fotos de uma categoria. Por categoria lista **Atribuídas**, **Correspondem aos filtros** (se avaliada isoladamente) e **Capturadas por prioridade maior** (`matched - assigned`, com piso em 0). **Principais pares em colisão** classifica as categorias por fotos compartilhadas. A categoria genérica `default` fica de fora, pois corresponde a tudo.
 
@@ -1245,8 +1265,8 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | `Space` | Seleciona / desseleciona a foto em foco |
 | `Ctrl+A` / `Cmd+A` | Selecionar todas — toda a visualização filtrada a partir de uma seleção vazia, senão as fotos carregadas |
 | `Escape` | Limpa a seleção (no modo de painel lateral, também libera a foto retida) / fecha a gaveta de filtros |
-| `Shift+Click` | Seleciona o intervalo de fotos entre a última selecionada e a clicada |
-| `Double-click` | Abre a foto |
+| `Click` | Abre a foto (alterna a seleção no modo de seleção) |
+| `Shift+Click` | Seleciona o intervalo de fotos entre a última selecionada e a clicada, no modo de seleção |
 | `Shift+F10` / `Menu` | Abre o menu de contexto do cartão de foto em foco (o clique direito faz o mesmo) |
 | `1`–`5` | Avalia a foto em foco com 1–5 estrelas (modo de edição) |
 | `K` | Mantém a foto em foco (modo de edição) |
@@ -1306,7 +1326,7 @@ Molduras de fotos inteligentes, painéis do Home Assistant e telas no estilo Imm
 | Endpoint | Retorna | Cache |
 |----------|---------|-------|
 | `GET /api/frame/photos?token=&count=` | `{photos: [{id, caption?, date_taken?, width, height}]}` — `count` limitado a `frame.max_count` (padrão 100), com padrão `frame.count` (20) | — |
-| `GET /api/frame/image/{id}?token=&max_edge=` | o JPEG da foto — original reduzido a `max_edge` (limitado por `frame.max_edge`, padrão 1920), ou a miniatura armazenada se o original estiver inacessível | imutável de longa duração |
+| `GET /api/frame/image/{id}?token=&max_edge=` | o JPEG da foto — original reduzido a `max_edge` (limitado por `frame.max_edge`, padrão 1920, e pelo limite com que o id foi emitido), ou a miniatura armazenada se o original estiver inacessível | imutável de longa duração |
 | `GET /api/frame/next?token=` | um JPEG curado aleatório, diferente a cada chamada — para molduras simples e Home Assistant | `no-store` |
 
 ### Gerando um token
@@ -1345,7 +1365,7 @@ camera:
 
 Adicione a câmera a um cartão Picture Glance / Picture Entity para obter uma moldura de fotos que se atualiza sozinha.
 
-Para um cliente **no estilo ImmichFrame** que executa a própria apresentação, consulte `GET /api/frame/photos?token=…&count=30` para obter ids e então busque cada `GET /api/frame/image/{id}?token=…&max_edge=1920`. Os ids são estáveis e as imagens ficam em cache de longa duração, então cada foto é baixada uma única vez.
+Para um cliente **no estilo ImmichFrame** que executa a própria apresentação, consulte `GET /api/frame/photos?token=…&count=30` para obter ids e então busque cada `GET /api/frame/image/{id}?token=…&max_edge=1920`. Um id só muda quando a pré-visualização da foto ou `frame.max_edge` muda, e as imagens ficam em cache de longa duração, então cada foto é baixada uma única vez.
 
 ## Envio Automático do Telefone
 
@@ -1391,7 +1411,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois.
+`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois. Sem o `watchdog`, como na imagem Docker, ou com o visualizador em outra máquina, o `--watch` o encontra na próxima vez que lista as pastas, em até 10 minutos ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuração
 
@@ -1483,7 +1503,7 @@ Aumente `min_photos_for_person` para ocultar da lista suspensa de filtro as pess
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1532,7 +1552,7 @@ A referência da API HTTP está em [API.md](../API.md). A documentação interat
 
 O Facet varre JPEG XL (`.jxl`) com a dependência principal `imagecodecs`, incluída nas instalações padrão e no Docker. Nenhum pacote extra é necessário; as varreduras ignoram `.jxl` apenas se esse codec não estiver disponível.
 
-- **Visualização.** Os navegadores que aceitam `image/jxl` recebem o arquivo original; os demais recebem um JPEG. As miniaturas da galeria são JPEGs.
+- **Visualização.** Para a imagem em tamanho real, os navegadores que aceitam `image/jxl` recebem o arquivo original; os demais recebem um JPEG. As miniaturas da galeria e a imagem ajustada da página da foto são JPEGs.
 - **Metadados.** Os originais permanecem `.jxl`. As edições de revisão vão para sidecars, não para dentro do arquivo.
 - **Animações.** Só o primeiro quadro é usado.
 - **Cor.** Um JXL que reconstrói um JPEG mantém o seu perfil ICC e as pré-visualizações são convertidas para sRGB. Para JXL nativo, o perfil de cor incorporado não está disponível, então as pontuações e pré-visualizações de arquivos de gama ampla ou HDR podem não ter exatidão de cor. Os downloads de originais mantêm a profundidade de bits e o perfil.

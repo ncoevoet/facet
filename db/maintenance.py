@@ -9,17 +9,23 @@ import hashlib
 import json
 import logging
 import os
+import secrets
+import shlex
 import shutil
 import sqlite3
-import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 
 from int_affinity import storable_int
-from db.connection import apply_pragmas
+from db.connection import apply_pragmas, read_only_uri, read_write_uri
+from db.thumbnails import upgrade_pending_at, require_moved, save_thumbnails, upgrade_library
+from db.picture_pool import picture_pool
+from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
+from db.schema import table_exists
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
 logger = logging.getLogger("facet.db_maintenance")
@@ -30,7 +36,7 @@ _PATH_INACCESSIBLE = 'inaccessible'
 
 _MIN_BACKUPS_TO_KEEP = 1
 
-# Rows per statement for the viewer export's IN (...) batches.
+# Rows per batch of the viewer export: its IN (...) lists and its pages of pictures.
 _EXPORT_BATCH_SIZE = 200
 
 # TEMP space an incremental export may use for thumbnails prepared before it
@@ -99,8 +105,89 @@ def is_path_deleted(path):
     return _classify_missing_path(path) == _PATH_DELETED
 
 
+def _make_private_directory(parent, prefix):
+    """Create a fresh 0700 directory in ``parent``.
+
+    Not ``tempfile.mkdtemp``: on Windows it takes a refused create for a name
+    collision and retries billions of times.
+    """
+    while True:
+        directory = str(parent / f'{prefix}{secrets.token_hex(4)}')
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            continue
+        return directory
+
+
+def _remove_private_directory(directory, remove):
+    """Remove a directory from _make_private_directory, warning when it stays."""
+    # A cleanup failure must neither hide the body's error nor turn completed
+    # work into one.
+    with suppress(OSError):
+        remove(directory)
+    if os.path.lexists(directory):
+        logger.warning("Could not remove temporary directory %s; remove it once no database command runs",
+                       directory)
+
+
+@contextmanager
+def _temp_files_beside(conn):
+    """Make SQLite write its temporary files into a private folder beside the database.
+
+    VACUUM builds a second copy of the library in a temporary file, which by
+    default lands on the system drive. ``temp_store_directory`` is the one
+    setting that works on every platform: SQLite reads ``SQLITE_TMPDIR`` once,
+    when it initialises, so setting it from Python is too late on Linux and
+    macOS. The pragma is deprecated and process-wide, so it is restored on exit
+    and only single-threaded commands may use this. It refuses a folder with the
+    Windows read-only flag (common on Pictures and Documents), hence a new
+    subfolder rather than the database's own folder.
+
+    Yields ``(database_file, moved)``. ``database_file`` is the path SQLite has
+    open, with symlinks resolved where the write-ahead log follows them; ``moved``
+    is False when this SQLite build ignores the pragma.
+
+    Raises:
+        RuntimeError: the folder beside the database cannot be written.
+    """
+    database_file = next(row[2] for row in conn.execute('PRAGMA database_list') if row[1] == 'main')
+
+    def current():
+        row = conn.execute('PRAGMA temp_store_directory').fetchone()
+        return row[0] if row else ''
+
+    def assign(value):
+        quoted = value.replace("'", "''")
+        conn.execute(f"PRAGMA temp_store_directory = '{quoted}'")
+
+    try:
+        # A short name: the export vacuums inside its own private folder, and Windows
+        # limits the whole path to 260 characters.
+        directory = _make_private_directory(Path(database_file).absolute().parent, '.vacuum-')
+    except OSError as ex:
+        raise RuntimeError(
+            f'Cannot vacuum {database_file}: no temporary folder can be created beside it '
+            f'({ex.strerror or ex}). Make its folder writable and retry.') from ex
+    try:
+        previous = current()
+        assign(directory)
+        try:
+            yield database_file, current() == directory
+        finally:
+            assign(previous)
+    finally:
+        # rmdir: only ever our own, empty folder.
+        _remove_private_directory(directory, os.rmdir)
+
+
 def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
     """Run VACUUM to reclaim space and defragment the database.
+
+    The working copy goes to a temporary file beside the database, not to
+    memory. Refuses to start unless that volume has room for the copy and the
+    write-ahead log, each as large as the data; when its free space cannot be
+    read, warns and goes on, since a VACUUM that fills the disk rolls back.
 
     Args:
         db_path: Path to SQLite database
@@ -108,6 +195,10 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
 
     Returns:
         Tuple of (old_size, new_size) in bytes
+
+    Raises:
+        RuntimeError: not enough free disk space, or the database's folder cannot
+            be written; the database is not touched.
     """
     old_size = os.path.getsize(db_path) if os.path.exists(db_path) else 0
 
@@ -115,14 +206,9 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
         logger.info("Running VACUUM on %s...", db_path)
         logger.info("  Before: %.2f MB", old_size / 1024 / 1024)
 
-    conn = sqlite3.connect(db_path)
-    # busy_timeout lets VACUUM wait for a concurrent viewer reader instead of
-    # failing instantly with "database is locked"; isolation_level=None keeps
-    # VACUUM out of an implicit transaction (it cannot run inside one).
-    conn.isolation_level = None
-    apply_pragmas(conn)
-    conn.execute("VACUUM")
-    conn.close()
+    # closing(): a failed or refused VACUUM must not leave the connection open.
+    with closing(sqlite3.connect(db_path)) as conn:
+        _vacuum_in_place(conn)
 
     new_size = os.path.getsize(db_path)
 
@@ -135,6 +221,39 @@ def vacuum_database(db_path='photo_scores_pro.db', verbose=True):
             logger.info("  No space reclaimed (database was already compacted)")
 
     return old_size, new_size
+
+
+def _vacuum_in_place(conn):
+    # busy_timeout lets VACUUM wait for a concurrent viewer reader instead of
+    # failing instantly with "database is locked"; isolation_level=None keeps
+    # VACUUM out of an implicit transaction (it cannot run inside one).
+    conn.isolation_level = None
+
+    def pragma(name):
+        return conn.execute(f"PRAGMA {name}").fetchone()[0]
+
+    # First, so that an unwritable folder is refused before anything writes to it.
+    with _temp_files_beside(conn) as (database_file, moved):
+        apply_pragmas(conn)
+        # apply_pragmas asks for in-memory temp storage, under which VACUUM holds
+        # its whole copy of the database in RAM.
+        conn.execute("PRAGMA temp_store = FILE")
+        live_bytes = (pragma('page_count') - pragma('freelist_count')) * pragma('page_size')
+        if not moved:
+            logger.warning("  This SQLite build cannot move its temporary files; VACUUM also needs "
+                           "~%.1f GB free in the system temp folder", live_bytes / 1e9)
+        # The temporary copy and the write-ahead log that carries it back.
+        try:
+            ok, free, required = check_disk_space(database_file, 2 * live_bytes, margin=1.1)
+        except OSError as ex:
+            logger.warning("  Cannot read the free space for %s (%s); VACUUM needs ~%.1f GB there",
+                           database_file, ex, 2.2 * live_bytes / 1e9)
+        else:
+            if not ok:
+                raise RuntimeError(
+                    f'Not enough free space to vacuum {database_file}: need ~{required / 1e9:.1f} GB '
+                    f'on its drive, only {free / 1e9:.1f} GB free')
+        conn.execute("VACUUM")
 
 
 def analyze_database(db_path='photo_scores_pro.db', verbose=True):
@@ -203,15 +322,11 @@ def _private_database_path(target_path, purpose):
     readable as any other new database. Everything is removed on every exit.
     """
     target = Path(target_path).absolute()
-    directory = tempfile.mkdtemp(prefix=f'.{target.name}.{purpose}-', dir=target.parent)
+    directory = _make_private_directory(target.parent, f'.{target.name}.{purpose}-')
     try:
         yield os.path.join(directory, target.name)
     finally:
-        # A cleanup failure must neither hide the body's error nor turn a
-        # completed publication into one.
-        shutil.rmtree(directory, ignore_errors=True)
-        if os.path.lexists(directory):
-            logger.warning("Could not remove temporary directory %s; remove it once no export runs", directory)
+        _remove_private_directory(directory, partial(shutil.rmtree, ignore_errors=True))
 
 
 def _sqlite_backup(source, destination, pages):
@@ -323,19 +438,42 @@ def _check_viewer_integrity(conn):
         raise sqlite3.DatabaseError(f'Viewer export validation failed: {result[:3]}')
 
 
-def _check_viewer_foreign_keys(conn):
-    violations = conn.execute('PRAGMA main.foreign_key_check').fetchmany(3)
-    if violations:
-        raise sqlite3.IntegrityError(f'Viewer export foreign key validation failed: {violations}')
+def _foreign_key_tables(conn, schema):
+    return {row[0] for row in conn.execute(f'PRAGMA {schema}.foreign_key_check')}
 
 
-def _validate_viewer_copy(conn):
+def _foreign_key_error(tables, databases):
+    """The refusal for rows whose parent is missing.
+
+    ``databases`` are the files the rows can have come from, named in the error
+    so the user knows what to inspect: the source for a full export, and also
+    the viewer database itself for an incremental one, which keeps viewer-owned
+    rows the source never had.
+    """
+    listing = ' '.join(
+        f'`python validate_db.py --report-only --db {shlex.quote(os.path.abspath(path))}`' for path in databases
+    )
+    return sqlite3.IntegrityError(
+        f'Viewer export foreign key validation failed: rows in {", ".join(sorted(tables))} '
+        f'reference a missing parent row. Find them with {listing}, '
+        'then repair or delete them and export again.'
+    )
+
+
+def _check_viewer_foreign_keys(conn, databases):
+    """Refuse an export holding rows whose parent is missing."""
+    tables = _foreign_key_tables(conn, 'main')
+    if tables:
+        raise _foreign_key_error(tables, databases)
+
+
+def _validate_viewer_copy(conn, source_db):
     _check_viewer_integrity(conn)
-    _check_viewer_foreign_keys(conn)
+    _check_viewer_foreign_keys(conn, (source_db,))
 
 
-def _rotate_backups(db_path, base_dir, keep):
-    """Delete the oldest backup snapshots, keeping the newest `keep`.
+def _backup_snapshots(db_path, base_dir):
+    """List existing backup snapshots from oldest to newest.
 
     Covers both the current `.backup-<ts>` (dash) and legacy `.backup.<ts>`
     (dot) naming, sorted by mtime so the two timestamp schemes still prune by
@@ -350,11 +488,17 @@ def _rotate_backups(db_path, base_dir, keep):
                 snapshots.append((os.path.getmtime(path), path))
             except FileNotFoundError:
                 pass  # Another completed backup may be rotating concurrently.
-    backups = [path for _, path in sorted(snapshots)]
-    excess = backups[:-keep] if keep > 0 else backups
+    return [path for _, path in sorted(snapshots)]
+
+
+def _rotate_backups(previous, keep):
+    """Remove the oldest entries from the list captured before publication."""
+    excess = previous[:-keep] if keep > 0 else previous
     for old in excess:
         try:
             os.remove(old)
+        except FileNotFoundError:
+            pass  # Another completed backup already removed this snapshot.
         except OSError as ex:
             logger.warning("Could not remove old backup %s: %s", old, ex)
 
@@ -363,12 +507,13 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
     """Write a timestamped, WAL-safe snapshot of the DB before a destructive op.
 
     Uses sqlite3's online backup API, which handles the -wal/-shm sidecars
-    correctly (a naive file copy would not). Old snapshots are rotated, keeping
-    only the newest `keep`.
+    correctly (a naive file copy would not). The fresh snapshot takes one
+    retention slot; older snapshots are rotated by modification time. Overlapping
+    publications can temporarily retain extra snapshots until the next backup.
 
     Args:
         db_path: Path to the source SQLite database.
-        keep: Number of most-recent backups to retain (older ones deleted).
+        keep: Retention target including the snapshot just written.
         dest_dir: Directory for the backup; defaults to the DB's own directory so
             the snapshot lands on the same volume the user already sized for the DB.
         verbose: If True, log the backup path and size.
@@ -400,7 +545,7 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
     timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
     backup_base = os.path.join(base_dir, f"{db_name}.backup-{timestamp}")
 
-    src = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+    src = sqlite3.connect(read_only_uri(db_path), uri=True)
     try:
         with _private_database_path(backup_base, 'pending') as staging_path:
             with closing(sqlite3.connect(staging_path)) as dst:
@@ -408,14 +553,18 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
             # The reserved random suffix prevents same-second collisions; link
             # publishes without ever overwriting an existing completed backup.
             backup_path = backup_base + '-' + Path(staging_path).parent.name.rsplit('-', 1)[-1]
+            # Capture candidates before publishing so this snapshot and
+            # any backups not yet published stay out of this rotation.
+            previous = _backup_snapshots(db_path, base_dir)
+            backup_size = os.path.getsize(staging_path) if verbose else 0
             _publish_new_database(staging_path, backup_path)
     finally:
         src.close()
 
-    _rotate_backups(db_path, base_dir, keep)
+    _rotate_backups(previous, keep - 1)
 
     if verbose:
-        logger.info("Backed up DB to %s (%.1f GB)", backup_path, os.path.getsize(backup_path) / 1e9)
+        logger.info("Backed up DB to %s (%.1f GB)", backup_path, backup_size / 1e9)
     return backup_path
 
 
@@ -527,16 +676,25 @@ def delete_photo_rows(conn, paths: list[str], *, preserve_auto_retrain_counters:
         # Tombstone rather than absence, so a viewer computing the ranges right
         # now cannot write its pre-deletion result back (invalidate_metric_ranges).
         invalidate_metric_ranges(cursor)
-    except sqlite3.OperationalError:
-        pass
+    except sqlite3.OperationalError as ex:
+        # Tolerated (an old schema can lack the cache tables), but never
+        # silently: a swallowed failure here leaves stale counts and lets a
+        # concurrent viewer write its pre-deletion result back.
+        logger.warning("Stats cache invalidation after delete failed (stale "
+                       "counts may remain until the next refresh): %s", ex)
 
     return {"deleted": len(paths), "emptied_persons": emptied_persons}
 
 
-def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True):
-    """Delete photos from the database that are no longer on disk.
+def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=False, verbose=True, purge=False):
+    """Mark photos whose file is no longer on disk as gone, or delete them with ``purge``.
 
-    Cascading foreign keys clean up faces, tags, comparisons, learned scores
+    Marking records them as ``missing`` in ``photo_file_state``: the row, and the
+    decisions and comparisons that train the taste model, stay, and the photo
+    is hidden like a trashed one until a scan or relink finds the file again.
+    A photo already recorded as trashed or moved keeps that state.
+
+    With ``purge``, cascading foreign keys clean up faces, tags, comparisons, learned scores
     and per-user preferences. Stores without a cascade are cleaned explicitly
     so no orphans remain: album memberships (album_photos), client proofing
     picks (album_client_picks), album covers, and the sqlite-vec index
@@ -544,14 +702,15 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     Args:
         db_path: Path to SQLite database
-        dry_run: If True, only preview what would be deleted
-        force: If True, delete even when every photo appears missing. Off by
+        dry_run: If True, only preview what would be marked or deleted
+        force: If True, proceed even when every photo appears missing. Off by
             default so a temporarily unmounted volume (e.g. a NAS share) cannot
-            wipe the whole database.
+            hide or wipe the whole library.
         verbose: If True, print progress
+        purge: If True, delete the rows instead of marking them
 
     Returns:
-        Number of photos deleted (or that would be deleted in dry-run)
+        Number of photos marked or deleted (or that would be, in dry-run)
     """
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"Database not found: {db_path}")
@@ -593,6 +752,16 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
             logger.warning("    ... and %d more.", len(inaccessible_paths) - 10)
 
     targets = deleted_paths + inaccessible_paths if force else deleted_paths
+    # Judged before already-gone photos drop out, or one trashed photo would disarm it.
+    everything_missing = len(targets) == len(all_paths)
+    if not purge:
+        if table_exists(conn, 'photo_file_state'):
+            already_gone = {row[0] for row in cursor.execute("SELECT photo_path FROM photo_file_state")}
+            targets = [p for p in targets if p not in already_gone]
+        elif not dry_run:
+            conn.close()
+            raise RuntimeError("This database predates photo_file_state. Run 'python database.py' "
+                               "to upgrade it first.")
 
     if not targets:
         if verbose:
@@ -608,7 +777,7 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
 
     if dry_run:
         if verbose:
-            logger.info("DRY RUN: The following files would be removed:")
+            logger.info("DRY RUN: The following files would be %s:", "removed" if purge else "marked as gone")
             for p in targets[:10]:
                 logger.info("  - %s", p)
             if len(targets) > 10:
@@ -616,18 +785,31 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
         conn.close()
         return len(targets)
 
-    if len(targets) == len(all_paths) and not force:
+    if everything_missing and not force:
         conn.close()
         raise RuntimeError(
-            f"All {len(all_paths)} photos appear missing on disk — refusing to wipe the "
-            "database. Check that the photo volume is mounted, preview with --dry-run, "
-            "then re-run with --force if this is intended."
+            f"All {len(all_paths)} photos appear missing on disk — refusing to "
+            f"{'wipe the database' if purge else 'hide the whole library'}. Check that the "
+            "photo volume is mounted, preview with --dry-run, then re-run with --force if "
+            "this is intended."
         )
+
+    if not purge:
+        with closing(conn), conn:
+            conn.execute('BEGIN IMMEDIATE')
+            eligible = set(conn.execute(
+                'SELECT path FROM photos WHERE path NOT IN (SELECT photo_path FROM photo_file_state)'
+            ))
+            targets = [path for path in targets if (path,) in eligible]
+            mark_gone(conn, [(p, FileState.MISSING, None) for p in targets])
+        if verbose:
+            logger.info("Marked %d missing files as gone. Their rows and decisions are kept; "
+                        "--purge deletes them instead.", len(targets))
+        return len(targets)
 
     if verbose:
         logger.info("Removing missing files from the database (cascading deletes will clean up faces, tags, etc.)...")
 
-    batch_size = 500
     result = delete_photo_rows(conn, targets)
     emptied_persons = result["emptied_persons"]
 
@@ -636,14 +818,11 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
     # photos_vec (sqlite-vec) has no FK or trigger. Clean it best-effort after the
     # main delete commits — the vector index is derived and rebuildable.
     from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
-    from db.vec import _vec_table_exists
+    from db.vec import _vec_table_exists, delete_vec_rows
     load_sqlite_vec(conn)
     if HAS_SQLITE_VEC and _vec_table_exists(conn):
         try:
-            for i in range(0, len(targets), batch_size):
-                chunk = targets[i:i + batch_size]
-                placeholders = ','.join('?' * len(chunk))
-                cursor.execute(f"DELETE FROM photos_vec WHERE path IN ({placeholders})", chunk)
+            delete_vec_rows(conn, targets)
             conn.commit()
         except sqlite3.Error as ex:
             logger.warning("Could not clean photos_vec entries (rebuild with --populate-vec): %s", ex)
@@ -729,34 +908,58 @@ def _reinsert_faces(dest_conn, face_insert_cols, face_resync_paths, batch_size):
         )
 
 
-def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batch_size):
+def _downsized_jpeg(jpeg, thumbnail_size):
+    """``jpeg`` at ``thumbnail_size``, or None when it is no larger. Raises OSError or ValueError."""
     from PIL import Image
 
+    img = Image.open(BytesIO(jpeg))
+    if max(img.size) <= thumbnail_size:
+        return None
+    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, format='JPEG', quality=80)
+    return buf.getvalue()
+
+
+def _downsized_or_error(jpeg, thumbnail_size):
+    # An unreadable picture comes back as a value: pool.map stops at the first
+    # exception and would lose the rest of the batch.
+    try:
+        return _downsized_jpeg(jpeg, thumbnail_size)
+    except (OSError, ValueError) as ex:
+        return ex
+
+
+def _downsize_batch(pool, jpegs, thumbnail_size):
+    """``_downsized_jpeg`` of each picture, in order; its OSError or ValueError in place of a failed one."""
+    return pool.map(partial(_downsized_or_error, thumbnail_size=thumbnail_size), jpegs)
+
+
+def _downsize_face_rows(dest_conn, pool, rows, thumbnail_size):
+    """Shrink one batch of ``(face id, jpeg)`` rows in place; returns how many."""
+    updates = []
+    for (face_id, _), smaller in zip(rows, _downsize_batch(pool, [jpeg for _, jpeg in rows], thumbnail_size)):
+        if isinstance(smaller, Exception):
+            logger.warning('Skipping corrupt face thumbnail %s', face_id)
+        elif smaller:
+            updates.append((smaller, face_id))
+    if updates:
+        dest_conn.executemany("UPDATE main.faces SET face_thumbnail = ? WHERE id = ?", updates)
+    return len(updates)
+
+
+def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batch_size):
     face_resized = 0
-    for i in range(0, len(face_resync_paths), batch_size):
-        batch = face_resync_paths[i:i + batch_size]
-        placeholders = ','.join('?' * len(batch))
-        rows = dest_conn.execute(
-            f"SELECT id, face_thumbnail FROM main.faces "
-            f"WHERE photo_path IN ({placeholders}) AND face_thumbnail IS NOT NULL",
-            batch
-        ).fetchall()
-        updates = []
-        for face_id, thumb_bytes in rows:
-            try:
-                img = Image.open(BytesIO(thumb_bytes))
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), face_id))
-                    face_resized += 1
-            except (OSError, ValueError):
-                logger.warning('Skipping corrupt face thumbnail %s', face_id)
-        if updates:
-            dest_conn.executemany(
-                "UPDATE main.faces SET face_thumbnail = ? WHERE id = ?", updates
-            )
+    with picture_pool() as pool:
+        for i in range(0, len(face_resync_paths), batch_size):
+            batch = face_resync_paths[i:i + batch_size]
+            placeholders = ','.join('?' * len(batch))
+            rows = dest_conn.execute(
+                f"SELECT id, face_thumbnail FROM main.faces "
+                f"WHERE photo_path IN ({placeholders}) AND face_thumbnail IS NOT NULL",
+                batch
+            ).fetchall()
+            face_resized += _downsize_face_rows(dest_conn, pool, rows, thumbnail_size)
     return face_resized
 
 
@@ -799,15 +1002,17 @@ def _incremental_update_viewer_db(source_db, output_path, thumbnail_size, verbos
     if verbose:
         logger.info("  Output exists — running incremental update...")
         logger.info("  Source: %.1f MB", source_size / 1024 / 1024)
+    # A running viewer of an older release would lose its thumbnails under it.
+    require_moved(source_db)
+    require_moved(output_path)
 
     # Schema migrations have their own transactions. If data sync fails, leave
     # the upgraded schema in place and retry the same incremental export.
     init_database(output_path, build_photo_indexes=False)
-    destination_uri = Path(output_path).resolve().as_uri()
-    with closing(sqlite3.connect(destination_uri, uri=True)) as dest_conn:
+    with closing(sqlite3.connect(read_write_uri(output_path), uri=True)) as dest_conn:
         dest_conn.execute("PRAGMA foreign_keys = ON")
         load_sqlite_vec(dest_conn)
-        source_uri = Path(source_db).resolve().as_uri() + '?mode=ro'
+        source_uri = read_only_uri(source_db)
         dest_conn.execute("ATTACH DATABASE ? AS src", (source_uri,))
         # Viewer writes wait at most busy_timeout for the writer reserved
         # below, so the slow read-only work runs before it is taken.
@@ -826,8 +1031,18 @@ def _incremental_update_viewer_db(source_db, output_path, thumbnail_size, verbos
             if verbose:
                 logger.info("  Running ANALYZE...")
             dest_conn.execute("ANALYZE main")
-            _check_viewer_foreign_keys(dest_conn)
+            _check_viewer_foreign_keys(dest_conn, (source_db, output_path))
             dest_conn.commit()
+        except sqlite3.IntegrityError as ex:
+            dest_conn.rollback()
+            # With foreign_keys=ON the sync's own write of an orphaned row fails
+            # first, with SQLite's bare message; name the tables instead.
+            if 'FOREIGN KEY constraint failed' not in str(ex):
+                raise
+            tables = _foreign_key_tables(dest_conn, 'src') | _foreign_key_tables(dest_conn, 'main')
+            if not tables:
+                raise
+            raise _foreign_key_error(tables, (source_db, output_path)) from ex
         except BaseException:
             dest_conn.rollback()
             raise
@@ -842,21 +1057,18 @@ def _thumbnail_digest(blob):
     return hashlib.blake2b(blob, digest_size=16).digest()
 
 
-def _downsized_thumbnail(path, thumb_bytes, thumbnail_size):
-    from PIL import Image
-    try:
-        img = Image.open(BytesIO(thumb_bytes))
-        if max(img.size) <= thumbnail_size:
-            return thumb_bytes
-        img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-        buf = BytesIO()
-        img.save(buf, format='JPEG', quality=80)
-        return buf.getvalue()
-    except (OSError, ValueError) as ex:
-        # Publishing a new photo with NULL here would make the next
-        # incremental run skip it forever. Roll back, then retry
-        # after repairing the source thumbnail instead.
-        raise ValueError(f'Cannot export thumbnail for {path}; repair the source and retry') from ex
+def _downsized_thumbnails(pool, rows, thumbnail_size):
+    """The export thumbnail of each ``(path, jpeg)`` row, in order; raises on the first unreadable one."""
+    thumbnails = []
+    results = _downsize_batch(pool, [jpeg for _, jpeg in rows], thumbnail_size)
+    for (path, jpeg), smaller in zip(rows, results):
+        if isinstance(smaller, Exception):
+            # Publishing a new photo with NULL here would make the next
+            # incremental run skip it forever. Roll back, then retry
+            # after repairing the source thumbnail instead.
+            raise ValueError(f'Cannot export thumbnail for {path}; repair the source and retry') from smaller
+        thumbnails.append(smaller or jpeg)
+    return thumbnails
 
 
 def _prepare_new_thumbnails(dest_conn, thumbnail_size, verbose):
@@ -878,26 +1090,26 @@ def _prepare_new_thumbnails(dest_conn, thumbnail_size, verbose):
     if verbose and new_paths:
         logger.info("  Downsizing thumbnails for %d new photos to %dpx...", len(new_paths), thumbnail_size)
     new_bytes = 0
-    for i in range(0, len(new_paths), _EXPORT_BATCH_SIZE):
-        batch = new_paths[i:i + _EXPORT_BATCH_SIZE]
-        placeholders = ','.join('?' * len(batch))
-        if new_bytes >= _PREPARED_THUMBNAIL_CAP:
-            new_bytes += dest_conn.execute(
-                f"SELECT COALESCE(SUM(length(thumbnail)), 0) FROM src.photos WHERE path IN ({placeholders})",
+    with picture_pool() as pool:
+        for i in range(0, len(new_paths), _EXPORT_BATCH_SIZE):
+            batch = new_paths[i:i + _EXPORT_BATCH_SIZE]
+            placeholders = ','.join('?' * len(batch))
+            if new_bytes >= _PREPARED_THUMBNAIL_CAP:
+                new_bytes += dest_conn.execute(
+                    f"SELECT COALESCE(SUM(thumbnail_bytes), 0) FROM src.photos WHERE path IN ({placeholders})",
+                    batch
+                ).fetchone()[0]
+                continue
+            rows = dest_conn.execute(
+                f"SELECT photo_path, thumbnail FROM src.photo_thumbnails WHERE photo_path IN ({placeholders})",
                 batch
-            ).fetchone()[0]
-            continue
-        rows = dest_conn.execute(
-            f"SELECT path, thumbnail FROM src.photos "
-            f"WHERE path IN ({placeholders}) AND thumbnail IS NOT NULL",
-            batch
-        ).fetchall()
-        prepared = [(path, _thumbnail_digest(thumb), _downsized_thumbnail(path, thumb, thumbnail_size))
-                    for path, thumb in rows]
-        dest_conn.executemany("INSERT INTO temp.viewer_export_thumbnails VALUES (?, ?, ?)", prepared)
-        # Release the read snapshots; nothing outside TEMP has been written.
-        dest_conn.commit()
-        new_bytes += sum(len(thumbnail) for _, _, thumbnail in prepared)
+            ).fetchall()
+            prepared = [(path, _thumbnail_digest(thumb), smaller) for (path, thumb), smaller
+                        in zip(rows, _downsized_thumbnails(pool, rows, thumbnail_size))]
+            dest_conn.executemany("INSERT INTO temp.viewer_export_thumbnails VALUES (?, ?, ?)", prepared)
+            # Release the read snapshots; nothing outside TEMP has been written.
+            dest_conn.commit()
+            new_bytes += sum(len(thumbnail) for _, _, thumbnail in prepared)
     return new_bytes
 
 
@@ -938,7 +1150,7 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     # Use intersection of src/dest columns to handle any schema skew gracefully
     src_photo_cols = [r[1] for r in dest_conn.execute("PRAGMA src.table_info(photos)").fetchall()]
     dest_photo_col_set = {r[1] for r in dest_conn.execute("PRAGMA main.table_info(photos)").fetchall()}
-    _STRIP_COLS = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail', 'path'}
+    _STRIP_COLS = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail_bytes', 'path'}
     # On-demand caches (VLM critique, caption) may be generated on the viewer
     # deployment itself, while the source scan DB keeps them NULL. COALESCE onto
     # the current destination value so a re-export never overwrites that
@@ -986,11 +1198,11 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
         if verbose:
             logger.info("  Updated metadata for existing photos")
 
-    # --- Insert new photos with stripped BLOBs and NULL thumbnail ---
+    # --- Insert new photos with stripped BLOBs; their thumbnails follow ---
     batch_size = _EXPORT_BATCH_SIZE
     if new_paths:
         common_photo_cols = [c for c in src_photo_cols if c in dest_photo_col_set]
-        _BLOB_STRIP = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail'}
+        _BLOB_STRIP = {'clip_embedding', 'raw_sharpness_variance', 'caption_embedding', 'thumbnail_bytes'}
         select_exprs = ', '.join(
             f"NULL AS {c}" if c in _BLOB_STRIP else c
             for c in common_photo_cols
@@ -1011,26 +1223,26 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
 
         # Thumbnails of new photos, prepared before the writer was reserved
         processed = 0
-        for i in range(0, len(new_paths), batch_size):
-            batch = new_paths[i:i + batch_size]
-            placeholders = ','.join('?' * len(batch))
-            rows = dest_conn.execute(
-                f"SELECT s.path, s.thumbnail, t.source_digest, t.thumbnail FROM src.photos s "
-                f"LEFT JOIN temp.viewer_export_thumbnails t ON t.path = s.path "
-                f"WHERE s.path IN ({placeholders}) AND s.thumbnail IS NOT NULL",
-                batch
-            ).fetchall()
-            updates = []
-            for path, thumb_bytes, digest, prepared in rows:
-                if prepared is None or digest != _thumbnail_digest(thumb_bytes):
-                    # New, or changed, since the thumbnails were prepared.
-                    prepared = _downsized_thumbnail(path, thumb_bytes, thumbnail_size)
-                updates.append((prepared, path))
-            processed += len(updates)
-            if updates:
-                dest_conn.executemany(
-                    "UPDATE main.photos SET thumbnail = ? WHERE path = ?", updates
-                )
+        with picture_pool() as pool:
+            for i in range(0, len(new_paths), batch_size):
+                batch = new_paths[i:i + batch_size]
+                placeholders = ','.join('?' * len(batch))
+                rows = dest_conn.execute(
+                    f"SELECT s.photo_path, s.thumbnail, t.source_digest, t.thumbnail FROM src.photo_thumbnails s "
+                    f"LEFT JOIN temp.viewer_export_thumbnails t ON t.path = s.photo_path "
+                    f"WHERE s.photo_path IN ({placeholders})",
+                    batch
+                ).fetchall()
+                updates, stale = {}, []
+                for path, thumb_bytes, digest, prepared in rows:
+                    if prepared is None or digest != _thumbnail_digest(thumb_bytes):
+                        # New, or changed, since the thumbnails were prepared.
+                        stale.append((path, thumb_bytes))
+                    updates[path] = prepared
+                for (path, _), smaller in zip(stale, _downsized_thumbnails(pool, stale, thumbnail_size)):
+                    updates[path] = smaller
+                processed += len(updates)
+                save_thumbnails(dest_conn, updates.items())
         if verbose:
             logger.info("    Processed %d thumbnails", processed)
 
@@ -1162,6 +1374,23 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
+    # Use the attached source snapshot for imported marks. Local viewer marks
+    # win even if the source changes its status or restores the original.
+    if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
+        dest_conn.execute(
+            "DELETE FROM main.photo_file_state WHERE viewer_imported = 1 "
+            "AND NOT EXISTS (SELECT 1 FROM src.photo_file_state s WHERE s.photo_path = main.photo_file_state.photo_path)"
+        )
+        dest_conn.execute(
+            "INSERT INTO main.photo_file_state (photo_path, state, changed_at, viewer_imported) "
+            "SELECT photo_path, state, changed_at, 1 FROM src.photo_file_state "
+            "WHERE photo_path IN (SELECT path FROM main.photos) "
+            "ON CONFLICT(photo_path) DO UPDATE SET state = excluded.state, changed_at = excluded.changed_at "
+            "WHERE photo_file_state.viewer_imported = 1"
+        )
+    if 'photo_file_state' in dest_tables:
+        reassign_removed_leads(dest_conn, gone_lead_paths(dest_conn, 'main'))
+
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
     # must not be copied (it would collide with the destination's own), so a row
@@ -1223,14 +1452,11 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     # the index still looked healthy. Mirror the photos delta into it: drop the
     # deleted paths, add the new ones from src (which keeps clip_embedding).
     from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
+    from db.vec import delete_vec_rows
     if HAS_SQLITE_VEC and 'photos_vec' in dest_tables:
         load_sqlite_vec(dest_conn)
         try:
-            for i in range(0, len(deleted_paths), batch_size):
-                chunk = deleted_paths[i:i + batch_size]
-                placeholders = ','.join('?' * len(chunk))
-                dest_conn.execute(
-                    f"DELETE FROM main.photos_vec WHERE path IN ({placeholders})", chunk)
+            delete_vec_rows(dest_conn, deleted_paths)
             for i in range(0, len(new_paths), batch_size):
                 chunk = new_paths[i:i + batch_size]
                 placeholders = ','.join('?' * len(chunk))
@@ -1242,8 +1468,7 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 if records:
                     # DELETE-then-INSERT (vec0 has no OR REPLACE/IGNORE); new
                     # paths are not yet in the index, so this is just an insert.
-                    dest_conn.execute(
-                        f"DELETE FROM main.photos_vec WHERE path IN ({placeholders})", chunk)
+                    delete_vec_rows(dest_conn, chunk)
                     dest_conn.executemany(
                         "INSERT INTO main.photos_vec (path, embedding) VALUES (?, ?)",
                         records)
@@ -1364,12 +1589,15 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
     output_disk_size = _database_disk_size(output_path) if os.path.exists(output_path) else 0
     _check_export_space(output_path, 3 * source_disk_size + output_disk_size)
     with _private_database_path(output_path, 'export') as staging_path:
-        with closing(sqlite3.connect(Path(source_db).resolve().as_uri() + '?mode=ro', uri=True)) as src_conn:
+        with closing(sqlite3.connect(read_only_uri(source_db), uri=True)) as src_conn:
             with closing(sqlite3.connect(staging_path)) as dst_conn:
                 if verbose:
                     logger.info("  Copying database...")
                 _sqlite_backup(src_conn, dst_conn, pages=-1)
-                _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose)
+        if upgrade_pending_at(staging_path):
+            upgrade_library(staging_path)
+        with closing(sqlite3.connect(staging_path)) as dst_conn:
+            _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db)
 
         # Check again before publishing: never open an alias of the source for writing.
         _check_export_paths(source_db, output_path)
@@ -1401,9 +1629,8 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
     return source_size, output_size
 
 
-def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
+def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
     """Sanitize only the private copy; the public destination is untouched here."""
-    from PIL import Image
     from db.keyword_hierarchy_sync import reset_viewer_hierarchy_authority
 
     reset_viewer_hierarchy_authority(dst_conn)
@@ -1444,6 +1671,11 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
         dst_conn.execute('DROP TRIGGER "' + trigger.replace('"', '""') + '"')
     if table_exists(dst_conn, 'organization_revisions'):
         dst_conn.execute("DELETE FROM organization_revisions WHERE kind='stack'")
+    if table_exists(dst_conn, 'photo_file_state'):
+        from db.schema import PHOTO_FILE_STATE_COLUMNS, _migrate_add_missing_columns
+        _migrate_add_missing_columns(dst_conn, 'photo_file_state', PHOTO_FILE_STATE_COLUMNS)
+        # A full copy starts with source-owned marks and no source-local detail.
+        dst_conn.execute('UPDATE photo_file_state SET moved_to = NULL, changed_by = NULL, viewer_imported = 1')
 
     # Drop source-private jobs, credentials, owner history, stacks and import receipts.
     # The destination builds its own import baselines below; incremental sync keeps
@@ -1480,7 +1712,7 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
 
     # Downsize photo thumbnails
     if verbose:
-        row = dst_conn.execute("SELECT COUNT(*) FROM photos WHERE thumbnail IS NOT NULL").fetchone()
+        row = dst_conn.execute("SELECT COUNT(*) FROM photo_thumbnails").fetchone()
         total = row[0]
         logger.info("  Downsizing %d thumbnails to %dpx...", total, thumbnail_size)
 
@@ -1490,40 +1722,39 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
     except ImportError:
         use_tqdm = False
 
-    batch_size = 500
-    offset = 0
+    # Pages follow the rowid: an OFFSET rescans, and path order reads rows at random.
+    batch_size = _EXPORT_BATCH_SIZE
+    last_rowid = -2 ** 63
+    processed = 0
     resized = 0
 
-    while True:
-        rows = dst_conn.execute(
-            "SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL LIMIT ? OFFSET ?",
-            (batch_size, offset)
-        ).fetchall()
-        if not rows:
-            break
+    with picture_pool() as pool:
+        while True:
+            rows = dst_conn.execute(
+                "SELECT rowid, photo_path, thumbnail FROM photo_thumbnails "
+                "WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                (last_rowid, batch_size)
+            ).fetchall()
+            if not rows:
+                break
+            last_rowid = rows[-1][0]
 
-        updates = []
-        for path, thumb_bytes in rows:
-            if thumb_bytes is None:
-                continue
-            try:
-                img = Image.open(BytesIO(thumb_bytes))
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), path))
+            updates = []
+            results = _downsize_batch(pool, [row[2] for row in rows], thumbnail_size)
+            for (_, path, _), smaller in zip(rows, results):
+                if isinstance(smaller, Exception):
+                    logger.warning('Skipping corrupt thumbnail for %s', path)
+                elif smaller:
+                    updates.append((path, smaller))
                     resized += 1
-            except (OSError, ValueError):
-                logger.warning('Skipping corrupt thumbnail for %s', path)
 
-        if updates:
-            dst_conn.executemany("UPDATE photos SET thumbnail = ? WHERE path = ?", updates)
-            dst_conn.commit()
+            if updates:
+                save_thumbnails(dst_conn, updates)
+                dst_conn.commit()
 
-        offset += batch_size
-        if verbose and not use_tqdm:
-            logger.info("    Processed %d thumbnails...", offset)
+            processed += len(rows)
+            if verbose and not use_tqdm:
+                logger.info("    Processed %d thumbnails...", processed)
 
     if verbose:
         logger.info("    Resized %d thumbnails", resized)
@@ -1534,38 +1765,21 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
         face_total = row[0]
         logger.info("  Downsizing %d face thumbnails...", face_total)
 
-    offset = 0
+    last_id = -2 ** 63
     face_resized = 0
 
-    while True:
-        rows = dst_conn.execute(
-            "SELECT id, face_thumbnail FROM faces WHERE face_thumbnail IS NOT NULL LIMIT ? OFFSET ?",
-            (batch_size, offset)
-        ).fetchall()
-        if not rows:
-            break
-
-        updates = []
-        for face_id, thumb_bytes in rows:
-            if thumb_bytes is None:
-                continue
-            try:
-                img = Image.open(BytesIO(thumb_bytes))
-                # Face thumbnails are small; only resize if larger than thumbnail_size
-                if max(img.size) > thumbnail_size:
-                    img.thumbnail((thumbnail_size, thumbnail_size), Image.Resampling.LANCZOS)
-                    buf = BytesIO()
-                    img.save(buf, format='JPEG', quality=80)
-                    updates.append((buf.getvalue(), face_id))
-                    face_resized += 1
-            except (OSError, ValueError):
-                logger.warning('Skipping corrupt face thumbnail %s', face_id)
-
-        if updates:
-            dst_conn.executemany("UPDATE faces SET face_thumbnail = ? WHERE id = ?", updates)
+    with picture_pool() as pool:
+        while True:
+            rows = dst_conn.execute(
+                "SELECT id, face_thumbnail FROM faces "
+                "WHERE id > ? AND face_thumbnail IS NOT NULL ORDER BY id LIMIT ?",
+                (last_id, batch_size)
+            ).fetchall()
+            if not rows:
+                break
+            last_id = rows[-1][0]
+            face_resized += _downsize_face_rows(dst_conn, pool, rows, thumbnail_size)
             dst_conn.commit()
-
-        offset += batch_size
 
     if verbose:
         logger.info("    Resized %d face thumbnails", face_resized)
@@ -1573,12 +1787,14 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose):
     # VACUUM + ANALYZE
     if verbose:
         logger.info("  Running VACUUM...")
-    dst_conn.execute("VACUUM")
+    # The export's space check counts VACUUM's temporary file on the output volume.
+    with _temp_files_beside(dst_conn):
+        dst_conn.execute("VACUUM")
     if verbose:
         logger.info("  Running ANALYZE...")
     dst_conn.execute("ANALYZE")
     dst_conn.commit()
-    _validate_viewer_copy(dst_conn)
+    _validate_viewer_copy(dst_conn, source_db)
 
 
 # Rows are claimed by the current blob format, not by "the column is NULL":
@@ -1662,7 +1878,7 @@ def repair_integer_columns(db_path='photo_scores_pro.db', verbose=True):
     only the offending columns of that row -- never one
     ``UPDATE ... WHERE typeof(col)='real'`` per column, for three reasons:
 
-    - `photos` stores `thumbnail`, `clip_embedding` and `histogram_data`
+    - `photos` stores `clip_embedding`, `caption_embedding` and `histogram_data`
       inline, so any scan of the table walks each row's BLOB overflow chain
       to reach columns declared after them (`star_rating`, `is_favorite`,
       `is_rejected`, `render_version`). Scanning per-column pays that cost

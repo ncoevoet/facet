@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { DefaultUrlSerializer, Router, TitleStrategy, provideRouter } from '@angular/router';
 import { Component, Provider, TemplateRef, signal, viewChild } from '@angular/core';
-import { NEVER, Subject, of } from 'rxjs';
+import { NEVER, Subject, firstValueFrom, of } from 'rxjs';
 import { App } from './app';
 import { I18nTitleStrategy } from './core/i18n-title.strategy';
 import { HeaderSlotService } from './core/services/header-slot.service';
@@ -23,6 +23,7 @@ import { By } from '@angular/platform-browser';
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from './core/services/keyboard-mapping.service';
+import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
 import { FEATURE_MARK } from './shared/pipes/mark-tone.pipe';
 
 @Component({ selector: 'app-navigation-fixture-page', template: '' })
@@ -66,7 +67,7 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
       App,
       { provide: Router, useValue: mockRouter },
       { provide: GalleryStore, useValue: mockStore },
-      { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(() => Promise.resolve()) } },
+      { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(() => Promise.resolve()) } },
       { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
       { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       { provide: CompareFiltersService, useValue: { selectedCategory: compareCategorySig } },
@@ -255,7 +256,7 @@ describe('App', () => {
           useValue: {
             identity: () => '0|', session: () => '0|',
             isAuthenticated: vi.fn(() => true),
-            checkStatus: vi.fn(() => Promise.resolve()),
+            loadStatus: vi.fn(() => Promise.resolve()),
             isEdition: vi.fn(() => edition),
           },
         },
@@ -337,20 +338,20 @@ describe('App', () => {
         const onAction = vi.fn(() => new Subject<void>());
         const open = vi.fn(() => ({ onAction }));
         const get = vi.fn((path: string) => of(path === '/updates/check' ? payload : {}));
-        const { app } = createApp('/', [
+        const { app, mockStore } = createApp('/', [
           {
             provide: AuthService,
             useValue: {
             identity: () => '0|', session: () => '0|',
               isAuthenticated: vi.fn(() => true),
-              checkStatus: vi.fn(() => Promise.resolve()),
+              loadStatus: vi.fn(() => Promise.resolve()),
               isEdition: vi.fn(() => edition),
             },
           },
           { provide: ApiService, useValue: { get, post: vi.fn(() => NEVER) } },
           { provide: MatSnackBar, useValue: { open } },
         ]);
-        return { app, get, open };
+        return { app, mockStore, get, open };
       }
 
       it('checks for a release when the app loads already in edition mode', async () => {
@@ -358,6 +359,15 @@ describe('App', () => {
         await app.ngOnInit();
         expect(get).toHaveBeenCalledWith('/updates/check');
         expect(open).toHaveBeenCalled();
+      });
+
+      it('reads the shared config and leaves the type counts to the pages that show them', async () => {
+        const { app, mockStore } = withStartup(AVAILABLE);
+        mockStore.loadConfig.mockClear();
+        mockStore.loadTypeCounts.mockClear();
+        await app.ngOnInit();
+        expect(mockStore.loadConfig).toHaveBeenCalledWith(expect.any(Function), { startup: true });
+        expect(mockStore.loadTypeCounts).not.toHaveBeenCalled();
       });
 
       it('never reaches the endpoint when the app loads outside edition mode', async () => {
@@ -382,7 +392,7 @@ describe('App', () => {
         providers: [
           { provide: Router, useValue: mockRouter },
           { provide: GalleryStore, useValue: { filters: signal({ ...DEFAULT_FILTERS }), persons: signal([]), selectionCount: signal(0), config: signal(null), types: signal([]), loadTypeCounts: vi.fn(), loadConfig: vi.fn(), viewFilterParams: signal({}), pinnedPaths: signal<string[] | null>(null) } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(false), hasFeature: () => false, isReadOnlyInstall: signal(isReadOnlyInstall), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(false), hasFeature: () => false, isReadOnlyInstall: signal(isReadOnlyInstall), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
@@ -407,10 +417,10 @@ describe('App', () => {
     });
   });
 
-  describe('scan button in the header', () => {
+  describe('scan button and My Taste badge in the header', () => {
     const TONAL = ['!bg-[var(--mat-sys-primary-container)]', '!text-[var(--mat-sys-on-primary-container)]'];
 
-    function render(canLaunch: boolean, launched = true) {
+    function render(canLaunch: boolean, launched = true, saved: number | null = 6) {
       const canLaunchSig = signal(canLaunch);
       const openLauncher = vi.fn(() => Promise.resolve(launched));
       const reloadPhotos = vi.fn(() => Promise.resolve());
@@ -426,8 +436,8 @@ describe('App', () => {
         providers: [
           provideRouter([]),
           { provide: GalleryStore, useValue: store },
-          { provide: ScanService, useValue: { canLaunch: canLaunchSig, openLauncher } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: ScanService, useValue: { canLaunch: canLaunchSig, openLauncher, status: signal({ progress: { phase: 'done', saved: saved ?? undefined } }) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(false), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(false), isInstallAdmin: signal(false), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
@@ -450,6 +460,16 @@ describe('App', () => {
       expect(desktop[0].closest('[data-workspace-navigation]')).not.toBeNull();
       for (const cls of TONAL) expect(desktop[0].classList.contains(cls)).toBe(true);
     });
+    it.each([
+      [57.4, I18N.gallery.my_taste_badge_tooltip],
+      [null, I18N.gallery.my_taste_badge_unmeasured],
+    ])('labels the My Taste badge for an accuracy of %s with %s', (cv_accuracy, key) => {
+      const { fixture, root, store } = render(false);
+      store.filters.update(f => ({ ...f, sort: 'learned_score' }));
+      (fixture.componentInstance as any).rankerStatus.set({ trained: true, comparison_count: 40, coverage: 1, cv_accuracy, baseline_accuracy: cv_accuracy });
+      fixture.detectChanges();
+      expect(root.querySelectorAll(`button[aria-label="${key}"]`)).toHaveLength(1);
+    });
     it('labels the button with the scan action (tooltip message and aria-label)', () => {
       const { fixture, buttons } = render(true);
       expect(buttons.length).toBe(1);
@@ -470,6 +490,25 @@ describe('App', () => {
       expect(store.loadTypeCounts).toHaveBeenCalled();
     });
 
+    it.each([[6, I18N.scan.added_plural], [1, I18N.scan.added], [0, I18N.scan.none_new]])('says what a finished scan added (%s saved)', async (saved, key) => {
+      const { fixture, buttons, store } = render(true, true, saved);
+      const open = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+      const translate = vi.spyOn(fixture.debugElement.injector.get(I18nService), 't');
+      buttons[0].click();
+      await vi.waitFor(() => expect(store.reloadPhotos).toHaveBeenCalledTimes(1));
+      expect(open).toHaveBeenCalledWith(key, '', { duration: 5000 });
+      if (saved > 0) expect(translate).toHaveBeenCalledWith(key, { count: saved });
+      else expect(translate).toHaveBeenCalledWith(key);
+    });
+
+    it('stays quiet when the finished job reported no count', async () => {
+      const { fixture, buttons, store } = render(true, true, null);
+      const open = vi.spyOn(fixture.debugElement.injector.get(MatSnackBar), 'open');
+      buttons[0].click();
+      await vi.waitFor(() => expect(store.reloadPhotos).toHaveBeenCalledTimes(1));
+      expect(open).not.toHaveBeenCalled();
+    });
+
     it('reloads nothing when the launcher is dismissed', async () => {
       const { fixture, buttons, store, openLauncher } = render(true, false);
       await fixture.whenStable();
@@ -487,6 +526,25 @@ describe('App', () => {
   });
 
   describe('account configuration', () => {
+    it('waits for the confirmed session before loading configuration on direct navigation', async () => {
+      const status = new Subject<void>();
+      const loadStatus = vi.fn(() => firstValueFrom(status));
+      const { app, mockStore } = createApp('/culling', [
+        { provide: AuthService, useValue: {
+          loadStatus, status: signal(null), session: () => '0|',
+          hasFeature: () => false, isMultiUser: () => false, isEdition: () => false,
+          editionPasswordRequired: () => false, loginPasswordRequired: () => false,
+        } },
+      ]);
+
+      void app.ngOnInit();
+      await vi.waitFor(() => expect(loadStatus).toHaveBeenCalledTimes(1));
+      expect(mockStore.loadConfig).not.toHaveBeenCalled();
+
+      status.next();
+      await vi.waitFor(() => expect(mockStore.loadConfig).toHaveBeenCalledTimes(1));
+    });
+
     it('refreshes when another account with the same role loads through a pending status', () => {
       const alice: AuthStatus = {
         authenticated: true, multi_user: true, edition_enabled: true,
@@ -520,7 +578,7 @@ describe('App', () => {
         TestBed.resetTestingModule();
         const { app, mockRouter } = createApp(url, [
           { provide: Router, useValue: { url, events: NEVER, navigate: vi.fn(), config } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(true)) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(true)) } },
         ]);
         await (app as any).lockEdition();
         return { app, router: TestBed.inject(Router) as unknown as { navigate: ReturnType<typeof vi.fn> }, mockRouter };
@@ -535,7 +593,7 @@ describe('App', () => {
       const { app } = createApp('/compare', [
         { provide: Router, useValue: router },
         { provide: MatSnackBar, useValue: snackBar },
-        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), checkStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(false)) } },
+        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: vi.fn(() => true), loadStatus: vi.fn(), dropEdition: vi.fn(() => Promise.resolve(false)) } },
       ]);
       await (app as unknown as { lockEdition: () => Promise<void> }).lockEdition();
       expect(router.navigate).not.toHaveBeenCalled();
@@ -554,7 +612,7 @@ describe('App', () => {
           { provide: TitleStrategy, useExisting: I18nTitleStrategy },
           { provide: GalleryStore, useValue: { filters: signal({ ...DEFAULT_FILTERS }), galleryMode: signal('grid'), persons: signal([]), selectionCount: signal(0), config: signal(null), types: signal([]), total: signal(0), photoTotal: signal(0), loadTypeCounts: vi.fn(() => Promise.resolve()), loadConfig: vi.fn(), viewFilterParams: signal({}), activeFilterCount: signal(0), filterDrawerOpen: signal(false), hiddenFiltersStash: signal(null), collapseStacks: signal(true), toggleStackCollapse: vi.fn(), slideshowActive: signal(false), pinnedPaths: signal<string[] | null>(null), setFilterDrawerOpen: vi.fn(), updateFilter: vi.fn(), resetFilters: vi.fn(), restoreHidden: vi.fn(), showAllHidden: vi.fn(), reviewProgressVisible: signal(true), setReviewProgressVisible: vi.fn(), notifyOrganizationRestored: vi.fn() } },
           { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn() } },
-          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(edition), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(multiUser), isSuperadmin: signal(superadmin), isInstallAdmin: signal(multiUser ? superadmin : edition), loginPasswordRequired: signal(false), checkStatus: vi.fn(() => Promise.resolve()) } },
+          { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: signal(true), isReadOnlyInstall: signal(false), features: signal({}), user: signal(null), logout: vi.fn(), isEdition: signal(edition), status: signal(null), editionPasswordRequired: signal(false), isMultiUser: signal(multiUser), isSuperadmin: signal(superadmin), isInstallAdmin: signal(multiUser ? superadmin : edition), loginPasswordRequired: signal(false), loadStatus: vi.fn(() => Promise.resolve()) } },
           { provide: I18nService, useValue: { isLoaded: () => true, load: vi.fn(() => Promise.resolve()), loadLanguages: vi.fn(() => Promise.resolve()), languages: signal([]), t: vi.fn((k: string) => k), translations: signal({}) } },
           { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
           { provide: CompareFiltersService, useValue: { selectedCategory: signal('') } },
@@ -834,6 +892,17 @@ describe('App', () => {
         expect(label(root, I18N.persons.merge_suggestions)).toBeNull();
       });
 
+      it('lets a read-only user switch hidden people off again, and offers the button for nothing else', async () => {
+        const { fixture, root } = await open('/persons', false);
+        expect(button(root, I18N.persons.show_hidden)).toBeNull();
+        const filters = TestBed.inject(PersonsFiltersService);
+        filters.showHidden.set(true); fixture.detectChanges();
+        expect(button(root, I18N.manage_persons.new_person)).toBeNull();
+        button(root, I18N.persons.show_hidden).click(); fixture.detectChanges();
+        expect(filters.showHidden()).toBe(false);
+        expect(button(root, I18N.persons.show_hidden)).toBeNull();
+      });
+
       it('keeps the capsules refresh button icon-only', async () => {
         const { root } = await open('/capsules');
         expect(label(root, I18N.capsules.regenerate)).toBeNull();
@@ -923,6 +992,24 @@ describe('App', () => {
       expect(sub.some(l => l.includes(I18N.ui.theme))).toBe(true);
     });
 
+    it('toggles the photo source information from Display', () => {
+      try {
+        const { fixture, root } = render(false);
+        const preferences = TestBed.inject(PhotoReadoutPreferences);
+        const item = () => openSubmenu(fixture, openUserMenu(fixture, root), I18N.ui.display_menu)
+          .find(i => i.textContent!.includes(I18N.photo_detail.rendition.show_info))!;
+        const toggle = item();
+        expect(toggle.getAttribute('role')).toBe('menuitemcheckbox');
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+        toggle.click(); fixture.detectChanges();
+        expect(preferences.visible()).toBe(false);
+        expect(localStorage.getItem(PHOTO_READOUT_KEY)).toBe('false');
+        expect(item().getAttribute('aria-checked')).toBe('false');
+      } finally {
+        localStorage.removeItem(PHOTO_READOUT_KEY);
+      }
+    });
+
     it.each([[true, false, false, true], [false, false, false, false],
       [true, true, false, false], [true, true, true, true]])(
       'limits diagnostics menu to installation administrators (%s/%s/%s)', (edition, multi, admin, visible) => {
@@ -1005,11 +1092,11 @@ describe('App', () => {
       expect(write).toHaveBeenCalledWith('Facet 1.28.0');
     });
 
-    it('confirms nothing when neither the clipboard nor the fallback copy works', async () => {
+    it('reports the failure when neither the clipboard nor the fallback copy works', async () => {
       Object.defineProperty(document, 'execCommand', { value: vi.fn(() => false), configurable: true });
       const { open } = await copy({ version: '1.28.0' }, vi.fn(() => Promise.reject(new Error('denied'))));
       expect(document.execCommand).toHaveBeenCalledWith('copy');
-      expect(open).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledWith(I18N.ui.copy_failed, '', { duration: 3000 });
     });
 
     it('does nothing before the config has loaded', async () => {

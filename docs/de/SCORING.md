@@ -94,6 +94,8 @@ Beispiel: `sports` (Priorität 71) trägt `shutter_speed_max: 0.02`. Eine Tanzau
 
 **Bereits vorhandene Fotos behalten ihre Tags.** Eine Vokabularänderung wirkt nur auf neues Tagging; führen Sie `python facet.py --recompute-tags` aus, um sie auf die Bibliothek anzuwenden.
 
+**Bei `legacy` und `8gb` entscheiden nur die zwei stärksten Tags über die Kategorie.** CLIP sortiert die Tags eines Fotos nach Ähnlichkeit und füllt die Liste bis `max_tags` auf; die letzten sind daher oft unsichere Vermutungen. Für Suche und Filter bleiben alle erhalten, aber `required_tags` und `excluded_tags` betrachten nur die ersten zwei. Tags eines Vision-Modells und des SigLIP-2-Taggers zählen wie bisher alle. Fotos, die vor dieser Regel getaggt wurden, behalten ihre Kategorie, bis Sie `python facet.py --recompute-tags` und danach `python facet.py --recompute-average` ausführen; bei diesen Profilen liest keiner der beiden Befehle die Fotodateien.
+
 ### Die globale Priorität neu ordnen
 
 Sie können die globale Priorität im Viewer neu ordnen (Bearbeitungsmodus). Die Neuordnung tauscht die vorhandenen Prioritätswerte zwischen Kategorien, statt neu zu nummerieren, sodass die Zahlen in der obigen Tabelle aussagekräftig bleiben. `default` (Priorität 999) bleibt immer am Ende. Jeder Schreibvorgang legt zuerst eine zeitgestempelte Kopie `.backup.<timestamp>` von `scoring_config.json` an.
@@ -230,11 +232,13 @@ Vier aus der BiRefNet-Motivsegmentierung abgeleitete Dimensionen:
 
 Verwenden Sie `subject_sharpness_percent` und `bg_separation_percent` für Porträts/Wildtiere; `subject_prominence_percent` für Makro.
 
+**Drittel-Platzierung.** Bei Fotos ohne Gesicht suchen sowohl Scans mit einem Durchlauf als auch mit mehreren Durchläufen anhand der Bildkanten nach einem Motiv. Erfüllt keine Kontur die Kriterien, liegt der regelbasierte Kompositionswert standardmäßig bei 7 und `power_point_score` bleibt NULL. Diese Prüfung läuft unabhängig von BiRefNet.
+
 **Kein Motiv, keine Zahl.** Wird kein Motiv gefunden, werden `subject_sharpness`, `subject_placement` und `bg_separation` als NULL gespeichert (ebenso `power_point_score`, wenn es keinen Motivrahmen gibt), `subject_prominence` ist 0.0 und `subject_bbox` NULL.
 
 - Die Bereichsfilter der Galerie überspringen ein NULL (`min_subject_sharpness=0` liefert kein Foto ohne Motiv). Statistiken lassen es bei Mittelwerten weg, und die Oberfläche zeigt es als fehlend.
 - NULL-Salienzwerte folgen der obigen Regel für fehlende Werte; die ausgelieferten Gewichte bleiben unverändert.
-- Frühere Versionen speicherten eine neutrale 5.0. Bestehende Zeilen behalten sie, bis `--recompute-saliency` und `--recompute-composition-cpu` sie umschreiben.
+- Frühere Versionen speicherten eine neutrale 5.0. Bestehende Zeilen behalten sie, bis `--recompute-saliency` sie umschreibt; bei `power_point_score` löscht `--backfill-composition` sie, außer bei einem Foto, das seither ein `--pass`-Lauf aktualisiert hat: Es behält sie bis zu einem vollständigen erneuten Scan.
 
 **Wenn die Salienz fehlschlägt**, wird nichts geschrieben; Facet speichert nie eine neutrale Zahl für ein fehlgeschlagenes Ergebnis. Ein nie bewertetes Foto behält NULL in allen fünf Salienz-Spalten (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), wie ein Foto, das gescannt wurde, bevor es die Salienz gab. Regeln für Wiederholung und Batchgröße: [Motiv-Salienz](COMMANDS.md#motiv-salienz).
 

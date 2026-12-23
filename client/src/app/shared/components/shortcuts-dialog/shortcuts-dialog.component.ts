@@ -66,6 +66,16 @@ export class ShortcutsDialogComponent {
       ],
     },
     {
+      titleKey: this.I18N.shortcuts.section_slideshow,
+      rows: [
+        { keys: ['Space'], labelKey: this.I18N.shortcuts.play_pause },
+        { keys: ['←'], labelKey: this.I18N.slideshow.prev },
+        { keys: ['→'], labelKey: this.I18N.slideshow.next },
+        { keys: ['F'], labelKey: this.I18N.slideshow.fullscreen },
+        { keys: ['Esc'], labelKey: this.I18N.slideshow.close },
+      ],
+    },
+    {
       titleKey: 'shortcuts.section_global',
       rows: [
         { keys: ['?'], labelKey: 'shortcuts.show_help' },

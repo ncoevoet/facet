@@ -57,6 +57,7 @@ if ($smi -and -not $Cpu) {
 $torchSpec = if ($legacy) { @('torch==2.6.0', 'torchvision==0.21.0') } else { @('torch==2.11.0', 'torchvision==0.26.0') }
 $locks = if ($legacy) { @('requirements.legacy.lock.txt', 'requirements.legacy.restricted.lock.txt') } `
     else { @('requirements.lock.txt', 'requirements.restricted.lock.txt') }
+if ($variant -eq 'cpu') { $locks += 'requirements.cpu.txt' }   # OpenVINO, for the subject detection
 Step "PyTorch ($variant, $($torchSpec[0]))"
 & $FacetUv pip install --python $FacetPython @torchSpec --index-url "https://download.pytorch.org/whl/$variant"
 if ($LASTEXITCODE) { throw 'torch install failed' }
@@ -69,8 +70,7 @@ $constraint = Join-Path $env:TEMP 'facet-torch-constraint.txt'
 Set-Content $constraint $held -Encoding ascii
 
 Step "Facet dependencies ($($locks -join ' + '))"
-& $FacetUv pip install --python $FacetPython -c $constraint `
-    -r (Join-Path $FacetApp $locks[0]) -r (Join-Path $FacetApp $locks[1])
+& $FacetUv pip install --python $FacetPython -c $constraint @($locks | ForEach-Object { '-r'; Join-Path $FacetApp $_ })
 if ($LASTEXITCODE) { throw 'dependency install failed' }
 
 if ($variant -ne 'cpu' -and $ortGpu) {
@@ -82,17 +82,23 @@ if ($variant -ne 'cpu' -and $ortGpu) {
 }
 
 # ExifTool for Windows, the version the Docker image pins (must stay >= 13.28: 13.23-13.27
-# corrupt darktable XMP sidecars). exiftool.org keeps only the latest release, so take the
-# SourceForge archive and pin its hash (MD5 matches SourceForge's published 1ebe3c5b...).
-$exifVersion = '13.55'
-$exifSha256  = '9FADAF5221DCB07A5D018E21C8529E257917D2FAD1FDFC8E64855C4FB73293DF'
+# corrupt darktable XMP sidecars). exiftool.org keeps only the latest release and SourceForge only the
+# last ten or so, so bump this pin before SourceForge drops it (SHA-256 from exiftool.org's checksums.txt).
+$exifVersion = '13.69'
+$exifSha256  = '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04'
 $exifExe = Join-Path $FacetExifTool 'exiftool.exe'
 if (-not (Test-Path $exifExe) -or ((& $exifExe -ver) -ne $exifVersion)) {
     Step "ExifTool $exifVersion"
     $zip = Join-Path $env:TEMP "exiftool-${exifVersion}_64.zip"
-    Invoke-WebRequest "https://sourceforge.net/projects/exiftool/files/exiftool-${exifVersion}_64.zip/download" `
-        -OutFile $zip -UseBasicParsing -UserAgent 'Wget'
-    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $exifSha256) { Remove-Item $zip; throw 'ExifTool download failed its checksum' }
+    # A SourceForge mirror sometimes answers 200 with another file: fetch it again.
+    foreach ($attempt in 1..3) {
+        Invoke-WebRequest "https://sourceforge.net/projects/exiftool/files/exiftool-${exifVersion}_64.zip/download" `
+            -OutFile $zip -UseBasicParsing -UserAgent 'Wget'
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -eq $exifSha256) { break }
+        Remove-Item $zip
+        if ($attempt -eq 3) { throw 'ExifTool download failed its checksum' }
+        Start-Sleep -Seconds 5
+    }
     $unpack = Join-Path $env:TEMP "exiftool-$exifVersion"
     if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
     Expand-Archive $zip $unpack

@@ -7,6 +7,7 @@ Replaces Flask viewer — serves JSON API + Angular static files.
 import logging
 import math
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -18,6 +19,8 @@ from typing import cast
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
+
+import library_telemetry  # noqa: E402,F401  (before any library that reads these variables)
 
 # scikit-image 0.26 deprecated SimilarityTransform.estimate() but InsightFace
 # 0.7.3 still calls it. Drop once upstream ships a fix.
@@ -31,7 +34,7 @@ from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.exception_handlers import http_exception_handler  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 from starlette.datastructures import Headers as StarletteHeaders  # noqa: E402
@@ -49,6 +52,10 @@ CONFIGURE_LOGGING_ENV = "FACET_VIEWER_CONFIGURE_LOGGING"
 # that is reachable beyond this machine from one bound to loopback. Absent when
 # the app was started by uvicorn directly (``uvicorn api:create_app --factory``).
 BIND_HOST_ENV = "FACET_VIEWER_BIND_HOST"
+
+# A script, style or bundled image whose name holds the hash of its content (`outputHashing: all`):
+# another content means another name. Fonts and icons keep fixed names, so they are not in it.
+HASHED_BUILD_FILE = re.compile(r"^(?:[^/]+-[\w-]{8}\.(?:js|css)|media/[^/]+-[\w-]{8}\.\w+)$")
 
 
 def configure_logging():
@@ -446,7 +453,7 @@ async def lifespan(app: FastAPI):
     # Pre-compute capsules in a background thread so first visitor gets instant results.
     # Only an open install can use it: the pass runs with no user, and on a protected one
     # that sees nothing (get_visibility_clause), so it would be a full scan for an empty list.
-    from api.config import _FULL_CONFIG
+    from api.config import _FULL_CONFIG, config_number
     from api.db_helpers import is_access_controlled_install
     if (_FULL_CONFIG.get("viewer", {}).get("features", {}).get("show_capsules", True)
             and not is_access_controlled_install()):
@@ -459,12 +466,10 @@ async def lifespan(app: FastAPI):
                 if index_build.wait() == INTERRUPTED:
                     return
                 from api.database import get_db_connection
-                from api.routers.capsules import _set_cached_capsules
-                from analyzers.capsule_generator import generate_all_capsules
+                from api.routers.capsules import _build_capsules
                 conn = get_db_connection()
                 try:
-                    capsules = generate_all_capsules(conn, config=_FULL_CONFIG)
-                    _set_cached_capsules(None, capsules)
+                    capsules = _build_capsules(conn, None)
                     logger.info("Pre-computed %d capsules on startup", len(capsules))
                 finally:
                     conn.close()
@@ -474,7 +479,7 @@ async def lifespan(app: FastAPI):
 
     # WAL checkpoint thread — periodically truncates the WAL to keep it from
     # ballooning on long-running deployments. Skip if interval <= 0.
-    wal_minutes = int(_FULL_CONFIG.get("performance", {}).get("wal_checkpoint_minutes", 30))
+    wal_minutes = int(config_number(_FULL_CONFIG.get("performance", {}) or {}, "wal_checkpoint_minutes", default=30, name="performance.wal_checkpoint_minutes"))
     wal_stop = None
     wal_thread = None
     if wal_minutes > 0:
@@ -499,6 +504,9 @@ async def lifespan(app: FastAPI):
         wal_thread.start()
         logger.info("WAL checkpoint thread enabled (every %d min)", wal_minutes)
 
+    from api.model_cache import start_idle_model_release
+    end_idle_model_release = start_idle_model_release()
+
     # Expose the WAL thread reference so /metrics can report whether it died.
     app.state.wal_thread = wal_thread
 
@@ -515,6 +523,7 @@ async def lifespan(app: FastAPI):
     # First: the index build holds the write lock for minutes per index, which every
     # shutdown step below that writes (rating flush, checkpoint) would wait on.
     index_build.stop(INDEX_BUILD_STOP_TIMEOUT_SECONDS)
+    end_idle_model_release()
     if wal_stop is not None:
         wal_stop.set()
     if wal_thread is not None:
@@ -533,6 +542,9 @@ async def lifespan(app: FastAPI):
     # commits the .db file alone does not have.
     from api.change_token import close_change_token_sentinels
     close_change_token_sentinels()
+    # Same reason: the image routes' idle read-only connections.
+    from api.read_pool import close_read_pool
+    close_read_pool()
     # Disarm any ranker retrain waiting out its idle window: starting a
     # multi-minute train as the process goes away helps nobody, and the pending
     # counter is persisted, so the comparisons survive to trigger the next one.
@@ -585,7 +597,7 @@ def create_app() -> FastAPI:
         dependencies=[Depends(warm_schema_caches)],
     )
 
-    from api.config import _FULL_CONFIG
+    from api.config import _FULL_CONFIG, config_number
 
     # Install the licensing policy for this server. set_policy is in-process only;
     # spawned facet.py children inherit commercial mode through
@@ -608,9 +620,22 @@ def create_app() -> FastAPI:
                        exempt_paths=(IMPORT_ROUTE, LIGHTROOM_IMPORT_ROUTE, DAV_PREFIX),
                        exempt_prefixes=(DAV_PREFIX + "/",))
 
+    # Inside every BaseHTTPMiddleware below: each re-sends the body as a stream of unknown
+    # length, which would hide a small answer from the size floor.
+    from api import compression
+    from api.agent import MCP_PATH
+    if compression.COMPRESSION_AVAILABLE:
+        app.add_middleware(compression.CompressionMiddleware, exempt_prefixes=(DAV_PREFIX, MCP_PATH))
+    else:
+        logger.warning("Responses are sent uncompressed: starlette is older than 1.5.0; "
+                       "run `pip install -U fastapi starlette`")
+
+    from api.library_upgrade import LibraryUpgradeGate
+    app.add_middleware(LibraryUpgradeGate)
+
     # Request logging middleware — requests slower than the configured
     # threshold (performance.slow_request_ms) are logged at WARNING.
-    slow_request_ms = int(_FULL_CONFIG.get("performance", {}).get("slow_request_ms", 1000))
+    slow_request_ms = int(config_number(_FULL_CONFIG.get("performance", {}) or {}, "slow_request_ms", default=1000, name="performance.slow_request_ms"))
     app.add_middleware(RequestLoggingMiddleware, slow_request_ms=slow_request_ms)
 
     # CORS middleware — origins from scoring_config.json viewer.allowed_origins
@@ -752,6 +777,7 @@ def create_app() -> FastAPI:
     # An install upgraded without re-running `pip install -r requirements.txt` has no
     # `mcp` package: leave the feature off instead of failing to start the viewer.
     from api.config import set_mcp_available
+    agent_paths: tuple[str, ...] = ()
     try:
         from api.agent.bridge import TabRegistry
         from api.agent.server import mount_agent
@@ -767,6 +793,12 @@ def create_app() -> FastAPI:
         app.include_router(mcp_bridge_router)
         app.include_router(mcp_inpage_router)
         app.state.mcp_session_manager = mount_agent(app)
+        agent_paths = (MCP_PATH,)
+
+    # Outermost, so nothing answers before it: the macOS app's key (see api/access_key.py).
+    from api.access_key import ACCESS_KEY_ENV, AccessKeyGate
+    if os.environ.get(ACCESS_KEY_ENV):
+        app.add_middleware(AccessKeyGate, key=os.environ[ACCESS_KEY_ENV], open_paths=agent_paths)
 
     # Check for plaintext passwords at startup
     from api.auth import check_legacy_password_warnings
@@ -790,25 +822,33 @@ def create_app() -> FastAPI:
             {'ngsw-worker.js', 'ngsw.json', 'safety-worker.js', 'worker-basic.min.js', 'index.html'}
         )
 
-        def _serve_spa_file(file_path):
-            headers = {'Cache-Control': 'no-cache'} if os.path.basename(file_path) in spa_no_cache_files else None
-            return FileResponse(file_path, headers=headers)
+        spa_files = StaticFiles(directory=client_dist)
+
+        def _serve_spa_file(file_path, request):
+            """The file with its cache rule, or 304 when the browser already holds it."""
+            response = spa_files.file_response(file_path, os.stat(file_path), request.scope)
+            name = os.path.basename(file_path)
+            if name in spa_no_cache_files:
+                response.headers['Cache-Control'] = 'no-cache'
+            elif HASHED_BUILD_FILE.search(os.path.relpath(file_path, client_dist_real).replace(os.sep, '/')):
+                response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+            return response
 
         # Serve static assets (JS, CSS, images) from the dist directory
         app.mount("/assets", StaticFiles(directory=os.path.join(client_dist, "assets")), name="assets") if os.path.isdir(os.path.join(client_dist, "assets")) else None
 
         # SPA catch-all: return index.html for any non-API route
         @app.get("/{path:path}", include_in_schema=False)
-        async def spa_fallback(path: str):
+        async def spa_fallback(path: str, request: Request):
             if path == "api" or path.startswith("api/"):
                 raise HTTPException(status_code=404)
             # Serve static files if they exist (JS chunks, CSS, etc.)
             resolved = os.path.realpath(os.path.join(client_dist, path))
             if not resolved.startswith(client_dist_real + os.sep):
-                return _serve_spa_file(index_html)
+                return _serve_spa_file(index_html, request)
             if os.path.isfile(resolved):
-                return _serve_spa_file(resolved)
+                return _serve_spa_file(resolved, request)
             # Otherwise return index.html for client-side routing
-            return _serve_spa_file(index_html)
+            return _serve_spa_file(index_html, request)
 
     return app

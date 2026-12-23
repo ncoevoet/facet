@@ -16,7 +16,7 @@ from api.auth import CurrentUser, get_optional_user
 from api.database import get_async_db
 from api.db_helpers import (
     build_photo_select_columns, sanitize_float_values,
-    get_visibility_clause, get_photos_from_clause,
+    get_on_disk_visibility_clause, get_photos_from_clause,
     split_photo_tags, attach_person_data_async, format_date,
 )
 from api.models.albums import MemoriesCheckResponse, MemoriesResponse
@@ -68,7 +68,7 @@ async def check_memories(
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
             from_clause, from_params = get_photos_from_clause(user_id)
 
             query = f"""
@@ -85,11 +85,13 @@ async def check_memories(
             await cur.close()
             return {'has_memories': row is not None}
 
+    # A database error is not folded into has_memories=false: a busy/damaged
+    # database answers a server error like get_memories does on the same error.
+    # The client keeps the Memories surface hidden on a failed check without a
+    # toast. The global handler logs the fault -- logging it here as well wrote
+    # every database error twice.
     except HTTPException:
         raise
-    except sqlite3.Error:
-        logger.exception("Failed to check memories")
-        return {'has_memories': False}
 
 
 @router.get(
@@ -124,7 +126,7 @@ async def get_memories(
     try:
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
 
             select_cols = build_photo_select_columns(conn=None, user_id=user_id)
 

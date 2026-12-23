@@ -24,7 +24,8 @@ from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
 from api.auth import EDITION_PASSWORD_KEY, CurrentUser, _is_open_install, _match_password_generations, _trusted_local_editing_enabled, create_access_token, decode_access_token, require_edition, require_scan_access, scan_access_refusal, scan_feature_enabled, trusted_local_for
-from api.config import VIEWER_CONFIG, FACET_SCRIPT, _CONFIG_PATH, get_all_scan_directories, get_user_directories, invalidate_stats_cache, is_multi_user_enabled, server_scoring_config, _photo_types_cache
+from api.config import VIEWER_CONFIG, FACET_SCRIPT, _CONFIG_PATH, get_all_scan_directories, get_user_directories, invalidate_stats_cache, is_multi_user_enabled, server_scoring_config, _photo_types_cache, _photo_types_lock
+from api.model_cache import release_models_for_scan
 from api.models.scan import (
     ScanRunHistoryResponse,
     ScanJobRecordResponse,
@@ -133,6 +134,24 @@ def _cross_process_job_env():
     return child_process_env({JOB_ORIGIN_ENV_VAR: JOB_ORIGIN_VIEWER})
 
 
+def _record_stopped_scan(proc):
+    """Close the records of a scan that ended on a requested Stop.
+
+    Runs before the viewer reports the scan as over, so the next one finds them
+    closed. Never raises: the reader still has to publish the exit.
+    """
+    with _scan_lock:
+        if _scan_state.get('process') is not proc or not _scan_state.get('cancel_requested'):
+            return
+        job_id, started_at = _scan_state['job_id'], _scan_state['started_at']
+    from db.connection import DEFAULT_DB_PATH
+    from processing.scan_state import interrupt_stopped_job
+    try:
+        interrupt_stopped_job(DEFAULT_DB_PATH, job_id, started_at)
+    except Exception:
+        logger.exception('Could not record that the scan was stopped')
+
+
 def _read_scan_output(proc, cleanup=None, on_exit=None):
     """Background thread to read subprocess output.
 
@@ -151,12 +170,14 @@ def _read_scan_output(proc, cleanup=None, on_exit=None):
                 else:
                     _scan_state['output_lines'].append(line)
         proc.wait()
+        _record_stopped_scan(proc)
         with _scan_lock:
             if _scan_state.get('process') is not proc:
                 return
             _scan_state['exit_code'] = proc.returncode
             _scan_state['running'] = False
-        _photo_types_cache['expires'] = 0
+        with _photo_types_lock:
+            _photo_types_cache['data'].clear()
         invalidate_stats_cache()
     finally:
         try:
@@ -206,6 +227,8 @@ def _spawn_scan(cmd, directories, cleanup=None, *, kind=JOB_KIND_SCAN, job_id=No
     from processing.scan_state import VIEWER_JOB_ID_ENV
     env[VIEWER_JOB_ID_ENV] = job_id
     ready = threading.Event()
+    release_models_for_scan()
+    started_at = time.time()  # Before the spawn: no record of this scan can be older.
     proc = None
 
     def observe():
@@ -239,7 +262,7 @@ def _spawn_scan(cmd, directories, cleanup=None, *, kind=JOB_KIND_SCAN, job_id=No
             logger.warning('Could not close scan input after accepted spawn')
         _scan_state.update(
             running=True, kind=kind, process=proc,
-            output_lines=deque(maxlen=500), started_at=time.time(), directories=directories,
+            output_lines=deque(maxlen=500), started_at=started_at, directories=directories,
             exit_code=None, progress=None, scope=None, job_id=job_id, cancel_requested=False,
         )
         return {
@@ -637,7 +660,7 @@ def _project_scan_runs(conn, rows):
         # of this overview and bounds the number of stage groups.
         stages = conn.execute(
             "SELECT scan_run_id, CASE WHEN stage IN "
-            "('load','decode_timeout','score','save','composition','embedding') "
+            "('load','decode_timeout','score','save','composition','embedding','gpu_thread') "
             "THEN stage ELSE 'other' END AS stage, COUNT(*) AS count "
             f'FROM scan_failures WHERE scan_run_id IN ({placeholders}) '
             'GROUP BY scan_run_id, 2 ORDER BY scan_run_id DESC, stage', ids,
@@ -763,6 +786,7 @@ def _build_scan_snapshot(lines: int) -> dict:
             'directories': _scan_state['directories'],
             'output': output_lines,
             'elapsed_seconds': elapsed,
+            'started_at': _scan_state['started_at'],
             'exit_code': _scan_state['exit_code'],
             'progress': _scan_state.get('progress'),
             'job_id': _scan_state.get('job_id'),

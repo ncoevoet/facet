@@ -160,6 +160,26 @@ class TestDirectPathRunsTheGateOnlyWhenNeeded:
         assert len(calls) == 1
         assert result['suggest_changes'] is True
 
+    def test_each_compared_photo_is_read_once_for_the_fit_and_the_gate(self, tmp_path, monkeypatch):
+        import sqlite3
+        db = build_db(str(tmp_path / 'signal.db'), n_decisive=150, seed=7, agree=0.85)
+        with sqlite3.connect(db) as conn:  # a photo compared twice is still read once
+            conn.execute("INSERT INTO comparisons (photo_a_path, photo_b_path, winner, category, source) "
+                         "VALUES ('/g/p0000.jpg', '/g/p0002.jpg', 'a', 'portrait', 'vote')")
+        reads, read = [], WeightOptimizer._read_comparison_data
+        monkeypatch.setattr(WeightOptimizer, '_read_comparison_data',
+                            lambda self, *args: reads.append(1) or read(self, *args))
+        rows, vector = [], WeightOptimizer._metric_vector
+        monkeypatch.setattr(WeightOptimizer, '_metric_vector',
+                            lambda self, row, *args, **kwargs: rows.append(row) or vector(self, row, *args, **kwargs))
+        result = _optimizer(db).optimize_weights_direct(category='portrait', min_comparisons=30)
+        assert len(reads) == 1
+        compared = {c[side] for c in result['per_comparison'] for side in ('photo_a', 'photo_b')}
+        assert len(compared) == 2 * len(result['per_comparison']) - 2
+        assert sorted(r['path'] for r in rows) == sorted(compared)
+        assert not any('thumbnail' in r for r in rows) and all('histogram_data' in r for r in rows)
+        assert result['gate'] == _optimizer(db).optimize_weights_with_cv(category='portrait', min_comparisons=30)
+
 
 class TestDecisiveGuards:
     """(7) Ties carry no ranking evidence, so they do not count toward the minimum."""
@@ -188,7 +208,7 @@ class TestPhotoGroupedFolds:
     def test_component_folds_keep_every_pair_testable(self):
         photo_a = np.array([f'a{i}' for i in range(40)])
         photo_b = np.array([f'b{i}' for i in range(40)])
-        fold_a, fold_b, k = wo._photo_folds(photo_a, photo_b, 5)
+        fold_a, fold_b, k = wo.photo_folds(photo_a, photo_b, 5)
         assert k == 5
         assert (fold_a == fold_b).all()  # a component never straddles folds
         self._assert_disjoint(photo_a, photo_b, fold_a, fold_b, k)
@@ -198,21 +218,21 @@ class TestPhotoGroupedFolds:
         idx = np.array([rng.choice(30, size=2, replace=False) for _ in range(120)])
         photo_a = np.array([f'p{i}' for i in idx[:, 0]])
         photo_b = np.array([f'p{i}' for i in idx[:, 1]])
-        fold_a, fold_b, k = wo._photo_folds(photo_a, photo_b, 5)
+        fold_a, fold_b, k = wo.photo_folds(photo_a, photo_b, 5)
         assert k == 5
         assert (fold_a == fold_b).any()  # some pairs are held out
         self._assert_disjoint(photo_a, photo_b, fold_a, fold_b, k)
 
     def test_cv_splits_with_photo_grouped_folds(self, tmp_path, monkeypatch):
         seen = []
-        real = wo._photo_folds
+        real = wo.photo_folds
 
         def spy(photo_a, photo_b, n_folds):
             out = real(photo_a, photo_b, n_folds)
             seen.append((np.asarray(photo_a), np.asarray(photo_b), *out))
             return out
 
-        monkeypatch.setattr(wo, '_photo_folds', spy)
+        monkeypatch.setattr(wo, 'photo_folds', spy)
         db = build_db(str(tmp_path / 'f.db'), n_decisive=60, seed=4, agree=0.8)
         result = _optimizer(db).optimize_weights_with_cv(category='portrait', min_comparisons=30)
         assert 'error' not in result

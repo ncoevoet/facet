@@ -15,7 +15,9 @@ import numpy as np
 import pytest
 
 from db.sequence_overrides import clear_sequence_overrides, set_sequence_overrides
-from tests.test_post_scan_indexes import MIN_COVERING_SQLITE_EXPRESSION
+from db.thumbnails import get_thumbnail, save_thumbnails
+from tests.conftest import insert_photo
+from tests.test_post_scan_indexes import MIN_COVERING_SQLITE_PANORAMA
 from utils.sequence import BRACKET
 from utils.panorama import (
     DEFAULTS,
@@ -82,8 +84,11 @@ def measured_runs(monkeypatch):
     original = module._analyse_runs
 
     def spy(db_path, runs, *args, **kwargs):
-        measured.extend([photo['path'] for photo in run] for run in runs)
-        return original(db_path, runs, *args, **kwargs)
+        def track():
+            for run in runs:
+                measured.append([photo['path'] for photo in run])
+                yield run
+        return original(db_path, track(), *args, **kwargs)
 
     monkeypatch.setattr(module, '_analyse_runs', spy)
     return measured
@@ -297,6 +302,16 @@ class TestResolveSegments:
 # End-to-end over a real SQLite database
 # ---------------------------------------------------------------------------
 
+_FRAME_COLUMNS = ('path', 'filename', 'date_taken', 'camera_model', 'focal_length', 'f_stop', 'shutter_speed', 'iso',
+                  'thumbnail')
+
+
+def _insert_frames(conn, rows, **columns):
+    for row in rows:
+        insert_photo(conn, dict(zip(_FRAME_COLUMNS, row, strict=True), **columns))
+    conn.commit()
+
+
 def _seed_sweep(db_path, frames=12, start_second=0, degrees_per_frame=5.0):
     """A synthetic panorama written into a real schema, thumbnails included."""
     from db.schema import init_database
@@ -312,10 +327,7 @@ def _seed_sweep(db_path, frames=12, start_second=0, degrees_per_frame=5.0):
             'Canon EOS R6', 24.0, 8.0, '0.005', 100, buffer.tobytes(),
         ))
     with sqlite3.connect(db_path) as conn:
-        conn.executemany(
-            "INSERT INTO photos (path, filename, date_taken, camera_model, focal_length, "
-            "f_stop, shutter_speed, iso, thumbnail) VALUES (?,?,?,?,?,?,?,?,?)", rows)
-        conn.commit()
+        _insert_frames(conn, rows)
     return [row[0] for row in rows]
 
 
@@ -362,7 +374,7 @@ class TestDetectPanoramasEndToEnd:
         """The bug the side table exists to prevent.
 
         A correction written into `photos.sequence_*` would be erased by the
-        clear-and-rewrite at the start of the very next pass.
+        very next pass, which makes those columns match its own result.
         """
         db = tmp_path / 'pano.db'
         paths = _seed_sweep(db)
@@ -484,10 +496,7 @@ class TestParallelAnalysis:
                          f'2025:04:15 12:05:{index:02d}', 'Canon EOS R6', 24.0,
                          8.0, '0.005', 100, buffer.tobytes()))
         with sqlite3.connect(db) as conn:
-            conn.executemany(
-                "INSERT INTO photos (path, filename, date_taken, camera_model, focal_length, "
-                "f_stop, shutter_speed, iso, thumbnail) VALUES (?,?,?,?,?,?,?,?,?)", rows)
-            conn.commit()
+            _insert_frames(conn, rows)
 
         result = detect_panoramas(str(db))
 
@@ -554,10 +563,7 @@ class TestStaticRunProbe:
                          f'2025:04:15 12:00:{index:02d}', 'Canon EOS R6', 24.0,
                          8.0, '0.005', 100, buffer.tobytes()))
         with sqlite3.connect(db) as conn:
-            conn.executemany(
-                "INSERT INTO photos (path, filename, date_taken, camera_model, focal_length, "
-                "f_stop, shutter_speed, iso, thumbnail) VALUES (?,?,?,?,?,?,?,?,?)", rows)
-            conn.commit()
+            _insert_frames(conn, rows)
 
         assert self._probe(db, [r[0] for r in rows]) is False
 
@@ -610,7 +616,7 @@ class TestConfigGuards:
                 "VALUES (?,?,?,?,?)", rows)
             conn.commit()
             conn.row_factory = sqlite3.Row
-            runs = _load_candidates(conn, _settings(max_run_frames=10))
+            runs = list(_load_candidates(conn, _settings(max_run_frames=10)))
 
         assert runs, "expected the frames to form candidate runs"
         assert max(len(run) for run in runs) <= 10
@@ -663,16 +669,14 @@ class TestIncrementalPass:
 
     def test_split_runs_measures_everything_without_a_cache(self):
         runs = [[_run_photo('/a.jpg')]]
-        fresh, settled = split_runs(runs, None)
-        assert (fresh, settled) == (runs, [])
+        assert list(split_runs(runs, None)) == [(run_signature(runs[0]), runs[0])]
 
     def test_split_runs_reuses_a_run_whose_signature_is_cached(self):
         settled_run = [_run_photo('/a.jpg'), _run_photo('/b.jpg')]
         fresh_run = [_run_photo('/c.jpg'), _run_photo('/d.jpg', scanned_at='2025-06-01T00:00:00')]
         cached = {run_signature(settled_run): []}
-        fresh, settled = split_runs([settled_run, fresh_run], cached)
-        assert fresh == [fresh_run]
-        assert settled == [settled_run]
+        assert list(split_runs([settled_run, fresh_run], cached)) == [
+            (run_signature(settled_run), None), (run_signature(fresh_run), fresh_run)]
 
     def test_split_runs_reuses_a_run_of_unknown_age(self):
         """A NULL `scanned_at` is just another signature component.
@@ -681,15 +685,14 @@ class TestIncrementalPass:
         every scan of a real library: the defect the content signature fixes.
         """
         unknown = [_run_photo('/a.jpg', scanned_at=None)]
-        fresh, settled = split_runs([unknown], {run_signature(unknown): []})
-        assert (fresh, settled) == ([], [unknown])
+        assert list(split_runs([unknown], {run_signature(unknown): []})) == [
+            (run_signature(unknown), None)]
 
     def test_split_runs_measures_a_run_whose_signature_is_unknown(self):
         known = [_run_photo('/a.jpg')]
         unknown = [_run_photo('/b.jpg', scanned_at=None)]
-        fresh, settled = split_runs([known, unknown], {run_signature(known): []})
-        assert fresh == [unknown]
-        assert settled == [known]
+        assert list(split_runs([known, unknown], {run_signature(known): []})) == [
+            (run_signature(known), None), (run_signature(unknown), unknown)]
 
     def test_an_incremental_rerun_reproduces_the_full_pass(
             self, tmp_path, pass_overrides, measured_runs):
@@ -797,7 +800,7 @@ class TestIncrementalRunnerVsBracketPass:
         settings = _pass_settings()
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
-            runs = _load_candidates(conn, settings)
+            runs = list(_load_candidates(conn, settings))
             assert len(runs) == 1 and [p['path'] for p in runs[0]] == paths
             write_run_cache(conn, settings, {run_signature(runs[0]): [{
                 'paths': paths, 'kind': HDR_PANORAMA, 'axis': 'x', 'drift': 0.87, 'ortho': 0.0}]})
@@ -1058,13 +1061,9 @@ def _add_sweep(db_path, prefix, minute, seed=7, frames=12, degrees_per_frame=5.0
         assert ok
         rows.append((f'/{prefix}{index}.jpg', f'{prefix}{index}.jpg',
                      f'2025:04:15 12:{minute:02d}:{index:02d}', 'Canon EOS R6', 24.0,
-                     8.0, '0.005', 100, '2025-01-01T00:00:00', buffer.tobytes()))
+                     8.0, '0.005', 100, buffer.tobytes()))
     with sqlite3.connect(db_path) as conn:
-        conn.executemany(
-            "INSERT INTO photos (path, filename, date_taken, camera_model, focal_length, "
-            "f_stop, shutter_speed, iso, scanned_at, thumbnail) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            rows)
-        conn.commit()
+        _insert_frames(conn, rows, scanned_at='2025-01-01T00:00:00')
     return [row[0] for row in rows]
 
 
@@ -1077,7 +1076,7 @@ def _connect(db):
 def _candidate_runs(db, **overrides):
     from utils.panorama import _load_candidates
     with _connect(db) as conn:
-        return _load_candidates(conn, _pass_settings(**overrides))
+        return list(_load_candidates(conn, _pass_settings(**overrides)))
 
 
 def _cached_signatures(db):
@@ -1320,11 +1319,8 @@ class TestSignatureInvalidation:
     def test_a_thumbnail_of_another_length_measures_exactly_that_run(
             self, library, pass_overrides, measured_runs):
         with sqlite3.connect(library.db) as conn:
-            blob = conn.execute("SELECT thumbnail FROM photos WHERE path = '/pano4.jpg'"
-                                ).fetchone()[0]
-            # Python-side: `thumbnail || x'00'` in SQL would turn the BLOB into TEXT.
-            conn.execute("UPDATE photos SET thumbnail = ? WHERE path = '/pano4.jpg'",
-                         (blob + b'\x00',))
+            blob = get_thumbnail(conn, '/pano4.jpg')
+            save_thumbnails(conn, [('/pano4.jpg', blob + b'\x00')])
             conn.commit()
 
         measured, expected = self._measure_after(library, pass_overrides, measured_runs)
@@ -1358,12 +1354,10 @@ class TestSignatureInvalidation:
         cannot see it. A rescan rewrites `scanned_at`, and the explicit
         `--detect-panoramas` always re-measures everything."""
         with sqlite3.connect(library.db) as conn:
-            blob = conn.execute("SELECT thumbnail FROM photos WHERE path = '/pano4.jpg'"
-                                ).fetchone()[0]
+            blob = get_thumbnail(conn, '/pano4.jpg')
             changed = bytearray(blob)
             changed[len(changed) // 2] ^= 0xFF
-            conn.execute("UPDATE photos SET thumbnail = ? WHERE path = '/pano4.jpg'",
-                         (bytes(changed),))
+            save_thumbnails(conn, [('/pano4.jpg', bytes(changed))])
             conn.commit()
         del measured_runs[:]
 
@@ -1484,20 +1478,18 @@ class TestCanonicalGroupIds:
 
 
 @pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE_EXPRESSION,
-    reason=(f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE_EXPRESSION}: "
-            "a read naming length(thumbnail) is planned as SEARCH USING INDEX (a table lookup "
-            "per row), not as a covering scan, below it"))
+    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE_PANORAMA,
+    reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE_PANORAMA}")
 def test_the_candidate_read_is_answered_from_the_covering_index(tmp_path):
     from db.schema import init_database
-    from utils.panorama import _LOAD_CANDIDATES_SQL
+    from utils.panorama import _LOAD_CANDIDATES_SQL, _capture_second
 
     db = str(tmp_path / 'plan.db')
     init_database(db)
     with sqlite3.connect(db) as conn:
         conn.executemany(
             "INSERT INTO photos (path, filename, date_taken, camera_model, focal_length, "
-            "f_stop, shutter_speed, iso, scanned_at, render_version, thumbnail) "
+            "f_stop, shutter_speed, iso, scanned_at, render_version, clip_embedding) "
             "VALUES (?,?,?,?,?,?,?,?,?,?, zeroblob(2500))",
             [(f'/p/{i:04d}.jpg', f'{i:04d}.jpg', f'2024:05:{1 + i % 28:02d} 10:00:00',
               'Canon EOS R6', 24.0 + i % 4, 8.0, '0.005', 100, '2026-01-01 00:00:00', 1)
@@ -1509,6 +1501,7 @@ def test_the_candidate_read_is_answered_from_the_covering_index(tmp_path):
         # A fresh connection per plan: a statement prepared before the DROP would
         # keep reporting the dropped index.
         with sqlite3.connect(db) as probe:
+            probe.create_function('capture_second', 1, _capture_second)
             return [row[3] for row in probe.execute("EXPLAIN QUERY PLAN " + _LOAD_CANDIDATES_SQL)]
 
     covered = plan()
@@ -1519,3 +1512,94 @@ def test_the_candidate_read_is_answered_from_the_covering_index(tmp_path):
         conn.execute("DROP INDEX idx_date_asc_cover")
     uncovered = plan()
     assert not any('COVERING INDEX' in line for line in uncovered), uncovered
+
+
+def test_candidate_runs_stream_in_parsed_camera_time_path_order(tmp_path):
+    from db.schema import init_database
+    from utils.panorama import _load_candidates
+
+    db = tmp_path / 'candidates.db'
+    init_database(str(db))
+    rows = [('/z', '2024:05:01 10:00:00', 'A'),
+            ('/c', '2024-05-01T10:00:01', 'A'),
+            ('/b', '2024:05:01 10:00:01', 'A'),
+            ('/a', '2024-05-01 10:00:02', 'A'),
+            ('/invalid', 'bad date', 'A'),
+            ('/other', '2024-05-01', 'B'),
+            ('/later', '2024-05-01 00:00:05', 'B')]
+    with sqlite3.connect(db) as conn:
+        conn.executemany("INSERT INTO photos (path, filename, date_taken, camera_model, focal_length) "
+                         "VALUES (?, 'test.jpg', ?, ?, 24)", rows)
+        seen = []
+
+        def track(cursor, row):
+            seen.append(row[0])
+            return sqlite3.Row(cursor, row)
+
+        conn.row_factory = track
+        runs = _load_candidates(conn, _settings(min_frames=2, max_run_frames=3))
+        first = next(runs)
+        assert [p['path'] for p in first] == ['/z', '/b', '/c']
+        assert '/other' not in seen
+        assert [[p['path'] for p in run] for run in runs] == [['/other', '/later']]
+
+
+def test_parallel_analysis_does_not_submit_the_library_at_once(monkeypatch):
+    import utils.panorama as module
+    from contextlib import nullcontext
+
+    from concurrent.futures import Future
+
+    class Pool:
+        def submit(self, fn, run):
+            future = Future()
+            future.set_result(run)  # Echo the submitted run.
+            return future
+
+    monkeypatch.setattr(module, 'ProcessPoolExecutor', lambda **kwargs: nullcontext(Pool()))
+    runs = [[{'path': f'/{i}.jpg'}] for i in range(25)]
+    submitted = []
+
+    def pending():
+        for run in runs:
+            submitted.append(run)
+            yield run
+
+    results = module._analyse_runs('unused', pending(), None, None, _settings(workers=2), len(runs))
+    assert next(results) == runs[0]
+    # The window (2 workers x 4) plus the one run refilled behind the first result.
+    assert len(submitted) == 9
+    assert list(results) == runs[1:]
+
+
+def test_fresh_work_spills_and_closes_on_a_measurement_failure(
+        library, pass_overrides, monkeypatch):
+    import utils.panorama as module
+    from tempfile import SpooledTemporaryFile
+
+    work_files = []
+
+    def small_spool(**kwargs):
+        pending = SpooledTemporaryFile(max_size=1)
+        work_files.append(pending)
+        return pending
+
+    monkeypatch.setattr(module, 'SpooledTemporaryFile', small_spool)
+    before = library.labels()
+    signatures = _cached_signatures(library.db)
+
+    def fail(conn, run, *args):
+        assert [p['path'] for p in run] == library.A
+        raise RuntimeError('worker stopped')
+
+    with monkeypatch.context() as fault:
+        fault.setattr(module, '_analyse', fail)
+        with pytest.raises(RuntimeError, match='worker stopped'):
+            detect_panoramas(str(library.db))
+    assert work_files[0].closed
+    assert library.labels() == before
+    assert _cached_signatures(library.db) == signatures
+
+    detect_panoramas(str(library.db))
+    assert work_files[1].closed
+    assert library.labels() == before

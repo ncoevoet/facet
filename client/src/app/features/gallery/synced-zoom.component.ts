@@ -1,3 +1,4 @@
+import { abortImage } from '../../shared/utils/abort-image';
 import { imageRetryUrl } from '../../shared/utils/image-retry-url';
 import { randomUuid } from '../../shared/utils/random-uuid';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
@@ -267,11 +268,7 @@ export class SyncedZoomComponent {
         onCleanup(() => {
           active = false;
           if (timer !== null) clearTimeout(timer);
-          if (img) {
-            img.onload = null;
-            img.onerror = null;
-            img.src = '';
-          }
+          if (img) abortImage(img);
         });
       });
     });

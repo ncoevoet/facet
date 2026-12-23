@@ -14,6 +14,8 @@ from PIL import Image
 
 from db import maintenance
 from db.schema import init_database
+from db.thumbnails import get_thumbnail, save_thumbnails
+from tests.conftest import admin_share_or_skip, insert_photo
 
 
 def _library(path, caption='source'):
@@ -35,13 +37,12 @@ def _jpeg(color, size=(640, 480)):
 
 def _add_photo(path, photo, thumbnail):
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("INSERT INTO photos(path,filename,thumbnail) VALUES(?,?,?)",
-                     (photo, photo.lstrip('/'), thumbnail))
+        insert_photo(conn, {'path': photo, 'filename': photo.lstrip('/'), 'thumbnail': thumbnail})
 
 
 def _exported_thumbnail(path, photo):
     with closing(sqlite3.connect(path)) as conn:
-        blob = conn.execute('SELECT thumbnail FROM photos WHERE path=?', (photo,)).fetchone()[0]
+        blob = get_thumbnail(conn, photo)
     return Image.open(BytesIO(blob)).convert('RGB')
 
 
@@ -294,8 +295,8 @@ def test_incremental_new_thumbnail_failure_rolls_back_and_retry_completes(tmp_pa
     thumbnail = BytesIO()
     Image.new('RGB', (640, 480), 'blue').save(thumbnail, 'JPEG')
     with closing(sqlite3.connect(source)) as conn, conn:
-        conn.execute("INSERT INTO photos(path,filename,thumbnail) VALUES('/new.jpg','new.jpg',?)",
-                     (b'corrupt JPEG' if failure == 'decoder' else thumbnail.getvalue(),))
+        insert_photo(conn, {'path': '/new.jpg', 'filename': 'new.jpg',
+                            'thumbnail': b'corrupt JPEG' if failure == 'decoder' else thumbnail.getvalue()})
     with monkeypatch.context() as patch:
         def failed_resize(*args, **kwargs):
             raise RuntimeError('thumbnail encoder failed')
@@ -306,10 +307,10 @@ def test_incremental_new_thumbnail_failure_rolls_back_and_retry_completes(tmp_pa
     with closing(sqlite3.connect(output)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM photos WHERE path='/new.jpg'").fetchone() == (0,)
     with closing(sqlite3.connect(source)) as conn, conn:
-        conn.execute("UPDATE photos SET thumbnail=? WHERE path='/new.jpg'", (thumbnail.getvalue(),))
+        save_thumbnails(conn, [('/new.jpg', thumbnail.getvalue())])
     maintenance.export_viewer_db(str(source), str(output), verbose=False)
     with closing(sqlite3.connect(output)) as conn:
-        blob = conn.execute("SELECT thumbnail FROM photos WHERE path='/new.jpg'").fetchone()[0]
+        blob = get_thumbnail(conn, '/new.jpg')
         assert Image.open(BytesIO(blob)).size == (320, 240)
 
 
@@ -514,7 +515,7 @@ def test_incremental_ignores_prepared_thumbnails_the_source_no_longer_holds(tmp_
 
     def change_source_after_preparation(*args):
         with closing(sqlite3.connect(source)) as writer, writer:
-            writer.execute("UPDATE photos SET thumbnail=? WHERE path='/changed.jpg'", (_jpeg('red'),))
+            save_thumbnails(writer, [('/changed.jpg', _jpeg('red'))])
         _add_photo(source, '/later.jpg', _jpeg('green'))
         return check(*args)
 
@@ -611,3 +612,44 @@ def test_incremental_foreign_key_violation_rolls_back_the_sync(tmp_path):
     with pytest.raises(sqlite3.IntegrityError, match='foreign key validation'):
         maintenance.export_viewer_db(str(source), str(output), verbose=False)
     assert _photo_paths(output) == {'/photo.jpg'}
+
+
+def _orphan_tag(path):
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("INSERT INTO photo_tags (photo_path, tag) VALUES ('/gone.jpg', 'sky')")
+
+
+@pytest.mark.parametrize('incremental', [True, False], ids=['incremental', 'full'])
+def test_orphaned_row_names_the_table_and_the_databases_to_inspect(tmp_path, incremental):
+    library = tmp_path / 'my library'
+    library.mkdir()
+    source, output = library / 'source.db', library / 'viewer.db'
+    _library(source)
+    if incremental:
+        maintenance.export_viewer_db(str(source), str(output), verbose=False)
+    _orphan_tag(source)
+    with pytest.raises(sqlite3.IntegrityError) as exc:
+        maintenance.export_viewer_db(str(source), str(output), force=not incremental, verbose=False)
+    message = str(exc.value)
+    assert 'foreign key validation failed: rows in photo_tags reference' in message
+    assert f"--db '{source}'" in message
+    assert (f"--db '{output}'" in message) == incremental
+
+
+def test_incremental_export_opens_its_output_through_the_share_safe_uri(tmp_path, share_safe_uri_modes):
+    source, output = tmp_path / 'source.db', tmp_path / 'viewer.db'
+    _library(source)
+    maintenance.export_viewer_db(str(source), str(output), verbose=False)
+    assert 'rw' not in share_safe_uri_modes
+    maintenance.export_viewer_db(str(source), str(output), verbose=False)
+    assert share_safe_uri_modes.count('rw') == 1
+
+
+def test_export_to_a_network_share_publishes_then_updates(tmp_path):
+    source, output = tmp_path / 'source.db', os.path.join(admin_share_or_skip(tmp_path), 'viewer.db')
+    _library(source)
+    maintenance.export_viewer_db(str(source), output, verbose=False)
+    _add_photo(source, '/new.jpg', _jpeg('red'))
+    maintenance.export_viewer_db(str(source), output, verbose=False)
+    assert _photo_paths(tmp_path / 'viewer.db') == {'/photo.jpg', '/new.jpg'}

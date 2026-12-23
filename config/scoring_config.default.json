@@ -1,7 +1,8 @@
 {
   "scanning": {
     "skip_hidden_directories": true,
-    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle"]
+    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary"],
+    "skip_raw": false
   },
   "categories": [
     {
@@ -2427,7 +2428,6 @@
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   },
@@ -3191,8 +3191,9 @@
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -3232,7 +3233,6 @@
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -3279,6 +3279,9 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "insightface"
+        ],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -3292,7 +3295,11 @@
           "liqe"
         ],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -3305,6 +3312,10 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -3432,7 +3443,7 @@
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -3446,6 +3457,9 @@
   },
   "viewer": {
     "place_search_url": "https://photon.komoot.io/api",
+    "map_tile_url": "",
+    "map_tile_attribution": "",
+    "map_tile_max_zoom": 19,
     "password": "",
     "default_category": "",
     "edition_password": "",
@@ -3481,6 +3495,10 @@
         {
           "column": "date_taken",
           "label": "Date Taken"
+        },
+        {
+          "column": "date_added",
+          "label": "Date Added"
         },
         {
           "column": "star_rating",
@@ -3685,7 +3703,7 @@
     },
     "moment_confidence_min": 0,
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -3859,7 +3877,8 @@
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   },
   "ai_edits": {
     "tool_suffixes": {

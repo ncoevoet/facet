@@ -308,6 +308,36 @@ def _unusable_cuda_status():
         return None
 
 
+def resolve_qrealign(config, get_profile, policy_=None, weighted=False):
+    """Whether ``iqa_extended.qrealign`` resolves on: the one statement of the rule.
+
+    ``true``/``false`` win. ``"auto"`` (the default) is off on ``legacy``; on every
+    other profile it is on only where the score is needed: commercial licensing
+    mode, or a category with ``qrealign_percent`` above 0.
+
+    Args:
+        config: The resolved config dict
+        get_profile: Returns the resolved VRAM profile. Called only for ``"auto"``, because
+            finding the profile can import torch
+        policy_: Licensing policy; the process-wide one when omitted
+        weighted: A weight not saved in ``config`` (a preview) needs the score
+    """
+    import licensing
+
+    raw = config.get('iqa_extended', {}).get('qrealign', 'auto')
+    if not (isinstance(raw, str) and raw.strip().lower() == 'auto'):
+        return bool(raw)
+    if get_profile() == 'legacy':
+        return False
+    if weighted or licensing.is_commercial(policy_):
+        return True
+    values = (category['weights'].get('qrealign_percent')
+              for category in config.get('categories', [])
+              if isinstance(category.get('weights'), dict))
+    # A non-numeric value weights nothing, as validate_weights skips it.
+    return any(isinstance(value, (int, float)) and value > 0 for value in values)
+
+
 class ScoringConfig:
     """Loads and manages scoring configuration from JSON file.
 
@@ -740,7 +770,8 @@ class ScoringConfig:
         """
         return self.config.get('scanning', {
             'skip_hidden_directories': True,
-            'skip_directories': ['@eaDir', '#recycle', '#snapshot', '@Recycle']
+            'skip_directories': ['@eaDir', '#recycle', '#snapshot', '@Recycle', '*.photoslibrary'],
+            'skip_raw': False,
         })
 
     def get_exif_adjustments(self):
@@ -759,12 +790,11 @@ class ScoringConfig:
         })
 
     def get_penalty_settings(self):
-        """Get penalty settings for noise, oversaturation, and leading lines blend."""
+        """Get penalty settings for noise and oversaturation."""
         return self.config.get('penalties', {
             'noise_sigma_threshold': 4.0,
             'noise_max_penalty_points': 1.5,
-            'noise_penalty_per_sigma': 0.3,
-            'leading_lines_blend_percent': 30
+            'noise_penalty_per_sigma': 0.3
         })
 
     def get_analysis_settings(self):
@@ -810,11 +840,12 @@ class ScoringConfig:
         })
 
     def get_burst_detection_settings(self):
-        """Get burst detection settings (similarity threshold percent, time window, rapid burst)."""
+        """Get burst detection settings (similarity threshold, time window, rapid burst, cosine gate)."""
         return self.config.get('burst_detection', {
             'similarity_threshold_percent': 70,
             'time_window_minutes': 0.8,
-            'rapid_burst_seconds': 0.4
+            'rapid_burst_seconds': 0.4,
+            'embedding_cosine_threshold': 0.0,
         })
 
     def get_sequence_detection_settings(self):
@@ -839,6 +870,8 @@ class ScoringConfig:
         """Get duplicate detection settings.
 
         Two-stage near-dup keys (with safe defaults when absent):
+        - enabled: run global near-duplicate detection at the end of a scan
+          (default False).
         - similarity_threshold_percent: strict pHash-only Hamming gate used when
           an embedding is missing for either photo (backward-compatible path).
         - prefilter_hamming: looser Hamming gate for the stage-1 candidate set
@@ -848,22 +881,21 @@ class ScoringConfig:
           a loose-pHash candidate only merges if cosine >= this.
         """
         return self.config.get('duplicate_detection', {
+            'enabled': False,
             'similarity_threshold_percent': 90,
             'prefilter_hamming': 12,
             'embedding_cosine_threshold': 0.90,
         })
 
-    def get_extended_iqa_settings(self):
+    def get_extended_iqa_settings(self, qrealign_weighted=False):
         """Get the optional extended-IQA tier flags, as plain bools.
 
         These gate the heavy/experimental scorers that are NEVER a replacement
         for TOPIQ — they add supplementary columns only:
-        - qrealign: Q-ReAlign-Mini 0.8B LLM-based IQA (pyiqa-backed). **
-          Tri-state**: ``true`` | ``false`` | ``"auto"`` (the default). ``"auto"``
-          resolves to enabled on every resolved VRAM profile except ``legacy``:
-          at ~3GB it is the first extended-IQA scorer that fits from the 8gb
-          profile up, so it does not need the opt-in the heavier scorers do.
-          An explicit ``true``/``false`` always wins over the profile.
+        - qrealign: Q-ReAlign LLM-based IQA (native ``transformers``).
+          Tri-state: ``true`` | ``false`` | ``"auto"`` (the default), resolved
+          by :func:`resolve_qrealign`. ``qrealign_weighted`` is for a preview
+          of a ``qrealign_percent`` weight that is not saved yet.
         - aesthetic_v25: Aesthetic Predictor V2.5 (light SigLIP head, ~2GB).
           Plain bool, OFF by default.
         - deqa: DeQA-Score VLM (very heavy; 16GB+ GPU to validate). Plain bool,
@@ -875,13 +907,8 @@ class ScoringConfig:
             'auto'.
         """
         section = self.config.get('iqa_extended', {})
-        qrealign_raw = section.get('qrealign', 'auto')
-        if isinstance(qrealign_raw, str) and qrealign_raw.strip().lower() == 'auto':
-            # 'legacy' is the no-GPU / <6GB profile — a 3GB scorer does not
-            # belong there, but every other profile has room for it.
-            qrealign = self._resolved_vram_profile() != 'legacy'
-        else:
-            qrealign = bool(qrealign_raw)
+        qrealign = resolve_qrealign(self.config, self._resolved_vram_profile,
+                                    weighted=qrealign_weighted)
         return {
             'qrealign': qrealign,
             'aesthetic_v25': bool(section.get('aesthetic_v25', False)),
@@ -925,11 +952,12 @@ class ScoringConfig:
 
     def get_face_processing_settings(self):
         """Get face processing settings (thumbnails, crop, parallel workers)."""
+        from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY  # utils imports this module
         return self.config.get('face_processing', {
             'crop_padding': 0.3,
             'use_db_thumbnails': True,
             'face_thumbnail_size': 640,
-            'face_thumbnail_quality': 90,
+            'face_thumbnail_quality': DEFAULT_FACE_THUMBNAIL_QUALITY,
             'extract_workers': 2,
             'extract_batch_size': 16,
             'refill_workers': 4,
@@ -972,7 +1000,7 @@ class ScoringConfig:
                     'aesthetic_model': 'topiq',
                     'composition_model': 'samp-net',
                     'tagging_model': 'qwen3.5-2b',
-                    'description': 'TOPIQ aesthetic, SAMP-Net composition (same models as 16gb, 3-4 passes in 11.5-14GB VRAM)'
+                    'description': 'TOPIQ aesthetic, SAMP-Net composition (same models as 16gb, 3 passes by default in 11.5-14GB VRAM)'
                 },
                 '16gb': {
                     'aesthetic_model': 'topiq',
@@ -1185,7 +1213,7 @@ class ScoringConfig:
         label = {
             'legacy': 'CLIP-MLP + SAMP-Net, CPU',
             '8gb': 'CLIP-MLP + SAMP-Net',
-            '12gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B, 3-4 passes',
+            '12gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B, 3 passes by default',
             '16gb': 'TOPIQ + SigLIP 2 + Qwen3.5-2B',
             '24gb': 'TOPIQ + SigLIP 2 + Qwen3.5-4B',
         }[profile]

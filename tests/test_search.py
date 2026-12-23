@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import create_app
+from api.routers import search
 
 
 def _async_cm(conn):
@@ -55,6 +56,7 @@ def _make_async_conn_select_rows(rows):
 
 @pytest.fixture()
 def client():
+    search._reset_text_encoder_cache()  # the tests repeat a query with other mocked photos
     app = create_app()
     return TestClient(app)
 
@@ -95,7 +97,7 @@ class TestSearch:
             mock.patch("api.db_helpers.get_preference_columns", return_value={}),
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((None, []))),
             mock.patch("api.routers.search._has_fts", _async_return(False)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
             mock.patch("api.routers.search._encode_text", return_value=np.array([1.0, 0.0], dtype=np.float32)),
         ):
@@ -143,8 +145,9 @@ class TestSearch:
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((matrix, paths))),
             mock.patch("api.routers.search._encode_text", return_value=text_emb),
             mock.patch("api.routers.search._has_fts", _async_return(False)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
+            mock.patch("api.routers.search._gone_paths", _async_return(frozenset())),
             mock.patch("api.routers.search.attach_person_data_async", _no_op_attach),
             mock.patch("api.routers.search.sanitize_float_values"),
         ):
@@ -159,6 +162,51 @@ class TestSearch:
             assert photo["similarity"] > 0
         assert body["photos"][0]["path"] == "/photos/a.jpg"
         assert body["photos"][1]["path"] == "/photos/c.jpg"
+
+    def test_an_open_install_never_enumerates_the_visible_paths(self, client):
+        """Gone photos are left out by the row query, so the NumPy search still sees
+        the plain ``1=1`` clause."""
+        matrix = np.array([[1.0, 0.0], [0.9, 0.1]], dtype=np.float32)
+        paths = ["/photos/gone.jpg", "/photos/kept.jpg"]
+        conn = _make_async_conn_select_rows([
+            {"path": "/photos/kept.jpg", "filename": "kept.jpg", "tags": "", "date_taken": None, "aggregate": 5.0},
+        ])
+        matrix_vis = []
+
+        async def _matrix(reader, key, dim, *, cacheable, vis_sql, vis_params, cohort_key):
+            matrix_vis.append(vis_sql)
+            return matrix, paths
+
+        async def _no_op_attach(*args, **kwargs):
+            return None
+
+        with (
+            mock.patch("api.routers.search.VIEWER_CONFIG", {
+                "features": {"show_semantic_search": True},
+                "display": {"tags_per_photo": 3},
+            }),
+            mock.patch("api.routers.search.get_async_db", _async_cm(conn)),
+            mock.patch("api.routers.search._embedding_snapshot", _embedding_snapshot_cm(conn)),
+            mock.patch("api.routers.search.get_visibility_clause", return_value=("1=1", [])),
+            mock.patch("api.db_helpers.get_existing_columns", return_value={"path", "aggregate"}),
+            mock.patch("api.routers.search.get_photos_from_clause", return_value=("photos", [])),
+            mock.patch("api.db_helpers.get_preference_columns", return_value={}),
+            mock.patch("api.routers.search._load_snapshot_embedding_matrix", _matrix),
+            mock.patch("api.routers.search._visible_embedding_paths",
+                       side_effect=AssertionError("open install must not enumerate visible paths")),
+            mock.patch("api.routers.search._encode_text", return_value=np.array([1.0, 0.0], dtype=np.float32)),
+            mock.patch("api.routers.search._has_fts", _async_return(False)),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
+            mock.patch("api.routers.search._check_vec_available", _async_return(False)),
+            mock.patch("api.routers.search._gone_paths", _async_return(frozenset({"/photos/gone.jpg"}))),
+            mock.patch("api.routers.search.attach_person_data_async", _no_op_attach),
+            mock.patch("api.routers.search.sanitize_float_values"),
+        ):
+            resp = client.get("/api/search", params={"q": "sunset", "threshold": 0.5, "limit": 1})
+
+        assert resp.status_code == 200
+        assert "error" not in resp.json()
+        assert matrix_vis == ["1=1"]
 
 
     def test_dimension_mismatch(self, client):
@@ -186,7 +234,7 @@ class TestSearch:
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((matrix, paths))),
             mock.patch("api.routers.search._encode_text", return_value=text_emb),
             mock.patch("api.routers.search._has_fts", _async_return(False)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
         ):
             resp = client.get("/api/search", params={"q": "sunset"})
@@ -222,7 +270,7 @@ class TestSearch:
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((matrix, paths))),
             mock.patch("api.routers.search._encode_text", return_value=text_emb),
             mock.patch("api.routers.search._has_fts", _async_return(False)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
         ):
             resp = client.get("/api/search", params={"q": "sunset", "threshold": 0.15})
@@ -254,7 +302,7 @@ class TestSearch:
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((matrix, paths))),
             mock.patch("api.routers.search._encode_text", side_effect=RuntimeError("GPU OOM")),
             mock.patch("api.routers.search._has_fts", _async_return(False)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
         ):
             resp = client.get("/api/search", params={"q": "sunset"})
@@ -306,9 +354,10 @@ class TestSearch:
             mock.patch("api.routers.search._load_snapshot_embedding_matrix", _async_return((matrix, emb_paths))),
             mock.patch("api.routers.search._encode_text", return_value=text_emb),
             mock.patch("api.routers.search._has_fts", _async_return(True)),
-            mock.patch("api.routers.search._manual_tag_search", _async_return({})),
+            mock.patch("api.routers.search._manual_tag_search", _async_return(set())),
             mock.patch("api.routers.search._fts_search", new=_fts_scores),
             mock.patch("api.routers.search._check_vec_available", _async_return(False)),
+            mock.patch("api.routers.search._gone_paths", _async_return(frozenset())),
             mock.patch("api.routers.search.attach_person_data_async", _no_op_attach),
             mock.patch("api.routers.search.sanitize_float_values"),
         ):

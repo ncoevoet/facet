@@ -1,10 +1,12 @@
 import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
 import type { Mock } from 'vitest';
-import { of, throwError, Subject } from 'rxjs';
+import { Observable, of, throwError, Subject } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { PageContextService } from '../../core/agent/page-context.service';
 import { MapFiltersService } from './map-filters.service';
+import { GalleryStore } from '../gallery/gallery.store';
 
 // Mock Leaflet before importing the component. vi.doMock + dynamic import is
 // used instead of vi.mock because the unit-test builder wraps spec modules,
@@ -27,6 +29,9 @@ describe('MapComponent', () => {
   let MapComponent: typeof import('./map.component').MapComponent;
   let component: any;
   let mockApi: { get: Mock; thumbnailUrl: Mock };
+  // The production config IS a signal; the stub must be one too, so the
+  // basemap effect re-runs when the config arrives after the map init'ed.
+  let cfg: ReturnType<typeof signal<{ map_tile_url?: string } | null>>;
 
   // Explicit hook timeout above the default 10s: under full-suite load, many
   // workers resolving dynamic import() chunks concurrently can contend for
@@ -44,12 +49,17 @@ describe('MapComponent', () => {
       get: vi.fn(() => of({ clusters: [], photos: [] })),
       thumbnailUrl: vi.fn((path: string, size?: number) => `/thumbnail?path=${path}&size=${size}`),
     };
+    // The basemap reads the startup config through the store; a signal stub
+    // keeps the real store's auth-driven constructor effects out of this spec
+    // while still exercising the config-arrives-late reactivity.
+    cfg = signal<{ map_tile_url?: string } | null>({});
 
     TestBed.configureTestingModule({
       providers: [
         MapComponent,
         { provide: ApiService, useValue: mockApi },
         { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}), locale: () => 'en' } },
+        { provide: GalleryStore, useValue: { config: () => cfg() } },
       ],
     });
     component = TestBed.inject(MapComponent);
@@ -57,6 +67,10 @@ describe('MapComponent', () => {
     Object.defineProperty(component, 'mapContainer', {
       value: () => ({ nativeElement: document.createElement('div') }),
     });
+  });
+
+  afterEach(() => {
+    localStorage.removeItem('facet_map_source');
   });
 
   afterEach(() => {
@@ -107,6 +121,38 @@ describe('MapComponent', () => {
       expect(tileUrl.origin).toBe('https://tile.openstreetmap.org');
       expect(mockMap.setView).toHaveBeenCalledWith([0, 0], 2);
       expect(mockMap.on).toHaveBeenCalledWith('moveend', expect.any(Function));
+    });
+
+    it('swaps only the tile layer when the basemap choice changes', () => {
+      const L = leafletMock;
+      component.initMap();
+      const callsBefore = (L.tileLayer as Mock).mock.calls.length;
+
+      component.mapSource.set('custom');
+      TestBed.tick();
+      // Nothing configured yet: the choice falls back to OSM, no swap happens.
+      expect(mockMap.removeLayer).not.toHaveBeenCalled();
+
+      // The config arrives after the map is up — the persisted 'custom' choice
+      // must pick it up without any further user action.
+      cfg.set({ map_tile_url: 'https://tiles.example/{z}/{x}/{y}.png' });
+      TestBed.tick();
+      expect(mockMap.removeLayer).toHaveBeenCalledWith(mockTileLayer);
+      expect((L.tileLayer as Mock).mock.calls.length).toBe(callsBefore + 1);
+      const [url] = (L.tileLayer as Mock).mock.calls.at(-1) as [string];
+      expect(url).toBe('https://tiles.example/{z}/{x}/{y}.png');
+    });
+
+    it('shows the source control only once a tile URL is configured', () => {
+      const fixture = TestBed.createComponent(MapComponent);
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-map-source]')).toBeNull();
+
+      cfg.set({ map_tile_url: 'https://tiles.example/{z}/{x}/{y}.png' });
+      fixture.detectChanges();
+      expect(root.querySelector('[data-map-source]')).not.toBeNull();
+      fixture.destroy();
     });
 
     it('fits all authorized photo coordinates, including a single-location zoom cap', async () => {
@@ -219,6 +265,67 @@ describe('MapComponent', () => {
     });
   });
 
+  describe('data load failure', () => {
+    it('raises a retryable banner when the data request fails', async () => {
+      component.initMap();
+      mockApi.get.mockImplementation((url: string) =>
+        url === '/photos/map/count' ? of({ count: 1, bounds: null })
+                                    : throwError(() => new Error('boom')));
+      await component.loadMarkers();
+      expect(component.loadError()).toBe(true);
+    });
+
+    it('clears the banner on the next successful load', async () => {
+      mockApi.get.mockImplementation((url: string) =>
+        url === '/photos/map/count' ? of({ count: 1, bounds: null })
+                                    : throwError(() => new Error('boom')));
+      component.initMap();
+      await component.loadMarkers();
+      expect(component.loadError()).toBe(true);
+
+      mockApi.get.mockImplementation(() => of({ clusters: [], photos: [] }));
+      await component.loadMarkers();
+      expect(component.loadError()).toBe(false);
+    });
+
+    it('keeps the banner down once dismissed, until a load succeeds', async () => {
+      component.initMap();
+      mockApi.get.mockImplementation((url: string) =>
+        url === '/photos/map/count' ? of({ count: 1, bounds: null })
+                                    : throwError(() => new Error('boom')));
+      await component.loadMarkers();
+
+      component.dismissLoadError();
+      await component.loadMarkers();
+      expect(component.loadError()).toBe(false);
+
+      // A successful load re-arms the flag: the next real failure shows again.
+      mockApi.get.mockImplementation(() => of({ clusters: [], photos: [] }));
+      await component.loadMarkers();
+      mockApi.get.mockImplementation((url: string) =>
+        url === '/photos/map/count' ? of({ count: 1, bounds: null })
+                                    : throwError(() => new Error('boom')));
+      await component.loadMarkers();
+      expect(component.loadError()).toBe(true);
+    });
+  });
+
+  it('a superseded request failing after a newer success raises no banner', async () => {
+    component.initMap();
+    let failStale!: (err: unknown) => void;
+    mockApi.get.mockImplementation((url: string) =>
+      url === '/photos/map/count' ? of({ count: 1, bounds: null })
+                                  : new Observable(sub => { failStale = err => sub.error(err); }));
+    const stale = component.loadMarkers();
+    await Promise.resolve();
+
+    mockApi.get.mockImplementation(() => of({ clusters: [], photos: [] }));
+    await component.loadMarkers();
+    failStale(new Error('boom'));
+    await stale;
+    expect(component.loadError()).toBe(false);
+  });
+
   describe('loadMarkers', () => {
     beforeEach(() => {
       component.map = mockMap;
@@ -240,6 +347,63 @@ describe('MapComponent', () => {
         zoom: 5,
         limit: 500,
       });
+    });
+
+    it.each([
+      [170, 190, 175, -175, 175, 185, '40,170,55,-170'],
+      [-190, -170, 175, -175, -185, -175, '40,170,55,-170'],
+      [350, 370, -5, 5, 355, 365, '40,-10,55,10'],
+      [100, 460, -175, 175, 185, 175, '40,-180,55,180'],
+      [-250, 250, -175, 175, -175, 175, '40,-180,55,180'],
+      [180, 200, 180, -180, 180, 180, '40,180,55,-160'],
+      [170, 180, 180, -180, 180, 180, '40,170,55,-180'],
+      [179.99999999999997, 190, 180, -180, 180, 180, '40,179.99999999999997,55,-170'],
+      [170, 179.99999999999997, 175, 174, 175, 174, '40,170,55,179.99999999999997'],
+    ])('requests canonical bounds and draws in the visible world (%s to %s)', async (
+      west, east, clusterLng, photoLng, displayedClusterLng, displayedPhotoLng, expectedBounds,
+    ) => {
+      mockMap.getBounds.mockReturnValueOnce({
+        getSouthWest: () => ({ lat: 40, lng: west }),
+        getNorthEast: () => ({ lat: 55, lng: east }),
+      });
+      mockApi.get.mockReturnValue(of({
+        clusters: [{ lat: 48, lng: clusterLng, count: 2 }],
+        photos: [{ path: '/img.jpg', lat: 50, lng: photoLng, aggregate: 7.5, filename: 'img.jpg' }],
+      }));
+
+      await component.loadMarkers();
+
+      expect.soft(mockApi.get).toHaveBeenCalledWith('/photos/map', expect.objectContaining({ bounds: expectedBounds }));
+      expect.soft(leafletMock.circleMarker).toHaveBeenCalledWith([48, displayedClusterLng], expect.any(Object));
+      expect.soft(leafletMock.marker).toHaveBeenCalledWith([50, displayedPhotoLng]);
+    });
+
+    it('draws both date-line sides inside the same real Leaflet viewport', async () => {
+      const leaflet = await vi.importActual<typeof import('leaflet')>('leaflet');
+      const container = document.createElement('div');
+      Object.defineProperties(container, { clientWidth: { value: 512 }, clientHeight: { value: 300 } });
+      document.body.append(container);
+      const realMap = leaflet.map(container, { zoomAnimation: false, fadeAnimation: false }).setView([0, 180], 5);
+      component.map = realMap;
+      mockApi.get.mockReturnValue(of({
+        clusters: [{ lat: 0, lng: 175, count: 2 }],
+        photos: [{ path: '/img.jpg', lat: 0, lng: -175, aggregate: 7.5, filename: 'img.jpg' }],
+      }));
+      try {
+        await component.loadMarkers();
+        const [, request] = mockApi.get.mock.calls[0];
+        const [, west, , east] = request.bounds.split(',').map(Number);
+        expect.soft(west).toBeCloseTo(168.75);
+        expect.soft(east).toBeCloseTo(-168.75);
+        const clusterPoint = realMap.latLngToContainerPoint((leafletMock.circleMarker as Mock).mock.calls[0][0]);
+        const photoPoint = realMap.latLngToContainerPoint((leafletMock.marker as Mock).mock.calls[0][0]);
+        expect.soft(clusterPoint.x).toBe(142);
+        expect.soft(photoPoint.x).toBe(370);
+      } finally {
+        component.map = mockMap;
+        realMap.remove();
+        container.remove();
+      }
     });
 
     it('should set loading to false after completion', async () => {
@@ -390,15 +554,18 @@ describe('MapComponent', () => {
 
 describe('MapComponent dates control', () => {
   let MapComponent: typeof import('./map.component').MapComponent;
+  let stubConfig: { map_tile_url?: string };
   beforeAll(async () => {
     ({ MapComponent } = await import('./map.component'));
   }, 20000);
   beforeEach(() => {
     resetLeafletMock();
+    stubConfig = {};
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { get: vi.fn(() => of({ clusters: [], photos: [] })), thumbnailUrl: vi.fn(() => '') } },
         { provide: I18nService, useValue: { t: (k: string) => k, translations: () => ({}), locale: () => 'en' } },
+        { provide: GalleryStore, useValue: { config: () => stubConfig } },
       ],
     });
   });
@@ -409,8 +576,11 @@ describe('MapComponent dates control', () => {
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('details')).toBeNull();
     const wrapper = root.querySelector<HTMLElement>('[data-map-dates]')!;
-    expect(wrapper.classList.contains('z-[1001]')).toBe(true);
-    expect(getComputedStyle(wrapper).position === 'absolute' || wrapper.classList.contains('absolute')).toBe(true);
+    // The dates pill and the basemap pill share one floating row above the
+    // Leaflet panes; the row carries the stacking, the pill sits inside it.
+    const float = wrapper.parentElement!;
+    expect(float.classList.contains('z-[1001]')).toBe(true);
+    expect(float.classList.contains('absolute')).toBe(true);
     const trigger = wrapper.querySelector<HTMLButtonElement>('app-control-popover button')!;
     expect(trigger.querySelector('mat-icon')!.textContent!.trim()).toBe('date_range');
     trigger.click(); fixture.detectChanges();

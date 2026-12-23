@@ -75,8 +75,8 @@
       <app-assistant-activity-chip />
       @if (isGalleryRoute()) { @if (myTasteBadge(); as taste) {
         <button type="button" class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--mat-sys-surface-container-high)]"
-                [matTooltip]="I18N.gallery.my_taste_badge_tooltip | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"
-                [attr.aria-label]="I18N.gallery.my_taste_badge_tooltip | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"><span aria-hidden="true" class="text-xl" [class]="'taste' | markTone">{{ featureMark }}</span></button>
+                [matTooltip]="taste.tooltipKey | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"
+                [attr.aria-label]="taste.tooltipKey | translate:{ comparisons: taste.comparisons, accuracy: taste.accuracy ?? '—', baseline: taste.baseline ?? '—' }"><span aria-hidden="true" class="text-xl" [class]="'taste' | markTone">{{ featureMark }}</span></button>
       } }
       <ng-container [ngTemplateOutlet]="accountControls" />
     </header>
@@ -269,7 +269,7 @@
         <button mat-button [class]="MOBILE_BAR_BUTTON" (click)="mobilePersonsSearchOpen.set(!mobilePersonsSearchOpen())" [matTooltip]="I18N.ui.filters.search | translate" [attr.aria-label]="I18N.ui.filters.search | translate">
           <mat-icon>search</mat-icon><span class="max-md:hidden">{{ I18N.ui.filters.search | translate }}</span>
         </button>
-        @if (auth.isEdition()) {
+        @if (auth.isEdition() || personsFilters.showHidden()) {
           <button
             mat-button [class]="MOBILE_BAR_BUTTON"
             [class.!text-[var(--mat-sys-primary)]]="personsFilters.showHidden()"
@@ -279,6 +279,8 @@
             (click)="personsFilters.showHidden.set(!personsFilters.showHidden())">
             <mat-icon>{{ personsFilters.showHidden() ? 'visibility' : 'visibility_off' }}</mat-icon><span class="max-md:hidden">{{ I18N.persons.show_hidden | translate }}</span>
           </button>
+        }
+        @if (auth.isEdition()) {
           <button mat-button [class]="MOBILE_BAR_BUTTON" class="ml-auto"
             [matTooltip]="I18N.manage_persons.new_person | translate"
             [attr.aria-label]="I18N.manage_persons.new_person | translate"
@@ -312,7 +314,7 @@
 
   <!-- "On This Day" diaporama (randomized slideshow of past-year photos) -->
   @if (memoriesActive()) {
-    <app-slideshow
+    <app-lazy-slideshow
       [photos]="memoriesPhotos()"
       [hasMore]="false"
       [loading]="memoriesLoading()"
@@ -386,7 +388,7 @@
           @if (store.config()?.version; as version) {
             <mat-divider />
             <!-- Click copies the version and build, for a bug report or a test note. -->
-            <button mat-menu-item data-copy-version (click)="copyVersion()"
+            <button mat-menu-item (click)="copyVersion()"
               [matTooltip]="I18N.ui.buttons.copy | translate" matTooltipPosition="left">
               <mat-icon>content_copy</mat-icon>
               <span class="text-xs opacity-60">
@@ -399,6 +401,12 @@
           }
         </mat-menu>
         <mat-menu #displayMenu="matMenu">
+          <button mat-menu-item role="menuitemcheckbox" [attr.aria-checked]="photoReadout.visible()"
+            (click)="photoReadout.setVisible(!photoReadout.visible())">
+            <mat-icon [class.invisible]="!photoReadout.visible()">check</mat-icon>
+            {{ I18N.photo_detail.rendition.show_info | translate }}
+          </button>
+          <mat-divider />
           <button mat-menu-item [matMenuTriggerFor]="langMenu">
             <mat-icon>language</mat-icon>
             {{ I18N.ui.switch_language | translate }}

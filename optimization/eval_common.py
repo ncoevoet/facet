@@ -1,7 +1,7 @@
 """Shared plumbing for the read-only model-evaluation harnesses.
 
 Used by ``optimization/model_eval.py`` (``--evaluate-models``) and
-``scripts/qrealign_ab.py``: stratified sampling, resume bookkeeping for slow GPU
+``scripts/qrealign_ab.py`` and ``scripts/model_candidates_ab.py``: stratified sampling, resume bookkeeping for slow GPU
 runs, and the pairwise-agreement statistics.
 Nothing here writes to the library DB.
 """
@@ -14,6 +14,9 @@ import sqlite3
 import time
 
 import numpy as np
+
+from db.connection import read_only_uri
+from optimization.iqa_eval import spearman_srcc
 
 N_DECILES = 10
 
@@ -103,8 +106,12 @@ def done_keys(records):
 
 
 def append_partial(partial_file, record):
-    with open(partial_file, "a") as f:
-        f.write(json.dumps(record) + "\n")
+    with open(partial_file, "a+b") as f:
+        if f.tell():            # a killed run leaves half a line: it must not swallow this record
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write((json.dumps(record) + "\n").encode())
 
 
 def filter_todo(sample, model_id, done):
@@ -113,7 +120,7 @@ def filter_todo(sample, model_id, done):
 
 
 def ro_connection(db_path):
-    conn = sqlite3.connect(f"file:{os.path.abspath(db_path)}?mode=ro", uri=True)
+    conn = sqlite3.connect(read_only_uri(db_path), uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -160,8 +167,8 @@ def pairwise_agreement(pairs, scores):
     }
 
 
-def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05):
-    """Percentile bootstrap CI of the mean of ``per_pair``; (None, None) if empty.
+def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05, stat=np.mean):
+    """Percentile bootstrap CI of ``stat`` (default: the mean) of ``per_pair``; (None, None) if empty.
 
     Uses a local generator, so the result is deterministic per seed and the
     global numpy RNG is never touched.
@@ -171,9 +178,20 @@ def bootstrap_ci(per_pair, n=2000, seed=42, alpha=0.05):
         return None, None
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, values.size, size=(n, values.size))
-    means = values[idx].mean(axis=1)
-    lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    stats = stat(values[idx], axis=1)
+    lo, hi = np.percentile(stats, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(lo), float(hi)
+
+
+def correlate(xs, ys):
+    """(SRCC, PLCC) between equal-length sequences, or (None, None) if undefined."""
+    srcc = spearman_srcc(xs, ys)
+    plcc = None
+    if len(xs) == len(ys) and len(xs) >= 3 and len(set(xs)) > 1 and len(set(ys)) > 1:
+        from scipy.stats import pearsonr
+        r, _ = pearsonr(xs, ys)
+        plcc = None if r != r else float(r)  # NaN guard
+    return srcc, plcc
 
 
 @contextlib.contextmanager

@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Instale as dependências (apenas do visualizador)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Exportando um banco de dados leve
@@ -206,7 +206,7 @@ As exportações são incrementais: apenas as fotos novas e alteradas são sincr
 python database.py --export-viewer-db --force-export
 ```
 
-> **Aviso:** `--force-export` descarta as classificações, localizações, tags manuais e locais privados salvos ou recentes definidos no
+> **Aviso:** `--force-export` descarta as classificações, localizações, tags manuais, marcas de lixeira e de movimentação e locais privados salvos ou recentes definidos no
 > visualizador no NAS. Apenas uma exportação incremental os mantém.
 
 **Conclusão e nova tentativa.** Uma exportação completa é preparada em um diretório temporário exclusivo do proprietário ao lado do destino, livre do estado privado da origem, compactada e verificada quanto à consistência do SQLite e das chaves estrangeiras antes da publicação. Uma saída nova só aparece quando está pronta. Substituir uma saída existente usa a transação de backup do SQLite, preservando o inode para leitores abertos e conexões WAL; se falhar, o banco anterior é mantido. Uma saída existente que o SQLite não consegue abrir, por não ser um banco de dados ou estar corrompida, é substituída como arquivo. Saídas novas e snapshots de backup exigem um sistema de arquivos com suporte a hard links. Se não houver, o comando falha sem publicar um arquivo parcial; escolha um diretório de saída compatível.
@@ -236,10 +236,12 @@ Compile primeiro o cliente Angular ([Compilando o cliente Angular](#compilando-o
 depois sincronize com o NAS:
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -267,7 +269,6 @@ Adicione `viewer.performance` ao `scoring_config.json` no NAS:
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -337,10 +338,10 @@ uma imagem `arm64`. Em um NAS ARM ou um Raspberry Pi, compile localmente com
 
 **Reserve espaço em disco:** a imagem mais os modelos que cada perfil baixa na primeira execução.
 
-- Imagens, descompactadas: CPU ~3,34 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
+- Imagens, descompactadas: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 GB ([Tamanho da imagem](#tamanho-da-imagem)).
   O `docker pull` baixa menos, compactado.
-- Modelos: `legacy` 4,69 GB, `8gb` 6,93 GB, `12gb`/`16gb` 14,55 GB, `24gb` 19,32 GB
+- Modelos: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Tamanhos de download](INSTALLATION.md#tamanhos-de-download)).
 - `docker compose down -v` apaga os volumes de modelos e força um novo download.
 
@@ -358,20 +359,37 @@ republica `latest` / `latest-cuda` / `latest-cuda-legacy` a partir de `master` s
 `REQUIREMENTS_LOCK` (`requirements.legacy.restricted.lock.txt` para o lock legacy). Veja
 [Instalação](INSTALLATION.md#instalação-comercial-e-pacotes-restritos).
 
-Para uma imagem pequena apenas de visualização (sem CUDA), compile uma enxuta. Toda origem `COPY` deve estar
-versionada no git, e por isso `scoring_config.json` não é copiado; sem ele, o contêiner
-roda com os padrões de `config/`.
+Para uma imagem pequena apenas de visualização (sem CUDA), compile uma enxuta. O `.dockerignore` deixa
+`client/dist/` e `scoring_config.json` fora do build: o primeiro estágio compila o cliente,
+e o contêiner roda com os padrões de `config/`.
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -438,17 +456,17 @@ as ativações se somam a ele. Trate esses números como pisos.
   `8gb` (7,56 GB), a cerca de meio gigabyte do limite em JPEGs de 18-20 MP. Quadros maiores, decodificação
   RAW ou um host ocupado precisam de mais, daí os 12 GB recomendados.
 - **`12gb`, `16gb` e `24gb` não foram medidos.** 18 GB é um valor provisório.
-- **Pico de VRAM do `12gb`: 9,4–11,3 GiB (simulado).** Pico da placa inteira com limites de 11,7 e 12,0 GiB, incluindo cerca de 2 GiB de uso da área de trabalho; o pico do PyTorch foi de 6,3 GiB alocados, 8,8 GiB reservados (passagem do tagger Qwen3.5). Medido com um limite simulado de 12 GiB em uma placa de 16 GB; os modelos do ONNX Runtime (InsightFace) ignoram o limite; não medido em uma placa real de 12 GB.
+- **Pico de VRAM do `12gb`: 9,4–11,3 GiB (simulado).** Pico da placa inteira com limites de 11,7 e 12,0 GiB, incluindo cerca de 2 GiB de uso da área de trabalho; o pico do PyTorch foi de 6,3 GiB alocados, 8,8 GiB reservados (passagem do tagger Qwen3.5, medida com o Q-ReAlign ligado). Medido com um limite simulado de 12 GiB em uma placa de 16 GB; os modelos do ONNX Runtime (InsightFace) ignoram o limite; não medido em uma placa real de 12 GB.
 - **Observe a memória anônima.** O MemUsage do `docker stats` e o `memory.current` do cgroup
   contam o cache de páginas recuperável, então enganam.
 - **Cache de modelos.** Com `models.keep_in_ram` em `"auto"`, um modelo permanece na RAM entre
   blocos apenas enquanto o seu tamanho mais `models.ram_cache_reserve_gb` (padrão 4 GB) estiver livre. Uma
   reserva menor faz mais cache ([Configuração](CONFIGURATION.md#models)).
 
-Em CPU, o perfil `8gb` sempre planeja os mesmos 5 passes, qualquer que seja o limite:
-`Pass 1: qrealign [~5.0GB RAM]`, `Pass 2: clip + topiq_iaa [~5.0GB RAM]`,
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`, `Pass 4: saliency + samp_net [~4.0GB RAM]`,
-`Pass 5: insightface [~2.0GB RAM]`.
+Em CPU, com as configurações padrão, o perfil `8gb` planeja os mesmos 4 passes com qualquer limite a partir de `7g`:
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
+`Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
+Um limite menor divide esses grupos. O Q-ReAlign, quando ligado, acrescenta um passe próprio.
 
 Defina o limite no `docker-compose.yml` (ou em um arquivo de override):
 
@@ -546,9 +564,11 @@ agrupa na CPU. A primeira execução baixa os modelos para os volumes nomeados; 
 ### Imagem reproduzível e autônoma
 
 - **Versões fixadas.** A imagem é compilada a partir de `requirements.lock.txt`, um `pip freeze` de um
-  contêiner validado sem `torch`/`torchvision` e `nvidia-*` (a base CUDA os fornece).
-  O `kornia`, exigido pelo BiRefNet, também está fixado ali. Regenere após uma atualização
-  intencional: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  contêiner validado sem `torch`/`torchvision` e `nvidia-*` (a base CUDA os fornece)
+  e sem as ferramentas de desenvolvimento que o Facet nunca usa.
+  O `kornia`, exigido pelo BiRefNet, também está fixado ali; a imagem de CPU acrescenta as duas versões do
+  OpenVINO de `requirements.cpu.txt`. Regenere após uma atualização
+  intencional: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **Agrupamento de rostos em GPU embutido.** O RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permite que os perfis de GPU
   agrupem na GPU (`face_clustering.use_gpu="auto"`). O `legacy`, e hosts sem CUDA,
   agrupam na CPU.
@@ -564,7 +584,7 @@ Nenhuma imagem contém os pesos dos modelos; eles são baixados na primeira exec
 
 | Imagem | Em disco (medido) | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,34 GB | `python:3.12-slim` + PyTorch em wheels de CPU |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + PyTorch em wheels de CPU |
 | `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13,1 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, de Turing a Blackwell) + RAPIDS cuML |
 | `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13,8 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, de Maxwell a Hopper) + RAPIDS cuML |
 
@@ -576,7 +596,7 @@ compactados ainda não foram medidos.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
@@ -689,6 +709,32 @@ inutilizável).
 > aviso, mas não pode impedir isso: execute os trabalhos de biblioteca a partir de uma máquina por vez. NFS entre
 > clientes Linux não é afetado.
 
+### Atualizar a partir da 1.33 ou anterior
+
+As miniaturas têm agora a sua própria tabela. A primeira inicialização do visualizador, varredura ou
+`python database.py` que abre um banco de dados mais antigo as move, uma única vez. Com 127.000 fotos
+(15 GB) isso levou 2 min 15 s em um SSD; um disco rígido ou uma unidade de rede leva mais tempo.
+
+1. **Pare todos os visualizadores e varreduras** que usam o banco de dados, em todas as máquinas.
+2. **Copie o banco de dados.** Um Facet mais antigo não consegue mais varrer uma biblioteca atualizada e a mostra
+   sem miniaturas; para voltar atrás é preciso essa cópia.
+3. Execute `python database.py` ou inicie o novo visualizador.
+
+- **Espaço em disco:** ao lado do banco de dados devem estar livres 30 KB por foto mais 256 MB. Com menos,
+  nenhuma miniatura é movida e o log diz quanto é necessário.
+- **Enquanto isso**, o visualizador mostra uma página de progresso e não responde a mais nada. `/health` informa
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` ou `ready`;
+  `progress` em porcentagem).
+- **Foi interrompido?** A inicialização seguinte continua dali.
+- **Padrões de composição:** a mesma etapa renomeia `global`, `horizontal`, `vertical` e `triangular` para
+  `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nas fotos e nos álbuns inteligentes.
+  Altere você mesmo um favorito com um nome antigo: agora ele não encontra nenhuma foto.
+- **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
+  dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
+  A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.
+- **Os bancos de dados exportados para o visualizador** são atualizados da mesma forma, pelo próprio visualizador
+  ou com `python database.py --db <arquivo>`. Até lá, um `--export-viewer-db` incremental os recusa.
+
 ### Início do visualizador e índices da galeria
 
 A primeira inicialização após uma atualização da 1.20 cria os índices da galeria que faltam
@@ -696,7 +742,7 @@ A primeira inicialização após uma atualização da 1.20 cria os índices da g
 leva alguns minutos e acrescenta cerca de 130 MB ao banco de dados.
 
 **Recomendado:** após a atualização, execute `python database.py` (Docker:
-`docker compose exec facet python database.py`) uma vez **antes** de iniciar o visualizador. Uma
+`docker compose run --rm facet python database.py`) uma vez **antes** de iniciar o visualizador. Uma
 varredura `python facet.py` também os cria na sua inicialização.
 
 Se for o visualizador a criá-los:
@@ -714,9 +760,7 @@ Se for o visualizador a criá-los:
 - Com `--workers N`, um worker cria e os outros atendem.
 - No Docker, o `start_period` de 30 s do healthcheck não precisa de alteração: `/health` responde durante a criação.
 
-Em um SQLite anterior à 3.48.0 (a imagem de CPU inclui a 3.46.1), a detecção de panorâmicas não consegue ler
-apenas a partir do novo índice; a sua velocidade ali não foi medida. Em um SQLite que não seja o 3.51,
-fotos com carimbos de data/hora idênticos podem ser agrupadas de forma diferente na primeira passagem de burst após
+Em um SQLite que não seja o 3.51, fotos com carimbos de data/hora idênticos podem ser agrupadas de forma diferente na primeira passagem de burst após
 a atualização (veja o CHANGELOG).
 
 > **Aviso:** copie ou substitua o banco de dados somente depois de parar o visualizador. Enquanto ele roda,

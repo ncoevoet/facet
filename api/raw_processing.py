@@ -1,6 +1,7 @@
 """RAW-to-JPEG conversion backends for the download and thumbnail endpoints.
 
-- Display (``/image``) always uses rawpy (``convert_raw_to_jpeg``).
+- Display (``/image``) uses rawpy: the camera's stored JPEG unchanged
+  (``stored_preview_jpeg``) or a conversion (``convert_raw_to_jpeg``).
 - Downloads can use named darktable profiles (``convert_raw_darktable``).
 """
 
@@ -20,6 +21,7 @@ from io import BytesIO
 from pathlib import Path
 
 from api.config import VIEWER_CONFIG
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -321,10 +323,19 @@ def load_viewer_image(file_path: str, sequence_kind: str | None = None,
     return pil_img
 
 
+def stored_preview_jpeg(file_path: str, sequence_kind: str | None = None) -> bytes | None:
+    """The camera's JPEG unchanged where the viewer would re-encode it, else None."""
+    from utils.image_loading import get_raw_decode_settings, raw_preview_jpeg
+
+    ratio = float(get_raw_decode_settings()['preview_min_sensor_ratio'])
+    return raw_preview_jpeg(file_path, ratio, sequence_kind)
+
+
 def _convert_rawpy(file_path: str, quality: int, sequence_kind: str | None = None) -> bytes:
     """Convert via rawpy/libraw."""
     buffer = BytesIO()
-    load_viewer_image(file_path, sequence_kind).save(buffer, format='JPEG', quality=quality)
+    img = load_viewer_image(file_path, sequence_kind)
+    img.save(buffer, format='JPEG', quality=quality, icc_profile=rgb_profile(img))
     return buffer.getvalue()
 
 

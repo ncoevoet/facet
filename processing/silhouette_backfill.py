@@ -4,7 +4,7 @@
 the image the boxes were measured on. A library scanned before the rule changed carries the
 old whole-frame flag, and ``--recompute-average`` never refreshes the flag (it reads the
 stored one), so this pass re-derives it from what the database already holds: the stored
-640 px ``photos.thumbnail`` and the ``faces`` rows. It decodes no source image and calls the
+640 px thumbnails and the ``faces`` rows. It decodes no source image and calls the
 SAME ``detect_silhouette`` the scan calls.
 
 The one hard part is the coordinate space. ``faces.bbox_*`` is not reliably in the space of
@@ -35,6 +35,7 @@ import numpy as np
 from PIL import Image
 
 from db.connection import get_connection
+from db.thumbnails import thumbnail_sql
 from utils.detection import detect_silhouette, silhouette_core_luma
 
 logger = logging.getLogger("facet.silhouette_backfill")
@@ -161,7 +162,7 @@ def _refine_width(gray, largest, target_core, widths):
 def evaluate_photo(photo, faces, thumbnail_gray, load_face_thumbnail):
     """``(geometry class, outcome, is_silhouette)`` for one photo with faces.
 
-    ``thumbnail_gray`` is the decoded ``photos.thumbnail``; ``load_face_thumbnail()``
+    ``thumbnail_gray`` is the decoded stored thumbnail; ``load_face_thumbnail()``
     returns the stored ``face_thumbnail`` of the largest face and is called only for a
     non-exact class.
     """
@@ -297,7 +298,7 @@ def recompute_silhouette(db_path='photo_scores_pro.db', dry_run=False, batch_siz
         with get_connection(db_path, read_only=dry_run) as conn:
             rows = conn.execute(
                 "SELECT rowid AS rid, path, image_width, image_height, face_ratio, face_count, "
-                "is_silhouette, CASE WHEN face_count > 0 THEN thumbnail END AS thumbnail "
+                f"is_silhouette, CASE WHEN face_count > 0 THEN {thumbnail_sql()} END AS thumbnail "
                 "FROM photos WHERE rowid > ? ORDER BY rowid LIMIT ?",
                 (last_rowid, batch_size)).fetchall()
             if not rows:

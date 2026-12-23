@@ -7,13 +7,11 @@ and gives the new detections back to them by overlap, one-to-one, afterwards.
 
 Two shapes use it:
 
-- a rescan batch snapshots, replaces and re-attaches inside ONE transaction
-  (:func:`replace_photo_faces`), so there is nothing to persist;
-- the multi-hour forced extraction cannot, so its snapshot lives in the
-  ``face_reextract_snapshot`` table, written in the same transaction as the
-  ``DELETE FROM faces`` and cleared only once re-attached
-  (:func:`persist_named_snapshot` / :func:`replay_persisted_snapshot`). A crash
-  or Ctrl-C therefore leaves the memory behind for the next run.
+- a rescan batch and a forced extraction batch snapshot, replace and re-attach
+  inside ONE transaction (:func:`replace_photo_faces`);
+- boxes held in the ``face_reextract_snapshot`` table, whose faces are not in the
+  library, are re-attached once their photo has faces again
+  (:func:`replay_persisted_snapshot`).
 """
 
 import logging
@@ -155,7 +153,8 @@ def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_per
     every one of the person's embeddings per batch. Counts and representatives
     are still refreshed immediately.
 
-    Returns ``{'reattached': n, 'unmatched': n}`` (unmatched = old faces that
+    Returns ``{'reattached': n, 'unmatched': n}`` (reattached = faces given back,
+    not those that already carried the person; unmatched = old faces that
     found no partner).
     """
     if not snapshot:
@@ -165,16 +164,16 @@ def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_per
     for photo_path, box, person_id in snapshot:
         old_by_photo.setdefault(photo_path, []).append((box, person_id))
 
-    reattached = 0
+    reattached = matched = 0
     for photo_path, olds in old_by_photo.items():
         news = [r for r in conn.execute(
             "SELECT id, bbox_x1, bbox_y1, bbox_x2, bbox_y2 FROM faces WHERE photo_path = ? AND is_manual=0",
             (photo_path,)).fetchall() if None not in tuple(r)[1:]]
         pairs = match_boxes([box for box, _ in olds], [tuple(r)[1:5] for r in news], min_iou)
+        matched += len(pairs)
         for oi, ni, _ in pairs:
-            conn.execute("UPDATE faces SET person_id = ? WHERE id = ?",
-                         (olds[oi][1], news[ni][0]))
-            reattached += 1
+            reattached += conn.execute("UPDATE faces SET person_id = ? WHERE id = ? AND person_id IS NOT ?",
+                                       (olds[oi][1], news[ni][0], olds[oi][1])).rowcount
 
     # Every person that had faces before, not only those that got one back: a
     # named person left with none must not keep a count or a representative that
@@ -186,7 +185,7 @@ def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_per
     else:
         defer_centroids.update(touched)
     refresh_person_counts(conn, touched | set(extra_person_ids))
-    return {'reattached': reattached, 'unmatched': len(snapshot) - reattached}
+    return {'reattached': reattached, 'unmatched': len(snapshot) - matched}
 
 
 def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centroids=None, review_states=None):
@@ -224,27 +223,10 @@ def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centr
                                   defer_centroids=defer_centroids)
 
 
-def persist_named_snapshot(conn):
-    """Append every named-person face to ``face_reextract_snapshot``; returns the count.
-
-    Appends rather than replaces: a previous run that died after the delete left
-    its rows here, and the faces now being snapshotted are by then unassigned.
-    Call it in the SAME transaction as the delete, and commit once.
-    """
-    cur = conn.execute(
-        "INSERT INTO face_reextract_snapshot "
-        "(photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, person_id) "
-        "SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2, f.person_id "
-        "FROM faces f JOIN persons p ON p.id = f.person_id "
-        "WHERE p.name IS NOT NULL AND f.bbox_x1 IS NOT NULL AND f.is_manual=0"
-    )
-    return cur.rowcount
-
-
 def replay_persisted_snapshot(conn, min_iou=CARRY_OVER_MIN_IOU):
     """Re-attach from ``face_reextract_snapshot`` and clear what it answered, in one commit.
 
-    A row is answered once its photo holds faces again (the photo was re-extracted,
+    A row is answered once its photo holds faces again (the photo was extracted,
     so its old box either found a partner or never will) or its person is gone.
     Rows of a photo that still holds NO faces stay: that photo was skipped this run
     (unreadable file, NAS offline, no detection written), so a later run can still

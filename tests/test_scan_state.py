@@ -126,6 +126,43 @@ class TestTransientBookkeepingFailures:
         assert run.finish('completed') is False
         assert self._row(scan_db, run.run_id) == (('failed', 0, 0), [])
 
+    def test_failure_after_commit_is_not_requeued(self, scan_db, monkeypatch):
+        real = scan_state.get_connection
+        calls = {'n': 0}
+
+        class ExitRaises:
+            def __init__(self, *args, **kwargs):
+                self._inner = real(*args, **kwargs)
+
+            def __enter__(self):
+                return self._inner.__enter__()
+
+            def __exit__(self, *exc):
+                self._inner.__exit__(*exc)
+                calls['n'] += 1
+                if calls['n'] == 1:
+                    raise sqlite3.OperationalError('disk I/O error')
+                return False
+
+        run = ScanRun.start(scan_db, 'multi-pass', {}, 10)
+        monkeypatch.setattr(scan_state, 'get_connection', ExitRaises)
+        run.record_failure('/p/bad.jpg', 'load', 'corrupt file')
+        assert run.finish('completed') is True
+        assert self._row(scan_db, run.run_id) == (('completed', 0, 1), [('/p/bad.jpg', 'load', 'corrupt file')])
+
+    def test_requeue_is_capped_and_a_dropped_failure_fails_the_scan(self, scan_db, monkeypatch):
+        monkeypatch.setattr(scan_state, 'MAX_PENDING_FAILURES', 2)
+        run = ScanRun.start(scan_db, 'multi-pass', {}, 10)
+        self._lock_calls(monkeypatch, {1, 2})
+        run.record_failure('/p/a.jpg', 'load', 'a')  # flush 1 fails
+        run.record_failure('/p/b.jpg', 'load', 'b')  # throttled
+        run.record_failure('/p/c.jpg', 'load', 'c')  # throttled
+        run._maybe_flush(force=True)  # flush 2 fails: three queued, capped to two
+        assert len(run._pending_failures) == 2
+        assert run.finish('completed') is False
+        assert self._row(scan_db, run.run_id) == (
+            ('failed', 0, 2), [('/p/a.jpg', 'load', 'a'), ('/p/b.jpg', 'load', 'b')])
+
     def test_locked_phase_write_is_retried_and_does_not_fail_the_job(self, scan_db, monkeypatch):
         run = ScanRun.start(scan_db, 'multi-pass', {}, 1)
         assert run.finish('completed') is True
@@ -205,6 +242,45 @@ class TestFailureCounting:
         assert self._failed_files(scan_db, run1.run_id) == 2
         assert self._failed_files(scan_db, run2.run_id) == 1
 
+    @pytest.mark.parametrize('stored', [True, False])
+    def test_closing_a_run_drops_the_earlier_failures_of_the_photos_it_saved(self, scan_db, monkeypatch, stored):
+        photos = [  # path, failed stage, seconds since the save, aggregate, subject prominence, still failed
+            ('saved', 'load', 0, 6.0, None, False),
+            ('subject_found', 'saliency', 0, 6.0, 5.0, False),
+            ('no_subject_in_it', 'saliency', 0, 6.0, 0.0, False),
+            ('subject_missing', 'saliency', 0, 6.0, None, True),
+            ('saved_by_one_pass', 'load', 0, None, None, True),
+            ('saved_by_the_killed_run', 'load', 200, 6.0, None, False),
+            ('saved_before_both', 'load', 400, 6.0, 5.0, True),
+        ]
+        old = ScanRun.start(scan_db, 'multi-pass', {}, 8)
+        for path, stage, *_ in photos:
+            old.record_failure(path, stage, 'boom')
+        old.record_failure('never_saved', 'load', 'boom')
+        old.finish('failed')
+        closed = ScanRun.start(scan_db, 'multi-pass', {}, 8)
+        closed.finish('completed')
+        killed = ScanRun.start(scan_db, 'multi-pass', {}, 8)
+        run = ScanRun.start(scan_db, 'multi-pass', {}, 8)
+        with sqlite3.connect(scan_db) as conn:
+            conn.executemany("UPDATE scan_runs SET started_at = datetime('now', ?) WHERE id = ?",
+                             [('-500 seconds', old.run_id), ('-450 seconds', closed.run_id),
+                              ('-300 seconds', killed.run_id), ('-60 seconds', run.run_id)])
+            conn.executemany(
+                "INSERT INTO photos (path, filename, scanned_at, aggregate, subject_prominence) "
+                "VALUES (?1, ?1, datetime('now', ?2), ?3, ?4)",
+                [(path, f'-{ago} seconds', aggregate, prominence) for path, _, ago, aggregate, prominence, _ in photos])
+        if not stored:
+            monkeypatch.setattr(run, '_dropped_failures', 1)
+        run.record_failure('saved', 'load', 'boom')
+
+        run.finish('interrupted')
+
+        left = {path for path, *_ in self._rows(scan_db, old.run_id)}
+        assert left == {'never_saved', *(p[0] for p in photos if p[-1] or not stored)}
+        assert [path for path, *_ in self._rows(scan_db, run.run_id)] == ['saved']
+        assert self._failed_files(scan_db, old.run_id) == 8
+
     def test_merged_error_is_bounded(self, scan_db):
         run = ScanRun.start(scan_db, 'multi-pass', {}, 5)
         messages = [chr(ord('a') + i) * 500 for i in range(10)]
@@ -281,6 +357,25 @@ class TestHardCrashResume:
                                started_offset=-300)
         resumable = get_last_resumable_run(scan_db, stale_seconds=120)
         assert resumable is not None and resumable['id'] == rid
+
+    @pytest.mark.parametrize('bad_metadata', [
+        '{"directories":[]}',
+        '{"directories":"/not-a-list"}',
+        '{"directories":["/valid",null]}',
+        '{"directories":["/captured-retry"],"retry_of":1}',
+        'not-json',
+    ])
+    def test_bare_resume_skips_unusable_metadata_and_fresh_running_rows(
+        self, scan_db, bad_metadata,
+    ):
+        stale_id = self._insert_run(scan_db, status='running', heartbeat_offset=-300)
+        self._insert_run(scan_db, status='running', heartbeat_offset=-1)
+        retry_id = self._insert_run(scan_db, status='failed', finished=True)
+        with sqlite3.connect(scan_db) as conn:
+            conn.execute("UPDATE scan_runs SET args_json=? WHERE id=?", (bad_metadata, retry_id))
+        assert get_last_resumable_run(scan_db)['id'] == retry_id
+        assert get_last_resumable_run(scan_db, require_directories=True)['id'] == stale_id
+        assert scan_in_progress(scan_db)
 
     def test_heartbeat_written_on_progress(self, scan_db):
         run = ScanRun.start(scan_db, 'multi-pass', {}, 5)

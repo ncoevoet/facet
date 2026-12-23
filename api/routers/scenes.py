@@ -17,11 +17,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from api.auth import CurrentUser, get_optional_user, require_edition
+from api.config import _FULL_CONFIG, config_number
 from api.database import get_db
 from api.db_helpers import (
     get_visibility_clause, record_culling_decision, set_photos_rejected,
     album_filter_clause, time_window_clauses, scope_cache_key, paginate,
-    HIDE_BURSTS_SQL, scope_sql,
+    HIDE_BURSTS_SQL, path_on_disk_clause, scope_sql,
 )
 from api.models.albums import ScenesResponse
 from db.stats_cache import cache_stats_best_effort
@@ -47,20 +48,16 @@ class SceneConfirmBody(BaseModel):
 
 def _scene_config():
     """Read scenes settings from scoring_config.json (with safe defaults)."""
-    try:
-        from api.config import _FULL_CONFIG
-        sc = _FULL_CONFIG.get('scenes', {}) or {}
-    except (ImportError, AttributeError):
-        sc = {}
+    sc = _FULL_CONFIG.get('scenes', {}) or {}
     return {
-        'gap_minutes': float(sc.get('gap_minutes', _DEFAULT_GAP_MINUTES)),
-        'min_size': int(sc.get('min_size', _DEFAULT_MIN_SIZE)),
-        'max_photos': int(sc.get('max_photos', _DEFAULT_MAX_PHOTOS)),
-        'max_scene_size': max(1, int(sc.get('max_scene_size', _DEFAULT_MAX_SCENE_SIZE))),
+        'gap_minutes': config_number(sc, 'gap_minutes', default=_DEFAULT_GAP_MINUTES, name='scenes.gap_minutes'),
+        'min_size': int(config_number(sc, 'min_size', default=_DEFAULT_MIN_SIZE, name='scenes.min_size')),
+        'max_photos': int(config_number(sc, 'max_photos', default=_DEFAULT_MAX_PHOTOS, name='scenes.max_photos')),
+        'max_scene_size': max(1, int(config_number(sc, 'max_scene_size', default=_DEFAULT_MAX_SCENE_SIZE, name='scenes.max_scene_size'))),
         'adaptive': bool(sc.get('adaptive', _DEFAULT_ADAPTIVE)),
-        'adaptive_k': float(sc.get('adaptive_k', _DEFAULT_ADAPTIVE_K)),
+        'adaptive_k': config_number(sc, 'adaptive_k', default=_DEFAULT_ADAPTIVE_K, name='scenes.adaptive_k'),
         'split_on_moment_change': bool(sc.get('split_on_moment_change', False)),
-        'moment_split_min_run': int(sc.get('moment_split_min_run', 4)),
+        'moment_split_min_run': int(config_number(sc, 'moment_split_min_run', default=4, name='scenes.moment_split_min_run')),
     }
 
 
@@ -225,6 +222,7 @@ def compute_scenes(conn, user_id=None, album_id=None, date_from=None, date_to=No
         HIDE_BURSTS_SQL,
         "(is_rejected IS NULL OR is_rejected = 0)",
         vis_sql,
+        path_on_disk_clause(conn),
         album_sql,
         scope_fragment,
     ] + window_clauses
@@ -365,6 +363,8 @@ def apply_scene_cull(
     invalidates the scenes cache and nudges an auto-retrain. Not a route of its
     own — the unified culling feed (``POST /api/culling-groups/confirm`` with
     ``type='scene'``) is the single cull surface; this is its scene branch.
+    A bracket or panorama frame in ``paths`` is left untouched, as in
+    ``burst_culling.select_burst_photos`` (issue #584).
     """
     with get_db() as conn:
         try:
@@ -391,10 +391,12 @@ def apply_scene_cull(
                 visible = {row['path'] for row in rows}
                 group_paths &= visible
                 keep_set &= visible
-                # A mixed scene's bracket/panorama frame must not enter the
-                # ranker's training pairs -- see burst_culling._sequence_members.
+                # A set is culled whole in its own feed: its frames are neither
+                # kept, rejected nor paired here -- see burst_culling._sequence_members.
                 from api.routers.burst_culling import _sequence_members
                 sequence_members = _sequence_members(rows)
+                group_paths -= sequence_members
+                keep_set -= sequence_members
 
             reject_paths = list(group_paths - keep_set)
             set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
@@ -405,9 +407,9 @@ def apply_scene_cull(
                 user_id=user_id, group_type='scene', record=not user.is_agent_request,
             )
 
-            # The unified culling feed memoizes its enriched burst/similar groups
-            # in-process; a scene cull rejects photos those groups may include, so
-            # drop the memo (imported lazily — burst_culling imports this module).
+            # The unified culling feed stores its burst/similar groups; a scene cull
+            # rejects photos those groups may include, so no stored feed is fresh any
+            # more (imported lazily — burst_culling imports this module).
             from api.routers.burst_culling import _invalidate_culling_groups_cache
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}

@@ -7,14 +7,14 @@ whose ASGI scope carries the session's :class:`~api.agent.tokens.SessionGrant` i
 Nothing here reimplements a tool.
 
 The in-page agent drives the user's own tab, so a few things are fixed server-side rather than trusted:
-``show`` is forced off (it has ``ui_show_photos``), ``tab_id`` is refused, ``target: "selection"`` reads
-the snapshot the CALLER tab sent (never a bridge tab), and the image tools are not offered.
+``show`` is forced off (it has ``ui_show_photos``), ``tab_id`` is refused, and the descriptions say so
+(``tools_common.over_mcp``); ``target: "selection"`` reads the snapshot the CALLER tab sent (never a bridge tab), and the image tools are not offered.
 """
 
 import asyncio
 import copy
 import json
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
 
@@ -22,7 +22,7 @@ from api.agent import tokens
 from api.agent.internal_client import err
 from api.agent.live_updates import LIVE_SINK_OVERRIDE, WriteCollector
 from api.agent.runtime import INPAGE_SCOPE_KEY, SETTINGS_SCOPE_KEY
-from api.agent.tools_common import TOOL_LEVELS, tool_visible
+from api.agent.tools_common import TOOL_LEVELS, inpage_description, tool_visible
 from api.agent.ui_tools import UI_TOOLS
 
 # An image block does not survive the JSON-string WebMCP result; ``available_actions`` is covered by the
@@ -58,7 +58,7 @@ async def listing(server: Any, resolved: tokens.ResolvedGrant, settings: dict) -
         read_only = bool(tool.annotations and tool.annotations.read_only_hint)
         out.append({
             "name": tool.name,
-            "description": tool.description or "",
+            "description": inpage_description(tool.description or ""),
             "inputSchema": _schema(tool.input_schema),
             "annotations": {"readOnlyHint": read_only, "consequentialHint": not read_only,
                             "untrustedContentHint": True},
@@ -122,12 +122,12 @@ def _broadcast_to_other_tabs(registry: Any, collector: WriteCollector, tab_id: s
 
 
 async def call(server: Any, grant: tokens.SessionGrant, settings: dict, name: str,
-               arguments: dict, registry: Any = None, tab_id: Optional[str] = None) -> dict:
+               arguments: dict, registry: Any = None) -> dict:
     """Run tool ``name`` for ``grant`` and return its envelope (never an exception).
 
     Every photo-changing write the call makes is collected, not broadcast to the caller: the caller IS
     the tab, so the envelope carries ``changed_paths`` (present only when a write ran) and the page applies
-    it. The user's other tabs get the same writes as ``changed`` frames when ``tab_id`` names the caller.
+    it. The user's other tabs get the same writes as ``changed`` frames when the grant names the caller.
     """
     if excluded(name):
         return err("invalid_input", f"{name[:64]} is not available to an in-page agent")
@@ -153,6 +153,6 @@ async def call(server: Any, grant: tokens.SessionGrant, settings: dict, name: st
         envelope["changed_paths"] = collector.paths()
         if collector.has_show_paths:
             envelope["show_paths"] = collector.show_paths()
-        if registry is not None and tab_id is not None:
-            _broadcast_to_other_tabs(registry, collector, tab_id)
+        if registry is not None and grant.tab_id is not None:
+            _broadcast_to_other_tabs(registry, collector, grant.tab_id)
     return envelope

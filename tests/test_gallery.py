@@ -538,7 +538,7 @@ class TestGalleryTypeCountsEndpoint:
 
     def _spy_get_photo_types(self, captured):
         def _spy(hide_blinks, hide_bursts, hide_duplicates,
-                 hide_brackets=False, hide_panoramas=False, user_id=None):
+                 hide_brackets=False, hide_panoramas=False, user_id=None, path_prefix=None):
             captured["args"] = (hide_blinks, hide_bursts, hide_duplicates)
             captured["set_args"] = (hide_brackets, hide_panoramas)
             return []

@@ -1,4 +1,7 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
+import { localSettings } from '../../shared/utils/local-settings';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
+import { RecomputePoller } from '../../shared/utils/recompute-poller';
 import { DarkroomRenditions } from './darkroom-renditions';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { SEQUENCE_KINDS_KEPT_WHOLE, SEQUENCE_KIND_LABELS } from '../../shared/pipes/sequence-kind.pipe';
@@ -20,7 +23,7 @@ import { MatSliderModule } from '@angular/material/slider';
 import { MatDialog } from '@angular/material/dialog';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { AlbumService, Album } from '../../core/services/album.service';
+import { bindScopeAlbums, Album } from '../../core/services/album.service';
 import { GalleryStore } from './gallery.store';
 import { SceneDatePipe, MomentLabelPipe, MomentUncertainPipe } from '../scenes/scenes.pipes';
 import { sceneCullParams } from '../scenes/scene-cull-link';
@@ -28,6 +31,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { AssessmentValuePipe } from '../../shared/pipes/assessment-value.pipe';
 import { PhotoAssessmentComponent } from '../../shared/components/photo-assessment/photo-assessment.component';
 import { ThumbnailUrlPipe, FaceThumbnailUrlPipe, ImageUrlPipe, STORED_THUMBNAIL_EDGE, RENDERED_THUMBNAIL_EDGE } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { assignComparisonSlot } from './comparison-slots.util';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective } from '../../shared/directives/swipe-decision.directive';
@@ -99,7 +103,7 @@ function parseStackReviewFilters(raw: string | null): Record<string, string> {
 
 /** Stored face-panel slider value (0-10); 0 = highlight filter off. */
 function readStoredFaceMin(key: string): number {
-  const v = Number(localStorage.getItem(key));
+  const v = Number(localSettings.getItem(key));
   return Number.isFinite(v) && v >= 0 && v <= 10 ? v : 0;
 }
 
@@ -113,7 +117,7 @@ const FACE_SIZE_DEFAULT_PX = 112;
 /** Stored face close-up size (px); falls back to the default on anything
  *  not on the slider's step grid within [min, max]. */
 function readStoredFaceSize(): number {
-  const v = Number(localStorage.getItem(CULL_FACE_SIZE_KEY));
+  const v = Number(localSettings.getItem(CULL_FACE_SIZE_KEY));
   const onStep = (v - FACE_SIZE_MIN_PX) % FACE_SIZE_STEP_PX === 0;
   return Number.isFinite(v) && v >= FACE_SIZE_MIN_PX && v <= FACE_SIZE_MAX_PX && onStep
     ? v
@@ -128,11 +132,6 @@ const DARKROOM_THUMB_SIZE = RENDERED_THUMBNAIL_EDGE;
  *  transform snapshots an imported binding used as a field initializer before a
  *  lazily-initialised shared chunk sets it. */
 const STORED_EDGE = STORED_THUMBNAIL_EDGE;
-/** All rejects, including frames hidden by the gallery defaults. */
-const ALL_REJECTS_SCOPE = {
-  show_rejected: '1', type: '', hide_blinks: 'false', hide_bursts: 'false',
-  hide_duplicates: 'false', hide_brackets: 'false', hide_panoramas: 'false',
-};
 
 /** Label of what an auto-cull would do to a photo that already carries a decision. */
 const PROPOSED_LABEL_KEYS: Record<'keep' | 'reject' | 'unchanged', string> = {
@@ -184,7 +183,7 @@ interface SceneSummary {
     LoupeDirective,
     SwipeDecisionDirective,
     ThumbnailUrlPipe,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
     ImageUrlPipe,
     SyncedZoomComponent,
     CullGroupKeyPipe,
@@ -231,7 +230,7 @@ interface SceneSummary {
     CdkTrapFocus,
   ],
   template: `
-    <div #cullingPage class="px-2 pt-2 md:px-3 md:pt-3 w-full h-full flex flex-col">
+    <div #cullingPage class="px-4 pt-4 w-full h-full flex flex-col">
       <!-- Header (sticky: only the group list below scrolls) -->
       <!-- The toolbar projects into the global header on lg+ (HeaderSlotService) and
            renders as a fixed bottom bar on small screens (same #cullToolbar template).
@@ -313,10 +312,10 @@ interface SceneSummary {
             <div class="relative inline-flex shrink-0">
               <button mat-button class="${TOUCH_TEXT_BUTTON} !min-w-0 !px-3 shrink-0 ${XL_LABEL_BUTTON}" data-testid="cull-date-range" [matMenuTriggerFor]="dateRangeMenu"
                       [class.!text-[var(--mat-sys-primary)]]="cull.dateRangeActive()"
-                      [matTooltip]="cull.dateRangeActive() ? (cull.scopeFrom() | cullDateRange: cull.scopeTo()) : (I18N.culling.date_range.label | translate)"
-                      [attr.aria-label]="(I18N.culling.date_range.label | translate) + (cull.dateRangeActive() ? ': ' + (cull.scopeFrom() | cullDateRange: cull.scopeTo()) : '')">
+                      [matTooltip]="cull.dateRangeActive() ? (cull.scopeFrom() | cullDateRange: cull.scopeTo(): locale()) : (I18N.culling.date_range.label | translate)"
+                      [attr.aria-label]="(I18N.culling.date_range.label | translate) + (cull.dateRangeActive() ? ': ' + (cull.scopeFrom() | cullDateRange: cull.scopeTo(): locale()) : '')">
                 <mat-icon>date_range</mat-icon>
-                <span class="hidden xl:inline text-sm">{{ cull.dateRangeActive() ? (cull.scopeFrom() | cullDateRange: cull.scopeTo()) : (I18N.culling.date_range.label | translate) }}</span>
+                <span class="hidden xl:inline text-sm">{{ cull.dateRangeActive() ? (cull.scopeFrom() | cullDateRange: cull.scopeTo(): locale()) : (I18N.culling.date_range.label | translate) }}</span>
               </button>
               <mat-date-range-input #rangeInput [rangePicker]="rangePicker" aria-hidden="true"
                                     class="absolute inset-0 overflow-hidden opacity-0 pointer-events-none">
@@ -508,7 +507,7 @@ interface SceneSummary {
             </button>
           }
           @if (auth.isEdition() && store.config()?.cull?.trash_available) {
-            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()"
+            <button mat-icon-button class="${TOUCH_ICON_BUTTON} shrink-0" (click)="openTrashRejects()" [disabled]="cull.planActive()"
                     [matTooltip]="I18N.cull.trash_all_rejects | translate"
                     [attr.aria-label]="I18N.cull.trash_all_rejects | translate">
               <mat-icon>delete_sweep</mat-icon>
@@ -575,15 +574,20 @@ interface SceneSummary {
       }
 
       <!-- Scrollable group list; the header above stays fixed -->
-      <div class="flex-1 min-h-0 overflow-y-auto -mx-2 px-2 md:-mx-3 md:px-3 pb-4 max-lg:pb-[calc(var(--cull-bar-h)+1rem)]" data-culling-scroll
+      <div class="flex-1 min-h-0 overflow-y-auto -mx-4 px-4 pb-4 max-lg:pb-[calc(var(--cull-bar-h)+1rem)]" data-culling-scroll
            [style.--cull-bar-h]="barHeight() + 'px'">
       <!-- Content -->
-      @if (cull.loading()) {
+      @if (cull.loading() || (cull.loadingMore() && visibleGroups().length === 0)) {
         <!-- The page-load spinner the albums, persons, timeline, folders and stats pages show;
              the status text announces it, so the spinner itself stays out of the reading order. -->
         <div data-culling-loading class="flex justify-center py-16" role="status">
           <span class="sr-only">{{ I18N.ui.labels.loading | translate }}</span>
           <mat-spinner diameter="48" aria-hidden="true" />
+        </div>
+      } @else if (visibleGroups().length === 0 && cull.hasMore()) {
+        <!-- A page that failed to load, or none of the loaded groups in the chosen category -->
+        <div class="flex justify-center py-20">
+          <button mat-stroked-button data-culling-load-more (click)="onScrollReached()">{{ I18N.culling.load_more | translate }}</button>
         </div>
       } @else if (visibleGroups().length === 0) {
         <p class="text-center py-20 text-[var(--mat-sys-on-surface-variant)]">{{ emptyKey() | translate }}</p>
@@ -1443,13 +1447,13 @@ interface SceneSummary {
                     <div class="flex gap-1">
                       @for (face of photo.path | facesForPath:faceMap(); track face.id) {
                         <div class="relative">
-                          <img [src]="face.id | faceThumbnailUrl"
+                          <img appFaceFallback #faceImg="appFaceFallback" [src]="face.id | faceThumbnailUrl"
                                class="rounded object-cover ring-2 ring-inset transition-opacity"
                                [style.width.px]="faceSize()" [style.height.px]="faceSize()"
                                [ngClass]="face | faceRingClass:faceThresholds()"
                                [class.opacity-40]="face | faceDimmed:faceEyesMin():faceSmileMin()"
                                [appLoupe]="face.id | faceThumbnailUrl"
-                               [loupeActive]="darkroomLoupeActive()"
+                               [loupeActive]="darkroomLoupeActive() && !faceImg.failed()"
                                [loupeZoom]="darkroomLoupeZoom()"
                                loupeFit="cover"
                                [alt]="photo.filename" loading="lazy" />
@@ -1685,9 +1689,10 @@ export class BurstCullingComponent implements OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
+  /** The viewer's language, the argument of the date pipes. */
+  protected readonly locale = this.i18n.locale;
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
-  private readonly albumService = inject(AlbumService);
   private readonly compareFilters = inject(CompareFiltersService);
   private readonly sequenceOverrides = inject(SequenceOverrideService);
   private readonly panoramaSettings = inject(PanoramaSettingsService);
@@ -1697,6 +1702,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly pageContext = inject(PageContextService);
   private readonly destroyRef = inject(DestroyRef);
   private trashOpening = false;
@@ -1783,7 +1789,31 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly detecting = signal(false);
   protected readonly detectMessage = signal('');
   protected readonly detectFailed = signal(false);
-  private detectPollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly detectionPoller = new RecomputePoller<{
+    running: boolean; kind: string | null; exit_code: number | null;
+  }>(this.api, this.destroyRef, {
+    intervalMs: 2000,
+    maxFailures: 1,
+    immediate: false,
+    captureCurrent: () => {
+      const current = this.pageSession();
+      return () => !this.stacksMode() && current();
+    },
+    onStatus: status => {
+      if (status.running) return;
+      this.stopDetectionPolling();
+      const failed = status.exit_code !== 0 && status.exit_code !== null;
+      this.detectFailed.set(failed);
+      this.detectMessage.set(failed ? I18N.culling.panorama.rerun_failed : I18N.culling.panorama.rerun_done);
+      // A completed run re-applied or dropped the corrections held by the feed.
+      if (!failed) this.cull.droppedApplied.set(new Set());
+    },
+    onGiveUp: () => {
+      this.stopDetectionPolling();
+      this.detectFailed.set(true);
+      this.detectMessage.set(I18N.culling.panorama.rerun_failed);
+    },
+  });
 
   /** Lightbox state — group being viewed, and current photo index inside it. */
   protected readonly lightboxGroupId = signal<string | null>(null);
@@ -1828,7 +1858,9 @@ export class BurstCullingComponent implements OnDestroy {
       && this.visibleGroups().some(item => this.cull.groupKey(item) === this.cull.groupKey(captured)
         && item.sequence_kind === captured.sequence_kind
         && photoSignature(item) === photoSignature(captured));
-    const { ConfirmDialogComponent } = await import('../../shared/components/confirm-dialog/confirm-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'), current);
+    if (!loadedAction) return;
+    const { ConfirmDialogComponent } = loadedAction;
     if (!current()) return;
     const wholeKind = wholeKindOf(captured);
     const memberKinds = captured.photos.flatMap(photo => photo.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(photo.sequence_kind) ? [photo.sequence_kind] : []);
@@ -1878,10 +1910,10 @@ export class BurstCullingComponent implements OnDestroy {
   );
 
   /** One-line swipe hint, shown until the user says they have read it. */
-  protected readonly swipeHintDismissed = signal(localStorage.getItem(CULL_SWIPE_HINT_KEY) === 'true');
+  protected readonly swipeHintDismissed = signal(localSettings.getItem(CULL_SWIPE_HINT_KEY) === 'true');
 
   protected dismissSwipeHint(): void {
-    localStorage.setItem(CULL_SWIPE_HINT_KEY, 'true');
+    localSettings.setItem(CULL_SWIPE_HINT_KEY, 'true');
     this.swipeHintDismissed.set(true);
   }
   /** True while the darkroom dialog is the document's fullscreen element. */
@@ -1899,7 +1931,7 @@ export class BurstCullingComponent implements OnDestroy {
   /** Keyboard-shortcut legend in the darkroom header. Hidden by default (it was
    *  permanent chrome noise, and the French labels reflowed to two rows at
    *  1280-1440px); persisted like the rest of the toolbar prefs above. */
-  protected readonly legendVisible = signal(localStorage.getItem(CULL_LEGEND_KEY) === 'true');
+  protected readonly legendVisible = signal(localSettings.getItem(CULL_LEGEND_KEY) === 'true');
 
   /** Focus peaking over the darkroom frames (P). Session-only, like the compare
    *  mode and the style preview; legend and loupe preferences are remembered. */
@@ -1908,7 +1940,7 @@ export class BurstCullingComponent implements OnDestroy {
    *  by default (unlike the grid's own loupe toggle, which defaults off) and
    *  persisted, unlike the rest of the darkroom's session-only view toggles —
    *  it's a pixel-peeking aid a culler wants to keep set the way they left it. */
-  protected readonly darkroomLoupeActive = signal(localStorage.getItem(CULL_DARKROOM_LOUPE_KEY) !== 'false');
+  protected readonly darkroomLoupeActive = signal(localSettings.getItem(CULL_DARKROOM_LOUPE_KEY) !== 'false');
   /** Shared zoom level for every darkroom loupe instance (single pane, compare
    *  panes, face strip) — same signal the spec calls for, from the same
    *  createLoupeState() the grid uses. */
@@ -1922,7 +1954,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleDarkroomLoupe(): void {
     const next = !this.darkroomLoupeActive();
     this.darkroomLoupeActive.set(next);
-    localStorage.setItem(CULL_DARKROOM_LOUPE_KEY, String(next));
+    localSettings.setItem(CULL_DARKROOM_LOUPE_KEY, String(next));
   }
   /** Composition grid: off → rule of thirds → golden ratio (G). Session-only. */
   protected readonly gridMode = signal<GridMode>('');
@@ -2045,7 +2077,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleLegend(): void {
     const next = !this.legendVisible();
     this.legendVisible.set(next);
-    localStorage.setItem(CULL_LEGEND_KEY, String(next));
+    localSettings.setItem(CULL_LEGEND_KEY, String(next));
   }
 
   /** Cycle the composition grid: off → rule of thirds → golden ratio. */
@@ -2099,12 +2131,12 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onFaceEyesMinChange(value: number): void {
     this.faceEyesMin.set(value);
-    localStorage.setItem(CULL_FACE_EYES_KEY, String(value));
+    localSettings.setItem(CULL_FACE_EYES_KEY, String(value));
   }
 
   protected onFaceSmileMinChange(value: number): void {
     this.faceSmileMin.set(value);
-    localStorage.setItem(CULL_FACE_SMILE_KEY, String(value));
+    localSettings.setItem(CULL_FACE_SMILE_KEY, String(value));
   }
 
   /** Face close-up display size (px), persisted browser preference. */
@@ -2115,7 +2147,7 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onFaceSizeChange(value: number): void {
     this.faceSize.set(value);
-    localStorage.setItem(CULL_FACE_SIZE_KEY, String(value));
+    localSettings.setItem(CULL_FACE_SIZE_KEY, String(value));
   }
 
   /** A pointer drag (or a plain click) on a face-strip slider leaves the thumb
@@ -2178,7 +2210,7 @@ export class BurstCullingComponent implements OnDestroy {
   });
 
   /** Content-category to cull ('' = all). Filters the visible group list client-side. Persisted. */
-  protected readonly categoryFilter = signal(localStorage.getItem(CULL_CATEGORY_KEY) ?? '');
+  protected readonly categoryFilter = signal(localSettings.getItem(CULL_CATEGORY_KEY) ?? '');
 
   /** Distinct categories among loaded groups, for the header filter select. */
   protected readonly availableCategories = computed<string[]>(() => {
@@ -2229,7 +2261,6 @@ export class BurstCullingComponent implements OnDestroy {
   }
 
   private loadCullingAuxiliaryState(): void {
-    void this.loadAlbums();
     void this.cull.loadCullProfiles();
     void this.cull.refreshComparisonStats();
     void this.cull.refreshRankerStatus();
@@ -2300,6 +2331,7 @@ export class BurstCullingComponent implements OnDestroy {
   });
 
   constructor() {
+    bindScopeAlbums(this.cull.albums, () => !this.stacksMode());
     const qp = this.route.snapshot.queryParamMap;
     if (qp.get('mode') === 'stacks') {
       try {
@@ -2528,15 +2560,6 @@ export class BurstCullingComponent implements OnDestroy {
     this.cull.resetForReload();
   }
 
-  /** Non-smart albums for the scope cascade's first level (best-effort). */
-  private async loadAlbums(): Promise<void> {
-    try {
-      this.cull.albums.set(await firstValueFrom(this.albumService.listNonSmart()));
-    } catch {
-      // Scope menu keeps the "Whole library" entry only.
-    }
-  }
-
   /** Lazily load an album's scenes when its submenu opens (summary = no photos[]). */
   protected async loadAlbumScenes(album: Album): Promise<void> {
     if (this.expandedAlbumId() === album.id) return;
@@ -2710,15 +2733,21 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const { CullDialogComponent } = await import('./cull-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'));
+      if (!loadedAction) return;
+      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = loadedAction;
       if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
         || url !== this.router.url || navigation !== this.trashNavigation
         || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
-      this.dialog.open(CullDialogComponent, {
+      const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
-        width: '48rem',
-        maxWidth: '95vw',
+        ...CULL_DIALOG_SIZE,
         data: { paths: [], filters: ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
+      });
+      const dialog = ref.componentInstance;
+      // Trashed photos leave the feed, and an undone reject changes a group's decisions.
+      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(applied => {
+        if ((applied || dialog.decisionsChanged()) && owner === this.auth.identity()) this.cull.resetForReload();
       });
     } finally {
       this.trashOpening = false;
@@ -2732,13 +2761,13 @@ export class BurstCullingComponent implements OnDestroy {
 
   protected onCategoryFilterChange(value: string): void {
     this.categoryFilter.set(value);
-    localStorage.setItem(CULL_CATEGORY_KEY, value);
+    localSettings.setItem(CULL_CATEGORY_KEY, value);
     this.selectedGroupIndex.set(0);
   }
 
   protected onSortChange(value: string): void {
     this.cull.sortMode.set(value);
-    localStorage.setItem(CULL_SORT_KEY, value);
+    localSettings.setItem(CULL_SORT_KEY, value);
     this.selectedGroupIndex.set(0);
     this.cull.resetForReload();
   }
@@ -2748,7 +2777,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected toggleSortDirection(): void {
     const next = this.sortAscending() ? 'desc' : 'asc';
     this.cull.sortDirection.set(next);
-    localStorage.setItem(CULL_SORT_DIR_KEY, next);
+    localSettings.setItem(CULL_SORT_DIR_KEY, next);
     this.selectedGroupIndex.set(0);
     this.cull.resetForReload();
   }
@@ -2757,7 +2786,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected onGroupByChange(value: GroupBy): void {
     if (value === this.cull.groupBy()) return;
     this.cull.groupBy.set(value);
-    localStorage.setItem(CULL_GROUP_BY_KEY, value);
+    localSettings.setItem(CULL_GROUP_BY_KEY, value);
     this.selectedGroupIndex.set(0);
     void this.router.navigate([], { queryParams: { group_by: value }, queryParamsHandling: 'merge' });
     this.cull.resetForReload();
@@ -3245,7 +3274,10 @@ export class BurstCullingComponent implements OnDestroy {
       labelKey: keep ? I18N.culling.swipe.kept : I18N.culling.swipe.rejected,
       labelParams: { filename: photo.filename },
       undo: () => {
-        this.cull.restoreSelection(group, previousKept);
+        // Restore ONLY the swiped frame's own kept-state: the group snapshot
+        // would also wipe every per-frame decision made after the swipe
+        // (e.g. the user tap-selecting another photo, then undoing the swipe).
+        this.cull.setPhotoKept(group, photo.path, previousKept.has(photo.path));
         this.lightboxIndex.set(previousIndex);
         return Promise.resolve();
       },
@@ -3260,6 +3292,8 @@ export class BurstCullingComponent implements OnDestroy {
     if (this.shortcutsBlocked(event)) return;
     const group = this.lightboxGroup() ?? (this.stacksMode() ? this.visibleGroups()[this.selectedGroupIndex()] : null);
     if (!group || isTypingContext(event)) return;
+    // Same rule as the Stack button: a key that would do nothing is left to the page.
+    if (!this.auth.isEdition() || (!this.stacksMode() && !canStackGroup(group))) return;
     event.preventDefault();
     void this.stackGroup(group);
   }
@@ -3326,8 +3360,11 @@ export class BurstCullingComponent implements OnDestroy {
   protected async editSuggestion(group: CullingGroup): Promise<void> {
     if (!this.stacksMode() || this.cull.stackBusy() || !this.auth.isEdition() || this.secondaryEditor || !this.cull.groups().includes(group)) return;
     const current = this.pageSession();
-    const { StackDialogComponent } = await import('./stack-dialog.component');
-    const { SKIP_SUGGESTION } = await import('./stack-editor-host');
+    const loadedAction = await this.loadAction(() => Promise.all([
+      import('./stack-dialog.component'), import('./stack-editor-host'),
+    ]), current);
+    if (!loadedAction) return;
+    const [{ StackDialogComponent }, { SKIP_SUGGESTION }] = loadedAction;
     if (!current() || this.dialog.openDialogs.length || !this.cull.groups().includes(group)) return;
     const focused = this.lightboxGroupId() === this.cull.groupKey(group)
       ? group.photos[this.effectiveLightboxIndex()]?.path : group.photos[this.selectedPhotoIndex()]?.path;
@@ -3598,39 +3635,13 @@ export class BurstCullingComponent implements OnDestroy {
     }
     if (!current()) return;
     this.detectMessage.set(I18N.culling.panorama.rerun_running);
-    this.detectPollTimer = setInterval(() => void this.pollDetection(), 2000);
-  }
-
-  private async pollDetection(): Promise<void> {
-    const current = this.pageSession();
-    if (this.stacksMode() || !current()) return;
-    try {
-      const status = await firstValueFrom(
-        this.api.get<{ running: boolean; kind: string | null; exit_code: number | null }>(
-          '/scan/recompute_status'));
-      if (!current() || status.running) return;
-      this.stopDetectionPolling();
-      const failed = status.exit_code !== 0 && status.exit_code !== null;
-      this.detectFailed.set(failed);
-      this.detectMessage.set(failed ? I18N.culling.panorama.rerun_failed : I18N.culling.panorama.rerun_done);
-      // A completed run has re-applied or dropped every correction the feed
-      // held, so the applied-drops this session no longer need a re-run.
-      if (!failed) this.cull.droppedApplied.set(new Set());
-    } catch {
-      if (!current()) return;
-      this.stopDetectionPolling();
-      this.detectFailed.set(true);
-      this.detectMessage.set(I18N.culling.panorama.rerun_failed);
-    }
+    this.detectionPoller.start();
   }
 
   private stopDetectionPolling(): void {
     this.detectionGeneration++;
     this.detecting.set(false);
-    if (this.detectPollTimer !== null) {
-      clearInterval(this.detectPollTimer);
-      this.detectPollTimer = null;
-    }
+    this.detectionPoller.stop();
   }
 
   protected confirmAllRemaining(): Promise<void> {

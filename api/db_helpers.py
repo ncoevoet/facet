@@ -36,9 +36,11 @@ from api.change_token import db_change_token
 from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
+from db.connection import select_in_chunks
+from db.file_state import on_disk_sql, path_on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
-from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
+from db.manual_tags import TAG_SEPARATOR, escape_like, normalize_manual_tag, ManualTagError
 from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
 from utils.panorama import KINDS as PANORAMA_KINDS
@@ -183,6 +185,10 @@ def library_lock_held_error(returncode):
         f"{_BUSY_MESSAGES[0]} (another library job holds the library lock)")
 
 
+# Side-table probes read synchronously inside async handlers.
+_WARMED_SIDE_TABLES = ('photo_manual_tags', 'photo_file_state')
+
+
 def _schema_caches_warm(now: float) -> bool:
     """True when no cached schema probe would open a connection for a while yet."""
     from api import config as _config_mod
@@ -196,7 +202,8 @@ def _schema_caches_warm(now: float) -> bool:
                 or now - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2):
             return False
     # Refreshed at half its lifetime, like photo_tags above.
-    if _side_table_cached((str(DEFAULT_DB_PATH), 'photo_manual_tags'), now, PHOTO_TAGS_CACHE_TTL / 2) is None:
+    if any(_side_table_cached((str(DEFAULT_DB_PATH), name), now, PHOTO_TAGS_CACHE_TTL / 2) is None
+           for name in _WARMED_SIDE_TABLES):
         return False
     from api.change_token import change_token_sentinel_open
     return change_token_sentinel_open(DEFAULT_DB_PATH)
@@ -209,19 +216,20 @@ def _warm_schema_caches() -> None:
         if time.monotonic() - _config_mod._photo_tags_checked_at >= PHOTO_TAGS_CACHE_TTL / 2:
             # Expire it so the call below re-probes instead of answering from cache.
             _config_mod._photo_tags_checked_at = 0.0
-    key = (str(DEFAULT_DB_PATH), 'photo_manual_tags')
-    if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
-        _side_table_present.pop(key, None)
+    for name in _WARMED_SIDE_TABLES:
+        key = (str(DEFAULT_DB_PATH), name)
+        if _side_table_cached(key, time.monotonic(), PHOTO_TAGS_CACHE_TTL / 2) is None:
+            _side_table_present.pop(key, None)
+        _side_table_available(name)
     is_photo_tags_available()
-    is_manual_tags_available()
     db_change_token(DEFAULT_DB_PATH)
 
 
 async def warm_schema_caches(request: HTTPConnection) -> None:
     """App-wide dependency: fill the cached schema probes on a worker thread.
 
-    The column list, the photo_tags and photo_manual_tags probes and the
-    change-token sentinel are read synchronously deep inside async handlers
+    The column list, the photo_tags, photo_manual_tags and photo_file_state
+    probes and the change-token sentinel are read synchronously deep inside async handlers
     (``build_photo_select_columns``, ``_add_tag_filter``, the count-cache key);
     a cold or expiring entry would open a SQLite connection on the event loop
     and stall every request in flight. Warm, this costs a few lookups. The
@@ -284,11 +292,11 @@ def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
 
     EVERY feed that writes pairs from a culling decision goes through here, so
     that exclusion cannot be forgotten by the next one. That is four: the burst,
-    similar and scene confirms, and the ``/api/culling/auto`` sweep. The sweep
-    was the counter-example this helper is named for -- it tested the GROUP's
-    ``sequence_kind``, which ``_group_sequence_kind`` sets to ``None`` for a
-    mixed group, so a scene holding a panorama plus ordinary frames wrote
-    "pan tile 3 beat pan tile 5" pairs while looking guarded.
+    similar and scene confirms, and the ``/api/culling/auto`` sweep. Those feeds
+    no longer group set frames with ordinary ones and their confirms drop them
+    from the decision (issue #584), so this is the backstop: before that, a
+    sweep testing only the GROUP's ``sequence_kind`` (``None`` for a mixed
+    group) wrote "pan tile 3 beat pan tile 5" pairs while looking guarded.
 
     Logical photos train through their chosen primary only. Missing-primary,
     sequence and contradictory alias identities do not produce training pairs;
@@ -412,6 +420,21 @@ def format_date(date_str):
 
 
 # --- SQL FRAGMENT CONSTANTS ---
+def hide_rejected_sql(user_id, table_alias: str = '') -> tuple[str, list]:
+    """WHERE fragment and params excluding photos the user rejected.
+
+    In multi-user mode rejections live only in ``user_preferences``. The subquery
+    is correlated rather than joined, unlike ``get_preference_columns`` (which
+    needs the caller to join ``user_preferences up``), so the fragment drops into
+    any query, including one that already joins that table under its own alias.
+    """
+    p = f"{table_alias}." if table_alias else ""
+    if user_id and is_multi_user_enabled():
+        return (f"NOT EXISTS (SELECT 1 FROM user_preferences rej WHERE rej.photo_path = {p}path "
+                "AND rej.user_id = ? AND rej.is_rejected = 1)"), [user_id]
+    return f"COALESCE({p}is_rejected, 0) = 0", []
+
+
 def hide_bursts_sql(table_alias: str = '') -> str:
     """WHERE fragment keeping only photos that hide-bursts must not hide.
 
@@ -467,6 +490,37 @@ HIDE_PANORAMAS_SQL = (
 HIDDEN_PANORAMA_SQL = (
     f"(sequence_kind IN {PANORAMA_KINDS_SQL} AND is_sequence_lead = 0)")
 
+# Ordinary culling groups (burst, similar, scene) leave out every frame of a
+# bracket or panorama set. Those frames were shot to be combined, so a set is
+# culled whole in its own feed, never one rung or one tile at a time beside
+# unrelated takes (issue #584). No comparison pair is ever recorded from
+# choosing within such a set.
+KEEP_WHOLE_SET_KINDS = (BRACKET_KIND, *PANORAMA_KINDS)
+KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in KEEP_WHOLE_SET_KINDS)
+NOT_IN_KEEP_WHOLE_SET_SQL = (
+    f"(sequence_kind IS NULL OR sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
+# The same test for a query over the photos table itself. sequence_kind is
+# stored after the inline embeddings, so reading its text walks the row's
+# overflow pages; the set frames' rowids come from idx_sequence_kind instead,
+# once per query. A logical view has no rowid and keeps the column test above.
+PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL = (
+    f"photos.rowid NOT IN (SELECT rowid FROM photos WHERE sequence_kind IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
+
+
+def hide_rejected_by_rowid_sql(user_id, table_alias: str) -> tuple[str, list]:
+    """``hide_rejected_sql`` for a pass that reads index entries, never a photo's row.
+
+    Single-user rejection is the ``is_rejected`` column, which such a pass reads
+    from its own index. In multi-user mode the rejections live in
+    ``user_preferences``, keyed by path: testing them per photo would read each
+    row's path, so the user's rejected rowids are collected once instead,
+    joined to photos through the path primary key.
+    """
+    if user_id and is_multi_user_enabled():
+        return (f"{table_alias}.rowid NOT IN (SELECT photos.rowid FROM user_preferences rej "
+                "JOIN photos ON photos.path = rej.photo_path WHERE rej.user_id = ? AND rej.is_rejected = 1)"), [user_id]
+    return hide_rejected_sql(user_id, table_alias)
+
 
 DATE_FILTER_EXPR = "DATE(REPLACE(SUBSTR(date_taken,1,10),':','-'))"
 
@@ -506,6 +560,20 @@ def album_filter_clause(album_id, table_alias='photos'):
         f"{table_alias}.path IN (SELECT photo_path FROM album_photos WHERE album_id = ?)",
         [aid],
     )
+
+
+def folder_filter_clause(path_prefix, path_col='photos.path'):
+    """WHERE fragment restricting rows to a folder and its subfolders.
+
+    Returns ``(sql, params)``, and ``('', [])`` without a folder: a caller adds
+    no clause then, so whole-library caches still answer. ``path_col`` is the
+    column holding the path. Separators are normalised to ``/`` on both sides
+    and the folder is a literal prefix ending at a separator.
+    """
+    if not path_prefix:
+        return '', []
+    norm = path_prefix.replace('\\', '/').rstrip('/') + '/'
+    return f"REPLACE({path_col}, '\\', '/') LIKE ? ESCAPE '\\'", [escape_like(norm) + '%']
 
 
 def time_window_clauses(date_from=None, date_to=None, column='date_taken'):
@@ -609,7 +677,9 @@ PHOTO_BASE_COLS = [
     'aggregate', 'category', 'image_width', 'image_height'
 ]
 PHOTO_OPTIONAL_COLS = [
-    'preview_revision',
+    'preview_revision', 'date_added',
+    'focal_length_35mm', 'file_size', 'exposure_compensation', 'flash', 'white_balance',
+    'metering_mode', 'artist', 'copyright',
     'histogram_spread', 'mean_luminance', 'power_point_score',
     'shadow_clipped', 'highlight_clipped', 'is_silhouette', 'is_group_portrait', 'leading_lines_score',
     'channel_clip_shadow_pct', 'channel_clip_highlight_pct',
@@ -641,11 +711,17 @@ PHOTO_OPTIONAL_COLS = [
 # A correlated primary-key lookup rather than a LEFT JOIN because every caller
 # of build_photo_select_columns brings its own FROM clause -- from a bare
 # `photos` to a three-way join -- and adding the join to each by hand is how the
-# feeds drift apart. It reads NOT from `photos`: the detector clears and
-# rewrites those columns on every run, so a correction lives only here.
+# feeds drift apart. It reads NOT from `photos`: the detector makes those
+# columns match its own result on every run, so a correction lives only here.
 SEQUENCE_OVERRIDE_SELECT = (
     "(SELECT COALESCE(o.sequence_kind, 'suppressed') FROM photo_sequence_overrides o "
     "WHERE o.photo_path = photos.path) AS sequence_override"
+)
+
+# What became of a photo's file ('trashed' | 'moved' | 'missing'), NULL while it
+# is on disk. Same correlated-lookup rationale as SEQUENCE_OVERRIDE_SELECT.
+FILE_STATE_SELECT = (
+    "(SELECT fs.state FROM photo_file_state fs WHERE fs.photo_path = photos.path) AS file_state"
 )
 
 # A photo's user-authored tags, GROUP_CONCAT'ed with TAG_SEPARATOR (\x1f, which
@@ -676,16 +752,16 @@ def get_existing_columns(conn=None):
         if _existing_columns_cache is not None:
             return _existing_columns_cache
 
-    if conn is None:
+    close_conn = False
+    if not isinstance(conn, sqlite3.Connection):
         conn = get_db_connection()
-        try:
-            cursor = conn.execute('PRAGMA table_info(photos)')
-            result = {row[1] for row in cursor.fetchall()}
-        finally:
-            conn.close()
-    else:
+        close_conn = True
+    try:
         cursor = conn.execute('PRAGMA table_info(photos)')
         result = {row[1] for row in cursor.fetchall()}
+    finally:
+        if close_conn:
+            conn.close()
 
     from api import config as _config_mod
     with _existing_columns_lock:
@@ -790,34 +866,62 @@ def _side_table_available(name: str, conn=None) -> bool:
 
     Readers that touch the table check this first, because a lifespan
     ``init_database`` failure only logs: a server can run against an older
-    schema. Safe to call with ``conn=None`` or an aiosqlite connection: any
-    connection that is not a synchronous ``sqlite3.Connection`` is replaced by a
-    short-lived one of our own on a cache miss.
+    schema. A synchronous ``sqlite3.Connection`` answers for the database file it
+    is open on (a ``--db`` run, a test fixture), not the server's. With
+    ``conn=None`` or an aiosqlite connection the server's database answers,
+    through a short-lived connection of our own on a cache miss.
     """
+    if isinstance(conn, sqlite3.Connection):
+        return _side_table_on(conn, name)
     key = (str(DEFAULT_DB_PATH), name)
     now = time.monotonic()
     cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
     if cached is not None:
         return cached
-    close_conn = False
-    if not isinstance(conn, sqlite3.Connection):
-        conn = get_db_connection()
-        close_conn = True
+    own_conn = get_db_connection()
     try:
-        found = table_exists(conn, name)
-    except sqlite3.OperationalError:
-        logger.debug("%s availability check failed", name, exc_info=True)
-        found = False
+        found = _probe_side_table(own_conn, name)
     finally:
-        if close_conn:
-            conn.close()
+        own_conn.close()
     _side_table_present[key] = (found, now)
     return found
+
+
+def _side_table_on(conn: sqlite3.Connection, name: str) -> bool:
+    """``_side_table_available`` for a given connection, cached by its database file.
+
+    Reading the file name is a ``PRAGMA database_list``, several times cheaper
+    than the ``sqlite_master`` probe it saves. An in-memory database has no file
+    to share an answer with, so it is probed every time.
+    """
+    db_file = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not db_file:
+        return _probe_side_table(conn, name)
+    key = (db_file, name)
+    now = time.monotonic()
+    cached = _side_table_cached(key, now, PHOTO_TAGS_CACHE_TTL)
+    if cached is None:
+        cached = _probe_side_table(conn, name)
+        _side_table_present[key] = (cached, now)
+    return cached
+
+
+def _probe_side_table(conn: sqlite3.Connection, name: str) -> bool:
+    try:
+        return table_exists(conn, name)
+    except sqlite3.OperationalError:
+        logger.debug("%s availability check failed", name, exc_info=True)
+        return False
 
 
 def is_manual_tags_available(conn=None):
     """True when the ``photo_manual_tags`` table exists."""
     return _side_table_available('photo_manual_tags', conn)
+
+
+def is_file_state_available(conn=None):
+    """True when the ``photo_file_state`` table exists."""
+    return _side_table_available('photo_file_state', conn)
 
 
 def is_photo_objects_available(conn=None):
@@ -1125,28 +1229,6 @@ def paginate(total: int, page: int, per_page: int) -> tuple[int, int]:
     return total_pages, offset
 
 
-def select_in_chunks(conn, sql_format, keys, before=(), after=(), chunk=900):
-    """Yield rows for a ``... IN (<keys>) ...`` query, chunked under SQLite's
-    variable limit.
-
-    ``sql_format`` is a format string carrying a single ``{placeholders}`` field,
-    filled with the ``?`` list for each chunk of ``keys``. Per-chunk bind
-    parameters are ``before`` (binds appearing before the IN list, e.g. a JOIN
-    ``ON up.user_id = ?``) + the chunk keys + ``after`` (binds after the IN list,
-    e.g. a visibility clause). Consolidates the copy-pasted 900-key IN loop.
-    """
-    keys = list(keys)
-    before = list(before)
-    after = list(after)
-    for start in range(0, len(keys), chunk):
-        piece = keys[start:start + chunk]
-        placeholders = ','.join('?' * len(piece))
-        yield from conn.execute(
-            sql_format.format(placeholders=placeholders),
-            before + piece + after,
-        )
-
-
 def sanitize_float_values(data):
     """Replace NaN/Infinity with None in a list of dicts."""
     for item in data:
@@ -1186,6 +1268,8 @@ def build_photo_select_columns(conn, user_id=None, include_manual_tags=True, *, 
                 select_cols.append(c)
     select_cols.append(SEQUENCE_OVERRIDE_SELECT)
     select_cols.append(SEQUENCE_OVERRIDE_PENDING_SELECT)
+    if is_file_state_available(conn):
+        select_cols.append(FILE_STATE_SELECT)
     if include_manual_tags and is_manual_tags_available(conn):
         select_cols.append(MANUAL_TAGS_SELECT)
     return select_cols
@@ -1687,6 +1771,44 @@ def get_visibility_clause(user_id, table_alias='photos'):
     return f"({' OR '.join(conditions)})", params
 
 
+def on_disk_where(conn=None):
+    """``' AND <on disk>'``, or ``''`` on a schema that predates ``photo_file_state``."""
+    return f' AND {on_disk_sql()}' if is_file_state_available(conn) else ''
+
+
+def path_on_disk_clause(conn=None, path_col='path'):
+    """Photos still on disk, keyed on a path column rather than the ``photos`` rowid.
+
+    For a grouping feed that reads a derived source (the logical collection) as
+    well as ``photos``; a no-op on a schema that predates ``photo_file_state``.
+    """
+    return path_on_disk_sql(path_col) if is_file_state_available(conn) else '1=1'
+
+
+def on_disk_vis_where(vis_sql, vis_params):
+    """The ``(' AND ...', params)`` fragment of the filter-option and stats routers.
+
+    Visibility plus photos still on disk. A fully open install gets exactly
+    ``on_disk_where()``, the one fragment whole-library caches (built with the
+    same rule) may answer.
+    """
+    if vis_sql == '1=1':
+        return on_disk_where(), []
+    return f' AND {vis_sql}{on_disk_where()}', vis_params
+
+
+def get_on_disk_visibility_clause(user_id, table_alias='photos'):
+    """``get_visibility_clause`` minus photos whose file is gone.
+
+    For library-wide counts, timeline, map and search; the gallery applies its
+    own ``file_state`` filter instead.
+    """
+    vis_sql, vis_params = get_visibility_clause(user_id, table_alias)
+    if not is_file_state_available():
+        return vis_sql, vis_params
+    return f"{vis_sql} AND {on_disk_sql(table_alias)}", vis_params
+
+
 def person_visibility_exists(user_id, person_col):
     """Returns (sql_fragment, params) restricting a person to those with at least
     one face in a photo the user may see.
@@ -2014,11 +2136,10 @@ def normalized_face_box(x1, y1, x2, y2, width, height):
     return box
 
 
-# Clearing two integers still rewrites the whole photo record, thumbnail BLOB
-# and embeddings included, so the repair commits in batches. A library where
-# tens of thousands of rows were backfilled would otherwise hold gigabytes of
-# rewritten rows in one transaction, and the WAL cannot be checkpointed until it
-# commits.
+# Clearing two integers still rewrites the whole photo record, embeddings
+# included, so the repair commits in batches. A library where tens of thousands
+# of rows were backfilled would otherwise hold hundreds of megabytes of rewritten
+# rows in one transaction, and the WAL cannot be checkpointed until it commits.
 REPAIR_BATCH_SIZE = 500
 
 # One-shot marker: the repair is a correction of a past backfill, not a
@@ -2077,8 +2198,8 @@ def repair_thumbnail_dimensions():
             logger.debug("Thumbnail-dimension repair already applied to this library")
             return 0
 
-        # Only `path` is selected: `photos` carries the thumbnail, embedding and
-        # histogram BLOBs inline, and a bulk scan that names them would drag the
+        # Only `path` is selected: `photos` carries the embedding and histogram
+        # BLOBs inline, and a bulk scan that names them would drag the
         # whole library through memory.
         fabricated = [row[0] for row in conn.execute(
             "SELECT path FROM photos "

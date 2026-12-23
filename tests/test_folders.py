@@ -69,7 +69,7 @@ def _patch_folders(db):
     """Patch the folders router dependencies to use a real temp DB."""
     return (
         mock.patch("api.routers.folders.get_async_db", _async_conn_factory(db)),
-        mock.patch("api.routers.folders.get_visibility_clause", _fake_vis),
+        mock.patch("api.routers.folders.get_on_disk_visibility_clause", _fake_vis),
         mock.patch("api.routers.folders.get_photos_from_clause", return_value=("photos", [])),
         mock.patch("api.routers.folders.hide_clauses_from_toggles", return_value=[]),
     )
@@ -269,7 +269,7 @@ class TestFoldersHideDefaults:
     def _patches(self, db_path, defaults):
         return (
             mock.patch("api.routers.folders.get_async_db", _async_conn_factory(db_path)),
-            mock.patch("api.routers.folders.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.folders.get_on_disk_visibility_clause", _fake_vis),
             mock.patch("api.routers.folders.get_photos_from_clause", return_value=("photos", [])),
             mock.patch("api.db_helpers.VIEWER_CONFIG", {"defaults": defaults}),
         )

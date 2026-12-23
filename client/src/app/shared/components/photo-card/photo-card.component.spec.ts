@@ -1,4 +1,4 @@
-import { Component, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { OverlayContainer } from '@angular/cdk/overlay';
@@ -7,6 +7,13 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuTrigger } from '@angular/material/menu';
 import { I18nService } from '../../../core/services/i18n.service';
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../../core/services/keyboard-mapping.service';
+import { ActivatedRoute, Router } from '@angular/router';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { NEVER, of } from 'rxjs';
+import { GalleryStore } from '../../../features/gallery/gallery.store';
+import { ApiService } from '../../../core/services/api.service';
+import { AuthService } from '../../../core/services/auth.service';
+import { AlbumService } from '../../../core/services/album.service';
 import { PhotoCardComponent } from './photo-card.component';
 import { CardActionsConfig } from './card-actions';
 import type { Photo } from '../../models/photo.model';
@@ -45,6 +52,107 @@ class TestHostComponent {
   favorites: string[] = [];
   stars: number[] = [];
 }
+
+/** A card bound to the store's row the way the gallery binds it. */
+@Component({
+  selector: 'test-store-host',
+  imports: [PhotoCardComponent],
+  // Checked on every pass, so only the card's own strategy decides whether it is redrawn.
+  changeDetection: ChangeDetectionStrategy.Eager,
+  template: `@if (store.photos()[0]; as photo) {
+    <app-photo-card [photo]="photo" [isEditionMode]="true" [config]="config" [personFilterId]="'7'"
+      (favoriteToggled)="store.toggleFavorite($event)" (rejectedToggled)="store.toggleRejected($event)" />
+  }`,
+})
+class StoreHostComponent {
+  readonly store = inject(GalleryStore);
+  readonly config = { features: { show_rating_controls: true } };
+}
+
+describe('PhotoCardComponent redraws', () => {
+  let fixture: ComponentFixture<StoreHostComponent>;
+  let store: GalleryStore;
+  const apiPost = vi.fn();
+  const apiGet = vi.fn();
+
+  const card = () => fixture.nativeElement.querySelector('app-photo-card') as HTMLElement;
+  const button = (label: string) => card().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  async function click(label: string): Promise<void> {
+    button(label).click();
+    await fixture.whenStable();
+  }
+
+  beforeEach(async () => {
+    apiPost.mockReset().mockReturnValue(of({}));
+    apiGet.mockReset().mockReturnValue(NEVER);
+    TestBed.configureTestingModule({
+      providers: [
+        GalleryStore,
+        { provide: ApiService, useValue: { get: apiGet, post: apiPost } },
+        { provide: Router, useValue: { url: '/', navigate: vi.fn(), events: NEVER, currentNavigation: () => null } },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParams: {} } } },
+        { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: signal('alice'), isEdition: () => true } },
+        { provide: AlbumService, useValue: { list: () => of({ albums: [] }) } },
+        { provide: MatSnackBar, useValue: { open: vi.fn() } },
+        { provide: I18nService, useValue: { t: (key: string) => key, locale: signal('en'), translations: signal({}) } },
+      ],
+    });
+    store = TestBed.inject(GalleryStore);
+    fixture = TestBed.createComponent(StoreHostComponent);
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    store.photos.set([makePhoto({ path: '/a.jpg', filename: 'a.jpg', persons: [{ id: 7, name: 'Ada' }] })]);
+    await fixture.whenStable();
+  });
+
+  it('is redrawn for a new row, not for a change nothing announces', async () => {
+    store.photos()[0].filename = 'changed-in-place.jpg';
+    fixture.detectChanges();
+    expect(card().textContent).toContain('a.jpg');
+    expect(card().textContent).not.toContain('changed-in-place.jpg');
+    store.patchPhoto('/a.jpg', { filename: 'patched.jpg' });
+    await fixture.whenStable();
+    expect(card().textContent).toContain('patched.jpg');
+  });
+
+  // Called on the store, not clicked: a click inside the card would redraw it on its own.
+  it('shows a rating set through the store', async () => {
+    await store.setRating('/a.jpg', 1);
+    await fixture.whenStable();
+    expect(button('rating.set_rating').textContent).toContain('1');
+    expect(card().querySelector('[aria-label="rating.rating_badge"]')).not.toBeNull();
+  });
+
+  it('shows a favourite and then a rejection toggled through the store', async () => {
+    apiPost.mockReturnValue(of({ is_favorite: true }));
+    await click('rating.add_favorite');
+    expect(button('rating.remove_favorite').getAttribute('aria-pressed')).toBe('true');
+    apiPost.mockReturnValue(of({ is_rejected: true, star_rating: null }));
+    await click('rating.mark_rejected');
+    expect(card().querySelector('[aria-label="rating.rejected_badge"]')).not.toBeNull();
+    expect(button('rating.add_favorite').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('drops a person removed through the store', async () => {
+    expect(button('ui.buttons.remove: Ada')).not.toBeNull();
+    await store.unassignPerson('/a.jpg', 7);
+    await fixture.whenStable();
+    expect(button('ui.buttons.remove: Ada')).toBeNull();
+  });
+
+  it('shows the stack badge a store reload brings, and drops it when the stack is gone', async () => {
+    const row = store.photos()[0];
+    const reload = async (stack: Partial<Photo>): Promise<void> => {
+      apiGet.mockReturnValue(of({ photos: [{ ...row, ...stack }], total: 1, page: 1, per_page: 64, total_pages: 1, has_more: false }));
+      await store.loadPhotos();
+      await fixture.whenStable();
+    };
+    await reload({ stack_id: 's1', stack_count: 3 });
+    expect(card().querySelector('[data-stack-badge]')?.textContent).toContain('3');
+    await reload({ stack_id: null, stack_count: null });
+    expect(card().querySelector('[data-stack-badge]')).toBeNull();
+  });
+});
 
 describe('PhotoCardComponent', () => {
   let fixture: ComponentFixture<TestHostComponent>;
@@ -95,7 +203,7 @@ describe('PhotoCardComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-list-capture-date]')).not.toBeNull();
     fixture.componentInstance.currentSort.set('date_taken'); fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-list-capture-date]')).toBeNull();
-    expect((fixture.nativeElement.querySelector('[data-list-sort]') as HTMLElement).textContent).toContain('29/10/2026');
+    expect((fixture.nativeElement.querySelector('[data-list-sort]') as HTMLElement).textContent).toContain('29 Oct 2026 10:12');
   });
 
   it.each([
@@ -132,6 +240,21 @@ describe('PhotoCardComponent', () => {
     const cell = fixture.nativeElement.querySelector('[data-list-sort]') as HTMLElement;
     expect(cell.textContent).toContain('1/80'); expect(cell.textContent).not.toContain('0.0125');
     fixture.componentInstance.photo.set(makePhoto({ shutter_speed: null })); fixture.detectChanges();
+    expect(cell.textContent).toContain('—');
+  });
+
+  it('shows a date-added sort value as a local date and time, and a dash when the photo has none', () => {
+    const added = '2026-10-29T12:05:00Z';
+    const local = new Date(added);
+    const time = `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`;
+    fixture.componentInstance.listMode.set(true);
+    fixture.componentInstance.photo.set(makePhoto({ date_added: added }));
+    fixture.componentInstance.currentSort.set('date_added'); fixture.detectChanges();
+    const cell = fixture.nativeElement.querySelector('[data-list-sort]') as HTMLElement;
+    expect(cell.textContent).toContain('sort_options.date_added');
+    expect(cell.textContent).toContain(time); expect(cell.textContent).toContain('Oct 2026');
+    expect(cell.textContent).not.toContain(added);
+    fixture.componentInstance.photo.set(makePhoto({ date_added: null })); fixture.detectChanges();
     expect(cell.textContent).toContain('—');
   });
 
@@ -469,6 +592,25 @@ describe('PhotoCardComponent', () => {
       fixture.componentInstance.isEditionMode.set(false);
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('[aria-label="review.kept"]')).toBeNull();
+    });
+  });
+
+  describe('file state badge', () => {
+    it.each([
+      ['trashed', 'delete'], ['moved', 'drive_file_move'], ['missing', 'cloud_off'],
+    ] as const)('labels a %s photo, whether or not the viewer can edit', (state, icon) => {
+      fixture.componentInstance.isEditionMode.set(false);
+      fixture.componentInstance.photo.set(makePhoto({ file_state: state }));
+      fixture.detectChanges();
+      const badge = (fixture.nativeElement as HTMLElement).querySelector('[data-file-state]')!;
+      expect(badge.getAttribute('aria-label')).toBe(`gallery.file_state.${state}`);
+      expect(badge.querySelector('mat-icon')?.textContent?.trim()).toBe(icon);
+    });
+
+    it('shows nothing while the file is on disk', () => {
+      fixture.componentInstance.photo.set(makePhoto({ file_state: null }));
+      fixture.detectChanges();
+      expect((fixture.nativeElement as HTMLElement).querySelector('[data-file-state]')).toBeNull();
     });
   });
 
@@ -1545,5 +1687,83 @@ describe('PhotoCardComponent action button dispatch', () => {
     buttons[2].click();
     expect(critique).toHaveLength(1);
     expect(sets).toEqual(['burst', 'sequence']);
+  });
+});
+
+describe('PhotoCardComponent click-opens mode', () => {
+  const mockI18n = { t: vi.fn((key: string) => key), currentLang: vi.fn(() => 'en'), locale: vi.fn(() => 'en'), translations: vi.fn(() => ({})) };
+
+  function setup(clickOpens?: boolean) {
+    TestBed.configureTestingModule({
+      imports: [PhotoCardComponent],
+      providers: [{ provide: I18nService, useValue: mockI18n }],
+    });
+    const fixture = TestBed.createComponent(PhotoCardComponent);
+    fixture.componentRef.setInput('photo', makePhoto());
+    fixture.componentRef.setInput('tooltipMode', 'click');
+    if (clickOpens !== undefined) fixture.componentRef.setInput('clickOpens', clickOpens);
+    fixture.detectChanges();
+    const opened: string[] = [];
+    const selected: string[] = [];
+    const shown: string[] = [];
+    fixture.componentInstance.doubleClicked.subscribe(p => opened.push(p.path));
+    fixture.componentInstance.selectionChange.subscribe(e => selected.push(e.photo.path));
+    fixture.componentInstance.tooltipShow.subscribe(e => shown.push(e.photo.path));
+    const button = fixture.nativeElement.querySelector('[role="button"]') as HTMLElement;
+    const fire = (type: string, detail: number, init: MouseEventInit = {}) =>
+      button.dispatchEvent(new MouseEvent(type, { bubbles: true, detail, ...init }));
+    return { fixture, button, fire, opened, selected, shown };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('a click emits doubleClicked once and never selects or shows the tooltip', () => {
+    const { fire, opened, selected, shown } = setup(true);
+    fire('click', 1);
+    expect(opened).toEqual(['/test.jpg']);
+    expect(selected).toEqual([]);
+    expect(shown).toEqual([]);
+  });
+
+  for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey'] as const) {
+    it(`${modifier}+click just opens`, () => {
+      const { fire, opened, selected, shown } = setup(true);
+      fire('click', 1, { [modifier]: true });
+      expect(opened).toHaveLength(1);
+      expect(selected).toEqual([]);
+      expect(shown).toEqual([]);
+    });
+  }
+
+  it('a full double-click opens exactly once', () => {
+    const { fire, opened } = setup(true);
+    fire('click', 1); fire('click', 2); fire('dblclick', 2);
+    expect(opened).toHaveLength(1);
+  });
+
+  it('a keyboard-synthesised click (detail 0) still opens', () => {
+    const { fire, opened } = setup(true);
+    fire('click', 0);
+    expect(opened).toHaveLength(1);
+  });
+
+  it('aria-pressed is absent when a click opens, and present otherwise', () => {
+    expect(setup(true).button.getAttribute('aria-pressed')).toBeNull();
+    TestBed.resetTestingModule();
+    expect(setup(false).button.getAttribute('aria-pressed')).toBe('false');
+    TestBed.resetTestingModule();
+    const { fixture, button } = setup();
+    fixture.componentRef.setInput('isSelected', true);
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('with the default input a click still selects and a dblclick opens (shared-view contract)', () => {
+    const { fire, opened, selected } = setup();
+    fire('click', 1);
+    expect(selected).toEqual(['/test.jpg']);
+    expect(opened).toEqual([]);
+    fire('dblclick', 2);
+    expect(opened).toEqual(['/test.jpg']);
   });
 });

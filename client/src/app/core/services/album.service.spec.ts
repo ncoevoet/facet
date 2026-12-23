@@ -65,6 +65,86 @@ describe('AlbumService', () => {
     });
   });
 
+  describe('listNonSmart()', () => {
+    function page(number: number) {
+      return httpTesting.expectOne(req => req.url === '/api/albums' &&
+        req.params.get('type') === 'manual' && req.params.get('page') === String(number));
+    }
+
+    it('emits the complete scope list once, keeping server order across page boundaries', () => {
+      const next = vi.fn();
+      service.listNonSmart(() => true).subscribe(next);
+      const first = page(1);
+      const size = Number(first.request.params.get('per_page'));
+      expect(size).toBe(200);
+      const albums = Array.from({ length: size }, (_, id) => ({ ...MOCK_ALBUM, id }));
+      first.flush({ albums, total: size + 1, has_more: true });
+      expect(next).not.toHaveBeenCalled();
+      const last = { ...MOCK_ALBUM, id: size, name: 'Older album' };
+      page(2).flush({ albums: [last], total: size + 1, has_more: false });
+      expect(next).toHaveBeenCalledExactlyOnceWith([...albums, last]);
+    });
+
+    it('restarts once when an edit moves the unseen album to the front', () => {
+      const next = vi.fn();
+      service.listNonSmart(() => true).subscribe(next);
+      const albums = Array.from({ length: 201 }, (_, i) => ({ ...MOCK_ALBUM, id: 201 - i }));
+      page(1).flush({ albums: albums.slice(0, 200), total: 201, has_more: true });
+      // Album 1 moved to the front. The second page now repeats album 2.
+      page(2).flush({ albums: [albums[199]], total: 201, has_more: false });
+      expect(next).not.toHaveBeenCalled();
+      const reordered = [albums[200], ...albums.slice(0, 200)];
+      page(1).flush({ albums: reordered.slice(0, 200), total: 201, has_more: true });
+      page(2).flush({ albums: reordered.slice(200), total: 201, has_more: false });
+      expect(next).toHaveBeenCalledExactlyOnceWith(reordered);
+    });
+
+    it('gives up without publishing a partial list if the total keeps changing', () => {
+      const next = vi.fn(), complete = vi.fn();
+      service.listNonSmart(() => true).subscribe({ next, complete });
+      const albums = Array.from({ length: 200 }, (_, i) => ({ ...MOCK_ALBUM, id: i + 1 }));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        page(1).flush({ albums, total: 201, has_more: true });
+        page(2).flush({ albums: [], total: 200, has_more: false });
+      }
+      expect(next).not.toHaveBeenCalled();
+      expect(complete).toHaveBeenCalledOnce();
+    });
+
+    it('discards partial results on a failed page and starts fresh on retry', () => {
+      const albums = service.listNonSmart(() => true);
+      const next = vi.fn(), error = vi.fn();
+      albums.subscribe({ next, error });
+      page(1).flush({ albums: [MOCK_ALBUM], total: 2, has_more: true });
+      page(2).flush({}, { status: 503, statusText: 'Unavailable' });
+      expect(error).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+      albums.subscribe(next);
+      page(1).flush({ albums: [], total: 0, has_more: false });
+      expect(next).toHaveBeenCalledExactlyOnceWith([]);
+    });
+
+    it('stops paging and drops the list if the signed-in account changes', () => {
+      const next = vi.fn();
+      let current = true;
+      service.listNonSmart(() => current).subscribe(next);
+      page(1).flush({ albums: [MOCK_ALBUM], total: 3, has_more: true });
+      current = false;
+      page(2).flush({ albums: [{ ...MOCK_ALBUM, id: 2 }], total: 3, has_more: true });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('cancels outstanding pages when the picker is destroyed', () => {
+      const next = vi.fn();
+      const sub = service.listNonSmart(() => true).subscribe(next);
+      page(1).flush({ albums: [MOCK_ALBUM], total: 2, has_more: true });
+      const second = page(2);
+      sub.unsubscribe();
+      expect(second.cancelled).toBe(true);
+      expect(next).not.toHaveBeenCalled();
+    });
+  });
+
   describe('create()', () => {
     it('should POST /api/albums with name and defaults', () => {
       service.create('My Album').subscribe((data) => {

@@ -18,7 +18,7 @@ ARG BASE_IMAGE=pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime
 # image. Pinned to an exact patch, not the floating node:24-alpine: that tag is
 # republished with whatever npm it ships, and the npm 10.9.8 node:22-alpine
 # carried on 2026-08-22 could not resolve this dependency graph at all.
-FROM node:24.22.2-alpine AS client-build
+FROM node:24.24.0-alpine AS client-build
 
 WORKDIR /app/client
 # `npm ci` installs the locked transitive graph instead of re-resolving it from
@@ -75,6 +75,11 @@ ARG FACET_LICENSING=default
 # with BASE_IMAGE; tests/test_onnx_runtime_install_consistency.py checks it against
 # utils/onnx_runtime.py. Unused on the CPU variant and in the commercial image.
 ARG ORT_GPU_VERSION=1.26.0
+# MEDIAPIPE_VERSION is the MediaPipe the face-landmarker blendshapes (eyes, smile) run on
+# (issue #611). Keep it equal to install.sh and analyzers/face_blendshapes.py;
+# tests/test_mediapipe_pin_consistency.py checks that. Do not raise it: newer wheels send
+# usage statistics to Google and cannot be told not to (google-ai-edge/mediapipe#6291).
+ARG MEDIAPIPE_VERSION=0.10.33
 
 WORKDIR /app
 
@@ -83,10 +88,14 @@ WORKDIR /app
 # (issue #176) and Debian trixie ships 13.25, so the slim CPU image would
 # corrupt sidecars. It is pure Perl, so only `perl` is needed here (the full
 # package, for the core modules exiftool loads, e.g. Time::Local, Compress::Zlib).
+# libgles2 + libegl1: libmediapipe.so (mediapipe/tasks/c) has NEEDED libGLESv2.so.2
+# and libEGL.so.1, and without them the face landmarker dies at load (issue #611).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     perl \
     libgl1 \
     libglib2.0-0 \
+    libgles2 \
+    libegl1 \
     gosu \
     && rm -rf /var/lib/apt/lists/*
 
@@ -94,8 +103,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # first release after the 13.23-13.27 corruption); processing/xmp_export.py
 # refuses to write sidecars with an affected version and the CI smoke test
 # checks the version. ADD --checksum needs BuildKit (the default builder).
-ARG EXIFTOOL_VERSION=13.55
-ARG EXIFTOOL_SHA256=5c9d422ad128fab728aacc5cc0aa77095d14cde74931389dd961d3d720e6b316
+ARG EXIFTOOL_VERSION=13.69
+ARG EXIFTOOL_SHA256=f22f980406a36d4bcdc3ff851d62678d784d2d5406ff12a12c1f675aae926b33
 ADD --checksum=sha256:${EXIFTOOL_SHA256} \
     https://github.com/exiftool/exiftool/archive/refs/tags/${EXIFTOOL_VERSION}.tar.gz /tmp/exiftool.tar.gz
 RUN mkdir -p /opt/exiftool \
@@ -107,12 +116,13 @@ RUN mkdir -p /opt/exiftool \
 # Python dependencies — pinned lock for a reproducible, self-contained image.
 # Each lock is a pip freeze from a validated container (every version tested
 # working end-to-end) with torch/torchvision + nvidia-*/triton stripped, since
-# the CUDA base image already provides them. This makes the image "sticky": it
+# the CUDA base image already provides them, and without developer tools
+# Facet never uses. This makes the image "sticky": it
 # does not float to newer, untested releases (e.g. transformers 5.3 once broke
 # the Qwen3.5 batched tagger until the padding fix landed).
 # Regenerate a lock from a good build of THAT VARIANT, never by copying the
 # other one — each is valid only against its own base image's torch:
-#   docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt
+#   docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt
 # and, from a container built with BASE_IMAGE=pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime,
 # the same command redirected to requirements.legacy.lock.txt instead.
 # The optional extended-IQA tier (scoring_config.json "iqa_extended") is OFF by
@@ -144,6 +154,13 @@ RUN if [ "$STRIP_TORCH" = "0" ]; then \
 # hide the base image's own torch. Accepted as a no-op by the pip in both other
 # bases (24.3.1 conda / 25.0.1 slim), neither of which carries that marker.
 RUN pip install --no-cache-dir --break-system-packages -r "${REQUIREMENTS_LOCK}"
+# CPU base only: OpenVINO, which finds the subject on the CPU. Its two pins are in the file, not in
+# the lock, which the CUDA image shares and does not need them. The shell has no `set -e`: the
+# install is inside the if, so a failure fails the build.
+COPY requirements.cpu.txt ./
+RUN if [ "$STRIP_TORCH" = "0" ]; then \
+        pip install --no-cache-dir --break-system-packages -r requirements.cpu.txt ; \
+    fi
 # Restricted (non-commercial) packages: installed by default, skipped when
 # FACET_LICENSING=commercial. Same pip flags, and still BEFORE the torch guard
 # below so that guard covers this install too.
@@ -168,6 +185,17 @@ RUN case "$(printf %s "$FACET_LICENSING" | tr '[:upper:]' '[:lower:]')" in \
         else \
             echo "Keeping CPU onnxruntime: onnxruntime-gpu needs a CUDA build of torch and an x86_64 host (machine: $(uname -m))" ; \
         fi ; \
+    fi
+# MediaPipe (Apache-2.0, so both licensing modes), still BEFORE the torch guard below.
+# --no-deps: its declared opencv-contrib-python would double-install the cv2 namespace
+# against opencv-python; its real runtime deps absl-py, flatbuffers and matplotlib are in the locks.
+# The pinned 0.10.33 has only a manylinux_2_28_x86_64 wheel and no sdist, so other architectures skip
+# it (the doctor then reports it missing and faces fall back to landmark-geometry scores).
+# The shell has no `set -e`: the install is inside the if, so a failure fails the build.
+RUN if [ "$(uname -m)" = x86_64 ]; then \
+        pip install --no-cache-dir --break-system-packages --no-deps "mediapipe==${MEDIAPIPE_VERSION}" ; \
+    else \
+        echo "Skipping mediapipe: ${MEDIAPIPE_VERSION} has only an x86_64 wheel (machine: $(uname -m))" ; \
     fi
 # Nothing else makes BASE_IMAGE and REQUIREMENTS_LOCK move together, and a
 # mismatched pair does not fail the install above — it silently swaps the torch
@@ -219,7 +247,7 @@ COPY plugins/ plugins/
 COPY storage/ storage/
 COPY sync/ sync/
 COPY validation/ validation/
-COPY facet.py cli_args.py config_resolve.py int_affinity.py licensing.py metric_columns.py tag_query.py score_presence.py database.py viewer.py tag_existing.py validate_db.py calibrate.py diagnostics.py ./
+COPY facet.py cli_args.py config_resolve.py int_affinity.py licensing.py metric_columns.py tag_query.py score_presence.py library_telemetry.py database.py viewer.py tag_existing.py validate_db.py calibrate.py diagnostics.py ./
 # No scoring_config.json is baked. The sanitized defaults ride along inside the
 # `config` PYTHON PACKAGE that COPY config/ config/ above already brings, and an
 # absent config file that nobody NAMED resolves to exactly those — so `docker run`

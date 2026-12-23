@@ -1,4 +1,5 @@
 import { PhotoListExtraComponent } from './photo-list-extra.component';
+import { I18nService } from '../../../core/services/i18n.service';
 import { i18nKeys } from '../../../core/i18n/keys';
 import { sortLabelKey } from '../../utils/sort-label';
 import { Component, computed, effect, inject, input, output, signal, untracked, viewChildren, ChangeDetectionStrategy } from '@angular/core';
@@ -10,12 +11,14 @@ import { TagNavigation } from '../../models/tag-navigation';
 import { Photo } from '../../models/photo.model';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { ThumbnailUrlPipe, PersonThumbnailUrlPipe, STORED_THUMBNAIL_EDGE } from '../../pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../directives/face-fallback.directive';
 import { SharedAlbumMediaScope } from '../../utils/shared-album-media';
 import { SequenceOverrideBadgeKeyPipe } from '../../pipes/sequence-kind.pipe';
 import { PhotoSetKindIconPipe, PhotoSetKindBestLabelPipe } from '../../pipes/photo-set-kind.pipe';
 import { CARD_ACTION_META, CardActionId, CardActionsConfig, CardSetKind, DEFAULT_CARD_ACTIONS } from './card-actions';
 import { FixedPipe } from '../../pipes/fixed.pipe';
 import { CaptureDatePipe } from '../../pipes/capture-date.pipe';
+import { TimestampPipe } from '../../pipes/timestamp.pipe';
 import { ShutterSpeedPipe } from '../../pipes/shutter-speed.pipe';
 import { SortScorePipe, sortScoreColumn } from '../../pipes/score.pipes';
 import { SortPersonsPipe } from '../../pipes/sort-persons.pipe';
@@ -67,6 +70,10 @@ export const DEFAULT_BADGE_VISIBILITY: BadgeVisibility = {
 };
 
 const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
+
+const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
+  trashed: 'delete', moved: 'drive_file_move', missing: 'cloud_off',
+};
 
 @Component({
   selector: 'app-photo-card',
@@ -120,14 +127,15 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
     SequenceOverrideBadgeKeyPipe,
     PhotoSetKindIconPipe,
     PhotoSetKindBestLabelPipe,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
     FixedPipe,
     CaptureDatePipe,
+    TimestampPipe,
     ShutterSpeedPipe,
     SortScorePipe,
     SortPersonsPipe,
   ],
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
       role="button"
@@ -141,13 +149,13 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
       [class.md:hover:ring-2]="!isSelected()"
       [class.md:hover:ring-[var(--mat-sys-outline-variant)]]="!isSelected()"
       [attr.aria-label]="photo().keeper_hint?.has_better ? photo().filename + ', ' + ('culling.reason.better_shot' | translate) : photo().filename"
-      [attr.aria-pressed]="isSelected()"
+      [attr.aria-pressed]="clickOpens() ? null : isSelected()"
       [attr.aria-describedby]="listMode() ? listMetadataId : null"
       [attr.aria-current]="isActive() ? 'true' : null"
       (click)="onSelect($event)"
       (keydown.enter)="onKeyOpen($event)"
       (keydown.space)="onKeySelect($event)"
-      (dblclick)="doubleClicked.emit(photo()); $event.stopPropagation()"
+      (dblclick)="onDblClick($event)"
       (mouseenter)="onMouseEnter($event)"
       (mouseleave)="onMouseLeave()"
     >
@@ -160,9 +168,9 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
           <div class="min-w-0 text-sm leading-5">
             <div class="truncate font-medium" [title]="photo().filename">{{ photo().filename }}</div>
             @if (currentSort() !== 'date_taken') {
-              <div data-list-capture-date class="line-clamp-2 text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="listCaptureDate() | captureDate">
-                <span class="@[24rem]:hidden">{{ listCaptureDate() ? (listCaptureDay() | captureDate) : (I18N.gallery.no_capture_date | translate) }}</span>
-                <span class="hidden @[24rem]:inline">{{ listCaptureDate() ? (listCaptureDate() | captureDate) : (I18N.gallery.no_capture_date | translate) }}</span>
+              <div data-list-capture-date class="line-clamp-2 text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="listCaptureDate() | captureDate: locale()">
+                <span class="@[24rem]:hidden">{{ listCaptureDate() ? (listCaptureDay() | captureDate: locale()) : (I18N.gallery.no_capture_date | translate) }}</span>
+                <span class="hidden @[24rem]:inline">{{ listCaptureDate() ? (listCaptureDate() | captureDate: locale()) : (I18N.gallery.no_capture_date | translate) }}</span>
               </div>
             }
             <div class="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-[var(--mat-sys-on-surface-variant)]">
@@ -175,7 +183,9 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
             <div class="truncate text-[var(--mat-sys-on-surface-variant)]">{{ listSortLabel() | translate }}</div>
             <div class="font-semibold">
               @if (currentSort() === 'date_taken') {
-                <span class="block text-xs">{{ photo().date_taken ? (photo().date_taken | captureDate) : (I18N.gallery.no_capture_date | translate) }}</span>
+                <span class="block text-xs">{{ photo().date_taken ? (photo().date_taken | captureDate: locale()) : (I18N.gallery.no_capture_date | translate) }}</span>
+              } @else if (currentSort() === 'date_added') {
+                <span class="block text-xs">{{ (photo().date_added | timestamp: locale()) || '—' }}</span>
               } @else if (currentSort() === 'shutter_speed') {
                 <span class="block truncate">{{ (photo().shutter_speed | shutterSpeed) || '—' }}</span>
               } @else if (listSortText(); as text) { <span class="block truncate" [title]="text">{{ text }}</span> }
@@ -364,6 +374,16 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
           </div>
         }
 
+        <!-- The file is gone (trashed, moved or marked missing): the row stays for
+             My Taste, so say plainly that only the stored thumbnail is left. -->
+        @if (photo().file_state; as state) {
+          <div data-file-state class="absolute top-1.5 left-1.5 z-30 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[11px] font-semibold"
+               role="img" [attr.aria-label]="'gallery.file_state.' + state | translate">
+            <mat-icon class="!text-sm !w-3.5 !h-3.5 !leading-[14px]" aria-hidden="true">{{ fileStateIcon() }}</mat-icon>
+            <span aria-hidden="true">{{ 'gallery.file_state.' + state | translate }}</span>
+          </div>
+        }
+
         <!-- An AI edit: ✨ is kept for what an AI made or picked. Top centre, the one
              edge no other badge uses; like the clipping badge it fades under the hover bar. -->
         @if (photo().ai_edit_of) {
@@ -399,13 +419,13 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
         <!-- Hover overlay (image area only, md+ only, disabled when tooltip hidden) -->
         <div class="absolute inset-x-0 top-0 bottom-0 opacity-0 transition-opacity flex flex-col justify-between pointer-events-none z-10 md:group-hover/img:opacity-100 md:group-hover/img:pointer-events-auto">
           <!-- Top row: the configured hover actions, in the user's order -->
-          <div class="flex justify-end items-center gap-1 p-1.5">
+          <div class="flex flex-wrap justify-end items-center gap-1 p-1.5">
             @for (id of visibleActions(); track id) {
               @switch (id) {
                 @case ('similar') {
                   <button
                     [attr.tabindex]="innerTabIndex()"
-                    class="w-7 h-7 rounded-full bg-black/50 inline-flex items-center justify-center hover:bg-black/80 transition-colors text-white cursor-pointer"
+                    class="w-7 h-7 shrink-0 rounded-full bg-black/50 inline-flex items-center justify-center hover:bg-black/80 transition-colors text-white cursor-pointer"
                     [matMenuTriggerFor]="similarMenu"
                     [matTooltip]="'similar.find_similar' | translate"
                     [attr.aria-label]="'similar.find_similar' | translate"
@@ -430,7 +450,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
                 @default {
                   <button
                     [attr.tabindex]="innerTabIndex()"
-                    class="w-7 h-7 rounded-full bg-black/50 inline-flex items-center justify-center hover:bg-black/80 transition-colors text-white cursor-pointer"
+                    class="w-7 h-7 shrink-0 rounded-full bg-black/50 inline-flex items-center justify-center hover:bg-black/80 transition-colors text-white cursor-pointer"
                     [matTooltip]="CARD_ACTION_META[id].labelKey | translate"
                     [attr.aria-label]="CARD_ACTION_META[id].labelKey | translate"
                     (click)="dispatchAction(id); $event.stopPropagation()">
@@ -448,7 +468,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
               @if (config()?.features?.show_rating_controls) {
                 <button
                   [attr.tabindex]="innerTabIndex()"
-                  class="relative w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors text-yellow-400 cursor-pointer"
+                  class="relative w-7 h-7 shrink-0 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors text-yellow-400 cursor-pointer"
                   [matTooltip]="'rating.set_rating' | translate"
                   [attr.aria-label]="'rating.set_rating' | translate"
                   (click)="cycleStarRating(); $event.stopPropagation()"
@@ -464,7 +484,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
                 @if (!photo().star_rating) {
                   <button
                     [attr.tabindex]="innerTabIndex()"
-                    class="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer"
+                    class="w-7 h-7 shrink-0 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer"
                     [class.text-red-400]="photo().is_rejected"
                     [class.text-white]="!photo().is_rejected"
                     [matTooltip]="(photo().is_rejected ? 'rating.unmark_rejected' : 'rating.mark_rejected') | translate"
@@ -477,7 +497,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
                 }
                 <button
                   [attr.tabindex]="innerTabIndex()"
-                  class="w-7 h-7 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer"
+                  class="w-7 h-7 shrink-0 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer"
                   [class.text-red-400]="photo().is_favorite"
                   [class.text-white]="!photo().is_favorite"
                   [matTooltip]="(photo().is_favorite ? 'rating.remove_favorite' : 'rating.add_favorite') | translate"
@@ -537,7 +557,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
             </span>
           </div>
           @if (photo().date_taken) {
-            <div class="text-[var(--mat-sys-on-surface-variant)]">{{ photo().date_taken | captureDate }}</div>
+            <div class="text-[var(--mat-sys-on-surface-variant)]">{{ photo().date_taken | captureDate: locale() }}</div>
           } @else {
             <div class="text-[var(--mat-sys-on-surface-variant)]">{{ I18N.gallery.no_capture_date | translate }}</div>
           }
@@ -548,10 +568,10 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
             @if (photo().iso) { ISO {{ photo().iso }} }
           </div>
           @if (navigationTags().length) {
-            <div class="flex gap-0.5 flex-wrap mt-0.5">
+            <div class="relative -top-[1.5px] flex gap-0.5 flex-wrap mt-0.5">
               @for (tag of navigationTags(); track tag) {
                 @if (filterLinks()) {
-                  <button type="button" data-tag-chip class="px-1.5 py-0.5 bg-[var(--facet-accent-badge)] text-[var(--facet-accent-text)] rounded text-[11px] cursor-pointer hover:bg-[var(--facet-accent-dim)] transition-colors"
+                  <button type="button" data-tag-chip class="relative after:absolute after:inset-x-0 after:-top-[1.5px] after:-bottom-[3.5px] after:content-[''] px-1.5 py-0.5 bg-[var(--facet-accent-badge)] text-[var(--facet-accent-text)] rounded text-[11px] cursor-pointer hover:bg-[var(--facet-accent-dim)] transition-colors"
                         role="button"
                         [attr.tabindex]="tabStop() ? 0 : -1"
                         [matMenuTriggerFor]="tagMenu" [matMenuTriggerData]="{ tag: tag }"
@@ -582,7 +602,7 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
                     <mat-icon class="!text-base !w-4 !h-4 !leading-4 text-red-300">close</mat-icon>
                   </button>
                 } @else {
-                  <img [src]="person.id | personThumbnailUrl"
+                  <img appFaceFallback [src]="person.id | personThumbnailUrl"
                        class="w-8 h-8 rounded-full border border-neutral-700 object-cover cursor-pointer"
                        [alt]="person.name"
                        [matTooltip]="person.name"
@@ -610,6 +630,8 @@ const DEFAULT_CLIPPING_BADGE_PERCENT = 5;
   `,
 })
 export class PhotoCardComponent {
+  /** The viewer's language, the argument of the date pipes. */
+  protected readonly locale = inject(I18nService).locale;
   protected readonly I18N = i18nKeys();
   private readonly keymap = inject(KeyboardMappingService).keymap;
   /** The remappable keys the focused-card hint names, as the user set them. */
@@ -631,6 +653,11 @@ export class PhotoCardComponent {
    *  than the two conditions drifting apart. */
   protected readonly showsFavoriteBadge = computed(() =>
     this.badges().favorite && this.isEditionMode() && !!this.photo().is_favorite);
+
+  protected readonly fileStateIcon = computed(() => {
+    const state = this.photo().file_state;
+    return state ? FILE_STATE_ICONS[state] : '';
+  });
 
   /** Single source of truth for the rejected badge's @if -- see
    *  showsFavoriteBadge(). */
@@ -743,6 +770,8 @@ export class PhotoCardComponent {
 
   // Display state
   readonly isSelected = input(false);
+  /** Outside Select mode a click opens the photo instead of selecting it. */
+  readonly clickOpens = input(false);
   readonly showSelectionIndicators = input(false);
   /** Only one card of a grid sits in the tab order (arrow keys move between cards); the rest stay out of it. */
   readonly tabStop = input(true);
@@ -762,8 +791,9 @@ export class PhotoCardComponent {
   readonly naturalFit = input(false);
   readonly mosaicMode = input(false);
   readonly listMode = input(false);
+  readonly inAlbum = input(false);
   private static nextListId = 0;
-  protected readonly listSortLabel = computed(() => sortLabelKey(this.currentSort()));
+  protected readonly listSortLabel = computed(() => sortLabelKey(this.currentSort(), this.inAlbum()));
   private readonly listSortValue = computed(() => (this.photo() as unknown as Record<string, unknown>)[this.currentSort()]);
   protected readonly listSortNumber = computed(() => {
     const value = this.listSortValue();
@@ -855,10 +885,20 @@ export class PhotoCardComponent {
   readonly selectionChange = output<{ photo: Photo; event: MouseEvent }>();
 
   onSelect(event: MouseEvent): void {
+    if (this.clickOpens()) {
+      // First click of a sequence only (keyboard-synthesised clicks have detail 0), so a double-click opens once.
+      if (event.detail <= 1) this.doubleClicked.emit(this.photo());
+      return;
+    }
     this.selectionChange.emit({ photo: this.photo(), event });
     if (this.clickDriven()) {
       this.tooltipShow.emit({ photo: this.photo(), event });
     }
+  }
+
+  onDblClick(event: MouseEvent): void {
+    event.stopPropagation();
+    if (!this.clickOpens()) this.doubleClicked.emit(this.photo());
   }
 
   /** Space is the keyboard's click, so it feeds the details panel the same way. */

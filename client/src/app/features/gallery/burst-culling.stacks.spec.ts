@@ -29,6 +29,8 @@ describe('Suggested stacks routed darkroom', () => {
   let commands: UndoableCommand[];
   let changes: Subject<AssistantChangeBatch>;
   const identity = signal('owner');
+  const authenticated = signal(true);
+  const status = signal<object | null>({});
   const edition = signal(true);
   const filters = { album_id: '42', camera: 'Camera & Lens', hide_blinks: 'false' };
   const origin = '/album/42?sort=date&tag=a%20b#focused';
@@ -54,7 +56,7 @@ describe('Suggested stacks routed darkroom', () => {
     expect(request.request.body).toEqual({ filters, include_photos: true });
     request.flush(value);
   }
-  const EMPTY_FEED = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const EMPTY_FEED = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
   /** GET reads the normal cull feed issues on load; anything else draining here is a write the test did not expect. */
   const CULL_FEED_READS = ['/api/culling-groups', '/api/culling/profiles', '/api/comparison/stats', '/api/ranker/status', '/api/albums'];
   /** Flush the pending cull-feed reads (`responses` by URL, else the empty feed / `{}`), refusing any write. */
@@ -68,14 +70,14 @@ describe('Suggested stacks routed darkroom', () => {
   }
   beforeEach(async () => {
     Element.prototype.scrollIntoView = vi.fn();
-    localStorage.clear(); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
+    localStorage.clear(); authenticated.set(true); status.set({}); identity.set('owner'); edition.set(true); commands = []; changes = new Subject();
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(), provideNativeDateAdapter(),
       provideRouter([{ path: 'culling', component: BurstCullingComponent },
         { path: 'blocked', component: GalleryDestination, canActivate: [() => false] },
         { path: 'load-failed', loadComponent: async () => { throw new Error('Chunk download failed'); } },
         { path: '', component: GalleryDestination }, { path: 'album/:id', component: GalleryDestination }]),
-      { provide: AuthService, useValue: { identity, isEdition: edition } },
+      { provide: AuthService, useValue: { identity, status, isEdition: edition, isAuthenticated: authenticated } },
       { provide: GalleryStore, useValue: { config: () => null, refreshPaths: async () => undefined } },
       { provide: AssistantChangesService, useValue: { batch$: changes } },
       { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command) } },
@@ -84,6 +86,55 @@ describe('Suggested stacks routed darkroom', () => {
     harness = await RouterTestingHarness.create();
   });
   afterEach(() => { try { http.verify(); } finally { TestBed.resetTestingModule(); } });
+
+  it('cancels unfinished scope pages on account changes and reloads on returning to the first account', async () => {
+    const albums = (page: number) => http.expectOne(req =>
+      req.url === '/api/albums' && req.params.get('page') === String(page));
+    await enter('/culling');
+    albums(1).flush({ albums: [{ id: 1, name: 'Old' }], total: 2, has_more: true });
+    const pending = albums(2);
+    flushCullFeed();
+    await settle();
+    expect(cull.albums()).toEqual([]);
+
+    authenticated.set(false);
+    identity.set('0|');
+    await settle();
+    expect(pending.cancelled).toBe(true);
+    expect(cull.albums()).toEqual([]);
+    http.expectNone(req => req.url === '/api/albums');
+    identity.set('other');
+    authenticated.set(true);
+    await settle();
+    albums(1).flush({ albums: [{ id: 2, name: 'Private' }], total: 1, has_more: false });
+    expect(cull.albums().map(album => album.id)).toEqual([2]);
+
+    identity.set('owner');
+    await settle();
+    expect(cull.albums()).toEqual([]);
+    albums(1).flush({ albums: [{ id: 3, name: 'Current' }], total: 1, has_more: false });
+    expect(cull.albums().map(album => album.id)).toEqual([3]);
+  });
+
+  it('keeps the scope albums through an auth refresh that confirms the same account', async () => {
+    await enter('/culling');
+    http.expectOne(req => req.url === '/api/albums').flush({ albums: [{ id: 1, name: 'Kept' }], total: 1, has_more: false });
+    flushCullFeed();
+    await settle();
+    // An edition unlock: the status is pending (signed out as far as the
+    // signals say), then the same account is confirmed again.
+    status.set(null);
+    authenticated.set(false);
+    identity.set('0|');
+    await settle();
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
+    status.set({});
+    authenticated.set(true);
+    identity.set('owner');
+    await settle();
+    http.expectNone(req => req.url === '/api/albums');
+    expect(cull.albums().map(album => album.id)).toEqual([1]);
+  });
 
   it('renders the shipped translated exclusion count as Reject adds and Undo restores frames', async () => {
     const i18n = TestBed.inject(I18nService);
@@ -580,7 +631,7 @@ describe('Suggested stacks routed darkroom', () => {
     flushCullFeed({
       '/api/culling-groups': {
         groups: response.suggestions.map(item => ({ ...item, type: 'burst', best_path: item.cover_path, count: item.paths.length })),
-        total_groups: 2, page: 1, per_page: 20, total_pages: 1,
+        total_groups: 2, per_page: 20, next_cursor: null,
       },
       '/api/culling/profiles': { profiles: [{ id: 'test', label_key: 'culling.profiles.test',
         strictness: 100, eyes_closed_max: null, poor_expression_min: null, keep_min_per_group: 1, similarity_threshold: 80 }], default: 'test' },
@@ -809,6 +860,7 @@ describe('Suggested stacks routed darkroom', () => {
     await enter(); batch(); await settle();
     const router = TestBed.inject(Router);
     await router.navigateByUrl('/culling');
+    await settle();
     flushCullFeed();
     await settle(); expect(cull.mode()).toBe('cull');
     await router.navigateByUrl(url()); await settle();
@@ -842,6 +894,59 @@ describe('Suggested stacks routed darkroom', () => {
       await settle(); expect(page['detecting']()).toBe(false);
       expect(page['detectMessage']()).toBe('culling.panorama.rerun_done');
       expect(cull.droppedApplied().size).toBe(0);
+      expect(cull.rerunNeeded()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('waits for the first culling poll tick, keeps one read in flight, and stops at the first failed read', async () => {
+    page = await harness.navigateByUrl('/culling', BurstCullingComponent);
+    cull = harness.routeDebugElement!.injector.get(CullingStore);
+    flushCullFeed(); await settle();
+    cull.droppedApplied.set(new Set(['7_panorama']));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const start = page['rerunDetection']();
+      http.expectOne('/api/scan/detect_panoramas').flush({});
+      await start;
+      http.expectNone('/api/scan/recompute_status');
+
+      await vi.advanceTimersByTimeAsync(2000);
+      const pending = http.expectOne('/api/scan/recompute_status');
+      await vi.advanceTimersByTimeAsync(4000);
+      http.expectNone('/api/scan/recompute_status');
+
+      pending.flush({ running: true, kind: 'detect_panoramas', exit_code: null });
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({}, { status: 500, statusText: 'failed' });
+      await settle();
+      expect(page['detecting']()).toBe(false);
+      expect(page['detectFailed']()).toBe(true);
+      expect(page['detectMessage']()).toBe('culling.panorama.rerun_failed');
+      expect(cull.droppedApplied().has('7_panorama')).toBe(true);
+      await vi.advanceTimersByTimeAsync(6000);
+      http.expectNone('/api/scan/recompute_status');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('cancels an in-flight redetection status read when the same route enters stacks', async () => {
+    page = await harness.navigateByUrl('/culling', BurstCullingComponent);
+    cull = harness.routeDebugElement!.injector.get(CullingStore);
+    flushCullFeed(); await settle();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const start = page['rerunDetection']();
+      http.expectOne('/api/scan/detect_panoramas').flush({});
+      await start;
+      await vi.advanceTimersByTimeAsync(2000);
+      const pending = http.expectOne('/api/scan/recompute_status');
+
+      await TestBed.inject(Router).navigateByUrl(url());
+      batch(); await settle();
+      expect(harness.routeDebugElement!.componentInstance).toBe(page);
+      expect(pending.cancelled).toBe(true);
+      expect(page['detecting']()).toBe(false);
+      await vi.advanceTimersByTimeAsync(6000);
+      http.expectNone('/api/scan/recompute_status');
     } finally { vi.useRealTimers(); }
   });
 
@@ -854,7 +959,7 @@ describe('Suggested stacks routed darkroom', () => {
     await TestBed.inject(Router).navigateByUrl(url()); batch(); await settle();
     request.flush({}); await starting; await settle();
     expect(cull.mode()).toBe('stacks'); expect(page['detecting']()).toBe(false);
-    expect(page['detectPollTimer']).toBeNull(); expect(http.match('/api/scan/recompute_status')).toHaveLength(0);
+    http.expectNone('/api/scan/recompute_status');
   });
 
 });

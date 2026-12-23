@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { stackDialogConfig } from '../gallery/stack-dialog.config';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, viewChildren } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -67,6 +68,7 @@ export class StackNavigatorComponent {
   private readonly assistantChanges = inject(AssistantChangesService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly store = inject(GalleryStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -180,19 +182,24 @@ export class StackNavigatorComponent {
   /** Pending membership owns stacked-photo arrows; resolved boundaries leave them to the collection. */
   step(delta: number): boolean {
     if (this.navigating || this.owner !== this.auth.identity()) return true;
-    if (this.loading()) return this.stacked();
-    if (this.error() || !this.stack() || this.position() < 0) return false;
-    const next = this.members()[this.position() + delta];
-    if (!next) return false;
-    this.openMember(next.path);
-    return true;
+    const next = this.neighbour(delta);
+    if (next && next !== 'pending') this.openMember(next.path);
+    return !!next;
+  }
+
+  /** The member `step` opens; 'pending' while a stacked photo's membership is loading. */
+  neighbour(delta: number): PhotoStack['members'][number] | 'pending' | undefined {
+    if (this.loading()) return this.stacked() ? 'pending' : undefined;
+    return this.error() || !this.stack() || this.position() < 0 ? undefined : this.members()[this.position() + delta];
   }
 
   async manage(): Promise<void> {
     const group = this.stack();
     if (!group?.editable || !this.auth.isEdition()) return;
     const context = this.stacks.context();
-    const { StackDialogComponent } = await import('../gallery/stack-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../gallery/stack-dialog.component'), () => context() && this.auth.isEdition() && this.stack() === group);
+    if (!loadedAction) return;
+    const { StackDialogComponent } = loadedAction;
     if (this.destroyRef.destroyed || !context() || !this.auth.isEdition() || this.stack() !== group) return;
     const ref = this.dialog.open(StackDialogComponent, stackDialogConfig({ stackId: group.id, selectedPaths: this.store.viewScopeSelected() ? [] : [...this.store.selectedPaths()] }));
     ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {

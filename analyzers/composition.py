@@ -7,12 +7,15 @@ Rule-of-thirds, golden ratio, leading lines detection.
 import cv2
 import numpy as np
 
+from analyzers.image_cache import ImageCache, gray_histogram
+from analyzers.technical import histogram_percentile
+
 
 class CompositionAnalyzer:
     """Evaluates the mathematical placement of subjects within the frame."""
 
     @staticmethod
-    def detect_subject_region(img_cv):
+    def detect_subject_region(img_cv: np.ndarray | None, *, cache: ImageCache | None = None) -> list[int] | None:
         """Detect the main subject region with adaptive Canny edge detection.
 
         Contours above a relaxed minimum area are scored by area and proximity
@@ -27,10 +30,12 @@ class CompositionAnalyzer:
             return None
 
         h, w = img_cv.shape[:2]
-        gray = cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
+        gray = cache.gray if cache is not None else cv2.cvtColor(img_cv, cv2.COLOR_BGR2GRAY)
 
-        # Adaptive Canny with relaxed thresholds
-        median_val = np.median(gray)
+        # Adaptive Canny with relaxed thresholds. The 50th percentile is np.median(gray) bit for
+        # bit, the mean of the two middle pixels for an even count included.
+        hist = cache.gray_histogram if cache is not None else gray_histogram(gray)
+        median_val = histogram_percentile(hist, 50)
         lower = int(max(0, 0.5 * median_val))
         upper = int(min(255, 1.5 * median_val))
         edges = cv2.Canny(gray, lower, upper)
@@ -96,7 +101,7 @@ class CompositionAnalyzer:
         return max(thirds_score, center_score)
 
     @staticmethod
-    def get_placement_data(bbox, img_w, img_h, config=None, img_cv=None):
+    def get_placement_data(bbox, img_w, img_h, config=None, img_cv=None, *, cache: ImageCache | None = None):
         """Returns detailed composition data including power point scores.
 
         Power points are the four intersections of rule-of-thirds lines.
@@ -107,7 +112,7 @@ class CompositionAnalyzer:
         """
         # Edge-based fallback for photos without faces
         if bbox is None and img_cv is not None:
-            bbox = CompositionAnalyzer.detect_subject_region(img_cv)
+            bbox = CompositionAnalyzer.detect_subject_region(img_cv, cache=cache)
 
         if bbox is None:
             # No subject detected - use center region as assumed subject

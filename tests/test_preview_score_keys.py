@@ -27,11 +27,11 @@ VALUE = {"mean_saturation": 0.6, "noise_sigma": 2.0, "isolation_bonus": 2.0, "hi
 # What one key alone scores at weight 100, worked out by hand from build_metric_vector (not by calling it):
 #   saturation 0.6 * 10 = 6.0; noise 10 - 2.0 * 0.7 = 8.6; isolation (2.0 - 1) * 5 = 5.0;
 #   dynamic range 30 / 6 = 5.0 (histogram_spread, NOT dynamic_range_stops, which is seeded 6.0 and would give 10);
-#   composition 6.0 + blend 0.30 * min(10, leading_lines_score 6.0 * 1.77) = 9.0; leading_lines min(10, 10.62) = 10;
+#   leading_lines min(10, leading_lines_score 6.0 * 1.77) = 10, and none of it goes into composition (6.0);
 #   quality is folded into aesthetic (6.0); an extended-IQA key is 6.0 only while the install enables it.
 EXPECTED = {key: 6.0 for key in COLUMN}
 EXPECTED.update({"saturation": 6.0, "noise": 8.6, "isolation": 5.0, "dynamic_range": 5.0,
-                 "composition": 9.0, "leading_lines": 10.0})
+                 "leading_lines": 10.0})
 EXTENDED = ("qrealign", "aesthetic_v25", "deqa")
 # A row with no stored metric at all: the scorer substitutes its own defaults, not 0.
 MISSING_EXPECTED = {
@@ -68,7 +68,8 @@ def alone(client, path, key):
 
 def extended_enabled():
     from api.config import server_scoring_config
-    return server_scoring_config().get_extended_iqa_settings()
+    # A previewed qrealign weight counts as if saved.
+    return server_scoring_config().get_extended_iqa_settings(qrealign_weighted=True)
 
 
 @pytest.mark.parametrize("key", sorted(VALID_WEIGHT_COLUMNS))
@@ -84,3 +85,29 @@ def test_a_row_missing_the_metric_scores_the_scorers_default(edition_client, see
     seed_photos_prefix("/preview-score-keys/", [{"path": MISSING_PATH, "filename": "missing.jpg",
                                                  "category": "default", "aggregate": 5.0}])
     assert alone(edition_client, MISSING_PATH, key) == pytest.approx(MISSING_EXPECTED[key], abs=0.01), key
+
+
+@pytest.fixture
+def unweighted_16gb(monkeypatch):
+    """The server config on 16gb with Q-ReAlign on "auto" and no saved weight."""
+    from api.config import server_scoring_config
+
+    scoring = server_scoring_config()
+    config = scoring.config
+    config["iqa_extended"] = {"qrealign": "auto"}
+    config["models"] = {**config["models"], "vram_profile": "16gb"}
+    for category in config["categories"]:
+        category["weights"]["qrealign_percent"] = 0
+    monkeypatch.setattr("api.config.server_scoring_config", lambda validate=False: scoring)
+    monkeypatch.setattr("api.routers.comparison.server_scoring_config", lambda validate=False: scoring)
+
+
+def test_a_previewed_qrealign_weight_counts_before_it_is_saved(edition_client, photo, unweighted_16gb):
+    assert alone(edition_client, photo, "qrealign") == pytest.approx(6.0, abs=0.01)
+
+
+def test_a_previewed_qrealign_weight_scores_a_missing_score_as_neutral(
+        edition_client, seed_photos_prefix, unweighted_16gb):
+    seed_photos_prefix("/preview-score-keys/", [{"path": MISSING_PATH, "filename": "missing.jpg",
+                                                 "category": "default", "aggregate": 5.0}])
+    assert alone(edition_client, MISSING_PATH, "qrealign") == pytest.approx(5.0, abs=0.01)

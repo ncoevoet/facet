@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-from models.moment_smoothing import _segment_ranges, smooth
+from models.moment_smoothing import segment_ranges, smooth
 
 _ORDER = ['a', 'b', 'c']
 
@@ -66,7 +66,7 @@ def test_nan_vector_degrades_without_raising():
 
 
 def test_single_frame_run_returns_its_argmax():
-    # One frame with a real transition order: the Viterbi/_segment_ranges boundary
+    # One frame with a real transition order: the Viterbi/segment_ranges boundary
     # has nothing to smooth against, so the output is just that frame's argmax.
     out = smooth([_peaked(3, 2)], _times(1), _PROD)
     assert out[0][0] == 2
@@ -76,18 +76,20 @@ def test_segment_ranges_splits_on_large_gap():
     base = datetime(2024, 6, 15, 10, 0, 0)
     times = [base, base + timedelta(seconds=30), base + timedelta(seconds=60),
              base + timedelta(hours=8), base + timedelta(hours=8, seconds=30)]
-    assert _segment_ranges(times, 6 * 3600) == [(0, 3), (3, 5)]
+    assert segment_ranges(times, 6 * 3600) == [(0, 3), (3, 5)]
 
 
 def test_segment_ranges_single_when_no_large_gap():
     times = _times(4)
-    assert _segment_ranges(times, 6 * 3600) == [(0, 4)]
+    assert segment_ranges(times, 6 * 3600) == [(0, 4)]
 
 
-def test_segment_ranges_never_splits_around_none_timestamp():
+def test_segment_ranges_keeps_undated_frames_apart_from_dated_ones():
+    # Joined, the undated photos of a library took the moment of its first dated event.
     base = datetime(2024, 6, 15, 10, 0, 0)
-    times = [base, None, base + timedelta(hours=8)]
-    assert _segment_ranges(times, 6 * 3600) == [(0, 3)]
+    times = [None, None, base, base + timedelta(seconds=30), None]
+    assert segment_ranges(times, 6 * 3600) == [(0, 2), (2, 4), (4, 5)]
+    assert segment_ranges([None, None], 6 * 3600) == [(0, 2)]
 
 
 def test_gap_isolates_segments_so_one_run_cant_bleed_into_another():

@@ -1,4 +1,4 @@
-import { Component, inject, signal, computed, OnInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, signal, computed, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatButtonModule } from '@angular/material/button';
@@ -17,6 +17,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
 import { FaceThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { i18nKeys, I18N } from '../../core/i18n/keys';
 import { isUnnamedPerson, sameName } from '../../shared/utils/person-name';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
@@ -130,7 +131,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
     MatTooltipModule,
     TranslatePipe,
     PluralKeyPipe,
-    FaceThumbnailUrlPipe,
+    FaceThumbnailUrlPipe, FaceFallbackDirective,
     PersonThumbnailUrlPipe,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -140,7 +141,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
     </h2>
     <mat-dialog-content class="!flex !flex-col gap-3 min-w-[320px] min-h-[160px]">
       <div data-target-person class="flex items-center gap-3">
-        <img [src]="data.personId | personThumbnailUrl" alt="" class="w-14 h-14 rounded-full object-cover shrink-0 border-2 border-[var(--mat-sys-primary)]" />
+        <img appFaceFallback [src]="data.personId | personThumbnailUrl" alt="" class="w-14 h-14 rounded-full object-cover shrink-0 border-2 border-[var(--mat-sys-primary)]" />
         <div class="flex flex-col min-w-0">
           <span class="font-medium truncate">
             {{ displayName() }}
@@ -230,7 +231,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
           <div class="text-xs uppercase tracking-wider text-[var(--mat-sys-on-surface-variant)]">{{ I18N.persons.find_more_similar_groups | translate }}</div>
           @for (g of groups(); track g.person_id) {
             <div class="flex items-center gap-3 rounded-lg px-2 py-1 bg-[var(--mat-sys-surface-container)]" [attr.data-group]="g.person_id">
-              <img [src]="g.person_id | personThumbnailUrl" alt="" class="w-12 h-12 rounded-full object-cover shrink-0" />
+              <img appFaceFallback [src]="g.person_id | personThumbnailUrl" alt="" class="w-12 h-12 rounded-full object-cover shrink-0" />
               <div class="flex flex-col min-w-0 flex-1 text-sm">
                 <span class="font-medium truncate">{{ g.name || (I18N.persons.find_more_unnamed_group | translate) }}</span>
                 <span class="opacity-70">
@@ -284,7 +285,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
               [attr.aria-label]="(I18N.persons.find_more_select_face_detail | translate:{ index: i + 1, percent: row.percent, strength: ((row.strong ? I18N.persons.find_more_strong : I18N.persons.find_more_possible) | translate) }) + (row.fromName ? ', ' + (I18N.persons.find_more_from | translate:{ name: row.fromName }) : '')"
               (click)="onFaceClick(i, $event)"
               (keydown.space)="onFaceSpace(row.face_id, $event)">
-              <img [src]="row.face_id | faceThumbnailUrl" alt="" class="w-full aspect-square object-cover block" />
+              <img appFaceFallback [src]="row.face_id | faceThumbnailUrl" alt="" class="w-full aspect-square object-cover block" />
               <span class="absolute top-1 left-1 rounded px-1 text-[0.625rem] font-semibold"
                     [matTooltip]="(row.strong ? I18N.persons.find_more_strong_help : I18N.persons.find_more_possible_help) | translate"
                     [class]="row.strong ? 'bg-green-700 text-white' : 'bg-black/60 text-white'">
@@ -330,6 +331,7 @@ export class FindMoreFacesDialogComponent implements OnInit {
   private readonly i18n = inject(I18nService);
   private readonly dialog = inject(MatDialog);
   private readonly faceBoxes = inject(PersonFaceBoxesService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly data: FindMoreFacesDialogData = inject(MAT_DIALOG_DATA);
   readonly dialogRef = inject(MatDialogRef<FindMoreFacesDialogComponent, FindMoreFacesResult>);
 
@@ -461,12 +463,11 @@ export class FindMoreFacesDialogComponent implements OnInit {
     const token = ++this.loadToken;
     this.loading.set(true);
     this.error.set(null);
+    // A previous search's result rows and metadata do not describe the new criteria.
+    this.clearResults();
     try {
       for (;;) {
-        if (this.fallback() === 'year' && !this.year()) {
-          this.clearResults();
-          return;
-        }
+        if (this.fallback() === 'year' && !this.year()) return;
         try {
           const res = await firstValueFrom(
             this.api.get<PossibleFacesResponse>(`/person/${this.data.personId}/possible_faces`, this.params()));
@@ -480,7 +481,6 @@ export class FindMoreFacesDialogComponent implements OnInit {
         } catch (err) {
           if (token !== this.loadToken) return;
           if (!tooManyFaces(err)) {
-            this.clearResults();
             this.error.set(this.errorMessage(err));
             return;
           }
@@ -493,7 +493,6 @@ export class FindMoreFacesDialogComponent implements OnInit {
             void this.loadYears();
             continue;
           }
-          this.clearResults();
           this.error.set(this.i18n.t(I18N.persons.find_more_too_many_unassigned));
           return;
         }
@@ -506,6 +505,10 @@ export class FindMoreFacesDialogComponent implements OnInit {
   private clearResults(): void {
     this.buffer.set([]);
     this.selectedIds.set(new Set());
+    this.counts.set(null);
+    this.bestSimilarity.set(null);
+    this.similarGroups.set([]);
+    this.anchor = null;
   }
 
   /** The library's years, newest first, for the narrowed search's picker. */
@@ -643,7 +646,10 @@ export class FindMoreFacesDialogComponent implements OnInit {
 
   /** Fold a whole look-alike group into this person; a named one is confirmed first. */
   async mergeGroup(group: SimilarGroup): Promise<void> {
-    if (this.busy()) return;
+    const token = this.loadToken;
+    const canMerge = () => !this.destroyRef.destroyed && token === this.loadToken
+      && !this.loading() && !this.busy() && this.groups().some(g => g.person_id === group.person_id);
+    if (!canMerge()) return;
     const name = group.name ?? '';
     if (!isUnnamedPerson(name)) {
       const ref = this.dialog.open(ConfirmDialogComponent, {
@@ -654,7 +660,7 @@ export class FindMoreFacesDialogComponent implements OnInit {
           confirmLabel: this.i18n.t(I18N.persons.find_more_merge_all),
         },
       });
-      if (!(await firstValueFrom(ref.afterClosed()))) return;
+      if (!(await firstValueFrom(ref.afterClosed())) || !canMerge()) return;
     }
     this.busy.set(true);
     this.error.set(null);

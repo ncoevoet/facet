@@ -17,9 +17,10 @@ import sqlite3
 from io import BytesIO
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
-from api.routers.frame import _resolve_id, _sign_rowid
+from api.routers.frame import _encode_jpeg, _resolve_id, _sign_rowid
+from tests.conftest import insert_photo
 
 DB_PATH = os.environ["DB_PATH"]
 
@@ -103,13 +104,12 @@ def seed():
     for name, aggregate, rejected, junk, blink, favorite, category in _SEED:
         path = f"{PREFIX}{name}.jpg"
         paths.append(path)
-        conn.execute(
-            "INSERT INTO photos (path, filename, aggregate, is_rejected, junk_kind, "
-            "is_blink, is_favorite, category, caption, date_taken, image_width, "
-            "image_height, thumbnail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (path, f"{name}.jpg", aggregate, rejected, junk, blink, favorite,
-             category, f"caption {name}", "2024:06:15 10:00:00", 64, 48, _THUMB),
-        )
+        insert_photo(conn, {
+            "path": path, "filename": f"{name}.jpg", "aggregate": aggregate, "is_rejected": rejected,
+            "junk_kind": junk, "is_blink": blink, "is_favorite": favorite, "category": category,
+            "caption": f"caption {name}", "date_taken": "2024:06:15 10:00:00",
+            "image_width": 64, "image_height": 48, "thumbnail": _THUMB,
+        })
     conn.commit()
     rows = conn.execute(
         f"SELECT rowid, path FROM photos WHERE path LIKE '{PREFIX}%'"
@@ -118,6 +118,7 @@ def seed():
     conn.close()
     yield ids
     conn = _connect()
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.execute(f"DELETE FROM photos WHERE path LIKE '{PREFIX}%'")
     conn.commit()
     conn.close()
@@ -136,8 +137,8 @@ def unrenderable_seed():
     conn = _connect()
     conn.execute(
         "INSERT INTO photos (path, filename, aggregate, is_rejected, junk_kind, "
-        "is_blink, is_favorite, category, image_width, image_height, thumbnail) "
-        "VALUES (?, ?, ?, 0, NULL, 0, 0, ?, 64, 48, NULL)",
+        "is_blink, is_favorite, category, image_width, image_height) "
+        "VALUES (?, ?, ?, 0, NULL, 0, 0, ?, 64, 48)",
         (path, "broken.jpg", 9.0, _CAT_C),
     )
     conn.commit()
@@ -154,13 +155,20 @@ def unrenderable_seed():
 def test_revised_id_resolves_and_forgery_does_not():
     """A revision rides in the signed payload: it changes the cache key, not
     the identity, and only an authentic revision resolves."""
-    assert _resolve_id(_sign_rowid(5, "abc123")) == 5
-    assert _resolve_id(_sign_rowid(5)) == 5  # legacy revision-less ids keep resolving
+    assert _resolve_id(_sign_rowid(5, "abc123")) == (5, None)
+    assert _resolve_id(_sign_rowid(5)) == (5, None)  # legacy ids keep resolving
     assert _resolve_id(_sign_rowid(5, "abc123").replace("abc123", "ffffff")) is None
     assert _resolve_id("5.abc123.deadbeef") is None
 
     # The revision is what busts a display's immutable cache key.
     assert _sign_rowid(5, "abc123") != _sign_rowid(5, "ffffff")
+
+    # The configured max edge rides in the payload too (B67): a config edit
+    # changes every minted id, and the signed edge is what a photo render uses.
+    assert _resolve_id(_sign_rowid(5, edge=1024)) == (5, 1024)
+    assert _resolve_id(_sign_rowid(5, "abc123", edge=800)) == (5, 800)
+    assert _resolve_id(_sign_rowid(5, edge=1024).replace("1024", "800")) is None
+    assert _sign_rowid(5, "abc123", edge=800) != _sign_rowid(5, "abc123", edge=1024)
 
 
 def test_photos_ids_change_when_the_render_revision_bumps(client, frame_cfg, seed):
@@ -184,13 +192,36 @@ def test_photos_ids_change_when_the_render_revision_bumps(client, frame_cfg, see
     assert resp.status_code == 200
     fresh = {p["id"] for p in resp.json()["photos"]}
     assert old_id not in fresh
-    assert any(_resolve_id(p) == row["rowid"] and ".cafe1." in p for p in fresh)
+    assert any(_resolve_id(p)[0] == row["rowid"] and ".cafe1." in p for p in fresh)
+
+
+def test_photos_ids_change_when_the_max_edge_cap_changes(client, frame_cfg, seed):
+    """A frame.max_edge config edit keeps every rowid and preview_revision: the
+    minted ids must still change, or displays honouring the immutable header
+    would serve the old-sized pixels for a year (B67)."""
+    resp = client.get("/api/frame/photos", params={"token": TOKEN, "count": 100})
+    before = {p["id"] for p in resp.json()["photos"]}
+    assert before
+
+    from api import config
+    prev = config._FULL_CONFIG["frame"]["max_edge"]
+    config._FULL_CONFIG["frame"]["max_edge"] = 800 if prev != 800 else 1600
+    try:
+        resp = client.get("/api/frame/photos", params={"token": TOKEN, "count": 100})
+        after = {p["id"] for p in resp.json()["photos"]}
+        assert after
+        assert not (before & after), "a cap edit must rotate every minted id"
+    finally:
+        config._FULL_CONFIG["frame"]["max_edge"] = prev
 
 
 def _returned_names(resp, ids):
-    """Map the ids in a /photos response back to seed names."""
-    id_to_name = {v: k for k, v in ids.items()}
-    return {id_to_name[p["id"]] for p in resp.json()["photos"] if p["id"] in id_to_name}
+    """Map the ids in a /photos response back to seed names, by rowid: the id
+    format itself is not comparable across a minting change (the payload now
+    carries the frame's configured max edge)."""
+    rowid_to_name = {_resolve_id(pid)[0]: name for name, pid in ids.items()}
+    returned = (_resolve_id(p["id"]) for p in resp.json()["photos"])
+    return {rowid_to_name[r[0]] for r in returned if r is not None and r[0] in rowid_to_name}
 
 
 # --- Auth / feature gate ---------------------------------------------------
@@ -317,17 +348,56 @@ class TestImage:
         assert resp.content[:2] == b"\xff\xd8"
         assert "immutable" in resp.headers["cache-control"]
 
+    @pytest.mark.parametrize("max_edge", [32, 100])
+    def test_the_picture_keeps_the_colour_profile_of_the_photo(self, max_edge):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        photo = Image.new("RGB", (64, 48))
+        photo.info["icc_profile"] = profile
+        with Image.open(BytesIO(_encode_jpeg(photo, max_edge))) as img:
+            assert max(img.size) == min(max_edge, 64)
+            assert img.info.get("icc_profile") == profile
+
+    @staticmethod
+    def _long_edge(client, photo_id, **params):
+        resp = client.get(f"/api/frame/image/{photo_id}", params={"token": TOKEN, **params})
+        assert resp.status_code == 200
+        with Image.open(BytesIO(resp.content)) as img:
+            return max(img.size)
+
     def test_image_respects_max_edge_cap(self, client, frame_cfg, seed):
+        # Caps below the 64 px seed image, so every bound is observable.
+        frame_cfg["max_edge"] = 32
         photos = client.get(
             "/api/frame/photos", params={"token": TOKEN, "count": 100}
         ).json()["photos"]
         photo_id = photos[0]["id"]
-        resp = client.get(
-            f"/api/frame/image/{photo_id}", params={"token": TOKEN, "max_edge": 16}
-        )
+        # The minted id carries the configured cap: without a query it serves
+        # at that cap, the query can still lower it (its documented power),
+        # and no query can raise it past the cap the id was minted with.
+        assert self._long_edge(client, photo_id) == 32
+        assert self._long_edge(client, photo_id, max_edge=16) == 16
+        assert self._long_edge(client, photo_id, max_edge=8000) == 32
+        # Raising the config cap reaches displays through the next poll's new
+        # ids; lowering it binds a live id at once, since ids never expire.
+        frame_cfg["max_edge"] = 48
+        assert self._long_edge(client, photo_id) == 32
+        frame_cfg["max_edge"] = 20
+        assert self._long_edge(client, photo_id) == 20
+
+    def test_legacy_id_clamps_against_the_config_and_honours_the_query(self, client, frame_cfg, seed):
+        frame_cfg["max_edge"] = 32
+        legacy_id = seed["good"]
+        assert _resolve_id(legacy_id)[1] is None
+        assert self._long_edge(client, legacy_id) == 32
+        assert self._long_edge(client, legacy_id, max_edge=16) == 16
+
+    def test_an_unparseable_max_edge_falls_back_to_the_default(self, client, frame_cfg, seed):
+        frame_cfg["max_edge"] = "1920px"
+        resp = client.get("/api/frame/photos", params={"token": TOKEN, "count": 100})
         assert resp.status_code == 200
-        with Image.open(BytesIO(resp.content)) as img:
-            assert max(img.size) <= 16
+        photo_id = resp.json()["photos"][0]["id"]
+        assert _resolve_id(photo_id)[1] == 1920
+        assert self._long_edge(client, photo_id) == 64
 
     def test_unknown_id_404(self, client, frame_cfg, seed):
         resp = client.get(

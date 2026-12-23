@@ -124,7 +124,7 @@ class TestOneProfileList:
     def test_the_pass_grouping_row_of_a_12gb_card_names_the_12gb_profile(self, lang):
         """The row used to read "12GB* (`16gb` profile, opt-in)" in every language."""
         path = ROOT / 'docs' / lang / 'CONFIGURATION.md' if lang else ROOT / 'docs' / 'CONFIGURATION.md'
-        rows = [ln for ln in path.read_text(encoding='utf-8').splitlines() if re.match(r'\| 12 ?(GB|Go)\\\*', ln)]
+        rows = [ln for ln in path.read_text(encoding='utf-8').splitlines() if re.match(r'\| 12 ?(GB|Go)[ （(]', ln)]
         assert len(rows) == 1, path
         label = rows[0].split('|')[1]
         assert '`12gb`' in label and '`16gb`' not in label
@@ -148,7 +148,7 @@ class TestEnvOverride:
 
 
 class TestPlanner:
-    def test_the_roster_comes_from_the_12gb_profile_and_plans_the_four_documented_passes(self):
+    def test_the_roster_comes_from_the_12gb_profile_and_plans_the_three_documented_passes(self):
         from tests.test_multi_pass import _processor_for_shipped_profile
         proc = _processor_for_shipped_profile('config/scoring_config.default.json', '12gb')
         roster = proc._select_models()
@@ -156,14 +156,20 @@ class TestPlanner:
         assert roster == _processor_for_shipped_profile('config/scoring_config.default.json', '16gb')._select_models()
         assert 'clip' in roster and 'topiq' in roster and 'samp_net' in roster
         bins = proc.model_manager.group_passes_by_vram(roster, 11.7)
-        assert len(bins) == 4
-        assert {'insightface'} in [set(b) for b in bins]
-        assert any({'topiq', 'samp_net'} <= set(b) for b in bins)
+        assert [set(b) for b in bins] == [
+            {'qwen3_5_tagger', 'saliency'}, {'clip', 'topiq', 'topiq_iaa'},
+            {'topiq_nr_face', 'liqe', 'samp_net', 'insightface'}]
 
-    @pytest.mark.parametrize('vram_gb, passes', [(11.79, 4), (11.8, 3)])
-    def test_the_pass_count_steps_from_four_to_three_at_11_8_gib(self, vram_gb, passes):
+    @pytest.mark.parametrize('qrealign, vram_gb, passes', [
+        ('auto', 11.7, 3), ('auto', 11.79, 3), (True, 11.79, 4), (True, 11.8, 3)])
+    def test_qrealign_switched_on_steps_from_four_to_three_passes_at_11_8_gib(
+            self, tmp_path, qrealign, vram_gb, passes):
         from tests.test_multi_pass import _processor_for_shipped_profile
-        proc = _processor_for_shipped_profile('config/scoring_config.default.json', '12gb')
+        document = json.loads((ROOT / 'config' / 'scoring_config.default.json').read_text(encoding='utf-8'))
+        document['iqa_extended']['qrealign'] = qrealign
+        config = tmp_path / 'config.json'
+        config.write_text(json.dumps(document), encoding='utf-8')
+        proc = _processor_for_shipped_profile(str(config), '12gb')
         bins = proc.model_manager.group_passes_by_vram(proc._select_models(), vram_gb)
         assert len(bins) == passes
 

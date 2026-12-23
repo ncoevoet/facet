@@ -1,3 +1,4 @@
+import { Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
@@ -649,6 +650,88 @@ describe('ComparisonPriorityTabComponent', () => {
       expect(component.stale()).toBe(false);
     });
 
+    it('does not begin polling if the recompute POST finishes after destruction', async () => {
+      const view = TestBed.createComponent(ComparisonPriorityTabComponent);
+      const tab = view.componentInstance;
+      vi.useFakeTimers();
+      try {
+        const ack = new Subject<{ success: boolean }>();
+        mockApi.post.mockReturnValue(ack);
+        mockApi.get.mockClear();
+
+        const start = tab.startRecompute();
+        expect(mockApi.post).toHaveBeenCalledExactlyOnceWith('/scan/recompute', { confirm: true });
+        view.destroy();
+        expect(ack.observed).toBe(true); // Don't cancel the server job's start request.
+        ack.next({ success: true });
+        await start;
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mockApi.get).not.toHaveBeenCalledWith('/scan/recompute_status');
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(['responds', 'times out'] as const)('skips polling ticks until a recompute status read %s', async outcome => {
+      const view = TestBed.createComponent(ComparisonPriorityTabComponent);
+      const tab = view.componentInstance;
+      vi.useFakeTimers();
+      try {
+        const first = new Subject<unknown>();
+        const terminal = { running: false, kind: 'recompute', progress: null, exit_code: 0 };
+        mockApi.get.mockClear().mockReturnValueOnce(first).mockReturnValue(of(terminal));
+
+        await tab.startRecompute();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(mockApi.get).toHaveBeenCalledExactlyOnceWith('/scan/recompute_status');
+
+        if (outcome === 'responds') {
+          first.next({ ...terminal, running: true, exit_code: null });
+          await vi.advanceTimersByTimeAsync(1500);
+        } else {
+          // The hung read must release its slot so the next poll can recover.
+          await vi.advanceTimersByTimeAsync(14_000);
+          expect(first.observed).toBe(false);
+        }
+        expect(mockApi.get).toHaveBeenCalledTimes(2);
+        expect(tab.recomputing()).toBe(false);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(mockApi.get).toHaveBeenCalledTimes(2);
+      } finally {
+        view.destroy();
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(['before', 'after'] as const)('ignores a status received %s the view is destroyed in the same turn', async received => {
+      const view = TestBed.createComponent(ComparisonPriorityTabComponent);
+      const tab = view.componentInstance;
+      vi.useFakeTimers();
+      try {
+        const pending = new Subject<unknown>();
+        mockApi.get.mockClear().mockReturnValue(pending);
+        await tab.startRecompute();
+        expect(pending.observed).toBe(true);
+
+        const terminal = { running: false, kind: 'recompute', progress: null, exit_code: 0 };
+        if (received === 'before') pending.next(terminal);
+        view.destroy();
+        expect(pending.observed).toBe(false);
+        if (received === 'after') pending.next(terminal);
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mockSnackBar.open).not.toHaveBeenCalled();
+        expect(tab.recomputeStatus()).toBeNull();
+        expect(mockApi.get).toHaveBeenCalledExactlyOnceWith('/scan/recompute_status');
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    });
+
     it('sets a conflict message on 409', async () => {
       mockApi.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 409 })));
 
@@ -668,7 +751,7 @@ describe('ComparisonPriorityTabComponent', () => {
 
     // Defect 1: a subprocess that exits non-zero must NOT be reported as a successful
     // recompute — the stale banner has to stay up (the scores really are stale) and an
-    // error must surface, mirroring AlbumScoringContextDialogComponent.pollRecomputeStatus.
+    // error must surface, as in the album scoring context dialog.
     it('keeps the stale banner and surfaces an error when the job exits non-zero', async () => {
       component.stale.set(true);
       mockApi.post.mockReturnValue(of({ success: true }));
@@ -683,6 +766,78 @@ describe('ComparisonPriorityTabComponent', () => {
       expect(mockSnackBar.open).not.toHaveBeenCalled();
     });
 
+    // B-row: one transient poll failure must not freeze the progress bar as
+    // unknown while the recompute is still running server-side (a user
+    // pressing start again would then hit the 409). Three consecutive
+    // failures stop the polling as indeterminate, mirroring
+    // AlbumScoringContextDialogComponent's strike counter.
+    it('tolerates two consecutive poll failures and stops at the third', async () => {
+      vi.useFakeTimers();
+      try {
+        mockApi.post.mockReturnValue(of({ success: true }));
+        const polls: Subject<{ running?: boolean; kind?: string; progress?: unknown; exit_code?: number | null }>[] = [];
+        mockApi.get.mockImplementation((url: string) => {
+          if (url !== '/scan/recompute_status') return of({});
+          const s = new Subject<{ running?: boolean; kind?: string; progress?: unknown; exit_code?: number | null }>();
+          polls.push(s);
+          return s;
+        });
+        await component.startRecompute();
+        expect(component.recomputing()).toBe(true);
+        expect(component.recomputeMessageKey()).toBeNull();
+
+        for (let strike = 1; strike <= 3; strike++) {
+          await vi.advanceTimersByTimeAsync(1500);
+          polls[strike - 1].error(new HttpErrorResponse({ status: 503 }));
+          await vi.advanceTimersByTimeAsync(0);
+          if (strike < 3) {
+            // Still tolerant: the poll keeps firing, nothing is frozen.
+            expect(component.recomputeMessageKey()).toBeNull();
+            expect(component.recomputing()).toBe(true);
+          }
+        }
+        expect(component.recomputing()).toBe(false);
+        expect(component.recomputeMessageKey()).toBe(I18N.comparison.context.recompute_unknown);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a successful poll re-arms the strike counter', async () => {
+      vi.useFakeTimers();
+      try {
+        mockApi.post.mockReturnValue(of({ success: true }));
+        const polls: Subject<{ running?: boolean; kind?: string; progress?: unknown; exit_code?: number | null }>[] = [];
+        mockApi.get.mockImplementation((url: string) => {
+          if (url !== '/scan/recompute_status') return of({});
+          const s = new Subject<{ running?: boolean; kind?: string; progress?: unknown; exit_code?: number | null }>();
+          polls.push(s);
+          return s;
+        });
+        await component.startRecompute();
+        // Strike 1 (tolerated), then a tick gives strike 2 (still tolerated):
+        // without the re-arm this second strike would already stop the poll.
+        polls[0].error(new HttpErrorResponse({ status: 503 }));
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1500);
+        polls[1].error(new HttpErrorResponse({ status: 503 }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(component.recomputing()).toBe(true);
+        expect(component.recomputeMessageKey()).toBeNull();
+        // A good poll resets the counter, so a later single failure is
+        // strike 1 again — the polling keeps running, nothing is frozen.
+        await vi.advanceTimersByTimeAsync(1500);
+        polls[2].next({ running: true, kind: 'recompute', progress: null, exit_code: null });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1500);
+        polls[3].error(new HttpErrorResponse({ status: 503 }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(component.recomputing()).toBe(true);
+        expect(component.recomputeMessageKey()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
     // D8: `_scan_state` (api/routers/scan.py) is a per-PROCESS module global on a
     // multi-worker deployment. A poll served by a worker that never saw the POST
     // answers {running:false, kind:null, exit_code:null} -- indistinguishable from
@@ -714,21 +869,6 @@ describe('ComparisonPriorityTabComponent', () => {
       expect(component.stale()).toBe(true);
       expect(component.recomputeMessageKey()).toBe(I18N.comparison.context.recompute_unknown);
       expect(mockSnackBar.open).not.toHaveBeenCalled();
-    });
-
-    // D7: the poll's own catch used to silently clear `recomputing` with no
-    // message, dropping the banner back to "Recompute now" while the job is
-    // very likely still running server-side -- the next click then 409s.
-    it('D7: surfaces a message when the status poll itself fails', async () => {
-      component.stale.set(true);
-      mockApi.post.mockReturnValue(of({ success: true }));
-      mockApi.get.mockReturnValue(throwError(() => new Error('network')));
-
-      await component.startRecompute();
-      await flush();
-
-      expect(component.recomputing()).toBe(false);
-      expect(component.recomputeMessageKey()).toBe(I18N.comparison.context.recompute_unknown);
     });
 
     // Defect 5: a second click before the first POST resolves must not overwrite the

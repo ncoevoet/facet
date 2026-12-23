@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { trackPendingNavigation } from '../../shared/utils/navigation-settled';
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -13,11 +14,13 @@ import type { components } from '../../core/api/schema';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18N } from '../../core/i18n/keys';
+import { isDefinitiveRejection } from '../../shared/utils/write-rejection';
 import { StalenessGuard, StalenessGuardFactory } from '../../core/services/staleness-guard.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
 import { FaceThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
@@ -38,7 +41,7 @@ interface FocusTarget { focus(): void }
 
 @Component({
   selector: 'app-face-review-queue',
-  imports: [MatButtonModule, MatDividerModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, RouterLink, TranslatePipe, FixedPipe, PluralKeyPipe, FaceThumbnailUrlPipe, PersonThumbnailUrlPipe, ContextHelpComponent, InfiniteScrollDirective],
+  imports: [MatButtonModule, MatDividerModule, MatIconModule, MatMenuModule, MatProgressSpinnerModule, MatTooltipModule, RouterLink, TranslatePipe, FixedPipe, PluralKeyPipe, FaceThumbnailUrlPipe, FaceFallbackDirective, PersonThumbnailUrlPipe, ContextHelpComponent, InfiniteScrollDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'block min-w-0', tabindex: '-1', '[class.pb-24]': 'selected().size > 0 || !!pending()' },
   template: `
@@ -73,7 +76,7 @@ interface FocusTarget { focus(): void }
       <section class="mb-4 rounded-xl bg-[var(--mat-sys-surface-container)] p-3 sm:p-4" [attr.data-review-group]="group.id" [attr.aria-labelledby]="group.id || mode() === 'matches' ? headingId : null">
         @if (group.id) {
           <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--mat-sys-surface-container-high)]"><img [src]="group.id | personThumbnailUrl" alt="" class="h-full w-full object-cover" /></span>
+            <span class="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[var(--mat-sys-surface-container-high)]"><img appFaceFallback [src]="group.id | personThumbnailUrl" alt="" class="h-full w-full object-cover" /></span>
             <h3 [id]="headingId" class="m-0 min-w-0 flex-1 break-words text-sm font-medium">{{ group.name }} <span class="font-normal text-[var(--mat-sys-on-surface-variant)]">· {{ faceCount }}</span></h3>
             <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" data-select-group [checked]="group.selectedCount === group.ids.length" [indeterminate]="group.selectedCount > 0 && group.selectedCount < group.ids.length"
@@ -99,7 +102,7 @@ interface FocusTarget { focus(): void }
                         + (choice && similarity !== undefined ? '. ' + (I18N.persons.review_queue.similarity_label | translate:{ name: choice.name, value: similarity }) : '')
                         + (warning ? '. ' + (warning | translate) : '')"
                       (click)="activate(face, tile)">
-                <img [src]="face.face_id | faceThumbnailUrl" alt="" loading="lazy" class="block aspect-square w-full object-cover" />
+                <img appFaceFallback [src]="face.face_id | faceThumbnailUrl" alt="" loading="lazy" class="block aspect-square w-full object-cover" />
                 @if (!choice) {
                   <span aria-hidden="true" class="absolute left-1 top-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white"><mat-icon class="!h-4 !w-4 !text-base !leading-4">person_search</mat-icon></span>
                 } @else if (isSelected) {
@@ -187,6 +190,7 @@ export class FaceReviewQueueComponent {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly guards = inject(StalenessGuardFactory);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
@@ -377,7 +381,9 @@ export class FaceReviewQueueComponent {
     const before = this.choices().get(face.face_id)?.personId;
     let moved = false;
     try {
-      const { PersonSelectorDialogComponent } = await import('../gallery/person-selector-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../gallery/person-selector-dialog.component'), guard.current);
+      if (!loadedAction) return;
+      const { PersonSelectorDialogComponent } = loadedAction;
       if (!guard.current()) return;
       const ref = this.dialog.open(PersonSelectorDialogComponent, { width: 'min(95vw, 28rem)', data: { allowCreate: false } });
       this.chooser = ref;
@@ -488,6 +494,7 @@ export class FaceReviewQueueComponent {
     const plan = this.pending(), guard = this.planGuard;
     if (!plan || !guard?.current() || this.busy()) return;
     this.busy.set(true); this.error.set(false); this.receipt.set({ assigned: 0, skipped: 0, reasons: [] });
+    let committed = false, failed = false;
     try {
       for (const group of this.planGroups()) {
         if (!guard.current()) return;
@@ -498,6 +505,7 @@ export class FaceReviewQueueComponent {
             face_ids: faces.map(face => face.faceId), only_unassigned: true, tolerant: true,
             expected_face_tokens: Object.fromEntries(faces.map(face => [face.faceId, face.token])), expected_person_name: group.name,
           }));
+          committed = true;
           if (!guard.current()) return;
           const reasons = [
             [report.already, I18N.persons.review_queue.already], [report.missing, I18N.persons.review_queue.missing],
@@ -512,14 +520,17 @@ export class FaceReviewQueueComponent {
         }
       }
       if (guard.current()) { this.pending.set(null); this.selected.set(new Set()); if ((this.receipt()?.skipped ?? 0) > 0) { this.changed.set(true); this.error.set(true); } }
-    } catch {
-      if (guard.current()) { this.error.set(true); this.uncertain.set(true); this.pending.set(null); }
+    } catch (error) {
+      // A 4xx before any chunk committed is a known outcome: nothing was assigned.
+      failed = true;
+      const refused = !committed && isDefinitiveRejection(error);
+      if (guard.current()) { this.error.set(true); this.changed.set(refused); this.uncertain.set(!refused); this.pending.set(null); }
     } finally {
       if (this.planGuard === guard) {
         this.busy.set(false);
         if (!guard.current()) { this.pending.set(null); this.faces.set([]); this.selected.set(new Set()); this.total.set(0); this.error.set(true); this.uncertain.set(true); }
         // Move to the outcome, so it scrolls into view and is announced: the alert after a failure, else the receipt.
-        else afterNextRender(() => { if (guard.current() && !this.pending()) ((this.uncertain() ? this.queueAlert() : this.receiptStatus())?.nativeElement ?? this.host.nativeElement).focus(); }, { injector: this.injector });
+        else afterNextRender(() => { if (guard.current() && !this.pending()) ((failed || this.uncertain() ? this.queueAlert() : this.receiptStatus())?.nativeElement ?? this.host.nativeElement).focus(); }, { injector: this.injector });
         this.planGuard = null;
       }
       guard.dispose();

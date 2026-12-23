@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { DestroyRef, Injector, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -6,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { DownloadProgressService } from '../../core/services/download-progress.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/photo-actions.service';
 import { SequenceOverrideService, SequenceKind } from '../../core/services/sequence-override.service';
@@ -17,7 +19,6 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
 import { Photo } from '../../shared/models/photo.model';
 import { SEQUENCE_KINDS_KEPT_WHOLE } from '../../shared/pipes/sequence-kind.pipe';
 import { basename, copyLines } from '../../shared/utils/clipboard';
-import { downloadAll } from '../../shared/utils/download';
 import { isBracketLadderRejection } from '../../shared/utils/sequence-ladder';
 import { CreateAlbumDialogComponent } from '../albums/create-album-dialog.component';
 import { ExportEditorDialogComponent } from './export-editor-dialog.component';
@@ -50,8 +51,10 @@ export class GallerySelectionActions {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly api = inject(ApiService);
+  private readonly downloadProgress = inject(DownloadProgressService);
   private readonly albumService = inject(AlbumService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly journal = inject(UserActivityJournal);
@@ -92,7 +95,12 @@ export class GallerySelectionActions {
     const paths = explicitPaths
       ?? await this.resolveSelectionPaths(I18N.gallery.selection.view_scope_copy_message);
     if (!paths?.length) return;
-    await copyLines(paths.map(basename));
+    try {
+      await copyLines(paths.map(basename));
+    } catch {
+      this.snackBar.open(this.i18n.t(I18N.ui.copy_failed), '', { duration: 3000 });
+      return;
+    }
     this.snackBar.open(this.i18n.t(I18N.gallery.selection.copied), '', { duration: 2000 });
   }
 
@@ -253,7 +261,9 @@ export class GallerySelectionActions {
         loaded++;
         observed.set(value, (observed.get(value) ?? 0) + 1);
       }
-      const { BatchRatingDialogComponent } = await import('./batch-rating-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./batch-rating-dialog.component'), guard.current);
+      if (!loadedAction) return;
+      const { BatchRatingDialogComponent } = loadedAction;
       if (!guard.current() || !target.current() || this.auth.token !== token) return;
       const ref = this.dialog.open(BatchRatingDialogComponent, { width: '95vw', maxWidth: '540px', data: {
         paths, rating, loaded, wholeView: target.viewScoped, observed: [...observed].map(([rating, count]) => ({ rating, count })),
@@ -343,11 +353,10 @@ export class GallerySelectionActions {
     }
     this.downloading.set(true);
     try {
-      await downloadAll(
-        paths,
-        path => this.api.downloadUrl(path, type, profile),
-        url => this.api.getRaw(url),
-      );
+      await this.downloadProgress.run(paths.map(path => ({
+        url: this.api.downloadUrl(path, type, profile),
+        filename: basename(path),
+      })));
     } finally {
       this.downloading.set(false);
     }
@@ -425,7 +434,9 @@ export class GallerySelectionActions {
     if (!viewScoped && !data.paths.length) return;
     const liveness = this.staleness.create(this.destroyRef, { track: 'status' });
     try {
-      const { CaptureDateDialogComponent } = await import('../photo-detail/capture-date-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
+      if (!loadedAction) return;
+      const { CaptureDateDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       this.dialog.open(CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
     } finally { liveness.dispose(); }
@@ -446,7 +457,9 @@ export class GallerySelectionActions {
       if (current() && selectionIdentity() === originalSelection) this.store.clearSelection();
     };
     try {
-      const { GpsEditDialogComponent } = await import('../photo-detail/gps-edit-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
+      if (!loadedAction) return;
+      const { GpsEditDialogComponent } = loadedAction;
       if (!current()) return;
       this.dialog.open(GpsEditDialogComponent, {
         width: '95vw', maxWidth: '640px',
@@ -485,7 +498,9 @@ export class GallerySelectionActions {
         observation: observeManualTags(this.store.photos().filter(photo => selected.has(photo.path))),
         onSettled: result => { void repair(result); },
       };
-      const { ManualTagsDialogComponent } = await import('./manual-tags-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
+      if (!loadedAction) return;
+      const { ManualTagsDialogComponent } = loadedAction;
       if (!liveness.current() || !target.current() || this.auth.token !== token) return;
       const ref = this.dialog.open<InstanceType<typeof ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(ManualTagsDialogComponent, {
         width: '95vw', maxWidth: '600px', closeOnNavigation: false, data,
@@ -515,12 +530,13 @@ export class GallerySelectionActions {
     try {
       // Taken before the dialog: the reload after a cull may drop these rows.
       const culled = explicit ? this.store.photos().filter(p => paths.includes(p.path)) : [];
-      const { CullDialogComponent } = await import('./cull-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'), current);
+      if (!loadedAction) return;
+      const { CullDialogComponent, CULL_DIALOG_SIZE } = loadedAction;
       if (!current()) return;
       const ref = this.dialog.open(CullDialogComponent, {
         closeOnNavigation: false,
-        width: '48rem',
-        maxWidth: '95vw',
+        ...CULL_DIALOG_SIZE,
         data: {
           paths,
           // Same trade as the export: the filter travels instead of the paths,
@@ -532,23 +548,26 @@ export class GallerySelectionActions {
           allowTrash: this.store.config()?.cull?.allow_trash ?? false,
         },
       });
+      // Read before closing: the dialog's instance is released when it closes.
+      const dialog = ref.componentInstance;
       const applied = await firstValueFrom(ref.afterClosed());
-      if (applied && current()) {
-        // Reload first: clearing the selection hands focus back to the marked
-        // card, and the rows the cull has just moved away are still standing in
-        // the list until this returns.
-        if (!explicit) {
-          await this.store.reloadPhotos();
-          if (current()) this.host.clearSelection();
-          return;
-        }
+      // An undone reject or a photo marked gone changes the view even when the
+      // dialog is cancelled; only an applied cull removes photos from the selection.
+      if ((applied || dialog.decisionsChanged()) && current()) {
         // loadPhotos() drops a whole-view selection (a view selection names the
         // view, and the reload is what the store reads as "the view changed"),
         // so what the user built is captured first and put back after it.
         const wasViewScoped = this.viewScoped();
         const kept = wasViewScoped ? new Set(this.excludedPaths()) : new Set(this.selectedPaths());
+        // Reload first: clearing the selection hands focus back to the marked
+        // card, and the rows the cull has just moved away are still standing in
+        // the list until this returns.
         await this.store.reloadPhotos();
-        if (current()) this.restoreSelectionWithout(wasViewScoped, kept, culled);
+        if (!current()) return;
+        // Only an applied cull of the whole selection ends it; a cancel that
+        // changed a decision keeps what the user built, as an explicit cull does.
+        if (!explicit && applied) this.host.clearSelection();
+        else this.restoreSelectionWithout(wasViewScoped, kept, explicit && applied ? culled : []);
       }
     } finally { dispose(); }
   }
@@ -598,7 +617,9 @@ export class GallerySelectionActions {
     if (lone && !loaded.length) return;
     const hasSiblings = loaded.some(p =>
       !!p.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(p.sequence_kind));
-    const { PhotoDeleteDialogComponent } = await import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component');
+    const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
+    if (!loadedAction) return;
+    const { PhotoDeleteDialogComponent } = loadedAction;
     const ref = this.dialog.open(PhotoDeleteDialogComponent, {
       ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
       data: {

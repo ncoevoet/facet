@@ -60,6 +60,7 @@ from api.auth import (  # noqa: E402
     require_edition, require_superadmin,
 )
 from db.schema import init_database  # noqa: E402
+from db.thumbnails import save_thumbnails  # noqa: E402
 from tests._sharding import SHARD_ENV, files_for_shard, parse_shard  # noqa: E402
 
 init_database(_TEST_DB_FILE.name)
@@ -71,6 +72,16 @@ init_database(_TEST_DB_FILE.name)
 # sqlite_schema alias would need SQLite 3.33, above the suite's 3.31.1 floor.
 with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name)) as _conn:
     _conn.execute("ANALYZE sqlite_master")
+
+
+def insert_photo(conn, row):
+    """Save one photo from a dict of its columns, plus ``thumbnail`` for its stored thumbnail."""
+    columns = {name: value for name, value in row.items() if name != 'thumbnail'}
+    conn.execute(f"INSERT INTO photos ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))}) "
+                 f"ON CONFLICT(path) DO UPDATE SET {', '.join(f'{name} = excluded.{name}' for name in columns)}",
+                 list(columns.values()))
+    if row.get('thumbnail') is not None:
+        save_thumbnails(conn, [(row['path'], row['thumbnail'])])
 
 
 def wait_until(predicate, timeout=5.0, interval=0.05, message="condition not met in time"):
@@ -129,9 +140,13 @@ def _reset_index_build_status():
     a lifespan test's final state must not reach the next test's /health or the
     write-retry decorator, which skips retries while it reads ``building``."""
     from api import schema_startup
-    schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+    def reset():
+        schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+        schema_startup._set_upgrade(schema_startup.UPGRADE_READY)
+
+    reset()
     yield
-    schema_startup._set_status(state=schema_startup.STATE_READY, done=0, total=0)
+    reset()
 
 
 @pytest.fixture(autouse=True)
@@ -167,13 +182,13 @@ def _reset_place_search():
 
 @pytest.fixture(autouse=True)
 def _reset_culling_groups_cache():
-    """The culling-groups memo is process-global with a 45 s TTL: a result one test
-    computed (an empty feed, say) would otherwise be served to the next test that
-    asks with the same parameters."""
-    from api.routers.burst_culling import _invalidate_culling_groups_cache
-    _invalidate_culling_groups_cache()
+    """The computed culling feeds are process-global: a result one test computed (an
+    empty feed, say) would otherwise be served to the next test that asks with the
+    same parameters."""
+    from api.routers.burst_culling import reset_culling_groups_cache
+    reset_culling_groups_cache()
     yield
-    _invalidate_culling_groups_cache()
+    reset_culling_groups_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -234,7 +249,7 @@ MINIMAL_VIEWER_CONFIG: dict = {
     "dropdowns": {"max_cameras": 50, "max_lenses": 50, "max_persons": 50, "max_tags": 20},
     "display": {"tags_per_photo": 3},
     "quality_thresholds": {"good": 6, "great": 7, "excellent": 8, "best": 9},
-    "photo_types": {"top_picks_min_score": 7, "low_light_max_luminance": 0.2},
+    "photo_types": {"top_picks_min_score": 6.5, "low_light_max_luminance": 0.2},
     "cache_ttl_seconds": 0,
     "notification_duration_ms": 2000,
     "raw_processor": {"darktable": {"executable": "darktable-cli", "profiles": []}},
@@ -405,7 +420,7 @@ def seed_photos_prefix():
     ``_seed_photos`` / ``_clear_side_state`` idiom.
 
     Yields a ``seed(prefix, rows)`` function. ``rows`` is a list of dicts
-    keyed by column name — rows may have different column sets from each
+    keyed by column name, plus ``thumbnail`` for its stored thumbnail — rows may have different column sets from each
     other, since each is inserted with its own column list (a full contract
     row and a bare-bones sequence-set frame both fit through the same call).
     Every ``prefix`` a test passes is deleted in teardown, along with the ``user_preferences``,
@@ -414,6 +429,7 @@ def seed_photos_prefix():
     instead of each hand-rolling "seed under a prefix, delete the prefix".
     """
     conn = sqlite3.connect(_TEST_DB_FILE.name)
+    conn.execute('PRAGMA foreign_keys = ON')  # deleting a photo takes its thumbnail with it
     prefixes: list[str] = []
 
     def seed(prefix, rows):
@@ -424,12 +440,7 @@ def seed_photos_prefix():
             assert row["path"].replace('\\', '/').startswith(normalized_prefix), f"{row['path']!r} is outside the seeded prefix {prefix!r}"
         prefixes.append(normalized_prefix)
         for row in rows:
-            cols = list(row.keys())
-            placeholders = ", ".join("?" for _ in cols)
-            conn.execute(
-                f"INSERT OR REPLACE INTO photos ({', '.join(cols)}) VALUES ({placeholders})",
-                [row[c] for c in cols],
-            )
+            insert_photo(conn, row)
         conn.commit()
         return rows
 
@@ -440,6 +451,7 @@ def seed_photos_prefix():
             conn.execute("DELETE FROM photos WHERE replace(path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM user_preferences WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM rating_provenance WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
+            conn.execute("DELETE FROM photo_file_state WHERE replace(photo_path, char(92), '/') LIKE ?", (prefix + "%",))
             conn.execute("DELETE FROM comparisons WHERE replace(photo_a_path, char(92), '/') LIKE ? OR replace(photo_b_path, char(92), '/') LIKE ?",
                          (prefix + "%", prefix + "%"))
         conn.commit()
@@ -616,6 +628,15 @@ def fake_cgroup(monkeypatch, tmp_path):
     return point
 
 
+def shared_asset(album_id, token, path):
+    """The opaque id a share link of ``album_id`` uses for ``path``."""
+    from api.shared_assets import shared_asset_reference
+
+    with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name)) as conn:
+        row_id = conn.execute('SELECT rowid FROM photos WHERE path=?', (path,)).fetchone()[0]
+    return shared_asset_reference(album_id, token, row_id, path)
+
+
 def symlink_or_skip(link, target):
     """Create ``link`` -> ``target``, or skip where the platform will not allow it.
 
@@ -633,6 +654,34 @@ def symlink_or_skip(link, target):
         if sys.platform != "win32":
             raise
         pytest.skip(f"cannot create a symlink here: {ex}")
+
+
+def admin_share_or_skip(path):
+    """``path``, which must exist, through this machine's admin share; skip where there is none."""
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("UNC admin shares are Windows-only")
+    drive, rest = os.path.splitdrive(str(path))
+    share = f"\\\\localhost\\{drive[0]}${rest}"
+    if not os.path.exists(share):
+        pytest.skip(f"admin share is not reachable: {share}")
+    return share
+
+
+@pytest.fixture
+def share_safe_uri_modes(monkeypatch):
+    """The mode of each SQLite URI built by ``db.connection``, the only builder that handles UNC shares."""
+    from db import connection
+
+    modes, build = [], connection._uri_for
+
+    def record(path, mode="ro"):
+        modes.append(mode)
+        return build(path, mode)
+
+    monkeypatch.setattr(connection, "_uri_for", record)
+    return modes
 
 
 def initialize_photo_database(conn):
@@ -904,6 +953,10 @@ class FakeTab:
     def calls(self):
         return [m for m in self.inbox if m.get("type") == "call"]
 
+    @property
+    def changed(self):
+        return [m for m in self.inbox if m.get("type") == "changed"]
+
     def start(self, wait=True):
         self._thread.start()
         if wait:
@@ -927,6 +980,7 @@ def fake_tab(monkeypatch):
     Server pings are patched to 0.1 s so tab threads stay responsive and expiry /
     silence handling is observable without long sleeps.
     """
+    import time
     from api.agent import bridge
     monkeypatch.setattr(bridge, "PING_INTERVAL_S", 0.1)
     tabs = []
@@ -934,7 +988,11 @@ def fake_tab(monkeypatch):
     def make(env, jwt, tab_id="tab-1", wait=True, **kwargs):
         tab = FakeTab(env, jwt, tab_id, **kwargs)
         tabs.append(tab)
-        return tab.start(wait)
+        tab.start(wait)
+        # The focused tab is the last active one; on Windows the clock moves in steps of 16 ms, and tabs could tie.
+        started = time.monotonic()
+        wait_until(lambda: time.monotonic() != started, interval=0.001, message="the clock did not move")
+        return tab
 
     yield make
     for tab in tabs:
@@ -994,3 +1052,23 @@ def added_region(args):
     """The first ``-XMP-mwg-rs:RegionList+=`` JSON value in an exiftool argv, decoded."""
     addition = next(arg for arg in args if arg.startswith('-XMP-mwg-rs:RegionList+='))
     return json.loads(addition.split('=', 1)[1])
+
+
+@pytest.fixture()
+def ooms(monkeypatch):
+    """PyTorch's count of CUDA out-of-memory errors: append to raise it by one."""
+    import torch
+    errors = []
+    monkeypatch.setattr(torch.cuda, 'device_count', lambda: 1)
+    monkeypatch.setattr(torch.cuda, 'memory_stats', lambda gpu: {'num_ooms': len(errors)})
+    return errors
+
+
+@pytest.fixture(autouse=True)
+def _isolated_warm_model_ledger(tmp_path, monkeypatch):
+    """Keep ModelManager's warm-model ledger out of the checkout's pretrained_models/."""
+    try:
+        from models.model_manager import ModelManager
+    except ImportError:
+        return
+    monkeypatch.setattr(ModelManager, 'WARM_MODELS_PATH', str(tmp_path / '.warm_models.json'))

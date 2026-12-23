@@ -36,15 +36,12 @@ import logging
 import os
 import sqlite3
 import time
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
-from scipy.optimize import minimize
-from scipy.special import expit
-from scipy.stats import binom
 from db import DEFAULT_DB_PATH, get_connection
 from config import ScoringConfig
 from config.percentile_normalizer import PercentileNormalizer
-from config.scoring_config import resolve_scoring_config_path
+from config.scoring_config import resolve_qrealign, resolve_scoring_config_path
 from config_resolve import load_resolved
 from optimization.learning_policy import deferred_if_external
 from db.scoring_overrides import get_photo_scoring_overrides
@@ -118,6 +115,8 @@ def _pairwise_objective(w, D, y, rw, w0, lam):
 
     Returns ``(loss, grad)`` for ``scipy.optimize.minimize(..., jac=True)``.
     """
+    from scipy.special import expit  # here, not above: the viewer imports this module at start
+
     k = len(w)
     s = w.sum()
     u = w / s if s > 1e-8 else np.full(k, 1.0 / k)
@@ -159,6 +158,8 @@ def _fit_weights(D, y, rw, w0, lam, starts, maxiter, ftol=1e-6, active=None) -> 
     False) carries no evidence, so it is held at its prior ``w0`` and the
     active columns share what remains.
     """
+    from scipy.optimize import minimize
+
     k = D.shape[-1]
     if active is None:
         active = _active_columns(D)
@@ -213,10 +214,31 @@ def _decisive_accuracy(w, D, y) -> float:
     return float(correct.mean() * 100) if correct.size else 0.0
 
 
-def _photo_folds(
+def connected_groups(links: Iterable[Tuple[str, str]]) -> Dict[str, str]:
+    """``{name: smallest name of its group}``, a group being names joined by links."""
+    parent: Dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in links:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+    return {name: find(name) for name in list(parent)}
+
+
+def photo_folds(
     photo_a: Sequence, photo_b: Sequence, n_folds: int,
 ) -> Tuple[np.ndarray, np.ndarray, int]:
     """Assign both photos of every pair to folds so no photo straddles a split.
+
+    A caller that passes the key of each photo's look-alike group instead of the
+    photo itself keeps whole groups on one side.
 
     Pairs are grouped into photo-connected components (union-find over
     ``photo_a``/``photo_b``); the components, in sorted order, are permuted
@@ -234,29 +256,17 @@ def _photo_folds(
     """
     photo_a = [str(p) for p in photo_a]
     photo_b = [str(p) for p in photo_b]
-    parent: Dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in zip(photo_a, photo_b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-    roots = [find(a) for a in photo_a]
+    root_of = connected_groups(zip(photo_a, photo_b))
+    roots = [root_of[a] for a in photo_a]
     pair_count: Dict[str, int] = {}
     for r in roots:
         pair_count[r] = pair_count.get(r, 0) + 1
     big = {r for r, c in pair_count.items() if c > len(roots) / n_folds}
 
     # A unit is a whole component, or one photo of an over-sized component;
-    # find() makes every root the component's smallest path, so the keys are
-    # deterministic and never collide.
-    unit_of = {p: (find(p) if find(p) not in big else p) for p in parent}
+    # every root is the component's smallest path, so the keys are deterministic
+    # and never collide.
+    unit_of = {p: (root if root not in big else p) for p, root in root_of.items()}
     units = sorted(set(unit_of.values()))
     n_used = min(n_folds, len(units))
     if n_used == 0:
@@ -343,15 +353,14 @@ class WeightOptimizer:
         in ``category`` when one is supplied, so the optimizer trains on what
         production weights. The photo's own category (override and scoring
         context honoured) is used when none is supplied, so the
-        category-dependent terms (leading-lines blend, isolation) match scoring.
+        per-category percentiles match scoring.
         Values are clamped to 0-10 exactly as the scorer clamps them. The
         ranker and keeper inference paths come through here too, so they build
         the features they were trained on.
         """
         cfg = self.cfg
         prepared = Facet.prepare_scoring_row(dict(row), cfg, self._get_normalizer(), category=category)
-        cat = category or Facet._determine_photo_category(prepared, cfg)
-        vec = build_metric_vector(prepared, cfg, cat, unavailable=unavailable_for_config(cfg))
+        vec = build_metric_vector(prepared, cfg, unavailable=unavailable_for_config(cfg))
         return [float('-inf') if mask_missing and c in unavailable_for_config(cfg)
                 else float('nan') if mask_missing and c in NULLABLE_SCORING_METRICS and prepared.get(c) is None
                 else max(0.0, min(10.0, vec.get(c, 0.0)))
@@ -432,14 +441,17 @@ class WeightOptimizer:
         if not rows:
             return [], np.zeros((0, n)), np.zeros((0, n)), np.array([]), np.array([])
 
-        # Fetch full photo rows once for every photo involved
+        # Every photo involved, once, without the images and embeddings no metric reads.
+        # histogram_data stays: the exposure score is rebuilt from it.
         paths = {r['photo_a_path'] for r in rows} | {r['photo_b_path'] for r in rows}
         photos: Dict[str, dict] = {}
         path_list = list(paths)
+        columns = ', '.join(r[1] for r in conn.execute("PRAGMA table_info(photos)")
+                            if r[1] not in ('thumbnail', 'clip_embedding', 'caption_embedding'))
         for start in range(0, len(path_list), 900):
             chunk = path_list[start:start + 900]
             ph = ','.join('?' * len(chunk))
-            for pr in conn.execute(f"SELECT * FROM photos WHERE path IN ({ph})", chunk):
+            for pr in conn.execute(f"SELECT {columns} FROM photos WHERE path IN ({ph})", chunk):
                 photos[pr['path']] = dict(pr)
         # A sticky per-photo category / scoring context decides how a photo is
         # served when no comparison category pins it (pooled runs)
@@ -453,11 +465,13 @@ class WeightOptimizer:
                 photos[path]['scoring_context'] = override['scoring_context']
         self._get_normalizer(conn)
 
+        vectors = {path: self._metric_vector(photo, category, mask_missing=mask_missing)
+                   for path, photo in photos.items()}
         comparisons = []
         features_a, features_b, winners, row_weights = [], [], [], []
         for row in rows:
-            a = photos.get(row['photo_a_path'])
-            b = photos.get(row['photo_b_path'])
+            a = vectors.get(row['photo_a_path'])
+            b = vectors.get(row['photo_b_path'])
             if a is None or b is None:
                 continue
             comparisons.append({
@@ -466,8 +480,8 @@ class WeightOptimizer:
                 'winner': row['winner'],
                 'source': row['source'],
             })
-            features_a.append(self._metric_vector(a, category, mask_missing=mask_missing))
-            features_b.append(self._metric_vector(b, category, mask_missing=mask_missing))
+            features_a.append(a)
+            features_b.append(b)
             winners.append(1 if row['winner'] == 'a' else (-1 if row['winner'] == 'b' else 0))
             row_weights.append(self.SOURCE_WEIGHTS.get(row['source'], 1.0))
 
@@ -547,9 +561,10 @@ class WeightOptimizer:
         if deferred is not None:
             return deferred
         with get_connection(self.db_path) as conn:
-            comparisons, X_a, X_b, winners, row_weights = self._fetch_comparison_data(
+            data = self._fetch_comparison_data(
                 conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
             )
+        comparisons, X_a, X_b, winners, row_weights = data
         too_few = self._too_few_decisive(winners, len(comparisons), min_comparisons)
         if too_few:
             return too_few
@@ -595,6 +610,7 @@ class WeightOptimizer:
                 sources=sources,
                 l2_regularization=l2_regularization,
                 min_improvement=min_improvement_threshold,
+                data=data,
             )
         suggest_changes = bool(gate is not None and gate.get('passed', False))
 
@@ -644,11 +660,12 @@ class WeightOptimizer:
         sources: Optional[List[str]] = None,
         l2_regularization: float = DEFAULT_L2_REGULARIZATION,
         min_improvement: float = 2.0,
+        data: Optional[tuple] = None,
     ) -> Dict:
         """
         The held-out apply gate: photo-grouped k-fold CV plus a McNemar test.
 
-        Folds come from :func:`_photo_folds`, so no photo is on both sides of
+        Folds come from :func:`photo_folds`, so no photo is on both sides of
         a split. Each fold is fitted with the SAME objective and prior that
         ``optimize_weights_direct`` ships, started at the current weights.
         Every held-out decisive pair is then predicted by its fold's fit and by
@@ -670,6 +687,8 @@ class WeightOptimizer:
             l2_regularization: Strength of the prior toward the current weights
                 (must match ``optimize_weights_direct`` for the gate to be valid)
             min_improvement: Minimum pooled held-out gain (pp) to pass
+            data: What ``_fetch_comparison_data`` returned for the same category, ties and
+                sources, when the caller already holds it (None = read it)
 
         Returns:
             Dict with:
@@ -681,20 +700,24 @@ class WeightOptimizer:
             - discordant_new / discordant_old: McNemar's b and c
             - p_value, passed, suggest_changes (= passed)
         """
+        from scipy.stats import binom
+
         deferred = deferred_if_external(self.config_path)
         if deferred is not None:
             return deferred
-        with get_connection(self.db_path) as conn:
-            all_data, X_a, X_b, winners, row_weights = self._fetch_comparison_data(
-                conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
-            )
+        if data is None:
+            with get_connection(self.db_path) as conn:
+                data = self._fetch_comparison_data(
+                    conn, category=category, include_ties=include_ties, sources=sources, mask_missing=True,
+                )
+        all_data, X_a, X_b, winners, row_weights = data
         too_few = self._too_few_decisive(winners, len(all_data), min_comparisons)
         if too_few:
             return too_few
 
         old_weights, old_w = self._prior(category)
         D = np.stack((X_a, X_b), axis=1)
-        fold_a, fold_b, n_used = _photo_folds(
+        fold_a, fold_b, n_used = photo_folds(
             [c['photo_a'] for c in all_data], [c['photo_b'] for c in all_data], n_folds,
         )
 
@@ -1082,14 +1105,23 @@ class WeightOptimizer:
         # (e.g. DB-column-named keys a pre-alignment apply may have left behind).
         # get_weights treats every '*_percent' as a weight and renormalizes over
         # them, so cruft would silently dilute the real metrics.
-        valid_metric_keys = set(SCORING_METRIC_KEYS) | {'quality'}
+        valid_metric_keys = set(SCORING_METRIC_KEYS) | {'quality', 'qrealign'}
         # Keep config-enabled extended-IQA metrics: build_metric_vector exposes
         # qrealign/aesthetic_v25/deqa to the aggregate only when their
         # iqa_extended flag is on, so a user who enabled and weighted one must
-        # not have that weight stripped here as if it were cruft.
+        # not have that weight stripped here as if it were cruft. qrealign's key
+        # always stays (its weight is what switches "auto" on), at 0 while off so
+        # an unserved weight cannot dilute the rest. That is read from the file
+        # as it is now: the weight may have been saved since this run started.
         try:
             ext = self.cfg.get_extended_iqa_settings()
-            valid_metric_keys |= {k for k in ('qrealign', 'aesthetic_v25', 'deqa') if ext.get(k)}
+            valid_metric_keys |= {k for k in ('aesthetic_v25', 'deqa') if ext.get(k)}
+            if ('qrealign_percent' in cat_weights
+                    and not resolve_qrealign(config, self.cfg._resolved_vram_profile)):
+                if cat_weights['qrealign_percent']:
+                    logger.warning("Q-ReAlign is off: qrealign_percent of %s is set to 0 (was %s)",
+                                   category, cat_weights['qrealign_percent'])
+                cat_weights['qrealign_percent'] = 0
         except Exception:
             pass
         for key in [k for k in cat_weights

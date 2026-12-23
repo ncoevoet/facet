@@ -8,12 +8,15 @@ import sqlite3
 import threading
 import time
 
-from api.config import VIEWER_CONFIG, _photo_types_cache, _photo_types_lock, server_scoring_config
-from api.top_picks import get_top_picks_score_sql
+from api.config import VIEWER_CONFIG, _photo_types_cache, _photo_types_lock, server_scoring_config, viewer_cache_ttl
+from api.top_picks import get_top_picks_score_sql, get_top_picks_threshold
 from api.db_helpers import build_hide_clauses
 from api.exposure import exposure_seconds_sql
 
 logger = logging.getLogger(__name__)
+
+# Private request/response metadata for the in-process agent's filtered dropdown reads.
+FILTER_OPTIONS_OVERFLOW_HEADER = "X-Facet-Filter-Options-Overflow"
 
 # Junk-sweep sentinels shared by the gallery filter and filter_options.
 # NOTE: the value must match models.junk_classifier.NOT_JUNK; kept as a plain
@@ -74,12 +77,14 @@ def unavailable_columns():
 # Sorts whose column stays all-NULL on installs that never compute it (the model is
 # off, the library predates it, a CPU-only scanner): config cannot tell, because
 # "auto" resolves from the SCANNER's GPU and the viewer may run elsewhere. The
-# option is listed only once some photo carries a value. Adding a sibling metric
+# option is listed only once some photo carries a value. ``date_added`` is here
+# because it has no upgrade backfill: an upgraded library is all-NULL until a scan
+# rewrites its rows, and the sort would only order by path. Adding a sibling metric
 # is one entry here (``NULLABLE_SORT_COLS`` derives from it) plus its
 # ``(col DESC, path)`` index in ``db/schema.py`` INDEXES and
 # ``ANALYZE_ON_BUILD_INDEXES``, which keeps the DESC sort off a temp B-tree.
 # VALID_SORT_COLS is untouched, so an explicit ``sort=<column>`` request keeps working.
-DATA_GATED_SORT_COLS = ('qrealign_score', 'deqa_score', 'aesthetic_v25')
+DATA_GATED_SORT_COLS = ('qrealign_score', 'deqa_score', 'aesthetic_v25', 'date_added')
 DATA_GATE_TTL_SECONDS = 60
 _data_gate_cache = {'cols': frozenset(), 'expires': 0.0}
 _data_gate_lock = threading.Lock()
@@ -181,7 +186,8 @@ VALID_SORT_COLS = [opt[0] for opt in SORT_OPTIONS] + ['top_picks_score', 'learne
 
 # Sort columns that can be NULL: learned_score / narrative_moment_confidence when
 # untrained / unlabelled, and the supplementary IQA scores, where a photo the model
-# could not score stores NULL, never 5.0. ``shutter_speed`` is not listed: it sorts
+# could not score stores NULL, never 5.0, and ``date_added`` on a row that predates
+# the column. ``shutter_speed`` is not listed: it sorts
 # through its own seconds expression (see ``order_by_clause``) and always sinks its
 # missing and invalid values.
 NULLABLE_SORT_COLS = ('learned_score', 'narrative_moment_confidence', 'aesthetic_iaa',
@@ -235,8 +241,7 @@ _config_categories = _scoring_config.get_categories()
 
 def _build_type_definitions(categories):
     """Build type definitions from config categories."""
-    pt = VIEWER_CONFIG['photo_types']
-    threshold = pt.get('top_picks_min_score', 7)
+    threshold = get_top_picks_threshold()
     top_picks_expr = get_top_picks_score_sql()
 
     types = [
@@ -274,19 +279,33 @@ TYPE_LABELS = {type_id: label for type_id, label, *_ in TYPE_DEFINITIONS}
 QUALITY_MAP = VIEWER_CONFIG['quality_thresholds']
 
 
+# Entries kept by the type-count cache: one per hide toggles, account and folder.
+_PHOTO_TYPES_CACHE_SIZE = 64
+
+
 def get_photo_types(hide_blinks=False, hide_bursts=False, hide_duplicates=False,
-                    hide_brackets=False, hide_panoramas=False, user_id=None):
-    """Build type list dynamically from database, showing only non-empty categories with counts."""
-    from api.db_helpers import get_db_connection, get_existing_columns, get_visibility_clause
+                    hide_brackets=False, hide_panoramas=False, user_id=None, path_prefix=None):
+    """Build type list dynamically from database, showing only non-empty categories with counts.
+
+    ``path_prefix`` counts one folder and its subfolders only.
+    """
+    from api.db_helpers import (
+        folder_filter_clause, get_db_connection, get_existing_columns, get_on_disk_visibility_clause,
+    )
 
     # Resolve even for anonymous callers before looking in the cache: a viewer
     # can become locked while the open-install counts are still warm.
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
+    folder_sql, folder_params = folder_filter_clause(path_prefix)
+    if folder_sql:
+        vis_sql = f"{vis_sql} AND {folder_sql}"
+        vis_params = list(vis_params) + folder_params
     cache_key = (hide_blinks, hide_bursts, hide_duplicates,
                  hide_brackets, hide_panoramas, user_id or '', vis_sql, tuple(vis_params))
     with _photo_types_lock:
-        if time.time() < _photo_types_cache['expires'] and cache_key in _photo_types_cache['data']:
-            return _photo_types_cache['data'][cache_key]
+        entry = _photo_types_cache['data'].get(cache_key)
+        if entry and time.time() < entry[0]:
+            return entry[1]
 
     conn = get_db_connection()
     try:
@@ -355,8 +374,11 @@ def get_photo_types(hide_blinks=False, hide_bursts=False, hide_duplicates=False,
             types.append({'id': type_id, 'label': label, 'count': count})
 
     with _photo_types_lock:
-        _photo_types_cache['data'][cache_key] = types
-        _photo_types_cache['expires'] = time.time() + VIEWER_CONFIG['cache_ttl_seconds']
+        entries = _photo_types_cache['data']
+        entries.pop(cache_key, None)
+        entries[cache_key] = (time.time() + viewer_cache_ttl(), types)
+        while len(entries) > _PHOTO_TYPES_CACHE_SIZE:
+            del entries[next(iter(entries))]
 
     return types
 

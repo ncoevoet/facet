@@ -15,6 +15,7 @@ import sqlite3
 
 import pytest
 
+from api import config as api_config, page_query
 from api.routers.albums import _compute_smart_album_cover
 from api.types import VALID_SORT_COLS
 from tests.conftest import _TEST_DB_FILE, photo_names as _names
@@ -243,3 +244,110 @@ def test_every_valid_sort_column_works_on_albums(sort_col, kind, seed_photos_pre
             f"/api/albums/{album_id}/photos?sort={sort_col}&sort_direction={direction}")
         assert resp.status_code == 200, (sort_col, kind, direction, resp.text)
         assert len(resp.json()["photos"]) == len(TOP_PICKS_MEMBERS)
+
+
+def _tied_rows():
+    """Four photos with the same scores, stored in another order than their paths."""
+    scores = {c: 1 for c in VALID_SORT_COLS if c not in ("top_picks_score", "shutter_speed", "date_taken", "date_added")}
+    return [{"path": f"{PREFIX}{name}.jpg", "filename": f"{name}.jpg", "date_taken": "2024:01:01 10:00:00", **scores}
+            for name in ("c", "a", "d", "b")]
+
+
+@pytest.mark.parametrize("direction", ["ASC", "DESC"])
+@pytest.mark.parametrize("column", VALID_SORT_COLS)
+def test_smart_album_cover_is_the_first_photo_listed_when_scores_tie(
+        column, direction, seed_photos_prefix, make_album, edition_client):
+    seed_photos_prefix(PREFIX, _tied_rows())
+    album_id = make_album(smart_filter={"path_prefix": PREFIX, "sort": column, "sort_direction": direction})
+    listed = _names(edition_client.get(f"/api/albums/{album_id}/photos?sort={column}&sort_direction={direction}"))
+    assert len(listed) == 4
+    assert _cover(album_id) == PREFIX + listed[0]
+
+
+# No sort index serves a manual album, whose members are read by path: another tie would sort the
+# full row of every member that shares the best value.
+@pytest.mark.parametrize("direction", ["ASC", "DESC"])
+@pytest.mark.parametrize("column", VALID_SORT_COLS)
+def test_manual_album_lists_equal_photos_by_path(column, direction, seed_photos_prefix, make_album, edition_client):
+    seed_photos_prefix(PREFIX, _tied_rows())
+    album_id = make_album(member_names=("c.jpg", "a.jpg", "d.jpg", "b.jpg"))
+    resp = edition_client.get(f"/api/albums/{album_id}/photos?sort={column}&sort_direction={direction}")
+    assert _names(resp) == ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+
+
+def _cover_statement(album_id):
+    """The statement that picks the cover, and how it reads ``photos``."""
+    with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+        conn.row_factory = sqlite3.Row
+        album = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()
+        statements = []
+        conn.set_trace_callback(statements.append)
+        _compute_smart_album_cover(conn, album, None)
+        conn.set_trace_callback(None)
+        cover = next(s for s in statements if s.startswith("SELECT path FROM"))
+        return cover, [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {cover}")]
+
+
+NO_HIDING = {f"hide_{kind}": "0" for kind in ("blinks", "bursts", "duplicates", "brackets", "panoramas", "rejected")}
+
+
+# With the hide filters SQLite would sort the members; without them it would walk the
+# sort index and read the full row of every photo ahead of the first member.
+@pytest.mark.parametrize("hiding", [{}, NO_HIDING], ids=["sorted", "walked"])
+def test_smart_album_cover_lists_the_album_before_walking_the_sort(hiding, seed_photos_prefix, make_album):
+    seed_photos_prefix(PREFIX, _tied_rows())
+    album_id = make_album(smart_filter={"path_prefix": PREFIX, "sort": "contrast_score", "sort_direction": "DESC", **hiding})
+    cover, plan = _cover_statement(album_id)
+    assert "+photos.rowid IN (" in cover
+    assert plan[0].startswith("SCAN") and "idx_contrast_score" in plan[0], plan
+    assert not any("TEMP B-TREE" in step for step in plan), plan
+
+
+@pytest.mark.parametrize("smart_filter, read", [
+    ({"category": "portrait", "sort": "aggregate"}, "SEARCH photos USING COVERING INDEX"),
+    ({**NO_HIDING, "sort": "aggregate"}, "SCAN photos USING COVERING INDEX idx_gallery_aggregate"),
+    ({**NO_HIDING, "min_contrast": "1", "sort": "contrast_score"},
+     "SEARCH photos USING INDEX idx_contrast_score (contrast_score>?)"),
+], ids=["covering index", "whole covering index", "range of the sort"])
+def test_smart_album_cover_stops_at_the_first_member(smart_filter, read, seed_photos_prefix, make_album):
+    seed_photos_prefix(PREFIX, _tied_rows())
+    album_id = make_album(smart_filter={**smart_filter, "sort_direction": "DESC"})
+    cover, plan = _cover_statement(album_id)
+    assert "+photos.rowid IN (" not in cover
+    assert plan[0].startswith(read), plan
+    assert not any("TEMP B-TREE" in step for step in plan), plan
+
+
+def test_smart_album_cover_follows_the_ratings_of_its_owner(seed_photos_prefix, make_album, monkeypatch):
+    seed_photos_prefix(PREFIX, _tied_rows())
+    album_id = make_album(smart_filter={"path_prefix": PREFIX, "sort": "star_rating", "sort_direction": "DESC"})
+    monkeypatch.setattr("api.db_helpers.is_multi_user_enabled", lambda: True)
+    monkeypatch.setattr("api.db_helpers.get_user_directories", lambda user_id: [PREFIX])
+    with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("INSERT INTO user_preferences (user_id, photo_path, star_rating) VALUES ('owner', ?, 5)",
+                     (PREFIX + "d.jpg",))
+        album = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()
+        assert _compute_smart_album_cover(conn, album, "owner") == PREFIX + "d.jpg"
+        conn.rollback()
+
+
+@pytest.mark.parametrize("users", [{}, {"test": {"directories": [PREFIX.rstrip("/")]}}])
+@pytest.mark.parametrize("direction", ["DESC", "ASC"])
+def test_the_pages_of_a_smart_album_ranked_first_follow_the_whole_list(
+        direction, users, seed_photos_prefix, make_album, edition_client, monkeypatch):
+    monkeypatch.setitem(api_config._FULL_CONFIG, "users", users)
+    ranked = []
+    rank = page_query.ranked_first
+    monkeypatch.setattr(page_query, "ranked_first", lambda *args: ranked.append(args) or rank(*args))
+    # Two photos share each score, so a page boundary falls inside a tie.
+    seed_photos_prefix(PREFIX, [
+        {"path": f"{PREFIX}{i}.jpg", "filename": f"{i}.jpg", "aggregate": 3.0 + i * 4 % 7 // 2, "aesthetic": 5.0,
+         "comp_score": 5.0, "face_ratio": 0.0} for i in range(7)])
+    album_id = make_album(smart_filter={"path_prefix": PREFIX})
+    url = f"/api/albums/{album_id}/photos?sort=top_picks_score&sort_direction={direction}"
+    whole = _names(edition_client.get(f"{url}&per_page=50"))
+    assert len(whole) == 7 and ranked == []
+    pages = [_names(edition_client.get(f"{url}&per_page=3&page={page}")) for page in (1, 2, 3)]
+    assert pages == [whole[:3], whole[3:6], whole[6:]]
+    assert len(ranked) == 3

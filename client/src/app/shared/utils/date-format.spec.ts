@@ -1,4 +1,4 @@
-import { toIsoDateString, plainScopeDate } from './date-format';
+import { formatDisplayDate, toIsoDateString, plainScopeDate } from './date-format';
 
 describe('toIsoDateString', () => {
   it('returns an empty string for null', () => {
@@ -30,6 +30,19 @@ describe('toIsoDateString', () => {
   it('does not pad four-digit years', () => {
     const d = new Date(2026, 9, 9); // October 9
     expect(toIsoDateString(d)).toBe('2026-10-09');
+  });
+});
+
+describe('formatDisplayDate', () => {
+  it('builds one formatter per language and time zone', () => {
+    const night = new Date('2026-10-31T23:30:00Z');
+    const days = () => [formatDisplayDate(night, 'en', 'UTC'), formatDisplayDate(night, 'en', 'Asia/Tokyo')];
+    expect(days()).toEqual(['31 Oct 2026', '1 Nov 2026']);
+    const build = vi.spyOn(Intl, 'DateTimeFormat');
+    onTestFinished(() => { build.mockRestore(); });
+
+    expect(days()).toEqual(['31 Oct 2026', '1 Nov 2026']);
+    expect(build).not.toHaveBeenCalled();
   });
 });
 

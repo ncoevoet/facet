@@ -3,7 +3,7 @@ import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { GalleryStore } from '../gallery/gallery.store';
@@ -28,7 +28,7 @@ describe('PhotoFaceLayerComponent', () => {
   let mockStore: { assignFace: Mock; createPerson: Mock; unassignPerson: Mock; reloadPersonOptions: Mock };
   let mockSnackBar: { open: Mock };
   let openSpy: MockInstance;
-  let mockRouter: { navigate: Mock; url: string };
+  let mockRouter: { navigate: Mock; url: string; events: typeof NEVER };
 
   async function render(rows: PhotoFaceRow[] = ROWS, width: number | null = 1000, height: number | null = 500) {
     mockApi.get.mockReturnValue(of({ faces: rows }));
@@ -78,7 +78,7 @@ describe('PhotoFaceLayerComponent', () => {
       reloadPersonOptions: vi.fn(async () => undefined),
     };
     mockSnackBar = { open: vi.fn() };
-    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/photo?path=x' };
+    mockRouter = { navigate: vi.fn(() => Promise.resolve(true)), url: '/photo?path=x', events: NEVER };
     TestBed.configureTestingModule({
       imports: [PhotoFaceLayerComponent],
       providers: [
@@ -96,6 +96,72 @@ describe('PhotoFaceLayerComponent', () => {
   it('asks the server for the photo faces', async () => {
     await render();
     expect(mockApi.get).toHaveBeenCalledWith('/photo/faces', { path: '/p/a.jpg' });
+  });
+
+  it('offers a retry after each failed read and recovers the face boxes', async () => {
+    await render();
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    await component.retry();
+    fixture.detectChanges();
+    expect(component.canRetry()).toBe(true);
+    expect(fixture.nativeElement.querySelector('[data-face]')).toBeNull();
+    await component.retry();
+    expect(component.canRetry()).toBe(true);
+    mockApi.get.mockReturnValue(of({ faces: ROWS }));
+    await component.retry();
+    fixture.detectChanges();
+    expect(mockApi.get).toHaveBeenLastCalledWith('/photo/faces', { path: '/p/a.jpg' });
+    expect(component.canRetry()).toBe(false);
+    expect(fixture.nativeElement.querySelectorAll('[data-face]')).toHaveLength(2);
+  });
+
+  it('does not offer a retry when face mode is off', async () => {
+    await render();
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    await component.retry();
+    fixture.componentRef.setInput('mode', 'off');
+    fixture.detectChanges();
+    expect(component.canRetry()).toBe(false);
+    fixture.componentRef.setInput('mode', 'always');
+    fixture.detectChanges();
+    expect(component.canRetry()).toBe(true);
+  });
+
+  it('ignores an older same-photo failure after a newer retry succeeds', async () => {
+    await render();
+    const pending = new Subject<{ faces: PhotoFaceRow[] }>();
+    mockApi.get.mockReturnValueOnce(pending);
+    const oldLoad = component.retry();
+    await component.retry();
+    pending.error(new Error('stale failure'));
+    await oldLoad;
+    fixture.detectChanges();
+    expect(component.canRetry()).toBe(false);
+    expect(fixture.nativeElement.querySelectorAll('[data-face]')).toHaveLength(2);
+  });
+
+  it('clears old faces during navigation and ignores a stale reply after returning', async () => {
+    await render();
+    const old = new Subject<{ faces: PhotoFaceRow[] }>();
+    mockApi.get.mockReturnValueOnce(old);
+    const oldLoad = component.retry();
+    const next = new Subject<{ faces: PhotoFaceRow[] }>();
+    mockApi.get.mockReturnValueOnce(next);
+    fixture.componentRef.setInput('path', '/p/b.jpg');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-face]')).toBeNull();
+    next.next({ faces: [{ ...ROWS[0], id: 50 }] });
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(component.faces().map(face => face.id)).toEqual([50]);
+    mockApi.get.mockReturnValue(of({ faces: [{ ...ROWS[0], id: 99 }] }));
+    fixture.componentRef.setInput('path', '/p/a.jpg');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    old.next({ faces: ROWS });
+    await oldLoad;
+    fixture.detectChanges();
+    expect(component.faces().map(face => face.id)).toEqual([99]);
   });
 
   it('draws each trusted face in the photo pixel frame', async () => {
@@ -428,4 +494,21 @@ describe('PhotoFaceLayerComponent', () => {
       expect((fixture.nativeElement.querySelector('rect[data-face]') as SVGRectElement).classList).toContain('opacity-100');
     });
   });
+  it('keeps the faces visible while a same-path reread is pending, and clears them for a new path', async () => {
+    await render();
+    expect(component.faces().length).toBeGreaterThan(0);
+    const pending = new Subject<{ faces: PhotoFaceRow[] }>();
+    mockApi.get.mockReturnValue(pending);
+    const reread = component.retry();
+    expect(component.faces().length).toBeGreaterThan(0);
+    pending.next({ faces: ROWS });
+    pending.complete();
+    await reread;
+    const next = new Subject<{ faces: PhotoFaceRow[] }>();
+    mockApi.get.mockReturnValue(next);
+    fixture.componentRef.setInput('path', '/p/b.jpg');
+    fixture.detectChanges();
+    expect(component.faces()).toEqual([]);
+  });
+
 });

@@ -757,6 +757,20 @@ class TestCategoryFilter:
         assert cf.matches(self._base_photo(shutter_speed=None)) is False
         assert cf.matches(self._base_photo(shutter_speed=15.0)) is True
 
+    @pytest.mark.parametrize("value", [None, "", "text", "1/0", b"xx", float("nan")])
+    def test_a_value_that_is_no_number_fails_only_a_limited_field(self, value):
+        photo = {"iso": 200, "f_stop": value}
+        assert CategoryFilter({"iso_min": 100}).explain_mismatch(photo) is None
+        for limit in ("f_stop_min", "f_stop_max"):
+            assert CategoryFilter({limit: 0}).explain_mismatch(photo) == {"key": limit, "required": 0, "actual": None}
+
+    def test_only_limited_fields_are_converted(self, monkeypatch):
+        converted = []
+        monkeypatch.setattr("config.category_filter._to_float", lambda value: converted.append(value) or value)
+        photo = {"iso": 200, "f_stop": 8, "face_count": 0, "focal_length": 50}
+        assert CategoryFilter({"iso_min": 100, "f_stop_max": 11, "face_count_max": 0}).matches(photo)
+        assert sorted(converted) == [0, 8, 200]
+
     def test_combined_filters(self):
         """Multiple filters must all pass (AND logic)."""
         cf = CategoryFilter({

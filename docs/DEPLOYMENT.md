@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Install dependencies (viewer only)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Export Lightweight Database
@@ -206,7 +206,7 @@ Exports are incremental: only new and changed photos are synced. For a full rebu
 python database.py --export-viewer-db --force-export
 ```
 
-> **Warning:** `--force-export` discards ratings, locations, manual tags and private saved/recent places set in the
+> **Warning:** `--force-export` discards ratings, locations, manual tags, trash and move marks and private saved/recent places set in the
 > viewer on the NAS. Only an incremental export keeps them.
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.
@@ -236,10 +236,12 @@ Build the Angular client first ([Building the Angular Client](#building-the-angu
 then sync to the NAS:
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -267,7 +269,6 @@ Add `viewer.performance` to `scoring_config.json` on the NAS:
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -337,10 +338,10 @@ no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
 
 **Budget the disk:** the image plus the models each profile downloads on first run.
 
-- Images, unpacked: CPU ~3.34 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
+- Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13.8 GB ([Image size](#image-size)).
   `docker pull` transfers less, compressed.
-- Models: `legacy` 4.69 GB, `8gb` 6.93 GB, `12gb`/`16gb` 14.55 GB, `24gb` 19.32 GB
+- Models: `legacy` 3.79 GB, `8gb` 3.79 GB, `12gb`/`16gb` 11.41 GB, `24gb` 16.18 GB
   ([Download sizes](INSTALLATION.md#download-sizes)).
 - `docker compose down -v` deletes the model volumes and forces a re-download.
 
@@ -358,20 +359,37 @@ republishes `latest` / `latest-cuda` / `latest-cuda-legacy` from `master` withou
 `REQUIREMENTS_LOCK` (`requirements.legacy.restricted.lock.txt` for the legacy lock). See
 [Installation](INSTALLATION.md#commercial-install-and-the-restricted-packages).
 
-For a small viewer-only image (no CUDA), build a slim one. Every `COPY` source must be
-git-tracked, which is why `scoring_config.json` is not copied; without it the container
-runs on the defaults in `config/`.
+For a small viewer-only image (no CUDA), build a slim one. `.dockerignore` keeps
+`client/dist/` and `scoring_config.json` out of the build: the first stage builds the client,
+and the container runs on the defaults in `config/`.
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -438,17 +456,17 @@ activations add to it. Treat these as floors.
   `8gb` (7.56 GB), within about half a gigabyte of the cap on 18-20 MP JPEGs. Larger frames, RAW
   decoding or a busy host need more, hence 12 GB recommended.
 - **`12gb`, `16gb` and `24gb` are unmeasured.** 18 GB is a provisional placeholder.
-- **`12gb` VRAM peak: 9.4–11.3 GiB (simulated).** Whole-card peak under 11.7 and 12.0 GiB caps, including about 2 GiB of desktop use; the PyTorch peak was 6.3 GiB allocated, 8.8 GiB reserved (the Qwen3.5 tagger pass). Measured under a simulated 12 GiB cap on a 16 GB card; ONNX Runtime models (InsightFace) ignore the cap; not measured on a real 12 GB card.
+- **`12gb` VRAM peak: 9.4–11.3 GiB (simulated).** Whole-card peak under 11.7 and 12.0 GiB caps, including about 2 GiB of desktop use; the PyTorch peak was 6.3 GiB allocated, 8.8 GiB reserved (the Qwen3.5 tagger pass, measured with Q-ReAlign on). Measured under a simulated 12 GiB cap on a 16 GB card; ONNX Runtime models (InsightFace) ignore the cap; not measured on a real 12 GB card.
 - **Watch anonymous memory.** `docker stats` MemUsage and the cgroup's `memory.current`
   both count reclaimable page cache, so they mislead.
 - **Model caching.** With `models.keep_in_ram` at `"auto"`, a model stays in RAM between
   chunks only while its size plus `models.ram_cache_reserve_gb` (default 4 GB) is free. A
   smaller reserve caches more ([Configuration](CONFIGURATION.md#models)).
 
-On CPU the `8gb` profile always plans the same 5 passes, whatever the limit:
-`Pass 1: qrealign [~5.0GB RAM]`, `Pass 2: clip + topiq_iaa [~5.0GB RAM]`,
-`Pass 3: topiq_nr_face + liqe [~4.0GB RAM]`, `Pass 4: saliency + samp_net [~4.0GB RAM]`,
-`Pass 5: insightface [~2.0GB RAM]`.
+On CPU with the default settings, the `8gb` profile plans the same 4 passes at any limit of `7g` or more:
+`Pass 1: clip + topiq_iaa [~5.0GB RAM]`, `Pass 2: topiq_nr_face + liqe [~4.0GB RAM]`,
+`Pass 3: saliency + samp_net [~4.0GB RAM]`, `Pass 4: insightface [~2.0GB RAM]`.
+A lower limit splits these groups. Q-ReAlign, when on, adds a pass of its own.
 
 Set the limit in `docker-compose.yml` (or an override file):
 
@@ -547,8 +565,9 @@ clusters on CPU. The first run downloads models into the named volumes; reset th
 
 - **Pinned versions.** The image builds from `requirements.lock.txt`, a `pip freeze` of a
   validated container without `torch`/`torchvision` and `nvidia-*` (the CUDA base provides
-  them). `kornia`, required by BiRefNet, is pinned there too. Regenerate after an
-  intentional upgrade: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  them), and without the developer tools that Facet never uses. `kornia`, required by BiRefNet, is pinned there too; the CPU image adds the two OpenVINO pins of
+  `requirements.cpu.txt`. Regenerate after an
+  intentional upgrade: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
 - **GPU face clustering included.** RAPIDS cuML (`cuml-cu12`, ~5.75 GB) lets GPU profiles
   cluster on the GPU (`face_clustering.use_gpu="auto"`). `legacy`, and hosts without CUDA,
   cluster on CPU.
@@ -564,7 +583,7 @@ No image contains model weights; those download on first run into the named volu
 
 | Image | On disk (measured) | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.34 GB | `python:3.12-slim` + CPU-wheel PyTorch |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.42 GB | `python:3.12-slim` + CPU-wheel PyTorch |
 | `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13.1 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) + RAPIDS cuML |
 | `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13.8 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) + RAPIDS cuML |
 
@@ -576,7 +595,7 @@ sizes are not measured yet.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
@@ -689,6 +708,32 @@ unusable).
 > warning but cannot prevent it: run library jobs from one machine at a time. NFS between
 > Linux clients is fine.
 
+### Upgrading from 1.33 or earlier
+
+Thumbnails now have their own table. The first viewer start, scan or `python database.py`
+that opens an older database moves them, once. For 127,000 photos (15 GB) this took
+2 min 15 s on an SSD; a hard disk or a network drive takes longer.
+
+1. **Stop every viewer and scan** that uses the database, on every machine.
+2. **Copy the database.** An older Facet can no longer scan an upgraded library and shows it
+   without thumbnails, so going back needs that copy.
+3. Run `python database.py`, or start the new viewer.
+
+- **Disk space:** 30 KB per photo plus 256 MB must be free beside the database. With less,
+  no thumbnail is moved and the log says how much is needed.
+- **Meanwhile** the viewer shows a progress page and answers nothing else. `/health` reports
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
+  `progress` in percent).
+- **Interrupted?** The next start goes on from there.
+- **Composition patterns:** the same step renames `global`, `horizontal`, `vertical` and `triangular` to
+  `top_bottom`, `left_right`, `diagonal_down` and `diagonal_up`, in photos and smart albums. Change a
+  bookmarked filter with an old name yourself: it finds no photo now.
+- **Previews** (`--dry-run`) never move the thumbnails. Those of jobs on photos already in the database,
+  such as `--detect-junk` or `--import-sidecars`, stop on an older one and ask for this upgrade first.
+  The preview of a scan still adds missing columns, tables and indexes, so copy the database first.
+- **Exported viewer databases** are upgraded the same way, by their own viewer or by
+  `python database.py --db <file>`. Until then an incremental `--export-viewer-db` refuses them.
+
 ### Viewer start and the gallery indexes
 
 The first start after upgrading from 1.20 builds missing gallery indexes
@@ -696,7 +741,7 @@ The first start after upgrading from 1.20 builds missing gallery indexes
 takes a few minutes and adds roughly 130 MB to the database.
 
 **Recommended:** after upgrading, run `python database.py` (Docker:
-`docker compose exec facet python database.py`) once **before** starting the viewer. A
+`docker compose run --rm facet python database.py`) once **before** starting the viewer. A
 `python facet.py` scan also builds them at its start.
 
 If the viewer builds them instead:
@@ -714,9 +759,7 @@ If the viewer builds them instead:
 - With `--workers N`, one worker builds and the others serve.
 - In Docker, the healthcheck's 30 s `start_period` needs no change: `/health` answers during the build.
 
-On SQLite older than 3.48.0 (the CPU image ships 3.46.1), panorama detection cannot read
-from the new index alone; its speed there was not measured. On a SQLite other than 3.51,
-photos with identical timestamps may be grouped differently on the first burst pass after
+On a SQLite other than 3.51, photos with identical timestamps may be grouped differently on the first burst pass after
 the upgrade (see the CHANGELOG).
 
 > **Warning:** copy or replace the database only after stopping the viewer. While it runs,

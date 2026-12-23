@@ -11,6 +11,7 @@ space stored face boxes live in.
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import pytest
 from PIL import Image, ImageOps
 
 from config import ScoringConfig
+from tests.conftest import shared_asset
 from utils import image_loading
 from utils.image_loading import (
     BRACKETED_SEQUENCE_KINDS,
@@ -507,14 +509,14 @@ class TestEverySurfaceAgrees:
         raw_file.write_bytes(b'raw')
         seen = {}
 
-        def _record(path, mtime, quality, sequence_kind, revision):
+        def _record(path, mtime, quality, sequence_kind, revision, camera_bytes):
             seen['sequence_kind'] = sequence_kind
             return b'jpeg-payload'
 
         monkeypatch.setattr('api.routers.thumbnails._convert_raw_cached', _record)
         monkeypatch.setattr('api.routers.thumbnails.resolve_photo_disk_path',
                             lambda p: str(raw_file))
-        monkeypatch.setattr('api.routers.thumbnails.get_db',
+        monkeypatch.setattr('api.routers.thumbnails.get_read_db',
                             lambda: _StubRowDb({'path': str(raw_file),
                                                 'sequence_kind': 'bracket',
                                                 'preview_revision': None}))
@@ -1162,3 +1164,238 @@ class TestDngJxlPreviewFallback:
         assert pil_img is not None
         assert pil_img.size == (1024, 683)
         assert img_cv is not None
+
+
+def _picture(size, seed=1):
+    noise = np.random.default_rng(seed).integers(0, 255, (size[1] // 8, size[0] // 8, 3), dtype=np.uint8)
+    return Image.fromarray(noise).resize(size, Image.Resampling.BICUBIC)
+
+
+def _encoded(img, fmt='JPEG', **save):
+    buf = io.BytesIO()
+    img.save(buf, format=fmt, **save)
+    return buf.getvalue()
+
+
+def _exif(orientation=None, color_space=None):
+    exif = Image.Exif()
+    exif[272] = 'Stub Camera'
+    if orientation is not None:
+        exif[274] = orientation
+    if color_space is not None:
+        exif.get_ifd(0x8769)[0xA001] = color_space
+    return exif.tobytes()
+
+
+def _gain_map_jpeg():
+    """Two pictures whose first is marked Ultra HDR: Pillow calls it a JPEG, not an MPO."""
+    data = _encoded(_picture(BIG_PREVIEW_SIZE), 'MPO', save_all=True,
+                    append_images=[_picture(SMALL_PREVIEW_SIZE)])
+    note = b'http://ns.adobe.com/xap/1.0/\0<rdf:Description hdrgm:Version="1.0"/>'
+    data = data[:2] + b'\xff\xe1' + (len(note) + 2).to_bytes(2, 'big') + note + data[2:]
+    assert Image.open(io.BytesIO(data)).format == 'JPEG'
+    return data
+
+
+def _xmp_orientation(value):
+    return (f'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF '
+            f'xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description '
+            f'xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="{value}"/>'
+            f'</rdf:RDF></x:xmpmeta>').encode()
+
+
+def _damaged(data):
+    """Overwrite the middle of the entropy data, leaving header and EOI intact."""
+    middle = len(data) // 2
+    return data[:middle] + b'\xff' * 4096 + data[middle + 4096:]
+
+
+def _thumb(data):
+    return types.SimpleNamespace(format='jpeg', data=data)
+
+
+def _stored_preview(monkeypatch, tmp_path, data, flip=0, sequence_kind=None, **profile):
+    _install_stub_rawpy(monkeypatch, _thumb(data), flip=flip)
+    configure_raw_decode_profile(profile or None)
+    return image_loading.raw_preview_jpeg(_raw_file(tmp_path), 0.5, sequence_kind)
+
+
+class TestStoredPreviewBytes:
+    """The full view hands out the camera's own JPEG only when a browser shows
+    it exactly as the re-encode would."""
+
+    @pytest.mark.parametrize('data,flip', [
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(1)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(8)), 5),
+        (_encoded(_picture(BIG_PREVIEW_SIZE)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE)) + b'\0' * 64, 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(1, color_space=1)), 0),
+    ], ids=['oriented', 'turned', 'no-orientation', 'padded', 'srgb-mark'])
+    def test_returns_the_embedded_bytes_unchanged(self, monkeypatch, tmp_path, data, flip):
+        assert _stored_preview(monkeypatch, tmp_path, data, flip) == data
+
+    @pytest.mark.parametrize('data,flip', [
+        (_damaged(_encoded(_picture(BIG_PREVIEW_SIZE), quality=95)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE)) + b'trailer', 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), icc_profile=b'profile' * 20), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), xmp=_xmp_orientation(6)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(0)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(9)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE)), 6),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif()), 6),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), 'MPO', save_all=True,
+                  append_images=[_picture(SMALL_PREVIEW_SIZE)]), 0),
+        (_gain_map_jpeg(), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(1, color_space=2)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(1, color_space=0xFFFF)), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE).convert('L')), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE).convert('CMYK')), 0),
+        (_encoded(_picture(BIG_PREVIEW_SIZE), 'PNG'), 0),
+        (_encoded(_picture((800, 600))), 0),
+        (b'nope', 0),
+    ], ids=['damaged', 'data-after-eoi', 'icc', 'xmp-orientation', 'orientation-0',
+            'orientation-9', 'flip-without-orientation', 'flip-exif-without-orientation',
+            'mpo', 'hdr-gain-map', 'adobe-rgb-mark', 'other-colour-space', 'grey', 'cmyk', 'not-jpeg', 'too-small', 'garbage'])
+    def test_anything_doubtful_is_refused(self, monkeypatch, tmp_path, data, flip):
+        assert _stored_preview(monkeypatch, tmp_path, data, flip) is None
+
+    def test_refused_when_previews_are_turned_off(self, monkeypatch, tmp_path):
+        data = _encoded(_picture(BIG_PREVIEW_SIZE))
+
+        assert _stored_preview(monkeypatch, tmp_path, data, prefer_embedded_preview=False) is None
+
+    def test_refused_for_a_bracket_frame(self, monkeypatch, tmp_path):
+        data = _encoded(_picture(BIG_PREVIEW_SIZE))
+
+        assert _stored_preview(monkeypatch, tmp_path, data, sequence_kind='bracket') is None
+
+    def test_refused_without_rawpy(self, monkeypatch, tmp_path):
+        monkeypatch.setitem(sys.modules, 'rawpy', None)
+
+        assert image_loading.raw_preview_jpeg(_raw_file(tmp_path), 0.5) is None
+
+
+class TestFullViewServesCameraBytes:
+    TOKEN = 'fixture-raw-preview'
+
+    @pytest.fixture
+    def shared_raw(self, monkeypatch, tmp_path, seed_photos_prefix, album_factory):
+        from api.config import VIEWER_CONFIG
+        from api.routers import thumbnails
+
+        monkeypatch.setitem(VIEWER_CONFIG, 'password', 'fixture-protected-install')
+        data = _encoded(_picture(BIG_PREVIEW_SIZE), exif=_exif(1))
+        _install_stub_rawpy(monkeypatch, _thumb(data))
+        configure_raw_decode_profile()
+        path = _raw_file(tmp_path)
+        prefix = str(tmp_path) + os.sep
+        seed_photos_prefix(prefix, [{'path': path, 'filename': 'shot.cr3'}])
+        album = album_factory(prefix, self.TOKEN, 'Raw')(member_names=('shot.cr3',))
+        thumbnails._convert_raw_cached.cache_clear()
+        yield album, path, data
+        thumbnails._convert_raw_cached.cache_clear()
+
+    def _shared(self, client, album, path):
+        return client.get(f'/api/shared/album/{album}/media/image', params={
+            'asset_id': shared_asset(album, self.TOKEN, path), 'token': self.TOKEN})
+
+    @pytest.mark.parametrize('owner_first', [True, False], ids=['owner-first', 'shared-first'])
+    def test_only_the_owner_gets_the_camera_bytes(self, shared_raw, edition_client,
+                                                  anonymous_client, owner_first):
+        album, path, data = shared_raw
+        calls = [lambda: edition_client.get('/image', params={'path': path}),
+                 lambda: self._shared(anonymous_client, album, path)]
+        if not owner_first:
+            calls.reverse()
+
+        answers = [call() for call in calls + calls]
+
+        owner = answers[0] if owner_first else answers[1]
+        shared = answers[1] if owner_first else answers[0]
+        assert owner.status_code == shared.status_code == 200
+        assert owner.content == data
+        assert owner.headers['content-type'] == 'image/jpeg'
+        assert owner.headers['cache-control'] == 'private, no-cache, must-revalidate'
+        assert owner.headers['etag']
+        assert shared.content != data
+        assert not Image.open(io.BytesIO(shared.content)).getexif()
+        assert [a.content for a in answers[2:]] == [a.content for a in answers[:2]]
+
+    def test_the_full_view_applies_the_sensor_ratio(self, shared_raw, edition_client, monkeypatch):
+        _, path, _ = shared_raw
+        small = _encoded(_picture((800, 600)))
+        _install_stub_rawpy(monkeypatch, _thumb(small))
+
+        response = edition_client.get('/image', params={'path': path})
+
+        assert response.status_code == 200
+        assert Image.open(io.BytesIO(response.content)).size == DEMOSAIC_SIZE
+
+    def test_a_refused_preview_is_converted_as_before(self, shared_raw, edition_client, monkeypatch):
+        _, path, data = shared_raw
+        trailed = data + b'trailer'
+        _install_stub_rawpy(monkeypatch, _thumb(trailed))
+
+        response = edition_client.get('/image', params={'path': path})
+
+        assert response.status_code == 200
+        assert response.content != trailed
+        assert Image.open(io.BytesIO(response.content)).size == BIG_PREVIEW_SIZE
+
+
+class TestReducedScalePreview:
+    """The 1920 px version decodes the stored JPEG at a reduced scale."""
+
+    @pytest.mark.parametrize('orientation,flip', [(1, 0), (8, 5), (None, 6)],
+                             ids=['upright', 'exif-turned', 'flip-turned'])
+    def test_same_size_and_orientation_as_a_full_decode(self, monkeypatch, tmp_path,
+                                                        orientation, flip):
+        extra = {} if orientation is None else {'exif': _exif(orientation)}
+        _install_stub_rawpy(monkeypatch, _thumb(_encoded(_picture((6048, 4032)), **extra)), flip=flip)
+        configure_raw_decode_profile()
+        path = _raw_file(tmp_path)
+
+        full = load_display_image(path)
+        drafted = load_display_image(path, draft_edge=1920)
+
+        assert max(drafted.size) == 3024
+        for img in (full, drafted):
+            img.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+        assert drafted.size == full.size
+        difference = np.abs(np.asarray(drafted, dtype=int) - np.asarray(full, dtype=int))
+        assert difference.mean() < 3
+
+    def test_the_size_gate_judges_the_stored_size(self, monkeypatch, tmp_path):
+        _install_stub_rawpy(monkeypatch, _jpeg_thumb(BIG_PREVIEW_SIZE))
+        configure_raw_decode_profile()
+
+        img = load_display_image(_raw_file(tmp_path), min_preview_sensor_ratio=0.9, draft_edge=640)
+
+        assert img.size == (980, 735)
+
+    def test_a_preview_within_the_edge_is_decoded_in_full(self, monkeypatch, tmp_path):
+        _install_stub_rawpy(monkeypatch, _jpeg_thumb(BIG_PREVIEW_SIZE))
+        configure_raw_decode_profile()
+
+        assert load_display_image(_raw_file(tmp_path), draft_edge=1960).size == BIG_PREVIEW_SIZE
+
+    def test_a_photo_refresh_stores_the_thumbnail_a_scan_stores(
+            self, monkeypatch, tmp_path, edition_client, seed_photos_prefix):
+        from api.database import get_db
+        from db.thumbnails import get_thumbnail
+        from utils.image_transforms import generate_photo_thumbnail
+
+        _install_stub_rawpy(monkeypatch, _thumb(_encoded(_picture((6048, 4032)))))
+        configure_raw_decode_profile()
+        path = _raw_file(tmp_path)
+        seed_photos_prefix(str(tmp_path) + os.sep, [{'path': path, 'filename': 'shot.cr3'}])
+        monkeypatch.setattr('api.routers.photo_refresh.load_image_from_path',
+                            lambda disk: (Image.new('RGB', (4000, 3000)), None))
+        monkeypatch.setattr('api.routers.photo_refresh.get_exif_batch', lambda paths: {})
+        scanned = generate_photo_thumbnail(thumbnail_source(path, None))
+
+        response = edition_client.post('/api/photos/refresh', json={'paths': [path]})
+
+        assert response.json() == {'refreshed': [path], 'failed': []}
+        with get_db() as conn:
+            assert get_thumbnail(conn, path) == scanned

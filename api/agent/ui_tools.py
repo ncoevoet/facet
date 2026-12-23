@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
-from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn
+from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn, is_schema_noise
 from api.models.culling import CullPlanRequest
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery
 
@@ -97,8 +97,7 @@ SMART_ALBUM_EXCLUDE_KEYS = frozenset({
     "sequence_group_id", "sequence_kind", "burst_group_id", "duplicate_group_id",
 })
 _PATCH_FIELDS: dict[str, Any] = {
-    key: (Optional[FilterValue], Field(default=None, description=f"Gallery filter `{key}`."))
-    for key in MCP_FILTER_KEYS
+    key: (FilterValue, None) for key in MCP_FILTER_KEYS
     if key not in TAB_UNSUPPORTED_FILTER_KEYS
 }
 _PATCH_FIELDS["tag_groups"] = (Optional[TagQuery], Field(
@@ -244,7 +243,7 @@ class UiShowPhotos(UiArgs):
 
 
 class UiSelectPhotos(UiArgs):
-    paths: Optional[list[str]] = Field(
+    paths: Optional[list[Annotated[str, Field(min_length=1, max_length=4096)]]] = Field(
         default=None, max_length=MAX_SELECT_PATHS,
         description="Photo paths to select. Exactly one of `paths` and `select_view`.")
     select_view: bool = Field(
@@ -252,13 +251,6 @@ class UiSelectPhotos(UiArgs):
         description="true: select the WHOLE filtered view (not just the loaded rows), "
                     "scope 'view'. Only with mode replace or add.")
     mode: Literal["replace", "add", "remove"] = Field(default="replace")
-
-    @field_validator("paths")
-    @classmethod
-    def _clean_paths(cls, value: Optional[list[str]]) -> Optional[list[str]]:
-        if value is not None and any(not p or len(p) > 4096 for p in value):
-            raise ValueError("every path must be 1..4096 characters")
-        return value
 
     @model_validator(mode="after")
     def _one_target(self) -> "UiSelectPhotos":
@@ -462,7 +454,8 @@ UI_TOOLS: tuple[UiTool, ...] = (
     UiTool("ui_show_culling_plan",
            "Open the darkroom (/culling) on an `auto_cull` plan: the same groups, keep/reject borders, loupe "
            "and compare as manual culling, with the plan's keepers pre-selected for the user to flip and "
-           "confirm. `auto_cull` calls this for you on a dry run; call it yourself only to re-show a plan. "
+           "confirm. An `auto_cull` dry run that reports `shown_in_tab` has already called this: call it then only "
+           "to re-show a plan. "
            "The same `plan_digest` as the plan already shown only moves the focus. A different one replaces "
            "the plan and is refused with `unsaved_decisions` while the user holds decisions they have not "
            "confirmed; `plan_changed` means the library moved since the preview (preview again); "
@@ -527,14 +520,22 @@ def _simplify(node: Any, defs: dict, keep_null: bool = False) -> Any:
             return _simplify({**rest, **merged}, defs, keep_null)
         if len(branches) == 1:
             return _simplify({**rest, **branches[0]}, defs, keep_null)
-        if all(set(b) == {"type"} for b in branches):
-            return _simplify({**rest, "type": [b["type"] for b in branches]}, defs, keep_null)
+        # Scalar branches may each carry only the bound their type honours (a capped string
+        # inside a str/int/float/bool union, say). Hoisting those keys next to the flat
+        # `type` array keeps the client's hand-written checker enforcing them: JSON Schema
+        # applies each bound to its own type only, so a `maxLength` on a union that names
+        # string stays a string-only bound.
+        _SCALAR_TYPES = ("string", "integer", "number", "boolean", "null")
+        _SCALAR_BOUNDS = ("minLength", "maxLength", "minimum", "maximum")
+        if all(set(b) - set(_SCALAR_BOUNDS) == {"type"} and b.get("type") in _SCALAR_TYPES
+               for b in branches):
+            bounds = {k: v for b in branches for k, v in b.items() if k in _SCALAR_BOUNDS}
+            return _simplify({**rest, **bounds, "type": [b["type"] for b in branches]}, defs, keep_null)
         return {**_simplify(rest, defs, keep_null),
                 "anyOf": [_simplify(b, defs, keep_null) for b in branches]}
     out = {}
     for key, value in node.items():
-        dropped = key == "$defs" or (key == "title" and isinstance(value, str))
-        if dropped or (key == "default" and value is None):
+        if key == "$defs" or is_schema_noise(key, value):
             continue
         if key == "properties":
             out[key] = {name: _simplify(prop, defs, keep_null) for name, prop in value.items()}

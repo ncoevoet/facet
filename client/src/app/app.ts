@@ -1,7 +1,9 @@
+import { injectLazyAction } from './core/services/lazy-action';
+import { localSettings } from './shared/utils/local-settings';
 import { pathOf } from './shared/utils/url-path';
 import { Component, inject, computed, signal, effect, untracked, OnInit, ChangeDetectionStrategy, DestroyRef, ElementRef, viewChild, afterRenderEffect } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { FormsModule } from '@angular/forms';
+import { HttpContext } from '@angular/common/http';
 import { Router, RouterOutlet, RouterLink, NavigationEnd } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map, firstValueFrom } from 'rxjs';
@@ -17,7 +19,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatInputModule } from '@angular/material/input';
 import { MatDividerModule } from '@angular/material/divider';
-import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MatDialog } from '@angular/material/dialog';
 import { FEATURE_MARK, MarkTonePipe } from './shared/pipes/mark-tone.pipe';
 import { ApiService } from './core/services/api.service';
 import { StalenessGuardFactory } from './core/services/staleness-guard.service';
@@ -25,8 +27,10 @@ import { AuthService } from './core/services/auth.service';
 import { ScanService } from './core/services/scan.service';
 import { I18nService } from './core/services/i18n.service';
 import { ThemeService } from './core/services/theme.service';
+import { PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
 import { PageHelpService } from './core/services/page-help.service';
 import { HeaderSlotService } from './core/services/header-slot.service';
+import { GeoPhotosService } from './core/services/geo-photos.service';
 import { GalleryStore } from './features/gallery/gallery.store';
 import { AlbumsFiltersService } from './features/albums/albums-filters.service';
 import { PersonsFiltersService } from './features/persons/persons-filters.service';
@@ -35,6 +39,7 @@ import { CapsuleFiltersService } from './features/capsules/capsule-filters.servi
 import { TranslatePipe } from './shared/pipes/translate.pipe';
 import { copyText } from './shared/utils/clipboard';
 import { AlbumTypeIconPipe } from './features/albums/album-type-icon.pipe';
+import { openEditionDialog } from './shared/components/edition-dialog/edition-dialog.component';
 import { HelpDialogComponent } from './shared/components/help-dialog/help-dialog.component';
 import { CULLING_SHORTCUT_SECTIONS, STACK_SHORTCUT_SECTIONS, MANUAL_STACK_SHORTCUT_SECTIONS } from './features/gallery/culling-shortcuts';
 import { galleryShortcutSection, ShortcutSection } from './features/gallery/gallery-shortcuts';
@@ -43,11 +48,12 @@ import { KeyboardMappingService } from './core/services/keyboard-mapping.service
 import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
-import { SlideshowComponent } from './features/gallery/slideshow.component';
+import { LazySlideshowComponent } from './features/gallery/lazy-slideshow.component';
 import { Photo, normalisePhotoFlagsAll } from './shared/models/photo.model';
 import { DateRangeFilterComponent } from './shared/components/date-range-filter/date-range-filter.component';
 import { I18N, i18nKeys } from './core/i18n/keys';
 import { I18nTitleStrategy } from './core/i18n-title.strategy';
+import { HANDLE_SERVER_ERROR_LOCALLY } from './core/utils/http-error-context';
 import { MOBILE_BAR_BUTTON, MOBILE_BAR_ROW } from './shared/utils/mobile-bar';
 
 /** When the "a newer Facet is out" notice was last shown, so it stays weekly. */
@@ -61,59 +67,6 @@ interface ReleaseCheck {
   latest: string | null;
   update_available: boolean;
   release_url: string;
-}
-
-/** Inline dialog for edition password prompt. */
-@Component({
-  selector: 'app-edition-dialog',
-  imports: [FormsModule, MatFormFieldModule, MatInputModule, MatButtonModule, MatIconModule, MatDialogModule, TranslatePipe],
-  changeDetection: ChangeDetectionStrategy.Eager,
-  template: `
-    <h2 mat-dialog-title class="flex items-center gap-2 truncate">
-      <mat-icon>lock_open</mat-icon>
-      {{ I18N.edition.unlock_title | translate }}
-    </h2>
-    <mat-dialog-content>
-      <p class="text-sm text-[var(--mat-sys-on-surface-variant)] mb-3">{{ I18N.edition.unlock_description | translate }}</p>
-      <mat-form-field class="w-full">
-        <mat-label>{{ I18N.edition.password_placeholder | translate }}</mat-label>
-        <input matInput type="password" [(ngModel)]="password" (keyup.enter)="submit()" />
-      </mat-form-field>
-      @if (error()) {
-        <p class="text-red-400 text-sm">{{ error()! | translate }}</p>
-      }
-    </mat-dialog-content>
-    <mat-dialog-actions align="end">
-      <button mat-button mat-dialog-close>{{ I18N.dialog.cancel | translate }}</button>
-      <button mat-flat-button [disabled]="!password" (click)="submit()">{{ I18N.edition.unlock_button | translate }}</button>
-    </mat-dialog-actions>
-  `,
-})
-export class EditionDialogComponent {
-  protected readonly I18N = i18nKeys();
-  private dialogRef = inject(MatDialogRef<EditionDialogComponent>);
-  private auth = inject(AuthService);
-  protected password = '';
-  /** The translation key to show, or null while there is nothing to report.
-   *  A key rather than a boolean because the failures differ: a wrong
-   *  password, a server that could not read its own config and is refusing
-   *  to authenticate anyone, and a rate limit rejected before any password
-   *  check ran. */
-  protected readonly error = signal<string | null>(null);
-
-  async submit(): Promise<void> {
-    this.error.set(null);
-    const outcome = await this.auth.editionLogin(this.password);
-    if (outcome === 'ok') {
-      this.dialogRef.close(true);
-      return;
-    }
-    this.error.set(
-      outcome === 'unavailable' ? I18N.auth.config_unreadable
-        : outcome === 'rate_limited' ? I18N.errors.rate_limited
-          : I18N.edition.invalid_password,
-    );
-  }
 }
 
 @Component({
@@ -137,7 +90,7 @@ export class EditionDialogComponent {
     AlbumTypeIconPipe,
     NgTemplateOutlet,
     DateRangeFilterComponent,
-    SlideshowComponent,
+    LazySlideshowComponent,
   ],
   templateUrl: './app.html',
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -151,13 +104,16 @@ export class App implements OnInit {
   protected readonly featureMark = FEATURE_MARK;
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly destroyRef = inject(DestroyRef);
   private readonly staleness = inject(StalenessGuardFactory);
   protected readonly scan = inject(ScanService);
   private readonly api = inject(ApiService);
   protected readonly auth = inject(AuthService);
+  private readonly geoPhotos = inject(GeoPhotosService);
   protected readonly i18n = inject(I18nService);
   protected readonly themeService = inject(ThemeService);
+  protected readonly photoReadout = inject(PhotoReadoutPreferences);
   protected readonly pageHelp = inject(PageHelpService);
   private readonly keymap = inject(KeyboardMappingService);
 
@@ -167,7 +123,9 @@ export class App implements OnInit {
       valid: () => this.auth.isInstallAdmin(),
     });
     try {
-      const { ImmichDiagnosticsDialogComponent } = await import('./features/immich/immich-diagnostics-dialog.component');
+      const loadedAction = await this.loadAction(() => import('./features/immich/immich-diagnostics-dialog.component'), current);
+      if (!loadedAction) return;
+      const { ImmichDiagnosticsDialogComponent } = loadedAction;
       if (current()) this.dialog.open(ImmichDiagnosticsDialogComponent, { width: '34rem', autoFocus: false });
     } finally { dispose(); }
   }
@@ -196,7 +154,11 @@ export class App implements OnInit {
     if (!config?.version) return;
     const label = this.i18n.t(I18N.ui.version, { version: config.version });
     const text = config.build ? `${label} (${config.build})` : label;
-    if (await copyText(text)) this.snackBar.open(this.i18n.t(I18N.notifications.copied), '', { duration: 2000 });
+    if (await copyText(text)) {
+      this.snackBar.open(this.i18n.t(I18N.notifications.copied), '', { duration: 2000 });
+    } else {
+      this.snackBar.open(this.i18n.t(I18N.ui.copy_failed), '', { duration: 3000 });
+    }
   }
   private helpSections(): ShortcutSection[] {
     const url = this.url();
@@ -224,7 +186,7 @@ export class App implements OnInit {
       { path: '/timeline', icon: 'view_timeline', label: I18N.nav.timeline, tooltipKey: I18N.nav.tooltips.timeline, visible: features?.show_timeline },
       { path: '/folders', icon: 'folder', label: I18N.nav.folders, tooltipKey: I18N.nav.tooltips.folders, visible: features?.show_folders },
       { path: '/persons', icon: 'people', label: I18N.nav.persons, tooltipKey: I18N.nav.tooltips.persons, visible: true },
-      { path: '/map', icon: 'map', label: I18N.nav.map, tooltipKey: I18N.nav.tooltips.map, visible: features?.show_map && this.hasGeoPhotos() },
+      { path: '/map', icon: 'map', label: I18N.nav.map, tooltipKey: I18N.nav.tooltips.map, visible: features?.show_map && this.geoPhotos.available() },
       { path: '/culling', icon: 'burst_mode', label: I18N.nav.culling, tooltipKey: I18N.nav.tooltips.culling, visible: this.auth.isEdition() },
       { path: '/scenes', icon: 'movie_filter', label: I18N.nav.scenes, tooltipKey: I18N.nav.tooltips.scenes, visible: features?.show_scenes },
       { path: '/junk', icon: 'delete_sweep', label: I18N.nav.junk_sweep, tooltipKey: I18N.nav.tooltips.junk_sweep, visible: this.auth.isEdition() && features?.show_junk_sweep },
@@ -271,7 +233,6 @@ export class App implements OnInit {
   }
   protected readonly mobilePersonsSearchOpen = signal(false);
   protected readonly hasMemories = signal(false);
-  protected readonly hasGeoPhotos = signal(false);
 
   // "On This Day" diaporama (fullscreen slideshow over the shell).
   protected readonly memoriesActive = signal(false);
@@ -289,6 +250,8 @@ export class App implements OnInit {
     const s = this.rankerStatus();
     if (this.store.filters().sort !== 'learned_score' || !s?.trained) return null;
     return {
+      tooltipKey: s.cv_accuracy != null
+        ? this.I18N.gallery.my_taste_badge_tooltip : this.I18N.gallery.my_taste_badge_unmeasured,
       accuracy: s.cv_accuracy != null ? Math.round(s.cv_accuracy) : null,
       baseline: s.baseline_accuracy != null ? Math.round(s.baseline_accuracy) : null,
       comparisons: s.comparison_count ?? 0,
@@ -334,7 +297,8 @@ export class App implements OnInit {
   }
 
   protected openShortcutsDialog(): void {
-    import('./shared/components/shortcuts-dialog/shortcuts-dialog.component').then(m => {
+    this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component')).then(m => {
+      if (!m) return;
       this.dialog.open(m.ShortcutsDialogComponent, { autoFocus: false });
     });
   }
@@ -369,12 +333,12 @@ export class App implements OnInit {
   private async maybeAnnounceNewRelease(): Promise<void> {
     if (!this.auth.isEdition()) return;
     const now = Date.now();
-    const last = Number(localStorage.getItem(RELEASE_NOTICE_KEY)) || 0;
+    const last = Number(localSettings.getItem(RELEASE_NOTICE_KEY)) || 0;
     if (now - last < RELEASE_NOTICE_INTERVAL_MS) return;
     try {
       const res = await firstValueFrom(this.api.get<ReleaseCheck>('/updates/check'));
       if (!res?.update_available || !res.latest) return;
-      localStorage.setItem(RELEASE_NOTICE_KEY, String(now));
+      localSettings.setItem(RELEASE_NOTICE_KEY, String(now));
       const ref = this.snackBar.open(
         this.i18n.t(I18N.updates.available, { version: res.latest }),
         res.release_url ? this.i18n.t(I18N.updates.view) : '',
@@ -460,10 +424,10 @@ export class App implements OnInit {
     this.setupUpdateNotifications();
     await this.i18n.loadLanguages();
     await this.i18n.load();
-    this.store.loadTypeCounts();
-    void this.store.loadConfig(() => this.store.galleryMounts() === 0);
     try {
-      await this.auth.checkStatus();
+      await this.auth.loadStatus();
+      // Config reads are scoped to the confirmed session, including direct links to Culling.
+      void this.store.loadConfig(() => this.store.galleryMounts() === 0, { startup: true });
       const promises: Promise<void>[] = [];
       if (this.auth.isEdition()) {
         // A page load that starts already in edition mode is not a transition,
@@ -483,18 +447,12 @@ export class App implements OnInit {
       );
       promises.push(
         firstValueFrom(
-          this.api.get<{ has_memories: boolean }>('/memories/check'),
+          this.api.get<{ has_memories: boolean }>('/memories/check', undefined, new HttpContext().set(HANDLE_SERVER_ERROR_LOCALLY, true)),
         ).then(data => {
           this.hasMemories.set(data.has_memories);
         }).catch(() => { /* Non-critical */ }),
       );
-      promises.push(
-        firstValueFrom(
-          this.api.get<{ count: number }>('/photos/map/count'),
-        ).then(data => {
-          this.hasGeoPhotos.set(data.count > 0);
-        }).catch(() => { /* Non-critical */ }),
-      );
+      promises.push(this.geoPhotos.refresh());
       await Promise.all(promises);
     } catch {
       // Auth check failed — guard will redirect if needed
@@ -516,18 +474,26 @@ export class App implements OnInit {
 
   protected async openScanLauncher(): Promise<void> {
     if (await this.scan.openLauncher()) {
+      const saved = this.scan.status().progress?.saved;
+      if (typeof saved === 'number') {
+        const added = saved === 1 ? I18N.scan.added : I18N.scan.added_plural;
+        this.snackBar.open(saved > 0 ? this.i18n.t(added, { count: saved }) : this.i18n.t(I18N.scan.none_new),
+          '', { duration: 5000 });
+      }
       await this.store.loadTypeCounts();
       await this.store.reloadPhotos();
     }
   }
 
   protected async showConnectAssistantDialog(): Promise<void> {
-    const { ConnectAssistantDialogComponent } = await import('./features/agent/connect-assistant-dialog.component');
+    const loadedAction = await this.loadAction(() => import('./features/agent/connect-assistant-dialog.component'));
+    if (!loadedAction) return;
+    const { ConnectAssistantDialogComponent } = loadedAction;
     this.dialog.open(ConnectAssistantDialogComponent, { id: CONNECT_ASSISTANT_DIALOG_ID, width: '95vw', maxWidth: '640px' });
   }
 
   protected showEditionDialog(): void {
-    this.dialog.open(EditionDialogComponent, { width: '95vw', maxWidth: '360px' });
+    openEditionDialog(this.dialog);
   }
 
   protected async lockEdition(): Promise<void> {
@@ -553,7 +519,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const { ExportEditorDialogComponent } = await this.loadProcessingDialog();
+      const loadedAction = await this.loadAction(() => this.loadProcessingDialog(), liveness.current);
+      if (!loadedAction) return;
+      const { ExportEditorDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       this.dialog.open(ExportEditorDialogComponent, {
         width: '95vw', maxWidth: '780px', data: { receiptsOnly: true },
@@ -566,7 +534,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const { OrganizationHistoryDialogComponent } = await this.loadOrganizationHistoryDialog();
+      const loadedAction = await this.loadAction(() => this.loadOrganizationHistoryDialog(), liveness.current);
+      if (!loadedAction) return;
+      const { OrganizationHistoryDialogComponent } = loadedAction;
       if (!liveness.current()) return;
       const ref = this.dialog.open(OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px' });
       const history = ref.componentInstance;

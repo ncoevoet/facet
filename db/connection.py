@@ -150,6 +150,26 @@ def apply_pragmas(conn, mmap_size_mb=None, cache_size_mb=None):
     load_sqlite_vec(conn)
 
 
+def _uri_for(path, mode='ro'):
+    """SQLite URI for an absolute path, UNC shares included; read-only unless ``mode`` says otherwise."""
+    uri = path.as_uri()
+    if path.drive.startswith('\\\\'):
+        # SQLite rejects remote URI authorities by default. Keep the UNC
+        # server in the filename, including its two leading separators.
+        uri = 'file:%2F%2F' + uri.removeprefix('file://')
+    return f'{uri}?mode={mode}'
+
+
+def read_only_uri(db_path):
+    """Resolve ``db_path`` (str or Path) to a ``mode=ro`` SQLite URI."""
+    return _uri_for(Path(db_path).resolve())
+
+
+def read_write_uri(db_path):
+    """Resolve ``db_path`` (str or Path) to a ``mode=rw`` SQLite URI, which never creates a database."""
+    return _uri_for(Path(db_path).resolve(), 'rw')
+
+
 @contextmanager
 def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False):
     """
@@ -164,7 +184,7 @@ def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False
         sqlite3.Connection with a busy timeout and optional sqlite-vec support
     """
     if read_only:
-        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + '?mode=ro', uri=True)
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         conn.execute("PRAGMA busy_timeout = 5000")
         load_sqlite_vec(conn)
     else:
@@ -176,3 +196,32 @@ def get_connection(db_path=DEFAULT_DB_PATH, row_factory=True, *, read_only=False
         yield conn
     finally:
         conn.close()
+
+
+def select_in_chunks(conn, sql_format, keys, before=(), after=(), chunk=900):
+    """Yield rows for a ``... IN (<keys>) ...`` query, chunked under SQLite's
+    variable limit.
+
+    ``sql_format`` is a format string carrying a single ``{placeholders}`` field,
+    filled with the ``?`` list for each chunk of ``keys``. Per-chunk bind
+    parameters are ``before`` (binds appearing before the IN list, e.g. a JOIN
+    ``ON up.user_id = ?``) + the chunk keys + ``after`` (binds after the IN list,
+    e.g. a visibility clause). Consolidates the copy-pasted 900-key IN loop.
+    """
+    keys = list(keys)
+    before = list(before)
+    after = list(after)
+    for start in range(0, len(keys), chunk):
+        piece = keys[start:start + chunk]
+        placeholders = ','.join('?' * len(piece))
+        yield from conn.execute(
+            sql_format.format(placeholders=placeholders),
+            before + piece + after,
+        )
+
+
+def object_exists(conn, kind, name, schema='main') -> bool:
+    """True when a schema object (kind ``table``, ``index`` or ``trigger``) has this name."""
+    return conn.execute(
+        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = ? AND name = ?", (kind, name)
+    ).fetchone() is not None

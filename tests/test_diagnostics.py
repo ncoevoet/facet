@@ -15,7 +15,14 @@ import pytest
 
 from config.scoring_config import ScoringConfig
 from diagnostics import _info, _ok, _section, _warn, run_doctor
+from analyzers.face_blendshapes import MEDIAPIPE_PIN
+from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 from utils import system_memory
+
+# onnx aborts the interpreter when it is imported a second time. Unless it is loaded here, each
+# mock.patch.dict("sys.modules") around run_doctor drops it again and the next test re-imports it.
+if importlib.util.find_spec("onnx"):
+    importlib.import_module("onnx")
 
 
 def _fake_effective_memory(monkeypatch, total_gb):
@@ -63,6 +70,20 @@ def _configure_diagnostics_logger():
     logger.setLevel(logging.DEBUG)
     yield
     logger.removeHandler(handler)
+
+
+@pytest.fixture(autouse=True)
+def _import_optional_deps_under_the_real_torch():
+    """Import what the doctor imports before a test swaps in a fake ``torch``.
+
+    ``accelerate`` reads ``torch.nn`` at import time, so the first import of it inside a worker
+    that already carries a fake ``torch`` fails; which tests share a worker depends on the split.
+    """
+    for name in ("transformers", "accelerate"):
+        try:
+            importlib.import_module(name)
+        except Exception:
+            pass
 
 
 class TestOutputHelpers:
@@ -360,6 +381,23 @@ class TestDoctorTorchCompileStatus:
         assert "TORCH_COMPILE_DISABLE" in out
 
 
+class TestDoctorOpenVINO:
+    """--doctor says what finds the subject where the processor does it."""
+
+    @pytest.mark.parametrize("device, reported", [("cpu", True), ("cuda", False)])
+    def test_reported_on_a_processor_only(self, capsys, tmp_path, monkeypatch, device, reported):
+        monkeypatch.setenv("FACET_DEVICE", device)
+        report = mock.Mock(side_effect=RuntimeError("injected"))
+        monkeypatch.setattr("diagnostics._report_openvino", report)
+        with mock.patch.dict("sys.modules", {"torch": _make_cuda_torch()}):
+            run_doctor(config_path=str(tmp_path / "no.json"), db_path=str(tmp_path / "no.db"))
+        out = capsys.readouterr().out
+        assert f"Facet runtime device: {device}" in out
+        assert report.called == reported
+        assert ("OpenVINO: check failed unexpectedly: injected" in out) == reported
+        assert "exiftool" in out, "the doctor goes on"
+
+
 class TestGpuTroubleshooting:
     """Test GPU troubleshooting branch when torch exists but CUDA unavailable."""
 
@@ -386,8 +424,35 @@ class TestGpuTroubleshooting:
 
         out = capsys.readouterr().out
         assert "GPU found by driver" in out
-        assert "pip install torch torchvision" in out
+        assert 'pip install "torch<2.16" "torchvision<0.30"' in out
         assert "cu128" in out
+
+    @pytest.mark.parametrize("build, cuda, hip, index", [
+        ("cpu", None, None, "https://download.pytorch.org/whl/cpu"),
+        ("cu135", "13.5", None, "https://download.pytorch.org/whl/cu132"),
+        ("cu126", "12.6", None, "https://download.pytorch.org/whl/cu126"),
+        ("rocm10.2", None, "10.2", "https://download.pytorch.org/whl/rocm10.0"),
+    ])
+    def test_a_torch_above_the_limit_is_warned_about_with_its_index(self, capsys, tmp_path, build, cuda, hip, index):
+        mock_torch = _make_mock_torch_module()
+        mock_torch.__version__ = f"2.16.0+{build}"
+        mock_torch.version = types.SimpleNamespace(cuda=cuda, hip=hip)
+        mock_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        mock_torch.backends = types.SimpleNamespace(
+            cudnn=types.SimpleNamespace(version=lambda: None)
+        )
+        smi_result = types.SimpleNamespace(returncode=1, stdout="")
+
+        with mock.patch.dict("sys.modules", {"torch": mock_torch}), \
+             mock.patch("diagnostics.subprocess.run", return_value=smi_result):
+            run_doctor(
+                config_path=str(tmp_path / "no.json"),
+                db_path=str(tmp_path / "no.db"),
+            )
+
+        out = capsys.readouterr().out
+        assert f"[!!] torch: 2.16.0+{build} is too new" in out
+        assert f'pip install "torch<2.16" "torchvision<0.30" --index-url {index}\n' in out
 
     def test_nvidia_smi_not_found(self, capsys, tmp_path):
         """When nvidia-smi is missing, suggest driver installation."""
@@ -788,6 +853,26 @@ class TestCheckVramProfileCompatibility:
 class TestRtx5070TiScenario:
     """End-to-end tests simulating RTX 5070 Ti detection issue."""
 
+    def test_explicit_cpu_install_omits_driver_repair_advice(self, capsys, tmp_path, monkeypatch):
+        mock_torch = _make_mock_torch_module()
+        mock_torch.__version__ = "2.5.0+cpu"
+        mock_torch.version = types.SimpleNamespace(cuda=None)
+        mock_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        mock_torch.backends = types.SimpleNamespace(cudnn=types.SimpleNamespace(version=lambda: None))
+        monkeypatch.delenv("FACET_DEVICE", raising=False)
+        monkeypatch.setattr("diagnostics.sys.prefix", str(tmp_path))
+        (tmp_path / ".facet-cpu-install").touch()
+
+        with mock.patch.dict("sys.modules", {"torch": mock_torch}), \
+             mock.patch("diagnostics.subprocess.run", side_effect=FileNotFoundError("nvidia-smi")), \
+             mock.patch.object(ScoringConfig, "detect_gpu_vram_gb", return_value=None):
+            run_doctor(config_path=str(tmp_path / "no.json"), db_path=str(tmp_path / "no.db"))
+
+        out = capsys.readouterr().out
+        assert "CPU mode selected" in out
+        assert "Install the NVIDIA driver" not in out
+        assert "GPU Troubleshooting" not in out
+
     def test_full_doctor_output(self, capsys, tmp_path, monkeypatch):
         """Simulate RTX 5070 Ti with no CUDA support — full doctor run."""
         mock_torch = _make_mock_torch_module()
@@ -856,19 +941,15 @@ class TestDoctorListsWhatIsRouted:
 
     DEFAULT_IDS = {
         'legacy': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
-                   'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
+                   'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '8gb': ['clip_mlp_head', 'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe', 'samp_net',
-                'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                'qrealign_native'],
+                'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '12gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '16gb': ['topiq', 'siglip2', 'qwen3_5_2b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
         '24gb': ['topiq', 'siglip2', 'qwen3_5_4b', 'topiq_iaa', 'topiq_nr_face', 'liqe',
-                 'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
-                 'qrealign_native'],
+                 'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker'],
     }
 
     @staticmethod
@@ -1668,3 +1749,97 @@ class TestDoctorEmbeddingWidthOnAuto:
         folder.mkdir()
         out = self._doctor(capsys, tmp_path, self._library(folder, 768))
         assert "Embedding width" in out and "768-dim" in out
+
+
+class TestMediapipeRuntimeLine:
+    """The doctor reports whether MediaPipe actually loads, not only that it is licensed."""
+
+    def _doctor(self, tmp_path, config=None):
+        path = str(tmp_path / "scoring_config.json")
+        with open(path, "w") as f:
+            json.dump(config or {}, f)
+        run_doctor(config_path=path, db_path=str(tmp_path / "no.db"))
+
+    def test_ok(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: ("ok", "FaceLandmarker loads (/m/face_landmarker.task)"))
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[OK] MediaPipe runtime: FaceLandmarker loads (/m/face_landmarker.task)" in out
+
+    def test_missing(self, capsys, tmp_path):
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: not installed" in out
+        assert "[OK] MediaPipe runtime:" not in out
+
+    def test_error_warns_with_the_apt_hint(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "analyzers.face_blendshapes.probe_runtime",
+            lambda *a, **k: ("error", "libGLESv2.so.2: cannot open shared object file"))
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[!!] MediaPipe runtime: libGLESv2.so.2: cannot open shared object file" in out
+        assert "apt-get install libgles2 libegl1" in out
+        assert "[OK] MediaPipe runtime:" not in out
+
+    def test_an_unimportable_analyzers_package_does_not_kill_the_doctor(self, capsys, tmp_path, monkeypatch):
+        """``analyzers/__init__`` imports cv2, so the probe's own import can raise: it must not end the doctor."""
+        # Dropping the package from sys.modules sends the doctor's `from analyzers.face_blendshapes
+        # import probe_runtime` through a fresh import, which the stubbed attribute never intercepts.
+        for name in [m for m in sys.modules if m == "analyzers" or m.startswith("analyzers.")]:
+            monkeypatch.delitem(sys.modules, name)
+        monkeypatch.setitem(sys.modules, "cv2", None)
+        with pytest.raises(ImportError):
+            from analyzers.face_blendshapes import probe_runtime  # noqa: F401
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "[!!] MediaPipe runtime: check failed unexpectedly" in out
+        assert "Config notices" in out
+
+    @pytest.mark.parametrize("face_detection", [
+        {"blendshapes": None}, {"blendshapes": "yes"}, {"blendshapes": []}, None, "x", []])
+    def test_a_non_dict_blendshapes_value_does_not_kill_the_doctor(self, capsys, tmp_path, face_detection):
+        self._doctor(tmp_path, {"face_detection": face_detection})
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: not installed" in out
+        assert "Config notices" in out
+
+    @pytest.mark.parametrize("config", [{}, {"face_detection": {"blendshapes": {"enabled": False}}}])
+    @pytest.mark.parametrize("installed", ["0.10.35", "0.10.33.post1"])
+    def test_newer_than_the_pin_warns_without_probing(self, capsys, tmp_path, monkeypatch, installed, config):
+        probes = []  # recorded, not raised: run_doctor's `except Exception` would swallow an AssertionError
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: probes.append(a) or ("ok", "loads"))
+        monkeypatch.setattr("analyzers.face_blendshapes._platform_tag", lambda: ("linux", "x86_64"))
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: installed)
+        self._doctor(tmp_path, config)
+        out = capsys.readouterr().out
+        assert f"[!!] MediaPipe runtime: {installed} is not known to be free" in out
+        assert f"pip install mediapipe=={MEDIAPIPE_PIN} --no-deps" in out
+        assert probes == []
+
+    @pytest.mark.parametrize("tag", [("linux", "aarch64"), ("win32", "arm64"), ("darwin", "x86_64")])
+    def test_newer_than_the_pin_without_a_pinned_wheel_offers_uninstall(self, capsys, tmp_path, monkeypatch, tag):
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: "1.5.0")
+        monkeypatch.setattr("analyzers.face_blendshapes._platform_tag", lambda: tag)
+        self._doctor(tmp_path)
+        out = capsys.readouterr().out
+        assert "run: pip uninstall mediapipe" in out
+        assert "pip install mediapipe" not in out
+
+    @pytest.mark.parametrize("installed", ["0.10.33", "0.10.31"])
+    def test_the_pin_or_older_is_probed(self, capsys, tmp_path, monkeypatch, installed):
+        monkeypatch.setattr("analyzers.face_blendshapes.version", lambda name: installed)
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime", lambda *a, **k: ("ok", "loads"))
+        self._doctor(tmp_path)
+        assert "[OK] MediaPipe runtime: loads" in capsys.readouterr().out
+
+    def test_disabled_skips_the_probe(self, capsys, tmp_path, monkeypatch):
+        probes = []
+        monkeypatch.setattr("analyzers.face_blendshapes.probe_runtime",
+                            lambda *a, **k: probes.append(a) or ("ok", "loads"))
+        self._doctor(tmp_path, {"face_detection": {"blendshapes": {"enabled": False}}})
+        out = capsys.readouterr().out
+        assert "[--] MediaPipe runtime: disabled by face_detection.blendshapes.enabled" in out
+        assert probes == []

@@ -58,9 +58,9 @@ def _make_text_encoder(model_override: str | None = None, backend_override: str 
     if backend == "transformers":
         from transformers import AutoProcessor
 
-        from utils.siglip import load_siglip_model
+        from utils.siglip import load_siglip_text_encoder
 
-        model = load_siglip_model(model_name, device)
+        model = load_siglip_text_encoder(model_name, device)
         processor = AutoProcessor.from_pretrained(model_name, trust_remote_code=True)
 
         def encode(texts):

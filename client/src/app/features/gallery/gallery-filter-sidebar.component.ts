@@ -1,3 +1,4 @@
+import { injectLazyAction } from '../../core/services/lazy-action';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { FaceOutlinePreferences } from '../../core/services/face-outline-preferences.service';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
@@ -13,7 +14,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatInputModule } from '@angular/material/input';
-import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
+import { MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { HelpTooltipDirective } from '../../shared/directives/help-tooltip.directive';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatTabsModule } from '@angular/material/tabs';
@@ -24,10 +25,12 @@ import { toIsoDateString } from '../../shared/utils/date-format';
 import { MatAutocompleteModule, MatAutocompleteSelectedEvent } from '@angular/material/autocomplete';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
-import { GalleryStore } from './gallery.store';
+import { FilterOption, GalleryStore } from './gallery.store';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FilterDisplayPipe } from '../../shared/pipes/filter-display.pipe';
+import { CountSuffixPipe } from '../../shared/pipes/count-suffix.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { SectionOpenPipe } from '../../shared/pipes/section-open.pipe';
 import { AdditionalFilterDef } from '../../shared/models/filter-def.model';
 import { computeRangeFilterUpdate } from '../../shared/utils/range-filter';
@@ -119,7 +122,7 @@ export const TAB_ICONS: Record<SidebarTabId, string> = {
 
 const DEFAULT_TAB: SidebarTabId = 'find';
 
-export type SegmentRowId = 'decision' | 'rejected' | 'bursts' | 'duplicates' | 'blinks' | 'brackets' | 'panoramas';
+export type SegmentRowId = 'decision' | 'rejected' | 'files' | 'bursts' | 'duplicates' | 'blinks' | 'brackets' | 'panoramas';
 
 /**
  * The filter keys each segment of a Review row writes. "Only" clears the matching "hide" toggle (the
@@ -145,6 +148,9 @@ export const SEGMENT_PATCHES: Record<Exclude<SegmentRowId, 'decision'>, Record<s
   },
   brackets: { base: { hide_brackets: true }, all: { hide_brackets: false } },
   panoramas: { lead: { hide_panoramas: true }, all: { hide_panoramas: false } },
+  // Gone and All show rejects whatever the Rejected row says, so choosing either also clears
+  // show_rejected: left on, it would restrict the view to rejects while the row reads Shown.
+  files: { on_disk: { file_state: '' }, gone: { file_state: 'gone', show_rejected: false }, all: { file_state: 'all', show_rejected: false } },
 };
 
 /** One choice of a Review row: a short value label, and the sentence that says what it does. */
@@ -157,7 +163,8 @@ export interface SegmentRow {
   value: string;
   /** The label of the option `value` selects, shown on the row and in its accessible name. */
   valueLabelKey: string;
-  disabled: boolean;
+  /** Why the row cannot be changed right now, as a help key; null while it can. */
+  lockedKey: string | null;
   options: SegmentOption[];
 }
 
@@ -176,7 +183,7 @@ export const UNIT_PANEL: Record<string, string> = {
   type: 'content', tag: 'content', keyword_branch: 'content', tag_groups: 'tag_rules',
   composition_pattern: COMPOSITION_SECTION,
   camera: 'equipment', lens: 'equipment',
-  review_status: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
+  review_status: 'refine', file_state: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
   blinks_only: 'refine', duplicates_only: 'refine', sequence_override: 'refine', manual_faces_need_review: 'refine',
   path_prefix: 'folder',
   gps: 'location',
@@ -234,6 +241,13 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
   selector: 'app-gallery-filter-sidebar',
   standalone: true,
   host: { class: 'contents' },
+  // A tooltip on its default touch gestures sets touch-action: none on its host on a phone, so a
+  // swipe that starts on a tab, a title or any help button would not scroll the sidebar. Every
+  // tooltip in here, including those of child components, keeps native panning instead.
+  providers: [{
+    provide: MAT_TOOLTIP_DEFAULT_OPTIONS,
+    useFactory: () => ({ ...inject(MAT_TOOLTIP_DEFAULT_OPTIONS, { skipSelf: true }), touchGestures: 'off' }),
+  }],
   imports: [
     ContextHelpComponent,
     MarkTonePipe,
@@ -261,9 +275,10 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     MatDialogModule,
     TranslatePipe,
     FilterDisplayPipe,
+    CountSuffixPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
     ScorePresenceComponent,
-    PersonThumbnailUrlPipe,
+    PersonThumbnailUrlPipe, FaceFallbackDirective,
   ],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -399,16 +414,18 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
       @if (store.config()?.features?.show_semantic_search) {
         <div class="relative">
         <!-- The help sits on the header row as a sibling: a button inside the header would toggle the panel. -->
-        <app-context-help data-section-help="semantic" class="absolute right-10 top-1.5 z-10 pointer-coarse:top-0" [iconOnly]="true" [label]="I18N.gallery.semantic_search_help" [keys]="semanticHelp" />
+        <app-context-help data-section-help="semantic" class="absolute end-10 top-1.5 z-10 pointer-coarse:top-0" [iconOnly]="true" [label]="I18N.gallery.semantic_search_help" [keys]="semanticHelp" />
         @let openSemantic = sectionStates() | sectionOpen:'semantic':false:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openSemantic"
                              (opened)="onSectionToggle('semantic', true)"
                              (closed)="onSectionToggle('semantic', false)"
                              [style.background-color]="openSemantic ? 'var(--mat-sys-surface-container)' : null">
-          <mat-expansion-panel-header class="!px-2 [&_.mat-content]:pe-9">
-            <mat-panel-title class="flex items-center gap-2">
-              <mat-icon class="!text-xl !w-5 !h-5 !leading-none opacity-80">image_search</mat-icon>
-              {{ I18N.gallery.sidebar.semantic_search | translate }}
+          <mat-expansion-panel-header class="!px-2 [&_.mat-content]:pe-11">
+            <mat-panel-title class="flex min-w-0 items-center gap-2">
+              <mat-icon class="!text-xl !w-5 !h-5 !leading-none opacity-80 shrink-0">image_search</mat-icon>
+              @let semanticTitle = I18N.gallery.sidebar.semantic_search | translate;
+              <!-- The help icon sits on the right of this row: a long title is cut with an ellipsis, the tooltip carries it whole. -->
+              <span class="min-w-0 truncate" [matTooltip]="semanticTitle">{{ semanticTitle }}</span>
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex min-w-0 flex-col gap-1 pb-1" data-semantic-search>
@@ -480,7 +497,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 @for (p of filteredPersons(); track p.id) {
                   <mat-option [value]="p.id" [disabled]="selectedPersonIds().length >= personFilterLimit">
                     <div class="flex items-center gap-2">
-                      <img [src]="p.id | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="p.name || (I18N.gallery.unknown_person | translate)" loading="lazy" />
+                      <img appFaceFallback [src]="p.id | personThumbnailUrl" class="w-8 h-8 rounded-full object-cover shrink-0" [alt]="p.name || (I18N.gallery.unknown_person | translate)" loading="lazy" />
                       <span class="text-sm">{{ p.name || (I18N.gallery.unknown_person | translate) }} ({{ p.face_count }})</span>
                     </div>
                   </mat-option>
@@ -502,7 +519,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
               <div class="flex flex-wrap gap-1.5">
                 @for (p of selectedPersons(); track p.id) {
                   <button class="relative shrink-0 group/person cursor-pointer" [matTooltip]="p.name || (I18N.gallery.unknown_person | translate)" (click)="removePersonChip(p.id)">
-                    <img [src]="p.id | personThumbnailUrl" class="w-9 h-9 rounded-full object-cover" [alt]="p.name || (I18N.gallery.unknown_person | translate)" />
+                    <img appFaceFallback [src]="p.id | personThumbnailUrl" class="w-9 h-9 rounded-full object-cover" [alt]="p.name || (I18N.gallery.unknown_person | translate)" />
                     <div class="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover/person:opacity-100 transition-opacity">
                       <mat-icon class="!text-sm !w-4 !h-4 !leading-4 text-white">close</mat-icon>
                     </div>
@@ -566,24 +583,24 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-2 pb-2">
-            @if (store.types().length) {
+            @if (typeOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.ui.filters.type | translate }}</mat-label>
                 <mat-select panelWidth="auto" panelClass="nowrap-panel !max-h-[70vh]" [value]="store.filters().type" (selectionChange)="store.updateFilter('type', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all_photos | translate }}</mat-option>
-                  @for (t of store.types(); track t.id) {
-                    <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }} ({{ t.count }})</mat-option>
+                  @for (t of typeOptions(); track t.value) {
+                    <mat-option [value]="t.value">{{ (t.value === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.value) | translate }} {{ t.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
             }
-            @if (store.tags().length) {
+            @if (tagOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.tag | translate }}</mat-label>
                 <mat-select [value]="store.filters().tag" (selectionChange)="store.updateFilter('tag', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (t of store.tags(); track t.value) {
-                    <mat-option [value]="t.value">{{ t.value }} ({{ t.count }})</mat-option>
+                  @for (t of tagOptions(); track t.value) {
+                    <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -596,18 +613,19 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
           @case ('tag_rules') {
       <!-- Tag rules -->
         <div class="relative">
-        <app-context-help data-section-help="tag_rules" class="absolute right-10 top-1.5 z-10 pointer-coarse:top-0" [iconOnly]="true" [label]="I18N.gallery.tag_groups.help" [keys]="tagRulesHelp" />
+        <app-context-help data-section-help="tag_rules" class="absolute end-10 top-1.5 z-10 pointer-coarse:top-0" [iconOnly]="true" [label]="I18N.gallery.tag_groups.help" [keys]="tagRulesHelp" />
         @let tagRulesPanelOpen = activeView() || tagRulesOpen();
         <mat-expansion-panel class="!mb-1" [expanded]="tagRulesPanelOpen"
                              (opened)="onTagRulesToggle(true)"
                              (closed)="onTagRulesToggle(false)"
                              [style.background-color]="tagRulesPanelOpen ? 'var(--mat-sys-surface-container)' : null">
-          <mat-expansion-panel-header class="!px-2 [&_.mat-content]:pe-9">
-            <mat-panel-title class="flex items-center gap-2">
-              <mat-icon class="!text-xl !w-5 !h-5 !leading-none opacity-80">sell</mat-icon>
-              {{ I18N.gallery.tag_groups.title | translate }}
+          <mat-expansion-panel-header class="!px-2 [&_.mat-content]:pe-11">
+            <mat-panel-title class="flex min-w-0 items-center gap-2">
+              <mat-icon class="!text-xl !w-5 !h-5 !leading-none opacity-80 shrink-0">sell</mat-icon>
+              @let tagRulesTitle = I18N.gallery.tag_groups.title | translate;
+              <span class="min-w-0 truncate" [matTooltip]="tagRulesTitle">{{ tagRulesTitle }}</span>
               @if (sectionActiveCounts()['tag_rules']) {
-                <span class="text-xs rounded-full min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center bg-[var(--mat-sys-primary)] text-[var(--mat-sys-on-primary)] leading-none">{{ sectionActiveCounts()['tag_rules'] }}</span>
+                <span class="shrink-0 text-xs rounded-full min-w-[1.25rem] h-5 px-1.5 flex items-center justify-center bg-[var(--mat-sys-primary)] text-[var(--mat-sys-on-primary)] leading-none">{{ sectionActiveCounts()['tag_rules'] }}</span>
               }
             </mat-panel-title>
           </mat-expansion-panel-header>
@@ -728,7 +746,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
           }
           @case ('equipment') {
       <!-- Equipment -->
-      @if (store.cameras().length || store.lenses().length) {
+      @if (cameraOptions().length || lensOptions().length) {
         @let openEquipment = sectionStates() | sectionOpen:'equipment':true:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openEquipment"
                              (opened)="onSectionToggle('equipment', true)"
@@ -744,24 +762,24 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-2 pb-2">
-            @if (store.cameras().length) {
+            @if (cameraOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.camera | translate }}</mat-label>
                 <mat-select [value]="store.filters().camera" (selectionChange)="store.updateFilter('camera', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (c of store.cameras(); track c.value) {
-                    <mat-option [value]="c.value">{{ c.value }} ({{ c.count }})</mat-option>
+                  @for (c of cameraOptions(); track c.value) {
+                    <mat-option [value]="c.value">{{ c.value }} {{ c.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
             }
-            @if (store.lenses().length) {
+            @if (lensOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.lens | translate }}</mat-label>
                 <mat-select [value]="store.filters().lens" (selectionChange)="store.updateFilter('lens', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (l of store.lenses(); track l.value) {
-                    <mat-option [value]="l.value">{{ l.value }} ({{ l.count }})</mat-option>
+                  @for (l of lensOptions(); track l.value) {
+                    <mat-option [value]="l.value">{{ l.value }} {{ l.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -775,7 +793,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
           @case ('gallery.sidebar.ratings') {}
           @case ('color_quality') {
       <!-- Color & Quality tier -->
-      @if (store.colorTemps().length || store.hueBuckets().length || qualityTiers.length) {
+      @if (colorTempOptions().length || hueOptions().length || qualityTiers.length) {
         @let openColorQuality = sectionStates() | sectionOpen:'color_quality':false:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openColorQuality"
                              (opened)="onSectionToggle('color_quality', true)"
@@ -803,30 +821,30 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-form-field>
             <span class="sr-only" id="metric-help-quality_tier">{{ I18N.gallery.sidebar.metric_help.quality_tier | translate }}</span>
             <!-- Color temperature -->
-            @if (store.colorTemps().length) {
+            @if (colorTempOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.color_temp | translate">{{ I18N.gallery.color_temp | translate }}</mat-label>
                 <mat-select [value]="store.filters().color_temp" aria-describedby="metric-help-color_temp" (selectionChange)="store.updateFilter('color_temp', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (c of store.colorTemps(); track c.value) {
-                    <mat-option [value]="c.value">{{ ('gallery.color_temps.' + c.value) | translate }} ({{ c.count }})</mat-option>
+                  @for (c of colorTempOptions(); track c.value) {
+                    <mat-option [value]="c.value">{{ ('gallery.color_temps.' + c.value) | translate }} {{ c.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
               <span class="sr-only" id="metric-help-color_temp">{{ I18N.gallery.sidebar.metric_help.color_temp | translate }}</span>
             }
             <!-- Hue buckets as colour chips -->
-            @if (store.hueBuckets().length) {
+            @if (hueOptions().length) {
               <span class="text-xs text-[var(--mat-sys-on-surface-variant)] px-1" [appHelpTip]="I18N.gallery.sidebar.metric_help.hue_bucket | translate">{{ I18N.gallery.hue | translate }}</span>
               <span class="sr-only" id="metric-help-hue_bucket">{{ I18N.gallery.sidebar.metric_help.hue_bucket | translate }}</span>
               <div class="flex flex-wrap gap-1.5" role="group" [attr.aria-label]="I18N.gallery.hue | translate" aria-describedby="metric-help-hue_bucket">
-                @for (h of store.hueBuckets(); track h.value) {
+                @for (h of hueOptions(); track h.value) {
                   <button type="button"
                     class="flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border border-[var(--mat-sys-outline-variant)] cursor-pointer"
                     [class.!border-[var(--mat-sys-primary)]]="store.filters().hue_bucket === h.value"
                     [class.bg-[var(--mat-sys-primary-container)]]="store.filters().hue_bucket === h.value"
                     [attr.aria-pressed]="store.filters().hue_bucket === h.value"
-                    [matTooltip]="('gallery.hue_buckets.' + h.value | translate) + ' (' + h.count + ')'"
+                    [matTooltip]="('gallery.hue_buckets.' + h.value | translate) + (h.count | countSuffix)"
                     (click)="toggleHueBucket(h.value)">
                     <span class="w-3.5 h-3.5 rounded-full shrink-0 border border-black/10" [style.background-color]="hueSwatches[h.value]"></span>
                     {{ ('gallery.hue_buckets.' + h.value) | translate }}
@@ -882,13 +900,13 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-1 pb-1">
-            @if (group.sectionKey === compositionSection && store.patterns().length) {
+            @if (group.sectionKey === compositionSection && patternOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.composition_pattern | translate }}</mat-label>
                 <mat-select [value]="store.filters().composition_pattern" (selectionChange)="store.updateFilter('composition_pattern', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (p of store.patterns(); track p.value) {
-                    <mat-option [value]="p.value">{{ ('composition_patterns.' + p.value) | translate }} ({{ p.count }})</mat-option>
+                  @for (p of patternOptions(); track p.value) {
+                    <mat-option [value]="p.value">{{ ('composition_patterns.' + p.value) | translate }} {{ p.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -963,9 +981,9 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             }
             <button type="button" matRipple class="flex w-full min-h-10 items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-[var(--mat-sys-surface-container-high)] focus-visible:outline-2 focus-visible:outline-[var(--mat-sys-primary)] aria-disabled:opacity-50"
               [attr.data-row]="row.id" aria-haspopup="menu"
-              [matMenuTriggerFor]="row.disabled ? null : menu" [attr.aria-disabled]="row.disabled || null"
+              [matMenuTriggerFor]="row.lockedKey ? null : menu" [attr.aria-disabled]="row.lockedKey ? true : null"
               [attr.aria-label]="I18N.gallery.sidebar.review.value_aria | translate:{ label: (row.labelKey | translate), value: (row.valueLabelKey | translate) }"
-              [appHelpTip]="(row.disabled ? I18N.gallery.sidebar.review.rejected_locked : row.helpKey) | translate">
+              [appHelpTip]="(row.lockedKey ?? row.helpKey) | translate">
               <mat-icon class="!text-xl !w-5 !h-5 !leading-5 shrink-0 opacity-80">{{ row.icon }}</mat-icon>
               <span class="flex-1 min-w-0 text-sm break-words">{{ row.labelKey | translate }}</span>
               <span class="shrink-0 text-xs text-[var(--mat-sys-on-surface-variant)]" data-value>{{ row.valueLabelKey | translate }}</span>
@@ -1107,6 +1125,7 @@ export class GalleryFilterSidebarComponent {
   readonly store = inject(GalleryStore);
   readonly auth = inject(AuthService);
   private dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private albumService = inject(AlbumService);
   private readonly filterPins = inject(FilterPinsService);
   private readonly injector = inject(Injector);
@@ -1213,6 +1232,21 @@ export class GalleryFilterSidebarComponent {
   readonly sidebarPersonQuery = signal('');
   private readonly sidebarPersonInput = viewChild<ElementRef<HTMLInputElement>>('sidebarPersonInput');
 
+  readonly typeOptions = computed(() => this.withSelected(
+    this.store.shownTypes().map(({ id, count }) => ({ value: id, count })), this.store.filters().type));
+  readonly tagOptions = computed(() => this.withSelected(this.store.shownTags(), this.store.filters().tag));
+  readonly cameraOptions = computed(() => this.withSelected(this.store.shownCameras(), this.store.filters().camera));
+  readonly lensOptions = computed(() => this.withSelected(this.store.shownLenses(), this.store.filters().lens));
+  readonly patternOptions = computed(() => this.withSelected(this.store.shownPatterns(), this.store.filters().composition_pattern));
+  readonly colorTempOptions = computed(() => this.withSelected(this.store.shownColorTemps(), this.store.filters().color_temp));
+  readonly hueOptions = computed(() => this.withSelected(this.store.shownHueBuckets(), this.store.filters().hue_bucket));
+
+  /** A folder list is cut and may miss the selected value: keep it, without a count it cannot vouch for. */
+  private withSelected(options: FilterOption[], value: string): { value: string; count: number | null }[] {
+    if (!this.store.filters().path_prefix || !value || options.some(o => o.value === value)) return options;
+    return [...options, { value, count: null }];
+  }
+
   readonly selectedPersonIds = computed(() => {
     const raw = this.store.filters().person_id;
     return raw ? raw.split(',') : [];
@@ -1221,13 +1255,13 @@ export class GalleryFilterSidebarComponent {
   readonly selectedPersons = computed(() => {
     const ids = new Set(this.selectedPersonIds());
     if (!ids.size) return [];
-    return this.store.persons().filter(p => ids.has(String(p.id)));
+    return this.store.knownPersons().filter(p => ids.has(String(p.id)));
   });
 
   readonly filteredPersons = computed(() => {
     const query = this.sidebarPersonQuery().toLowerCase().trim();
     const selected = new Set(this.selectedPersonIds());
-    const all = this.store.persons().filter(p => !selected.has(String(p.id)));
+    const all = this.store.shownPersons().filter(p => !selected.has(String(p.id)));
     if (!query) return all;
     return all.filter(p => p.name?.toLowerCase().includes(query));
   });
@@ -1335,7 +1369,7 @@ export class GalleryFilterSidebarComponent {
   protected readonly compositionSection = COMPOSITION_SECTION;
   /** Composition also holds the pattern select, so it stays when every composition score is hidden. */
   readonly compositionPanel = computed((): FilterGroup | null =>
-    this.metricGroupsByKey()[COMPOSITION_SECTION] ?? (this.store.patterns().length ? { sectionKey: COMPOSITION_SECTION, filters: [] } : null));
+    this.metricGroupsByKey()[COMPOSITION_SECTION] ?? (this.patternOptions().length ? { sectionKey: COMPOSITION_SECTION, filters: [] } : null));
   readonly zeroStars = computed(() => hasZeroStarFilter(this.store.filters()));
   protected readonly ratingOptions: { id: RatingOption; key: string; vars: Record<string, number> }[] = [
     { id: 'any', key: I18N.gallery.sidebar.review.rating_any, vars: {} },
@@ -1373,10 +1407,11 @@ export class GalleryFilterSidebarComponent {
       if (hide) return 'hide';
       return fallback;
     };
+    const rejectsForced = f.file_state === 'gone' || f.file_state === 'all';
     const rows: Omit<SegmentRow, 'valueLabelKey'>[] = [
       {
         id: 'decision', icon: 'rule', labelKey: rv.decision, helpKey: help.review_status,
-        value: f.review_status || 'all', disabled: false,
+        value: f.review_status || 'all', lockedKey: null,
         options: [
           { value: 'all', labelKey: vals.all, descKey: desc.decision_all },
           { value: 'undecided', labelKey: vals.undecided, descKey: desc.decision_undecided },
@@ -1386,7 +1421,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'bursts', icon: 'burst_mode', labelKey: rv.bursts, helpKey: help.hide_bursts,
-        value: f.hide_bursts ? 'best' : 'all', disabled: false,
+        value: f.hide_bursts ? 'best' : 'all', lockedKey: null,
         options: [
           { value: 'best', labelKey: vals.best_frame, descKey: desc.bursts_best },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.bursts_all },
@@ -1394,7 +1429,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'duplicates', icon: 'content_copy', labelKey: rv.duplicates, helpKey: help.hide_duplicates,
-        value: triState(f.duplicates_only, f.hide_duplicates, 'all'), disabled: false,
+        value: triState(f.duplicates_only, f.hide_duplicates, 'all'), lockedKey: null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.duplicates_hide },
           { value: 'all', labelKey: vals.shown, descKey: desc.duplicates_show },
@@ -1403,7 +1438,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'blinks', icon: 'visibility_off', labelKey: rv.blinks, helpKey: help.hide_blinks,
-        value: triState(f.blinks_only, f.hide_blinks, 'all'), disabled: false,
+        value: triState(f.blinks_only, f.hide_blinks, 'all'), lockedKey: null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.blinks_hide },
           { value: 'all', labelKey: vals.shown, descKey: desc.blinks_show },
@@ -1412,7 +1447,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'brackets', icon: 'exposure', labelKey: rv.brackets, helpKey: help.hide_brackets,
-        value: f.hide_brackets ? 'base' : 'all', disabled: false,
+        value: f.hide_brackets ? 'base' : 'all', lockedKey: null,
         options: [
           { value: 'base', labelKey: vals.base_exposure, descKey: desc.brackets_base },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.brackets_all },
@@ -1420,7 +1455,7 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'panoramas', icon: 'panorama', labelKey: rv.panoramas, helpKey: help.hide_panoramas,
-        value: f.hide_panoramas ? 'lead' : 'all', disabled: false,
+        value: f.hide_panoramas ? 'lead' : 'all', lockedKey: null,
         options: [
           { value: 'lead', labelKey: vals.middle_frame, descKey: desc.panoramas_middle },
           { value: 'all', labelKey: vals.all_frames, descKey: desc.panoramas_all },
@@ -1428,11 +1463,23 @@ export class GalleryFilterSidebarComponent {
       },
       {
         id: 'rejected', icon: 'block', labelKey: rv.rejected, helpKey: help.hide_rejected,
-        value: triState(f.show_rejected, f.hide_rejected, 'show'), disabled: !!f.review_status,
+        // The gone and all-files views show rejects whatever this row says, so it reads Shown there.
+        value: rejectsForced ? 'show' : triState(f.show_rejected, f.hide_rejected, 'show'),
+        lockedKey: f.review_status ? rv.rejected_locked
+          : f.file_state === 'gone' ? rv.rejected_locked_gone : f.file_state === 'all' ? rv.rejected_locked_all : null,
         options: [
           { value: 'hide', labelKey: vals.hidden, descKey: desc.rejected_hide },
           { value: 'show', labelKey: vals.shown, descKey: desc.rejected_show },
           { value: 'only', labelKey: vals.only_rejected, descKey: desc.rejected_only },
+        ],
+      },
+      {
+        id: 'files', icon: 'delete_sweep', labelKey: rv.files, helpKey: help.file_state,
+        value: f.file_state || 'on_disk', lockedKey: null,
+        options: [
+          { value: 'on_disk', labelKey: vals.on_disk, descKey: desc.files_on_disk },
+          { value: 'gone', labelKey: vals.gone, descKey: desc.files_gone },
+          { value: 'all', labelKey: vals.all, descKey: desc.files_all },
         ],
       },
     ];
@@ -1558,7 +1605,15 @@ export class GalleryFilterSidebarComponent {
   }
 
   onDateChange(key: 'date_from' | 'date_to', event: MatDatepickerInputEvent<Date>): void {
-    this.store.updateFilters({ [key]: toIsoDateString(event.value), no_capture_date: '' });
+    const value = toIsoDateString(event.value);
+    const filters = this.store.filters();
+    // A start after the end (or an end before the start) would filter
+    // everything out and read as "no photos match": the other bound moves
+    // along, as the shared date-range filter's inputs do.
+    const update: Partial<GalleryFilters> = { [key]: value, no_capture_date: '' };
+    if (value && key === 'date_from' && filters.date_to && value > filters.date_to) update.date_to = value;
+    if (value && key === 'date_to' && filters.date_from && value < filters.date_from) update.date_from = value;
+    void this.store.updateFilters(update);
   }
 
   onMissingDateChange(checked: boolean): void {
@@ -1713,7 +1768,8 @@ export class GalleryFilterSidebarComponent {
   }
 
   openGpsFilterMap(): void {
-    import('./gps-filter-map-dialog.component').then(m => {
+    this.loadAction(() => import('./gps-filter-map-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.GpsFilterMapDialogComponent, {
         width: '95vw',
         maxWidth: '600px',
@@ -1741,7 +1797,8 @@ export class GalleryFilterSidebarComponent {
   }
 
   openFolderPicker(): void {
-    import('./folder-picker-dialog.component').then(m => {
+    this.loadAction(() => import('./folder-picker-dialog.component')).then(m => {
+      if (!m) return;
       const ref = this.dialog.open(m.FolderPickerDialogComponent, {
         width: '95vw',
         maxWidth: '600px',

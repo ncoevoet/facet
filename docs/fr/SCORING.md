@@ -94,6 +94,8 @@ Exemple : `sports` (priorité 71) porte `shutter_speed_max: 0.02`. Une photo de
 
 **Les photos existantes conservent leurs tags.** Un changement de vocabulaire n'affecte que les nouveaux étiquetages ; lancez `python facet.py --recompute-tags` pour l'appliquer à la bibliothèque.
 
+**Avec `legacy` et `8gb`, seuls les deux tags les plus forts décident de la catégorie.** CLIP trie les tags d'une photo par similarité et remplit la liste jusqu'à `max_tags` : les derniers sont donc souvent des suppositions peu sûres. Tous restent disponibles pour la recherche et les filtres, mais `required_tags` et `excluded_tags` ne regardent que les deux premiers. Les tags d'un modèle de vision et ceux du tagger SigLIP 2 comptent tous, comme avant. Les photos étiquetées avant cette règle gardent leur catégorie jusqu'à ce que vous lanciez `python facet.py --recompute-tags` puis `python facet.py --recompute-average` ; avec ces profils, aucune des deux commandes ne lit les fichiers photo.
+
 ### Réorganiser la priorité globale
 
 Vous pouvez réorganiser la priorité globale dans la visionneuse (mode édition). La réorganisation permute les numéros de priorité existants entre les catégories au lieu de les renuméroter, si bien que les nombres du tableau ci-dessus restent pertinents. `default` (priorité 999) reste toujours en dernier. Chaque écriture prend d'abord une copie horodatée `.backup.<timestamp>` de `scoring_config.json`.
@@ -230,11 +232,13 @@ Quatre dimensions dérivées de la segmentation du sujet par BiRefNet :
 
 Utilisez `subject_sharpness_percent` et `bg_separation_percent` pour le portrait/la faune ; `subject_prominence_percent` pour la macro.
 
+**Placement selon la règle des tiers.** Sur les photos sans visage, les scans en une passe comme en plusieurs passes cherchent un sujet à partir des contours de l'image. Si aucun contour ne convient, le score de composition par règles vaut 7 par défaut et `power_point_score` reste NULL. Ce contrôle est indépendant de BiRefNet.
+
 **Pas de sujet, pas de nombre.** Quand aucun sujet n'est trouvé, `subject_sharpness`, `subject_placement` et `bg_separation` sont stockés NULL (tout comme `power_point_score` quand il n'y a pas de cadre de sujet), `subject_prominence` vaut 0.0 et `subject_bbox` est NULL.
 
 - Les filtres de plage de la galerie ignorent un NULL (`min_subject_sharpness=0` ne renvoie pas une photo sans sujet). Les statistiques l'excluent des moyennes, et l'interface l'affiche comme absent.
 - Les entrées de saillance NULL suivent la règle des valeurs manquantes ci-dessus ; les poids livrés restent inchangés.
-- Les versions précédentes stockaient un 5.0 neutre. Les lignes existantes le gardent jusqu'à ce que `--recompute-saliency` et `--recompute-composition-cpu` les réécrivent.
+- Les versions précédentes stockaient un 5.0 neutre. Les lignes existantes le gardent jusqu'à ce que `--recompute-saliency` le réécrive ; pour `power_point_score`, `--backfill-composition` l'efface, sauf pour une photo mise à jour depuis par un `--pass` : elle le garde jusqu'à un rescan complet.
 
 **Quand la saillance échoue**, rien n'est écrit ; Facet ne stocke jamais un nombre neutre pour un résultat en échec. Une photo jamais notée garde NULL dans les cinq colonnes de saillance (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), comme une photo scannée avant l'existence de la saillance. Règles de reprise et de taille de lot : [Saillance du sujet](COMMANDS.md#saillance-du-sujet).
 

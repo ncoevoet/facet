@@ -5,11 +5,16 @@ Handles loading and managing AI models based on VRAM profile configuration.
 Supports PyIQA, Qwen2-VL, and CLIP models with automatic selection.
 """
 
+import contextlib
 import logging
 import math
 from typing import Dict, List
 
 import licensing
+from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
+from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import note_error
 from utils.system_memory import BYTES_PER_GB
 
 logger = logging.getLogger("facet.models")
@@ -17,6 +22,8 @@ logger = logging.getLogger("facet.models")
 CPU_DEVICE = 'cpu'
 CUDA_DEVICE = 'cuda'
 UNIFIED_MEMORY_ACCELERATOR = 'mps'
+
+SIGLIP_DEFAULT_MODEL = 'google/siglip2-so400m-patch16-naflex'
 
 # What ``detect_system_ram_gb`` answers when no reading could be taken at all.
 # Deliberately a modest figure: every consumer sizes a memory budget from it,
@@ -64,7 +71,7 @@ def build_face_analyzer(config, device):
         min_confidence=face_settings.get('min_confidence_percent', 70) / 100,
         min_face_size=face_settings.get('min_face_size', 30),
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 85),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
         blink_ear_threshold=face_settings.get('blink_ear_threshold', 0.21),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_3d_landmarks=face_settings.get('enable_3d_landmarks', False),
@@ -93,7 +100,7 @@ def build_permissive_face_analyzer(config):
     return PermissiveFaceAnalyzer(
         'cpu',
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 85),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_blendshapes=blendshape_settings.get('enabled', True),
         blendshape_min_crop=blendshape_settings.get('min_crop_size', 192),
@@ -106,6 +113,18 @@ class ModelManager:
     Manages AI models for aesthetic scoring, composition analysis, and tagging.
     Automatically selects models based on configured VRAM profile.
     """
+
+    # Models whose checkpoint supplies every parameter, so the constructor's random
+    # init is pure waste and is skipped (utils.fast_load.skip_weight_init). A model
+    # belongs here only once TestCheckpointCoverage in tests/test_fast_load.py has
+    # loaded its real weights with the init poisoned and found no poison left
+    # (opt-in: FACET_TEST_REAL_MODELS=1, it downloads the checkpoints).
+    CHECKPOINT_COMPLETE_MODELS = frozenset({
+        'clip', 'clip_text', 'clip_aesthetic', 'topiq', 'topiq_iaa', 'topiq_nr_face',
+        'liqe', 'saliency', 'samp_net',
+    })
+
+    WARM_MODELS_PATH = str(pretrained_model_path('.warm_models.json'))
 
     # Models that support .cpu()/.to(device) for RAM caching between passes,
     # plus 'insightface', which is retained rather than moved (see
@@ -164,6 +183,10 @@ class ModelManager:
 
         # CPU RAM cache for models between multi-pass chunks
         self._cpu_cache = {}
+        # RAM (GB) each model takes there, measured on CUDA (see ram_cache_gb)
+        self._parked_gb: Dict[str, float] = {}
+        from utils.fast_load import WarmModelLedger
+        self._warm_models = WarmModelLedger(self.WARM_MODELS_PATH)
         self._cache_hits = 0
         self._cache_misses = 0
 
@@ -199,6 +222,15 @@ class ModelManager:
                 f"models.ram_cache_reserve_gb must be a number of GB >= 0, got {value!r:.40}")
         return reserve
 
+    @staticmethod
+    def _model_key(model_name: str) -> str:
+        """The name ``models`` and the RAM cache hold ``model_name`` under.
+
+        Q-ReAlign's two tasks run on one model: under a key each, a scan loaded
+        it twice, counted it twice, or unloaded it under the other name.
+        """
+        return 'qrealign' if model_name == 'qrealign_quality' else model_name
+
     def _available_bytes(self) -> int:
         """Memory the host can hand out right now, in bytes.
 
@@ -218,7 +250,8 @@ class ModelManager:
         weights from disk (a cached model is moved back, not rebuilt). Reads
         only: neither the hit counters nor the cache change.
         """
-        return model_name in self.models or model_name in self._cpu_cache
+        key = ModelManager._model_key(model_name)
+        return key in self.models or key in self._cpu_cache
 
 
     def get_active_profile(self) -> Dict[str, str]:
@@ -291,10 +324,11 @@ class ModelManager:
         return self.model_settings.get(config_key, self.model_settings.get('clip', {}))
 
     def _load_clip(self):
-        """Load CLIP/SigLIP model for embeddings and tagging.
+        """Load the CLIP/SigLIP model that embeds photos.
 
-        For legacy/8gb profiles: uses open_clip (ViT-L-14).
-        For 12gb/16gb/24gb profiles: uses transformers Siglip2Model (NaFlex).
+        For legacy/8gb profiles: open_clip ViT-L-14, image and text towers.
+        For 12gb/16gb/24gb profiles: the image tower alone of SigLIP 2 NaFlex
+        (transformers). Whoever encodes text asks ``load_text_encoder``.
         """
         if 'clip' in self.models:
             return self.models['clip']
@@ -335,17 +369,17 @@ class ModelManager:
             return None
 
     def _load_clip_transformers(self, clip_config):
-        """Load SigLIP 2 NaFlex via transformers (12gb/16gb/24gb profiles)."""
-        logger.info("Loading SigLIP 2 NaFlex model (transformers)...")
+        """Load the SigLIP 2 NaFlex image tower via transformers (12gb/16gb/24gb profiles)."""
+        logger.info("Loading SigLIP 2 NaFlex image tower (transformers)...")
         try:
             from transformers import AutoProcessor
 
-            from utils.siglip import load_siglip_model
+            from utils.siglip import load_siglip_image_encoder
 
-            model_name = clip_config.get('model_name', 'google/siglip2-so400m-patch16-naflex')
+            model_name = clip_config.get('model_name', SIGLIP_DEFAULT_MODEL)
 
-            model = load_siglip_model(model_name, self.device)
-            processor = AutoProcessor.from_pretrained(model_name, trust_remote_code=True)
+            model = load_siglip_image_encoder(model_name, self.device)
+            processor = keep_channels_last(AutoProcessor.from_pretrained(model_name, trust_remote_code=True))
 
             self.models['clip'] = {
                 'model': model,
@@ -359,6 +393,42 @@ class ModelManager:
 
         except Exception as e:
             logger.error("Failed to load SigLIP 2 NaFlex: %s", e)
+            return None
+
+    @property
+    def text_encoder_name(self) -> str:
+        """The managed model that encodes text into the active profile's image space."""
+        backend = self.get_clip_config().get('backend', 'open_clip')
+        return 'clip_text' if backend == 'transformers' else 'clip'
+
+    def load_text_encoder(self):
+        """Load what encodes text prompts for the active profile (tags, moments, junk).
+
+        Returns the same dict as ``load_model_only('clip')``, or None if it failed
+        to load. For SigLIP it holds the text tower alone, so a scan that never
+        encodes text does not carry it.
+        """
+        return self.load_model_only(self.text_encoder_name)
+
+    def _load_clip_text(self):
+        """Load the SigLIP 2 NaFlex text tower via transformers (12gb/16gb/24gb profiles)."""
+        clip_config = self.get_clip_config()
+        model_name = clip_config.get('model_name', SIGLIP_DEFAULT_MODEL)
+        logger.info("Loading SigLIP 2 NaFlex text tower (transformers)...")
+        try:
+            from utils.siglip import load_siglip_text_encoder
+
+            self.models['clip_text'] = {
+                'model': load_siglip_text_encoder(model_name, self.device),
+                'model_name': model_name,
+                'embedding_dim': clip_config.get('embedding_dim', 1152),
+                'backend': 'transformers',
+            }
+            logger.info("SigLIP 2 NaFlex text tower loaded: %s", model_name)
+            return self.models['clip_text']
+
+        except Exception as e:
+            logger.error("Failed to load the SigLIP 2 NaFlex text tower: %s", e)
             return None
 
     def _load_clip_aesthetic(self):
@@ -443,13 +513,16 @@ class ModelManager:
             reclaim: Collect, clear the device cache and trim the heap before
                      returning. False leaves all three to the caller.
         """
+        model_name = ModelManager._model_key(model_name)
         if model_name not in self.models:
             return
 
         model = self.models.pop(model_name)
 
+        if self.device == CUDA_DEVICE and self.is_cacheable_model(model_name):
+            self._parked_gb[model_name] = self._weights_gb(model)
         if self._can_cache_to_ram(model_name):
-            self._move_to_cpu(model, model_name)
+            self._move_to_cpu(model)
             self._cpu_cache[model_name] = model
         else:
             # Full unload — mirror unload_all(): let a wrapper release its own
@@ -514,7 +587,7 @@ class ModelManager:
         return max(
             sum(self.get_model_ram(name) for name in group)
             + sum(self.get_model_ram(name) for name in cached if name not in group)
-            for group in self._cpu_plan
+            for group in ({ModelManager._model_key(n) for n in names} for names in self._cpu_plan)
         )
 
     def _fits_cpu_cache_budget(self, model_name: str) -> bool:
@@ -541,12 +614,12 @@ class ModelManager:
         """Whether ``model_name`` may ever be cached to CPU RAM, before any memory check."""
         if self.keep_in_ram == 'never':
             return False
-        # Native Q-ReAlign is cacheable only in commercial mode: adding it to the
-        # static set would change the default-mode retained set (samp_net would
-        # drop out on a 32 GB host). Both names share one instance, so the move
-        # is idempotent.
+        # Native Q-ReAlign: a CUDA scan parks it like any other model, if the RAM is
+        # there (_can_cache_to_ram). Off CUDA nothing is parked: a cached model stays
+        # resident beside every later pass, and this one is 3.2 GB of fp32 weights.
+        # Only commercial mode, which has no TOPIQ family to hold, keeps it there.
         if model_name in ('qrealign', 'qrealign_quality'):
-            if not licensing.is_commercial():
+            if self.device != CUDA_DEVICE and not licensing.is_commercial():
                 return False
         elif model_name not in self.CPU_CACHEABLE_MODELS:
             return False
@@ -561,9 +634,9 @@ class ModelManager:
         available-memory check applies on top, and alone where no CPU plan
         exists, which is the GPU case: there _move_to_cpu really does move
         tensors off the device, so the cache spends a different pool than the
-        pass. A model is admitted only while the host keeps its declared RAM
-        plus ``ram_cache_reserve_gb`` available, strictly: available equal to
-        that sum is refused.
+        pass. A model is admitted only while the host keeps the RAM it takes
+        (``ram_cache_gb``) plus ``ram_cache_reserve_gb`` available, strictly:
+        available equal to that sum is refused.
 
         ``insightface`` is cacheable only off CUDA, and that gate is explicit
         rather than left to the budget. FaceAnalyzer holds its InsightFace
@@ -595,16 +668,49 @@ class ModelManager:
             return False
 
         available_gb = self._available_bytes() / BYTES_PER_GB
-        model_ram = self.MODEL_RAM_REQUIREMENTS.get(model_name, 2.0)
-        return available_gb > model_ram + self.ram_cache_reserve_gb
+        return available_gb > self.ram_cache_gb(model_name) + self.ram_cache_reserve_gb
+
+    def ram_cache_gb(self, model_name: str) -> float:
+        """RAM (GB) ``model_name`` takes in the RAM cache.
+
+        ``get_model_ram`` describes a model RUNNING on the CPU, fp32 weights plus
+        activations. The CPU and Metal plans need that figure, and there a cached
+        model stays where it ran. A CUDA scan parks the weights alone, in the
+        precision the card held them, which is far less (TOPIQ: 0.2 against 2.0). So
+        on CUDA the size is read off the model when it is unloaded; the declared
+        figure stands in until then.
+        """
+        return self._parked_gb.get(model_name, self.get_model_ram(model_name))
+
+    def ram_cache_claim_gb(self, model_names) -> float:
+        """RAM (GB) the cache still needs in order to hold all of ``model_names``.
+
+        A model already parked needs none: its RAM is missing from
+        ``_available_bytes``, and loading it gives back what unloading it takes.
+        """
+        keys = {ModelManager._model_key(name) for name in model_names}
+        return sum(self.ram_cache_gb(key) for key in keys if key not in self._cpu_cache)
+
+    def _weights_gb(self, model) -> float:
+        """Size (GB) of the tensors ``_move_to_cpu`` would copy to RAM for ``model``."""
+        if hasattr(model, 'model'):
+            modules = [model.model, *self._unregistered_modules(model)]
+        elif isinstance(model, dict):
+            modules = list(model.values())
+        else:
+            modules = [model]
+        tensors = {id(tensor): tensor for module in modules
+                   if module is not None and hasattr(module, 'parameters')
+                   for tensor in (*module.parameters(), *getattr(module, 'buffers', tuple)())}
+        return sum(tensor.nbytes for tensor in tensors.values()) / BYTES_PER_GB
 
     @staticmethod
     def _unregistered_modules(model):
         """Modules a wrapper's ``model.model`` holds outside its module tree.
 
         pyiqa's face-quality net keeps a facexlib ``FaceRestoreHelper`` as a
-        plain attribute, so its detector and parser (~0.19 GiB) are not
-        children of ``model.model`` and ``.cpu()`` / ``.to()`` on it skip them.
+        plain attribute, so its detector (~0.1 GiB) is not a child of
+        ``model.model`` and ``.cpu()`` / ``.to()`` on that skip it.
         Looks one holder deep into ``model.model.net``; a wrapper without a
         net yields nothing.
         """
@@ -622,7 +728,7 @@ class ModelManager:
                 return tensor.device
         return None
 
-    def _move_to_cpu(self, model, model_name: str):
+    def _move_to_cpu(self, model):
         """Move a model's tensors to CPU for RAM caching.
 
         Handles wrapper objects (PyIQAScorer, SAMPNetScorer, RAMTagger)
@@ -630,17 +736,9 @@ class ModelManager:
 
         Args:
             model: The model object
-            model_name: Name of the model (for type-specific handling)
         """
-        if model_name == 'samp_net':
-            # SAMPNetScorer has model + saliency_detector.model
-            if hasattr(model, 'model') and hasattr(model.model, 'cpu'):
-                model.model.cpu()
-            if hasattr(model, 'saliency_detector') and hasattr(model.saliency_detector, 'model'):
-                if hasattr(model.saliency_detector.model, 'cpu'):
-                    model.saliency_detector.model.cpu()
-        elif hasattr(model, 'model') and hasattr(model.model, 'cpu'):
-            # Wrapper objects: PyIQAScorer, RAMTagger
+        if hasattr(model, 'model') and hasattr(model.model, 'cpu'):
+            # Wrapper objects: PyIQAScorer, SAMPNetScorer, RAMTagger
             model.model.cpu()
             # facexlib picks its own device (cuda if available, else cpu) and
             # pyiqa never passes one, so a helper is NOT necessarily on
@@ -661,21 +759,14 @@ class ModelManager:
         elif hasattr(model, 'cpu'):
             model.cpu()
 
-    def _move_to_device(self, model, model_name: str):
+    def _move_to_device(self, model):
         """Move a cached model's tensors back to the target device.
 
         Args:
             model: The model object
-            model_name: Name of the model (for type-specific handling)
         """
         device = self.device
-        if model_name == 'samp_net':
-            if hasattr(model, 'model') and hasattr(model.model, 'to'):
-                model.model.to(device)
-            if hasattr(model, 'saliency_detector') and hasattr(model.saliency_detector, 'model'):
-                if hasattr(model.saliency_detector.model, 'to'):
-                    model.saliency_detector.model.to(device)
-        elif hasattr(model, 'model') and hasattr(model.model, 'to'):
+        if hasattr(model, 'model') and hasattr(model.model, 'to'):
             model.model.to(device)
             for helper, origin in getattr(model, '_helper_origin_devices', ()):
                 helper.to(origin)
@@ -708,7 +799,7 @@ class ModelManager:
             return None
 
         try:
-            self._move_to_device(model, model_name)
+            self._move_to_device(model)
             self.models[model_name] = model
             self._cache_hits += 1
             return model
@@ -720,6 +811,7 @@ class ModelManager:
             gc.collect()
             from utils.device import clear_device_cache
             clear_device_cache(self.device)
+            note_error(e)
             return None
 
     @staticmethod
@@ -754,7 +846,7 @@ class ModelManager:
             return list(names)
         rank: Dict[str, int] = {}
         for position, name in enumerate(next_use):
-            rank.setdefault(name, position)
+            rank.setdefault(ModelManager._model_key(name), position)
         return sorted(names, key=lambda name: -rank.get(name, math.inf))
 
     def evict_cpu_cache(self, needed_available_bytes=None, next_use=None) -> List[str]:
@@ -839,13 +931,14 @@ class ModelManager:
         back to loading from disk.
 
         Args:
-            model_name: Name of the model to load ('clip', 'qwen2_vl',
+            model_name: Name of the model to load ('clip', 'clip_text', 'qwen2_vl',
                        'clip_aesthetic', 'samp_net', 'insightface', 'vlm_tagger',
                        'ram_tagger', 'topiq', 'hyperiqa', 'dbcnn', 'musiq', 'clipiqa+')
 
         Returns:
             The loaded model object, or None if loading failed
         """
+        model_name = ModelManager._model_key(model_name)
         if model_name in self.models:
             return self.models[model_name]
 
@@ -857,13 +950,13 @@ class ModelManager:
 
         loaders = {
             'clip': self._load_clip,
+            'clip_text': self._load_clip_text,
             'qwen2_vl': self._load_qwen2_vl,
             'clip_aesthetic': self._load_clip_aesthetic,
             'samp_net': self._load_samp_net,
             'insightface': self._load_insightface,
             'faces_permissive': self._load_faces_permissive,
-            'qrealign': lambda: self._load_qrealign_native('qrealign'),
-            'qrealign_quality': lambda: self._load_qrealign_native('qrealign_quality'),
+            'qrealign': self._load_qrealign_native,
             'vlm_tagger': lambda: self._load_vlm_tagger('qwen2_5_vl_7b'),
             'qwen3_vl_tagger': lambda: self._load_vlm_tagger('qwen3_vl_2b'),
             'qwen3_5_tagger': lambda: self._load_vlm_tagger('qwen3_5_2b'),
@@ -878,12 +971,53 @@ class ModelManager:
                         'topiq_iaa', 'topiq_nr_face', 'liqe']
 
         if model_name in loaders:
-            return loaders[model_name]()
+            loader = loaders[model_name]
         elif model_name in pyiqa_models:
-            return self._load_pyiqa(model_name)
+            def loader():
+                return self._load_pyiqa(model_name)
         else:
             logger.warning("Unknown model: %s", model_name)
             return None
+
+        def noted():
+            model = loader()
+            if model is None:  # the loaders hide why, so every failed load counts as a lack of memory
+                note_error(MemoryError(f"{model_name} did not load"))
+            return model
+
+        return self._load_fast(model_name, noted)
+
+    def _load_fast(self, model_name: str, loader):
+        """Run ``loader`` without the work a warm install does not need.
+
+        A model in ``CHECKPOINT_COMPLETE_MODELS`` skips the constructor's random
+        weight init. Under ``fast_load.prefer_local_hub``, one that has loaded here before
+        reads its files from the hub cache without asking the hub first; a failed
+        offline attempt (the cache was cleared since) falls back to the ordinary
+        online load.
+        """
+        from utils import fast_load
+        from utils.fast_load import hub_offline, skip_weight_init
+
+        skip_init = (skip_weight_init() if model_name in self.CHECKPOINT_COMPLETE_MODELS
+                     else contextlib.nullcontext())
+        warm = getattr(self, '_warm_models', None)   # absent on a manager built without __init__
+        if warm is None or not fast_load.prefer_local_hub:
+            with skip_init:
+                return loader()
+        warm_key = f"{getattr(self, 'profile', '')}:{model_name}"
+        with skip_init:
+            if warm_key in warm:
+                with hub_offline():
+                    model = loader()
+                if model is not None:
+                    return model
+                logger.info("%s did not load from the local cache; retrying online.", model_name)
+                warm.discard(warm_key)
+            model = loader()
+        if model is not None:
+            warm.add(warm_key)
+        return model
 
     def _load_samp_net(self):
         """Load SAMP-Net composition model."""
@@ -896,11 +1030,9 @@ class ModelManager:
             from models.samp_net import SAMPNetScorer
 
             samp_config = self.model_settings.get('samp_net', {})
-            model_path = samp_config.get('model_path', 'pretrained_models/samp_net.pth')
+            model_path = samp_config.get('model_path', SAMP_NET_DEFAULT_PATH)
 
             scorer = SAMPNetScorer(model_path=model_path, device=self.device)
-            scorer.ensure_loaded()
-
             self.models['samp_net'] = scorer
             logger.info("SAMP-Net loaded: %s", model_path)
             return scorer
@@ -932,7 +1064,10 @@ class ModelManager:
         try:
             analyzer = build_face_analyzer(self.config, self.device)
             self.models['insightface'] = analyzer
-            logger.info("InsightFace loaded")
+            if analyzer.available:
+                logger.info("InsightFace loaded")
+            else:  # it finds no faces: it must not stay for the next chunk, which loads it again
+                note_error(MemoryError("insightface did not load"))
             return analyzer
 
         except Exception as e:
@@ -974,33 +1109,33 @@ class ModelManager:
             logger.error("Failed to load the permissive face analyzer: %s", e)
             return None
 
-    def _load_qrealign_native(self, name: str = 'qrealign'):
-        """Load the native Q-ReAlign scorer for ``qrealign`` (aesthetic task) or
-        ``qrealign_quality`` (quality task).
+    def _load_qrealign_native(self):
+        """Load the native Q-ReAlign scorer, for both its aesthetic and quality tasks.
 
-        Both names share one scorer instance, so a pass that queues both holds one
-        copy of the model. No pyiqa is involved in either mode.
+        No pyiqa is involved in either mode.
         """
         licensing.require('qrealign_native')
-        if name in self.models:
-            return self.models[name]
-        sibling = 'qrealign_quality' if name == 'qrealign' else 'qrealign'
-        if sibling in self.models:
-            self.models[name] = self.models[sibling]
-            return self.models[name]
+        if 'qrealign' in self.models:
+            return self.models['qrealign']
 
-        logger.info("Loading native Q-ReAlign (%s)...", name)
+        logger.info("Loading native Q-ReAlign...")
         try:
             from models.qrealign_native import QReAlignNativeScorer
 
-            scorer = QReAlignNativeScorer(size=self.config.get_qrealign_size(), device=self.device)
-            scorer.load()
-            self.models[name] = scorer
-            return scorer
+            self.models['qrealign'] = QReAlignNativeScorer(
+                size=self.config.get_qrealign_size(), device=self.device).load()
+            return self.models['qrealign']
         except Exception as e:
             licensing.reraise_if_refused()
             logger.error("Failed to load native Q-ReAlign: %s", e)
-            return None
+
+        # On CUDA the weights go to the card as they are read, so a load that stops
+        # halfway holds card memory until its traceback is collected.
+        import gc
+        gc.collect()
+        from utils.device import clear_device_cache
+        clear_device_cache(self.device)
+        return None
 
     def _load_vlm_tagger(self, config_key: str = 'qwen2_5_vl_7b'):
         """Load unified VLM tagger for semantic tagging."""
@@ -1145,8 +1280,14 @@ class ModelManager:
             logger.error("Failed to load BiRefNet: %s", e)
             return None
 
-    def unload_all(self):
+    def unload_all(self, keep_cached=()):
         """Unload all models to free VRAM and clear CPU cache.
+
+        ``keep_cached`` names models to leave in the CPU RAM cache instead, for a
+        caller about to load them again: a scan's post-processing scores the new
+        photos' embeddings against text prompts and rebuilt CLIP from disk for it.
+        A kept model is still subject to the cache's memory gate, so it is simply
+        unloaded where the RAM is not there.
 
         The cache is emptied with ``pop`` rather than ``del`` for the reason
         ``evict_cpu_cache`` is: ``MultiPassResourceMonitor.stop()`` only sets
@@ -1154,6 +1295,10 @@ class ModelManager:
         removing these same keys while this runs, and a ``del`` on the key it
         already took would raise on the way out of a scan.
         """
+        keep_cached = {self._model_key(name) for name in keep_cached}
+        for name in keep_cached:
+            if name in self.models:
+                self.unload_model(name, reclaim=False)
         for name, model in list(self.models.items()):
             if hasattr(model, 'unload'):
                 model.unload()
@@ -1181,8 +1326,8 @@ class ModelManager:
         # Clear CPU cache. A cached scorer never reached ``unload()``, so the
         # skip totals it accumulated are reported here, once, as it leaves.
         for name in list(self._cpu_cache):
-            self._report_scorer_skips(self._cpu_cache.pop(name, None))
-        self._cpu_cache.clear()
+            if name not in keep_cached:
+                self._report_scorer_skips(self._cpu_cache.pop(name, None))
 
         import gc
         gc.collect()
@@ -1322,11 +1467,13 @@ class ModelManager:
     }
 
     # RAM requirements for CPU-only execution (in GB)
-    # Note: CPU uses FP32 (no FP16), so models are ~2x larger than GPU
+    # Note: CPU uses FP32 (no FP16), so models are ~2x larger than GPU.
+    # _RAM_PER_DECLARED_GB is calibrated against these figures. They are not what a
+    # model parked by a CUDA scan takes: that is ram_cache_gb.
     MODEL_RAM_REQUIREMENTS = {
         'clip': 3.0,
         'clip_aesthetic': 3.0,
-        'samp_net': 2.0,       # Includes U2-Net-P saliency sub-model
+        'samp_net': 2.0,
         'insightface': 2.0,
         'topiq': 2.0,
         'hyperiqa': 2.0,

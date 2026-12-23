@@ -4,6 +4,8 @@ text columns instead of the full covering schema.
 
 import asyncio
 
+import pytest
+
 from api.routers.search import _fts_search
 
 
@@ -53,6 +55,6 @@ def test_fts_search_normalizes_ranks():
     rows = [_row("/best.jpg", -3.0), _row("/worst.jpg", -1.0)]
     conn = _RecordingConn(rows)
     scores = asyncio.run(_fts_search(conn, "x", 50))
-    # Best (lowest) rank normalizes to 1.0, worst to 0.0.
+    # Each score is the rank as a share of the best (lowest) one.
     assert scores["/best.jpg"] == 1.0
-    assert scores["/worst.jpg"] == 0.0
+    assert scores["/worst.jpg"] == pytest.approx(1 / 3)

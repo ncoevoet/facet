@@ -1,3 +1,4 @@
+import { injectLazyAction } from './lazy-action';
 import { Injectable, inject, signal, computed, OnDestroy, effect } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { firstValueFrom, type Observable } from 'rxjs';
@@ -16,6 +17,14 @@ export interface ScanProgress {
   total?: number;
   current_file?: string;
   eta_seconds?: number;
+  /** Within the scoring phase: what the chunk in flight is doing (decode | models | analyze | save). */
+  step?: string;
+  /** The model an `analyze` step is running. */
+  detail?: string | null;
+  /** Completed share of the scoring phase, 0..1; moves within a chunk, unlike `current`. */
+  fraction?: number;
+  /** On `done`: photos this scan saved. */
+  saved?: number;
 }
 
 export interface ScanStatus {
@@ -23,6 +32,8 @@ export interface ScanStatus {
   directories: string[];
   output: string[];
   elapsed_seconds: number | null;
+  /** Epoch seconds on the server's clock. */
+  started_at?: number | null;
   exit_code: number | null;
   progress?: ScanProgress | null;
   job_id?: string | null;
@@ -33,6 +44,12 @@ export interface ScanStatus {
 export interface ScanDirectory {
   path: string;
   owner: string;
+}
+
+/** The photo fields the scan showcase reads. */
+export interface RecentPhoto {
+  path: string;
+  date_added?: string | null;
 }
 
 interface ScanSession {
@@ -60,8 +77,10 @@ function isScanStatus(value: unknown): value is ScanStatus {
   const progress = data['progress'];
   if (progress == null) return true;
   if (typeof progress !== 'object' || typeof (progress as Record<string, unknown>)['phase'] !== 'string') return false;
-  return ['current', 'total', 'eta_seconds'].every(key => {
-    const v = (progress as Record<string, unknown>)[key];
+  const fields = progress as Record<string, unknown>;
+  if (['step', 'detail'].some(key => fields[key] != null && typeof fields[key] !== 'string')) return false;
+  return ['current', 'total', 'eta_seconds', 'fraction', 'saved'].every(key => {
+    const v = fields[key];
     return v == null || (typeof v === 'number' && Number.isFinite(v));
   });
 }
@@ -74,6 +93,7 @@ export class ScanService implements OnDestroy {
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private eventSource: EventSource | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private pollRequest: object | null = null;
@@ -133,7 +153,9 @@ export class ScanService implements OnDestroy {
   async openLauncher(): Promise<boolean> {
     const session = this.capture();
     if (!this.authCurrent(session)) return false;
-    const { ScanLauncherComponent } = await import('../../features/scan/scan-launcher.component');
+    const loadedAction = await this.loadAction(() => import('../../features/scan/scan-launcher.component'), () => this.authCurrent(session));
+    if (!loadedAction) return false;
+    const { ScanLauncherComponent } = loadedAction;
     if (!this.authCurrent(session)) return false;
     const ref = this.dialog.open(ScanLauncherComponent, { width: '36rem' });
     const launcher = { ref, session };
@@ -175,9 +197,30 @@ export class ScanService implements OnDestroy {
     return response;
   }
 
+  /** One status read, for a page that only needs to know whether a scan is under way. */
+  async isRunning(): Promise<boolean> {
+    try {
+      const status = await this.sessionRead(() => this.api.get<unknown>('/scan/status'));
+      return isScanStatus(status) && status.running;
+    } catch {
+      return false;
+    }
+  }
+
   async loadDirectories(): Promise<ScanDirectory[]> {
     const response = await this.sessionRead(() => this.api.get<{ directories: ScanDirectory[] }>('/scan/directories'));
     return response.directories;
+  }
+
+  /** The newest photos by date added, for the launcher's live showcase. */
+  /** The newest photos added since `since` (epoch seconds, server clock): a rescan keeps a photo's date_added. */
+  async loadRecentPhotos(count: number, since: number): Promise<RecentPhoto[]> {
+    const response = await this.sessionRead(() => this.api.get<{ photos: RecentPhoto[] }>('/photos', {
+      sort: 'date_added', sort_direction: 'DESC', per_page: count, page: 1,
+    }));
+    // date_added has whole seconds; newest first, so the photos this scan added lead the page.
+    const from = Math.floor(since) * 1000;
+    return response.photos.filter(photo => photo.date_added != null && Date.parse(photo.date_added) >= from);
   }
 
   loadHistory(before?: number): Promise<ScanRunHistory> {

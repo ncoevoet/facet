@@ -94,6 +94,8 @@ Example: `sports` (priority 71) has `shutter_speed_max: 0.02`. A dance frame sho
 
 **Existing photos keep their tags.** A vocabulary change only affects new tagging; run `python facet.py --recompute-tags` to apply it to the library.
 
+**On `legacy` and `8gb`, only the two strongest tags decide the category.** CLIP sorts the tags of a photo by similarity and fills the list up to `max_tags`, so the last ones are often weak guesses. All of them are kept for search and filters, but `required_tags` and `excluded_tags` look at the first two only. Tags from a vision model and from the SigLIP 2 tagger all count, as before. Photos tagged before this rule existed keep their category until you run `python facet.py --recompute-tags` and then `python facet.py --recompute-average`; neither reads the photo files on these profiles.
+
 ### Reordering global priority
 
 You can reorder the global priority in the viewer (edition mode). The reorder swaps the existing priority numbers between categories instead of renumbering, so the numbers in the table above stay meaningful. `default` (priority 999) always stays last. Each write saves a timestamped `.backup.<timestamp>` copy of `scoring_config.json` first.
@@ -230,11 +232,13 @@ Four dimensions derived from BiRefNet subject segmentation:
 
 Use `subject_sharpness_percent` and `bg_separation_percent` for portrait/wildlife; `subject_prominence_percent` for macro.
 
+**Rule-of-thirds placement.** On photos without a face, both single-pass and multi-pass scans look for a subject using image edges. If no contour qualifies, the rule-based composition score defaults to 7 and `power_point_score` stays NULL. This check runs independently of BiRefNet.
+
 **No subject, no number.** When no subject is found, `subject_sharpness`, `subject_placement` and `bg_separation` are stored as NULL (as is `power_point_score` when there is no subject box), `subject_prominence` is 0.0 and `subject_bbox` is NULL.
 
 - Gallery range filters skip a NULL (`min_subject_sharpness=0` does not return a photo without a subject). Statistics leave it out of averages, and the UI shows it as absent.
 - NULL saliency inputs follow the missing-value rule above; shipped weights remain unchanged.
-- Earlier versions stored a neutral 5.0. Existing rows keep it until `--recompute-saliency` and `--recompute-composition-cpu` rewrite them.
+- Earlier versions stored a neutral 5.0. Existing rows keep it until `--recompute-saliency` rewrites it; for `power_point_score`, `--backfill-composition` clears it, except in a photo that a `--pass` run has updated since: it keeps it until a full rescan.
 
 **When saliency fails**, nothing is written; Facet never stores a neutral number for a failed result. A never-scored photo keeps NULL in all five saliency columns (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), like a photo scanned before saliency existed. Retry and batch-size rules: [Subject Saliency](COMMANDS.md#subject-saliency).
 

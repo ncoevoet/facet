@@ -302,15 +302,18 @@ def _process_directory(self, *a, **k):
 MPP.process_directory = _process_directory
 
 MM = mm.ModelManager
+# A baseline checkout may be older than _model_key; there the name itself is the cache key.
+model_key = getattr(MM, '_model_key', lambda name: name)
 
 
 def _load_label(self, name, *a, **k):
-    return 'load:' + name, {'hit': name in self._cpu_cache, 'resident': name in self.models}
+    key = model_key(name)
+    return 'load:' + name, {'hit': key in self._cpu_cache, 'resident': key in self.models}
 
 
 def _unload_label(self, name, *a, **k):
     try:
-        cache_to_ram = self._can_cache_to_ram(name)
+        cache_to_ram = self._can_cache_to_ram(model_key(name))
     except Exception:
         cache_to_ram = None
     return 'unload:' + name, {'cache_to_ram': cache_to_ram}
@@ -404,7 +407,7 @@ sn.SAMPNetScorer.preprocess = timed_acc('samp.preprocess', do_sync=True)(sn.SAMP
 sn.SAMPNetScorer.score = timed_acc('samp.score', do_sync=True)(sn.SAMPNetScorer.score)
 import models.vlm_tagger as vt  # noqa: E402
 
-vt.VLMTagger._batch_qwen3 = timed_acc('vlm.batch_total', do_sync=True)(vt.VLMTagger._batch_qwen3)
+vt.VLMTagger._tag_sub_batch = timed_acc('vlm.batch_total', do_sync=True)(vt.VLMTagger._tag_sub_batch)
 vt.VLMTagger.tag_image = timed_acc('vlm.tag_image_single', do_sync=True)(vt.VLMTagger.tag_image)
 import analyzers.face as af  # noqa: E402
 

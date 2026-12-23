@@ -17,7 +17,7 @@ type Entry = components['schemas']['OrganizationEntry'];
 
 const entry = (id: number, overrides: Partial<Entry> = {}): Entry => ({
   id, kind: 'review', created_at: '2026-11-11T10:00:00Z', part: 1, parts: 1, reverted: false, superseded: false,
-  origin: 'action', changes: [{ path: `/p/${id}.jpg`, before: [0, 0, 0, 0], after: [0, 0, 0, 1], revision: id }], ...overrides,
+  origin: 'action', photos: 1, changes: [{ path: `/p/${id}.jpg`, before: [0, 0, 0, 0], after: [0, 0, 0, 1], revision: id }], ...overrides,
 });
 
 /** Lets every pending microtask (and the HTTP fake's handlers) run. */

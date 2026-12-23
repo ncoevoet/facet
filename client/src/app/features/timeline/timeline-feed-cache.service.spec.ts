@@ -16,7 +16,7 @@ describe('TimelineFeedCache', () => {
       { provide: GalleryStore, useValue: { photos: signal<Photo[]>([]), loading: signal(false), timelineMembershipRevision: signal(0) } },
     ] });
     const cache = TestBed.inject(TimelineFeedCache); TestBed.tick();
-    const snapshot = { scope: 'scope', owner: auth.status()!, session: auth.session()!, token: auth.token, scrollTop: 120, rows: cache.rows(),
+    const snapshot = { scope: 'scope', session: auth.session()!, token: auth.token, scrollTop: 120, rows: cache.rows(),
       membershipRevision: cache.membershipRevision(), groups, next_cursor: null, has_more: false };
     cache.save(snapshot);
     cache.capturePhotos(groups);
@@ -27,11 +27,11 @@ describe('TimelineFeedCache', () => {
   it('keeps the return snapshot and photo session through a same-session revalidation and its transient null', () => {
     const { auth, cache } = setup();
     auth.status.set(alice()); TestBed.tick();
-    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/a.jpg', 1)).toBe('/b.jpg');
+    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/a.jpg', 1)?.path).toBe('/b.jpg');
     auth.status.set(null); TestBed.tick();
-    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/a.jpg', 1)).toBe('/b.jpg');
+    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/a.jpg', 1)?.path).toBe('/b.jpg');
     auth.status.set(alice()); TestBed.tick();
-    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/b.jpg', -1)).toBe('/a.jpg');
+    expect(cache.read('scope')?.scrollTop).toBe(120); expect(cache.adjacent('/b.jpg', -1)?.path).toBe('/a.jpg');
   });
 
   it('drops both on sign-out, even when the same session is confirmed again', () => {

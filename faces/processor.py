@@ -1,21 +1,34 @@
 """
 Face extraction and thumbnail processing for Facet.
 
-Producer-consumer processor for parallel face operations.
+Bounded thread pool for parallel face operations; results are committed in
+batches on the calling thread.
 """
 
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import closing
+from itertools import islice
 import logging
+import os
+from pathlib import Path
+import threading
+import time
+
 from db import get_connection
 import licensing
 from db.embedding_space import active_embedding_model
+from db.person_carry_over import replace_photo_faces
+from db.person_centroids import flush_centroids_safely, recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, face_upsert_row
-import threading
-import queue
-import time
 
 logger = logging.getLogger("facet.face_processor")
 
-from utils import load_image_from_path, crop_face_with_padding, load_image_for_face_crop
+from utils import (
+    DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS,
+    crop_face_with_padding, load_image_for_face_crop, load_image_from_path,
+)
+from utils.image_transforms import DEGENERATE_THUMBNAIL_PEAK
 from faces.resource_monitor import FaceResourceMonitor
 
 try:
@@ -27,9 +40,25 @@ except ImportError:
             logger.info("%s...", desc)
         return iterable
 
+# A RAW file may lack this much of its scanned size: rewriting its metadata, as Facet does
+# too, can drop some padding. Real files cut by this much gave nearly the same face crops.
+RAW_SIZE_TOLERANCE = 8 * 1024
+
+
+def log_reattached(stats):
+    """Say what became of the faces of named persons that were replaced, if any were."""
+    if stats['reattached'] or stats['unmatched']:
+        logger.info("Re-attached %d face(s) to named persons; %d previously named face(s) "
+                    "found no matching detection (re-run clustering to place them).",
+                    stats['reattached'], stats['unmatched'])
+
+
 class FaceProcessor:
     """
-    Producer-consumer processor for face operations with auto-tuning.
+    Bounded thread-pool processor for face operations with auto-tuning.
+
+    Worker threads decode and analyze; results are committed in batches on the
+    calling thread. The resource monitor adjusts batch_size while it runs.
 
     Used by:
     - extract_faces_from_existing() - GPU face detection
@@ -37,8 +66,9 @@ class FaceProcessor:
     """
 
     def __init__(self, db_path, config, num_workers, batch_size, mode='extract',
-                 face_analyzer=None, thumbnail_size=128, thumbnail_quality=85,
-                 crop_padding=0.3):
+                 face_analyzer=None, thumbnail_size=128,
+                 thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY, crop_padding=0.3,
+                 replace=False, scanned_sizes=None):
         """
         Initialize the face processor.
 
@@ -51,6 +81,9 @@ class FaceProcessor:
             face_analyzer: FaceAnalyzer instance (required for mode='extract')
             thumbnail_size: Size for face thumbnails (mode='refill')
             thumbnail_quality: JPEG quality for thumbnails (mode='refill')
+            replace: mode='extract' only. Replace the stored faces of each photo that
+                     was read and analysed, also with none; other photos keep theirs
+            scanned_sizes: {photo_path: bytes at scan time}, to refuse cut RAW files
         """
         self.db_path = db_path
         self.config = config
@@ -61,14 +94,17 @@ class FaceProcessor:
         self.thumbnail_size = thumbnail_size
         self.thumbnail_quality = thumbnail_quality
         self.crop_padding = crop_padding
+        self.replace = replace
+        self.scanned_sizes = scanned_sizes or {}
 
-        # Queues for producer-consumer pattern
-        self.work_queue = queue.Queue(maxsize=batch_size * 2)
-        self.result_queue = queue.Queue()
-        self.stop_event = threading.Event()
+        self.failed = []  # (path, reason) of the photos that could not be read or analysed
+        self._stale_centroids = set()  # named persons whose faces were replaced
+        self.carried_over = Counter()  # 'reattached' and 'unmatched' of the committed replacements
 
         # Thread-safe config updates
         self.config_lock = threading.Lock()
+
+        self._refused = set()  # photos already named in the log, guarded by config_lock
 
         # Metrics
         self.metrics = {
@@ -78,238 +114,198 @@ class FaceProcessor:
             'total_bytes': 0,
             'start_time': None,
         }
-        self.metrics_lock = threading.Lock()
 
         # Resource monitor
         self.resource_monitor = FaceResourceMonitor(self, config)
 
-    def _producer_thread(self, items):
-        """Feed work items to the queue."""
-        for item in items:
-            if self.stop_event.is_set():
-                break
-            self.work_queue.put(item)
-        # Signal end of work
-        for _ in range(self.num_workers):
-            self.work_queue.put(None)
+    def _extract_one(self, photo_path):
+        """Raise OSError when the photo cannot be decoded.
 
-    def _worker_thread_extract(self):
-        """Worker thread for face extraction (GPU face detection)."""
-
-        while not self.stop_event.is_set():
-            try:
-                item = self.work_queue.get(timeout=0.5)
-            except queue.Empty:
-                continue
-
-            if item is None:
-                break
-
-            photo_path = item
-            try:
-                # Load image
-                pil_img, img_cv = load_image_from_path(photo_path)
-
-                if pil_img is None or img_cv is None:
-                    with self.metrics_lock:
-                        self.metrics['errors'] += 1
-                    self.result_queue.put(None)
-                    continue
-
-                # Run face analysis
-                face_res = self.face_analyzer.analyze_faces(img_cv)
-                face_details = face_res.get('face_details', [])
-
-                if not face_details:
-                    with self.metrics_lock:
-                        self.metrics['skipped'] += 1
-                    self.result_queue.put(None)
-                    continue
-
-                # Queue results for DB writer
-                self.result_queue.put({
-                    'type': 'extract',
-                    'photo_path': photo_path,
-                    'face_details': face_details
-                })
-
-                with self.metrics_lock:
-                    self.metrics['processed'] += 1
-
-            except Exception:
-                licensing.reraise_if_refused()
-                with self.metrics_lock:
-                    self.metrics['errors'] += 1
-                self.result_queue.put(None)
-
-    def _worker_thread_refill(self):
-        """Worker thread for thumbnail regeneration (CPU image processing).
-
-        Uses shared crop_face_with_padding() from image_utils for consistency
-        with FaceAnalyzer._crop_face_thumbnail().
+        Return None when no face is found, unless stored faces are being replaced:
+        then "no face" is a result to write.
         """
-        while not self.stop_event.is_set():
-            try:
-                item = self.work_queue.get(timeout=0.5)
-            except queue.Empty:
-                continue
+        if self.replace:
+            self._refuse_cut_raw(photo_path, self.scanned_sizes.get(photo_path))
+        pil_img, img_cv = load_image_from_path(photo_path)
+        if pil_img is None or img_cv is None:
+            raise OSError("the file could not be read or decoded")
+        if self.replace:
+            self._refuse_black_frame(photo_path, img_cv)
 
-            if item is None:
-                break
+        face_details = self.face_analyzer.analyze_faces(img_cv).get('face_details', [])
+        # None means "faces unknown", and a face without an embedding cannot be stored:
+        # neither says that the stored faces are gone.
+        if self.replace and (face_details is None or (
+                face_details and not any(face.get('embedding') for face in face_details))):
+            raise OSError("its faces could not be analysed")
+        if face_details or self.replace:
+            return {'type': 'extract', 'photo_path': photo_path, 'face_details': face_details}
+        return None
 
-            face_id, photo_path, x1, y1, x2, y2 = item
-            try:
-                img_cv = load_image_for_face_crop(photo_path)
-                if img_cv is None:
-                    with self.metrics_lock:
-                        self.metrics['skipped'] += 1
-                    self.result_queue.put(None)
-                    continue
+    def _refusal(self, photo_path, reason):
+        """The error for a photo that decodes to a wrong picture, logged once for all its faces."""
+        with self.config_lock:
+            first = photo_path not in self._refused
+            self._refused.add(photo_path)
+        if first:
+            logger.error("Faces not read from %s: %s", photo_path, reason)
+        return OSError(reason)
 
-                # Use shared crop_face_with_padding from image_utils (same as FaceAnalyzer)
-                thumbnail_bytes = crop_face_with_padding(
-                    img_cv,
-                    [x1, y1, x2, y2],
-                    padding=self.crop_padding,
-                    size=self.thumbnail_size,
-                    quality=self.thumbnail_quality,
-                    use_cv2=True
-                )
+    def _refuse_cut_raw(self, photo_path, scanned_size):
+        # A half-copied RAW file can decode to a full frame with garbage in its lower part.
+        if (scanned_size is not None and Path(photo_path).suffix.lower() in RAW_EXTENSIONS
+                and os.path.exists(photo_path) and os.path.getsize(photo_path) < scanned_size - RAW_SIZE_TOLERANCE):
+            raise self._refusal(photo_path, "the file is smaller than when it was scanned")
 
-                if thumbnail_bytes is None:
-                    with self.metrics_lock:
-                        self.metrics['skipped'] += 1
-                    self.result_queue.put(None)
-                    continue
+    def _refuse_black_frame(self, photo_path, img_cv):
+        # A cut RW2 can decode to an all-black frame. The frame is tested and not the crop,
+        # because a face in a night photo can be that dark.
+        if img_cv.max() < DEGENERATE_THUMBNAIL_PEAK:
+            raise self._refusal(photo_path, "it decodes to an all-black frame")
 
-                # Queue result for DB writer
-                self.result_queue.put({
-                    'type': 'refill',
-                    'face_id': face_id,
-                    'thumbnail': thumbnail_bytes
-                })
+    def _refill_one(self, item):
+        """Regenerate one face thumbnail with the shared crop_face_with_padding() from
+        image_utils, for consistency with FaceAnalyzer._crop_face_thumbnail().
+        Raise OSError when the photo cannot be decoded."""
+        face_id, photo_path, x1, y1, x2, y2, scanned_size = item
+        self._refuse_cut_raw(photo_path, scanned_size)
+        img_cv = load_image_for_face_crop(photo_path)
+        if img_cv is None:
+            raise OSError(f"Could not decode {photo_path}")
+        self._refuse_black_frame(photo_path, img_cv)
 
-                with self.metrics_lock:
-                    self.metrics['processed'] += 1
-                    self.metrics['total_bytes'] += len(thumbnail_bytes)
+        thumbnail = crop_face_with_padding(
+            img_cv, [x1, y1, x2, y2], padding=self.crop_padding,
+            size=self.thumbnail_size, quality=self.thumbnail_quality, use_cv2=True)
+        if thumbnail is not None:
+            return {'type': 'refill', 'face_id': face_id, 'thumbnail': thumbnail}
+        return None
 
-            except Exception:
-                with self.metrics_lock:
-                    self.metrics['errors'] += 1
-                self.result_queue.put(None)
+    def _completed_work(self, items):
+        """Yield (item, future), keeping at most two jobs per worker in flight while the caller writes."""
+        worker = self._extract_one if self.mode == 'extract' else self._refill_one
+        remaining = iter(items)
+        pool = ThreadPoolExecutor(max_workers=self.num_workers)
+        try:
+            pending = {pool.submit(worker, item): item for item in islice(remaining, 2 * self.num_workers)}
+            while pending:
+                ready, _ = wait(pending, return_when=FIRST_COMPLETED)
+                slots = len(ready)
+                while ready:
+                    future = ready.pop()
+                    yield pending.pop(future), future
+                pending.update((pool.submit(worker, item), item) for item in islice(remaining, slots))
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
 
-    def _db_writer_thread(self, total_items, pbar):
-        """Database writer thread that batches writes."""
-        results_received = 0
-        pending_writes = []
+    def _commit_batch(self, batch, progress):
+        """Write and count one batch; on failure count it as errors and re-raise."""
+        try:
+            processed, thumbnail_bytes = self._write_batch(batch)
+        except Exception:
+            self.metrics['errors'] += len(batch)
+            raise
+        self.metrics['processed'] += processed
+        self.metrics['skipped'] += len(batch) - processed
+        self.metrics['total_bytes'] += thumbnail_bytes
+        progress.update(len(batch))
+        batch.clear()
 
-        while results_received < total_items:
-            try:
-                result = self.result_queue.get(timeout=1.0)
-            except queue.Empty:
-                # Check if workers are done
-                if self.stop_event.is_set():
-                    break
-                continue
+    @staticmethod
+    def _face_records(result, embedding_model):
+        return [face_upsert_row(result['photo_path'], face, embedding_model)
+                for face in result['face_details'] if face.get('embedding')]
 
-            results_received += 1
-            pbar.update(1)
-            if result is None:
-                continue
-            pending_writes.append(result)
-
-            # Get current batch size (thread-safe)
-            with self.config_lock:
-                current_batch_size = self.batch_size
-
-            # Batch write when full
-            if len(pending_writes) >= current_batch_size:
-                self._write_batch(pending_writes)
-                pending_writes = []
-
-        # Write any remaining
-        if pending_writes:
-            self._write_batch(pending_writes)
+    def _rebuild_stale_centroids(self):
+        """Once per run: a person with thousands of faces is too costly to re-read per batch."""
+        if not self._stale_centroids:
+            return
+        with get_connection(self.db_path, row_factory=False) as conn:
+            recompute_person_centroids(conn, self._stale_centroids)
 
     def _write_batch(self, results):
-        """Write a batch of results to the database."""
+        """Return the number of inputs saved and their refill bytes after commit."""
         embedding_model = active_embedding_model()
+        processed = 0
+        thumbnail_bytes = 0
         with get_connection(self.db_path, row_factory=False) as conn:
             # A correction committed after filtering must not be overwritten by
             # this queued extraction. Serialize the correction read and insert.
             conn.execute('BEGIN IMMEDIATE')
+            if self.replace:
+                # Old faces leave and new ones arrive in this one transaction.
+                records = [record for result in results
+                           for record in self._face_records(result, embedding_model)]
+                stats = replace_photo_faces(conn, [result['photo_path'] for result in results], records,
+                                            FACES_UPSERT_SQL, defer_centroids=self._stale_centroids)
+                conn.commit()
+                self.carried_over.update(stats)
+                return len(results), 0
             for result in results:
                 if result['type'] == 'extract':
                     from db.ignored_faces import filter_detected_faces
-                    records = [face_upsert_row(result['photo_path'], face, embedding_model)
-                               for face in result['face_details'] if face.get('embedding')]
-                    records = filter_detected_faces(conn, result['photo_path'], records)
-                    conn.executemany(FACES_UPSERT_SQL, records)
+                    records = filter_detected_faces(
+                        conn, result['photo_path'], self._face_records(result, embedding_model))
+                    if conn.executemany(FACES_UPSERT_SQL, records).rowcount:
+                        processed += 1
                 elif result['type'] == 'refill':
-                    conn.execute("""
+                    updated = conn.execute("""
                         UPDATE faces SET face_thumbnail = ? WHERE id = ?
-                    """, (result['thumbnail'], result['face_id']))
+                    """, (result['thumbnail'], result['face_id'])).rowcount
+                    if updated:
+                        processed += 1
+                        thumbnail_bytes += len(result['thumbnail'])
             conn.commit()
+        return processed, thumbnail_bytes
 
     def run(self, items, desc="Processing"):
-        """
-        Run the processor on a list of items.
-
-        Args:
-            items: List of items to process
-            desc: Description for progress bar
-        """
+        """Process input files in parallel and commit their results on the calling thread."""
         total = len(items)
         if total == 0:
             logger.info("No items to process.")
             return
 
         self.metrics['start_time'] = time.time()
-
-        # Start resource monitor
         self.resource_monitor.start()
-
         try:
-            # Start producer thread
-            producer = threading.Thread(target=self._producer_thread, args=(items,))
-            producer.start()
+            batch = []
+            with tqdm(total=total, desc=desc) as progress, closing(self._completed_work(items)) as work:
+                for item, future in work:
+                    try:
+                        result = future.result()
+                    except Exception as exc:
+                        licensing.reraise_if_refused()
+                        self.metrics['errors'] += 1
+                        if self.mode == 'extract':
+                            # Text only: the traceback of the exception holds the decoded picture.
+                            self.failed.append((item, str(exc) or type(exc).__name__))
+                        progress.update(1)
+                        continue
+                    if result is None:
+                        self.metrics['skipped'] += 1
+                        progress.update(1)
+                        continue
 
-            # Start worker threads
-            worker_func = (self._worker_thread_extract if self.mode == 'extract'
-                          else self._worker_thread_refill)
-            workers = []
-            for _ in range(self.num_workers):
-                t = threading.Thread(target=worker_func)
-                t.start()
-                workers.append(t)
+                    batch.append(result)
+                    with self.config_lock:
+                        batch_size = self.batch_size
+                    if len(batch) >= batch_size:
+                        self._commit_batch(batch, progress)
+                if batch:
+                    self._commit_batch(batch, progress)
 
-            # Start DB writer with progress bar
-            with tqdm(total=total, desc=desc) as pbar:
-                db_writer = threading.Thread(
-                    target=self._db_writer_thread, args=(total, pbar)
-                )
-                db_writer.start()
-
-                # Wait for all threads
-                producer.join()
-                for w in workers:
-                    w.join()
-
-                # Signal completion
-                self.stop_event.set()
-                db_writer.join()
-
-            # Print summary
             elapsed = time.time() - self.metrics['start_time']
             processed = self.metrics['processed']
-            skipped = self.metrics['skipped']
-            errors = self.metrics['errors']
             throughput = processed / elapsed if elapsed > 0 else 0
-
             logger.info("Completed in %.1fs (%.1f items/s)", elapsed, throughput)
-            logger.info("Processed: %d, Skipped: %d, Errors: %d", processed, skipped, errors)
-
+            logger.info("Processed: %d, Skipped: %d, Errors: %d",
+                        processed, self.metrics['skipped'], self.metrics['errors'])
+            if self.failed:
+                logger.warning("%d photo(s) could not be read or analysed; their faces are unchanged:",
+                               len(self.failed))
+                for path, reason in sorted(self.failed):
+                    logger.warning("  %s: %s", path, reason)
         finally:
             self.resource_monitor.stop()
-
-
+            log_reattached(self.carried_over)  # also for a stopped run: its batches are committed
+            flush_centroids_safely(self._rebuild_stale_centroids)

@@ -5,7 +5,7 @@ from typing import Annotated
 from typing import Any, Literal, Optional, Union
 
 from api.models.logical_assets import LogicalReviewState
-from api.models.common import CoercedInt, PaginationEnvelope
+from api.models.common import SQLITE_MAX_INT, CoercedInt, PaginationEnvelope
 from tag_query import TAG_QUERY_JSON_LIMIT, validated_tag_query
 from score_presence import SCORE_PRESENCE_JSON_LIMIT, validated_score_presence
 from db.keyword_hierarchy import keyword_node_id
@@ -57,12 +57,21 @@ class PhotoMetadata(BaseModel):
     ai_edit_of: Optional[str] = None
     filename: Optional[str] = None
     date_taken: Optional[str] = None
+    date_added: Optional[str] = None
     camera_model: Optional[str] = None
     lens_model: Optional[str] = None
     iso: CoercedInt = None
     f_stop: Optional[float] = None
     shutter_speed: Optional[str] = None
     focal_length: Optional[float] = None
+    focal_length_35mm: Optional[float] = None
+    file_size: CoercedInt = None
+    exposure_compensation: Optional[float] = None
+    flash: CoercedInt = None
+    white_balance: CoercedInt = None
+    metering_mode: CoercedInt = None
+    artist: Optional[str] = None
+    copyright: Optional[str] = None
     aesthetic: Optional[float] = None
     face_count: CoercedInt = None
     face_quality: Optional[float] = None
@@ -140,6 +149,8 @@ class PhotoMetadata(BaseModel):
     image_aspect: Optional[float] = None
     sequence_override: Optional[str] = None
     sequence_override_pending: CoercedInt = None
+    # 'trashed' | 'moved' | 'missing' once the file left disk (photo_file_state); NULL while it is there.
+    file_state: Optional[Literal['trashed', 'moved', 'missing']] = None
     # Only `GET /api/photo` fills it: the manual category correction (photo_scoring_overrides).
     category_override: Optional[str] = None
     date_formatted: Optional[str] = None
@@ -275,7 +286,7 @@ def person_filter_ids(value: str) -> list[int]:
     if not value:
         return []
     ids = list(dict.fromkeys(int(part.strip()) for part in value.split(',')))
-    if len(ids) > PERSON_FILTER_LIMIT or any(pid <= 0 or pid > 9223372036854775807 for pid in ids):
+    if len(ids) > PERSON_FILTER_LIMIT or any(pid <= 0 or pid > SQLITE_MAX_INT for pid in ids):
         raise ValueError('Person group needs at most 200 positive integer IDs')
     return ids
 
@@ -376,6 +387,8 @@ class GalleryParams(BaseModel):
     hide_rejected: str = ''
     show_rejected: str = ''
     review_status: Literal['', 'undecided', 'kept', 'rejected'] = ''
+    # '' shows photos on disk; 'gone' only those Facet trashed or moved or that are confirmed missing; 'all' both
+    file_state: Literal['', 'gone', 'all'] = ''
     # Extended scores
     min_dynamic_range: str = ''
     max_dynamic_range: str = ''

@@ -24,7 +24,7 @@ Per le foto esistenti senza volti:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Solo foto nuove
-python facet.py --extract-faces-gpu-force        # Tutte le foto (elimina quelle esistenti)
+python facet.py --extract-faces-gpu-force        # Tutte le foto (sostituisce i volti foto per foto)
 ```
 
 ### Passo 2: Raggruppare i volti
@@ -119,7 +119,7 @@ In modalità commerciale il rilevatore YuNet usa valori fissi (confidenza 0,7, 3
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -256,25 +256,50 @@ Due motori li producono sulla stessa scala:
    (`eyeBlink*`, `mouthSmile*`, `mouthFrown*`) si mappano sulle stesse scale. Legge meglio occhi
    chiusi, sorrisi sottili e teste girate, quindi il suo valore **sostituisce** quello
    geometrico. Se MediaPipe o il suo modello sono assenti, o il ritaglio è troppo piccolo, viene
-   mantenuto il valore geometrico.
+   mantenuto il valore geometrico. Il log della scansione lo segnala una volta: una riga info quando MediaPipe
+   non è installato, un avviso quando è installato ma non si carica.
 
 ### Installare MediaPipe
 
-MediaPipe è opzionale. Installalo **senza** il suo `opencv-contrib-python` incluso,
+MediaPipe è opzionale e l'app macOS non lo include.
+
+Facet fissa la versione 0.10.33 perché le wheel più recenti (Windows, macOS e Linux) inviano statistiche d'uso a Google e non si può impedirlo ([issue 6291 di MediaPipe](https://github.com/google-ai-edge/mediapipe/issues/6291)), quindi non aggiornarlo.
+
+**Docker.** Ogni immagine x86_64 pubblicata dopo la v1.33.1 include MediaPipe 0.10.33 con le librerie GLES/EGL di cui ha bisogno. Non c'è nulla da installare. Una build locale ARM (`docker compose build`) lo salta, perché la versione fissata 0.10.33 non ha una wheel aarch64; quelle build usano la geometria dei punti di riferimento.
+
+**Installazione nativa.** Installalo **senza** il suo `opencv-contrib-python` incluso,
 che andrebbe in conflitto con l'`opencv-python` di Facet (entrambi forniscono `cv2`):
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 Non eseguire mai un semplice `pip install mediapipe`.
+
+Dove la 0.10.33 non ha una wheel (Windows o Linux su ARM, Mac Intel), esegui invece `pip uninstall mediapipe` e non installare matplotlib per esso.
+
+Su Linux, MediaPipe richiede anche le librerie di sistema GLES ed EGL. Su Debian o Ubuntu:
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+Senza di esse l'import funziona ma il face landmarker fallisce con `libGLESv2.so.2: cannot open shared object file`, e Facet ripiega sulla geometria.
+
+**Verifica.** Esegui `python facet.py --doctor` (Docker: `docker compose exec -u facet facet python facet.py --doctor`) e leggi la riga `MediaPipe runtime`:
+
+- `[OK]`: il face landmarker si carica. Se il pacchetto del modello non è ancora scaricato, la riga dice che la libreria nativa si carica e che il pacchetto segue al primo passaggio sui volti.
+- `[!!]`: MediaPipe è installato ma non può funzionare, oppure è più recente della versione fissata 0.10.33 e quindi non è accertato che non invii statistiche d'uso. La riga dice di quale caso si tratta e indica la soluzione.
+- info: MediaPipe non è installato, oppure `face_detection.blendshapes.enabled` è `false` (una versione più recente riceve comunque `[!!]`).
+
+La riga `MediaPipe face_landmarker` accanto alle licenze dei modelli controlla solo la licenza. Non carica nulla.
 
 ### Pacchetto modello
 
 Il pacchetto `face_landmarker.task` (~3,6 MiB, Apache-2.0) viene scaricato al primo utilizzo
 in `pretrained_models/face_landmarker.task`. Offline, scaricalo da
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 e posizionalo lì. Se il download non riesce, Facet avvisa una sola volta e usa la geometria.
 
 ### Configurazione
@@ -323,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni.
+Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui lo stesso comando dopo un'estrazione, oppure `--refill-face-thumbnails-incremental` per le miniature mancanti. `--refill-face-thumbnails-force` ricomincia da capo; un volto la cui foto non è leggibile mantiene la miniatura attuale. Un file RAW nettamente più piccolo rispetto alla scansione, per esempio una copia interrotta, conta come non leggibile.
+
+`--extract-faces-gpu-force` sostituisce i volti di una foto, in un'unica transazione, solo dopo che il suo nuovo rilevamento è riuscito, anche quando non trova alcun volto. Un'esecuzione fermata lascia quindi ogni foto con i volti vecchi o con quelli nuovi; rieseguendolo si riparte dalla prima foto. Una foto che non si può leggere o analizzare (unità scollegata, file danneggiato, un RAW troncato come sopra, una decodifica completamente nera) mantiene i suoi volti e viene contata e nominata al termine dell'esecuzione. Le foto che Facet ha cestinato o spostato, o che sono contrassegnate come mancanti, vengono escluse e mantengono i loro volti.
 
 ## Schema del database
 
@@ -454,7 +481,7 @@ AdaFace (miglior raggruppamento dei volti sfocati o spontanei) **non è ancora i
   - `--cluster-faces-force` azzera ogni assegnazione di volto ed elimina tutte le persone, comprese quelle con nome, qualunque sia il modello.
   - Per portare una libreria sul modello attivo, esegui `--extract-faces-gpu-force` (estrattore permissivo in modalità commerciale; le persone con nome vengono conservate), poi `--cluster-faces-incremental`.
 - **Avvisi.** Una scansione avvisa quando i volti salvati usano un modello diverso da quello attivo, e anche `--doctor` lo segnala. In modalità commerciale `--doctor` elenca ciò che una scansione carica davvero (YuNet, SFace, Q-ReAlign, più OFIQ quando `python-ofiq` è installato). Su CUDA, una scansione avvisa una sola volta quando InsightFace gira sulla CPU; vedi la sezione ONNX Runtime di `--doctor` e [Installazione › ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti).
-- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. Un'esecuzione interrotta riprende all'estrazione successiva. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome.
+- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome.
 - **Sconosciuto non è zero.** Senza MediaPipe l'analizzatore permissivo non può misurare occhi, sorriso e ammiccamenti, quindi sono salvati come NULL; i filtri e le penalità di ammiccamento trattano NULL come «non è un ammiccamento». Se la passata sui volti di una foto fallisce, `face_count`, `face_ratio` e `is_group_portrait` sono NULL e i suoi volti salvati vengono mantenuti; il punteggio la tratta come senza volti finché non viene riscansionata.
 
 ## Risoluzione dei problemi

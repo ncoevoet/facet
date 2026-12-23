@@ -2,9 +2,26 @@
 
 > 🌐 [English](../COMMANDS.md) · [Français](../fr/COMMANDS.md) · [Deutsch](../de/COMMANDS.md) · **Italiano** · [Español](../es/COMMANDS.md) · [Português](../pt/COMMANDS.md) · [简体中文](../zh/COMMANDS.md)
 
-[Scansione](#scansione) · [Anteprima ed esportazione](#anteprima-ed-esportazione) · [Operazioni di ricalcolo](#operazioni-di-ricalcolo) · [Riconoscimento facciale](#riconoscimento-facciale) · [Gestione delle miniature](#gestione-delle-miniature) · [Diagnostica](#diagnostica) · [Informazioni sui modelli](#informazioni-sui-modelli) · [Ottimizzazione dei pesi](#ottimizzazione-dei-pesi-confronto-a-coppie) · [Configurazione](#configurazione) · [Tagging](#tagging) · [Validazione del database](#validazione-del-database) · [Manutenzione del database](#manutenzione-del-database) · [Visualizzatore web](#visualizzatore-web) · [Flussi di lavoro comuni](#flussi-di-lavoro-comuni)
+[Codici di uscita](#codici-di-uscita) · [Scansione](#scansione) · [Anteprima ed esportazione](#anteprima-ed-esportazione) · [Operazioni di ricalcolo](#operazioni-di-ricalcolo) · [Riconoscimento facciale](#riconoscimento-facciale) · [Gestione delle miniature](#gestione-delle-miniature) · [Diagnostica](#diagnostica) · [Informazioni sui modelli](#informazioni-sui-modelli) · [Ottimizzazione dei pesi](#ottimizzazione-dei-pesi-confronto-a-coppie) · [Configurazione](#configurazione) · [Tagging](#tagging) · [Validazione del database](#validazione-del-database) · [Manutenzione del database](#manutenzione-del-database) · [Visualizzatore web](#visualizzatore-web) · [Flussi di lavoro comuni](#flussi-di-lavoro-comuni)
 
 > Tag dei requisiti usati di seguito: `[GPU]` · `[8gb/12gb/16gb/24gb]` / `[12gb/16gb/24gb]` / `[24gb]` (profilo VRAM). Vedi la [matrice delle funzionalità](INSTALLATION.md#requisiti-delle-funzionalità).
+
+> **Usi Docker?** Ogni comando `python facet.py …` e `python database.py …` qui sotto diventa `docker compose exec -u facet facet python facet.py …`. Indica i percorsi come li vede il container (`/data/photos/...`), non il percorso dell'host. Vedi [Comandi di uso quotidiano](INSTALLATION.md#comandi-di-uso-quotidiano).
+
+## Codici di uscita
+
+I supervisori devono interpretare lo stato insieme al comando eseguito.
+
+| Codice | Significato |
+|------|---------|
+| `0` | Successo, inclusa una scansione senza nulla di nuovo da elaborare. |
+| `1` | Un errore di prerequisito o di esecuzione, incluso un file di blocco inutilizzabile. |
+| `2` | Argomenti non validi rifiutati dal parser della riga di comando, oppure un piano di ripetizione non valido. Per `validate_db.py --auto-fix`, una riparazione è fallita. |
+| `3` | Con `--copy-keepers`, una copia è fallita o ogni foto da conservare è stata saltata, anche in anteprima. Con `validate_db.py`, restano dei problemi. |
+| `4` | La scansione aveva foto da elaborare ma non ne ha salvata nessuna: ogni file è fallito o un modello richiesto non è mai stato caricato. Una scansione il cui thread GPU è morto, o un `--pass` che la licenza commerciale rifiuta, termina invece con `1`. |
+| `5` | La scansione non ha potuto leggere nessuna delle radici indicate. |
+| `75` | Un altro lavoro tiene il blocco della libreria. Riprova più tardi. |
+| `130` | Una scansione, un aggiornamento delle miniature o uno scambio di stack Immich è stato interrotto. |
 
 ## Scansione
 
@@ -28,18 +45,31 @@
 | `python facet.py --resume` | Riprende l'ultima scansione interrotta, fallita o terminata in modo anomalo |
 | `python facet.py --retry-failed` | Rielabora i file falliti nell'ultima scansione (`--retry-failed all` per ogni esecuzione) |
 | `python facet.py /path --force-since 2026-01-01` | Come `--force`, solo per le foto scansionate l'ultima volta prima della data |
-| `python facet.py /path --watch` | Riscansiona quando compaiono nuove foto (richiede `pip install watchdog`; `--watch-debounce N`, predefinito 30s) |
+| `python facet.py /path --watch` | Riscansiona quando compaiono nuove foto, dopo 30 s di quiete (`--watch-debounce N`). Elenca anche le cartelle ogni 600 s per trovare le foto scritte da un altro computer (`--watch-poll N`, `0` = disattivato). `pip install watchdog` per accorgersi subito delle modifiche locali |
 | `python facet.py /path --force-low-space` | Salta il controllo dello spazio libero prima della scansione |
+| `python facet.py /path --force-library-lock` | Esegue anche se un altro lavoro tiene il blocco della libreria. Non sicuro: due lavori che scrivono insieme possono perdere risultati |
 
-**`--resume`** recupera anche una scansione terminata da un crash, da memoria esaurita o da un'interruzione di corrente: un'esecuzione ancora contrassegnata come `running` il cui heartbeat è più vecchio di `processing.scan_stale_seconds` (predefinito 120). Riutilizza le directory di quell'esecuzione. Con `--force`, salta i file già rivalutati dall'inizio dell'esecuzione. Rifiuta di partire se un'altra scansione sembra attiva.
+Durante un’importazione continua, un percorso stabile da un intervallo intero può avviare una scansione dopo quattro intervalli (120 secondi per impostazione predefinita). Una scansione avviata da modifiche e non riuscita viene ritentata, senza nuovi eventi, dopo uno e poi due intervalli, fino al limite di tre errori. Ogni foto ancora in attesa all’avvio di una scansione ne è esclusa e viene scansionata più tardi; vale anche per la scansione iniziale e i suoi nuovi tentativi. Una scansione iniziale non riuscita viene ritentata allo stesso modo e mantiene le opzioni iniziali, incluso `--force`.
+
+**`--resume`** recupera anche una scansione terminata da un crash, da memoria esaurita o da un'interruzione di corrente: un'esecuzione ancora contrassegnata come `running` il cui heartbeat è più vecchio di `processing.scan_stale_seconds` (predefinito 120). Riutilizza le directory di quell'esecuzione. Con `--force`, salta i file già rivalutati dall'inizio dell'esecuzione (con `--pass`, solo le foto aggiunte da quell'esecuzione). Rifiuta di partire se un'altra scansione sembra attiva.
+
+Senza percorsi espliciti, `--resume` ignora le esecuzioni senza directory di scansione riutilizzabili, inclusi i tentativi basati su elenchi di lavoro. Se non resta alcuna scansione di directory da riprendere, specifica le directory oppure usa `--retry-failed` per riprovare sui singoli file.
+
+**Codici di uscita per i supervisori.** `0` significa che la scansione è stata eseguita (o non ha trovato nulla di nuovo); `4` che aveva foto da elaborare e non ne ha salvata nessuna; `5` che non ha mai visto la libreria — ogni radice di scansione è assente o illeggibile (un mount di rete morto), così una scansione pianificata fallisce in modo evidente invece di riportare «nessun nuovo file»; `1` copre anche il crash del thread di scoring a metà passata — le foto che non ha raggiunto sono registrate come fallimenti di scansione; `--retry-failed` le completa; `75` che il blocco della libreria è tenuto da un altro lavoro. `--watch` non considera `4` né un successo né un errore, e ogni altro codice di uscita diverso da zero tranne `75` conta per il limite di errori consecutivi oltre il quale rinuncia. Una scansione avviata da modifiche che supera il generoso limite di 6 ore viene terminata e conta come un fallimento, così un sottoprocesso bloccato non può impedire alla sorveglianza di rinunciare; la scansione iniziale ne è esente, perché una prima sorveglianza su una libreria grande (o un `--force` iniziale) dura legittimamente di più. `--watch` inoltra `--force-since`, `--single-pass` e `--pass` a ogni scansione che avvia, e `--force` solo alla scansione iniziale (forzare ogni scansione attivata da una modifica rivaluterebbe ogni volta l'intera libreria); le liste di lavoro una tantum `--retry-failed` e `--retry-plan` sono rifiutate con `--watch`, che richiede inoltre almeno un percorso da osservare. Gli errori di risoluzione dei percorsi o di permesso rendono indisponibile solo la radice interessata. Se la scansione iniziale di sorveglianza trova il blocco occupato, riprova dopo l’intervallo di debounce senza attendere eventi sui file e mantiene le opzioni iniziali, incluso `--force`; le scansioni successive attivate dagli eventi restano incrementali.
+
+La modalità di sorveglianza si accorge delle nuove foto in due modi. Con il pacchetto opzionale `watchdog`, il sistema segnala ogni modifica appena avviene. Un’unità di rete (SMB, NFS o un’unità Windows in WSL) non segnala ciò che scrive un altro computer, perciò la sorveglianza elenca anche le cartelle ogni 10 minuti: una foto del genere viene trovata entro questo tempo. Ogni nuova foto viene scansionata quando dimensione e data non sono più cambiate per il periodo di quiete. `--watch-poll SECONDS` cambia l’intervallo; `0` disattiva l’elenco e richiede `watchdog`. Un intervallo breve interroga più spesso il server e può tenere sveglio un disco a riposo.
+
+Senza `watchdog`, come nell’immagine Docker, la sorveglianza funziona solo con l’elenco e lo segnala all’avvio. Se una cartella non si può sorvegliare (per esempio per il limite inotify del sistema) o la sua sorveglianza si interrompe in seguito, ne viene indicato il percorso e subentra l’elenco; con `--watch-poll 0`, riavvia la sorveglianza per sorvegliare di nuovo quella cartella. L’elenco riprende anche una cartella che sparisce e poi ritorna, e le sue vecchie foto non contano come nuove; una nuova foto sfuggita nel frattempo viene letta dalla prossima scansione che parte. Una foto ancora in fase di copia all’avvio conta come già presente, quindi la prima scansione può leggerla incompleta. Un’unità di rete che si blocca ferma tutte le cartelle finché non risponde. La sorveglianza termina con il codice `1` se all’avvio nessuna cartella è leggibile; con `--watch-poll 0`, anche quando non resta nessuna cartella sorvegliata.
 
 ### Registrazione delle scansioni
 
-Facet registra ogni scansione (stato, modalità, directory, contatori) e ogni errore per singolo file. Ctrl+C contrassegna l'esecuzione come `interrupted`, così `--resume` può riprenderla. Una scansione interrotta termina con codice di uscita 130. I file falliti vengono elencati e ritentati solo con `--retry-failed`. Il visualizzatore mostra l'avanzamento della scansione dalle righe `@FACET_PROGRESS` della CLI. Una scansione che non ha salvato nessuna foto termina con il codice 4 (tutti i file sono falliti, per esempio perché un modello richiesto non si è caricato); una scansione senza nulla da fare termina con 0, e `--watch` continua a osservare dopo un codice 4. Una scansione saltata perché un altro lavoro tiene il blocco della libreria termina con il codice 75; `--watch` non la conta come errore e riprova il lotto dopo il successivo periodo di quiete. Dopo 3 scansioni fallite consecutive, inclusa quella iniziale, `--watch` si ferma e termina con il codice 1.
+Facet registra ogni scansione (stato, modalità, directory, contatori) e ogni errore per singolo file. Ctrl+C contrassegna l'esecuzione come `interrupted`, così `--resume` può riprenderla. Una scansione interrotta termina con codice di uscita 130. I file falliti vengono elencati e ritentati solo con `--retry-failed`. Se una scansione completa successiva salva una di queste foto, la foto esce dall'elenco al termine della scansione. Il visualizzatore mostra l'avanzamento della scansione dalle righe `@FACET_PROGRESS` della CLI. Una scansione che non ha salvato nessuna foto termina con il codice 4 (tutti i file sono falliti, per esempio perché un modello richiesto non si è caricato); una scansione senza nulla da fare termina con 0 a meno che ogni radice di scansione sia assente o illeggibile (codice 5, vedi sopra), e `--watch` continua a osservare dopo un codice 4. Una scansione saltata perché un altro lavoro tiene il blocco della libreria termina con il codice 75; `--watch` non la conta come errore e riprova il lotto dopo il successivo periodo di quiete. Dopo 3 scansioni fallite consecutive, inclusa quella iniziale, `--watch` si ferma e termina con il codice 1.
+
+**Quando una scansione si ferma dopo aver salvato le foto.** I passi sull'intera libreria (raffiche, bracketing e panorami, tag, momenti, junk, vettori) vengono eseguiti dopo l'ultima foto. Se una scansione viene fermata o si blocca prima che siano finiti, la scansione successiva li esegue, anche se non trova foto nuove o non riesce a salvarne nessuna (in tal caso termina comunque con il codice `4`). Quell'esecuzione compare come `post-scan` nelle scansioni registrate del visualizzatore. Se quell'esecuzione stessa fallisce (codice 1) o va in crash, le scansioni successive che non salvano nessuna foto nuova registrano solo un avviso: correggi la causa, poi esegui una volta `python facet.py <cartelle> --resume`. Anche una scansione che salva foto nuove esegue i passi. `--dry-run`, `--ai-edit` e la ripetizione dei file non riusciti dal visualizzatore non li eseguono mai.
 
 ### Modalità di elaborazione
 
-**Multi-pass (predefinita):** rileva la VRAM e carica i modelli uno alla volta. Ogni passaggio carica il proprio modello, elabora tutte le foto, poi lo scarica, così i modelli di alta qualità funzionano anche con VRAM limitata.
+**Multi-pass (predefinita):** rileva la VRAM e carica i modelli uno alla volta. Ogni passaggio carica il proprio modello, elabora tutte le foto, poi lo scarica, così i modelli di alta qualità funzionano anche con VRAM limitata. Su una GPU CUDA con abbastanza memoria libera, i piccoli modelli come InsightFace restano caricati tra un blocco e l'altro (`keep_loaded`, vedi [CONFIGURATION.md](CONFIGURATION.md)).
 
 **Single-pass (`--single-pass`):** carica tutti i modelli in una volta. Più veloce, ma richiede più VRAM.
 
@@ -66,7 +96,7 @@ Facet registra ogni scansione (stato, modalità, directory, contatori) e ogni er
 
 Le misure multi-pass usano orologi monotoni. Il tempo EXIF del lotto sono i secondi di esecuzione di exiftool, per lo più su un thread in background che legge l'EXIF del blocco successivo mentre si elabora quello corrente (il blocco 0 e i percorsi che il precaricamento ha mancato si leggono in modo sincrono), quindi non fa parte della decodifica; l'attesa EXIF è il tempo in cui la decodifica è rimasta bloccata a raccogliere l'EXIF, una parte della decodifica contata anche nei secondi EXIF del lotto. La somma dei secondi di lavoro dei fallback è inclusa nella decodifica; i fallback paralleli possono sovrapporsi. Aggregazione e salvataggio sono intervalli separati del thread di scansione; il salvataggio comprende preparazione e commit. Una scansione completa crea la miniatura di ogni foto dove la decodifica, con una sola apertura del file (un RAW si apre una volta), quindi il tempo delle miniature è in secondi-worker del pool di decodifica (ridimensionamento e codifica JPEG), non un intervallo del thread di scansione, e la lettura dell'anteprima incorporata, prima eseguita sul thread di scansione, fa ora parte della decodifica. I passaggi limitati saltano aggregazione e miniature fotografiche. Sovrapposizione decodifica/modelli e ricostruzioni annidate restano invariate: non sommare tutti i timer né interpretare i secondi di lavoro EXIF come percentuale del tempo totale. Il passaggio singolo è escluso. Per una baseline, analizzare una copia fissa di 500 RAW/JPEG in un database temporaneo e conservare riepilogo, revisione, profilo, worker, dimensione dei blocchi, archiviazione e condizioni cache. Ripetere nelle stesse condizioni. Nessuna raccolta di riferimento o benchmark prima/dopo disponibile; nessun aumento di velocità dichiarato.
 
-Il riepilogo della scansione stampa anche i secondi per modello (inferenza e caricamento del modello per i caricamenti non avvenuti accanto alla decodifica; quelli sovrapposti sono elencati a parte) e un blocco `Stages`: una riga `busy / wait / occupancy` per il thread di scansione (`scan`, somma delle sue fasi seriali, già nel dettaglio dei tempi, più la sua unica attesa, sulla decodifica) e una per fase del pool di decodifica (`decode` è il caricamento dell'immagine, inclusa la lettura dell'anteprima incorporata di un RAW, `thumbnail` il ridimensionamento e la codifica JPEG della miniatura memorizzata, `analyze` il resto del lavoro di una foto, `exif_fallback` ed `exif_batch`, le chiamate batch a exiftool, eseguite accanto al blocco precedente), seguite dal tempo che nessun timer copre. Le fasi del pool sono in secondi-worker, quindi l'occupazione è secondi-worker diviso dimensione del pool per tempo di decodifica, tranne `exif_batch`, la cui occupazione è i suoi secondi di exiftool divisi per il tempo dell'intera scansione. Una scansione completata con `facet.py` registra inoltre una riga `Post-scan <step>: N.Ns` per ogni passo successivo e, prima di un eventuale `--auto-cull`, una riga `Process wall:` che suddivide l'intero processo in avvio, punteggio, post-scansione e altro; nessuna viene stampata senza nuovi file, con `--dry-run`, o se la scansione è interrotta o fallisce. Sono solo misure; non cambiano nulla di ciò che la scansione valuta.
+Il riepilogo della scansione stampa anche i secondi per modello (inferenza e caricamento del modello per i caricamenti non avvenuti accanto alla decodifica; quelli sovrapposti sono elencati a parte) e un blocco `Stages`: una riga `busy / wait / occupancy` per il thread di scansione (`scan`, somma delle sue fasi seriali, già nel dettaglio dei tempi, più la sua unica attesa, sulla decodifica) e una per fase del pool di decodifica (`decode` è il caricamento dell'immagine, inclusa la lettura dell'anteprima incorporata di un RAW, `thumbnail` il ridimensionamento e la codifica JPEG della miniatura memorizzata, `analyze` il resto del lavoro di una foto, `exif_fallback` ed `exif_batch`, le chiamate batch a exiftool, eseguite accanto al blocco precedente), seguite dal tempo che nessun timer copre. Le fasi del pool sono in secondi-worker, quindi l'occupazione è secondi-worker diviso dimensione del pool per tempo di decodifica, tranne `exif_batch`, la cui occupazione è i suoi secondi di exiftool divisi per il tempo dell'intera scansione. `facet.py` registra inoltre una riga `Post-scan <step>: N.Ns` per ogni passo successivo completato, anche se poi l'esecuzione viene interrotta o fallisce, e, una volta finita l'intera post-scansione e prima di un eventuale `--auto-cull`, una riga `Process wall:` che suddivide l'intero processo in avvio, punteggio, post-scansione e altro. Sono solo misure; non cambiano nulla di ciò che la scansione valuta.
 
 Su una GPU CUDA, appena un chunk è decodificato, lo stesso worker di decodifica inizia con le prime foto del chunk successivo mentre girano i modelli del chunk corrente, quante ne consentono la memoria libera, il margine di commit di Windows e la soglia di crescita del monitor di memoria (nessuna per il primo chunk, con la regolazione automatica attiva dopo un chunk più breve dell'intervallo del monitor di memoria, o con `keep_in_ram: "never"`; la cache RAM tiene i modelli che terrebbe senza la decodifica anticipata). I confini del chunk non cambiano e le foto restanti vengono decodificate come prima; la regolazione automatica riceve i byte trattenuti dalla decodifica anticipata e li sottrae dalle letture su cui decide, quindi vicino alla soglia di crescita un passo di crescita può arrivare un chunk dopo. Una foto la cui decodifica anticipata è fallita (un caricamento fallito, memoria esaurita inclusa) viene decodificata di nuovo una volta all'inizio del suo chunk e viene segnalata solo se fallisce anche allora; una foto la cui decodifica anticipata ha sollevato un errore di timeout viene segnalata una volta e non viene decodificata di nuovo (una decodifica RAW abbandonata dal loader per timeout conta come tale). L'EXIF del chunk viene letto all'inizio di questo, come senza di essa. `Decode-ahead: X photos in Y chunks (Z re-decoded)` nel riepilogo, stampato solo quando è stata avviata una decodifica anticipata, indica quante sono state decodificate così. Il loro tempo di decodifica si sovrappone all'inferenza del chunk precedente, quindi `Decode wall` non è più parte dell'attesa del thread di scansione (quella è `I/O wait`). I risultati sono identici.
 
@@ -101,6 +131,8 @@ Su una GPU CUDA, appena un chunk è decodificato, lo stesso worker di decodifica
 | `python facet.py --export-sidecars --user alice` | Modalità multiutente: esporta valutazioni e Conserva/Rifiuta di Alice, per le foto che può vedere |
 | `python facet.py --export-sidecars --embed-originals` | Scrive i metadati anche **dentro** gli originali JPEG/HEIC/TIFF/PNG/DNG |
 | `python facet.py --export-sidecars --score-to-stars` | Imposta `xmp:Rating` dal punteggio per le foto che non hai valutato |
+
+Se un sidecar XMP selezionato scompare o cambia durante la lettura, l’importazione salta quella foto e prosegue. Ripeti l’importazione quando il sidecar è stabile.
 
 **Dry run.** Su `12gb`/`16gb`/`24gb` la colonna estetica mostra `n/a`, perché TOPIQ viene eseguito solo in una scansione reale (la modalità commerciale mostra il punteggio Q-ReAlign). L'aggregato la conta come un 5,0 neutro.
 
@@ -173,10 +205,11 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --discover-moments` | Propone un vocabolario di momenti dalle tue didascalie in `scoring_config.discovered.json` |
 | `python facet.py --detect-junk` | Segnala screenshot, documenti, ricevute, meme e diapositive (eseguito dopo ogni scansione) |
 | `python facet.py --recompute-junk` | Rivaluta `junk_kind` per l'intera libreria |
-| `python facet.py --recompute-saliency` | `[GPU]` Ricalcola la salienza del soggetto dalle miniature memorizzate; `--force` rifà tutto |
-| `python facet.py --recompute-composition-cpu` | Ricalcola la composizione, basata su regole (CPU, qualsiasi profilo) |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` Ricalcola la composizione con SAMP-Net |
-| `python facet.py --recompute-iqa` | `[GPU]` Riempie i punteggi mancanti di TOPIQ IAA, NR-Face e LIQE dalle miniature memorizzate. Attivo su ogni profilo; su CPU (`legacy`) è molto più lento. Elabora per lotti, quindi la memoria resta stabile sulle librerie grandi; si può interrompere e rieseguire in sicurezza. |
+| `python facet.py --recompute-saliency [percorsi]` | `[GPU]` Ricalcola la salienza del soggetto dalle miniature memorizzate; `--force` rifà tutto. I percorsi (file o cartelle) limitano il ricalcolo alle foto memorizzate al loro interno |
+| `python facet.py --recompute-composition-cpu` | Ricalcola il punteggio di composizione, le linee guida e i punti di forza di ogni foto dalle miniature memorizzate, basato su regole (CPU, qualsiasi profilo). **Sostituisce i punteggi di composizione di SAMP-Net**; `--recompute-composition-gpu` li ripristina |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` Ricalcola il punteggio e lo schema di composizione di ogni foto con SAMP-Net dalle miniature memorizzate; funziona anche sulla CPU, più lentamente. Le linee guida e i punti di forza restano invariati |
+| `python facet.py --backfill-composition` | Completa i valori di composizione mancanti dalle miniature memorizzate; un valore misurato da una scansione non viene mai sostituito. Viene eseguito in `--upgrade-db` |
+| `python facet.py --recompute-iqa` | `[GPU]` Riempie i punteggi mancanti di TOPIQ IAA, NR-Face e LIQE dalle miniature memorizzate. Attivo su ogni profilo; su CPU (`legacy`) è molto più lento. Elabora per lotti, quindi la memoria resta stabile sulle librerie grandi; si può interrompere e rieseguire in sicurezza. Riempie anche Q-ReAlign quando [`iqa_extended.qrealign` è attivo](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Legge il testo presente nell'immagine in `ocr_text` perché la ricerca lo trovi (opzionale, vedi nota) |
 | `python facet.py --recompute-text` | Riesegue l'OCR sull'intera libreria |
 | `python facet.py --recompute-colors` | Estrae tonalità dominante e temperatura caldo/freddo in `dominant_hue` / `color_temp` (CPU, veloce) |
@@ -198,6 +231,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --rescan-gps` | Riestrae il GPS EXIF per tutte le foto (sovrascrive); salta le posizioni impostate nel visualizzatore |
 | `python facet.py --recompute-embeddings` | Ricalcola gli embedding CLIP/SigLIP per tutte le foto (necessario dopo un cambio di modello) |
 | `python facet.py --score-topiq` | `[GPU]` Ricalcola `topiq_score` per ogni foto con una miniatura (sovrascrive) |
+| `python facet.py --backfill-exif-meta` | Rilegge con exiftool dimensione del file, compensazione dell'esposizione, flash, bilanciamento del bianco, modalità di misurazione, artista e copyright per le foto la cui dimensione del file è ancora vuota, senza ricalcolare i punteggi. Richiede exiftool; riprendibile (commit ogni 500 foto); i file che exiftool non riesce a leggere restano vuoti e vengono contati (vedi `python database.py --cleanup-missing-photos`) |
 | `python facet.py --backfill-focal-35mm` | Riempie la lunghezza focale equivalente a 35mm dall'EXIF dove manca |
 | `python facet.py --backfill-clipping` | Deriva le percentuali di clipping per canale dagli istogrammi memorizzati (riprendibile) |
 | `python facet.py --recompute-silhouette` | Ricalcola `is_silhouette` con la regola basata sul volto (vedi nota) |
@@ -208,7 +242,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --compute-recommendations --apply-recommendations` | Applica automaticamente le correzioni dei punteggi |
 | `python facet.py --compute-recommendations --simulate` | Visualizza in anteprima le modifiche previste |
 
-**`--dry-run`** non ha un'anteprima per questi comandi che riscrivono il database: ognuno lo rifiuta con codice di uscita 2 invece di scrivere comunque: `--backfill-clipping`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.
+**`--dry-run`** non ha un'anteprima per questi comandi che riscrivono il database: ognuno lo rifiuta con codice di uscita 2 invece di scrivere comunque: `--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.
 
 **`--recompute-average`** non conserva alcuno snapshot: per annullare, ripristina uno snapshot dei pesi e ricalcola. Dopo l'aggiornamento dalla 1.20 o da una versione precedente, esegui prima `--recompute-silhouette`, poi `--recompute-average` due volte. La prima passata memorizza i nuovi percentili, quindi la seconda cambia ancora alcune righe.
 
@@ -226,7 +260,9 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 
 **`--detect-sequences`** trova i bracketing di esposizione dagli EXIF, poi i panorami dalla geometria delle miniature, e porta lo scatto principale di ogni raffica sulla sua esposizione di base. Viene eseguito anche in `--upgrade-db`. Le viste di selezione **Bracketing di esposizione** / **Panorami** / **Panorami HDR** del visualizzatore e gli interruttori `hide_brackets` / `hide_panoramas` non fanno nulla finché non è stato eseguito. Ogni esecuzione rietichetta l'intera libreria, quindi rilanciarlo (o `--detect-panoramas`) sceglie un nuovo fotogramma rappresentativo dopo che hai selezionato il vecchio.
 
-**`--upgrade-db`** migra lo schema ed esegue: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. È sicuro da rieseguire e salta i passaggi pesanti come le didascalie. Raddrizza anche le miniature HEIF lasciate di lato da pillow-heif 1.6, insieme ai loro volti; i file originali non vengono mai scritti. I file HEIF che non riesce a leggere vengono ritentati all'esecuzione successiva.
+**`--upgrade-db`** migra lo schema ed esegue: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. È sicuro da rieseguire, non sostituisce mai un valore di composizione misurato da una scansione e salta i passaggi pesanti come le didascalie. Raddrizza anche le miniature HEIF lasciate di lato da pillow-heif 1.6, insieme ai loro volti, e ne ricalcola la composizione con regole semplici (`--recompute-composition-gpu` ripristina quella di SAMP-Net); i file originali non vengono mai scritti. I file HEIF che non riesce a leggere vengono ritentati all'esecuzione successiva.
+
+**`--recompute-composition-cpu`** sostituisce i punteggi di SAMP-Net con regole semplici che seguono meno bene i giudizi delle persone. In una libreria valutata con SAMP-Net, usa `--recompute-composition-gpu`.
 
 **`--recompute-silhouette`** legge solo il database, conferma a lotti e rispetta `--dry-run`.
 
@@ -279,11 +315,13 @@ Quando un modello non riesce a valutare una foto:
 - **Posizionamento del soggetto**: punteggio della regola dei terzi per il centroide del soggetto.
 - **Separazione dallo sfondo**: contrasto dei bordi tra soggetto e sfondo (qualità del bokeh).
 
-La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Su CUDA la dimensione del batch segue la VRAM libera (circa 2,4 GiB per immagine a 1024 px, da 1 a 8 immagini) e si dimezza dopo un errore di memoria esaurita.
+La salienza gira su ogni profilo; `legacy` la esegue su CPU, più lentamente. `--recompute-saliency` funziona con il volume della libreria offline ed è riprendibile. Le schede grafiche (CUDA) e la CPU elaborano una foto alla volta: su una scheda da 16 GB, su 96 foto, una alla volta ha richiesto 0,21 s per foto con un picco di 2,32 GiB di VRAM riservata, quattro alla volta 0,20 s con 8,06 GiB. I computer Apple ne elaborano al massimo due; se la memoria non basta per una coppia, le sue foto vengono rielaborate una alla volta.
+
+**Senza scheda grafica**, su un PC x86-64 con Windows o Linux, AVX2 e Python 3.11 o successivo, il modello gira con OpenVINO (`requirements.cpu.txt`, incluso in ogni installazione per CPU). La prima esecuzione lo converte una sola volta (al massimo circa 20 secondi sul PC citato sotto; Facet usa allora fino a 4,7 GiB di memoria in totale) e conserva la copia (467 MB) in `pretrained_models/openvino`; una nuova revisione del modello o una nuova versione di OpenVINO o PyTorch lo converte di nuovo. Su un Ryzen 5 7600X a 6 core, una foto ha richiesto 3,5 s invece di 15,0 s con PyTorch su Windows (20 foto) e 5,4 s invece di 13,2 s su Linux (WSL 2, 16 foto). Se OpenVINO manca o segnala un errore, un avviso ne indica il motivo e il lavoro lo fa PyTorch. I Mac usano sempre PyTorch.
 
 - **Una foto fallita** viene registrata come ERROR e non viene scritto nulla. Una foto mai valutata resta NULL e viene ripresa dal successivo `--recompute-saliency`; una che aveva già la salienza mantiene i suoi valori, anche con `--recompute-saliency --force`. Una nuova scansione completa (ad esempio `python facet.py --force`) memorizza NULL per essa.
 - **Una foto senza soggetto** memorizza NULL per nitidezza, posizionamento e separazione, prominenza 0.0 e un `subject_bbox` NULL (e `power_point_score` NULL dal passaggio di composizione). È un risultato definitivo; non viene misurata di nuovo.
-- **Le righe più vecchie** memorizzavano invece un 5.0 neutro. `--recompute-saliency` e `--recompute-composition-cpu` le riscrivono. `--recompute-saliency` riprende anche le foto valutate prima che esistesse `subject_bbox`.
+- **Le righe più vecchie** memorizzavano invece un 5.0 neutro. `--recompute-saliency` le riscrive, e `--backfill-composition` cancella quello dei punti di forza, tranne in una foto aggiornata nel frattempo da un'esecuzione con `--pass`: lo mantiene fino a una nuova scansione completa. `--recompute-saliency` riprende anche le foto valutate prima che esistesse `subject_bbox`.
 - Una metrica facoltativa NULL è esclusa dall'aggregato e il suo peso viene redistribuito alle metriche presenti; solo se mancano tutte, l'aggregato usa il valore neutro 5.0. Vedi [Sistema di punteggio](SCORING.md).
 
 ### Modelli di tagging
@@ -298,7 +336,7 @@ Il modello di tagging dipende dal profilo VRAM:
 | `16gb` | Qwen3.5-2B | Modello multimodale per il tagging delle scene. |
 | `24gb` | Qwen3.5-4B | Modello multimodale più grande. |
 
-Tutti i tagger mappano l'output sul vocabolario di tag configurato. Usa `--recompute-tags` per riassegnare i tag con il modello del profilo, o `--recompute-tags-vlm` per il VLM.
+Tutti i tagger mappano l'output sul vocabolario di tag configurato. Una parola del VLM esterna al vocabolario diventa un tag solo se è quel tag scritto diversamente (separatori, singolare/plurale); altrimenti resta com'è, o viene scartata se è l'intestazione del prompt «weather» o «other». Usa `--recompute-tags` per riassegnare i tag con il modello del profilo, o `--recompute-tags-vlm` per il VLM.
 
 **Quando vengono scritti i tag.** Sui profili a similarità CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il passaggio VLM non è pianificato), una scansione multi-pass assegna i tag durante il passaggio degli embedding, quindi categoria e aggregato della scansione li usano già. Un'esecuzione con un solo `--pass` (per esempio `--pass embeddings`) non scrive tag. `--pass tags` su un profilo CLIP si ferma e rimanda a `--recompute-tags`. Le righe esistenti mantengono la loro categoria fino a `--recompute-average`.
 
@@ -318,14 +356,14 @@ Gli embedding alimentano il tagging, il rilevamento dei duplicati, la ricerca di
 | Comando | Descrizione |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Estrae i volti per le nuove foto (GPU, parallelo) |
-| `python facet.py --extract-faces-gpu-force` | Elimina tutti i volti e li riestrae (GPU; le persone con nome vengono conservate; estrattore permissivo in modalità commerciale) |
+| `python facet.py --extract-faces-gpu-force` | Riestrae i volti di tutte le foto; quelli di una foto vengono sostituiti solo quando il suo nuovo rilevamento è riuscito (GPU; le persone con nome vengono conservate; estrattore permissivo in modalità commerciale) |
 | `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserva tutte le persone (CPU) |
 | `python facet.py --cluster-faces-incremental-named` | Clustering, conserva solo le persone con nome (CPU) |
 | `python facet.py --cluster-faces-force` | Riclustering completo, elimina tutte le persone (CPU) |
 | `python facet.py --suggest-person-merges` | Suggerisce possibili unioni di persone |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Usa una soglia più rigorosa |
 | `python facet.py --refill-face-thumbnails-incremental` | Genera le miniature dei volti mancanti (CPU, parallelo) |
-| `python facet.py --refill-face-thumbnails-force` | Rigenera TUTTE le miniature dei volti (CPU, parallelo) |
+| `python facet.py --refill-face-thumbnails-force` | Rigenera TUTTE le miniature dei volti (CPU, parallelo); un volto la cui foto non è leggibile mantiene quella attuale |
 
 ## Gestione delle miniature
 
@@ -408,7 +446,7 @@ Sola lettura. Stampa la luminanza media di ogni rendering: la luminosità automa
 
 **`--optimize-weights`** si addestra su tutte le fonti di confronto, pesate per affidabilità. I nuovi pesi vengono applicati solo se battono quelli attuali su confronti tenuti fuori (validazione incrociata a 5 fold, test di McNemar unilaterale, p < 0.05, guadagno di almeno 2 punti percentuali). L'applicazione ricentra anche il `modifiers.bonus` della categoria, così le sue foto vengono riordinate invece di salire o scendere tutte insieme. Vedi [SCORING.md](SCORING.md).
 
-**`--train-keeper`** apprende dalle coppie `source='culling'` e viene conservato solo se batte l'euristica della selezione automatica su dati tenuti fuori. Alimenta le scelte della selezione automatica e il badge "esiste una foto migliore in questo gruppo". Finché non ci sono abbastanza coppie di selezione, si usa l'euristica. Si riaddestra con lo stesso innesco di `--train-ranker`.
+**`--train-keeper`** apprende dalle coppie `source='culling'` e viene conservato solo se batte l'euristica della selezione automatica su dati tenuti fuori. Alimenta le scelte della selezione automatica e il badge "esiste una foto migliore in questo gruppo". Finché non ci sono abbastanza coppie di selezione, si usa l'euristica. Si riaddestra con lo stesso innesco di `--train-ranker`. Sia `--train-ranker` sia `--train-keeper` vengono verificati solo su foto e raffiche rimaste fuori dall'addestramento. Si fermano con "not enough choices yet" se le tue scelte coprono meno di cinque gruppi di foto separati o lasciano meno di 30 coppie da verificare; i punteggi e la head salvati in precedenza restano. Da 150 coppie in su, se coprono abbastanza foto separate per verificarlo, ogni esecuzione di `--train-ranker` sceglie anche quanto seguire da vicino le tue scelte e quanto conta l'aspetto di una foto accanto ai suoi punteggi.
 
 **`--evaluate-models SLOT`** slot: `aesthetic`, `quality`, `faces-detect`, `faces-recognize`, `faces-centroid`, `blink`, `face-quality`, `end-to-end`, `weights`.
 
@@ -431,6 +469,13 @@ Quale file viene letto:
 4. Altrimenti il file accanto all'installazione. Se manca, si applicano i valori predefiniti forniti.
 
 Un percorso indicato da `--config` o `FACET_CONFIG` che non esiste è un errore, non "usa i valori predefiniti". Il visualizzatore registra il percorso mancante e rifiuta di avviarsi in modalità aperta.
+
+Variabili d'ambiente correlate:
+
+- `FACET_MODELS_DIR`: dove si trovano i pesi dei modelli scaricati automaticamente. Predefinito `<install>/pretrained_models`; impostala quando la cartella di installazione è in sola lettura.
+- `FACET_PLUGINS_DIR`: la cartella in cui si cercano i moduli plugin. Predefinito `<install>/plugins`.
+- `FACET_HOME`: il launcher dell'app macOS mette dati, configurazione, cache e log in questa sola cartella invece di `~/Library/Application Support/Facet`, `~/Library/Caches/Facet`, `~/Library/Logs/Facet` (per test e CI).
+- `FACET_ACCESS_KEY`: impostata dal launcher dell'app macOS. Il visualizzatore rifiuta allora ogni richiesta, tranne `/mcp`, che non porti né il cookie `facet_access` né l'intestazione `X-Facet-Access-Key` con questa chiave; aprire una volta `/api/access?access_key=<key>` imposta il cookie.
 
 > **Avviso:** `viewer.py` non legge mai un `scoring_config.json` dalla directory da cui lo avvii. Se lo avvii da una libreria e la radice dell'installazione non ha una configurazione, gira con i valori predefiniti: un `viewer.edition_password` vuoto e nessuna password del visualizzatore, quindi chiunque può navigare.
 
@@ -477,6 +522,8 @@ Su CUDA, i profili SigLIP (`12gb`, `16gb`, `24gb`) ora codificano il vocabolario
 
 Il passaggio di tagging al termine di una scansione viene saltato quando `tagging.enabled` è `false` o nessuna foto è in attesa di tag.
 
+Questo passaggio, `python facet.py --tag-untagged` e `python tag_existing.py` leggono gli embedding salvati e salvano i tag a blocchi. In caso di interruzione, i blocchi completati restano salvati. Esegui `python facet.py --tag-untagged` per elaborare le foto ancora senza tag. Se stavi sostituendo i tag esistenti con `python tag_existing.py --force`, ripeti quel comando per rietichettare tutte le foto con embedding.
+
 ## Validazione del database
 
 | Comando | Descrizione |
@@ -486,9 +533,9 @@ Il passaggio di tagging al termine di una scansione viene saltato quando `taggin
 | `python validate_db.py --report-only` | Riporta senza chiedere conferma |
 | `python validate_db.py --db custom.db` | Valida un database personalizzato |
 
-Controlli: intervalli dei punteggi, metriche dei volti, corruzione dei BLOB, dimensioni degli embedding, volti orfani, valori statistici anomali.
+Controlli: intervalli dei punteggi, metriche dei volti, corruzione dei BLOB, dimensioni degli embedding, volti orfani, righe la cui chiave esterna punta a una riga mancante, valori statistici anomali. L'esportazione del database del visualizzatore rifiuta un database con tali righe. Questo controllo elenca ognuna di queste righe e non ne elimina nessuna; solo i volti orfani, coperti anche dal controllo dei volti orfani, vengono rimossi da `--auto-fix`. La maggior parte di queste tabelle contiene valutazioni, confronti o album, che una correzione del percorso può ricollegare e un'eliminazione perderebbe.
 
-Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreria e ricontrollano i problemi prima di scrivere. La modalità interattiva attende la tua conferma iniziale prima di prendere il blocco. Una libreria occupata termina con 75; un blocco inutilizzabile con 1. `--report-only` e il rifiuto delle riparazioni non richiedono il blocco di riparazione.
+Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreria e ricontrollano i problemi prima di scrivere. La modalità interattiva attende la tua conferma iniziale prima di prendere il blocco. Una libreria occupata termina con 75; un blocco inutilizzabile con 1. `--report-only` e il rifiuto delle riparazioni non richiedono il blocco di riparazione. Per il resto, `validate_db.py` termina con 0 solo quando non è stato trovato nulla di azionabile o ogni problema è stato corretto, con 3 quando restano problemi per una persona (solo report, riparazioni rifiutate o saltate, problemi non risolvibili), e con 2 quando una riparazione di `--auto-fix` è fallita. Il codice 1 resta riservato agli errori di esecuzione. Dopo un ciclo di riparazioni riuscito, la validazione viene ripetuta mantenendo il blocco della libreria. I nuovi risultati determinano il codice 0 o 3, inclusi i problemi emersi dopo una riparazione e quelli risolti da un’altra.
 
 ## Manutenzione del database
 
@@ -502,32 +549,38 @@ Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreri
 | `python database.py --refresh-stats` | Aggiorna la cache delle statistiche |
 | `python database.py --compact-config` | Elimina da `scoring_config.json` ogni valore uguale al predefinito fornito (prende prima un backup in `0600`) |
 | `python database.py --stats-info` | Mostra lo stato e l'età della cache |
-| `python database.py --vacuum` | Recupera spazio, deframmenta |
+| `python database.py --vacuum` | Recupera spazio, deframmenta. Richiede spazio libero sull'unità del database: circa 2,2 volte la dimensione dei dati |
 | `python database.py --analyze` | Aggiorna le statistiche del pianificatore di query |
-| `python database.py --optimize` | Esegue VACUUM e ANALYZE |
+| `python database.py --optimize` | Esegue VACUUM e ANALYZE (stesso spazio libero di `--vacuum`) |
 | `python database.py --backup` | Scrive uno snapshot con data e ora, sicuro per il WAL (ne conserva `--keep N`, predefinito 3) |
 | `python database.py --export-viewer-db` | Esporta un database leggero per il visualizzatore (senza BLOB, miniature più piccole; incrementale) |
 | `python database.py --export-viewer-db --force-export` | Forza una riesportazione completa |
+| `python database.py --shrink-face-thumbnails` | Riduce i ritagli dei volti che le scansioni precedenti hanno ingrandito (`--dry-run` li conta prima) |
 | `python database.py --cleanup-orphaned-persons` | Rimuove le persone senza volti |
-| `python database.py --cleanup-missing-photos` | Rimuove le foto non più presenti su disco, con i loro tag, volti e voci degli album |
-| `python database.py --cleanup-missing-photos --dry-run` | Elenca i file mancanti senza eliminare |
+| `python database.py --cleanup-missing-photos` | Segna come sparite le foto non più presenti su disco: escono dalla galleria e dai conteggi, ma le loro righe e decisioni restano per My Taste |
+| `python database.py --cleanup-missing-photos --purge` | Elimina invece quelle foto, con i loro tag, volti, decisioni e voci degli album |
+| `python database.py --cleanup-missing-photos --dry-run` | Elenca i file mancanti senza cambiare nulla |
 | `python database.py --cleanup-missing-photos --force` | Procede anche quando ogni foto sembra mancante (vedi avviso) |
 | `python database.py --relink-photos` | Aggiorna i percorsi delle foto che hai spostato tu (anteprima predefinita). Vedi [Ricollegare foto spostate](#ricollegare-foto-spostate) |
 | `python database.py --migrate-storage-fs` | Sposta miniature ed embedding dal database al filesystem |
 | `python database.py --migrate-storage-db` | Sposta miniature ed embedding dal filesystem di nuovo al database |
 | `python database.py --add-user alice --role admin` | Aggiunge un utente (richiede la password) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Aggiunge un utente con nome visualizzato |
-| `python database.py --migrate-user-preferences --user alice` | Copia le valutazioni da photos a user_preferences |
+| `python database.py --migrate-user-preferences --user alice` | Copia le valutazioni da photos a user_preferences (termina con 1 quando la tabella `user_preferences` manca) |
+
+Scegli un solo comando principale di `database.py` per invocazione; comandi in conflitto e modificatori orfani terminano con codice 2 prima dell'inizializzazione o dei controlli di blocco. `--dry-run` appartiene a `--cleanup-missing-photos` e `--shrink-face-thumbnails`, `--force` e `--purge` a `--cleanup-missing-photos`, `--force-export` a `--export-viewer-db`, `--role` / `--display-name` a `--add-user`, `--user` a `--migrate-user-preferences` e `--keep` a `--backup`. Scrivi per intero i nomi delle opzioni. Senza un comando principale, viene comunque eseguita la normale inizializzazione dello schema.
 
 **`python database.py`** costruisce anche gli indici mancanti della galleria (vedi [VIEWER.md](VIEWER.md#indici-della-galleria-e-cache-dei-conteggi)). Su una libreria grande, eseguilo una volta prima di avviare il visualizzatore; può richiedere circa un minuto. Altrimenti il visualizzatore li costruisce in background e nel frattempo rifiuta i salvataggi.
 
-**`--backup`** pubblica uno snapshot completato con un nome univoco con data e ora prima di ruotare i vecchi snapshot. Le esecuzioni nello stesso secondo mantengono snapshot separati; una copia fallita lascia intatti i backup precedenti. Il filesystem di destinazione deve supportare gli hard link.
+**`--backup`** pubblica uno snapshot completato con un nome univoco con data e ora prima di ruotare i vecchi snapshot. Le esecuzioni nello stesso secondo mantengono snapshot separati; una copia fallita lascia intatti i backup precedenti. Il filesystem di destinazione deve supportare gli hard link. Il nuovo snapshot conta sempre tra le copie conservate. Scritture sovrapposte possono lasciare copie in più temporaneamente, fino al prossimo backup.
 
-**`--export-viewer-db`** mantiene le modifiche della destinazione e i luoghi privati durante la sincronizzazione incrementale. Le esportazioni complete omettono i luoghi salvati/recenti della sorgente. Vedi [completamento e nuovo tentativo dell'esportazione](DEPLOYMENT.md#esporta-il-database-leggero) per pubblicazione, aggiornamenti dello schema e ripristino dopo un errore.
+**`--export-viewer-db`** mantiene le modifiche della destinazione e i luoghi privati durante la sincronizzazione incrementale. Una foto segnata come cestinata, spostata o sparita su uno dei due lati resta nascosta nel visualizzatore. Le esportazioni complete omettono i luoghi salvati/recenti della sorgente. Vedi [completamento e nuovo tentativo dell'esportazione](DEPLOYMENT.md#esporta-il-database-leggero) per pubblicazione, aggiornamenti dello schema e ripristino dopo un errore. L’esportazione copia lo stato del file e la relativa data. La destinazione dello spostamento e il suo autore restano nella sorgente. Le esportazioni incrementali conservano le indicazioni del visualizzatore. Una segnalazione della sorgente segue il database di scansione. Se una scansione o un nuovo collegamento ritrova il file, l’esportazione incrementale successiva rimuove la segnalazione dal visualizzatore. Le segnalazioni impostate nel visualizzatore restano.
+
+**`--shrink-face-thumbnails`** converte i ritagli dei volti già salvati, senza le foto originali. Un ritaglio ingrandito torna alla dimensione di origine, calcolata dal riquadro salvato; viene ricodificato con `face_thumbnail_quality`, come le miniature delle persone. Un volto manuale, o un ritaglio la cui forma non corrisponde al riquadro, mantiene la dimensione in pixel. Un ritaglio non viene mai sostituito con uno più grande, e riquadri, punti di riferimento e dati di riconoscimento non vengono toccati. Il ritaglio non registra il proprio margine, quindi si assume 0.3, o `crop_padding` se è maggiore: se dei ritagli sono stati creati con un `crop_padding` maggiore di quello attuale (per esempio 0.5), ripristinare quel valore prima di eseguire il comando, altrimenti risultano più piccoli dell'origine (l'80% con 0.5 contro 0.3). `--dry-run` indica quanti ritagli cambierebbero e lo spazio risparmiato. Il lavoro è salvato a blocchi: si può interrompere e rilanciare, e una seconda esecuzione non cambia nulla. Il visualizzatore può restare aperto. Eseguire poi `--vacuum` per restituire lo spazio al disco; serve libero, sull'unità del database, circa 2,2 volte la dimensione dei dati.
 
 **`--migrate-tags`** serve una sola volta. Dopo, scansioni, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantengono la tabella aggiornata. Finché non è popolata, i filtri sui tag usano una ricerca `LIKE` più lenta.
 
-**`--cleanup-missing-photos`** svuota anche l'indice vettoriale e azzera i contatori dei confronti del riaddestramento automatico. Lo stato della libreria, come i modelli addestrati, lo stato di sincronizzazione Immich e lo snapshot dei percentili, viene conservato.
+**`--cleanup-missing-photos`** salta le foto già registrate come cestinate, spostate o sparite; una scansione o un ricollegamento che ritrova il file toglie il segno. Con `--purge` svuota anche l'indice vettoriale e azzera i contatori dei confronti del riaddestramento automatico. Lo stato della libreria, come i modelli addestrati, lo stato di sincronizzazione Immich e lo snapshot dei percentili, viene conservato.
 
 > **Avviso:** senza `--force`, `--cleanup-missing-photos` si ferma quando ogni foto risulta mancante, il che di solito significa che un volume non è montato. Controlla il mount prima di aggiungere `--force`.
 

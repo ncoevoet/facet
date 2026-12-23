@@ -45,6 +45,8 @@ class _Manager:
 
     CPU_CACHEABLE_MODELS = ModelManager.CPU_CACHEABLE_MODELS
     is_cacheable_model = ModelManager.is_cacheable_model
+    ram_cache_gb = ModelManager.ram_cache_gb
+    ram_cache_claim_gb = ModelManager.ram_cache_claim_gb
 
     def __init__(self, device='cuda', keep_in_ram='auto', resident=(), cached=(),
                  available=1024 * GIB, reserve_gb=4.0, fail_load=(), profile=None,
@@ -53,6 +55,7 @@ class _Manager:
         self.keep_in_ram = keep_in_ram
         self.models = {name: object() for name in resident}
         self._cpu_cache = {name: object() for name in cached}
+        self._parked_gb = {}
         self.available = available
         self.ram_cache_reserve_gb = reserve_gb
         self.fail_load = set(fail_load)
@@ -88,7 +91,7 @@ class _Manager:
         self.events.append(('unload', name))
         self.models.pop(name, None)
 
-    def unload_all(self):
+    def unload_all(self, keep_cached=()):
         self.events.append(('unload_all',))
         self.models.clear()
 
@@ -673,6 +676,20 @@ class TestDecodeFailure:
         # the failed decode is finished, so the worker is joined, not abandoned
         assert proc._test_executor.shutdowns == [{'wait': True, 'cancel_futures': True}]
         assert not [t for t in threading.enumerate() if t.name.startswith('test-decode')]
+        assert not [e for e in proc._test_log if isinstance(e, tuple) and e[0] == 'infer']
+
+    def test_a_chunk_without_a_readable_photo_unloads_group_zero_and_runs_no_pass(
+            self, monkeypatch):
+        manager = _Manager()
+        proc = _processor(manager, [['clip'], ['insightface']], monkeypatch, chunk=2)
+        monkeypatch.setattr(proc, '_load_images',
+                            lambda paths, stop_event=None, report_error=None: {})
+
+        proc.process_directory(PATHS[:2], show_progress=False)
+
+        events = manager.events
+        assert ('load', 'insightface') not in events
+        assert events.index(('unload', 'clip')) < events.index(('unload_all',))
         assert not [e for e in proc._test_log if isinstance(e, tuple) and e[0] == 'infer']
 
     def test_the_decode_executor_is_shut_down_and_its_thread_ends_after_a_normal_scan(

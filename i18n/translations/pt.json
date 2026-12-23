@@ -90,7 +90,8 @@
     "light_mode": "Modo claro",
     "version": "Facet {version}",
     "display_menu": "Visualização",
-    "jobs_diagnostics": "Tarefas e diagnóstico"
+    "jobs_diagnostics": "Tarefas e diagnóstico",
+    "copy_failed": "Falha ao copiar"
   },
   "dialog": {
     "cancel": "Cancelar",
@@ -121,6 +122,8 @@
       "revoke_failed": "Não foi possível revogar o token",
       "mint_limit": "Já tem o número máximo de tokens ativos. Revogue um primeiro.",
       "open_install_remote": "Numa instalação aberta, os tokens do assistente só podem ser geridos a partir do computador onde o Facet está a correr. Defina viewer.password para os gerir a partir de outra máquina.",
+      "open_install_locked": "Nesta instalação, os tokens do assistente só podem ser geridos a partir do computador onde o Facet está a correr, ou aqui depois de desbloquear a edição.",
+      "unlock_for_full_editing": "Desbloqueie a edição para oferecer também “Edição completa”.",
       "copied": "Copiado",
       "revoke_aria": "Revogar o token {name}",
       "revoke_confirm_yes_aria": "Sim, revogar o token {name}",
@@ -143,8 +146,9 @@
       "prompt_token_rules": "Guarda o token apenas na configuração do teu cliente MCP. Não o repitas nas tuas respostas nem o escrevas em qualquer outro ficheiro ou nota. Posso revogá-lo no Facet a qualquer momento.",
       "prompt_verify": "Após a configuração, chama esta ferramenta para confirmar a ligação:",
       "prompt_capabilities": "Podes pesquisar na biblioteca e abrir ou navegar neste separador do Facet. Só podes alterar fotografias se o acesso concedido acima o permitir.",
-      "inpage_toggle": "Permitir que agentes neste navegador usem as ferramentas do Facet",
-      "inpage_hint": "Quando ativado, um assistente executado neste navegador pode pesquisar e, se a sua sessão permitir, alterar a sua biblioteca através da página. Desativado por predefinição; aplica-se apenas a este navegador.",
+      "inpage_toggle": "Permitir que assistentes neste navegador usem as ferramentas da biblioteca",
+      "inpage_hint": "Quando ativado, um assistente executado neste navegador pode pesquisar e, se a sua sessão permitir, alterar a sua biblioteca através da página. Desativado por predefinição; aplica-se apenas a este navegador. As ferramentas da página (filtros, seleção, navegação) são sempre oferecidas enquanto tiver sessão iniciada.",
+      "inpage_insecure": "Indisponível neste endereço: os navegadores só o permitem por HTTPS ou em localhost. Ligar um assistente com um token continua a funcionar.",
       "inpage_changed": "O assistente alterou {count} foto",
       "inpage_changed_plural": "O assistente alterou {count} fotos"
     },
@@ -213,7 +217,30 @@
     "color_harmony": "Harmonia de cores",
     "caption": "Legenda",
     "filter_by_person": "Filtrar por {name}",
-    "histogram": "Histograma"
+    "histogram": "Histograma",
+    "focal_35mm": "Equiv. 35 mm",
+    "exposure_compensation": "Comp. de exposição",
+    "flash": "Flash",
+    "flash_fired": "Disparado",
+    "flash_off": "Não disparado",
+    "white_balance": "Balanço de brancos",
+    "white_balance_auto": "Automático",
+    "white_balance_manual": "Manual",
+    "metering": "Medição",
+    "metering_unknown": "Desconhecida",
+    "metering_average": "Média",
+    "metering_center_weighted": "Ponderada ao centro",
+    "metering_spot": "Pontual",
+    "metering_multi_spot": "Multiponto",
+    "metering_pattern": "Multizona",
+    "metering_partial": "Parcial",
+    "metering_other": "Outra",
+    "dimensions": "Dimensões",
+    "file_size": "Tamanho do ficheiro",
+    "folder": "Pasta",
+    "copy_folder": "Copiar o caminho da pasta",
+    "artist": "Artista",
+    "copyright": "Copyright"
   },
   "photoCard": {
     "embed_to_file": "Gravar metadados no arquivo",
@@ -230,6 +257,8 @@
     "copied_count_plural": "{count} nomes de arquivo copiados",
     "link_copied": "Link copiado para a área de transferência",
     "copy_failed": "Falha ao copiar o link",
+    "folder_copied": "Caminho da pasta copiado",
+    "folder_copy_failed": "Não foi possível copiar o caminho da pasta",
     "person_renamed": "Pessoa renomeada para \"{name}\"",
     "failed_rename": "Falha ao renomear a pessoa",
     "error_merging": "Erro ao mesclar pessoas",
@@ -487,6 +516,8 @@
     "aesthetic": "Estética",
     "qrealign_score": "Q-ReAlign (estética)",
     "date_taken": "Data da captura",
+    "date_added": "Data de adição",
+    "date_added_library": "Data de adição à biblioteca",
     "star_rating": "Classificação por estrelas",
     "face_quality": "Qualidade do rosto",
     "eye_sharpness": "Nitidez dos olhos",
@@ -567,6 +598,7 @@
     "access_denied": "Acesso negado",
     "edition_expired": "O modo de edição já não está ativo - desbloqueie Edição e tente novamente",
     "server_error": "Erro no servidor — tente novamente",
+    "action_load_failed": "Não foi possível carregar esta ação. Tente novamente ou recarregue a página.",
     "action_failed": "Ação falhou — alteração revertida",
     "library_busy": "A biblioteca está ocupada, provavelmente concluindo uma atualização única — não é possível salvar alterações agora; tente novamente em instantes",
     "server_detail": "Mensagem do servidor:"
@@ -1084,6 +1116,7 @@
     "invalid_credentials": "Credenciais inválidas",
     "error": "Falha no login",
     "config_unreadable": "Não foi possível ler a configuração do servidor — consulte o registo do servidor",
+    "storage_blocked": "Este navegador está a bloquear o armazenamento do site, pelo que não é possível manter a sessão — permita os dados do site para esta página ou saia da navegação privada",
     "user_menu": "Menu do usuário"
   },
   "gallery": {
@@ -1169,7 +1202,8 @@
     "sort_face_quality": "Qualidade do rosto",
     "sort_my_taste": "Meu gosto",
     "sort_relevance": "Relevância",
-    "my_taste_badge_tooltip": "Treinado com {comparisons} comparações · {accuracy}% de precisão em dados de validação contra {baseline}% da pontuação atual",
+    "my_taste_badge_tooltip": "Treinado com {comparisons} comparações · acerta {accuracy}% das escolhas que não viu, contra {baseline}% da pontuação atual",
+    "my_taste_badge_unmeasured": "{comparisons} escolhas até agora · ainda não bastam para medir a precisão",
     "sort_desc": "Decrescente",
     "sort_asc": "Crescente",
     "filters": "Filtros",
@@ -1188,6 +1222,13 @@
     "photo_count_one": "{count} foto",
     "photo_count": "{count} fotos",
     "no_photos": "Nenhuma foto encontrada",
+    "first_scan": {
+      "hint": "Biblioteca nova? As suas fotos aparecem aqui quando o Facet as tiver pontuado. Na pasta do Facet, execute o comando da sua instalação e recarregue esta página. Para Windows ou o aplicativo para Mac, consulte o guia de instalação.",
+      "native": "Linux ou macOS, sem Docker",
+      "docker": "Docker",
+      "unlock": "Desbloquear a edição para escanear a partir desta página",
+      "guide": "Guia de instalação"
+    },
     "load_error": {
       "message": "Não foi possível carregar as fotos — o servidor não respondeu",
       "retry": "Tentar novamente",
@@ -1288,6 +1329,12 @@
       "paths_too_many": "Fotos demais para esta ação — restrinja os filtros e tente novamente",
       "download_confirm_title": "Baixar {count} fotos?",
       "download_confirm_message": "Cada foto é baixada como um arquivo separado. {count} delas vão demorar um pouco e podem sobrecarregar o navegador.",
+      "download_progress": "Baixando {done} de {total}…",
+      "download_progress_failed": "{failed} com falha",
+      "download_done": "{count} fotos baixadas",
+      "download_done_one": "Foto baixada",
+      "download_partial": "{saved} de {total} baixadas, {failed} com falha",
+      "download_cancelled": "Download interrompido — {saved} de {total} salvas",
       "mark_bracket": "Marcar como uma única série de exposição",
       "marked_bracket": "{count} fotos marcadas como uma única série de exposição",
       "select": "Selecionar",
@@ -1362,11 +1409,13 @@
         "manual_faces_need_review": "Mostra as fotos cujas correções de rostos ainda não foram aplicadas por uma deteção.",
         "sequence_override": "Mostra as fotos em que corrigiu o agrupamento de bracketing ou panorama.",
         "favorites_only": "Mostra apenas as suas fotos favoritas.",
-        "monochrome_only": "Mostra apenas fotos a preto e branco."
+        "monochrome_only": "Mostra apenas fotos a preto e branco.",
+        "file_state": "O Facet mantém a foto depois de mandar o arquivo para a lixeira ou movê-lo, para que suas decisões continuem treinando Meu gosto. Essas fotos ficam ocultas, a menos que você as mostre aqui."
       },
       "review": {
         "decision": "Decisão",
         "rejected": "Rejeitadas",
+        "files": "Arquivos",
         "sets": "Séries",
         "bursts": "Rajadas",
         "duplicates": "Duplicatas",
@@ -1387,7 +1436,9 @@
           "only_these": "Só estes",
           "base_exposure": "Exposição base",
           "middle_frame": "Fotograma central",
-          "only_rejected": "Só rejeitadas"
+          "only_rejected": "Só rejeitadas",
+          "on_disk": "No disco",
+          "gone": "Fora do disco"
         },
         "desc": {
           "decision_all": "Todas as fotos, qualquer que seja a decisão de revisão.",
@@ -1408,10 +1459,15 @@
           "panoramas_all": "Todos os fotogramas de cada panorama.",
           "rejected_hide": "Oculta as fotos que rejeitou.",
           "rejected_show": "Mostra as fotos rejeitadas junto com as restantes.",
-          "rejected_only": "Mostra apenas as fotos que rejeitou."
+          "rejected_only": "Mostra apenas as fotos que rejeitou.",
+          "files_on_disk": "Mostra as fotos cujo arquivo ainda está no disco.",
+          "files_gone": "Mostra só as fotos cujo arquivo o Facet mandou para a lixeira ou para outra pasta, ou que você marcou como sumidas.",
+          "files_all": "Mostra as fotos no disco e as fotos sem arquivo."
         },
         "quick": "Filtros rápidos",
         "rejected_locked": "Indisponível enquanto houver uma decisão selecionada acima",
+        "rejected_locked_gone": "“Fora do disco” também mostra as fotos rejeitadas, já que quase todas são",
+        "rejected_locked_all": "“Todas” também mostra as fotos rejeitadas, já que quase todas as sumidas são",
         "rating_any": "Todas",
         "rating_min": "{count}★ ou mais",
         "rating_range": "{min}–{max}★",
@@ -1424,7 +1480,7 @@
         "aesthetic_iaa_range": "Mérito artístico, pontuado pelo TOPIQ IAA treinado no AVA (0–10); distinto da qualidade técnica. Ideal para arte e fotos criativas.",
         "face_quality_iqa_range": "Qualidade da zona do rosto, pontuada pelo TOPIQ NR-Face (0–10). Uma foto sem rosto não tem valor.",
         "liqe_range": "Qualidade geral da imagem, pontuada pelo LIQE (0–10), que também diagnostica defeitos como desfoque de movimento, sobre-exposição e ruído.",
-        "qrealign_range": "Pontuação estética do Q-ReAlign (0–10). Ativo por predefinição nos perfis 8gb, 12gb, 16gb e 24gb.",
+        "qrealign_range": "Pontuação estética do Q-ReAlign (0–10). Desativado por predefinição: defina iqa_extended.qrealign como true ou atribua-lhe um peso numa categoria (perfil 8gb ou superior). No modo comercial é ativado automaticamente.",
         "aesthetic_v25_range": "Apelo estético, pontuado pelo Aesthetic Predictor v2.5 (0–10). Desativado por predefinição e obsoleto em favor do Q-ReAlign.",
         "deqa_range": "Qualidade da imagem, pontuada pelo DeQA-Score (0–10). Desativado por predefinição.",
         "face_count_range": "Número de rostos que o InsightFace detetou na foto.",
@@ -1768,6 +1824,11 @@
       "tooltip_mode": "Como abrem os detalhes de uma foto: ao passar o rato, ao clicar, no painel lateral ou nunca",
       "tile_fit": "Recorta as miniaturas em quadrado ou mostra cada foto na proporção original",
       "reset_display": "Repõe o layout, o tamanho das miniaturas e os detalhes das fotos predefinidos. Os filtros, a ordenação e a seleção mantêm-se."
+    },
+    "file_state": {
+      "trashed": "Na lixeira",
+      "moved": "Movida",
+      "missing": "Sumida"
     }
   },
   "composition_patterns": {
@@ -1776,8 +1837,8 @@
     "rule_of_thirds": "Regra dos terços",
     "golden_ratio": "Proporção áurea",
     "triangle": "Triângulo",
-    "horizontal": "Horizontal",
-    "vertical": "Vertical",
+    "left_right": "Esquerda e direita",
+    "diagonal_down": "Diagonal descendente",
     "diagonal": "Diagonal",
     "symmetric": "Simétrico",
     "curved": "Curvo",
@@ -1785,9 +1846,9 @@
     "vanishing_point": "Ponto de fuga",
     "pattern": "Padrão / Repetição",
     "fill_frame": "Preencher o quadro",
-    "global": "Global",
+    "top_bottom": "Cima e baixo",
     "surround": "Centro / Entorno",
-    "triangular": "Triangular",
+    "diagonal_up": "Diagonal ascendente",
     "quarter": "Quadrante",
     "cross": "Cruz"
   },
@@ -2078,9 +2139,8 @@
     "close": "Fechar",
     "get_started": "Escaneie fotos para começar",
     "loading_directories": "Carregando diretórios…",
-    "no_directories": "Nenhum diretório de escaneamento configurado.",
+    "no_directories": "Nenhuma pasta de escaneamento configurada. Adicione uma a viewer.scan_directories em scoring_config.json e reinicie o visualizador.",
     "pick_directory": "Escolha um diretório para escanear:",
-    "eta": "Tempo restante",
     "starting": "Iniciando...",
     "running": "Em execução",
     "completed": "Varredura concluída",
@@ -2117,6 +2177,7 @@
         "save": "Gravação",
         "composition": "Análise da composição",
         "embedding": "Análise de embeddings",
+        "gpu_thread": "Falha da thread de GPU",
         "other": "Outra fase"
       },
       "pipeline": "Processo: {state} · última fase registada: {phase}",
@@ -2150,7 +2211,37 @@
         "duplicate": "Destinos duplicados omitidos",
         "raw_paired": "Ficheiros RAW com parceiros JPEG/HEIF capturados omitidos"
       }
-    }
+    },
+    "step": {
+      "decode": "A ler as fotos",
+      "models": "A carregar os modelos",
+      "analyze": "A analisar as fotos",
+      "save": "A guardar os resultados"
+    },
+    "analyze": {
+      "content": "A compreender o conteúdo de cada foto",
+      "quality": "A avaliar a qualidade da imagem",
+      "subject": "A procurar o sujeito principal",
+      "composition": "A ler a composição",
+      "faces": "A detetar rostos"
+    },
+    "stage": {
+      "find": "Procurar",
+      "analyze": "Analisar",
+      "organize": "Organizar"
+    },
+    "stages_label": "Etapas da análise",
+    "count": "{current} de {total} fotos",
+    "time_left_seconds": "cerca de {n} s restantes",
+    "time_left_minutes": "cerca de {n} min restantes",
+    "details": "Registo técnico",
+    "added": "{count} nova foto adicionada",
+    "added_plural": "{count} novas fotos adicionadas",
+    "none_new": "Nenhuma foto nova encontrada",
+    "progress_label": "Progresso da análise",
+    "total": "{total} foto",
+    "total_plural": "{total} fotos",
+    "run_in_background": "Continuar em segundo plano"
   },
   "persons": {
     "help": "Pessoas detectadas pelo reconhecimento facial. Nomeie os grupos sem nome, mescle duplicatas, defina um avatar ou oculte uma pessoa. Clique em uma pessoa para ver as suas fotos.",
@@ -3003,7 +3094,8 @@
       "reject_sequence_title": "Rejeitar estes fotogramas da sequência?",
       "reject_sequence_body": "Destas {count} fotos, {sequence_count} pertencem a conjuntos {kinds}, cujos fotogramas normalmente ficam juntos. Rejeitá-las substitui essa predefinição. Nenhum ficheiro é eliminado. Pode cancelar a confirmação pendente antes de ser guardada.",
       "reject_sequence_confirm": "Rejeitar todas estas fotos"
-    }
+    },
+    "error_external_changes": "Não foi possível buscar as alterações externas do feed de seleção."
   },
   "scenes": {
     "title": "Cenas",
@@ -3108,6 +3200,70 @@
     "time_gap": "Intervalo de tempo entre eventos (horas)",
     "embedding_threshold": "Limiar de similaridade visual"
   },
+  "tag_names": {
+    "painting": "Pintura",
+    "statue": "Estátua",
+    "drawing": "Desenho",
+    "cartoon": "Desenho animado",
+    "anime": "Anime",
+    "stars": "Estrelas",
+    "milky_way": "Via Láctea",
+    "galaxy": "Galáxia",
+    "nebula": "Nebulosa",
+    "astrophotography": "Astrofotografia",
+    "pedestrian": "Pedestres",
+    "documentary": "Documentário",
+    "urban_culture": "Cultura urbana",
+    "insect": "Insetos",
+    "butterfly": "Borboletas",
+    "flower": "Flores",
+    "dewdrop": "Gotas de orvalho",
+    "crystal": "Cristais",
+    "texture_macro": "Texturas macro",
+    "pollen": "Pólen",
+    "animal": "Animais",
+    "bird": "Aves",
+    "marine": "Vida marinha",
+    "reptile": "Répteis",
+    "primate": "Primatas",
+    "motion": "Movimento",
+    "athlete": "Atletas",
+    "competition": "Competição",
+    "action_sport": "Esportes radicais",
+    "dance": "Dança",
+    "building": "Edifícios",
+    "interior": "Interiores",
+    "historic": "Locais históricos",
+    "modern_arch": "Arquitetura moderna",
+    "bridge": "Pontes",
+    "city": "Cidade",
+    "texture": "Texturas",
+    "mural": "Murais",
+    "city_lights": "Luzes da cidade",
+    "moonlight": "Luar",
+    "neon": "Neon",
+    "fog": "Neblina",
+    "rain": "Chuva",
+    "snow": "Neve",
+    "storm": "Tempestades",
+    "mountain": "Montanhas",
+    "beach": "Praia",
+    "forest": "Floresta",
+    "sunset": "Pôr do sol",
+    "water": "Água",
+    "sky": "Céu",
+    "reflection": "Reflexos",
+    "sunrise": "Nascer do sol",
+    "valley": "Vales",
+    "meadow": "Prados",
+    "waterfall": "Cachoeiras",
+    "glacier": "Geleiras",
+    "bokeh": "Bokeh",
+    "surreal": "Surreal",
+    "flat_lay": "Flat lay",
+    "portrait_tag": "Retrato",
+    "wedding": "Casamentos"
+  },
   "capsules": {
     "title": "Cápsulas",
     "intro": "Histórias fotográficas selecionadas — diaporamas gerados automaticamente por tema, lugar, pessoas e época. Clique numa cápsula para a reproduzir.",
@@ -3123,6 +3279,21 @@
     "season_summer": "Verão",
     "season_autumn": "Outono",
     "season_winter": "Inverno",
+    "time_golden_morning": "hora dourada da manhã",
+    "time_morning": "luz da manhã",
+    "time_midday": "meio-dia",
+    "time_afternoon": "tarde",
+    "time_golden_evening": "hora dourada da tarde",
+    "time_night": "noite",
+    "mood_vibrant": "Cores vivas",
+    "mood_muted": "Cores suaves",
+    "visual_story": "História visual",
+    "focal_ultra_wide": "Ultra grande angular (<24 mm)",
+    "focal_wide": "Grande angular (24–35 mm)",
+    "focal_standard": "Padrão (36–70 mm)",
+    "focal_portrait": "Focal de retrato (71–135 mm)",
+    "focal_telephoto": "Teleobjetiva (136–300 mm)",
+    "focal_super_telephoto": "Superteleobjetiva (300 mm+)",
     "photos_count": "{count} fotos",
     "play": "Reproduzir cápsula",
     "next_capsule": "Próxima cápsula",
@@ -3142,7 +3313,7 @@
     "type_tag_collection": "Tag",
     "lens_title": "{lens}",
     "camera_lens_title": "{combo}",
-    "day_of_week_title": "Melhores de {day}",
+    "day_of_week_title": "Melhores fotos: {day}",
     "week_title": "Semana {week}, {year}",
     "person_year_title": "{name} em {year}",
     "type_lens": "Lente",
@@ -3166,13 +3337,13 @@
     "best_face_quality_title": "Melhor Qualidade de Rosto",
     "save_as_album": "Salvar como álbum",
     "saved_as_album": "Salvo como álbum",
-    "save_album_error": "Falha ao salvar álbum",
     "load_error": "Falha ao carregar fotos da cápsula",
     "seeded_time_title": "Por volta de {date}",
     "seeded_similar_title": "Visualmente Semelhantes",
     "seeded_person_title": "Mais de {name}",
     "seeded_tag_title": "Coleção {tag}",
     "seeded_location_title": "Lugares Próximos",
+    "seeded_location_place_title": "Perto de {place}",
     "seeded_mood_title": "Clima de Cor",
     "progress_title": "Sua Fotografia Está Melhorando",
     "color_palette_title": "{mood} — {date}",
@@ -3216,7 +3387,7 @@
     "composition_title": "{pattern}",
     "focal_range_title": "{range}",
     "category_title": "{category}",
-    "time_of_day_title": "Melhores de {time}",
+    "time_of_day_title": "Melhores fotos: {time}",
     "star_rating_title": "{stars}",
     "type_composition": "Composição",
     "type_focal_range": "Distância Focal",
@@ -3245,9 +3416,15 @@
     "date_from": "De",
     "date_to": "Até",
     "no_gps_title": "Nenhuma foto com localização",
-    "no_gps_hint": "Nada no escopo carrega coordenadas GPS. Abra uma foto e use o painel de localização dela para situá-la — fotos situadas aparecem aqui."
+    "no_gps_hint": "Nada no escopo carrega coordenadas GPS. Abra uma foto e use o painel de localização dela para situá-la — fotos situadas aparecem aqui.",
+    "basemap": "Fonte do mapa",
+    "basemap_osm": "OpenStreetMap",
+    "basemap_custom": "Fonte personalizada",
+    "load_failed": "Não foi possível carregar as fotos do mapa. Mova ou amplie para tentar de novo."
   },
   "photo_detail": {
+    "retry_face_boxes": "Voltar a carregar as caixas dos rostos",
+    "retry_object_boxes": "Voltar a carregar as caixas dos objetos",
     "copy_image": "Copiar imagem",
     "copy_image_done": "Imagem copiada",
     "copy_image_failed": "Não foi possível copiar a imagem. Tente baixá-la.",
@@ -3367,7 +3544,8 @@
       "maps_moved": "Alfinete movido para {lat}, {lng}. Confira e salve.",
       "maps_unrecognized": "Nenhuma coordenada encontrada. Cole um link do Google Maps, ou clique com o botão direito no mapa do Google Maps e copie os números.",
       "maps_unreachable": "Não foi possível abrir o link. Verifique a conexão ou copie as coordenadas.",
-      "maps_pick": "Escolher no Google Maps"
+      "maps_pick": "Escolher no Google Maps",
+      "osm_pick": "Abrir no OpenStreetMap"
     },
     "distribution": {
       "scope": "Escopo da distribuição",
@@ -3400,7 +3578,8 @@
       "note": "Imagem de origem é a imagem para apresentação fornecida pelo servidor, não uma revelação RAW editável. As dimensões descrevem os píxeis descodificados. O zoom é relativo a Ajustar, não a 100% dos píxeis do sensor. As medições guardadas do histograma descrevem a imagem analisada; as estimativas das miniaturas e os marcadores de recorte não comprovam recorte dos valores do sensor RAW.",
       "base_render": "Imagem base de apresentação",
       "edited_failed": "Pré-visualização revelada indisponível",
-      "source_failed": "Imagem de origem indisponível"
+      "source_failed": "Imagem de origem indisponível",
+      "show_info": "Mostrar informações sobre a origem da imagem"
     },
     "remove_catalog": {
       "title": "Remover do Facet?",
@@ -3417,7 +3596,8 @@
     "tag_refine_collection": "Refinar esta coleção",
     "tag_search_library": "Pesquisar na biblioteca",
     "add_caption": "Adicionar legenda",
-    "capture_settings": "Definições de captura"
+    "capture_settings": "Definições de captura",
+    "labelled_value": "{label}: {value}"
   },
   "manual_tags": {
     "batch": {
@@ -3574,18 +3754,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Ficheiros desta operação",
-      "help": "Reveja os ficheiros antes de aplicar. Clique numa imagem para a ampliar. Cancele para alterar as decisões sobre as fotos.",
-      "back": "Voltar aos ficheiros",
+      "title": "Fotos nesta operação",
+      "help": "Confira cada foto antes de aplicar. Clique numa foto para ampliá-la. \"Desfazer rejeição\" volta a foto para Indecisas e a deixa de fora.",
+      "back": "Voltar a todas as fotos",
       "unavailable": "Pré-visualização indisponível",
-      "sidecar": "Ficheiro auxiliar XMP",
       "enlarge": "Ampliar {name}",
-      "pages": "Páginas da pré-visualização de ficheiros",
+      "pages": "Páginas da prévia de fotos",
       "previous": "Anterior",
       "next": "Seguinte",
-      "range": "Ficheiros {start}–{end} de {total}",
+      "range": "Fotos {start}–{end} de {total}",
       "trash": "Mover {count} ficheiros para o lixo do sistema",
-      "trash_one": "Mover 1 ficheiro para o lixo do sistema"
+      "trash_one": "Mover 1 ficheiro para o lixo do sistema",
+      "undo_reject": "Desfazer rejeição",
+      "undo_reject_label": "Desfazer rejeição: voltar {name} para Indecisas e deixar de fora",
+      "undone": "{name} voltou para Indecisas",
+      "undo_failed": "Não foi possível mudar a decisão",
+      "companions_one": "+1 arquivo associado",
+      "companions": "+{count} arquivos associados",
+      "stat_photos": "Fotos",
+      "stat_files": "Arquivos",
+      "stat_size": "Tamanho",
+      "position": "{index} de {total}",
+      "previous_photo": "Foto anterior",
+      "next_photo": "Próxima foto",
+      "reject_again": "Rejeitar de novo"
     },
     "action": "Selecionar para pasta…",
     "title": "Selecionar para pasta",
@@ -3601,8 +3793,6 @@
     "target_dir": "Pasta de destino",
     "include_companions": "Incluir RAW / XMP associados",
     "include_sequence_siblings": "Incluir quadros associados (bracketing/panorâmica)",
-    "would_affect": "arquivos seriam afetados",
-    "skipped": "ignorados (fora do disco)",
     "excluded_by_state": "excluídos (fora do escopo desta ação)",
     "sequence_siblings": "quadro(s) a mais neste conjunto",
     "nothing_matched": "Nenhuma das fotos selecionadas atende aos critérios desta ação",
@@ -3619,7 +3809,18 @@
     "delete_failed": "Falha ao excluir — nada foi enviado para a lixeira",
     "delete_disabled_view_scope_tooltip": "Selecione as fotos explicitamente para excluí-las — uma seleção de toda a visualização não pode ser usada aqui",
     "remove_missing_rows": "Remover também as entradas da biblioteca cujo arquivo já falta no disco",
-    "preview_error": "Não foi possível pré-visualizar"
+    "preview_error": "Não foi possível pré-visualizar",
+    "gone": {
+      "title": "Já fora do disco: {count}",
+      "help": "O Facet ainda lista essas fotos, mas os arquivos não estão mais no disco. Marque-as como sumidas para ocultá-las da galeria e desta lista. As decisões delas continuam treinando Meu gosto.",
+      "mark": "Marcar como sumidas",
+      "marked_one": "{count} marcada como sumida",
+      "marked": "{count} marcadas como sumidas",
+      "failed": "Não foi possível marcar as fotos como sumidas",
+      "unconfirmed_one": "Não deu para confirmar que {count} está faltando, então ela ficou como estava. A pasta da biblioteca a que pertence parece offline ou vazia.",
+      "unconfirmed": "Não deu para confirmar que {count} estão faltando, então elas ficaram como estavam. A pasta da biblioteca a que pertencem parece offline ou vazia."
+    },
+    "open_gallery": "Revisar todas as rejeições na galeria"
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
@@ -3636,6 +3837,8 @@
     "section_detail": "Visualização da foto",
     "section_comparison": "Comparação",
     "section_global": "Global",
+    "section_slideshow": "Apresentação de slides",
+    "play_pause": "Reproduzir / pausar",
     "rate": "Avaliar (1–5 estrelas)",
     "reject": "Rejeitar",
     "favorite": "Alternar favorita",
@@ -3779,7 +3982,9 @@
       "stored": "Histograma da imagem renderizada guardada",
       "thumbnail": "Estimativa da miniatura",
       "note": "Esta curva descreve uma imagem renderizada, não os valores do sensor RAW. Os marcadores de recorte usam medições guardadas quando disponíveis; a amostragem de miniaturas não permite determinar o recorte do sensor."
-    }
+    },
+    "unavailable": "Histograma indisponível",
+    "retry": "Tentar novamente"
   },
   "manual_faces": {
     "title": "Marcar um rosto ausente ou um objeto / Gerir marcas",
@@ -3856,8 +4061,18 @@
       "create_photo_stack": "Pilha de fotos criada",
       "update_photo_stack": "Pilha de fotos atualizada",
       "unstack_photos": "Fotos desempilhadas",
-      "undo_photo_stack": "Alteração da pilha desfeita",
-      "import_ai_edit": "Importou uma edição por IA"
+      "import_ai_edit": "Importou uma edição por IA",
+      "update_person": "Pessoa alterada",
+      "create_person": "Pessoa criada",
+      "unassign_faces": "Rostos desatribuídos",
+      "merge_persons": "Pessoas mescladas",
+      "delete_person": "Pessoa excluída",
+      "set_location": "Localização definida",
+      "set_capture_dates": "Datas de captura corrigidas",
+      "reset_from_file": "Dados do ficheiro repostos",
+      "update_album": "Álbum alterado",
+      "delete_album": "Álbum excluído",
+      "undo_change": "Alteração desfeita"
     },
     "ui": {
       "ui_navigate": "Página aberta",
@@ -4196,5 +4411,131 @@
       "help_label": "Sobre a edição de palavras-chave"
     },
     "help_label": "Sobre a árvore de palavras-chave"
+  },
+  "macos_app": {
+    "onboarding": {
+      "welcome_title": "Bem-vindo ao Facet",
+      "welcome_body": "O Facet pontua e ordena as suas fotografias neste Mac, para que as melhores fiquem no topo. A configuração demora alguns minutos.",
+      "welcome_private": "Tudo corre no seu Mac. As suas fotografias nunca saem dele.",
+      "continue": "Continuar",
+      "back": "Anterior",
+      "skip": "Ignorar por agora",
+      "open_facet": "Abrir o Facet",
+      "step_of": "Passo {current} de {total}"
+    },
+    "this_mac": {
+      "title": "O seu Mac",
+      "body": "O Facet usa a GPU do Apple silicon para pontuar as fotografias.",
+      "chip": "Chip",
+      "memory": "Memória",
+      "disk": "Espaço livre",
+      "free_gb": "{gb} GB livres",
+      "gpu": "GPU (Metal)",
+      "gpu_after_setup": "Verificada no fim da configuração",
+      "gpu_ok": "Pronta",
+      "gpu_cpu": "Indisponível, o Facet vai usar a CPU",
+      "models_note": "A primeira análise também descarrega os modelos do Facet: de 4 a 16 GB, conforme a memória do seu Mac.",
+      "low_disk": "Apenas {gb} GB livres: a primeira análise precisa de espaço para os modelos."
+    },
+    "folders": {
+      "title": "Escolha as pastas de fotografias",
+      "body": "O Facet analisa estas pastas. Pode adicionar mais depois, na barra de menus.",
+      "none": "Ainda sem pastas",
+      "add": "Adicionar pasta…",
+      "photos_note": "As fototecas da app Fotografias da Apple são ignoradas: o Facet lê pastas de fotografias normais."
+    },
+    "setup": {
+      "title": "A configurar o Facet",
+      "body": "O Facet está a descarregar o que precisa, cerca de 450 MB.",
+      "downloaded": "{done} de {total}",
+      "phase_environment": "A preparar…",
+      "phase_library": "A criar a sua biblioteca…",
+      "phase_check": "A verificar a GPU…",
+      "done_gpu": "Pronto, com a GPU",
+      "done_cpu": "Pronto, com a CPU",
+      "failed": "A configuração não terminou",
+      "failed_generic": "A configuração parou inesperadamente.",
+      "error_no_space": "O Facet precisa de {needed} GB livres para a configuração e este Mac tem {free} GB. Liberte espaço e tente novamente.",
+      "error_busy": "Outra cópia do Facet está a ser configurada neste momento. Feche-a e tente novamente.",
+      "error_download": "O Facet não conseguiu descarregar o que precisa. Verifique a ligação à Internet e tente novamente.",
+      "error_library": "O Facet não conseguiu criar a sua biblioteca. Os registos indicam o motivo.",
+      "error_check": "Os pacotes do Facet foram instalados, mas não arrancam. Os registos indicam o motivo.",
+      "retry": "Tentar novamente"
+    },
+    "ready": {
+      "title": "O Facet está pronto",
+      "body": "O Facet abre no seu navegador e continua ativo na barra de menus.",
+      "scan_now": "Começar já a analisar as minhas pastas",
+      "menu_note": "Use o ícone da câmara na barra de menus para abrir o Facet, adicionar pastas e iniciar análises.",
+      "no_folders": "Ainda não há pastas. Adicione-as quando quiser com Adicionar pasta na barra de menus."
+    },
+    "menu": {
+      "open": "Abrir o Facet",
+      "add_folder": "Adicionar pasta…",
+      "scan_all": "Analisar todas as pastas",
+      "scanning": "A analisar…",
+      "setup_window": "Configuração…",
+      "show_logs": "Mostrar registos",
+      "copy_diagnostics": "Copiar diagnóstico",
+      "restart": "Reiniciar o Facet",
+      "quit": "Sair do Facet",
+      "check_updates": "Procurar atualizações…",
+      "install_update": "Atualizar para o Facet {version}…",
+      "updating": "A atualizar…"
+    },
+    "status": {
+      "stopped": "O Facet está parado",
+      "starting": "A iniciar…",
+      "running": "O Facet está ativo",
+      "scanning": "A analisar…",
+      "scanning_count": "A analisar {current} de {total}",
+      "setting_up": "A configurar…",
+      "setting_up_percent": "A configurar… {percent}%",
+      "setup_failed": "A configuração não terminou",
+      "error": "Erro: {message}"
+    },
+    "server": {
+      "no_port": "Nenhuma porta livre entre 5000 e 5049.",
+      "no_answer": "O Facet não arrancou em 2 minutos. Consulte os registos.",
+      "crashed": "O Facet parou inesperadamente (código {code}). Consulte os registos.",
+      "not_running": "O Facet não está ativo.",
+      "open_from_menu": "Abra o Facet pelo ícone na barra de menus para usá-lo neste navegador."
+    },
+    "scan": {
+      "no_folders": "Adicione primeiro uma pasta de fotografias."
+    },
+    "install": {
+      "dmg_title": "Copie o Facet para Aplicações",
+      "dmg_body": "O Facet não pode correr a partir da imagem de disco. Copie-o para Aplicações e abra-o a partir daí.",
+      "copy": "Copiar e abrir",
+      "quit": "Sair",
+      "move_title": "Mova o Facet para Aplicações",
+      "move_body": "O macOS está a executar o Facet a partir de uma cópia temporária só de leitura. Saia, arraste o Facet para a pasta Aplicações e abra-o a partir daí."
+    },
+    "update": {
+      "available_title": "O Facet {version} está disponível",
+      "available_body": "Tem a {current}. O Facet fecha, instala a atualização e volta a abrir. A sua biblioteca, as definições e os modelos mantêm-se.",
+      "install": "Instalar e reabrir",
+      "later": "Mais tarde",
+      "open_page": "Abrir a página da versão",
+      "not_writable": "O Facet não consegue substituir-se nesta pasta. Descarregue a nova versão na página da versão e arraste-a por cima desta.",
+      "up_to_date_title": "O Facet está atualizado",
+      "up_to_date_body": "A {current} é a versão mais recente.",
+      "check_failed": "O Facet não conseguiu procurar atualizações: {reason}",
+      "install_failed": "O Facet não conseguiu instalar a atualização: {reason}. A versão instalada não mudou.",
+      "no_download": "a versão não tem a imagem de disco do Facet com a soma de verificação",
+      "bad_checksum": "a transferência não corresponde à soma de verificação",
+      "bad_app": "a app descarregada não é um Facet {version} válido",
+      "scan_running": "Está a decorrer uma análise, e instalar a atualização iria interrompê-la. Escolha de novo a atualização no menu quando a análise terminar.",
+      "scan_status_unavailable": "O Facet não conseguiu verificar se está a decorrer uma análise. Aguarde pelo fim de todas as análises, feche o Facet e instale a atualização manualmente.",
+      "viewer_busy": "O Facet está a iniciar ou a parar o seu visualizador. Tente novamente dentro de instantes."
+    }
+  },
+  "library_upgrade": {
+    "intro": "O Facet está a atualizar a sua biblioteca. Isso acontece uma única vez e demora alguns minutos numa biblioteca grande. Ao terminar, esta página abrirá a galeria.",
+    "running": "A atualizar as fotos guardadas. Nada se perde se parar o Facet: continua a partir daí no próximo arranque.",
+    "waiting": "Outra tarefa do Facet está a usar a biblioteca. A atualização começará quando ela terminar.",
+    "no_space": "Não há espaço livre suficiente em disco junto da base de dados. Liberte espaço: o Facet tenta de novo a cada 30 segundos. O registo indica quanto é necessário.",
+    "failed": "A atualização falhou. O Facet tenta de novo a cada 30 segundos. O registo indica a causa."
   }
 }

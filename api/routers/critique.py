@@ -17,11 +17,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from api.auth import CurrentUser, get_optional_user, is_edition_authenticated, require_edition
-from api.config import VIEWER_CONFIG, _FULL_CONFIG
+from api.config import VIEWER_CONFIG, _FULL_CONFIG, config_number
 from api.database import get_async_db, get_db, run_sync
 from api.inflight import GenerationInterrupted, InflightGate
 from api.db_helpers import _side_table_available, get_existing_columns, get_visibility_clause
 from api.models.media import MediaCritiqueResponse
+from db.thumbnails import GET_THUMBNAIL_SQL
 from api.model_cache import (
     get_or_load_vlm_tagger,
     resolve_vlm_config,
@@ -30,6 +31,7 @@ from api.model_cache import (
     translation_target,
     vlm_accelerator_lock,
     vlm_generate_lock,
+    vlm_model,
 )
 
 router = APIRouter(tags=["critique"])
@@ -177,6 +179,8 @@ def _build_category_trail(photo, matched_category, sc):
 
 def _build_category_reason(photo, category, sc):
     """Build structured category reason for i18n on the frontend."""
+    from config.category_filter import photo_tag_set
+
     if photo.get('category_override') == category and category:
         return {'reason_key': 'override', 'category': category,
                 'details': [], 'rejected': []}
@@ -204,8 +208,8 @@ def _build_category_reason(photo, category, sc):
     if filters.get('is_silhouette') and photo.get('is_silhouette'):
         details.append({'key': 'silhouette'})
     if filters.get('required_tags'):
-        tags = photo.get('tags', '') or ''
-        matched = [t for t in filters['required_tags'] if t in tags]
+        tags = photo_tag_set(photo.get('tags'), photo.get('tag_model'))
+        matched = [t for t in filters['required_tags'] if t.lower() in tags]
         if matched:
             details.append({'key': 'tags', 'tags': matched})
     if 'luminance_max' in filters and photo.get('mean_luminance') is not None:
@@ -240,7 +244,7 @@ def _calculate_breakdown(photo, sc, category):
     weights = fold_quality_weight(sc.get_weights(category))
     unavailable = unavailable_for_config(sc)
     weights = weights_for_row(weights, photo, unavailable)
-    vector = build_metric_vector(photo, sc, category, unavailable=unavailable)
+    vector = build_metric_vector(photo, sc, unavailable=unavailable)
     breakdown = []
     for metric_key, value in vector.items():
         weight = weights.get(metric_key, 0)
@@ -579,7 +583,7 @@ async def _generate_vlm_critique(conn, photo, result, lang, refresh):
     source = 'cached'
 
     if not text:
-        cur = await conn.execute("SELECT thumbnail FROM photos WHERE path = ?", [path])
+        cur = await conn.execute(GET_THUMBNAIL_SQL, [path])
         row = await cur.fetchone()
         await cur.close()
         thumbnail = row['thumbnail'] if row else None
@@ -729,13 +733,15 @@ def _get_vlm_critique(photo, rule_critique, thumbnail_bytes):
         if not vlm_config:
             return None
 
-        tagger = get_or_load_vlm_tagger(vlm_config)
-        prompt = _build_vlm_prompt(rule_critique, photo)
-        img = _load_critique_image(photo['path'], thumbnail_bytes)
+        max_new_tokens = int(config_number(_FULL_CONFIG.get('critique', {}).get('vlm', {}) or {},
+                                          'max_new_tokens', default=320, name='critique.vlm.max_new_tokens'))
+        with vlm_model.use():
+            tagger = get_or_load_vlm_tagger(vlm_config)
+            prompt = _build_vlm_prompt(rule_critique, photo)
+            img = _load_critique_image(photo['path'], thumbnail_bytes)
 
-        max_new_tokens = int(_FULL_CONFIG.get('critique', {}).get('vlm', {}).get('max_new_tokens', 320))
-        with vlm_generate_lock, vlm_accelerator_lock(tagger):
-            response = tagger.generate(img, prompt, max_new_tokens=max_new_tokens)
+            with vlm_generate_lock, vlm_accelerator_lock(tagger):
+                response = tagger.generate(img, prompt, max_new_tokens=max_new_tokens)
         response = (response or '').strip()
         return response or None
 

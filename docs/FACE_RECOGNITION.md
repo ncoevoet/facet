@@ -24,7 +24,7 @@ For existing photos without faces:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # New photos only
-python facet.py --extract-faces-gpu-force        # All photos (deletes existing)
+python facet.py --extract-faces-gpu-force        # All photos (replaces faces photo by photo)
 ```
 
 ### Step 2: Cluster Faces
@@ -119,7 +119,7 @@ In commercial mode the YuNet detector uses fixed values (0.7 confidence, 30 px) 
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -256,25 +256,50 @@ Two backends produce them on the same scale:
    (`eyeBlink*`, `mouthSmile*`, `mouthFrown*`) map to the same scales. It reads
    closed eyes, subtle smiles and turned heads better, so its value **replaces**
    the geometric one. If MediaPipe or its model is missing, or the crop is too
-   small, the geometric value is kept.
+   small, the geometric value is kept. The scan log says so once: an info line when MediaPipe
+   is not installed, a warning when it is installed but fails to load.
 
 ### Installing MediaPipe
 
-MediaPipe is optional. Install it **without** its bundled `opencv-contrib-python`,
+MediaPipe is optional, and the macOS app does not include it.
+
+Facet pins 0.10.33 because newer wheels (Windows, macOS and Linux) send usage statistics to Google and cannot be told not to ([MediaPipe issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)), so do not upgrade it.
+
+**Docker.** Every x86_64 image published after v1.33.1 ships MediaPipe 0.10.33 with the GLES/EGL libraries it needs. Nothing to install. An ARM local build (`docker compose build`) skips it, because the pinned 0.10.33 has no aarch64 wheel; those builds use landmark geometry.
+
+**Native install.** Install it **without** its bundled `opencv-contrib-python`,
 which would clash with Facet's `opencv-python` (both provide `cv2`):
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 Never run a plain `pip install mediapipe`.
+
+Where 0.10.33 has no wheel (ARM Windows or Linux, Intel Macs), run `pip uninstall mediapipe` instead and do not install matplotlib for it.
+
+On Linux, MediaPipe also needs the GLES and EGL system libraries. On Debian or Ubuntu:
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+Without them the import works but the face landmarker fails with `libGLESv2.so.2: cannot open shared object file`, and Facet falls back to geometry.
+
+**Check it.** Run `python facet.py --doctor` (Docker: `docker compose exec -u facet facet python facet.py --doctor`) and read the `MediaPipe runtime` line:
+
+- `[OK]`: the face landmarker loads. If the model bundle is not downloaded yet, the line says the native library loads and the bundle follows on the first face pass.
+- `[!!]`: MediaPipe is installed but cannot run, or is newer than the pinned 0.10.33 and so not known to be free of the usage-statistics uploader. The line says which and gives the fix.
+- info: MediaPipe is not installed, or `face_detection.blendshapes.enabled` is `false` (a newer version still gets `[!!]`).
+
+The `MediaPipe face_landmarker` line next to the model licences only checks the licence. It does not load anything.
 
 ### Model bundle
 
 The `face_landmarker.task` bundle (~3.6 MiB, Apache-2.0) downloads on first use
 to `pretrained_models/face_landmarker.task`. Offline, download it from
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 and place it there. If the download fails, Facet warns once and uses geometry.
 
 ### Configuration
@@ -323,7 +348,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Both commands use parallel processing for speed.
+Both commands use parallel processing for speed. Face extraction and thumbnail regeneration both save results in batches. A database write error stops the job and rolls back the failing batch, while earlier committed batches remain in the library. To resume, re-run the extraction command you used, or `--refill-face-thumbnails-incremental` for missing thumbnails. `--refill-face-thumbnails-force` starts again from the beginning; a face whose photo cannot be read keeps its current thumbnail. A RAW file that is clearly smaller than when it was scanned, such as a half-finished copy, counts as unreadable.
+
+`--extract-faces-gpu-force` replaces a photo's faces, in one transaction, only after its new detection succeeded, also when it finds no face. A stopped run therefore leaves every photo with either its old or its new faces; running it again starts from the first photo. A photo that cannot be read or analysed (offline drive, damaged file, a RAW file cut as above, an all-black decode) keeps its faces and is counted and named at the end of the run. Photos that Facet trashed or moved, or that are marked missing, are left out and keep their faces.
 
 ## Database Schema
 
@@ -454,7 +481,7 @@ AdaFace (better clustering of blurry or candid faces) is **not implemented yet**
   - `--cluster-faces-force` clears every face assignment and deletes every person, named ones included, whatever the model.
   - To move a library to the active model, run `--extract-faces-gpu-force` (permissive extractor in commercial mode; named persons are kept), then `--cluster-faces-incremental`.
 - **Warnings.** A scan warns when stored faces use a model other than the active one, and `--doctor` reports it too. In commercial mode `--doctor` lists what a scan actually loads (YuNet, SFace, Q-ReAlign, plus OFIQ when `python-ofiq` is installed). On CUDA, a scan warns once when InsightFace runs on the CPU; see the `--doctor` ONNX Runtime section and [Installation › ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection).
-- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. An interrupted run resumes on the next extraction. Rescanning a photo keeps its named persons the same way.
+- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. The assignment moves in the same transaction as the faces, so a stopped run loses none. Rescanning a photo keeps its named persons the same way.
 - **Unknown is not zero.** Without MediaPipe, the permissive analyzer cannot measure eyes, smile or blinks, so they are stored as NULL; blink filters and penalties treat NULL as "not a blink". If a photo's face pass fails, `face_count`, `face_ratio` and `is_group_portrait` are NULL and its stored faces are kept; it scores as having no face until rescanned.
 
 ## Troubleshooting

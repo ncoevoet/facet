@@ -21,6 +21,7 @@ import { I18N } from '../../core/i18n/keys';
 import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { AlbumService } from '../../core/services/album.service';
+import { showLibraryLists } from '../../../testing/library-lists';
 
 describe('GalleryFilterSidebarComponent', () => {
   let component: GalleryFilterSidebarComponent;
@@ -70,6 +71,7 @@ describe('GalleryFilterSidebarComponent', () => {
       lenses: signal([]),
       tags: signal([]),
       persons: signal([]),
+      types: signal([]), patterns: signal([]), colorTemps: signal([]), hueBuckets: signal([]),
       compositionPatterns: signal([]),
       metricRanges: signal({}),
       config: signal(null),
@@ -80,6 +82,7 @@ describe('GalleryFilterSidebarComponent', () => {
       resetFilters: vi.fn(),
       setFilterDrawerOpen: vi.fn(),
     };
+    showLibraryLists(mockStore);
 
     TestBed.configureTestingModule({
       providers: [
@@ -99,6 +102,44 @@ describe('GalleryFilterSidebarComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  describe('folder lists', () => {
+    const select = (patch: Record<string, string>) => {
+      const store = (component as any).store;
+      store.filters.set({ ...store.filters(), ...patch });
+    };
+
+    it('keeps a selected value that the folder list does not hold, without a count', () => {
+      const store = (component as any).store;
+      store.shownTags.set([{ value: 'beach', count: 3 }]);
+      store.shownCameras.set([{ value: 'R5', count: 2 }]);
+      select({ path_prefix: '/trip/', tag: 'snow', camera: 'R5', lens: 'RF 50', type: 'portrait',
+        composition_pattern: 'cross', color_temp: 'warm', hue_bucket: 'red' });
+
+      expect(component.tagOptions()).toEqual([{ value: 'beach', count: 3 }, { value: 'snow', count: null }]);
+      expect(component.cameraOptions()).toEqual([{ value: 'R5', count: 2 }]);
+      expect(component.lensOptions()).toEqual([{ value: 'RF 50', count: null }]);
+      expect(component.typeOptions()).toEqual([{ value: 'portrait', count: null }]);
+      expect(component.patternOptions()).toEqual([{ value: 'cross', count: null }]);
+      expect(component.colorTempOptions()).toEqual([{ value: 'warm', count: null }]);
+      expect(component.hueOptions()).toEqual([{ value: 'red', count: null }]);
+    });
+
+    it('adds nothing to the lists without a folder', () => {
+      select({ tag: 'snow' });
+      expect(component.tagOptions()).toEqual([]);
+    });
+
+    it('offers the folder persons and names a picked one from every known person', () => {
+      const store = (component as any).store;
+      store.shownPersons.set([{ id: 2, name: 'Bea', face_count: 1 }]);
+      store.knownPersons = signal([{ id: 7, name: 'Al', face_count: 4 }, { id: 2, name: 'Bea', face_count: 1 }]);
+      select({ person_id: '7' });
+
+      expect(component.filteredPersons().map(p => p.id)).toEqual([2]);
+      expect(component.selectedPersons().map(p => p.name)).toEqual(['Al']);
+    });
+  });
+
   it('counts measurement availability in the Quality tab even with no measured range', () => {
     expect(new Set((component as any).scorePresenceMetrics.map((metric: { minKey: string }) => metric.minKey))).toEqual(SCORE_PRESENCE_KEYS);
     (mockStore['filters'] as ReturnType<typeof signal<GalleryFilters>>).update(current => ({ ...current, score_presence: '{"min_sharpness":"missing_only"}' }));
@@ -114,6 +155,17 @@ describe('GalleryFilterSidebarComponent', () => {
     component.onMissingDateChange(false);
     expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ no_capture_date: '' });
     expect(UNIT_PANEL['no_capture_date']).toBe('date');
+  });
+
+  it('pulls a reversed date range back into order instead of filtering everything out', () => {
+    const filters = mockStore['filters'] as ReturnType<typeof signal<GalleryFilters>>;
+    filters.update(current => ({ ...current, date_to: '2026-06-15' }));
+    component.onDateChange('date_from', { value: new Date(2026, 10, 1) } as any);
+    expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ date_from: '2026-11-01', date_to: '2026-11-01', no_capture_date: '' });
+
+    filters.update(current => ({ ...current, date_from: '2026-11-01', date_to: '2026-11-01' }));
+    component.onDateChange('date_to', { value: new Date(2026, 5, 1) } as any);
+    expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ date_to: '2026-06-01', date_from: '2026-06-01', no_capture_date: '' });
   });
 
   describe('unavailable metrics (commercial mode)', () => {
@@ -675,6 +727,7 @@ describe('GalleryFilterSidebarComponent', () => {
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
       };
+      showLibraryLists(store);
       TestBed.configureTestingModule({
         providers: [
         provideRouter([]),
@@ -884,6 +937,18 @@ describe('GalleryFilterSidebarComponent', () => {
         expect(items.map(link => link.querySelector('[data-filter-tab-label]')!.textContent!.trim())).toEqual(names);
       });
 
+      it('keeps touch panning on every tooltip host the sidebar scrolls over, on every tab', () => {
+        // A tooltip left on its default touch gestures sets touch-action: none on its host on a phone,
+        // so a swipe starting there would not scroll the sidebar.
+        const hosts = new Set<MatTooltip>();
+        for (const tab of links()) {
+          tab.click(); settle();
+          for (const d of fixture.debugElement.queryAll(By.directive(MatTooltip))) hosts.add(d.injector.get(MatTooltip));
+        }
+        expect(hosts.size).toBeGreaterThan(links().length);
+        expect([...hosts].filter(tip => tip.touchGestures !== 'off').map(tip => tip.message)).toEqual([]);
+      });
+
       it('names a tab with its active count and puts the count on the icon as a corner badge', () => {
         setFilters({ camera: 'Sony', lens: 'FE' });
         const source = links()[1];
@@ -1001,8 +1066,12 @@ describe('GalleryFilterSidebarComponent', () => {
     });
 
     describe('tab content', () => {
+      // The title text without its leading icon's ligature, which a title wrapped in its own
+      // element is no longer separated from by whitespace.
       const titles = () => Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('mat-panel-title'))
-        .map(t => t.textContent!.trim());
+        .map(t => Array.from(t.childNodes)
+          .filter(node => node.nodeType !== Node.COMMENT_NODE && node.nodeName !== 'MAT-ICON')
+          .map(node => node.textContent).join('').trim());
 
       it.each(['quality', 'technical', 'subject'] as const)('gives every %s metric row its own tooltip and slider description', tab => {
         const help = I18N.gallery.sidebar.metric_help as Record<string, string>;
@@ -1072,7 +1141,7 @@ describe('GalleryFilterSidebarComponent', () => {
       it('gives tag rules their own Find section, after Content, with a help button on its header row', () => {
         store['tags'].set([{ value: 'sea', count: 3 }]);
         settle();
-        const order = titles().map(title => title.replace(/^\S+\s*/, ''));
+        const order = titles();
         expect(order.indexOf('gallery.tag_groups.title')).toBe(order.indexOf('gallery.sidebar.content') + 1);
         const rules = panelByTitle('gallery.tag_groups.title')!;
         expect(rules.querySelector('app-tag-groups')).toBeTruthy();
@@ -1203,6 +1272,7 @@ describe('GalleryFilterSidebarComponent', () => {
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
       };
+      showLibraryLists(renderedStore);
 
       TestBed.configureTestingModule({
         providers: [
@@ -1287,7 +1357,7 @@ describe('GalleryFilterSidebarComponent', () => {
 
     const row = (id: string) => (fixture.nativeElement as HTMLElement).querySelector(`[data-row="${id}"]`) as HTMLElement;
     const VALUES = 'gallery.sidebar.review.values.';
-    const REVIEW_ROWS = ['decision', 'bursts', 'duplicates', 'blinks', 'brackets', 'panoramas', 'rejected'];
+    const REVIEW_ROWS = ['decision', 'bursts', 'duplicates', 'blinks', 'brackets', 'panoramas', 'rejected', 'files'];
     const overlay = () => TestBed.inject(OverlayContainer).getContainerElement();
     const trigger = (id: string) => row(id) as HTMLButtonElement;
     const menuItems = () => Array.from(overlay().querySelectorAll('[role="menuitemradio"]')) as HTMLButtonElement[];
@@ -1317,7 +1387,7 @@ describe('GalleryFilterSidebarComponent', () => {
       expect((fixture.nativeElement as HTMLElement).querySelector('[data-section="review"]')).toBeTruthy();
     });
 
-    it('lists the decision, then the sets with Rejected last, then Rating, as menu rows', () => {
+    it('lists the decision, then the sets, Rejected and Files, then Rating, as menu rows', () => {
       showTab('review');
       const ids = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button[data-row][aria-haspopup="menu"]')).map(b => b.getAttribute('data-row'));
       expect(ids).toEqual([...REVIEW_ROWS, 'rating']);
@@ -1332,6 +1402,7 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(rowValue('blinks')).toBe(`${VALUES}hidden`);
       expect(rowValue('brackets')).toBe(`${VALUES}base_exposure`);
       expect(rowValue('panoramas')).toBe(`${VALUES}middle_frame`);
+      expect(rowValue('files')).toBe(`${VALUES}on_disk`);
       expect(fixture.componentInstance.totalActiveCount()).toBe(0);
     });
 
@@ -1372,6 +1443,13 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(rowValue('blinks')).toBe(`${VALUES}only_these`);
     });
 
+    it('counts showing trashed or moved photos as an active filter', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'gone' });
+      expect(rowValue('files')).toBe(`${VALUES}gone`);
+      expect(fixture.componentInstance.totalActiveCount()).toBe(1);
+    });
+
     it('counts a row once when it is off its default, and not for a hide toggle', () => {
       showTab('review');
       toggleFilters({ blinks_only: true, hide_blinks: false, hide_bursts: false });
@@ -1394,6 +1472,39 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(mockStore['updateFilter']).toHaveBeenLastCalledWith('review_status', '');
       toggleFilters({ review_status: '' });
       expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('locks the rejected row as Shown while Files is Gone from disk, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'gone' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
+    it('locks the rejected row as Shown while Files is All, with its own reason, and frees it after', () => {
+      showTab('review');
+      toggleFilters({ file_state: 'all' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBe('true');
+      expect(rowValue('rejected')).toBe(`${VALUES}shown`);
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_all');
+      toggleFilters({ file_state: 'gone' });
+      expect(fixture.componentInstance.reviewRows().find(r => r.id === 'rejected')!.lockedKey)
+        .toBe('gallery.sidebar.review.rejected_locked_gone');
+      toggleFilters({ file_state: '' });
+      expect(trigger('rejected').getAttribute('aria-disabled')).toBeNull();
+      expect(rowValue('rejected')).toBe(`${VALUES}hidden`);
+    });
+
+    it.each(['gone', 'all'])('choosing Files %s also clears show_rejected, so Shown is not locked over Only rejected', value => {
+      showTab('review');
+      toggleFilters({ show_rejected: true, hide_rejected: false });
+      expect(rowValue('rejected')).toBe(`${VALUES}only_rejected`);
+      choose('files', value);
+      expect(mockStore['updateFilters']).toHaveBeenLastCalledWith({ file_state: value, show_rejected: false });
     });
 
     it('names the current value in every row trigger, so a screen reader hears "label: value"', () => {
@@ -1429,7 +1540,7 @@ describe('GalleryFilterSidebarComponent', () => {
       showTab('review');
       const section = (fixture.nativeElement as HTMLElement).querySelector('[data-section="review"]') as HTMLElement;
       const rowTips = fixture.debugElement.queryAll(By.css('button[data-row]:not([data-row="rating"])[aria-haspopup="menu"]')).map(d => d.injector.get(MatTooltip));
-      expect(rowTips).toHaveLength(7);
+      expect(rowTips).toHaveLength(REVIEW_ROWS.length);
       for (const tip of rowTips) {
         expect(tip.message).toMatch(/^gallery\.sidebar\.refine_help\.\w+$/);
         expect(tip.position).toBe('left');

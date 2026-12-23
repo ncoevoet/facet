@@ -1,3 +1,4 @@
+import { injectLazyAction } from './lazy-action';
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -36,6 +37,7 @@ export const MAX_REFRESH_PATHS = 100;
 @Injectable({ providedIn: 'root' })
 export class PhotoActionsService {
   private readonly dialog = inject(MatDialog);
+  private readonly loadAction = injectLazyAction();
   private readonly store = inject(GalleryStore);
   private readonly snackBar = inject(MatSnackBar);
   private readonly exportService = inject(ExportService);
@@ -51,7 +53,9 @@ export class PhotoActionsService {
     const owner = this.auth.identity();
     const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: () => this.auth.token === token });
     try {
-      const { ConfirmDialogComponent } = await import('../../shared/components/confirm-dialog/confirm-dialog.component');
+      const loadedAction = await this.loadAction(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'), guard.current);
+      if (!loadedAction) return [];
+      const { ConfirmDialogComponent } = loadedAction;
       if (!guard.current()) return [];
       const ref = this.dialog.open(ConfirmDialogComponent, {
         width: '95vw', maxWidth: '30rem', data: {
@@ -127,7 +131,9 @@ export class PhotoActionsService {
     const owner = this.auth.identity();
     const { current, dispose } = this.staleness.create(this.destroyRef);
     try {
-      const { PhotoRefreshDialogComponent } = await this.loadRefreshDialog();
+      const loadedAction = await this.loadAction(() => this.loadRefreshDialog(), current);
+      if (!loadedAction) return [];
+      const { PhotoRefreshDialogComponent } = loadedAction;
       if (!current() || this.dialog.openDialogs.length) return [];
       const ref = this.dialog.open(PhotoRefreshDialogComponent, {
         width: '95vw', maxWidth: '520px', closeOnNavigation: false, data: [...paths],
@@ -148,7 +154,8 @@ export class PhotoActionsService {
   }
 
   openCritique(photo: Photo): void {
-    import('../../features/gallery/photo-critique-dialog.component').then(m => {
+    this.loadAction(() => import('../../features/gallery/photo-critique-dialog.component')).then(m => {
+      if (!m) return;
       const vlmAvailable = this.store.config()?.features?.show_vlm_critique ?? false;
       this.dialog.open(m.PhotoCritiqueDialogComponent, {
         data: { photoPath: photo.path, vlmAvailable },
@@ -158,9 +165,12 @@ export class PhotoActionsService {
     });
   }
 
+  protected loadPersonSelector() { return import('../../features/gallery/person-selector-dialog.component'); }
+
   openAddPerson(photo: Photo, onAssigned?: () => void): void {
     const owner = this.auth.identity();
-    import('../../features/gallery/face-selector-dialog.component').then(m => {
+    this.loadAction(() => import('../../features/gallery/face-selector-dialog.component')).then(m => {
+      if (!m) return;
       if (this.auth.identity() !== owner) return;
       const faceRef = this.dialog.open(m.FaceSelectorDialogComponent, {
         data: { photoPath: photo.path },
@@ -169,7 +179,8 @@ export class PhotoActionsService {
       });
       faceRef.afterClosed().subscribe(face => {
         if (!face || this.auth.identity() !== owner) return;
-        import('../../features/gallery/person-selector-dialog.component').then(m2 => {
+        this.loadAction(() => this.loadPersonSelector()).then(m2 => {
+          if (!m2) return;
           if (this.auth.identity() !== owner) return;
           const personRef = this.dialog.open(m2.PersonSelectorDialogComponent, {
             width: '95vw',

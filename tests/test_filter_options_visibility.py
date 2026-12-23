@@ -16,7 +16,10 @@ dependencies — per the repo LAW, auth is swapped via the shared conftest
 import json
 import sqlite3
 
+import pytest
+
 from api.routers import filter_options
+from db.file_state import on_disk_sql
 
 
 def test_vis_where_calls_visibility_clause_for_anonymous(monkeypatch):
@@ -46,17 +49,17 @@ def test_vis_where_fails_closed_on_locked_install(monkeypatch):
 
     frag, params = filter_options._vis_where(None)
 
-    assert frag == ' AND 0=1'
+    assert frag == ' AND 0=1 AND ' + on_disk_sql()
     assert params == []
 
 
-def test_vis_where_open_install_returns_empty(monkeypatch):
-    """On a fully open install (1=1) the fragment collapses to empty."""
+def test_vis_where_open_install_returns_only_the_on_disk_filter(monkeypatch):
+    """On a fully open install (1=1) the fragment collapses to the on-disk filter."""
     monkeypatch.setattr(
         filter_options, 'get_visibility_clause', lambda user_id: ('1=1', [])
     )
 
-    assert filter_options._vis_where(None) == ('', [])
+    assert filter_options._vis_where(None) == (' AND ' + on_disk_sql(), [])
 
 
 def test_vis_where_passes_authenticated_user_id(monkeypatch):
@@ -75,7 +78,7 @@ def test_vis_where_passes_authenticated_user_id(monkeypatch):
     frag, params = filter_options._vis_where(_U())
 
     assert seen == ['alice']
-    assert frag == ' AND path LIKE ?'
+    assert frag == ' AND path LIKE ? AND ' + on_disk_sql()
     assert params == ['/u/alice/%']
 
 
@@ -314,7 +317,7 @@ def test_type_counts_do_not_reuse_open_counts_after_install_is_locked(
     seed_photos_prefix('/type-count-scope/', [
         {'path': '/type-count-scope/private.jpg', 'filename': 'private.jpg'},
     ])
-    monkeypatch.setattr(types, '_photo_types_cache', {'data': {}, 'expires': 0})
+    monkeypatch.setattr(types, '_photo_types_cache', {'data': {}})
     monkeypatch.setattr(helpers, 'is_access_controlled_install', lambda: False)
     response = anonymous_client.get('/api/type_counts', params={
         'hide_blinks': '0', 'hide_bursts': '0', 'hide_duplicates': '0',
@@ -345,10 +348,10 @@ def test_type_counts_reauthorize_changed_roots_for_the_same_user(
         {'path': '/type-count-roots/a.jpg', 'filename': 'a.jpg'},
         {'path': '/type-count-roots/b.jpg', 'filename': 'b.jpg'},
     ])
-    monkeypatch.setattr(types, '_photo_types_cache', {'data': {}, 'expires': 0})
+    monkeypatch.setattr(types, '_photo_types_cache', {'data': {}})
     allowed = ['/type-count-roots/a.jpg', '/type-count-roots/b.jpg']
     monkeypatch.setattr(helpers, 'get_visibility_clause',
-                        lambda user_id: ('photos.path IN (' + ','.join('?' for _ in allowed) + ')', list(allowed)))
+                        lambda user_id, table_alias='photos': ('photos.path IN (' + ','.join('?' for _ in allowed) + ')', list(allowed)))
     first = types.get_photo_types(user_id='alice')
     assert next(t['count'] for t in first if t['id'] == '') == 2
     allowed[:] = ['/type-count-roots/a.jpg']
@@ -356,3 +359,52 @@ def test_type_counts_reauthorize_changed_roots_for_the_same_user(
     assert next(t['count'] for t in narrowed if t['id'] == '') == 1
     allowed[:] = ['/type-count-roots/not-authorized.jpg']
     assert types.get_photo_types(user_id='alice') == []
+
+
+@pytest.fixture()
+def two_accounts(monkeypatch, seed_people):
+    """The reader may see ``mine/`` only; one folder holds both accounts' photos."""
+    shared = '/folder-vis/'
+    mine, theirs = shared + 'mine/', shared + 'theirs/'
+    me, them = seed_people.person('Me'), seed_people.person('Them')
+    seed_people.face(seed_people.photo(mine, 'a.jpg', camera_model='my-cam'), me)
+    seed_people.face(seed_people.photo(theirs, 'b.jpg', camera_model='their-cam'), them)
+    monkeypatch.setattr(filter_options, 'get_visibility_clause',
+                        lambda user_id: ('photos.path LIKE ?', [mine + '%']))
+    return shared, theirs, me, them
+
+
+@pytest.mark.parametrize('folder', ['shared', 'theirs', 'none'])
+def test_folder_scope_reveals_nothing_hidden(edition_client, two_accounts, folder):
+    shared, theirs, me, them = two_accounts
+    params = {} if folder == 'none' else {'path_prefix': shared if folder == 'shared' else theirs}
+    cameras = edition_client.get('/api/filter_options/cameras', params=params).json()['cameras']
+    persons = edition_client.get('/api/filter_options/persons',
+                                 params={**params, 'ids': f'{me},{them}'}).json()['persons']
+
+    assert 'their-cam' not in [c[0] for c in cameras]
+    assert them not in [p[0] for p in persons]
+    if folder != 'theirs':
+        assert ['my-cam', 1] in cameras
+        assert me in [p[0] for p in persons]
+
+
+def test_folder_tags_count_only_visible_photos(edition_client, two_accounts, monkeypatch):
+    from tests.conftest import _TEST_DB_FILE
+    shared, theirs, _, _ = two_accounts
+    monkeypatch.setattr(filter_options, '_tag_tables_ready', lambda: (True, True))
+    mine = shared + 'mine/a.jpg'
+    with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+        conn.executemany('INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)',
+                         [(mine, 'sea'), (theirs + 'b.jpg', 'sea'), (theirs + 'b.jpg', 'their-ai')])
+        conn.executemany("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')",
+                         [(mine, 'my-word'), (theirs + 'b.jpg', 'their-word')])
+    try:
+        for query in ('', 'e'):
+            tags = edition_client.get('/api/filter_options/tags',
+                                      params={'path_prefix': shared, 'query': query}).json()['tags']
+            assert tags == [t for t in (['my-word', 1], ['sea', 1]) if query in t[0]]
+    finally:
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            for table in ('photo_tags', 'photo_manual_tags'):
+                conn.execute(f'DELETE FROM {table} WHERE photo_path LIKE ?', (shared + '%',))

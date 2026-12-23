@@ -10,23 +10,7 @@ taguer, exporter — et renvoie vers les détails de chacune.
 
 ## Avant de commencer
 
-### 1. Définir un mot de passe d'édition
-
-Une installation neuve est en **lecture seule**. Pour modifier (notes, tri, visages, albums,
-tags, Scanner), définissez `viewer.edition_password` dans `scoring_config.json` et redémarrez la visionneuse (la configuration n'est pas rechargée à chaud).
-
-Avec le `docker-compose.yml` fourni, l'image génère un mot de passe au premier démarrage et
-l'affiche une seule fois :
-
-```bash
-docker compose logs facet
-```
-
-Connectez-vous ensuite comme éditeur depuis la galerie. Détails : [Mode mono-utilisateur](VIEWER.md#mode-mono-utilisateur-par-défaut) et [Réglages Docker modifiables](INSTALLATION.md#réglages-docker-modifiables).
-
-![Edition login](../screenshots/getting-started-edition-login.jpg)
-
-### 2. Choisir un mode d'installation
+### 1. Choisir un mode d'installation
 
 Docker est la voie la plus courte sous Windows, macOS et Linux ; l'installation native
 s'adresse à ceux qui préfèrent se passer de conteneurs. [Quelle installation me convient ?](INSTALLATION.md#quelle-installation-me-convient)
@@ -41,18 +25,36 @@ Deux points piègent souvent avec les conteneurs :
 - **Les chemins sont ceux du conteneur, pas ceux de l'hôte.** Vous scannez `/data/photos`, pas
   `~/Pictures`. Voir [Sémantique des chemins en conteneur](DEPLOYMENT.md#sémantique-des-chemins-en-conteneur).
 
-### 3. Pas de GPU ? Aucun souci
+### 2. Pas de GPU ? L'essentiel fonctionne
 
-Tout fonctionne sur le profil CPU `legacy`, simplement plus lentement. Voir
-[Pas de carte graphique](INSTALLATION.md#pas-de-carte-graphique) et
+Sur le profil CPU `legacy`, la notation, les visages, le tri, les albums, les tags et la recherche fonctionnent tous, simplement plus lentement.
+Trois choses demandent une carte graphique de 12 Go ou plus, ou un
+[serveur distant](CONFIGURATION.md#backend-vlm) : les légendes rédigées, les critiques rédigées et les tags
+choisis par un modèle de vision. Voir [Pas de carte graphique](INSTALLATION.md#pas-de-carte-graphique) et
 [Quel profil correspond à mon matériel ?](INSTALLATION.md#quel-profil-correspond-à-mon-matériel).
 
-### 4. Surveiller la mémoire
+### 3. Surveiller la mémoire
 
 Un conteneur limité en mémoire peut être tué en plein scan avec les profils les plus
 lourds. Consultez
 [Limites de mémoire du conteneur](DEPLOYMENT.md#limites-de-mémoire-du-conteneur) avant d'en plafonner un ; sur un
 Mac, voir [Mémoire sur un Mac](INSTALLATION.md#mémoire-sur-un-mac).
+
+### 4. Définir un mot de passe d'édition
+
+Une installation neuve est en **lecture seule**. Pour modifier (notes, tri, visages, albums,
+tags, Scanner), définissez `viewer.edition_password` dans `scoring_config.json` et redémarrez la visionneuse (la configuration n'est pas rechargée à chaud).
+
+Avec le `docker-compose.yml` fourni, l'image génère un mot de passe au premier démarrage et
+l'affiche une seule fois :
+
+```bash
+docker compose logs facet
+```
+
+Connectez-vous ensuite comme éditeur depuis la galerie. Détails : [Mode mono-utilisateur](VIEWER.md#mode-mono-utilisateur-par-défaut) et [Réglages Docker modifiables](INSTALLATION.md#réglages-docker-modifiables).
+
+![Edition login](../screenshots/getting-started-edition-login.jpg)
 
 ## Le flux de travail
 

@@ -24,7 +24,7 @@ Für vorhandene Fotos ohne Gesichter:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Nur neue Fotos
-python facet.py --extract-faces-gpu-force        # Alle Fotos (löscht vorhandene)
+python facet.py --extract-faces-gpu-force        # Alle Fotos (ersetzt Gesichter Foto für Foto)
 ```
 
 ### Schritt 2: Gesichter clustern
@@ -119,7 +119,7 @@ Im kommerziellen Modus verwendet der YuNet-Detektor feste Werte (0,7 Konfidenz, 
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -258,27 +258,52 @@ Zwei Backends erzeugen sie auf derselben Skala:
    Skalen abgebildet werden. Er erkennt geschlossene Augen, subtile Lächeln und
    gedrehte Köpfe besser, daher **ersetzt** sein Wert den geometrischen. Fehlt
    MediaPipe oder sein Modell, oder ist der Ausschnitt zu klein, bleibt der
-   geometrische Wert erhalten.
+   geometrische Wert erhalten. Das Scan-Protokoll vermerkt es einmal: eine Info-Zeile, wenn MediaPipe
+   nicht installiert ist, eine Warnung, wenn es installiert ist, aber nicht geladen werden kann.
 
 ### MediaPipe installieren
 
-MediaPipe ist optional. Installieren Sie es **ohne** das gebündelte
+MediaPipe ist optional, und die macOS-App enthält es nicht.
+
+Facet legt 0.10.33 fest, weil neuere Wheels (Windows, macOS und Linux) Nutzungsstatistiken an Google senden und sich das nicht abstellen lässt ([MediaPipe-Issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)); aktualisieren Sie es daher nicht.
+
+**Docker.** Jedes nach v1.33.1 veröffentlichte x86_64-Image liefert MediaPipe 0.10.33 mit den benötigten GLES/EGL-Bibliotheken mit. Es ist nichts zu installieren. Ein lokaler ARM-Build (`docker compose build`) lässt es aus, weil die festgelegte Version 0.10.33 kein aarch64-Wheel hat; diese Builds verwenden die Landmarken-Geometrie.
+
+**Native Installation.** Installieren Sie es **ohne** das gebündelte
 `opencv-contrib-python`, das mit Facets `opencv-python` kollidieren würde (beide
 liefern `cv2`):
 
 ```bash
-pip install mediapipe==0.10.35 --no-deps
-pip install absl-py flatbuffers
+pip install mediapipe==0.10.33 --no-deps
+pip install absl-py flatbuffers matplotlib
 ```
 
 Führen Sie niemals ein einfaches `pip install mediapipe` aus.
+
+Wo es für 0.10.33 kein Wheel gibt (Windows oder Linux auf ARM, Intel-Macs), führen Sie stattdessen `pip uninstall mediapipe` aus und installieren Sie dafür kein matplotlib.
+
+Unter Linux braucht MediaPipe zusätzlich die System-Bibliotheken GLES und EGL. Unter Debian oder Ubuntu:
+
+```bash
+sudo apt-get install libgles2 libegl1
+```
+
+Ohne sie funktioniert der Import, aber der Face Landmarker schlägt mit `libGLESv2.so.2: cannot open shared object file` fehl, und Facet fällt auf die Geometrie zurück.
+
+**Prüfen.** Führen Sie `python facet.py --doctor` aus (Docker: `docker compose exec -u facet facet python facet.py --doctor`) und lesen Sie die Zeile `MediaPipe runtime`:
+
+- `[OK]`: Der Face Landmarker lädt. Ist das Modellbündel noch nicht heruntergeladen, sagt die Zeile, dass die native Bibliothek lädt und das Bündel beim ersten Gesichtsdurchlauf folgt.
+- `[!!]`: MediaPipe ist installiert, kann aber nicht laufen, oder ist neuer als die festgelegte Version 0.10.33 und damit nicht nachweislich frei vom Uploader für Nutzungsstatistiken. Die Zeile sagt, was zutrifft, und nennt die Abhilfe.
+- Info: MediaPipe ist nicht installiert, oder `face_detection.blendshapes.enabled` ist `false` (eine neuere Version erhält trotzdem `[!!]`).
+
+Die Zeile `MediaPipe face_landmarker` neben den Modelllizenzen prüft nur die Lizenz. Sie lädt nichts.
 
 ### Modellbündel
 
 Das Bündel `face_landmarker.task` (~3,6 MiB, Apache-2.0) wird bei der ersten
 Verwendung nach `pretrained_models/face_landmarker.task` heruntergeladen. Laden Sie
 es offline von
-`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task`
+`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`
 herunter und legen Sie es dort ab. Schlägt der Download fehl, warnt Facet einmal
 und verwendet die Geometrie.
 
@@ -329,7 +354,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit.
+Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesichtsextraktion und die Neugenerierung der Vorschaubilder speichern ihre Ergebnisse jeweils in Batches. Ein Datenbank-Schreibfehler stoppt den Auftrag und macht den fehlgeschlagenen Batch rückgängig, während bereits übernommene Batches in der Bibliothek bleiben. Zum Fortsetzen führen Sie bei einer Extraktion denselben Befehl erneut aus, bei fehlenden Vorschaubildern `--refill-face-thumbnails-incremental`. `--refill-face-thumbnails-force` beginnt wieder von vorn; ein Gesicht, dessen Foto nicht lesbar ist, behält sein bisheriges Vorschaubild. Eine RAW-Datei, die deutlich kleiner ist als beim Scan, etwa eine abgebrochene Kopie, gilt als nicht lesbar.
+
+`--extract-faces-gpu-force` ersetzt die Gesichter eines Fotos in einer Transaktion und erst, nachdem seine neue Erkennung gelungen ist, auch wenn sie kein Gesicht findet. Nach einem abgebrochenen Lauf hat daher jedes Foto entweder seine alten oder seine neuen Gesichter; ein neuer Lauf beginnt wieder beim ersten Foto. Ein Foto, das nicht gelesen oder analysiert werden kann (Laufwerk offline, beschädigte Datei, eine wie oben abgeschnittene RAW-Datei, ein komplett schwarz dekodiertes Bild), behält seine Gesichter und wird am Ende des Laufs gezählt und genannt. Fotos, die Facet in den Papierkorb gelegt oder verschoben hat oder die als fehlend markiert sind, werden ausgelassen und behalten ihre Gesichter.
 
 ## Datenbankschema
 
@@ -461,7 +488,7 @@ AdaFace (besseres Clustering unscharfer oder spontaner Gesichter) ist **noch nic
   - `--cluster-faces-force` löscht alle Gesicht→Person-Zuordnungen und alle Personen, auch benannte, unabhängig vom Modell.
   - Um eine Bibliothek auf das aktive Modell umzustellen, führen Sie `--extract-faces-gpu-force` aus (im kommerziellen Modus der permissive Extraktor; benannte Personen bleiben erhalten), danach `--cluster-faces-incremental`.
 - **Warnungen.** Ein Scan warnt, wenn gespeicherte Gesichter ein anderes als das aktive Modell verwenden, und `--doctor` meldet es ebenfalls. Im kommerziellen Modus listet `--doctor` auf, was ein Scan tatsächlich lädt (YuNet, SFace, Q-ReAlign sowie OFIQ, wenn `python-ofiq` installiert ist). Auf CUDA warnt ein Scan einmal, wenn InsightFace auf der CPU läuft; siehe den ONNX-Runtime-Abschnitt von `--doctor` und [Installation › ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung).
-- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Ein unterbrochener Lauf wird bei der nächsten Extraktion fortgesetzt. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise.
+- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise.
 - **Unbekannt ist nicht null.** Ohne MediaPipe kann der permissive Analyzer Augen, Lächeln und Blinzeln nicht messen, daher werden sie als NULL gespeichert; Blink-Filter und -Abzüge behandeln NULL als „kein Blinzeln“. Schlägt der Gesichtsdurchlauf eines Fotos fehl, sind `face_count`, `face_ratio` und `is_group_portrait` NULL, und seine gespeicherten Gesichter bleiben erhalten; es wird bis zum erneuten Scan als ohne Gesicht bewertet.
 
 ## Fehlerbehebung

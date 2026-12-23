@@ -26,13 +26,11 @@ def installer(tmp_path):
     (dist / 'index.html').write_text('OLD', encoding='utf-8')
     log = tmp_path / 'commands.log'
     scripts = {
-        'python3.12': '''#!/bin/bash
+        'python': '''#!/bin/bash
 if [[ "$1" == --version ]]; then echo 'Python 3.12'; exit 0; fi
 if [[ "$1" == -c && "$2" == *version_info* ]]; then exec "$REAL_PYTHON" -c "$2"; fi
+if [[ "$1" == -m && "$2" == pip ]]; then shift 2; printf 'pip %s\\n' "$*" >> "$LOG"; fi
 exit 0
-''',
-        'pip': '''#!/bin/bash
-printf 'pip %s\\n' "$*" >> "$LOG"
 ''',
         'node': '''#!/bin/bash
 printf '%s\\n' "$FAKE_NODE"
@@ -69,10 +67,14 @@ exec /bin/mv "$@"
         path = stubs / name
         path.write_text(script, encoding='utf-8')
         path.chmod(0o755)
+    # install.sh installs into and verifies with the active environment's own interpreter.
+    venv = tmp_path / 'venv'
+    (venv / 'bin').mkdir(parents=True)
+    (stubs / 'python').rename(venv / 'bin' / 'python')
 
     def run(*flags, node='v24.15.0', ci_rc=0, build_rc=0, fail_publish=False):
         log.write_text('', encoding='utf-8')
-        env = {**os.environ, 'PATH': f'{stubs}:/usr/bin:/bin', 'VIRTUAL_ENV': '/fake/venv',
+        env = {**os.environ, 'PATH': f'{stubs}:/usr/bin:/bin', 'VIRTUAL_ENV': str(venv),
                'REAL_PYTHON': sys.executable, 'LOG': str(log), 'FAKE_NODE': node,
                'CI_RC': str(ci_rc), 'BUILD_RC': str(build_rc), 'FAIL_PUBLISH': str(int(fail_publish))}
         result = subprocess.run(

@@ -1,18 +1,29 @@
 """Pydantic response models for albums, proofing, capsules, memories,
 merge-suggestions and scenes endpoints."""
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from api.models.common import PaginationEnvelope
 from api.models.gallery import Photo, SharedPhoto
+
+AlbumName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+"""The name of an album to create, by hand or from a capsule."""
 
 
 class AlbumPhotosResponse(PaginationEnvelope):
     """Paginated photo listing for one album (owner view)."""
 
     photos: list[Photo]
+
+
+class PhotoAlbum(BaseModel):
+    """One album a photo belongs to, as listed in the photo info panel."""
+
+    id: int
+    name: str
+    is_smart: bool
 
 
 class Album(BaseModel):

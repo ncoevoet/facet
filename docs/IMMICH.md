@@ -15,6 +15,8 @@ Both directions use Immich's REST API only. Neither tool touches the other's dat
 
 ## Table of contents
 
+- [Where the config lives](#where-the-config-lives)
+- [Running in Docker](#running-in-docker)
 - [How the two see the same file](#how-the-two-see-the-same-file)
 - [Step 1 — share the library with Immich](#step-1--share-the-library-with-immich)
 - [Step 2 — create an API key](#step-2--create-an-api-key)
@@ -29,11 +31,31 @@ Both directions use Immich's REST API only. Neither tool touches the other's dat
 
 ---
 
+## Where the config lives
+
+Every `immich` setting on this page goes in your `scoring_config.json`, an override over the shipped defaults.
+
+- **Docker:** `./facet-config/scoring_config.json` on the host, `/config/scoring_config.json` in the container. It exists after the first `docker compose up`.
+- **Native:** `scoring_config.json` in the install root, or the file `$FACET_CONFIG` names. It does not exist until the first config write. Create it with only the `immich` block.
+- **Never** edit `config/scoring_config.default.json`.
+
+The viewer reads the file when it starts, so a hand edit needs a viewer restart (Docker: `docker compose restart facet`). That matters for the webhook and the diagnostics panel. Each CLI command reads the file when it runs, so `--immich-test` and `--immich-sync` see your edit at once. See [Defaults and your override](CONFIGURATION.md#defaults-and-your-override).
+
+## Running in Docker
+
+Prefix every `python facet.py …` command on this page with `docker compose exec -u facet facet`, and give paths as the container sees them:
+
+```bash
+docker compose exec -u facet facet python facet.py --immich-test
+```
+
+Use `-u facet`: a plain `exec` runs as root and can leave root-owned files the viewer cannot read. Changes to `.env` or the compose files need `docker compose up -d`; `docker compose restart facet` does not apply them. More in [Everyday commands](INSTALLATION.md#everyday-commands).
+
 ## How the two see the same file
 
 Facet and Immich see the same file on disk under different paths:
 
-- **Facet** uses the absolute path on the machine that runs the scan, e.g. `/mnt/photos/2026/07/IMG_1234.jpg`.
+- **Facet** uses the absolute path on the machine that runs the scan, e.g. `/mnt/photos/2026/07/IMG_1234.jpg`. In Docker, that is the path inside the Facet container, not the host path.
 - **Immich** uses its `originalPath`: the path as seen from *inside the Immich container*. That is often `/usr/src/app/upload/…` for uploads, or the mount point of an external library.
 
 You tell Facet the prefix rewrite once, in `immich.path_map`. Every lookup goes through it. If it is wrong, everything reports "unmatched" — see [Troubleshooting](#troubleshooting).
@@ -45,6 +67,18 @@ Facet path                              Immich originalPath
 ```
 
 The map works both ways. `--immich-sync` uses it to find the Immich asset for a Facet path. The webhook uses it to find the Facet photo for an Immich `originalPath`.
+
+With Docker there are three layers. The same file looks like this:
+
+```
+host                   /mnt/photos/2026/IMG_1.jpg
+Facet container        /data/photos/2026/IMG_1.jpg              <- facet_prefix  "/data/photos/"
+Immich container       /usr/src/app/external/2026/IMG_1.jpg     <- immich_prefix "/usr/src/app/external/"
+```
+
+The host path never appears in the map. Use the Facet container's path as `facet_prefix`.
+
+The simplest setup needs no rewriting: mount the library into the Facet container at the same path Immich uses (for example `/usr/src/app/external`). Both sides then see identical paths and the default pass-through `path_map` works. If `viewer.scan_directories` is set, add this path to it and keep `/data/photos`. See [More photo folders and local overrides](INSTALLATION.md#more-photo-folders-and-local-overrides).
 
 ## Step 1 — share the library with Immich
 
@@ -68,7 +102,13 @@ The simplest setup is an Immich **external library**: Immich reads the photos wh
 
 No file is duplicated on disk.
 
-You can also upload to Immich as usual (mobile backup, web uploader) and point Facet at Immich's upload directory. Only the prefixes change. Re-run the Facet scan after uploads, or use `--watch`.
+**Facet on another machine than Immich.** Mount the same storage on the Facet host (NFS or SMB), then map the paths as seen by the Facet container, as above. `--immich-sync` and the webhook talk to Immich over HTTP only, so the two machines share nothing else.
+
+**Several libraries.** Add each folder as another mount in `docker-compose.override.yml`, as in [More photo folders and local overrides](INSTALLATION.md#more-photo-folders-and-local-overrides), and one `path_map` pair per folder.
+
+> **Warning:** Mount a folder that another tool syncs (Syncthing, icloudpd, Lightroom) read-only in the Facet container. Facet can write XMP sidecars next to the photos, and a sidecar written there spreads to every machine that syncs the folder.
+
+You can also upload to Immich as usual (mobile backup, web uploader) and point Facet at Immich's upload directory. Only the prefixes change. Re-run the Facet scan after uploads, or use `--watch`: it finds photos written on another machine within 10 minutes (`--watch-poll`).
 
 ## Step 2 — create an API key
 
@@ -81,13 +121,14 @@ Immich ≥ 3.0 lets you limit a key to some scopes. Rating and favorite sync nee
 | `server.about` | `--immich-test` connectivity/auth check |
 | `asset.read` | Resolve assets by `originalPath` |
 | `asset.update` | Write `rating` and `isFavorite` |
-| `album.read` | Find an existing top-picks album by name |
+| `album.read` | Find the top-picks album by name and read its membership |
 | `album.create` | Create the top-picks album the first time |
 | `albumAsset.create` | Add photos to the top-picks album |
+| `albumAsset.delete` | Remove photos that dropped below the top-picks threshold |
 
-You can skip the three album scopes if `push.top_picks_album` is empty. Facet only touches albums when that name is set.
+You can skip the four album scopes if `push.top_picks_album` is empty. Facet only touches albums when that name is set. A key without `albumAsset.delete` still syncs: refused removals are skipped and counted in the sync summary, and the dry run previews them.
 
-Facet sends the key in an `x-api-key` header. Put it in `scoring_config.json`:
+Facet sends the key in an `x-api-key` header. Put it in your `scoring_config.json` (see [Where the config lives](#where-the-config-lives)):
 
 ```json
 "immich": {
@@ -100,7 +141,7 @@ Facet sends the key in an `x-api-key` header. Put it in `scoring_config.json`:
 
 ## Step 3 — map the paths
 
-Add one pair per shared root. Rules:
+Add one pair per shared root, in your `scoring_config.json` (see [Where the config lives](#where-the-config-lives)). Rules:
 
 - The first matching prefix wins. It is a plain string match, not a directory match.
 - End directory prefixes with `/`.
@@ -123,11 +164,13 @@ Two roots, two pairs:
 ]
 ```
 
-The shipped placeholder (`{"facet_prefix": "", "immich_prefix": ""}`) passes paths through unchanged. That only works if Facet and Immich see identical absolute paths, which is rare unless Facet runs inside the Immich container.
+The shipped placeholder (`{"facet_prefix": "", "immich_prefix": ""}`) passes paths through unchanged. That only works if Facet and Immich see identical absolute paths. In Docker you get that by mounting the library at the same path in both containers.
 
 To find the real value, open a photo in Immich and press `i` for the info panel. Compare its file path with the path Facet shows for the same photo.
 
 ## Step 4 — test, then push
+
+**Rate one photo first.** The sync only considers photos rated 1–5 or favorited (and rejected ones when `push.rejected` is on). On a library with no ratings the dry run prints all zeros, which tests nothing. Rate or favorite one photo in Facet, then run:
 
 ```bash
 # Connectivity + authentication only. No writes.
@@ -140,16 +183,22 @@ python facet.py --immich-sync --dry-run
 python facet.py --immich-sync
 ```
 
-The sync reports `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / albums created. In a dry run, `updated` counts the assets that would change, and nothing is written. A large `unmatched` count on the first run almost always means the path map is wrong — see [Troubleshooting](#troubleshooting).
+The sync reports `matched` / `unmatched` / `updated` / `skipped (unrated)` / `identity_conflicts` / albums created. In a dry run, `updated` counts the assets that would change, and nothing is written. With one rated photo, expect `1 matched, 0 unmatched`. A large `unmatched` count on the first run almost always means the path map is wrong — see [Troubleshooting](#troubleshooting).
+
+In multi-user mode ratings are per user, so add `--user <name>` to the dry run and the sync. Without it, the sync reads the global ratings, which may be empty.
+
+The viewer's [Immich diagnostics](#diagnostics-in-the-viewer) path coverage needs no ratings, but it only checks Facet's side of the map. It cannot prove that `immich_prefix` is right. Only a matched photo in the dry run proves that.
 
 What gets pushed:
 
 - **Star ratings 1–5** → Immich's `rating`. An unrated photo pushes nothing.
 - **Favorites** → Immich's `isFavorite`.
 - **Clears.** If you rated a photo, synced, then reset it to unrated, the next sync sends `rating: null` so Immich clears it too. Facet remembers what it last pushed (in `stats_cache`) for this. It sends `null`, never `0`: Immich v3 rejects `0`, and one rejected batch aborts the whole sync.
-- **A top-picks album** (optional), filled with photos rated at least `push.top_picks_min_rating`, when `push.top_picks_album` is set.
+- **A top-picks album** (optional), when `push.top_picks_album` is set: photos rated at least `push.top_picks_min_rating` are members, and a member that dropped below the threshold is removed again on a global sync while Facet can still attribute it (a deleted photo or another app's asset is left alone); an existing member is never re-added.
 
 In multi-user mode, `--immich-sync --user alice` pushes Alice's own ratings (`user_preferences`) instead of the global ones, and tracks her sync state separately.
+
+In multi-user mode, the top-picks album is shared: a global sync uses the fallback ratings in `photos`, so it can remove a member previously added by a per-user sync when its global rating is below the threshold. Per-user syncs never remove members.
 
 ## Pushing rejections
 
@@ -227,11 +276,28 @@ The webhook works the other way round: Immich tells Facet an asset changed, and 
 
 The token is a secret, so it lives in an environment variable, not in `scoring_config.json` (that file is readable by everyone on most installs). The config names the variable; the variable holds the value.
 
-1. Generate a token and export it where the viewer starts — systemd unit, `docker-compose.yml` or shell profile:
+1. Generate a token and export it where the viewer starts — systemd unit or shell profile:
 
    ```bash
    export FACET_IMMICH_WEBHOOK_TOKEN="$(openssl rand -hex 32)"
    ```
+
+   **In Docker**, the container must receive the variable. Put the value in `.env`:
+
+   ```
+   FACET_IMMICH_WEBHOOK_TOKEN=<the generated token>
+   ```
+
+   and pass it through in `docker-compose.override.yml`:
+
+   ```yaml
+   services:
+     facet:
+       environment:
+         - FACET_IMMICH_WEBHOOK_TOKEN=${FACET_IMMICH_WEBHOOK_TOKEN:-}
+   ```
+
+   Then run `docker compose up -d` to apply it. See [More photo folders and local overrides](INSTALLATION.md#more-photo-folders-and-local-overrides) for the override file.
 
 2. Name that variable in `scoring_config.json`:
 
@@ -245,7 +311,7 @@ The token is a secret, so it lives in an environment variable, not in `scoring_c
    }
    ```
 
-3. Restart the viewer (`python viewer.py`).
+3. Restart the viewer (`python viewer.py`). In Docker, run `docker compose up -d` after changing `.env` or the override file, and `docker compose restart facet` after editing only `scoring_config.json`.
 
 If `token_env` is empty, or the variable is unset or empty, the endpoint is disabled and returns **404** (like `frame.tokens` and `upload.username`).
 
@@ -278,7 +344,7 @@ The next sync logs pending paths:
 WARNING  Immich webhook saw an asset Facet has not scored: /mnt/photos/2026/08/IMG_9999.jpg
 ```
 
-Scan those photos (`python facet.py /mnt/photos`) and they leave the list on the following sync. The list keeps at most `max_pending` entries and drops the oldest first.
+Scan those photos (`python facet.py /mnt/photos`; in Docker, `docker compose exec -u facet facet python facet.py /data/photos`) and they leave the list on the following sync. The list keeps at most `max_pending` entries and drops the oldest first.
 
 ### Security notes
 
@@ -336,11 +402,11 @@ The full `immich` block, with the shipped defaults:
 | `push.ratings` | `true` | Push star ratings 1–5 (and their clears). |
 | `push.favorites` | `true` | Push `isFavorite` (and its clears). |
 | `push.rejected` | `false` | Push `rating: -1` for photos rejected in Facet. Requires `push.ratings`. |
-| `push.top_picks_album` | `""` | Album name to fill. Empty means Facet never touches albums. |
+| `push.top_picks_album` | `""` | Album name to keep filled: members below `push.top_picks_min_rating` are removed on a global sync while Facet can attribute them. Empty means Facet never touches albums. |
 | `push.top_picks_min_rating` | `4` | Minimum star rating for that album. |
 | `webhook.token_env` | `""` | Environment variable holding the webhook secret. Empty disables the endpoint. |
 | `webhook.header` | `"x-facet-token"` | Header Immich sends the token in. |
-| `webhook.max_pending` | `500` | Maximum length of the pending (unscored) path list. |
+| `webhook.max_pending` | `500` | Maximum length of the pending (unscored) path list. A value of 0 or below means the default, 500. |
 | `timeout_seconds` | `30` | Per-request HTTP timeout. |
 
 ## Troubleshooting
@@ -356,7 +422,7 @@ The path map is wrong. This is by far the most common failure.
 Common traps:
 
 - **Missing trailing slash.** `"/mnt/photos"` → `"/usr/src/app/external"` also rewrites `/mnt/photosXYZ/a.jpg`. End both prefixes with `/`.
-- **Host path vs container path.** The Immich path is what the *container* sees. Check with `docker compose exec immich-server ls /usr/src/app/external`.
+- **Host path vs container path.** The Immich path is what the *container* sees. Check with `docker compose exec immich-server ls /usr/src/app/external`. The same holds on Facet's side: with Docker, `facet_prefix` is the path inside the Facet container (`/data/photos/…`), not the host path (`/mnt/photos/…`). The path the gallery shows is the container path, so copy `facet_prefix` from there.
 - **Symlinks and bind mounts.** Immich stores the path it walked. A symlink on one side makes the strings differ.
 - **Case and Unicode.** Matching is exact. On a case-insensitive share, `/Photos/` and `/photos/` do not match each other.
 - **Immich has not indexed the file yet.** Run **Scan All Libraries** and check the asset exists in Immich.
@@ -367,7 +433,7 @@ Common traps:
 
 - `Unsupported Immich URL scheme` — `url` needs `http://` or `https://`.
 - `HTTP 401` — the API key is wrong or revoked.
-- `HTTP 403` — the key lacks `server.about`. Re-create it with the six scopes above.
+- `HTTP 403` — the key lacks `server.about`. Re-create it with the seven scopes above.
 - Connection refused / timeout — wrong port, or Facet cannot reach the container. Test with `curl -H "x-api-key: …" http://immich.local:2283/api/server/about` from the Facet machine.
 
 ### The webhook returns 404

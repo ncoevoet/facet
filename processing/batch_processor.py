@@ -26,10 +26,31 @@ from utils import (
     load_image_and_thumbnail, get_tag_params, detect_silhouette,
     tags_to_string
 )
+from utils.path_cache import cached_resolve
 from processing.resource_monitor import ResourceMonitor, HAS_PSUTIL
 from processing.metrics_reporter import MetricsReporter
 
 QUEUE_PUT_TIMEOUT_SECONDS = 0.2
+# Paths per background exiftool request; the prefetch window is at least this
+# large so one deposit always fits inside it.
+EXIF_PREFETCH_CHUNK = 500
+
+
+def _worker_chunks(paths, num_workers):
+    """Split the worklist into one contiguous slice per decode worker."""
+    chunk_size = (len(paths) + num_workers - 1) // num_workers
+    return [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+
+
+def _round_robin(chunks):
+    """Interleave the workers' slices in the order the GPU thread consumes them.
+
+    The workers decode their contiguous slices side by side, so a prefetcher
+    walking the worklist front to back would only ever serve worker 0 once its
+    window is bounded; the others would read every EXIF synchronously.
+    """
+    longest = max((len(chunk) for chunk in chunks), default=0)
+    return [chunk[i] for i in range(longest) for chunk in chunks if i < len(chunk)]
 
 class BatchProcessor:
     """
@@ -54,7 +75,9 @@ class BatchProcessor:
 
         # Queues for producer-consumer pattern
         self.image_queue = queue.Queue(maxsize=batch_size * prefetch_multiplier)
-        self.result_queue = queue.Queue()
+        # Results retain thumbnails and embeddings. Let scoring run a few
+        # saves ahead, then slow the pipeline down if database writes stall.
+        self.result_queue = queue.Queue(maxsize=max(1, batch_save_size * 4))
         self.stop_event = threading.Event()
 
         # EXIF prefetch: a background thread batch-fetches EXIF ahead of the
@@ -64,6 +87,13 @@ class BatchProcessor:
         self._exif_lock = threading.Lock()
         self._exif_prefetch_thread = None
         self._exif_stop = threading.Event()
+        # The prefetcher stays a bounded window ahead of the GPU consumer
+        # (which pops one batch at a time): past the window it waits instead
+        # of pulling the whole worklist's EXIF into memory.
+        self._exif_prefetch_cap = max(self.batch_save_size * 4, EXIF_PREFETCH_CHUNK)
+        # Paths the GPU thread already read synchronously because the prefetcher
+        # had not reached them: their later deposit would never be popped.
+        self._exif_fetched_sync = set()
 
         # Metrics for dynamic tuning (thread-safe with locks)
         self._metrics_lock = threading.Lock()
@@ -91,50 +121,87 @@ class BatchProcessor:
             return self.metrics.copy()
 
     def _start_exif_prefetch(self, photo_paths):
-        """Start the background EXIF prefetch thread for the given worklist."""
+        """Start the background EXIF prefetch thread for the given worklist.
+
+        Every request gets its own stop event: a thread that outlives its
+        join (one exiftool chunk can run longer than the join timeout on a
+        NAS) still ends at its next chunk boundary and can never be revived
+        by a new run's start clearing a shared event.
+        """
         if not self.exif_prefetch_enabled or not photo_paths:
             return
         paths = list(photo_paths)
+        stop = threading.Event()
+        self._exif_stop = stop
 
         def _prefetch():
             try:
                 from exiftool import get_exif_batch
             except ImportError:
                 return
-            for i in range(0, len(paths), 500):
-                if self._exif_stop.is_set():
+            for i in range(0, len(paths), EXIF_PREFETCH_CHUNK):
+                while not stop.is_set() and len(self._exif_cache) >= self._exif_prefetch_cap:
+                    if stop.wait(0.25):
+                        return
+                if stop.is_set():
                     return
-                chunk_exif = get_exif_batch(paths[i:i + 500], chunk_size=100)
+                # The stop event rides into the exiftool batch: after a stop,
+                # an in-flight chunk aborts within one sub-chunk instead of
+                # running its full 500 paths.
+                chunk_exif = get_exif_batch(paths[i:i + EXIF_PREFETCH_CHUNK], chunk_size=100, stop_event=stop)
+                if stop.is_set():
+                    # The join can time out while this chunk is in flight;
+                    # depositing it into the cleared cache would count toward
+                    # the NEXT request's window and starve its prefetch.
+                    return
                 with self._exif_lock:
-                    self._exif_cache.update(chunk_exif)
+                    for key, value in chunk_exif.items():
+                        if key in self._exif_fetched_sync:
+                            self._exif_fetched_sync.discard(key)
+                        else:
+                            self._exif_cache[key] = value
 
-        self._exif_stop.clear()
+        if self._exif_prefetch_thread is not None and self._exif_prefetch_thread.is_alive():
+            logger.warning("The previous EXIF prefetch thread is still running; "
+                           "starting a new request over it.")
         self._exif_prefetch_thread = threading.Thread(
             target=_prefetch, name='exif-prefetch', daemon=True
         )
         self._exif_prefetch_thread.start()
 
     def _stop_exif_prefetch(self):
-        """Signal the prefetch thread to stop, join it, and drop stale cache."""
+        """Signal the current prefetch request to stop, join it, drop stale cache.
+
+        The join can time out (one exiftool chunk runs up to 30s, longer on a
+        NAS); the per-request event still ends the thread at its next chunk
+        boundary, so a timed-out thread is never revived by a later start.
+        """
         self._exif_stop.set()
         if self._exif_prefetch_thread is not None:
             self._exif_prefetch_thread.join(timeout=5.0)
             self._exif_prefetch_thread = None
         with self._exif_lock:
             self._exif_cache.clear()
+            self._exif_fetched_sync.clear()
 
     def _get_batch_exif(self, paths):
         """EXIF for a batch: prefetch cache first, synchronous fetch for misses.
 
-        pop() keeps the cache from holding entries past their consumption.
+        pop() keeps the cache from holding entries past their consumption, and a
+        miss read while the prefetcher is still running is remembered so its
+        later deposit is skipped rather than parked in the window for good.
         """
-        resolved = {p: str(Path(p).resolve()) for p in paths}
+        resolved = {p: cached_resolve(p) for p in paths}
         batch_exif = {}
+        thread = self._exif_prefetch_thread
+        prefetching = thread is not None and thread.is_alive()
         with self._exif_lock:
             for rp in resolved.values():
                 if rp in self._exif_cache:
                     batch_exif[rp] = self._exif_cache.pop(rp)
-        missing = [p for p, rp in resolved.items() if rp not in batch_exif]
+            missing = [p for p, rp in resolved.items() if rp not in batch_exif]
+            if prefetching:
+                self._exif_fetched_sync.update(resolved[p] for p in missing)
         if missing:
             try:
                 from exiftool import get_exif_batch
@@ -142,6 +209,19 @@ class BatchProcessor:
             except ImportError:
                 pass
         return batch_exif
+
+    def _drop_exif_cache(self, raw_paths):
+        """Drop prefetched entries for paths that errored before consumption.
+
+        Error items are routed straight to the result queue and never reach
+        _get_batch_exif's pop, so their prefetched entries would sit in the
+        cache forever; a corrupt-file prefix larger than the window would park
+        the prefetcher at the cap and degrade every later batch to
+        synchronous fetches.
+        """
+        with self._exif_lock:
+            for raw in raw_paths:
+                self._exif_cache.pop(cached_resolve(raw), None)
 
     def _load_image(self, photo_path):
         """Load and preprocess a single image (runs in worker thread).
@@ -189,28 +269,34 @@ class BatchProcessor:
         except Exception as e:
             return {'path': str(photo_path), 'stage': 'load', 'error': str(e)}
 
-    def _put_with_stop(self, item):
-        """Bounded put that rechecks stop_event on each timeout.
-
-        A plain blocking put() on the bounded queue never releases once the
-        consumer (GPU thread) dies; the timeout+recheck lets a producer observe
-        stop_event and exit instead of deadlocking the join.
-        """
+    def _put_with_stop(self, target: queue.Queue, item: dict | None) -> bool:
+        """Stop waiting for space if the GPU thread or the saver exits."""
         while not self.stop_event.is_set():
             try:
-                self.image_queue.put(item, timeout=QUEUE_PUT_TIMEOUT_SECONDS)
+                target.put(item, timeout=QUEUE_PUT_TIMEOUT_SECONDS)
                 return True
             except queue.Full:
                 continue
         return False
 
-    def _drain_image_queue(self):
-        """Empty the image queue so any producer blocked on a full put releases."""
-        while True:
-            try:
-                self.image_queue.get_nowait()
-            except queue.Empty:
-                return
+    def _stop_workers(self, gpu_thread: threading.Thread | None, workers: list[threading.Thread]) -> None:
+        self.stop_event.set()
+        # A failed start must not be masked by joining an unstarted thread.
+        if gpu_thread is not None and gpu_thread.ident is not None:
+            gpu_thread.join()
+        for worker in workers:
+            worker.join()
+        # Drain only after the last put so an aborted run cannot leak stale
+        # images, worker sentinels or results into a later run.
+        for pending in (self.image_queue, self.result_queue):
+            while True:
+                try:
+                    pending.get_nowait()
+                except queue.Empty:
+                    break
+        self.resource_monitor.stop()
+        self._stop_exif_prefetch()
+        flush_centroids_safely(self.scorer.flush_person_centroids)
 
     def _worker_thread(self, photo_paths):
         """Worker thread that loads images and puts them in the queue."""
@@ -218,11 +304,11 @@ class BatchProcessor:
             if self.stop_event.is_set():
                 break
             result = self._load_image(path)
-            if not self._put_with_stop(result):
+            if not self._put_with_stop(self.image_queue, result):
                 return
 
         # Signal end of this worker's contribution
-        self._put_with_stop(None)
+        self._put_with_stop(self.image_queue, None)
 
     def _gpu_thread(self, total_images, pbar, num_workers=None):
         """GPU thread that processes batches of images.
@@ -250,7 +336,9 @@ class BatchProcessor:
                 continue
 
             if 'error' in item:
-                self.result_queue.put(item)
+                self._drop_exif_cache([item['path']])
+                if not self._put_with_stop(self.result_queue, item):
+                    return
                 pbar.update(1)
                 continue
 
@@ -258,7 +346,8 @@ class BatchProcessor:
 
             # Process batch when full or at end
             if len(batch) >= self.batch_size:
-                self._process_batch(batch)
+                if not self._process_batch(batch):
+                    return
                 pbar.update(len(batch))
                 # Track images processed
                 with self._metrics_lock:
@@ -266,16 +355,15 @@ class BatchProcessor:
                 batch = []
 
         # Process remaining images
-        if batch and not self.stop_event.is_set():
-            self._process_batch(batch)
+        if batch and not self.stop_event.is_set() and self._process_batch(batch):
             pbar.update(len(batch))
             with self._metrics_lock:
                 self.metrics['images_processed'] += len(batch)
 
-    def _process_batch(self, batch):
-        """Process a batch of images through shared batch methods and other analyzers."""
+    def _process_batch(self, batch: list[dict]) -> bool:
+        """Return false if the saver stopped before all results were delivered."""
         if not batch:
-            return
+            return True
 
         # Batch-level setup and GPU inference. A failure here (e.g. CUDA OOM) must
         # fail every item in the batch rather than escape and kill the GPU thread,
@@ -288,7 +376,7 @@ class BatchProcessor:
             # Sticky per-photo scoring context/override, batched once per
             # batch (not per photo) so a rescan preserves them instead of
             # silently dropping them.
-            resolved_paths = [str(Path(p).resolve()) for p in paths]
+            resolved_paths = [cached_resolve(p) for p in paths]
             batch_overrides = get_photo_scoring_overrides(self.scorer.db_path, paths=resolved_paths)
 
             # Extract PIL images and pre-processed CLIP inputs
@@ -303,9 +391,11 @@ class BatchProcessor:
             licensing.reraise_if_refused()
             logger.exception("Batch inference failed for %d images", len(batch))
             for item in batch:
-                self.result_queue.put({'path': item['path'], 'stage': 'score',
-                                       'error': f'batch inference failed: {e}'})
-            return
+                self._drop_exif_cache([item['path']])
+                failure = {'path': item['path'], 'stage': 'score', 'error': f'batch inference failed: {e}'}
+                if not self._put_with_stop(self.result_queue, failure):
+                    return False
+            return True
 
         # Process each image with other analyzers
         for i, item in enumerate(batch):
@@ -322,7 +412,7 @@ class BatchProcessor:
                 aesthetic, clip_embedding, quality_score, scoring_model = aesthetic_results[i]
 
                 # Generate semantic tags from CLIP embedding (same as facet.py)
-                tags = None
+                tags = tag_model = None
                 if self.scorer.tagger is not None and clip_embedding is not None:
                     threshold, max_tags = get_tag_params(self.scorer.config)
                     tag_list = self.scorer.tagger.get_tags_from_embedding(
@@ -332,6 +422,7 @@ class BatchProcessor:
                     )
                     if tag_list:
                         tags = tags_to_string(tag_list)
+                        tag_model = self.scorer.tagger.model_name
 
                 # Perceptual hash
                 phash = str(imagehash.phash(pil_img))
@@ -359,7 +450,7 @@ class BatchProcessor:
                 # Composition with power points and leading lines
                 face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
                 comp_data = CompositionAnalyzer.get_placement_data(
-                    face_res.get('bbox'), img_w, img_h, self.scorer.config
+                    face_res.get('bbox'), img_w, img_h, self.scorer.config, img_cv, cache=cache
                 )
 
                 # Leading lines detection (for landscapes) - with cache
@@ -382,7 +473,7 @@ class BatchProcessor:
 
                 # Get EXIF data (from batch fetch, or fallback to per-image)
                 # Batch uses resolved paths, so resolve before lookup
-                resolved_path = str(Path(path).resolve())
+                resolved_path = cached_resolve(path)
                 exif_data = batch_exif.get(resolved_path) or self.scorer.get_exif_data(path)
                 photo_override = batch_overrides.get(resolved_path, {})
 
@@ -424,12 +515,13 @@ class BatchProcessor:
                     face_quality_iqa=face_res.get('face_quality_iqa'),
                     scoring_context=photo_override.get('scoring_context'),
                     category_override=photo_override.get('category_override'),
+                    tag_model=tag_model,
                 )
                 aggregate, category = self.scorer.calculate_aggregate_logic(metrics)
 
                 # Build result
                 res = {
-                    'path': str(Path(path).resolve()),
+                    'path': cached_resolve(path),
                     'filename': Path(path).name,
                     'category': category,
                     'image_width': img_w,
@@ -481,6 +573,7 @@ class BatchProcessor:
                     'contrast_score': contrast_data['contrast_score'],
                     # Semantic tags from CLIP embedding
                     'tags': tags,
+                    'tag_model': tag_model,
                     # Advanced model outputs (now from shared batch method)
                     'quality_score': quality_score,
                     'composition_explanation': comp_data.get('vlm_explanation'),
@@ -491,6 +584,10 @@ class BatchProcessor:
                     'aesthetic_iaa': None,
                     'face_quality_iqa': face_res.get('face_quality_iqa'),
                     'liqe_score': None,
+                    # Never scored on its own here. Where it is on, the aggregate above went without
+                    # that score, so an older one may not stay beside it.
+                    'qrealign_planned': (scoring_model == 'qrealign'
+                                         or self.scorer.config.get_extended_iqa_settings()['qrealign']),
                     'subject_sharpness': None,
                     'subject_prominence': None,
                     'subject_placement': None,
@@ -500,11 +597,17 @@ class BatchProcessor:
                 }
                 res.update(exif_data)
 
-                self.result_queue.put({'result': res})
+                # The input path, as error items carry it: the collector keys what
+                # it handled by it (res['path'] is the resolved form).
+                output = {'path': item['path'], 'result': res}
 
             except Exception as e:
                 licensing.reraise_if_refused()
-                self.result_queue.put({'path': item['path'], 'stage': 'score', 'error': str(e)})
+                self._drop_exif_cache([item['path']])
+                output = {'path': item['path'], 'stage': 'score', 'error': str(e)}
+            if not self._put_with_stop(self.result_queue, output):
+                return False
+        return True
 
     def process_files(self, photo_paths, show_metrics=True):
         """Process a list of photo paths using batch GPU inference.
@@ -518,6 +621,11 @@ class BatchProcessor:
         total = len(photo_paths)
         if total == 0:
             return
+        # Each call starts with a clean death state. The calibration batch that
+        # process_stream runs through here is reset before it starts, so its
+        # unreached tail still carries into the main phase's verdict.
+        self.metrics['gpu_thread_died'] = False
+        self.metrics.pop('unprocessed_paths', None)
 
         # Build every lazily-created model once, before any worker or GPU work, so
         # a startup refusal stops the scan instead of failing every photo.
@@ -535,14 +643,13 @@ class BatchProcessor:
         self.resource_monitor.start()
 
         self.stop_event.clear()
-        self._start_exif_prefetch(photo_paths)
+        # Split work among workers; EXIF is prefetched in their consumption order
+        chunks = _worker_chunks(photo_paths, self.num_workers)
+        self._start_exif_prefetch(_round_robin(chunks))
 
         workers = []
         gpu_thread = None
         try:
-            # Split work among workers
-            chunk_size = (total + self.num_workers - 1) // self.num_workers
-            chunks = [photo_paths[i:i + chunk_size] for i in range(0, total, chunk_size)]
 
             # Start worker threads
             for chunk in chunks:
@@ -556,78 +663,96 @@ class BatchProcessor:
                 gpu_thread = threading.Thread(target=self._gpu_thread, args=(total, pbar, actual_workers))
                 gpu_thread.start()
 
-                # Collect results and batch save
-                processed = 0
-                pending_saves = []
-                while processed < total:
-                    try:
-                        item = self.result_queue.get(timeout=1.0)
-                        if 'error' in item:
-                            logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
-                            if self.on_error:
-                                self.on_error(item.get('path', 'unknown'),
-                                              item.get('stage', 'load'), item['error'])
-                        else:
-                            pending_saves.append(item['result'])
+                self._collect_results(gpu_thread, total, photo_paths, show_metrics)
 
-                            # Batch save every batch_save_size items
-                            if len(pending_saves) >= self.batch_save_size:
-                                self.scorer.save_photos_batch(pending_saves)
-                                self.metrics['photos_saved'] += len(pending_saves)
-                                pending_saves = []
-
-                                # Update metrics reporter
-                                if show_metrics:
-                                    self.metrics_reporter.update(
-                                        self.get_metrics(),
-                                        self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
-                                        self.num_workers,
-                                        self.batch_size
-                                    )
-
-                        processed += 1
-                        if self.on_progress:
-                            self.on_progress(processed, total)
-                    except queue.Empty:
-                        # If the GPU thread died, no more results will arrive — abort
-                        # the wait instead of spinning forever.
-                        if not gpu_thread.is_alive():
-                            logger.error(
-                                "GPU thread exited before all results (%d/%d processed); aborting wait",
-                                processed, total,
-                            )
-                            self.stop_event.set()
-                            break
-                        continue
-
-                # Save any remaining items
-                if pending_saves:
-                    self.scorer.save_photos_batch(pending_saves)
-                    self.metrics['photos_saved'] += len(pending_saves)
-
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
-            self.stop_event.set()
-            self._drain_image_queue()
-            if gpu_thread is not None:
-                gpu_thread.join()
-            for w in workers:
-                w.join()
-            self.resource_monitor.stop()
-            self._stop_exif_prefetch()
-            # After the joins: the GPU thread is the only saver, and it is done.
-            flush_centroids_safely(self.scorer)
+            self._stop_workers(gpu_thread, workers)
 
         self.scorer.commit()
+
+    def _collect_results(self, gpu_thread, total, photo_paths, show_metrics):
+        """Drain result_queue until every photo is handled, saving in batches.
+
+        Stops early, recording the unreached paths, when the GPU thread dies.
+        """
+        processed = 0
+        pending_saves = []
+        handled_paths = set()
+        gpu_dead_seen = False
+        while processed < total:
+            try:
+                item = self.result_queue.get(timeout=1.0)
+                handled_paths.add(item.get('path'))
+                if 'error' in item:
+                    logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
+                    if self.on_error:
+                        self.on_error(item.get('path', 'unknown'),
+                                      item.get('stage', 'load'), item['error'])
+                else:
+                    pending_saves.append(item['result'])
+
+                    # Batch save every batch_save_size items
+                    if len(pending_saves) >= self.batch_save_size:
+                        self.scorer.save_photos_batch(pending_saves)
+                        self.metrics['photos_saved'] += len(pending_saves)
+                        pending_saves = []
+
+                        # Update metrics reporter
+                        if show_metrics:
+                            self.metrics_reporter.update(
+                                self.get_metrics(),
+                                self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
+                                self.num_workers,
+                                self.batch_size
+                            )
+
+                processed += 1
+                if self.on_progress:
+                    self.on_progress(processed, total)
+            except queue.Empty:
+                # If the GPU thread died, no more results will arrive — abort
+                # the wait instead of spinning forever.
+                if not gpu_thread.is_alive():
+                    if not gpu_dead_seen:
+                        # The thread may have posted its last results
+                        # between the timeout and this check: one more
+                        # round drains them (a dead thread adds none),
+                        # so a scored photo is not recorded as unreached.
+                        gpu_dead_seen = True
+                        continue
+                    logger.error(
+                        "GPU thread exited before all results (%d/%d processed); aborting wait",
+                        processed, total,
+                    )
+                    # The caller must not read this as a completed scan:
+                    # everything not handled here was neither scored nor
+                    # recorded as a failure.
+                    self.metrics['gpu_thread_died'] = True
+                    # Extend, never replace: a calibration batch that died
+                    # before the main phase keeps its own unreached tail.
+                    self.metrics.setdefault('unprocessed_paths', []).extend(
+                        str(p) for p in photo_paths
+                        if str(p) not in handled_paths
+                    )
+                    self.stop_event.set()
+                    break
+                continue
+
+        # Save any remaining items
+        if pending_saves:
+            self.scorer.save_photos_batch(pending_saves)
+            self.metrics['photos_saved'] += len(pending_saves)
+
+    def _finish_run(self, start_time, show_metrics):
+        """Record the run's elapsed time and print the final summary."""
+        self.metrics['elapsed_time'] = time.time() - start_time
+        if show_metrics:
+            self.metrics_reporter.print_summary(
+                self.get_metrics(),
+                self.resource_monitor.get_metrics() if HAS_PSUTIL else None
+            )
 
     def process_stream(self, path_iterator, total_count, tuning_callback=None, tuning_interval=50,
                         calibration_callback=None, calibration_size=20, show_metrics=True):
@@ -655,6 +780,8 @@ class BatchProcessor:
         if total_count == 0:
             return None
 
+        self.metrics['gpu_thread_died'] = False
+        self.metrics.pop('unprocessed_paths', None)
         self.scorer.preflight_models()
 
         # Convert to list for calibration split
@@ -691,14 +818,14 @@ class BatchProcessor:
         self.resource_monitor.start()
 
         self.stop_event.clear()
-        self._start_exif_prefetch(all_paths)
+        # Pre-partition among workers to avoid lock contention; EXIF is
+        # prefetched in their consumption order
+        worker_chunks = _worker_chunks(all_paths, self.num_workers)
+        self._start_exif_prefetch(_round_robin(worker_chunks))
 
         workers = []
         gpu_thread = None
         try:
-            # Pre-partition among workers to avoid lock contention
-            chunk_size = (len(all_paths) + self.num_workers - 1) // self.num_workers
-            worker_chunks = [all_paths[i:i + chunk_size] for i in range(0, len(all_paths), chunk_size)]
 
             # Track start time
             start_time = time.time()
@@ -719,76 +846,12 @@ class BatchProcessor:
                 )
                 gpu_thread.start()
 
-                # Collect results and batch save
-                processed = 0
-                pending_saves = []
-                while processed < total_count:
-                    try:
-                        item = self.result_queue.get(timeout=1.0)
-                        if 'error' in item:
-                            logger.error("Error on %s: %s", item.get('path', 'unknown'), item['error'])
-                            if self.on_error:
-                                self.on_error(item.get('path', 'unknown'),
-                                              item.get('stage', 'load'), item['error'])
-                        else:
-                            pending_saves.append(item['result'])
+                self._collect_results(gpu_thread, total_count, all_paths, show_metrics)
 
-                            # Batch save every batch_save_size items
-                            if len(pending_saves) >= self.batch_save_size:
-                                self.scorer.save_photos_batch(pending_saves)
-                                self.metrics['photos_saved'] += len(pending_saves)
-                                pending_saves = []
-
-                                # Update metrics reporter
-                                if show_metrics:
-                                    self.metrics_reporter.update(
-                                        self.get_metrics(),
-                                        self.resource_monitor.get_metrics() if HAS_PSUTIL else None,
-                                        self.num_workers,
-                                        self.batch_size
-                                    )
-
-                        processed += 1
-                        if self.on_progress:
-                            self.on_progress(processed, total_count)
-                    except queue.Empty:
-                        # If the GPU thread died, no more results will arrive — abort
-                        # the wait instead of spinning forever.
-                        if not gpu_thread.is_alive():
-                            logger.error(
-                                "GPU thread exited before all results (%d/%d processed); aborting wait",
-                                processed, total_count,
-                            )
-                            self.stop_event.set()
-                            break
-                        continue
-
-                # Save any remaining items
-                if pending_saves:
-                    self.scorer.save_photos_batch(pending_saves)
-                    self.metrics['photos_saved'] += len(pending_saves)
-
-            # Finalize metrics
-            self.metrics['elapsed_time'] = time.time() - start_time
-
-            # Print final summary
-            if show_metrics:
-                self.metrics_reporter.print_summary(
-                    self.get_metrics(),
-                    self.resource_monitor.get_metrics() if HAS_PSUTIL else None
-                )
+            self._finish_run(start_time, show_metrics)
 
         finally:
-            self.stop_event.set()
-            self._drain_image_queue()
-            if gpu_thread is not None:
-                gpu_thread.join()
-            for w in workers:
-                w.join()
-            self.resource_monitor.stop()
-            self._stop_exif_prefetch()
-            # After the joins: the GPU thread is the only saver, and it is done.
-            flush_centroids_safely(self.scorer)
+            self._stop_workers(gpu_thread, workers)
 
         self.scorer.commit()
         return None
@@ -827,7 +890,8 @@ class BatchProcessor:
                 continue
 
             if 'error' in item:
-                self.result_queue.put(item)
+                if not self._put_with_stop(self.result_queue, item):
+                    return
                 pbar.update(1)
                 continue
 
@@ -835,7 +899,8 @@ class BatchProcessor:
 
             # Process batch when full
             if len(batch) >= self.batch_size:
-                self._process_batch(batch)
+                if not self._process_batch(batch):
+                    return
                 pbar.update(len(batch))
 
                 # Track images processed
@@ -852,8 +917,7 @@ class BatchProcessor:
                 batch = []
 
         # Process remaining images
-        if batch and not self.stop_event.is_set():
-            self._process_batch(batch)
+        if batch and not self.stop_event.is_set() and self._process_batch(batch):
             pbar.update(len(batch))
             with self._metrics_lock:
                 self.metrics['images_processed'] += len(batch)

@@ -212,12 +212,22 @@ def test_a_process_that_died_while_idle_is_restarted_before_the_next_command(mon
 
 def test_an_idle_session_is_stopped_and_restarted_on_next_use(monkeypatch):
     started = exiftool_fake.install(monkeypatch, _ok(stdout='ok\n'))
-    run_exiftool_process(['exiftool', 'a.jpg'], timeout=1)
-    exiftool_process._reap_idle(time.monotonic())
+    # Never registered: the process-wide reaper thread outlives every monkeypatch,
+    # and a reap it already started could hold this session's lock and make the
+    # reap below skip it (close_if_idle never waits on a busy lock).
+    session = exiftool_process._Session('exiftool', [], os.getcwd())
+
+    def run(name):
+        return session.run(['exiftool', name], [*_PREFIX, name], 1, time.monotonic() + 1)
+
+    run('a.jpg')
+    session.close_if_idle(time.monotonic())
     assert started[0].returncode is None  # used just now
-    exiftool_process._reap_idle(time.monotonic() + exiftool_process.IDLE_SECONDS)
-    assert started[0].returncode == 0 and not started[0].killed
-    assert run_exiftool_process(['exiftool', 'b.jpg'], timeout=1).stdout == 'ok\n'
+    now = time.monotonic() + exiftool_process.IDLE_SECONDS + 1  # (t + 30) - t can round below 30
+    locked, idle = session._lock.locked(), now - session._last_used
+    session.close_if_idle(now)
+    assert started[0].returncode == 0 and not started[0].killed, f'lock held: {locked}, idle for {idle!r} s'
+    assert run('b.jpg').stdout == 'ok\n'
     assert len(started) == 2
 
 
@@ -361,7 +371,8 @@ def test_a_killed_python_takes_its_exiftool_process_with_it(tmp_path):
         while time.monotonic() < deadline:
             try:
                 state = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0]
-            except FileNotFoundError:
+            # An exit between open and read raises ESRCH instead of ENOENT: gone either way.
+            except (FileNotFoundError, ProcessLookupError):
                 break
             if state == 'Z':
                 break

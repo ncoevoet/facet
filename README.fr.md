@@ -4,6 +4,8 @@
 
 Facet est un moteur local d'analyse et de tri de photos. Il évalue chaque image selon 9 dimensions — de la qualité esthétique à la netteté des visages — puis vous permet de parcourir, trier et organiser votre bibliothèque via une galerie web. Tout fonctionne sur votre machine ; aucun cloud, compte ou clé d'API.
 
+Facet désactive les statistiques d'utilisation des bibliothèques Hugging Face, d'ONNX Runtime, d'OpenVINO et d'Angular CLI (qui sert à compiler le client web). Une valeur que vous avez définie n'est conservée que si elle autorise les statistiques : `0`, `false`, `no` ou `off` pour `HF_HUB_DISABLE_TELEMETRY` et `ORT_DISABLE_TELEMETRY`, seulement `0` pour `OPENVINO_TELEMETRY_OPTOUT`. Sous Windows, ONNX Runtime permet seulement à Facet de supprimer les événements non essentiels : un événement de démarrage peut encore être écrit, et votre réglage des données de diagnostic de Windows décide s'il est envoyé. Facet se connecte toujours à Hugging Face, GitHub, Google et d'autres hôtes pour télécharger des modèles, et peut recontacter Hugging Face au chargement de l'un d'eux.
+
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688)
@@ -199,8 +201,10 @@ Le score esthétique repose sur un modèle et reste approximatif ; attendez-vou
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # ouvrez .env et définissez PHOTOS_DIR vers votre dossier de photos
-docker compose up -d      # puis ouvrez http://localhost:5000
+cp .env.example .env                                              # ouvrez .env et définissez PHOTOS_DIR vers votre dossier de photos
+docker compose up -d --wait                                       # démarrer Facet
+docker compose exec -u facet facet python facet.py /data/photos   # évaluer les photos, puis ouvrez http://localhost:5000
+docker compose logs facet                                         # affiche le mot de passe qui déverrouille l'édition
 ```
 
 Vous avez une carte NVIDIA ? Utilisez le bloc correspondant à sa taille dans
@@ -218,6 +222,8 @@ python viewer.py                       # galerie → http://localhost:5000
 ```
 
 > **macOS :** le récepteur AirPlay du Centre de contrôle occupe le port 5000 par défaut. Si vous voyez « Address already in use », lancez `python viewer.py --port 5001`.
+>
+> **Mac sans terminal :** l'[application macOS](docs/fr/INSTALLATION.md#application-macos) installe Facet et le garde dans la barre des menus.
 
 Guide complet : **[Installation](docs/fr/INSTALLATION.md)** — configuration par matériel, téléchargements
 au premier lancement, et [dépannage des conflits de dépendances](docs/fr/INSTALLATION.md#résoudre-les-conflits-de-dépendances).

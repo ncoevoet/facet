@@ -16,6 +16,7 @@ sit on top:
   was shown.
 """
 
+from functools import partial
 from typing import Annotated, Any, Callable, Literal, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -28,7 +29,8 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
 from api.agent.requirements import destructive_allowed, scan_available
 from api.agent.tools_common import (
-    ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, WRITE_ANNOTATIONS, Requirement, register_tool,
+    ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, UNREPEATABLE_ANNOTATIONS, WRITE_ANNOTATIONS, OR_TAB_ID,
+    OPTIONAL_TAB_ID, Requirement, RowId, over_mcp, register_tool,
 )
 from api.agent.target import SELECTION_RULE, VIEW, VIEW_ROUTE, resolve_selection, resolve_view, with_target
 from api.agent.tools_read import SHOW_LIST_DESCRIPTION, SearchFilters, _hide_defaults, _list_result, show_list
@@ -50,7 +52,7 @@ EXPORT_METADATA_TIMEOUT_S = 180
 # The levels each write tool needs; the matrix test walks this table.
 WRITE_TOOL_LEVELS: dict[str, str] = {
     "create_photo_stack": "edition", "update_photo_stack": "edition", "unstack_photos": "edition",
-    "undo_photo_stack": "edition", "import_ai_edit": "edition",
+    "import_ai_edit": "edition",
     "set_rating": "user", "set_favorite": "user", "set_rejected": "user",
     "batch_set_rating": "edition", "batch_set_favorite": "edition", "batch_set_rejected": "edition",
     "create_album": "edition", "album_add_photos": "edition", "album_remove_photos": "edition",
@@ -59,6 +61,11 @@ WRITE_TOOL_LEVELS: dict[str, str] = {
     "cull_apply": "edition", "delete_photos": "edition",
     "assign_faces": "edition", "set_caption": "edition", "export_metadata": "edition",
     "start_scan": "edition", "scan_status": "edition", "comparison_status": "edition",
+    # Registered by tools_people and tools_organize.
+    "list_faces": "readonly", "update_person": "edition", "create_person": "edition", "unassign_faces": "edition",
+    "merge_persons": "edition", "delete_person": "edition",
+    "set_location": "edition", "set_capture_dates": "edition", "reset_from_file": "edition",
+    "update_album": "edition", "delete_album": "edition", "list_changes": "edition", "undo_change": "edition",
     # Registered by tools_corrections / tools_report; listed here so one table holds every non-darkroom level.
     "override_sequence": "edition", "clear_sequence_override": "edition",
     "override_category": "edition", "clear_category_override": "edition",
@@ -74,6 +81,7 @@ NONCE_ACTIONS = ("move_rejects", "trash_rejects")
 LIST_KEYS = ("would_copy", "would_move", "would_trash")
 
 Paths = Annotated[list[str], Field(min_length=1)]
+FaceIds = Annotated[list[RowId], Field(min_length=1)]
 Target = Optional[Literal["selection"]]
 AlbumTarget = Optional[Literal["selection", "view"]]
 TabId = Annotated[Optional[str], Field(pattern=TAB_ID_PATTERN)]
@@ -240,18 +248,52 @@ def _with_confirm(shaped: dict, grant: Any, action: str, files: list[str], optio
     return shaped
 
 
+def confirm_step(grant: Any, tool: str, shown: dict, subject: list, bound: dict, *, dry_run: bool,
+                 confirm: Optional[str], unchanged: str) -> Optional[dict]:
+    """The answer of a dry run, or the refusal of a real run without its ``confirm``; ``None`` lets it run.
+
+    ``bound`` is the state the ``confirm`` holds for: ``unchanged`` names it in the refusal.
+    """
+    ids = [str(item) for item in subject]
+    if dry_run:
+        return ok(_with_confirm({"dry_run": True, "affected": 0, **shown}, grant, tool, ids, bound))
+    if _confirmed(grant, tool, confirm, ids, bound):
+        return None
+    return _confirmation_required(
+        f"{tool} needs the `confirm` value from a dry run of the SAME request, and {unchanged} may not have changed "
+        "since. Dry-run again, show the user the result, and retry.")
+
+
+def add_write_tool(server: MCPServer, fn: Callable, name: str, description: str, *, destructive: bool = False,
+                   read_only: bool = False, idempotent: bool = True, filtered: bool = False,
+                   requires: Optional[Requirement] = None) -> None:
+    """Register ``fn`` at its :data:`WRITE_TOOL_LEVELS` floor, with the shared ``filters`` and ``tab_id`` types."""
+    if filtered:
+        fn.__annotations__["filters"] = Optional[SearchFilters]
+    if "target" in fn.__annotations__:
+        fn.__annotations__["tab_id"] = TabId
+    if read_only:
+        annotations = READ_ANNOTATIONS
+    elif destructive:
+        annotations = DESTRUCTIVE_ANNOTATIONS
+    else:
+        annotations = WRITE_ANNOTATIONS if idempotent else UNREPEATABLE_ANNOTATIONS
+    register_tool(server, fn, name, description, annotations, WRITE_TOOL_LEVELS[name], requires)
+
+
+GATED_NOTE = " Needs viewer.mcp.allow_destructive (otherwise the tool is not offered)."
+
+
+def destructive_note(shown: str, void_if: str) -> str:
+    """How a tool with a dry run is called: ``shown`` is what the user must see, ``void_if`` what voids ``confirm``."""
+    return (f" ALWAYS call with dry_run=true first (the default) and show the user {shown}; ask the user to confirm "
+            "before any dry_run=false call, which also needs the single-use `confirm` value from that dry run "
+            f"(valid {int(nonce.TTL_SECONDS // 60)} minutes, void if {void_if}).")
+
+
 def register_write_tools(server: MCPServer, client: InternalClient, registry: TabRegistry) -> None:
     """Register the write tools on ``server``."""
-
-    def add(fn: Callable, name: str, description: str, *, destructive: bool = False,
-            read_only: bool = False, filtered: bool = False, requires: Optional[Requirement] = None) -> None:
-        if filtered:
-            fn.__annotations__["filters"] = Optional[SearchFilters]
-        if "target" in fn.__annotations__:
-            fn.__annotations__["tab_id"] = TabId
-        annotations = READ_ANNOTATIONS if read_only else (
-            DESTRUCTIVE_ANNOTATIONS if destructive else WRITE_ANNOTATIONS)
-        register_tool(server, fn, name, description, annotations, WRITE_TOOL_LEVELS[name], requires)
+    add = partial(add_write_tool, server)
 
     # ---- per-photo tools (level `user`) -------------------------------------------------
 
@@ -443,12 +485,12 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
                                                   timeout=settings["call_timeout_s"]), meta)
         return await run_tool(ctx, name, handler, write=True)
 
-    async def album_add_photos(ctx: Context, album_id: Annotated[int, Field(ge=1)],
+    async def album_add_photos(ctx: Context, album_id: RowId,
                                paths: Optional[Paths] = None, target: Target = None,
                                tab_id: Optional[str] = None) -> CallToolResult:
         return await album_paths("album_add_photos", "album_add_photos", ctx, album_id, paths, target, tab_id)
 
-    async def album_remove_photos(ctx: Context, album_id: Annotated[int, Field(ge=1)],
+    async def album_remove_photos(ctx: Context, album_id: RowId,
                                   paths: Optional[Paths] = None, target: Target = None,
                                   tab_id: Optional[str] = None) -> CallToolResult:
         return await album_paths("album_remove_photos", "album_remove_photos", ctx, album_id, paths, target,
@@ -459,22 +501,21 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "At most ONE of: `filters` (the search_photos filter object) saves a SMART album that follows those filters; "
         "`target: \"view\"` saves a smart album from the filters of the user's open gallery view; "
         "this includes every matching original, including folded stack members (`photo_total`), not just display tiles. "
-        f"`paths` (<={BATCH_CAP}) or `target: \"selection\"` (the tab's selection, optional `tab_id`) creates a FIXED "
+        f"`paths` (<={BATCH_CAP}) or `target: \"selection\"` (the tab's selection" + OR_TAB_ID + ") creates a FIXED "
         "album and fills it in the same call (`added`, `skipped`: paths not in the library). A smart album stores no "
         "hide toggles (the album page applies the viewer's own), only filters the gallery sidebar has a field for "
         "(`unsupported_filters` names the rest), and the result's `photo_count` is its true size now; "
-        "`list_albums` reports 0 for smart albums.", filtered=True)
+        "`list_albums` reports 0 for smart albums.", filtered=True, idempotent=False)
     add(album_add_photos, "album_add_photos",
-        f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection, "
-        "optional `tab_id`). Already-present photos are ignored.")
+        f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection" +
+        OR_TAB_ID + "). Already-present photos are ignored.")
     add(album_remove_photos, "album_remove_photos",
         f"Remove photos from an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"`. The photos "
         "themselves are untouched.")
     # ---- faces -------------------------------------------------------------------------
 
     async def assign_faces(
-        ctx: Context, person_id: Annotated[int, Field(ge=1)],
-        face_ids: Annotated[list[int], Field(min_length=1)],
+        ctx: Context, person_id: RowId, face_ids: FaceIds,
         allow_reassign: bool = False,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
@@ -659,12 +700,14 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         return await run_tool(ctx, "junk_clear", handler, write=True)
 
     add(junk_list, "junk_list", "List junk-sweep candidates (blurry, accidental ... frames). `kind` from "
-        "filter_options(kind='junk_kinds'); omit for all kinds. Review them before junk_reject. With show=true "
-        "(default false) the /junk page opens in the user's tab on that kind; only the first page is shown "
-        "(`shown_in_tab.reason` page_not_first otherwise), and `shown_in_tab` reports the outcome.", read_only=True)
+        "filter_options(kind='junk_kinds'); omit for all kinds. Review them before junk_reject. " + over_mcp(
+            "With show=true (default false) the /junk page opens in the user's tab on that kind; only the first page is "
+            "shown (`shown_in_tab.reason` page_not_first otherwise), and `shown_in_tab` reports the outcome.",
+            "To open this list in the tab, use `ui_navigate` with route /junk and, for one kind, "
+            "`query` {\"kind\": <kind>}."), read_only=True)
     add(junk_reject, "junk_reject",
         f"Reject junk-sweep candidates (<={BATCH_CAP} paths); same as batch_set_rejected. "
-        + ' Or pass `target: "selection"` (and optionally `tab_id`) instead of `paths` to reject exactly what the user '
+        + ' Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of `paths` to reject exactly what the user '
         "has selected in their open Facet tab; exactly one of the two. It refuses (invalid_input) unless the tab is "
         "on the gallery page, and a whole-view selection is re-counted on the server and refused if the view changed.")
     add(junk_clear, "junk_clear",
@@ -736,7 +779,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "How many pairwise comparisons the user has made and how well they cover the library (optionally for one "
         "`category`). Read-only: the answer to a pair is the user's own click, so there is no tool that submits, "
         "edits, resets or deletes a comparison. Use ui_show_comparison to open the page, then read this to see the "
-        "count grow. While a comparison is open, search with show=false so the page is not navigated away.",
+        "count grow." + over_mcp(
+            " While a comparison is open, search with show=false so the page is not navigated away."),
         read_only=True)
 
     # ---- destructive: cull_apply, delete_photos ----------------------------------------
@@ -817,10 +861,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
             return with_target(finished, meta)
         return await run_tool(ctx, "delete_photos", handler, write=True)
 
-    destructive_note = (" ALWAYS call with dry_run=true first (the default) and show the user the counts and "
-                        "file list; ask the user to confirm before any dry_run=false call, which also needs "
-                        f"the single-use `confirm` value from that dry run (valid {int(nonce.TTL_SECONDS // 60)} "
-                        "minutes, void if the affected files change).")
+    files_note = destructive_note("the counts and file list", "the affected files change")
     add(cull_apply, "cull_apply",
         "Act on culling decisions: copy_keeps copies non-rejected photos into target_dir; move_rejects moves, "
         "and trash_rejects sends to the OS trash, ONLY photos the owner rejected (others are reported as "
@@ -830,7 +871,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "toggles apply as in search_photos, so rejected photos are hidden from `filters` unless you pass "
         "`show_rejected` (or `hide_rejected: false`) to BOTH search_photos (for `expected_count`) and this "
         "call: move_rejects and trash_rejects need that, copy_keeps does not. " + SELECTION_RULE
-        + destructive_note + " move_rejects and trash_rejects need viewer.mcp.allow_destructive "
+        + files_note + " move_rejects and trash_rejects need viewer.mcp.allow_destructive "
         "(copy_keeps does not).",
         destructive=True, filtered=True)
     ARG_REQUIRES["cull_apply"] = ("action", {"move_rejects": destructive_allowed, "trash_rejects": destructive_allowed})
@@ -838,8 +879,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     add(delete_photos, "delete_photos",
         "Send photos to the OS trash and DELETE their library rows (the metadata is not recoverable). "
         "Companion files and sequence siblings only with include_companions / include_sequence_siblings. "
-        "Name `paths` (<=1000) OR `target: \"selection\"` (the tab's selection, optional `tab_id`)."
-        + destructive_note + " Needs viewer.mcp.allow_destructive (otherwise the tool is not offered).", destructive=True, requires=destructive_allowed)
+        "Name `paths` (<=1000) OR `target: \"selection\"` (the tab's selection" + OR_TAB_ID + ")."
+        + files_note + GATED_NOTE, destructive=True, requires=destructive_allowed)
 
 
 async def _finish(client: InternalClient, grant: Any, tool: str, body: dict, timeout: float, limit: int) -> dict:

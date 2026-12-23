@@ -7,12 +7,18 @@ Dataset-aware normalization using percentile values.
 import json
 import logging
 import sqlite3
+from array import array
+from collections import defaultdict
+
+import numpy as np
+
 from db import get_connection
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY
 from config_resolve import load_resolved, write_user_config
 
 logger = logging.getLogger("facet.normalizer")
 
+from config.category_filter import photo_tag_set
 from config.scoring_config import _calc_stats
 
 # Maximum weight change per recommendation run to prevent over-correction
@@ -45,24 +51,48 @@ class PercentileNormalizer:
         ]
 
         with get_connection(self.db_path, row_factory=False) as conn:
-            for metric in metrics:
-                try:
-                    cursor = conn.execute(f"""
-                        SELECT {metric} FROM photos
-                        WHERE {metric} IS NOT NULL
-                        ORDER BY {metric}
-                    """)
-                    # Filter out non-numeric values (bytes/BLOB)
-                    values = [row[0] for row in cursor.fetchall()
-                              if isinstance(row[0], (int, float))]
-                    if values:
-                        idx = int(len(values) * self.target_percentile / 100)
-                        self.percentiles[metric] = values[min(idx, len(values) - 1)]
-                except sqlite3.OperationalError:
-                    # Column doesn't exist yet
-                    pass
+            found = self._percentiles_by_group(conn, metrics, "''", 1)
+        self.percentiles.update({metric: by_group[''] for metric, by_group in found.items() if by_group})
 
         return self.percentiles
+
+    def _percentiles_by_group(self, conn, metrics, group_sql, min_samples):
+        """Percentile of each metric per group, from one read of the photos table.
+
+        Args:
+            conn: Open connection
+            metrics: Metric columns; one the table does not have yet is left out
+            group_sql: Expression that names a photo's group; NULL leaves the photo out
+            min_samples: Values a group needs before it gets a percentile
+
+        Returns:
+            Dict of {metric: {group: p_value, ...}, ...}, without a metric that no group has enough of
+        """
+        columns = {col[1] for col in conn.execute("PRAGMA table_info(photos)")}
+        metrics = [metric for metric in metrics if metric in columns]
+        if not metrics:
+            return {}
+        # Per group the numbers, packed, and the values that are none (bytes/BLOB)
+        samples = {metric: defaultdict(lambda: (array('d'), [])) for metric in metrics}
+        for group, *values in conn.execute(f"SELECT {group_sql}, {', '.join(metrics)} FROM photos"):
+            if group is None:
+                continue
+            for metric, value in zip(metrics, values):
+                if value is not None:
+                    numbers, others = samples[metric][group]
+                    (numbers if isinstance(value, (int, float)) else others).append(value)
+
+        percentiles = {}
+        for metric, groups in samples.items():
+            for group, (numbers, others) in sorted(groups.items()):  # the stored snapshot keeps this order
+                if len(numbers) + len(others) < min_samples:
+                    continue
+                by_group = percentiles.setdefault(metric, {})
+                if numbers:
+                    np.frombuffer(numbers).sort()  # in place
+                    idx = int(len(numbers) * self.target_percentile / 100)
+                    by_group[group] = numbers[min(idx, len(numbers) - 1)]
+        return percentiles
 
     def compute_percentiles_per_category(self):
         """Compute percentile values grouped by category.
@@ -78,37 +108,8 @@ class PercentileNormalizer:
                 logger.warning("category column not found, skipping per-category percentiles")
                 return self.category_percentiles
 
-            for metric in self.CATEGORY_NORMALIZED_METRICS:
-                try:
-                    # Get all categories with enough samples
-                    cursor = conn.execute(f"""
-                        SELECT category, COUNT(*) as cnt
-                        FROM photos
-                        WHERE {metric} IS NOT NULL AND category IS NOT NULL
-                        GROUP BY category
-                        HAVING cnt >= ?
-                    """, (self.category_min_samples,))
-                    valid_categories = [row[0] for row in cursor.fetchall()]
-
-                    if not valid_categories:
-                        continue
-
-                    self.category_percentiles[metric] = {}
-
-                    for category in valid_categories:
-                        cursor = conn.execute(f"""
-                            SELECT {metric} FROM photos
-                            WHERE {metric} IS NOT NULL AND category = ?
-                            ORDER BY {metric}
-                        """, (category,))
-                        values = [row[0] for row in cursor.fetchall()
-                                  if isinstance(row[0], (int, float))]
-                        if values:
-                            idx = int(len(values) * self.target_percentile / 100)
-                            self.category_percentiles[metric][category] = values[min(idx, len(values) - 1)]
-
-                except sqlite3.OperationalError:
-                    pass
+            self.category_percentiles.update(self._percentiles_by_group(
+                conn, self.CATEGORY_NORMALIZED_METRICS, 'category', self.category_min_samples))
 
         return self.category_percentiles
 
@@ -192,12 +193,8 @@ class PercentileNormalizer:
             return None
 
         # Convert numpy types to Python float
-        try:
-            import numpy as np
-            if isinstance(raw_value, (np.floating, np.integer)):
-                raw_value = float(raw_value)
-        except ImportError:
-            pass
+        if isinstance(raw_value, (np.floating, np.integer)):
+            raw_value = float(raw_value)
 
         # Check if per-category normalization applies
         use_category = (
@@ -229,12 +226,8 @@ class PercentileNormalizer:
             return None
 
         # Convert numpy types to Python float to avoid BLOB storage
-        try:
-            import numpy as np
-            if isinstance(raw_value, (np.floating, np.integer)):
-                raw_value = float(raw_value)
-        except ImportError:
-            pass
+        if isinstance(raw_value, (np.floating, np.integer)):
+            raw_value = float(raw_value)
 
         if metric not in self.percentiles:
             return raw_value
@@ -1695,41 +1688,39 @@ class PercentileNormalizer:
                         cat_tags = cat.get('tags', {})
                         if cat_name and cat_tags and isinstance(cat_tags, dict):
                             tag_category_tags[cat_name] = cat_tags
-                tag_categories = list(tag_category_tags.keys())
                 min_samples = 50
 
+                tag_names = {cat: {tag.lower() for tag in tags} for cat, tags in tag_category_tags.items()}
+                counts = dict.fromkeys(tag_names, 0)
+                # [sum, number of known values] of aggregate, aesthetic and comp_score
+                totals = {cat: [[0.0, 0] for _ in range(3)] for cat in tag_names}
+                try:
+                    for tags, tag_model, *photo_scores in conn.execute(
+                            "SELECT tags, tag_model, aggregate, aesthetic, comp_score FROM photos "
+                            "WHERE tags IS NOT NULL"):
+                        deciding = photo_tag_set(tags, tag_model)
+                        for cat, names in tag_names.items():
+                            if not names.isdisjoint(deciding):
+                                counts[cat] += 1
+                                for running, value in zip(totals[cat], photo_scores):
+                                    if isinstance(value, (int, float)):
+                                        running[0] += value
+                                        running[1] += 1
+                except sqlite3.OperationalError:
+                    pass
+
                 category_stats = []
-                for cat in tag_categories:
-                    cat_tags = list(tag_category_tags.get(cat, {}).keys())
-                    if not cat_tags:
-                        continue
-
-                    like_conditions = " OR ".join(
-                        f"(',' || tags || ',' LIKE '%,{tag},%')" for tag in cat_tags
-                    )
-
-                    try:
-                        row = conn.execute(f"""
-                            SELECT
-                                COUNT(*) as count,
-                                ROUND(AVG(aggregate), 2) as avg_agg,
-                                ROUND(AVG(aesthetic), 2) as avg_aes,
-                                ROUND(AVG(comp_score), 2) as avg_comp
-                            FROM photos
-                            WHERE tags IS NOT NULL AND ({like_conditions})
-                        """).fetchone()
-
-                        if row and row[0] > 0:
-                            category_stats.append({
-                                'category': cat,
-                                'count': row[0],
-                                'avg_agg': row[1] or 0,
-                                'avg_aes': row[2] or 0,
-                                'avg_comp': row[3] or 0,
-                                'sufficient': row[0] >= min_samples
-                            })
-                    except sqlite3.OperationalError:
-                        pass
+                for cat, count in counts.items():
+                    if count:
+                        avg_agg, avg_aes, avg_comp = (round(s / n, 2) if n else 0 for s, n in totals[cat])
+                        category_stats.append({
+                            'category': cat,
+                            'count': count,
+                            'avg_agg': avg_agg,
+                            'avg_aes': avg_aes,
+                            'avg_comp': avg_comp,
+                            'sufficient': count >= min_samples
+                        })
 
                 category_stats.sort(key=lambda x: x['count'], reverse=True)
 

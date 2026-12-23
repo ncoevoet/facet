@@ -1,0 +1,9 @@
+{
+  "models": {
+    "vram_profile": "24gb"
+  },
+  "iqa_extended": { "qrealign": true },
+  "processing": {
+    "mode": "multi-pass"
+  }
+}

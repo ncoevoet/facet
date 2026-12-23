@@ -12,6 +12,7 @@ import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 import type { components } from '../../core/api/schema';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 
 /** Another person whose name matches a rename, ignoring case (``POST /api/persons/{id}/rename``). */
 export type SameNamePerson = components['schemas']['SameNamePerson'];
@@ -58,7 +59,7 @@ export type SameNameMergeResult =
  */
 @Component({
   selector: 'app-same-name-merge-dialog',
-  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe],
+  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatTooltipModule, TranslatePipe, PersonThumbnailUrlPipe, FaceFallbackDirective],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <h2 mat-dialog-title class="truncate" [matTooltip]="I18N.persons.same_name_title | translate">
@@ -82,7 +83,7 @@ export type SameNameMergeResult =
                 <mat-icon class="!text-sm !w-4 !h-4 !leading-4">check</mat-icon>
               </span>
             }
-            <img [src]="tile.id | personThumbnailUrl" alt="" class="w-16 h-16 rounded-full object-cover bg-[var(--mat-sys-surface-container-high)]" />
+            <img appFaceFallback [src]="tile.id | personThumbnailUrl" alt="" class="w-16 h-16 rounded-full object-cover bg-[var(--mat-sys-surface-container-high)]" />
             <span class="text-sm font-medium truncate w-full">{{ tile.name }}</span>
             <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">
               {{ (tile.face_count === 1 ? I18N.person_selector.face_count_one : I18N.person_selector.face_count) | translate:{ count: tile.face_count } }}

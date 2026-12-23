@@ -40,9 +40,9 @@ La **modalità commerciale** (`licensing.mode: commercial` in `scoring_config.js
 | [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) (`qwen3_5_2b`) | Apache-2.0 | Apache-2.0 | sì | tagging (12gb, 16gb) | - |
 | [Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) (`qwen3_5_4b`) | Apache-2.0 | Apache-2.0 | sì | tagging (24gb) | - |
 | [BiRefNet_dynamic](https://huggingface.co/ZhengPeng7/BiRefNet_dynamic) (`birefnet`) | MIT | MIT | sì | subject saliency | - |
+| [OpenVINO](https://github.com/openvinotoolkit/openvino) (`openvino`) | Apache-2.0 | - | sì | runs BiRefNet on x86-64 CPUs (Windows, Linux) | - |
 | [CLIP-MLP aesthetic head (LAION)](https://github.com/christophschuhmann/improved-aesthetic-predictor) (`clip_mlp_head`) | Apache-2.0 | No licence stated; trained on AVA | incerto | aesthetic (legacy, 8gb) | `qrealign_native` |
-| [SAMP-Net (CADB)](https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB) (`samp_net`) | MIT | No licence stated; Facet re-hosts | incerto | composition (14 patterns) | - |
-| [U2-Net-P](https://github.com/xuebinqin/U-2-Net) (`u2netp`) | Apache-2.0 | No licence stated; Facet re-hosts | incerto | SAMP-Net saliency input | - |
+| [SAMP-Net (CADB)](https://github.com/bcmi/Image-Composition-Assessment-Dataset-CADB) (`samp_net`) | MIT | No licence stated; Facet re-hosts | incerto | composition (8 patterns) | - |
 | [DeQA-Score](https://github.com/zhiyuanyou/DeQA-Score) (`deqa`) | MIT | MIT (Llama-2 base; treat as unclear) | incerto | extended IQA (off by default) | - |
 | [aesthetic-predictor-v2-5](https://github.com/discus0434/aesthetic-predictor-v2-5) (`aesthetic_v25`) | AGPL-3.0 | - | no | extended IQA (deprecated, off by default) | `qrealign_native` |
 <!-- END GENERATED -->

@@ -112,6 +112,9 @@ def _tag_people(args: dict, visible: frozenset) -> str:
         "Ask the user before calling `assign_faces` with the face ids they approved. Leave faces that "
         "already belong to someone else alone unless the user explicitly asks to move them.",
     ]
+    if {"list_faces", "unassign_faces"} <= visible:
+        steps.append("When the user says a face is not that person, find its id with `list_faces` and take it off with "
+                     "`unassign_faces`; `create_person` names someone new from faces that belong to nobody.")
     return f"Name more of one person's faces in Facet.\n\n{_steps(steps)}\n\n{DATA_NOTE}"
 
 

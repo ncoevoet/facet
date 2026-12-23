@@ -1,4 +1,5 @@
 import { CategoryLabelPipe } from '../../shared/pipes/category-label.pipe';
+import { I18nService } from '../../core/services/i18n.service';
 import { Component, DestroyRef, computed, effect, inject, input, output, signal, untracked, viewChild, viewChildren, ElementRef, ChangeDetectionStrategy } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { Router } from '@angular/router';
@@ -12,6 +13,7 @@ import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { ShutterSpeedPipe } from '../../shared/pipes/shutter-speed.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { ThumbnailUrlPipe, PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { PhotoSetKindIconPipe, PhotoSetKindLabelPipe } from '../../shared/pipes/photo-set-kind.pipe';
 import { EvOffsetPipe } from './burst-culling.pipes';
 import { MomentLabelPipe } from '../scenes/scenes.pipes';
@@ -47,7 +49,7 @@ const KEY_SCORES = [
 @Component({
   selector: 'app-photo-tooltip',
   imports: [
-    MatIconModule, MatMenuModule, NgTemplateOutlet, FixedPipe, ShutterSpeedPipe, TranslatePipe, ThumbnailUrlPipe, PersonThumbnailUrlPipe,
+    MatIconModule, MatMenuModule, NgTemplateOutlet, FixedPipe, ShutterSpeedPipe, TranslatePipe, ThumbnailUrlPipe, PersonThumbnailUrlPipe, FaceFallbackDirective,
     CategoryLabelPipe, PhotoSetKindIconPipe, PhotoSetKindLabelPipe, EvOffsetPipe,
     MomentLabelPipe, PhotoMetricsTabsComponent, CaptureDatePipe, PhotoAssessmentComponent,
   ],
@@ -115,7 +117,7 @@ const KEY_SCORES = [
               @if (p.date_taken) {
                 <span class="text-[var(--facet-tooltip-text-muted)] text-[11px] font-normal shrink-0"
                   [class.block]="!isLandscape()"
-                data-capture-date>{{ p.date_taken | captureDate }}</span>
+                data-capture-date>{{ p.date_taken | captureDate: locale() }}</span>
               }
             </div>
 
@@ -286,10 +288,10 @@ const KEY_SCORES = [
                         [attr.aria-label]="'tooltip.filter_by_person' | translate:{ name: person.name }"
                         [title]="person.name"
                         (click)="onPersonClick(person.id)">
-                  <img [src]="person.id | personThumbnailUrl" [alt]="person.name" class="w-full h-full object-cover" />
+                  <img appFaceFallback [src]="person.id | personThumbnailUrl" [alt]="person.name" class="w-full h-full object-cover" />
                 </button>
               } @else {
-                <img
+                <img appFaceFallback
                   [src]="person.id | personThumbnailUrl"
                   [alt]="person.name"
                   [title]="person.name"
@@ -306,6 +308,8 @@ const KEY_SCORES = [
   `,
 })
 export class PhotoTooltipComponent {
+  /** The viewer's language, the argument of the date pipes. */
+  protected readonly locale = inject(I18nService).locale;
   readonly photo = input<Photo | null>(null);
   /** Clipping threshold for the histogram's markers, from `viewer.clipping`.
    *  Passed in rather than read from config here so the tooltip, the detail
@@ -467,7 +471,7 @@ export class PhotoTooltipComponent {
    * path + EV offset -- not a full `Photo` -- so swapping in place would need
    * its own fetch anyway. One interaction for the one visual affordance, on
    * whichever surface it appears on. No `state: { photo }` pre-fetch payload
-   * (unlike the gallery grid's own double-click-to-open): the destination
+   * (unlike the gallery grid's own click-to-open outside Select mode): the destination
    * page's existing query-param fallback fetches it, same as a bookmarked link.
    */
   protected openSetMember(path: string): void {

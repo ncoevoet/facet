@@ -94,6 +94,8 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 **已有照片仍保留它们原有的标签。**词表变更只影响新的打标签；运行 `python facet.py --recompute-tags` 可将其应用到整个照片库。
 
+**在 `legacy` 和 `8gb` 配置下，只有最强的两个标签决定类别。**CLIP 按相似度对照片的标签排序，并把列表填满到 `max_tags`，因此最后几个往往只是把握不大的猜测。所有标签仍可用于搜索和筛选，但 `required_tags` 和 `excluded_tags` 只看前两个。视觉模型的标签和 SigLIP 2 标签器的标签仍与以前一样全部计入。在此规则出现之前打过标签的照片会保留原有类别，直到你先运行 `python facet.py --recompute-tags`，再运行 `python facet.py --recompute-average`；在这些配置下，两条命令都不会读取照片文件。
+
 ### 调整全局优先级顺序
 
 你可以在查看器中（编辑模式）调整全局优先级顺序。调整是在类别之间交换现有的优先级数值，而不是重新编号，因此上表中的数字依然有意义。`default`（优先级 999）始终排在最后。每次写入都会先为 `scoring_config.json` 生成一份带时间戳的 `.backup.<timestamp>` 副本。
@@ -229,11 +231,13 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 人像／野生动物题材可使用 `subject_sharpness_percent` 和 `bg_separation_percent`；微距题材可使用 `subject_prominence_percent`。
 
+**三分法位置。** 对没有人脸的照片，单遍扫描和多遍扫描都会根据图像边缘寻找主体。没有合格的轮廓时，基于规则的构图分默认为 7，`power_point_score` 保持 NULL。此检查独立于 BiRefNet。
+
 **没有主体就没有数值。** 找不到主体时，`subject_sharpness`、`subject_placement` 和 `bg_separation` 存为 NULL（没有主体框时 `power_point_score` 也一样），`subject_prominence` 为 0.0，`subject_bbox` 为 NULL。
 
 - 图库的范围筛选会跳过 NULL（`min_subject_sharpness=0` 不会返回没有主体的照片）。统计数据在计算平均值时不计入它，界面显示为缺失。
 - NULL 显著性输入遵循上文的缺失值规则；默认权重保持不变。
-- 早期版本存的是中性的 5.0。已有的行保留它，直到 `--recompute-saliency` 和 `--recompute-composition-cpu` 将其重写。
+- 早期版本存的是中性的 5.0。已有的行保留它，直到 `--recompute-saliency` 将其重写；`power_point_score` 的 5.0 由 `--backfill-composition` 清除，但此后被 `--pass` 运行更新过的照片除外：它会保留到下一次完整重新扫描。
 
 **显著性失败时**，不会写入任何内容；Facet 绝不会为失败的结果存入中性数值。从未评分的照片，其五个显著性列（`subject_sharpness`、`subject_prominence`、`subject_placement`、`bg_separation`、`subject_bbox`）保持 NULL，与显著性功能出现之前扫描的照片一样。重试和批大小规则见[主体显著性](COMMANDS.md#主体显著性)。
 

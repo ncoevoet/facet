@@ -16,7 +16,8 @@ import pytest
 
 from db.schema import init_database
 from db import stacks
-from sync.immich_stacks import plan_stacks, apply_stacks, write_plan, read_plan
+from sync.immich_stacks import _connection, plan_stacks, apply_stacks, write_plan, read_plan
+from tests.conftest import admin_share_or_skip
 
 
 class Exchange(NamedTuple):
@@ -499,6 +500,19 @@ def test_completed_send_between_preflight_and_admission_cannot_send_again(exchan
     assert exchange.conn.execute("SELECT status FROM immich_stack_receipts").fetchall()[0][0] == 'completed'
 
 
+def test_interrupting_stack_plan_exits_130(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from sync import immich_stacks
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(immich_stacks, 'plan_stacks', interrupt)
+    args = SimpleNamespace(immich_stacks_plan='push', db='unused', user=None, immich_stack_ids=None)
+    assert immich_stacks.run_cli(args, {}) == 130
+    assert 'Stack exchange cancelled' in capsys.readouterr().err
+
+
 def test_excessively_nested_plan_refuses_cleanly_before_any_database_write(tmp_path, capsys):
     from types import SimpleNamespace
     from sync.immich_stacks import run_cli
@@ -531,3 +545,16 @@ def test_plan_publication_failure_removes_temporary_file(exchange, tmp_path, mon
         write_plan(target, plan, db_path=str(exchange.db))
     assert not target.exists()
     assert list(tmp_path.glob('.facet-stacks-*')) == []
+
+
+def test_both_connections_use_the_share_safe_uri(exchange, share_safe_uri_modes):
+    with _connection(exchange.db), _connection(exchange.db, write=True):
+        assert share_safe_uri_modes == ['ro', 'rw']
+
+
+def test_stacks_are_pushed_from_a_database_on_a_network_share(exchange):
+    local_group(exchange)
+    exchange.conn.close()
+    on_share = exchange._replace(db=admin_share_or_skip(exchange.db))
+    plan = plan_stacks(on_share.db, on_share.cfg, 'push')
+    assert apply(on_share, plan)['items'][0]['status'] == 'created'

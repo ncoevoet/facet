@@ -15,6 +15,7 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
+import { RecomputePoller } from '../../shared/utils/recompute-poller';
 import { ScoringContextLabelPipe } from '../../shared/pipes/scoring-context-label.pipe';
 import { EtaDurationPipe, FilterValueFormatPipe } from './comparison.pipes';
 
@@ -479,7 +480,15 @@ export class ComparisonPriorityTabComponent {
   readonly recomputing = signal(false);
   readonly recomputeStatus = signal<RecomputeStatus | null>(null);
   readonly recomputeMessageKey = signal<string | null>(null);
-  private recomputePollTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly recomputePoller = new RecomputePoller<RecomputeStatus>(this.api, this.destroyRef, {
+    intervalMs: 1500,
+    maxFailures: 3,
+    onStatus: status => this.applyRecomputeStatus(status),
+    onGiveUp: () => {
+      this.recomputing.set(false);
+      this.recomputeMessageKey.set('comparison.context.recompute_unknown');
+    },
+  });
 
   readonly isDefaultContext = computed(() => this.selectedContext() === DEFAULT_CATEGORY_NAME);
   readonly selectedContextEntry = computed(() =>
@@ -553,7 +562,6 @@ export class ComparisonPriorityTabComponent {
   constructor() {
     void this.loadContexts();
     void this.loadCategories();
-    this.destroyRef.onDestroy(() => this.stopRecomputePolling());
   }
 
   /** Loads the overlap panel once; safe to call repeatedly (e.g. on every tab activation). */
@@ -718,15 +726,17 @@ export class ComparisonPriorityTabComponent {
   }
 
   async startRecompute(): Promise<void> {
-    if (this.recomputing()) return;
+    if (this.destroyRef.destroyed || this.recomputing()) return;
     this.recomputing.set(true);
     this.recomputeMessageKey.set(null);
     this.recomputeStatus.set(null);
     try {
       await firstValueFrom(this.api.post('/scan/recompute', { confirm: true }));
-      void this.pollRecomputeStatus();
-      this.recomputePollTimer = setInterval(() => void this.pollRecomputeStatus(), 1500);
+      // Leaving this view does not cancel the server job's start request.
+      if (this.destroyRef.destroyed) return;
+      this.recomputePoller.start();
     } catch (err) {
+      if (this.destroyRef.destroyed) return;
       this.recomputing.set(false);
       if (err instanceof HttpErrorResponse && err.status === 409) {
         this.recomputeMessageKey.set('comparison.context.recompute_conflict');
@@ -736,38 +746,20 @@ export class ComparisonPriorityTabComponent {
     }
   }
 
-  private async pollRecomputeStatus(): Promise<void> {
-    try {
-      const status = await firstValueFrom(this.api.get<RecomputeStatus>('/scan/recompute_status'));
-      this.recomputeStatus.set(status);
-      if (!status.running) {
-        this.stopRecomputePolling();
-        this.recomputing.set(false);
-        // `_scan_state` is a per-PROCESS module global on a multi-worker
-        // deployment: a poll served by a worker that never saw the POST (or
-        // that is reporting on a concurrent scan, kind !== 'recompute')
-        // cannot be trusted as either success or failure -- report it as
-        // indeterminate rather than guessing.
-        if (status.kind !== JOB_KIND_RECOMPUTE || status.exit_code === null) {
-          this.recomputeMessageKey.set('comparison.context.recompute_unknown');
-        } else if (status.exit_code === 0) {
-          this.stale.set(false);
-          this.snackBar.open(this.i18n.t('comparison.context.recompute_done'), '', { duration: 4000 });
-        } else {
-          this.recomputeMessageKey.set('comparison.context.recompute_failed');
-        }
-      }
-    } catch {
-      this.stopRecomputePolling();
-      this.recomputing.set(false);
-      this.recomputeMessageKey.set('comparison.context.recompute_unknown');
-    }
-  }
+  private applyRecomputeStatus(status: RecomputeStatus): void {
+    this.recomputeStatus.set(status);
+    if (status.running) return;
 
-  private stopRecomputePolling(): void {
-    if (this.recomputePollTimer) {
-      clearInterval(this.recomputePollTimer);
-      this.recomputePollTimer = null;
+    this.recomputing.set(false);
+    // The status is per server process and may describe another kind of job,
+    // or come from a worker that never saw the POST. Report that as unknown.
+    if (status.kind !== JOB_KIND_RECOMPUTE || status.exit_code === null) {
+      this.recomputeMessageKey.set('comparison.context.recompute_unknown');
+    } else if (status.exit_code === 0) {
+      this.stale.set(false);
+      this.snackBar.open(this.i18n.t('comparison.context.recompute_done'), '', { duration: 4000 });
+    } else {
+      this.recomputeMessageKey.set('comparison.context.recompute_failed');
     }
   }
 }

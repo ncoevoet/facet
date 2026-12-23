@@ -11,7 +11,7 @@ import sqlite3
 import time
 from contextlib import closing
 
-from db.connection import apply_pragmas, HAS_SQLITE_VEC
+from db.connection import apply_pragmas, HAS_SQLITE_VEC, object_exists
 from db.embedding_space import ARCFACE_MODEL
 
 logger = logging.getLogger("facet.schema")
@@ -123,10 +123,14 @@ PHOTOS_COLUMNS = [
     ('face_confidence', 'REAL'),
 
     # Output columns
+    # Always NULL: the thumbnails live in photo_thumbnails (db/thumbnails.py). The column
+    # stays because removing it rewrites every row of the table in one transaction.
     ('thumbnail', 'BLOB'),
+    ('thumbnail_bytes', 'INTEGER'),  # size of the stored thumbnail, NULL without one; kept by triggers
     ('phash', 'TEXT'),
     ('config_version', 'TEXT'),
     ('tags', 'TEXT'),
+    ('tag_model', 'TEXT'),  # CLIP model that ranked `tags`; NULL = another tagger, or not recorded
     ('quality_score', 'REAL'),
     ('topiq_score', 'REAL'),
     ('composition_explanation', 'TEXT'),
@@ -188,6 +192,11 @@ PHOTOS_COLUMNS = [
 
     # Scan bookkeeping (ISO timestamp of last successful scoring)
     ('scanned_at', 'TEXT'),
+    # When the row was first inserted (ISO UTC, `...Z`); never updated afterwards, so it
+    # survives a forced rescan that rewrites scanned_at. NULL for a row that predates
+    # the column until a scan rewrites it (it then inherits the old scanned_at): an
+    # upgrade-time backfill would rewrite every row, embeddings and all.
+    ('date_added', 'TEXT'),
 
     # Narrative moment (opt-in --detect-moments; NULL until that pass runs)
     ('narrative_moment', 'TEXT'),              # e.g. 'celebration', 'beach', 'other'
@@ -220,6 +229,17 @@ PHOTOS_COLUMNS = [
     ('date_manually_set', 'INTEGER NOT NULL DEFAULT 0'),
     # Manual GPS (including intentional clears) survives EXIF rescans.
     ('gps_manually_set', 'INTEGER NOT NULL DEFAULT 0'),
+    # File and camera metadata the info panel shows. EXIF codes are stored raw
+    # (exiftool runs with -n); NULL = unknown. file_size is bytes from exiftool's
+    # FileSize, or os.stat when the scan fell back to exifread/Pillow; a stored
+    # size means some EXIF reader ran (--backfill-exif-meta selects on file_size IS NULL).
+    ('file_size', 'INTEGER'),
+    ('exposure_compensation', 'REAL'),
+    ('flash', 'INTEGER'),
+    ('white_balance', 'INTEGER'),
+    ('metering_mode', 'INTEGER'),
+    ('artist', 'TEXT'),
+    ('copyright', 'TEXT'),
 ]
 
 FACES_COLUMNS = [
@@ -317,11 +337,8 @@ def face_upsert_row(photo_path, face, embedding_model):
     )
 
 
-# Named-person faces remembered across a forced re-extraction. The extraction deletes
-# every face row long before it finishes (hours on a large library), so the memory
-# has to live in the database, written in the same transaction as the delete: a crash
-# or Ctrl-C must not leave named persons with nothing pointing at them. Replayed by
-# the extraction itself (and the next run if this one died) and cleared when done.
+# Boxes of named-person faces that are not in ``faces``, waiting for their photo to be
+# extracted: face extraction gives each back to its person and clears the row.
 FACE_REEXTRACT_SNAPSHOT_COLUMNS = [
     ('photo_path', 'TEXT NOT NULL'),
     ('bbox_x1', 'REAL'),
@@ -413,7 +430,9 @@ INDEXES = [
     # Composite index for camera/lens DISTINCT queries
     ('idx_camera_lens', 'photos', 'camera_model, lens_model'),
     # Duplicate detection indexes
-    ('idx_burst_group', 'photos', 'burst_group_id'),
+    # Covers the burst feed's count and the similar feed's lone-frame pass
+    # (both group every burst frame): these flags are stored after the embedding.
+    ('idx_burst_members', 'photos', 'burst_group_id, burst_reviewed, is_rejected, sequence_kind'),
     ('idx_burst_reviewed', 'photos', 'burst_reviewed, burst_group_id'),
     ('idx_similarity_reviewed', 'photos', 'similarity_reviewed'),
     ('idx_duplicate_group', 'photos', 'duplicate_group_id'),
@@ -484,6 +503,12 @@ INDEXES = [
     # idx_qrealign_score (dropped on upgrade): CREATE INDEX IF NOT EXISTS cannot
     # reshape an index, hence the new name.
     ('idx_qrealign_sort', 'photos', 'qrealign_score DESC, path'),
+    # "Date Added" sort: same (X DESC, path) shape and ANALYZE-on-build.
+    ('idx_date_added_sort', 'photos', 'date_added DESC, path'),
+    # Its ASC direction: api.types.order_by_clause keeps NULLs last with
+    # `(date_added IS NULL) ASC, date_added ASC`, which the DESC index cannot serve
+    # (each page would scan the table). The expression text must match it.
+    ('idx_date_added_asc', 'photos', '(date_added IS NULL), date_added, path'),
     # DeQA sort + min/max_deqa range filter: same (X DESC, path) shape and ANALYZE-on-build
     # as idx_qrealign_sort. Replaces the bare idx_deqa_score (dropped on upgrade).
     ('idx_deqa_sort', 'photos', 'deqa_score DESC, path'),
@@ -494,15 +519,16 @@ INDEXES = [
     # narrative_moment): leading columns match the GROUP BY exactly, with
     # face_count and date_taken (read by the conditional SUMs) appended so the
     # whole aggregate is answered from the index alone — no table page, and no
-    # inline thumbnail BLOB, is ever read. Without it the query walked the full
+    # inline embedding, is ever read. Without it the query walked the full
     # photos B-tree (22.9s cold on a 126k-photo library).
     ('idx_shoot_type_evidence', 'photos', 'category, narrative_moment, face_count, date_taken'),
     # Gallery covering indexes. Every gallery statement (the count, the hidden
     # summary and the page) reads the same nine visibility columns in its hide
     # clauses, and without an index that holds them each statement walks the
-    # whole 16 GB table (half a gigabyte of pages per request on a 130k library).
-    # `path` follows the sort column because the gallery's ORDER BY always ends
-    # in `path ASC` (a bare `aggregate DESC` index forced a temp B-tree). Built
+    # whole table (a gigabyte and more on a 130k library).
+    # `path` follows the sort column because the gallery breaks ties of these
+    # sorts by `path ASC` (`api.page_query.page_order_by`; a bare `aggregate
+    # DESC` index forced a temp B-tree). Built
     # from the two tuples above so this list cannot drift from the hide clauses
     # (tests/test_gallery_indexes.py reads both). `junk_kind` rides along so the
     # `junk_kind=any` predicate is answered from the index entry, unrewritten.
@@ -528,14 +554,13 @@ INDEXES = [
     #     phash, shadow_clipped, highlight_clipped (ordered by date_taken, path,
     #     which the index order satisfies with no temp B-tree);
     #   * utils.panorama._load_candidates: focal_length, scanned_at;
-    #   * the panorama run signature: scanned_at, render_version and
-    #     length(thumbnail) (the expression, so the thumbnail BLOB is never read).
+    #   * the panorama run signature: scanned_at, render_version and thumbnail_bytes.
     # `date_taken` leads so `date_taken IS NOT NULL` is a seekable `date_taken > ?`.
     # junk_kind rides in the cover tuple on purpose (see GALLERY_COVER_COLUMNS).
     ('idx_date_asc_cover', 'photos',
      f'date_taken ASC, path, {_GALLERY_COVER_SQL}, camera_model, focal_length, f_stop, '
      'shutter_speed, iso, phash, shadow_clipped, highlight_clipped, scanned_at, '
-     'render_version, length(thumbnail)'),
+     'render_version, thumbnail_bytes'),
     # Covering index for the post-scan phases that read the whole library by
     # perceptual hash: process_bursts (phash, date_taken, aggregate, face_count,
     # eyes_open_score, expression_score, tech_sharpness, is_burst_lead,
@@ -579,11 +604,15 @@ INDEXES = [
     # read 13 score columns and the per-category top camera / lens read two more,
     # so the whole request is answered from the index (6.8 GB of table pages
     # without it). Every column the statement names must be in this list
-    # (tests/test_stats_category_plan.py pins it).
-    ('idx_stats_categories', 'photos',
+    # (tests/test_stats_category_plan.py pins it). The columns after lens_model
+    # answer the correlations tab's presets (date_taken, noise_sigma) and the
+    # category overlap scan (_OVERLAP_COLUMNS in api/routers/stats.py).
+    ('idx_stats_columns', 'photos',
      'category, aggregate, aesthetic, comp_score, tech_sharpness, color_score, '
      'exposure_score, iso, f_stop, focal_length_35mm, focal_length, face_quality, '
-     'contrast_score, camera_model, lens_model'),
+     'contrast_score, camera_model, lens_model, date_taken, noise_sigma, tags, '
+     'face_count, face_ratio, is_silhouette, is_group_portrait, is_monochrome, '
+     'mean_luminance, shutter_speed, tag_model'),
 ]
 
 # Photo tags lookup table for fast exact-match queries (replaces LIKE '%tag%')
@@ -755,7 +784,7 @@ SCAN_RUNS_COLUMNS = [
     ('started_at', "TEXT DEFAULT (datetime('now'))"),
     ('finished_at', 'TEXT'),
     ('status', "TEXT NOT NULL DEFAULT 'running'"),  # running|completed|interrupted|failed
-    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>
+    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>|post-scan
     ('args_json', 'TEXT'),     # directories + relevant flags for --resume
     ('total_files', 'INTEGER'),
     ('processed_files', 'INTEGER DEFAULT 0'),
@@ -780,7 +809,7 @@ SCAN_RETRY_RECEIPTS_COLUMNS = [
 SCAN_FAILURES_COLUMNS = [
     ('scan_run_id', 'INTEGER NOT NULL REFERENCES scan_runs(id) ON DELETE CASCADE'),
     ('path', 'TEXT NOT NULL'),
-    ('stage', 'TEXT'),         # load|decode_timeout|score|save
+    ('stage', 'TEXT'),         # load|decode_timeout|score|save|gpu_thread
     ('error', 'TEXT'),
     ('timestamp', "TEXT DEFAULT (datetime('now'))"),
 ]
@@ -808,10 +837,16 @@ IQA_DECLINED_COLUMNS = [
     ('scan_fingerprint', 'TEXT'),
 ]
 
-# What identifies "this scan of this photo" for IQA_DECLINED_COLUMNS. length() of a
-# BLOB reads the record header, not the BLOB. Qualified with ``photos.`` so it works
-# both in a correlated subquery and in an INSERT ... SELECT FROM photos.
-IQA_SCAN_FINGERPRINT_SQL = "photos.scanned_at || '|' || length(photos.thumbnail)"
+# What identifies "this scan of this photo" for IQA_DECLINED_COLUMNS. Qualified with
+# ``photos.`` so it works both in a correlated subquery and in an INSERT ... SELECT FROM photos.
+IQA_SCAN_FINGERPRINT_SQL = "photos.scanned_at || '|' || photos.thumbnail_bytes"
+
+# The stored thumbnails, apart from the photos rows they would make 46 KB longer
+# (see db/thumbnails.py).
+PHOTO_THUMBNAILS_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE ON UPDATE CASCADE'),
+    ('thumbnail', 'BLOB NOT NULL'),
+]
 
 # Stats cache table for precomputed aggregations (performance optimization)
 STATS_CACHE_COLUMNS = [
@@ -1070,9 +1105,22 @@ PHOTO_SCORING_OVERRIDES_COLUMNS = [
     ('created_by', 'TEXT'),
 ]
 
+# What became of a photo's file after Facet trashed or moved it, or after the
+# user confirmed it is gone from disk. A side table rather than a column on
+# `photos`: the row itself stays so the decisions and comparisons that train the
+# taste model survive the file. A rescan that finds the file again clears it.
+PHOTO_FILE_STATE_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE'),
+    ('state', "TEXT NOT NULL CHECK (state IN ('trashed', 'moved', 'missing'))"),
+    ('moved_to', 'TEXT'),
+    ('changed_at', "TEXT DEFAULT (datetime('now'))"),
+    ('changed_by', 'TEXT'),
+    ('viewer_imported', 'INTEGER NOT NULL DEFAULT 0 CHECK (viewer_imported IN (0, 1))'),
+]
+
 # Sticky per-set panorama override — a side table for the same reason as
-# photo_scoring_overrides, and one more: utils.panorama clears and rewrites
-# photos.sequence_* on every pass, so a correction stored there would not
+# photo_scoring_overrides, and one more: utils.panorama makes photos.sequence_*
+# match its own result on every pass, so a correction stored there would not
 # survive its next run. `sequence_kind` NULL suppresses a detected set ("this is
 # not a panorama"); a kind forces one ("these frames are one"). Keyed on the
 # member path, never on sequence_group_id, which is renumbered from 1 each pass:
@@ -1236,6 +1284,7 @@ _MIGRATED_TABLES = [
     ('face_update_jobs', FACE_UPDATE_JOBS_COLUMNS),
     ('face_update_items', FACE_UPDATE_ITEMS_COLUMNS),
     ('person_centroid_dirty', PERSON_CENTROID_DIRTY_COLUMNS),
+    ('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS),
     ('photo_tags', PHOTO_TAGS_COLUMNS),
     ('photo_manual_tags', PHOTO_MANUAL_TAGS_COLUMNS),
     ('photo_objects', PHOTO_OBJECTS_COLUMNS),
@@ -1259,6 +1308,7 @@ _MIGRATED_TABLES = [
     ('user_preferences', USER_PREFERENCES_COLUMNS),
     ('photo_scoring_overrides', PHOTO_SCORING_OVERRIDES_COLUMNS),
     ('photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS),
+    ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1356,9 +1406,7 @@ SCHEMA_VERSION = 1
 MIGRATIONS: list[tuple[int, Callable[[Any], None]]] = []
 
 def table_exists(conn, name):
-    return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
-    ).fetchone() is not None
+    return object_exists(conn, 'table', name)
 
 
 def _run_migration_ladder(conn, is_fresh):
@@ -1488,6 +1536,8 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             receipt_id TEXT NOT NULL,
             PRIMARY KEY(owner, face_id, person_id))''')
 
+        conn.execute(_build_create_table_sql('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS))
+
         # Create photo_tags lookup table for fast tag queries
         conn.execute(_build_create_table_sql(
             'photo_tags',
@@ -1614,10 +1664,13 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         ))
 
         # Create photo_sequence_overrides table for sticky per-set panorama
-        # corrections, which must outlive the detector's clear-and-rewrite pass
+        # corrections, which must outlive the labels the detector writes
         conn.execute(_build_create_table_sql(
             'photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS
         ))
+
+        # Create photo_file_state for photos whose file Facet trashed or moved
+        conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
 
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)
         conn.execute(_build_create_table_sql(
@@ -1655,9 +1708,10 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         for table_name, columns in _MIGRATED_TABLES:
             _migrate_add_missing_columns(conn, table_name, columns)
 
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS photos_preview_revision
-            AFTER UPDATE OF thumbnail ON photos WHEN OLD.thumbnail IS NOT NEW.thumbnail
-            BEGIN UPDATE photos SET preview_revision=lower(hex(randomblob(16))) WHERE path=NEW.path; END""")
+        # Only a database without thumbnails is completed here: moving them takes minutes
+        # and needs the library lock (db.thumbnails.upgrade_library).
+        from db.thumbnails import finish_if_nothing_to_move
+        finish_if_nothing_to_move(conn)
 
         if migrate_manual_review:
             _bootstrap_manual_review(conn)
@@ -1673,6 +1727,16 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute("""CREATE TRIGGER IF NOT EXISTS persons_assign_key AFTER INSERT ON persons
             WHEN NEW.person_key IS NULL BEGIN
               UPDATE persons SET person_key=lower(hex(randomblob(16))) WHERE id=NEW.id;
+            END""")
+
+        # The vector of a caption goes with its text, whoever changes it: moments are labelled from
+        # it and only a missing one is encoded, so an old vector would stand for the old text for good.
+        # After the sweep: SQLite checks every trigger on a table rename, and an old library has no such column yet.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photos_caption_vector
+            AFTER UPDATE OF caption ON photos
+            WHEN NEW.caption IS NOT OLD.caption AND OLD.caption_embedding IS NOT NULL
+                AND NEW.caption_embedding IS OLD.caption_embedding BEGIN
+            UPDATE photos SET caption_embedding=NULL WHERE path=NEW.path;
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace
@@ -1732,6 +1796,12 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
                           'idx_render_version', 'idx_gallery_date_asc', 'idx_qrealign_score',
                           'idx_deqa_score', 'idx_aesthetic_v25', 'idx_faces_photo'):
             conn.execute(f'DROP INDEX IF EXISTS {stale_idx}')
+        # A superseded index a downgraded release recreated beside its replacement.
+        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        for wide, narrow in SUPERSEDED_INDEXES.items():
+            if wide in existing:
+                for old in narrow:
+                    conn.execute(f'DROP INDEX IF EXISTS {old}')
 
         # Create every remaining index group (photo_tags, comparisons,
         # learned_scores, weight-optimization, snapshots, scan_runs,
@@ -1809,8 +1879,9 @@ ANALYZE_KEY_INDEXES = ('idx_moment_confidence', 'idx_gallery_aggregate')
 # without a sqlite_stat1 row for the new index the planner ignores it next to
 # stale partial stats. A one-index ANALYZE scans the small covering index, not the
 # 16 GB table, so it costs seconds where ``ANALYZE photos`` costs the whole file.
-ANALYZE_ON_BUILD_INDEXES = ('idx_post_scan', 'idx_date_asc_cover', 'idx_qrealign_sort',
-                            'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person')
+ANALYZE_ON_BUILD_INDEXES = ('idx_post_scan', 'idx_date_asc_cover', 'idx_qrealign_sort', 'idx_date_added_sort',
+                            'idx_date_added_asc', 'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person',
+                            'idx_burst_members', 'idx_stats_columns')
 
 
 def missing_photo_indexes(conn):
@@ -1818,6 +1889,13 @@ def missing_photo_indexes(conn):
     existing = {r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'index'")}
     return [entry for entry in INDEXES if entry[0] not in existing]
+
+
+# A wider index that replaces a narrower one drops it once built, in the same
+# transaction, never before: the reads it served keep an index while the wider
+# one builds in the background on an upgraded library.
+SUPERSEDED_INDEXES = {'idx_burst_members': ('idx_burst_group',),
+                      'idx_stats_columns': ('idx_stats_metrics', 'idx_stats_categories')}
 
 
 def create_photo_indexes(conn, should_stop=None, on_built=None):
@@ -1846,12 +1924,16 @@ def create_photo_indexes(conn, should_stop=None, on_built=None):
         # takes for finished (it is no longer missing) and the planner ignores.
         analyze_now = (idx_name in ANALYZE_ON_BUILD_INDEXES
                        and conn.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone() is not None)
+        superseded = SUPERSEDED_INDEXES.get(idx_name, ())
         try:
-            if analyze_now:
+            if analyze_now or superseded:
                 conn.execute('BEGIN')
             conn.execute(f'CREATE INDEX IF NOT EXISTS {idx_name} ON {table}({column_expr})')
             if analyze_now:
                 conn.execute(f'ANALYZE {idx_name}')
+            for old in superseded:
+                conn.execute(f'DROP INDEX IF EXISTS {old}')
+            if conn.in_transaction:
                 conn.commit()
         except BaseException:
             if conn.in_transaction:

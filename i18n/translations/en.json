@@ -115,7 +115,8 @@
     "light_mode": "Light mode",
     "version": "Facet {version}",
     "display_menu": "Display",
-    "jobs_diagnostics": "Jobs & diagnostics"
+    "jobs_diagnostics": "Jobs & diagnostics",
+    "copy_failed": "Copy failed"
   },
   "dialog": {
     "cancel": "Cancel",
@@ -146,6 +147,8 @@
       "revoke_failed": "Could not revoke the token",
       "mint_limit": "You already have the maximum number of active tokens. Revoke one first.",
       "open_install_remote": "Assistant tokens on an open install can only be managed from the computer running Facet. Set viewer.password to manage them from another machine.",
+      "open_install_locked": "Assistant tokens on this install can only be managed from the computer running Facet, or here once editing is unlocked.",
+      "unlock_for_full_editing": "Unlock editing to also offer Full editing.",
       "copied": "Copied",
       "revoke_aria": "Revoke token {name}",
       "revoke_confirm_yes_aria": "Yes, revoke token {name}",
@@ -168,8 +171,9 @@
       "prompt_token_rules": "Keep the token only in your MCP client configuration. Do not repeat it in your replies and do not write it to any other file or note. I can revoke it from Facet at any time.",
       "prompt_verify": "After configuring, call this tool to confirm the connection:",
       "prompt_capabilities": "You can search the library, and open or navigate this Facet tab. You can change photos only if the access granted above allows it.",
-      "inpage_toggle": "Let agents in this browser use Facet tools",
-      "inpage_hint": "When on, an assistant running in this browser can search and, if your session allows it, change your library through the page. Off by default; it only applies to this browser.",
+      "inpage_toggle": "Let assistants in this browser use the library tools",
+      "inpage_hint": "When on, an assistant running in this browser can search and, if your session allows it, change your library through the page. Off by default, for this browser only. The page tools (filters, selection, navigation) are always offered while you are signed in.",
+      "inpage_insecure": "Not available at this address: browsers allow it only over HTTPS or on localhost. Connecting an assistant with a token still works.",
       "inpage_changed": "Assistant changed {count} photo",
       "inpage_changed_plural": "Assistant changed {count} photos"
     },
@@ -238,7 +242,30 @@
     "color_harmony": "Color Harmony",
     "caption": "Caption",
     "filter_by_person": "Filter by {name}",
-    "histogram": "Histogram"
+    "histogram": "Histogram",
+    "focal_35mm": "35 mm equiv.",
+    "exposure_compensation": "Exposure comp.",
+    "flash": "Flash",
+    "flash_fired": "Fired",
+    "flash_off": "Did not fire",
+    "white_balance": "White balance",
+    "white_balance_auto": "Auto",
+    "white_balance_manual": "Manual",
+    "metering": "Metering",
+    "metering_unknown": "Unknown",
+    "metering_average": "Average",
+    "metering_center_weighted": "Center-weighted",
+    "metering_spot": "Spot",
+    "metering_multi_spot": "Multi-spot",
+    "metering_pattern": "Multi-segment",
+    "metering_partial": "Partial",
+    "metering_other": "Other",
+    "dimensions": "Dimensions",
+    "file_size": "File size",
+    "folder": "Folder",
+    "copy_folder": "Copy folder path",
+    "artist": "Artist",
+    "copyright": "Copyright"
   },
   "photoCard": {
     "embed_to_file": "Write metadata to file",
@@ -255,6 +282,8 @@
     "copied_count_plural": "Copied {count} filenames",
     "link_copied": "Link copied to clipboard",
     "copy_failed": "Failed to copy link",
+    "folder_copied": "Folder path copied",
+    "folder_copy_failed": "Could not copy the folder path",
     "person_renamed": "Person renamed to \"{name}\"",
     "failed_rename": "Failed to rename person",
     "error_merging": "Error merging persons",
@@ -512,6 +541,8 @@
     "aesthetic": "Aesthetic",
     "qrealign_score": "Q-ReAlign (Aesthetic)",
     "date_taken": "Date Taken",
+    "date_added": "Date Added",
+    "date_added_library": "Date Added to Library",
     "star_rating": "Star Rating",
     "face_quality": "Face Quality",
     "eye_sharpness": "Eye Sharpness",
@@ -592,6 +623,7 @@
     "access_denied": "Access denied",
     "edition_expired": "Edition mode is no longer active - unlock Edition and try again",
     "server_error": "Server error — please try again",
+    "action_load_failed": "Could not load this action. Try again or reload the page.",
     "action_failed": "Action failed — change reverted",
     "library_busy": "The library is busy, most likely finishing a one-time upgrade — changes cannot be saved right now; try again in a moment",
     "server_detail": "Server message:"
@@ -1109,6 +1141,7 @@
     "invalid_credentials": "Invalid credentials",
     "error": "Login failed",
     "config_unreadable": "Server configuration could not be read — check the server log",
+    "storage_blocked": "This browser is blocking site storage, so you cannot stay signed in — allow site data for this page or leave private browsing",
     "user_menu": "User menu"
   },
   "gallery": {
@@ -1195,7 +1228,8 @@
     "sort_face_quality": "Face Quality",
     "sort_my_taste": "My Taste",
     "sort_relevance": "Relevance",
-    "my_taste_badge_tooltip": "Trained on {comparisons} comparisons · {accuracy}% held-out accuracy vs {baseline}% by the current scoring",
+    "my_taste_badge_tooltip": "Trained on {comparisons} comparisons · right on {accuracy}% of the choices it has not seen, vs {baseline}% by the current scoring",
+    "my_taste_badge_unmeasured": "{comparisons} choices so far · not enough yet to measure the accuracy",
     "sort_desc": "Descending",
     "sort_asc": "Ascending",
     "filters": "Filters",
@@ -1214,6 +1248,13 @@
     "photo_count_one": "{count} photo",
     "photo_count": "{count} photos",
     "no_photos": "No photos found",
+    "first_scan": {
+      "hint": "New library? Your photos appear here once Facet has scored them. In the Facet folder, run the command for your install, then reload this page. For Windows or the Mac app, see the installation guide.",
+      "native": "Linux or macOS, without Docker",
+      "docker": "Docker",
+      "unlock": "Unlock editing to scan from this page",
+      "guide": "Installation guide"
+    },
     "load_error": {
       "message": "Couldn't load photos — the server didn't respond",
       "retry": "Retry",
@@ -1317,6 +1358,12 @@
       "paths_too_many": "Too many photos for this action — narrow the filters and try again",
       "download_confirm_title": "Download {count} photos?",
       "download_confirm_message": "Each photo is downloaded as a separate file. {count} of them will take a while and may overwhelm the browser.",
+      "download_progress": "Downloading {done} of {total}…",
+      "download_progress_failed": "{failed} failed",
+      "download_done": "{count} photos downloaded",
+      "download_done_one": "Photo downloaded",
+      "download_partial": "{saved} of {total} downloaded, {failed} failed",
+      "download_cancelled": "Download stopped — {saved} of {total} saved",
       "mark_bracket": "Mark as one bracket",
       "marked_bracket": "{count} photos marked as one bracket",
       "targets": {
@@ -1392,11 +1439,13 @@
         "manual_faces_need_review": "Show photos whose face corrections have not been applied by a detection run yet.",
         "sequence_override": "Show photos where you corrected a bracket or panorama grouping.",
         "favorites_only": "Show only your favorite photos.",
-        "monochrome_only": "Show only black-and-white photos."
+        "monochrome_only": "Show only black-and-white photos.",
+        "file_state": "Facet keeps a photo after it trashes or moves the file, so your decisions keep training My Taste. These photos are hidden unless you show them here."
       },
       "review": {
         "decision": "Decision",
         "rejected": "Rejected",
+        "files": "Files",
         "sets": "Sets",
         "bursts": "Bursts",
         "duplicates": "Duplicates",
@@ -1417,7 +1466,9 @@
           "only_these": "Only these",
           "base_exposure": "Base exposure",
           "middle_frame": "Middle frame",
-          "only_rejected": "Only rejected"
+          "only_rejected": "Only rejected",
+          "on_disk": "On disk",
+          "gone": "Gone from disk"
         },
         "desc": {
           "decision_all": "Every photo, whatever its review decision.",
@@ -1438,10 +1489,15 @@
           "panoramas_all": "Every frame of each panorama set.",
           "rejected_hide": "Hide the photos you rejected.",
           "rejected_show": "Show rejected photos along with the others.",
-          "rejected_only": "Show only the photos you rejected."
+          "rejected_only": "Show only the photos you rejected.",
+          "files_on_disk": "Show photos whose file is still on disk.",
+          "files_gone": "Show only photos whose file Facet moved to the trash or to another folder, or that you marked as gone.",
+          "files_all": "Show photos on disk and photos whose file is gone."
         },
         "quick": "Quick filters",
         "rejected_locked": "Not available while a decision is selected above",
+        "rejected_locked_gone": "Gone from disk shows rejected photos too, since most gone photos are rejects",
+        "rejected_locked_all": "All shows rejected photos too, since most gone photos are rejects",
         "rating_any": "Any",
         "rating_min": "{count}★ and up",
         "rating_range": "{min}–{max}★",
@@ -1454,7 +1510,7 @@
         "aesthetic_iaa_range": "Artistic merit, scored by TOPIQ IAA trained on AVA (0–10); separate from technical quality. Best for art and creative shots.",
         "face_quality_iqa_range": "Quality of the face region, scored by TOPIQ NR-Face (0–10). A photo with no face has no value.",
         "liqe_range": "Overall image quality, scored by LIQE (0–10), which also diagnoses distortions such as motion blur, overexposure and noise.",
-        "qrealign_range": "Aesthetic score from Q-ReAlign (0–10). On by default on the 8gb, 12gb, 16gb and 24gb profiles.",
+        "qrealign_range": "Aesthetic score from Q-ReAlign (0–10). Off by default: set iqa_extended.qrealign to true, or give it a category weight (8gb profile and up). In commercial mode it is on automatically.",
         "aesthetic_v25_range": "Aesthetic appeal, scored by Aesthetic Predictor v2.5 (0–10). Off by default and deprecated in favour of Q-ReAlign.",
         "deqa_range": "Image quality, scored by DeQA-Score (0–10). Off by default.",
         "face_count_range": "Number of faces InsightFace detected in the photo.",
@@ -1793,6 +1849,11 @@
       "tooltip_mode": "How a photo's details open: on hover, on click, in the side panel, or not at all",
       "tile_fit": "Crop thumbnails to squares, or show each photo in its original aspect ratio",
       "reset_display": "Restore the default layout, thumbnail size and photo details. Filters, sort and selection stay as they are."
+    },
+    "file_state": {
+      "trashed": "In Trash",
+      "moved": "Moved",
+      "missing": "Gone"
     }
   },
   "composition_patterns": {
@@ -1801,8 +1862,8 @@
     "rule_of_thirds": "Rule of Thirds",
     "golden_ratio": "Golden Ratio",
     "triangle": "Triangle",
-    "horizontal": "Horizontal",
-    "vertical": "Vertical",
+    "left_right": "Left and Right",
+    "diagonal_down": "Falling Diagonal",
     "diagonal": "Diagonal",
     "symmetric": "Symmetric",
     "curved": "Curved",
@@ -1810,9 +1871,9 @@
     "vanishing_point": "Vanishing Point",
     "pattern": "Pattern / Repetition",
     "fill_frame": "Fill Frame",
-    "global": "Global",
+    "top_bottom": "Top and Bottom",
     "surround": "Center / Surround",
-    "triangular": "Triangular",
+    "diagonal_up": "Rising Diagonal",
     "quarter": "Quadrant",
     "cross": "Cross"
   },
@@ -2103,9 +2164,8 @@
     "close": "Close",
     "get_started": "Scan photos to get started",
     "loading_directories": "Loading directories…",
-    "no_directories": "No scan directories configured.",
+    "no_directories": "No scan folder is configured. Add one to viewer.scan_directories in scoring_config.json, then restart the viewer.",
     "pick_directory": "Pick a directory to scan:",
-    "eta": "ETA",
     "starting": "Starting...",
     "running": "Running",
     "completed": "Scan completed",
@@ -2142,6 +2202,7 @@
         "save": "Saving",
         "composition": "Composition analysis",
         "embedding": "Embedding analysis",
+        "gpu_thread": "GPU thread crash",
         "other": "Other stage"
       },
       "pipeline": "Pipeline: {state} · last recorded phase: {phase}",
@@ -2175,7 +2236,37 @@
         "duplicate": "Duplicate targets omitted",
         "raw_paired": "RAW files with captured JPEG/HEIF partners omitted"
       }
-    }
+    },
+    "step": {
+      "decode": "Reading photos",
+      "models": "Loading models",
+      "analyze": "Analyzing photos",
+      "save": "Saving results"
+    },
+    "analyze": {
+      "content": "Understanding what's in each photo",
+      "quality": "Judging image quality",
+      "subject": "Finding the main subject",
+      "composition": "Reading the composition",
+      "faces": "Detecting faces"
+    },
+    "stage": {
+      "find": "Find",
+      "analyze": "Analyze",
+      "organize": "Organize"
+    },
+    "stages_label": "Scan steps",
+    "count": "{current} of {total} photos",
+    "time_left_seconds": "about {n}s left",
+    "time_left_minutes": "about {n} min left",
+    "details": "Technical log",
+    "added": "{count} new photo added",
+    "added_plural": "{count} new photos added",
+    "none_new": "No new photos found",
+    "progress_label": "Scan progress",
+    "total": "{total} photo",
+    "total_plural": "{total} photos",
+    "run_in_background": "Run in background"
   },
   "persons": {
     "help": "People detected by face recognition. Name unnamed clusters, merge duplicates, set an avatar, or hide a person. Click a person to see their photos.",
@@ -3028,7 +3119,8 @@
       "reject_sequence_title": "Reject these sequence frames?",
       "reject_sequence_body": "Of these {count} photos, {sequence_count} belong to {kinds} sets whose frames normally stay together. Rejecting them overrides that default. No files are deleted. You can still cancel the pending confirmation before it is saved.",
       "reject_sequence_confirm": "Reject all these photos"
-    }
+    },
+    "error_external_changes": "Could not fetch external changes to the culling feed."
   },
   "scenes": {
     "title": "Scenes",
@@ -3133,6 +3225,70 @@
     "time_gap": "Time gap between events (hours)",
     "embedding_threshold": "Visual similarity threshold"
   },
+  "tag_names": {
+    "painting": "Painting",
+    "statue": "Statue",
+    "drawing": "Drawing",
+    "cartoon": "Cartoon",
+    "anime": "Anime",
+    "stars": "Stars",
+    "milky_way": "Milky Way",
+    "galaxy": "Galaxy",
+    "nebula": "Nebula",
+    "astrophotography": "Astrophotography",
+    "pedestrian": "Pedestrians",
+    "documentary": "Documentary",
+    "urban_culture": "Urban Culture",
+    "insect": "Insects",
+    "butterfly": "Butterflies",
+    "flower": "Flowers",
+    "dewdrop": "Dewdrops",
+    "crystal": "Crystals",
+    "texture_macro": "Macro Textures",
+    "pollen": "Pollen",
+    "animal": "Animals",
+    "bird": "Birds",
+    "marine": "Marine Life",
+    "reptile": "Reptiles",
+    "primate": "Primates",
+    "motion": "Motion",
+    "athlete": "Athletes",
+    "competition": "Competition",
+    "action_sport": "Action Sports",
+    "dance": "Dance",
+    "building": "Buildings",
+    "interior": "Interiors",
+    "historic": "Historic Sites",
+    "modern_arch": "Modern Architecture",
+    "bridge": "Bridges",
+    "city": "City",
+    "texture": "Textures",
+    "mural": "Murals",
+    "city_lights": "City Lights",
+    "moonlight": "Moonlight",
+    "neon": "Neon",
+    "fog": "Fog",
+    "rain": "Rain",
+    "snow": "Snow",
+    "storm": "Storms",
+    "mountain": "Mountains",
+    "beach": "Beach",
+    "forest": "Forest",
+    "sunset": "Sunset",
+    "water": "Water",
+    "sky": "Sky",
+    "reflection": "Reflections",
+    "sunrise": "Sunrise",
+    "valley": "Valleys",
+    "meadow": "Meadows",
+    "waterfall": "Waterfalls",
+    "glacier": "Glaciers",
+    "bokeh": "Bokeh",
+    "surreal": "Surreal",
+    "flat_lay": "Flat Lay",
+    "portrait_tag": "Portrait",
+    "wedding": "Weddings"
+  },
   "capsules": {
     "title": "Capsules",
     "intro": "Curated photo stories — diaporamas auto-generated by theme, place, people and time. Click any capsule to play it.",
@@ -3148,6 +3304,21 @@
     "season_summer": "Summer",
     "season_autumn": "Autumn",
     "season_winter": "Winter",
+    "time_golden_morning": "Golden Morning",
+    "time_morning": "Morning Light",
+    "time_midday": "Midday",
+    "time_afternoon": "Afternoon",
+    "time_golden_evening": "Golden Evening",
+    "time_night": "Night",
+    "mood_vibrant": "Vibrant",
+    "mood_muted": "Muted",
+    "visual_story": "Visual Story",
+    "focal_ultra_wide": "Ultra Wide (<24mm)",
+    "focal_wide": "Wide (24–35mm)",
+    "focal_standard": "Standard (36–70mm)",
+    "focal_portrait": "Portrait (71–135mm)",
+    "focal_telephoto": "Telephoto (136–300mm)",
+    "focal_super_telephoto": "Super Telephoto (300mm+)",
     "photos_count": "{count} photos",
     "play": "Play capsule",
     "next_capsule": "Next capsule",
@@ -3167,7 +3338,7 @@
     "type_tag_collection": "Tag",
     "lens_title": "{lens}",
     "camera_lens_title": "{combo}",
-    "day_of_week_title": "Best of {day}s",
+    "day_of_week_title": "Best shots: {day}",
     "week_title": "Week {week}, {year}",
     "person_year_title": "{name} in {year}",
     "type_lens": "Lens",
@@ -3191,13 +3362,13 @@
     "best_face_quality_title": "Best Face Quality",
     "save_as_album": "Save as album",
     "saved_as_album": "Saved as album",
-    "save_album_error": "Failed to save album",
     "load_error": "Failed to load capsule photos",
     "seeded_time_title": "Around {date}",
     "seeded_similar_title": "Visually Similar",
     "seeded_person_title": "More of {name}",
     "seeded_tag_title": "{tag} Collection",
     "seeded_location_title": "Nearby Places",
+    "seeded_location_place_title": "Near {place}",
     "seeded_mood_title": "Color Mood",
     "progress_title": "Your Photography is Improving",
     "color_palette_title": "{mood} — {date}",
@@ -3241,7 +3412,7 @@
     "composition_title": "{pattern}",
     "focal_range_title": "{range}",
     "category_title": "{category}",
-    "time_of_day_title": "Best of {time}",
+    "time_of_day_title": "Best shots: {time}",
     "star_rating_title": "{stars}",
     "type_composition": "Composition",
     "type_focal_range": "Focal Length",
@@ -3270,9 +3441,15 @@
     "date_from": "From",
     "date_to": "To",
     "no_gps_title": "No photos with a location",
-    "no_gps_hint": "Nothing in scope carries GPS coordinates. Open a photo and use its Location panel to place it — placed photos appear here."
+    "no_gps_hint": "Nothing in scope carries GPS coordinates. Open a photo and use its Location panel to place it — placed photos appear here.",
+    "basemap": "Map source",
+    "basemap_osm": "OpenStreetMap",
+    "basemap_custom": "Custom source",
+    "load_failed": "Could not load the map photos. Pan or zoom to retry."
   },
   "photo_detail": {
+    "retry_face_boxes": "Retry loading face boxes",
+    "retry_object_boxes": "Retry loading object boxes",
     "copy_image": "Copy image",
     "copy_image_done": "Image copied",
     "copy_image_failed": "Could not copy the image. Try Download instead.",
@@ -3392,7 +3569,8 @@
       "maps_moved": "Pin moved to {lat}, {lng}. Check it, then save.",
       "maps_unrecognized": "No coordinates found. Paste a Google Maps link, or right-click the map in Google Maps and copy the numbers.",
       "maps_unreachable": "Could not open the link. Check the connection, or copy the coordinates instead.",
-      "maps_pick": "Pick on Google Maps"
+      "maps_pick": "Pick on Google Maps",
+      "osm_pick": "Open in OpenStreetMap"
     },
     "distribution": {
       "scope": "Distribution scope",
@@ -3425,7 +3603,8 @@
       "note": "Source image means the display image delivered by the server, not an editable RAW render. Dimensions describe decoded pixels. Zoom is relative to Fit, not 100% sensor pixels. Stored histogram measurements describe the analyzed render; thumbnail estimates and clipping markers do not prove RAW sensor clipping.",
       "base_render": "Base display render",
       "edited_failed": "Developed preview unavailable",
-      "source_failed": "Source image unavailable"
+      "source_failed": "Source image unavailable",
+      "show_info": "Show image source information"
     },
     "remove_catalog": {
       "title": "Remove from Facet?",
@@ -3442,7 +3621,8 @@
     "tag_refine_collection": "Refine this collection",
     "tag_search_library": "Search library",
     "add_caption": "Add caption",
-    "capture_settings": "Capture settings"
+    "capture_settings": "Capture settings",
+    "labelled_value": "{label}: {value}"
   },
   "manual_tags": {
     "batch": {
@@ -3599,18 +3779,30 @@
   },
   "cull": {
     "file_preview": {
-      "title": "Files in this operation",
-      "help": "Review the files before applying. Click an image to enlarge it. Cancel to change your photo decisions.",
-      "back": "Back to files",
+      "title": "Photos in this operation",
+      "help": "Check each photo before you apply. Click a photo to enlarge it. Undo reject moves a photo back to Undecided and leaves it out.",
+      "back": "Back to all photos",
       "unavailable": "Preview unavailable",
-      "sidecar": "XMP sidecar",
       "enlarge": "Enlarge {name}",
-      "pages": "File preview pages",
+      "pages": "Photo preview pages",
       "previous": "Previous",
       "next": "Next",
-      "range": "Files {start}–{end} of {total}",
+      "range": "Photos {start}–{end} of {total}",
       "trash": "Move {count} files to OS Trash",
-      "trash_one": "Move 1 file to OS Trash"
+      "trash_one": "Move 1 file to OS Trash",
+      "undo_reject": "Undo reject",
+      "undo_reject_label": "Undo reject for {name}: move it back to Undecided and leave it out",
+      "undone": "{name} moved back to Undecided",
+      "undo_failed": "Could not change the decision",
+      "companions_one": "+1 companion file",
+      "companions": "+{count} companion files",
+      "stat_photos": "Photos",
+      "stat_files": "Files",
+      "stat_size": "Size",
+      "position": "{index} of {total}",
+      "previous_photo": "Previous photo",
+      "next_photo": "Next photo",
+      "reject_again": "Reject again"
     },
     "action": "Cull to folder…",
     "title": "Cull to folder",
@@ -3626,8 +3818,6 @@
     "target_dir": "Target folder",
     "include_companions": "Include companion RAW / XMP",
     "include_sequence_siblings": "Include sequence siblings (bracket/panorama frames)",
-    "would_affect": "files would be affected",
-    "skipped": "skipped (not on disk)",
     "excluded_by_state": "excluded (not in this action’s scope)",
     "sequence_siblings": "more frame(s) in this set",
     "nothing_matched": "None of the selected photos qualify for this action",
@@ -3644,7 +3834,18 @@
     "delete_failed": "Delete failed — nothing was sent to trash",
     "delete_disabled_view_scope_tooltip": "Select photos explicitly to delete them — a whole-view selection can’t be used here",
     "remove_missing_rows": "Also remove library entries whose file is already missing from disk",
-    "preview_error": "Could not preview"
+    "preview_error": "Could not preview",
+    "gone": {
+      "title": "Already gone from disk: {count}",
+      "help": "Facet still lists these photos, but their files are no longer on disk. Mark them as gone to hide them from the gallery and from this list. Their decisions keep training My Taste.",
+      "mark": "Mark as gone",
+      "marked_one": "{count} marked as gone",
+      "marked": "{count} marked as gone",
+      "failed": "Could not mark the photos as gone",
+      "unconfirmed_one": "{count} could not be confirmed missing, so it was left alone. The library folder it belongs to looks offline or empty.",
+      "unconfirmed": "{count} could not be confirmed missing, so they were left alone. The library folder they belong to looks offline or empty."
+    },
+    "open_gallery": "Review all rejects in the gallery"
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -3661,6 +3862,8 @@
     "section_detail": "Photo view",
     "section_comparison": "Comparison",
     "section_global": "Global",
+    "section_slideshow": "Slideshow",
+    "play_pause": "Play / pause",
     "rate": "Rate (1–5 stars)",
     "reject": "Reject",
     "favorite": "Toggle favorite",
@@ -3804,7 +4007,9 @@
       "stored": "Stored render histogram",
       "thumbnail": "Thumbnail estimate",
       "note": "This curve describes a rendered image, not RAW sensor values. Clipping markers use stored measurements when available; thumbnail sampling cannot establish sensor clipping."
-    }
+    },
+    "unavailable": "Histogram unavailable",
+    "retry": "Retry"
   },
   "manual_faces": {
     "same_person_overlap": "This box overlaps another manual box assigned to the same person. Check whether you meant to edit the existing box.",
@@ -3881,8 +4086,18 @@
       "create_photo_stack": "Created a photo stack",
       "update_photo_stack": "Updated a photo stack",
       "unstack_photos": "Unstacked photos",
-      "undo_photo_stack": "Undid a photo stack change",
-      "import_ai_edit": "Imported an AI edit"
+      "import_ai_edit": "Imported an AI edit",
+      "update_person": "Updated a person",
+      "create_person": "Created a person",
+      "unassign_faces": "Unassigned faces",
+      "merge_persons": "Merged two persons",
+      "delete_person": "Deleted a person",
+      "set_location": "Set a location",
+      "set_capture_dates": "Corrected capture dates",
+      "reset_from_file": "Went back to the file's data",
+      "update_album": "Updated an album",
+      "delete_album": "Deleted an album",
+      "undo_change": "Undid a change"
     },
     "ui": {
       "ui_navigate": "Opened a page",
@@ -4196,5 +4411,131 @@
       "help_label": "About keyword editing"
     },
     "help_label": "About the keyword tree"
+  },
+  "macos_app": {
+    "onboarding": {
+      "welcome_title": "Welcome to Facet",
+      "welcome_body": "Facet scores and sorts your photos on this Mac, so the best ones rise to the top. Setup takes a few minutes.",
+      "welcome_private": "Everything runs on your Mac. Your photos never leave it.",
+      "continue": "Continue",
+      "back": "Back",
+      "skip": "Skip for now",
+      "open_facet": "Open Facet",
+      "step_of": "Step {current} of {total}"
+    },
+    "this_mac": {
+      "title": "Your Mac",
+      "body": "Facet uses the GPU in Apple silicon to score photos.",
+      "chip": "Chip",
+      "memory": "Memory",
+      "disk": "Free space",
+      "free_gb": "{gb} GB free",
+      "gpu": "GPU (Metal)",
+      "gpu_after_setup": "Checked once setup is done",
+      "gpu_ok": "Ready",
+      "gpu_cpu": "Not available, Facet will use the CPU",
+      "models_note": "The first scan also downloads Facet's models: 4 to 16 GB, depending on your Mac's memory.",
+      "low_disk": "Only {gb} GB free: the first scan needs room for the models."
+    },
+    "folders": {
+      "title": "Choose your photo folders",
+      "body": "Facet scans these folders. You can add more later from the menu bar.",
+      "none": "No folders yet",
+      "add": "Add Folder…",
+      "photos_note": "Apple Photos libraries are skipped: Facet reads ordinary photo folders."
+    },
+    "setup": {
+      "title": "Setting up Facet",
+      "body": "Facet is downloading what it needs, about 450 MB.",
+      "downloaded": "{done} of {total}",
+      "phase_environment": "Preparing…",
+      "phase_library": "Creating your library…",
+      "phase_check": "Checking the GPU…",
+      "done_gpu": "Ready, with the GPU",
+      "done_cpu": "Ready, on the CPU",
+      "failed": "Setup didn't finish",
+      "failed_generic": "Setup stopped unexpectedly.",
+      "error_no_space": "Facet needs {needed} GB of free space to set up, and this Mac has {free} GB. Free up some space, then try again.",
+      "error_busy": "Another copy of Facet is setting up right now. Quit it, then try again.",
+      "error_download": "Facet couldn't download what it needs. Check your internet connection, then try again.",
+      "error_library": "Facet couldn't create your library. The logs say why.",
+      "error_check": "Facet's packages were installed but don't start. The logs say why.",
+      "retry": "Try Again"
+    },
+    "ready": {
+      "title": "Facet is ready",
+      "body": "Facet opens in your browser and keeps running in the menu bar.",
+      "scan_now": "Start scanning my folders now",
+      "menu_note": "Use the camera icon in the menu bar to open Facet, add folders and start scans.",
+      "no_folders": "No folders yet. Add them any time with Add Folder in the menu bar."
+    },
+    "menu": {
+      "open": "Open Facet",
+      "add_folder": "Add Folder…",
+      "scan_all": "Scan All Folders",
+      "scanning": "Scanning…",
+      "setup_window": "Setup…",
+      "show_logs": "Show Logs",
+      "copy_diagnostics": "Copy Diagnostics",
+      "restart": "Restart Facet",
+      "quit": "Quit Facet",
+      "check_updates": "Check for Updates…",
+      "install_update": "Update to Facet {version}…",
+      "updating": "Updating…"
+    },
+    "status": {
+      "stopped": "Facet is stopped",
+      "starting": "Starting…",
+      "running": "Facet is running",
+      "scanning": "Scanning…",
+      "scanning_count": "Scanning {current} of {total}",
+      "setting_up": "Setting up…",
+      "setting_up_percent": "Setting up… {percent}%",
+      "setup_failed": "Setup didn't finish",
+      "error": "Error: {message}"
+    },
+    "server": {
+      "no_port": "No free port between 5000 and 5049.",
+      "no_answer": "Facet didn't start within 2 minutes. See the logs.",
+      "crashed": "Facet stopped unexpectedly (code {code}). See the logs.",
+      "not_running": "Facet isn't running.",
+      "open_from_menu": "Open Facet from its menu bar icon to use it in this browser."
+    },
+    "scan": {
+      "no_folders": "Add a photo folder first."
+    },
+    "install": {
+      "dmg_title": "Copy Facet to Applications",
+      "dmg_body": "Facet can't run from the disk image. Copy it to Applications and open it from there.",
+      "copy": "Copy and Open",
+      "quit": "Quit",
+      "move_title": "Move Facet to Applications",
+      "move_body": "macOS is running Facet from a temporary, read-only copy. Quit, drag Facet into the Applications folder, then open it from there."
+    },
+    "update": {
+      "available_title": "Facet {version} is available",
+      "available_body": "You have {current}. Facet quits, installs the update and opens again. Your library, settings and models stay.",
+      "install": "Install and Relaunch",
+      "later": "Later",
+      "open_page": "Open Release Page",
+      "not_writable": "Facet can't replace itself in this folder. Download the new version from the release page and drag it over this one.",
+      "up_to_date_title": "Facet is up to date",
+      "up_to_date_body": "{current} is the newest version.",
+      "check_failed": "Facet could not check for updates: {reason}",
+      "install_failed": "Facet could not install the update: {reason}. The installed version is unchanged.",
+      "no_download": "the release has no Facet disk image and checksum",
+      "bad_checksum": "the download does not match its checksum",
+      "bad_app": "the downloaded app is not a valid Facet {version}",
+      "scan_running": "A scan is running, and installing the update would stop it. Choose the update again from the menu once the scan finishes.",
+      "scan_status_unavailable": "Facet could not verify whether a scan is running. Wait for all scans to finish, quit Facet, then install the update manually.",
+      "viewer_busy": "Facet is starting or stopping its viewer. Try again in a moment."
+    }
+  },
+  "library_upgrade": {
+    "intro": "Facet is upgrading your library. This happens once and takes a few minutes for a large library. This page opens the gallery when it is done.",
+    "running": "Updating the stored photos. Nothing is lost if you stop Facet: it goes on from there at the next start.",
+    "waiting": "Another Facet job is using the library. The upgrade starts when that job ends.",
+    "no_space": "There is not enough free disk space next to the database. Free some space: Facet tries again every 30 seconds. The log says how much it needs.",
+    "failed": "The upgrade did not work. Facet tries again every 30 seconds. The log says what went wrong."
   }
 }

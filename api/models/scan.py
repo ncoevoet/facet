@@ -121,6 +121,8 @@ class ScanStatusResponse(BaseModel):
     directories: list[str]
     output: list[str]
     elapsed_seconds: Optional[float] = None
+    # Epoch seconds on the server's clock, comparable with a photo's date_added.
+    started_at: Optional[float] = None
     exit_code: Optional[int] = None
     progress: Optional[dict] = None
     job_id: Optional[str] = None
@@ -202,6 +204,29 @@ class RecomputeStatusResponse(BaseModel):
     scope: Optional[str] = None
 
 
+class CullItem(BaseModel):
+    """One photo in a cull preview: its library path, the files on disk the
+    action would touch (the photo first, then any companions) and what the user
+    needs to recognise it."""
+
+    path: str
+    files: list[str]
+    size_bytes: int
+    date_taken: Optional[str] = None
+    aggregate: Optional[float] = None
+    category: Optional[str] = None
+
+
+class MarkMissingResponse(BaseModel):
+    """``POST /api/photos/mark_missing``: the paths now marked gone; how many already
+    carried a state; and how many could not be confirmed missing (their file is on
+    disk, their folder is missing or offline, or the caller cannot see them)."""
+
+    marked: list[str]
+    already_marked: int
+    unconfirmed: int
+
+
 class CullApplyResponse(BaseModel):
     """``POST /api/cull/apply`` -- see ``api.routers.export.api_cull_apply`` for
     the invariants the fields carry.
@@ -215,8 +240,9 @@ class CullApplyResponse(BaseModel):
     action: str
     dry_run: bool
     preview_digest: Optional[str] = None
-    thumbnail_paths: Optional[dict[str, str]] = Field(default=None,
-        description="Dry-run disk file paths mapped to authorized library identities for thumbnail requests. Companions without their own entry may have no thumbnail.")
+    items: Optional[list[CullItem]] = Field(default=None,
+        description="Dry run only: one entry per photo the action would touch, newest capture first and "
+                    "undated photos last; `files` lists the photo's own file, then its companions.")
     would_copy: Optional[list[str]] = None
     would_move: Optional[list[str]] = None
     would_trash: Optional[list[str]] = None
@@ -317,7 +343,8 @@ class RankerStatusResponse(BaseModel):
     """``GET /api/ranker/status`` success payload.
 
     The accuracy fields come from the last training run's ``stats_cache``
-    snapshot and stay ``None`` until the ranker has trained at least once.
+    snapshot and stay ``None`` until the ranker has trained at least once,
+    and when it had too few choices to measure them.
     """
 
     trained: bool

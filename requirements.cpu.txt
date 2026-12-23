@@ -1,0 +1,12 @@
+# Extra dependencies of an install that scans without a graphics card.
+# Install with: pip install -r requirements.txt -r requirements.restricted.txt -r requirements.cpu.txt
+# install.sh, the CPU Docker image and the Windows setup add this file when they install the
+# CPU build of PyTorch. pyproject.toml repeats the pins in its `cpu` extra.
+
+# OpenVINO finds the subject (BiRefNet) on the CPU; without it Facet uses PyTorch, several times
+# slower (models/saliency_openvino.py). x86-64 only, and never on macOS. The wheels need Python 3.11.
+# The pins are exact because the subject values were compared with PyTorch's for this release.
+# openvino-telemetry is OpenVINO's own dependency: 2026.5.0 is the first release that can be told
+# not to send usage statistics, which library_telemetry.py does.
+openvino==2026.5.1; python_version >= "3.11" and sys_platform != "darwin" and (platform_machine == "x86_64" or platform_machine == "AMD64")
+openvino-telemetry==2026.5.1; python_version >= "3.11" and sys_platform != "darwin" and (platform_machine == "x86_64" or platform_machine == "AMD64")

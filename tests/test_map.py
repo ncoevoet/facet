@@ -98,7 +98,7 @@ class TestPhotosMap:
         with (
             mock.patch("api.routers.map.get_existing_columns", return_value=_GPS_COLS),
             mock.patch("api.routers.map.get_async_db", _async_conn_factory(db)),
-            mock.patch("api.routers.map.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.map.get_on_disk_visibility_clause", _fake_vis),
         ):
             resp = client.get("/api/photos/map", params={
                 "bounds": "40.0,-74.0,42.0,-72.0",
@@ -124,7 +124,7 @@ class TestPhotosMap:
         with (
             mock.patch("api.routers.map.get_existing_columns", return_value=_GPS_COLS),
             mock.patch("api.routers.map.get_async_db", _async_conn_factory(db)),
-            mock.patch("api.routers.map.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.map.get_on_disk_visibility_clause", _fake_vis),
         ):
             resp = client.get("/api/photos/map", params={
                 "bounds": "40.71,-74.01,40.72,-74.00",
@@ -147,7 +147,7 @@ class TestPhotosMap:
         with (
             mock.patch("api.routers.map.get_existing_columns", return_value=_GPS_COLS),
             mock.patch("api.routers.map.get_async_db", _async_conn_factory(db)),
-            mock.patch("api.routers.map.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.map.get_on_disk_visibility_clause", _fake_vis),
         ):
             resp = client.get("/api/photos/map", params={
                 "bounds": "0.0,0.0,1.0,1.0",
@@ -179,7 +179,7 @@ class TestPhotosMapCount:
         with (
             mock.patch("api.routers.map.get_existing_columns", return_value=_GPS_COLS),
             mock.patch("api.routers.map.get_async_db", _async_conn_factory(db)),
-            mock.patch("api.routers.map.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.map.get_on_disk_visibility_clause", _fake_vis),
         ):
             resp = client.get("/api/photos/map/count")
 
@@ -193,7 +193,7 @@ class TestPhotosMapCount:
         with (
             mock.patch("api.routers.map.get_existing_columns", return_value=_GPS_COLS),
             mock.patch("api.routers.map.get_async_db", _async_conn_factory(db)),
-            mock.patch("api.routers.map.get_visibility_clause", _fake_vis),
+            mock.patch("api.routers.map.get_on_disk_visibility_clause", _fake_vis),
         ):
             resp = client.get("/api/photos/map/count")
 
@@ -226,7 +226,7 @@ def test_cluster_representative_stays_inside_its_exact_viewport(client, tmp_path
     ])
     with mock.patch('api.routers.map.get_async_db', _async_conn_factory(db_path)), \
          mock.patch('api.routers.map.get_existing_columns', return_value=_GPS_COLS), \
-         mock.patch('api.routers.map.get_visibility_clause', side_effect=_fake_vis):
+         mock.patch('api.routers.map.get_on_disk_visibility_clause', side_effect=_fake_vis):
         result = client.get('/api/photos/map', params={'bounds': '47.99,1.99,48.05,2.05', 'zoom': 3})
     assert result.status_code == 200, result.text
     assert len(result.json()['clusters']) == 1

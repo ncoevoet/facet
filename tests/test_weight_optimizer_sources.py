@@ -259,7 +259,37 @@ class TestApplyWritesConfigKeys:
         opt = WeightOptimizer("unused.db", str(cfg))
         opt.apply_optimized_weights({"aesthetic": 1.0}, category="portrait", backup=False)
         weights = json.loads(cfg.read_text())["categories"][0]["weights"]
-        assert "qrealign_percent" not in weights
+        assert weights["qrealign_percent"] == 0   # key kept, unserved weight zeroed
+
+    def test_apply_keeps_a_qrealign_weight_saved_since_the_run_started(self, tmp_path):
+        cfg = tmp_path / "cfg.json"
+
+        def save(percent):
+            cfg.write_text(json.dumps({"models": {"vram_profile": "16gb"}, "categories": [
+                {"name": "portrait", "weights": {"aesthetic_percent": 90, "qrealign_percent": percent}}]}))
+
+        save(0)
+        opt = WeightOptimizer("unused.db", str(cfg))
+        assert not opt.cfg.get_extended_iqa_settings()["qrealign"]   # a fit reads, and keeps, the settings
+        save(10)
+        opt.apply_optimized_weights({"aesthetic": 1.0}, category="portrait", backup=False)
+        assert json.loads(cfg.read_text())["categories"][0]["weights"]["qrealign_percent"] == 10
+
+    def test_apply_zeroes_a_qrealign_weight_that_auto_does_not_serve(self, tmp_path):
+        cfg = tmp_path / "cfg.json"
+        cfg.write_text(json.dumps({"models": {"vram_profile": "legacy"}, "categories": [
+            {"name": "portrait", "weights": {"aesthetic_percent": 90, "qrealign_percent": 10}}]}))
+        WeightOptimizer("unused.db", str(cfg)).apply_optimized_weights(
+            {"aesthetic": 1.0}, category="portrait", backup=False)
+        assert json.loads(cfg.read_text())["categories"][0]["weights"]["qrealign_percent"] == 0
+
+    def test_apply_keeps_a_zero_qrealign_weight_while_auto_is_off(self, tmp_path):
+        cfg = tmp_path / "cfg.json"
+        cfg.write_text(json.dumps({"categories": [{"name": "portrait", "weights": {
+            "aesthetic_percent": 100, "qrealign_percent": 0}}]}))
+        WeightOptimizer("unused.db", str(cfg)).apply_optimized_weights(
+            {"aesthetic": 1.0}, category="portrait", backup=False)
+        assert json.loads(cfg.read_text())["categories"][0]["weights"]["qrealign_percent"] == 0
 
 
 class TestCVFoldsMatchDeployedObjective:

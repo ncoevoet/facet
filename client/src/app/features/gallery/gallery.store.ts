@@ -1,3 +1,4 @@
+import { localSettings } from '../../shared/utils/local-settings';
 import { DEFAULT_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
 import { LogicalReviewAction, LogicalReviewService, LogicalReviewState, LogicalReviewWriteError } from '../../core/services/logical-review.service';
@@ -76,8 +77,7 @@ export function chunkPhotoPaths(paths: string[]): string[][] {
 }
 
 function readStackCollapse(): boolean {
-  try { return localStorage.getItem('facet_collapse_stacks') !== 'off'; }
-  catch { return true; }
+  return localSettings.getItem('facet_collapse_stacks') !== 'off';
 }
 
 // --- API response types ---
@@ -169,6 +169,10 @@ export interface SortOption {
 
 export interface ViewerConfig {
   place_search_enabled?: boolean;
+  /** The operator's self-hosted basemap; '' (absent) keeps the OSM default. */
+  map_tile_url?: string;
+  map_tile_attribution?: string;
+  map_tile_max_zoom?: number;
   /** Release version of the running server (pyproject). */
   version?: string;
   /** Source the server image was built from (branch@commit), when recorded. */
@@ -290,6 +294,34 @@ const BATCH_ACTIVITY: Record<string, { kind: UserActivityKind; value: (extra: Re
 
 type FilterReadFamily = 'types' | 'options' | 'persons' | 'ranges';
 
+/** The lists of the open folder; a family that is missing shows the library list. */
+interface FolderLists {
+  prefix: string;
+  types?: TypeCount[];
+  cameras?: FilterOption[];
+  lenses?: FilterOption[];
+  tags?: FilterOption[];
+  persons?: PersonOption[];
+  patterns?: FilterOption[];
+  colorTemps?: FilterOption[];
+  hueBuckets?: FilterOption[];
+}
+
+const FOLDER_FAMILIES = ['types', 'cameras', 'lenses', 'tags', 'persons', 'patterns', 'colors'] as const;
+type FolderFamily = typeof FOLDER_FAMILIES[number];
+
+function toOptions(rows: [string, number][] | undefined): FilterOption[] {
+  return (rows ?? []).map(([value, count]) => ({ value, count }));
+}
+
+function toPersons(rows: [number, string | null, number][] | undefined): PersonOption[] {
+  return (rows ?? []).map(([id, name, face_count]) => ({ id, name, face_count }));
+}
+
+function toTypes(types: TypeCount[]): TypeCount[] {
+  return types.filter(t => t.id).sort((a, b) => b.count - a.count);
+}
+
 @Injectable({ providedIn: 'root' })
 export class GalleryStore {
   private api = inject(ApiService);
@@ -306,6 +338,9 @@ export class GalleryStore {
   private filterOptionsSeq = 0;
   private typeOptionsSeq = 0;
   private personOptionsSeq = 0;
+  private readonly folderSeqs = new Map<FolderFamily, number>();
+  /** The path prefix the folder lists were last asked for. */
+  private folderPrefix = '';
   private readonly filterFamilyScopes = new Map<FilterReadFamily, typeof this.filterReadScope>();
   private listingReadsActive = true;
   private listingViewParked = false;
@@ -351,9 +386,7 @@ export class GalleryStore {
 
   setReviewProgressVisible(visible: boolean): void {
     this.reviewProgressVisible.set(visible);
-    try {
-      localStorage.setItem(REVIEW_PROGRESS_VISIBLE_KEY, visible ? 'true' : 'false');
-    } catch { /* session-only then */ }
+    localSettings.setItem(REVIEW_PROGRESS_VISIBLE_KEY, visible ? 'true' : 'false');
   }
   readonly reviewPercent = computed(() => {
     const progress = this.reviewProgress();
@@ -523,7 +556,7 @@ export class GalleryStore {
 
   async toggleStackCollapse(): Promise<void> {
     this.collapseStacks.update(value => !value);
-    try { localStorage.setItem('facet_collapse_stacks', this.collapseStacks() ? 'on' : 'off'); } catch { /* Tab-local preference still works. */ }
+    localSettings.setItem('facet_collapse_stacks', this.collapseStacks() ? 'on' : 'off');
     await this.loadPhotos();
   }
 
@@ -575,14 +608,14 @@ export class GalleryStore {
   readonly config = signal<ViewerConfig | null>(null);
   // On a phone the drawer is a full-screen overlay, so a state saved on a wide screen must not reopen it over the grid.
   readonly filterDrawerOpen = signal(
-    localStorage.getItem(DRAWER_STATE_KEY) === 'true'
+    localSettings.getItem(DRAWER_STATE_KEY) === 'true'
     && (typeof window.matchMedia !== 'function' || window.matchMedia(`(min-width: ${DEFAULT_BREAKPOINT_PX}px)`).matches),
   );
   readonly slideshowActive = signal(false);
-  readonly cardWidth = signal(parseInt(localStorage.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
-  readonly galleryMode = signal<GalleryMode>(parseGalleryMode(localStorage.getItem(GALLERY_MODE_KEY)));
+  readonly cardWidth = signal(parseInt(localSettings.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
+  readonly galleryMode = signal<GalleryMode>(parseGalleryMode(localSettings.getItem(GALLERY_MODE_KEY)));
   /** Row-windowed rendering for large galleries; 'off' opts back into full DOM rendering. */
-  readonly virtualScroll = signal(localStorage.getItem('facet_virtual_scroll') !== 'off');
+  readonly virtualScroll = signal(localSettings.getItem('facet_virtual_scroll') !== 'off');
 
   // Hidden-photo summary (populated from /photos response)
   readonly hiddenSummary = signal<HiddenSummary>({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
@@ -924,6 +957,28 @@ export class GalleryStore {
   readonly colorTemps = signal<FilterOption[]>([]);
   readonly hueBuckets = signal<FilterOption[]>([]);
   readonly metricRanges = signal<Record<string, MetricDistribution>>({});
+
+  private readonly folderLists = signal<FolderLists | null>(null);
+  private readonly activeFolderLists = computed(() => {
+    const lists = this.folderLists();
+    return lists && lists.prefix === this.filters().path_prefix ? lists : null;
+  });
+  /** What the filter sidebar offers: the open folder's lists, else the library's. */
+  readonly shownTypes = computed(() => this.activeFolderLists()?.types ?? this.types());
+  readonly shownCameras = computed(() => this.activeFolderLists()?.cameras ?? this.cameras());
+  readonly shownLenses = computed(() => this.activeFolderLists()?.lenses ?? this.lenses());
+  readonly shownTags = computed(() => this.activeFolderLists()?.tags ?? this.tags());
+  readonly shownPersons = computed(() => this.activeFolderLists()?.persons ?? this.persons());
+  readonly shownPatterns = computed(() => this.activeFolderLists()?.patterns ?? this.patterns());
+  readonly shownColorTemps = computed(() => this.activeFolderLists()?.colorTemps ?? this.colorTemps());
+  readonly shownHueBuckets = computed(() => this.activeFolderLists()?.hueBuckets ?? this.hueBuckets());
+  /** Every person whose name is known: the library list is cut, so a folder can hold others. */
+  readonly knownPersons = computed(() => {
+    const library = this.persons();
+    const ids = new Set(library.map(p => p.id));
+    return [...library, ...(this.activeFolderLists()?.persons ?? []).filter(p => !ids.has(p.id))];
+  });
+
   /** The same ranges keyed by the photo field they describe, for placing one photo's value. */
   readonly metricRangesByColumn = computed(() => {
     const out: Record<string, MetricDistribution> = {};
@@ -987,6 +1042,8 @@ export class GalleryStore {
     });
     effect(() => { this.auth.identity(); untracked(() => this.clearForeignReviewedPhotos()); });
     this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
+      // Navigation 1 opens the page; a gallery reached by a later one reads a fresh config.
+      if (event instanceof NavigationStart && event.id > 1) this.startupConfig = null;
       if (event instanceof NavigationStart && pathOf(event.url) !== pathOf(this.router.url)) {
         this.suspendedFromPath = pathOf(this.router.url);
         this.suspendedNavigation = event.id;
@@ -1013,17 +1070,25 @@ export class GalleryStore {
    *  drop) so config-derived UI reflects the new rights without clobbering the
    *  user's active filters. */
   async refreshConfig(): Promise<void> {
+    this.startupConfig = null;
     try {
-      this.config.set(await firstValueFrom(this.api.get<ViewerConfig>('/config')));
+      this.config.set(await this.fetchConfig());
     } catch {
       // Keep the existing config on failure.
     }
   }
 
   private configLoadSequence = 0;
+  /** The config read the page load started. The first gallery to mount takes it over instead of
+   *  repeating it; a different session, a config refresh or a later navigation drops it. */
+  private startupConfig: { owner: string; token: string | null; read: Promise<ViewerConfig> } | null = null;
+
+  private fetchConfig(): Promise<ViewerConfig> {
+    return firstValueFrom(this.api.get<ViewerConfig>('/config'));
+  }
 
   /** Load defaults only while this caller and request still own initialization. */
-  async loadConfig(acceptResult: () => boolean = () => true): Promise<boolean> {
+  async loadConfig(acceptResult: () => boolean = () => true, { startup = false }: { startup?: boolean } = {}): Promise<boolean> {
     if (!acceptResult()) return false;
     const sequence = ++this.configLoadSequence;
     const owner = this.auth.identity(), token = this.auth.token;
@@ -1033,8 +1098,14 @@ export class GalleryStore {
     this.transientReviewStatus.set(this.route.snapshot.queryParams['review_queue'] === '1');
     // loadConfig replaces `filters` wholesale, so an explicit list shown under the old ones is stale.
     this.pinnedPaths.set(null);
+    const shared = this.startupConfig;
+    this.startupConfig = null;
+    const read = shared && shared.owner === owner && shared.token === token
+      ? shared.read.catch(() => this.fetchConfig())
+      : this.fetchConfig();
+    if (startup) this.startupConfig = { owner, token, read };
     try {
-      const cfg = await firstValueFrom(this.api.get<ViewerConfig>('/config'));
+      const cfg = await read;
       if (!current()) return false;
       this.config.set(cfg);
 
@@ -1045,7 +1116,7 @@ export class GalleryStore {
       }
 
       // Initialize gallery mode from localStorage or config default
-      if (!localStorage.getItem(GALLERY_MODE_KEY) && cfg.defaults?.gallery_mode) {
+      if (!localSettings.getItem(GALLERY_MODE_KEY) && cfg.defaults?.gallery_mode) {
         this.galleryMode.set(parseGalleryMode(cfg.defaults.gallery_mode));
       }
 
@@ -1057,8 +1128,7 @@ export class GalleryStore {
       // "sort how the config says", and a shared link's own sort beats both.
       // Relevance is never remembered: it means nothing without a query.
       const defaultSort = defaults?.sort || 'aggregate';
-      let lastSort = '';
-      try { lastSort = localStorage.getItem(LAST_SORT_KEY) ?? ''; } catch { /* ignore */ }
+      const lastSort = localSettings.getItem(LAST_SORT_KEY) ?? '';
       const rememberedSort = lastSort && lastSort !== defaultSort && lastSort !== RELEVANCE_SORT ? lastSort : '';
       const base: GalleryFilters = {
         ...DEFAULT_FILTERS,
@@ -1318,6 +1388,7 @@ export class GalleryStore {
       this.loadError.set(true);
     } finally {
       if (fresh()) {
+        this.syncFolderLists();
         // Timeline sees one settled reload, not its transient clear and repopulation.
         this.timelineMembershipRevision.update(value => value + 1);
         this.loading.set(false);
@@ -1804,10 +1875,8 @@ export class GalleryStore {
    *  remembered (it means nothing without a query). */
   async setUserSort(sort: string): Promise<void> {
     if (sort !== RELEVANCE_SORT) {
-      try {
-        if (sort === (this.config()?.defaults?.sort || 'aggregate')) localStorage.removeItem(LAST_SORT_KEY);
-        else localStorage.setItem(LAST_SORT_KEY, sort);
-      } catch { /* ignore */ }
+      if (sort === (this.config()?.defaults?.sort || 'aggregate')) localSettings.removeItem(LAST_SORT_KEY);
+      else localSettings.setItem(LAST_SORT_KEY, sort);
     }
     await this.updateFilter('sort', sort);
   }
@@ -1928,7 +1997,7 @@ export class GalleryStore {
 
   /** Reset all filters to config defaults */
   async resetFilters(): Promise<void> {
-    try { localStorage.removeItem(LAST_SORT_KEY); } catch { /* ignore */ }
+    localSettings.removeItem(LAST_SORT_KEY);
     this.currentAlbum.set(null);
     this.journal.recordFilters({ reset: true });
     const cfg = this.config();
@@ -1953,7 +2022,7 @@ export class GalleryStore {
     });
     this.resetCardWidth();
     // Preserve user's gallery mode preference from localStorage
-    if (!localStorage.getItem(GALLERY_MODE_KEY)) {
+    if (!localSettings.getItem(GALLERY_MODE_KEY)) {
       this.setGalleryMode(defaults?.gallery_mode ?? 'grid');
     }
     this.transientDisplay = null;
@@ -1965,24 +2034,24 @@ export class GalleryStore {
 
   setFilterDrawerOpen(open: boolean): void {
     this.filterDrawerOpen.set(open);
-    try { localStorage.setItem(DRAWER_STATE_KEY, String(open)); } catch { /* ignore */ }
+    localSettings.setItem(DRAWER_STATE_KEY, String(open));
   }
 
   setCardWidth(px: number): void {
     this.cardWidth.set(px);
-    try { localStorage.setItem(CARD_WIDTH_KEY, String(px)); } catch { /* ignore */ }
+    localSettings.setItem(CARD_WIDTH_KEY, String(px));
   }
 
   resetCardWidth(): void {
     const cfg = this.config();
     const defaultPx = cfg?.display?.thumbnail_slider?.default_px ?? cfg?.display?.card_width_px ?? 168;
     this.cardWidth.set(defaultPx);
-    try { localStorage.removeItem(CARD_WIDTH_KEY); } catch { /* ignore */ }
+    localSettings.removeItem(CARD_WIDTH_KEY);
   }
 
   setGalleryMode(mode: GalleryMode): void {
     this.galleryMode.set(mode);
-    try { localStorage.setItem(GALLERY_MODE_KEY, mode); } catch { /* ignore */ }
+    localSettings.setItem(GALLERY_MODE_KEY, mode);
   }
 
   /** Restore the configured presentation without changing membership, paging or selection. */
@@ -1999,7 +2068,7 @@ export class GalleryStore {
 
   setVirtualScroll(enabled: boolean): void {
     this.virtualScroll.set(enabled);
-    try { localStorage.setItem('facet_virtual_scroll', enabled ? 'on' : 'off'); } catch { /* ignore */ }
+    localSettings.setItem('facet_virtual_scroll', enabled ? 'on' : 'off');
   }
 
   private metricRangesLoad: Promise<void> | null = null;
@@ -2014,6 +2083,7 @@ export class GalleryStore {
     this.types.set([]); this.cameras.set([]); this.lenses.set([]); this.tags.set([]);
     this.persons.set([]); this.patterns.set([]); this.colorTemps.set([]); this.hueBuckets.set([]);
     this.metricRanges.set({});
+    this.folderLists.set(null);
   }
 
   private needsFilterRefresh(family: FilterReadFamily): boolean {
@@ -2040,9 +2110,75 @@ export class GalleryStore {
     this.filterFamilyScopes.set('types', scope);
     try {
       const res = await this.fetchFilterOption<{types: TypeCount[]}>('/type_counts', { ...this.viewFilterParams() });
-      if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set(res.types.filter(t => t.id).sort((a, b) => b.count - a.count));
+      if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set(toTypes(res.types));
     } catch {
       if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set([]);
+    }
+    await this.reloadFolderFamily('types');
+  }
+
+  /** Reload one folder list that is already shown, beside its library list. */
+  private async reloadFolderFamily(family: FolderFamily): Promise<void> {
+    if (this.folderListsShown()) await this.loadFolderLists([family]);
+  }
+
+  private folderListsShown(): boolean {
+    return !this.initializing() && this.activeFolderLists() !== null;
+  }
+
+  /** Follow a folder change once the first page of photos is in. While the gallery starts,
+   *  `loadFilterOptions` does it. */
+  private syncFolderLists(): void {
+    if (this.initializing() || !this.filterFamilyScopes.has('options')) return;
+    const prefix = this.filters().path_prefix;
+    if (prefix === this.folderPrefix) return;
+    void this.loadFolderLists();
+    // A person picked inside the folder can be outside the library list: ask for them by id.
+    const known = new Set(this.persons().map(p => String(p.id)));
+    if (!prefix && this.filters().person_id.split(',').some(id => id && !known.has(id))) void this.reloadPersonOptions();
+  }
+
+  /** Load the lists of the open folder, or drop them when no folder is open. */
+  private async loadFolderLists(families: readonly FolderFamily[] = FOLDER_FAMILIES): Promise<void> {
+    this.syncFilterReadScope();
+    const scope = this.filterReadScope, prefix = this.filters().path_prefix;
+    this.folderPrefix = prefix;
+    if (!prefix) {
+      this.folderLists.set(null);
+      return;
+    }
+    await Promise.all(families.map(async family => {
+      const seq = (this.folderSeqs.get(family) ?? 0) + 1;
+      this.folderSeqs.set(family, seq);
+      const lists = await this.fetchFolderFamily(family, prefix).catch(() => family === 'colors'
+        ? { colorTemps: undefined, hueBuckets: undefined } : { [family]: undefined });
+      if (!this.currentFilterRead(scope) || seq !== this.folderSeqs.get(family) || prefix !== this.folderPrefix) return;
+      this.folderLists.update(current => ({ ...(current?.prefix === prefix ? current : {}), ...lists, prefix }));
+    }));
+  }
+
+  private async fetchFolderFamily(family: FolderFamily, path_prefix: string): Promise<Partial<FolderLists>> {
+    const params = { path_prefix };
+    switch (family) {
+      case 'types': {
+        const res = await this.fetchFilterOption<{types: TypeCount[]}>('/type_counts', { ...this.viewFilterParams(), ...params });
+        return { types: toTypes(res.types) };
+      }
+      case 'persons': {
+        const ids = this.filters().person_id;
+        const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>(
+          '/filter_options/persons', ids ? { ...params, ids } : params);
+        return { persons: toPersons(res.persons) };
+      }
+      case 'colors': {
+        const res = await this.fetchFilterOption<{temps: [string, number][]; hue_buckets: [string, number][]}>(
+          '/filter_options/colors', params);
+        return { colorTemps: toOptions(res.temps), hueBuckets: toOptions(res.hue_buckets) };
+      }
+      default: {
+        const res = await this.fetchFilterOption<Record<string, [string, number][]>>(`/filter_options/${family}`, params);
+        return { [family]: toOptions(res[family]) };
+      }
     }
   }
 
@@ -2052,6 +2188,8 @@ export class GalleryStore {
     const scope = this.filterReadScope, seq = ++this.filterOptionsSeq, personSeq = ++this.personOptionsSeq;
     this.filterFamilyScopes.set('options', scope);
     this.filterFamilyScopes.set('persons', scope);
+    // loadTypeCounts reloads the types of a folder already shown.
+    const folder = this.loadFolderLists(this.folderListsShown() ? FOLDER_FAMILIES.filter(family => family !== 'types') : FOLDER_FAMILIES);
     const [camerasRes, lensesRes, tagsRes, personsRes, patternsRes, colorsRes] = await Promise.all([
       this.fetchFilterOption<{cameras: [string, number][]}>('/filter_options/cameras').catch(() => ({cameras: []})),
       this.fetchFilterOption<{lenses: [string, number][]}>('/filter_options/lenses').catch(() => ({lenses: []})),
@@ -2064,16 +2202,14 @@ export class GalleryStore {
       this.loadMetricRanges(),
     ]);
     if (!this.currentFilterRead(scope) || seq !== this.filterOptionsSeq) return;
-    this.cameras.set((camerasRes.cameras ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.lenses.set((lensesRes.lenses ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.tags.set((tagsRes.tags ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    if (personSeq === this.personOptionsSeq) this.persons.set(
-      (personsRes.persons ?? [])
-        .map(([id, name, face_count]: [number, string | null, number]) => ({id, name, face_count})),
-    );
-    this.patterns.set((patternsRes.patterns ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.colorTemps.set((colorsRes.temps ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.hueBuckets.set((colorsRes.hue_buckets ?? []).map(([value, count]: [string, number]) => ({value, count})));
+    this.cameras.set(toOptions(camerasRes.cameras));
+    this.lenses.set(toOptions(lensesRes.lenses));
+    this.tags.set(toOptions(tagsRes.tags));
+    if (personSeq === this.personOptionsSeq) this.persons.set(toPersons(personsRes.persons));
+    this.patterns.set(toOptions(patternsRes.patterns));
+    this.colorTemps.set(toOptions(colorsRes.temps));
+    this.hueBuckets.set(toOptions(colorsRes.hue_buckets));
+    await folder;
   }
 
   /** Load the metric ranges unless they already are: a deep-linked photo page never ran the gallery's load. */
@@ -2101,13 +2237,14 @@ export class GalleryStore {
     this.syncFilterReadScope();
     const scope = this.filterReadScope, seq = ++this.personOptionsSeq;
     this.filterFamilyScopes.set('persons', scope);
+    const folder = this.reloadFolderFamily('persons');
+    const ids = this.filters().person_id;
     try {
-      const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>('/filter_options/persons');
-      if (!this.currentFilterRead(scope) || seq !== this.personOptionsSeq) return;
-      this.persons.set(
-        (res.persons ?? []).map(([id, name, face_count]: [number, string | null, number]) => ({id, name, face_count})),
-      );
+      const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>(
+        '/filter_options/persons', ids ? { ids } : undefined);
+      if (this.currentFilterRead(scope) && seq === this.personOptionsSeq) this.persons.set(toPersons(res.persons));
     } catch { /* keep existing list */ }
+    await folder;
   }
 
   private readonly logicalReviews = inject(LogicalReviewService);
@@ -2887,7 +3024,11 @@ export class GalleryStore {
           : p),
       );
       if (this.filters().faces_need_names) await this.refreshPaths([photoPath]);
-    } catch { /* ignore */ }
+    } catch {
+      // The chip the user asked to remove stays on screen: say the action
+      // failed instead of leaving them to wonder.
+      this.notifyActionFailed();
+    }
   }
 
   /**
@@ -2913,6 +3054,8 @@ export class GalleryStore {
       const newPerson: PersonOption = { id: res.id, name: res.name, face_count: res.face_count };
       this.personOptionsSeq++;
       this.persons.update(list => [newPerson, ...list]);
+      this.folderSeqs.set('persons', (this.folderSeqs.get('persons') ?? 0) + 1);
+      this.folderLists.update(lists => lists?.persons ? { ...lists, persons: [newPerson, ...lists.persons] } : lists);
       if (photoPath && faceIds.length > 0) {
         this.photos.update(photos =>
           photos.map(p => {

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
+import {ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal} from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import type { components } from '../../core/api/schema';
@@ -35,6 +35,7 @@ export type PhotoObject = components['schemas']['PhotoObject'];
 })
 export class PhotoObjectLayerComponent {
   private readonly api = inject(ApiService);
+  private readonly destroyRef = inject(DestroyRef);
   readonly path = input.required<string>();
   readonly imageWidth = input<number | null | undefined>();
   readonly imageHeight = input<number | null | undefined>();
@@ -42,16 +43,46 @@ export class PhotoObjectLayerComponent {
   /** Bump to re-read the objects after the editor changed them. */
   readonly revision = input(0);
   readonly objects = signal<PhotoObject[]>([]);
+  readonly canRetry = signal(false);
+  private generation = 0;
+  private shownPath = '';
 
   constructor() {
     effect((onCleanup) => {
       const path = this.path();
       this.revision();
-      let live = true;
-      onCleanup(() => { live = false; });
-      firstValueFrom(this.api.get<components['schemas']['PhotoObjectsResponse']>('/photo/objects', { path }))
-        .then((res) => { if (live) this.objects.set(res?.objects ?? []); })
-        .catch(() => { if (live) this.objects.set([]); });
+      void this.load(path);
+      onCleanup(() => { this.generation++; });
     });
+  }
+
+  retry(): Promise<void> {
+    return this.load(this.path());
+  }
+
+  /** One objects read; the retry chip and the effect both land here. */
+  private load(path: string): Promise<void> {
+    const token = ++this.generation;
+    // A reread of the same photo (after an object edit, or Retry) keeps the
+    // boxes until it lands; only a new photo blanks the previous one's.
+    if (path !== this.shownPath) this.objects.set([]);
+    this.shownPath = path;
+    this.canRetry.set(false);
+    return firstValueFrom(
+      this.api.get<components['schemas']['PhotoObjectsResponse']>('/photo/objects', { path }))
+      .then((res) => {
+        if (!this.destroyRef.destroyed && token === this.generation && path === this.path()) {
+          this.canRetry.set(false);
+          this.objects.set(res?.objects ?? []);
+        }
+      })
+      .catch(() => {
+        // The user asked for object boxes (mode on): a failed read must say
+        // so instead of silently dropping every box they were shown.
+        if (!this.destroyRef.destroyed && token === this.generation && path === this.path()) {
+          this.objects.set([]);
+          this.canRetry.set(true);
+        }
+      });
   }
 }

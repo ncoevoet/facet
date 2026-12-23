@@ -15,6 +15,8 @@ import sys
 import tempfile
 import warnings
 
+from library_telemetry import disable_onnxruntime_telemetry
+
 logger = logging.getLogger("facet.diagnostics")
 
 
@@ -38,6 +40,33 @@ def _info(label, value):
 
 _CUDA_INDEX_URL = "https://download.pytorch.org/whl/"
 
+# The first PyTorch release above the limit in requirements.txt, and the install arguments
+# that stay below it.
+_TORCH_TOO_NEW = (2, 16)
+_TORCH_PACKAGES = '"torch<2.16" "torchvision<0.30"'
+
+
+def _torch_is_too_new(version):
+    """True when a ``torch.__version__`` string is at or above ``_TORCH_TOO_NEW``."""
+    from utils.version import parse_version
+
+    return parse_version(version)[:2] >= _TORCH_TOO_NEW
+
+
+def _torch_index_url(build):
+    """The wheel index to replace a too new PyTorch from, given its ``torch.version``.
+
+    CUDA 13 builds go to cu132 and ROCm builds to rocm10.0, because the newest indexes of both
+    have no release below ``_TORCH_TOO_NEW``.
+    """
+    if getattr(build, "hip", None):
+        return f"{_CUDA_INDEX_URL}rocm10.0"
+    if not build.cuda:
+        return f"{_CUDA_INDEX_URL}cpu"
+    if build.cuda.startswith("13."):
+        return f"{_CUDA_INDEX_URL}cu132"
+    return f"{_CUDA_INDEX_URL}cu{build.cuda.replace('.', '')}"
+
 
 def _log_pytorch_reinstall_hint(lead):
     """Print the wheel-index advice, from the one place that knows the indexes.
@@ -48,9 +77,9 @@ def _log_pytorch_reinstall_hint(lead):
     a cu124 -> cu126 bump had to touch each of them separately.
     """
     logger.warning(lead)
-    logger.warning("    pip install torch torchvision --index-url %scu128", _CUDA_INDEX_URL)
+    logger.warning("    pip install %s --index-url %scu128", _TORCH_PACKAGES, _CUDA_INDEX_URL)
     logger.warning("  For older GPUs (pre-Blackwell), cu126 may also work:")
-    logger.warning("    pip install torch torchvision --index-url %scu126", _CUDA_INDEX_URL)
+    logger.warning("    pip install %s --index-url %scu126", _TORCH_PACKAGES, _CUDA_INDEX_URL)
 
 
 def _cuda_is_usable(torch_module):
@@ -91,6 +120,13 @@ def _registry_id(name):
     return None
 
 
+def _blendshapes_settings(cfg):
+    """``face_detection.blendshapes`` as a dict; ``{}`` when either level is absent or not a dict."""
+    face_detection = cfg.get('face_detection', {})
+    blendshapes = face_detection.get('blendshapes', {}) if isinstance(face_detection, dict) else {}
+    return blendshapes if isinstance(blendshapes, dict) else {}
+
+
 def _components_in_use(cfg, profile_name, pol):
     """Registry ids a scan under ``pol`` would load for the profile, in a stable order.
 
@@ -104,15 +140,13 @@ def _components_in_use(cfg, profile_name, pol):
     import importlib.util
 
     import licensing
+    from config.scoring_config import resolve_qrealign
     from processing.routing import resolve_selected_quality, route_models
 
     profile_name = profile_name or 'legacy'
     profile = cfg.get('models', {}).get('profiles', {}).get(profile_name, {})
     extended_cfg = cfg.get('iqa_extended', {})
-    qrealign = extended_cfg.get('qrealign', 'auto')
-    if isinstance(qrealign, str) and qrealign.strip().lower() == 'auto':
-        qrealign = profile_name != 'legacy'
-    extended = {'qrealign': bool(qrealign),
+    extended = {'qrealign': resolve_qrealign(cfg, lambda: profile_name, pol),
                 'aesthetic_v25': bool(extended_cfg.get('aesthetic_v25', False)),
                 'deqa': bool(extended_cfg.get('deqa', False))}
 
@@ -120,7 +154,7 @@ def _components_in_use(cfg, profile_name, pol):
     routed = set()
     # The primary quality model is not itself a queue entry when it is the CLIP head.
     routed.add(licensing.component_for_loader(resolve_selected_quality(cfg, profile, pol)))
-    blendshapes = cfg.get('face_detection', {}).get('blendshapes', {}).get('enabled', True)
+    blendshapes = _blendshapes_settings(cfg).get('enabled', True)
     for loader in loaders:
         if loader == 'clip':
             routed.add('siglip2' if profile.get('clip_config') == 'clip' else 'clip')
@@ -134,8 +168,6 @@ def _components_in_use(cfg, profile_name, pol):
             routed.add(licensing.component_for_loader(loader))
             if loader == 'insightface' and blendshapes:
                 routed.add('mediapipe_face_landmarker')
-            if loader == 'samp_net':
-                routed.add('u2netp')
 
     # Stable display order: the profile's own listing order, then anything routed beyond it.
     order = []
@@ -143,7 +175,7 @@ def _components_in_use(cfg, profile_name, pol):
             _registry_id(profile.get('aesthetic_model', 'clip-mlp')), 'siglip2', 'clip',
             _registry_id(profile.get('tagging_model', 'clip')),
             *(_registry_id(n) for n in profile.get('supplementary_pyiqa', [])),
-            'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
+            'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
             'qrealign_native', 'aesthetic_v25', 'deqa', 'yunet', 'sface', 'ofiq'):
         if candidate in routed and candidate not in order:
             order.append(candidate)
@@ -184,13 +216,65 @@ def _report_model_licences(config_path, db_path, profile_name):
     _warn_face_model_mismatch(db_path, embedding_model_for_policy(pol))
 
 
+def _report_mediapipe_runtime(config_path, cfg=None):
+    """Say whether MediaPipe actually loads; the licence registry line only says it is licensed.
+
+    ``cfg`` is the resolved configuration when the caller already has it; otherwise it is loaded here.
+    """
+    if cfg is None:
+        try:
+            from config_resolve import load_resolved
+            cfg = load_resolved(config_path)
+        except Exception:
+            cfg = {}
+    from analyzers.face_blendshapes import newer_than_pin_warning
+    newer = newer_than_pin_warning()
+    if newer:
+        # No probe: building a landmarker is what starts the upload.
+        _warn("MediaPipe runtime", newer)
+        return
+    if not _blendshapes_settings(cfg).get('enabled', True):
+        _info("MediaPipe runtime",
+              "disabled by face_detection.blendshapes.enabled — landmark-geometry face scores")
+        return
+    from analyzers.face_blendshapes import probe_runtime
+    status, detail = probe_runtime()
+    if status == 'ok':
+        _ok("MediaPipe runtime", detail)
+    elif status == 'missing':
+        _info("MediaPipe runtime",
+              "not installed — landmark-geometry face scores (docs/FACE_RECOGNITION.md)")
+    else:
+        _warn("MediaPipe runtime",
+              f"{detail} — face scores fall back to landmark geometry. "
+              "Docker/Debian/Ubuntu: apt-get install libgles2 libegl1; see docs/FACE_RECOGNITION.md")
+
+
+def _report_openvino():
+    """On a PC that scans on its processor, say whether OpenVINO or the slower PyTorch finds the subject."""
+    from models import saliency_openvino
+    if not saliency_openvino.applies('cpu'):
+        return
+    reason = saliency_openvino.why_not()
+    if not reason:
+        try:
+            import openvino  # noqa: F401  (library_telemetry has switched its usage statistics off)
+        except Exception as ex:
+            reason = f"OpenVINO is installed but cannot be loaded ({str(ex) or repr(ex)})"
+    if reason:
+        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, several times slower")
+    else:
+        _ok("OpenVINO", "finds the subject of each photo on this processor")
+
+
 def _warn_face_model_mismatch(db_path, active_model):
     """Warn when stored face embeddings come from a model other than the active one."""
     from db.embedding_space import face_model_mismatch_message, mismatched_face_models
     if not os.path.exists(db_path):
         return
     try:
-        uri = pathlib.Path(db_path).resolve().as_uri() + "?mode=ro"
+        from db.connection import read_only_uri
+        uri = read_only_uri(db_path)
         conn = sqlite3.connect(uri, uri=True)
         try:
             rows = mismatched_face_models(conn, active_model)
@@ -328,6 +412,8 @@ def _probe_cuda_session(ort):
         model_bytes = _probe_model_bytes()
     except ImportError:
         return None
+    from utils.device import preload_cuda_runtime_libraries
+    preload_cuda_runtime_libraries()
     options = ort.SessionOptions()
     options.log_severity_level = 3
     with warnings.catch_warnings(record=True) as caught, contextlib.redirect_stdout(io.StringIO()) as stdout, \
@@ -404,6 +490,7 @@ def _import_onnxruntime():
     missing = [name for name in ("__version__", "InferenceSession") if not hasattr(ort, name)]
     if missing:
         return None, f"module 'onnxruntime' has no attribute '{missing[-1]}' (an empty namespace package)"
+    disable_onnxruntime_telemetry()
     return ort, None
 
 
@@ -587,14 +674,14 @@ def verify_onnx_runtime():
 
 def _stored_embedding_dim(db_path):
     """Width of the library's stored embeddings (one row read, never a scan), or None."""
-    import pathlib
     import sqlite3
 
     from db.schema import detect_embedding_dim
     if not db_path or not os.path.exists(db_path):
         return None
     try:
-        conn = sqlite3.connect(pathlib.Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        from db.connection import read_only_uri
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         try:
             return detect_embedding_dim(conn)
         finally:
@@ -637,6 +724,10 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
     has_mps = False
     arch_mismatch = None
     resolved_profile = None
+    device_override = os.environ.get('FACET_DEVICE', '').strip().lower()
+    cpu_requested = device_override == 'cpu' or (
+        device_override in {'', 'auto'} and (pathlib.Path(sys.prefix) / '.facet-cpu-install').is_file()
+    )
 
     if simulating:
         vram_str = f", {simulate_vram:.0f}GB VRAM" if simulate_vram else ""
@@ -666,14 +757,19 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             import torch
             has_mps = mps_available()
             arch_mismatch = cuda_arch_mismatch(torch_module=torch)
-            _ok("torch", torch.__version__)
+            if _torch_is_too_new(torch.__version__):
+                _warn("torch", f"{torch.__version__} is too new: LIQE, TOPIQ NR-Face and SAMP-Net do not load")
+                _log_fix(f"Fix: run install.sh again, or pip install {_TORCH_PACKAGES} --index-url "
+                         f"{_torch_index_url(torch.version)}")
+            else:
+                _ok("torch", torch.__version__)
             cuda_version = torch.version.cuda or "None (CPU-only build)"
             if torch.version.cuda:
                 _ok("CUDA (compiled)", cuda_version)
             elif has_mps:
                 _info("CUDA (compiled)", "not applicable on Apple Metal")
             else:
-                _warn("CUDA (compiled)", cuda_version)
+                _info("CUDA (compiled)", cuda_version)
 
             try:
                 cudnn = torch.backends.cudnn.version()
@@ -681,21 +777,6 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             except Exception:
                 _info("cuDNN", "not available")
 
-            if arch_mismatch is not None:
-                _warn("torch.cuda.is_available()",
-                      f"True, but no kernel can run on this GPU — {arch_mismatch.reason}")
-            elif torch.cuda.is_available():
-                _ok("torch.cuda.is_available()", "True")
-            elif has_mps:
-                _info("torch.cuda.is_available()", "False (using MPS)")
-            else:
-                _warn("torch.cuda.is_available()", "False")
-
-            if has_mps:
-                _ok("Apple Silicon (MPS)", "available")
-            else:
-                hint = " — Facet will run on CPU on this Mac" if sys.platform == "darwin" else ""
-                _info("Apple Silicon (MPS)", f"not available{hint}")
             try:
                 selected_device = get_device()
                 _ok("Facet runtime device", selected_device)
@@ -704,9 +785,27 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
                     _info("MPS operator fallback", "enabled" if fallback == '1' else "disabled")
             except (RuntimeError, ValueError) as e:
                 _warn("Facet runtime device", str(e))
+
+            if cpu_requested and selected_device == 'cpu':
+                _info("CUDA acceleration", "CPU mode selected")
+            elif arch_mismatch is not None:
+                _warn("torch.cuda.is_available()",
+                      f"True, but no kernel can run on this GPU — {arch_mismatch.reason}")
+            elif torch.cuda.is_available():
+                _ok("torch.cuda.is_available()", "True")
+            elif has_mps:
+                _info("torch.cuda.is_available()", "False (using MPS)")
+            else:
+                _info("torch.cuda.is_available()", "False")
+
+            if has_mps:
+                _ok("Apple Silicon (MPS)", "available")
+            else:
+                hint = " — Facet will run on CPU on this Mac" if sys.platform == "darwin" else ""
+                _info("Apple Silicon (MPS)", f"not available{hint}")
         except ImportError:
             _warn("torch", "NOT INSTALLED")
-            logger.warning("  Install PyTorch: pip install torch torchvision")
+            logger.warning("  Install PyTorch: pip install %s", _TORCH_PACKAGES)
             torch = None
 
     # --- GPU ---
@@ -727,6 +826,10 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
         _ok("Device", "Apple Metal Performance Shaders (MPS)")
         _info("Memory", "unified with system RAM")
         _info("InsightFace", "ONNX Runtime CPU provider")
+
+    elif torch is not None and cpu_requested and selected_device == 'cpu':
+        _section("GPU")
+        _info("Device", "CPU mode selected")
 
     elif torch is not None and _cuda_is_usable(torch):
         _section("GPU")
@@ -779,8 +882,11 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
             else:
                 _info("nvidia-smi", "no GPU found — is a GPU installed?")
         except FileNotFoundError:
-            _warn("nvidia-smi", "not found — NVIDIA driver may not be installed")
-            logger.warning("  Install the NVIDIA driver for your GPU, then reinstall PyTorch with CUDA.")
+            if device_override == 'cuda' or torch.version.cuda:
+                _warn("nvidia-smi", "not found — NVIDIA driver may not be installed")
+                logger.warning("  Install the NVIDIA driver for your GPU, then reinstall PyTorch with CUDA.")
+            else:
+                _info("nvidia-smi", "not found; running on CPU")
         except Exception as e:
             _warn("nvidia-smi", f"error: {e}")
 
@@ -839,6 +945,23 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
         except ImportError:
             _info(module, f"not installed — {purpose}")
 
+    try:
+        from config_resolve import load_resolved
+        resolved_cfg = load_resolved(config_path)
+    except Exception:
+        resolved_cfg = {}
+
+    try:
+        _report_mediapipe_runtime(config_path, resolved_cfg)
+    except Exception as e:
+        _warn("MediaPipe runtime", f"check failed unexpectedly: {e}")
+
+    if torch is not None and selected_device == 'cpu':
+        try:
+            _report_openvino()
+        except Exception as e:
+            _warn("OpenVINO", f"check failed unexpectedly: {e}")
+
     # exiftool
     exiftool_path = shutil.which('exiftool')
     if exiftool_path:
@@ -854,8 +977,7 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
 
     # darktable-cli (only checked when configured as RAW processor)
     try:
-        from config_resolve import load_resolved
-        raw_proc = load_resolved(config_path).get('viewer', {}).get('raw_processor', {})
+        raw_proc = resolved_cfg.get('viewer', {}).get('raw_processor', {})
     except Exception:
         raw_proc = {}
 

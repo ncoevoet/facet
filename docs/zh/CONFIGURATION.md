@@ -51,6 +51,15 @@
 
 `scoring_config.json` 里**只保存你改动过的内容**。Facet 会把它叠加在 `config/scoring_config.default.json` 之上解析，因此凡是你没有写出来的键，都保持随附的值。全新安装没有 `scoring_config.json`，完全依靠默认值运行。
 
+### 文件位于何处
+
+- **Docker：**宿主机上是 `./facet-config/scoring_config.json`，容器内是 `/config/scoring_config.json`（`FACET_CONFIG`）。入口脚本会在第一次 `docker compose up` 时创建它。参见[可修改的 Docker 设置](INSTALLATION.md#可修改的-docker-设置)。
+- **原生安装：**查看器读取 `$FACET_CONFIG`，或安装根目录下的 `scoring_config.json`。命令行依次查找 `--config`、`$FACET_CONFIG`、工作目录下的 `scoring_config.json`，最后是安装根目录。
+- 在第一次写入配置之前，这个文件并不存在。你可以自己创建它，只写入你要改的键，例如只写 `immich` 块（[Immich 设置](IMMICH.md#配置位于何处)）。
+- 切勿编辑 `config/scoring_config.default.json`。升级会替换它，你在那里的改动会丢失。
+
+查看器只在启动时读取该文件，之后仅在它自己保存之后再读一次。手动编辑后请重启查看器（Docker：`docker compose restart facet`）。每条命令行命令在运行时读取该文件，因此无需重启。
+
 若只想提高人像的美学权重并设置一个编辑密码，整个文件就是：
 
 ```json
@@ -161,7 +170,8 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 {
   "scanning": {
     "skip_hidden_directories": true,
-    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle"]
+    "skip_directories": ["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary"],
+    "skip_raw": false
   }
 }
 ```
@@ -169,11 +179,12 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
 | `skip_hidden_directories` | `true` | 跳过名称以 `.` 开头的目录 |
-| `skip_directories` | `["@eaDir", "#recycle", "#snapshot", "@Recycle"]` | 在任意深度被跳过的文件夹名通配符 |
+| `skip_directories` | `["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary"]` | 在任意深度被跳过的文件夹名通配符 |
+| `skip_raw` | `false` | 扫描文件夹时跳过相机 RAW 文件 |
 
 关于 `skip_directories`：
 - 通配符使用 `fnmatch`，区分大小写，且只匹配文件夹名。
-- 默认值涵盖 Synology 的 `@eaDir`（其 `SYNOPHOTO_THUMB_*.jpg` 缩略图）、`#recycle`、`#snapshot` 以及 QNAP 的 `@Recycle`。
+- 默认值涵盖 Synology 的 `@eaDir`（其 `SYNOPHOTO_THUMB_*.jpg` 缩略图）、`#recycle`、`#snapshot`、QNAP 的 `@Recycle`，以及 Apple“照片”App 的图库（`*.photoslibrary`），否则其中的原片和派生文件会被当作你存放在别处的照片的重复项扫描进来。
 - 你的列表会替换默认值；`[]` 表示不按名称跳过。扫描根目录永远不会被跳过。
 - 已从这些文件夹索引的照片会保留在数据库中。
 
@@ -417,7 +428,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
     "noise_sigma_threshold": 4.0,
     "noise_max_penalty_points": 1.5,
     "noise_penalty_per_sigma": 0.3,
-    "leading_lines_blend_percent": 30,
     "oversaturation_threshold": 0.9,
     "oversaturation_penalty_points": 0.5
   }
@@ -429,7 +439,6 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 | `noise_sigma_threshold` | `4.0` | 噪点高于此值即触发扣分 |
 | `noise_max_penalty_points` | `1.5` | 噪点扣分的上限 |
 | `noise_penalty_per_sigma` | `0.3` | 超出阈值每个 sigma 扣的分数 |
-| `leading_lines_blend_percent` | `30` | 混入 comp_score 的比例 |
 | `oversaturation_threshold` | `0.9` | 平均饱和度阈值 |
 | `oversaturation_penalty_points` | `0.5` | 过饱和扣分 |
 
@@ -492,6 +501,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -501,7 +511,8 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
-        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3-4 passes for 11.5-14GB VRAM (4 below about 11.8GB)"
+        "keep_loaded": ["samp_net", "insightface"],
+        "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
         "aesthetic_model": "topiq",
@@ -510,6 +521,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -573,6 +585,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `ram_cache_reserve_gb` | `4.0`（可选，随附文件中没有） | 在 `"auto"` 下，缓存一个模型时要为主机留出的可用内存（GB） |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | 本配置档要运行的 PyIQA 模型（四个配置档都运行完整集合） |
 | `profiles.*.saliency_enabled` | `true`（所有配置档） | 本配置档是否运行 BiRefNet 主体显著性 |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb），`["insightface"]`（8gb）；legacy 和 24gb 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex 嵌入模型（12gb/16gb/24gb） |
 | `clip.backend` | `"transformers"` | `"transformers"`（SigLIP 2 NaFlex）或 `"open_clip"`（旧版） |
 | `clip.embedding_dim` | `1152` | 嵌入维度（SigLIP 2 为 1152） |
@@ -588,13 +601,17 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen3_5_2b.vlm_batch_size` | `4` | 每个 VLM 推理批次的图片数 |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | 24gb 配置档的标签模型 |
 | `qwen3_5_4b.vlm_batch_size` | `2` | 每个 VLM 推理批次的图片数 |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
 | `saliency.resolution` | `1024` | 推理分辨率 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
 | `saliency.min_subject_pixels` | `50` | 判定检测到主体所需的最少主体像素数 |
+| `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net 权重。以 `pretrained_models/` 开头的值指向模型文件夹（`FACET_MODELS_DIR`，默认 `<install>/pretrained_models`）；绝对路径按原样使用 |
 
 说明：
-- **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
+- **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。在 CUDA GPU 上，该大小是模型在显卡上占用的权重大小；在 CPU 和 Apple MPS 上，则是模型在那里运行所需的内存。Q-ReAlign 在 CUDA GPU 上会保留；在 CPU 和 MPS 上仅在商业许可模式下保留。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
+- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。如果某一步在这些模型旁边运行时内存或显存不足，会在卸载它们后重新运行。两种方式的评分相同。
 - **标签阈值与搜索阈值：** `tag_threshold_percent` 控制打标签（扫描、`--recompute-tags`、`tag_existing.py`）。`search_threshold_percent` 是照片库 0-50% 搜索滑块的默认值（`/api/config` 中的 `search_threshold_default`）。SigLIP 的默认值 `5` 偏向召回：在 34 张照片的样本上，它保留了全部 21 个真实匹配，同时放过了 13 个非匹配中的 3 个。
 
 **语义搜索与在不同配置档下建立索引的照片库：** `GET /api/search` 会根据与*已存储*嵌入维度匹配的 `clip` / `clip_legacy` 来选择文本编码器及其 `search_threshold_percent`，而不是当前生效的 `vram_profile`。因此，用 768 维 CLIP 建立索引、却在 16gb 机器上浏览的照片库，会使用 `clip_legacy` 搜索。如果已存储的维度与两个配置块都不匹配，则使用当前生效配置档的配置块。
@@ -613,7 +630,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 
 只有当 PyTorch 能看到 CUDA GPU 时它才算数。没有可见设备时（例如 `CUDA_VISIBLE_DEVICES=''`），扫描改用 CPU，报告 0 GB 显存并选择 `legacy`。没有可见设备时设置 `FACET_DEVICE=cuda`，会以 “FACET_DEVICE=cuda was requested, but that device is not available” 中止。
 
-**12GB 显卡会被自动选中。** 从 11.5GB 起、不到 14GB 时，自动检测会选择 `12gb`，它运行与 `16gb` 相同的模型（SigLIP 2、TOPIQ、Qwen3.5-2B 标签、Q-ReAlign 和显著性），因此 12GB 与 16GB 的机器之间照片库可以互换使用。低于 11.5GB 的显卡，例如 11.0GB 的 GTX 1080 Ti 或 10GB 显卡，仍使用 `8gb`。此时各模型分四个遍次运行，显卡报告 11.8 GiB 或更多时为三个（见[动态遍次分组](#动态遍次分组)）。显著性仍无法评分的照片会存入 NULL 并记录一条 ERROR。
+**12GB 显卡会被自动选中。** 从 11.5GB 起、不到 14GB 时，自动检测会选择 `12gb`，它运行与 `16gb` 相同的模型（SigLIP 2、TOPIQ、Qwen3.5-2B 标签和显著性），因此 12GB 与 16GB 的机器之间照片库可以互换使用。低于 11.5GB 的显卡，例如 11.0GB 的 GTX 1080 Ti 或 10GB 显卡，仍使用 `8gb`。默认情况下各模型分三个遍次运行（见[动态遍次分组](#动态遍次分组)）。显著性仍无法评分的照片会存入 NULL 并记录一条 ERROR。
 
 > **警告：** 把已有的 `8gb` 照片库切换到 `12gb` / `16gb` 会更换嵌入模型（CLIP ViT-L-14 的 768 维 → SigLIP 2 的 1152 维）。请重新扫描或运行 `--recompute-embeddings`，否则照片库里会混入两种嵌入维度。在此之前搜索的行为见[模型](#模型)一节中的*语义搜索与在不同配置档下建立索引的照片库*。
 
@@ -714,7 +731,7 @@ GPU 批处理与多遍模式的设置。
 ### 核心概念
 
 - **`gpu_batch_size`**：在一次 GPU 前向传播中一起处理的图片数。受显存限制；GPU 显存超出限制时，自动调优会将其下调。
-- **`ram_chunk_size`**：在两次模型遍次之间保存在内存中的图片数（仅多遍模式），这样每个分块中每张图片只从磁盘读取一次。受 `memory_limit_percent` 限制。占用超过上限时自动调优会立即下调，只有在整个分块的*峰值*占用都低于上限之后才会上调。
+- **`ram_chunk_size`**：在两次模型遍次之间保存在内存中的图片数（仅多遍模式），这样每个分块中每张图片只从磁盘读取一次。受 `memory_limit_percent` 限制。占用超过上限时自动调优会立即下调，只有在整个分块的*峰值*占用都低于上限之后才会上调。在 macOS 上，如果某个分块期间交换内存的占用增长超过 256 MB，也会下调，并且在本次扫描结束前不再上调。
 
 ### 设置参考
 
@@ -728,6 +745,9 @@ GPU 批处理与多遍模式的设置。
 | `raw_decode_concurrency` | `0`（自动） | 同时进行的 RAW 解码数上限；按 CPU/内存自动取值（1-4），`1` = 完全串行 |
 | `raw_decode_timeout_seconds` | `120` | 超过该延时就放弃卡住的 RAW 解码（`0` = 禁用）；反复卡住后扫描会快速失败 |
 | `exif_prefetch` | `true` | 单遍模式：在后台预取 EXIF，而不是阻塞 GPU 线程 |
+| `bytes_per_photo_estimate` | `256000` | 扫描为每张新照片预留的磁盘空间。数据库所在磁盘的可用空间不足时，扫描拒绝启动；`--force-low-space` 可跳过此检查 |
+| `disk_safety_margin` | `1.2` | 应用于该估算值的系数 |
+| `scan_stale_seconds` | `120` | 已记录的扫描超过这么久没有任何活动迹象即视为已崩溃，`--resume` 可以接手 |
 | **auto_tuning** | | |
 | `enabled` | `true` | 启用自动调优 |
 | `monitor_interval_seconds` | `5` | 资源检查间隔 |
@@ -761,7 +781,7 @@ GPU 批处理与多遍模式的设置。
 多遍模式不是一次加载全部模型，而是：
 
 1. 按内存分块加载图片（`ram_chunk_size` 默认为 32）
-2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型
+2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型（在有足够空闲显存的 CUDA GPU 上，`keep_loaded` 中的模型保持加载）
 3. 在最后的聚合遍次中合并结果
 
 每张图片在每个分块中只解码一次并由所有遍次共享。各遍次会按可用显存分组，因此较大的 VLM 即使在小显存的显卡上也能运行。
@@ -770,6 +790,7 @@ GPU 批处理与多遍模式的设置。
 - 构图出错只会让那一张照片失败。它会以 `composition` 阶段记入 `scan_failures`；用 `--retry-failed` 重试。
 - 在 CUDA GPU 上，当主机可用内存允许且 `keep_in_ram` 不是 `"never"` 时，一个分块会在下一批模型加载期间解码。否则（在 CPU 和 Apple MPS 上则总是如此）先解码。两种方式的结果完全相同。 chunk 解码完成后，worker 还会在该 chunk 的模型运行期间解码下一个 chunk 的前几张照片，数量取决于可用内存、Windows commit 余量和增长阈值（第一个 chunk、启用自动调整时短于内存监视器的间隔的 chunk 之后，或 `keep_in_ram: "never"`，或 RAM 缓存无法保留该 chunk 的模型时为零）；参见 [COMMANDS.md](COMMANDS.md)。
 - 在某个分块之前内存不足时，内存缓存会先释放最晚才会再用到的模型，并保持 `ram_cache_reserve_gb` 的空闲量。
+- 在 CUDA GPU 上，Qwen3-VL 和 Qwen3.5 标注器以及主体显著性会在 GPU 处理当前批次时，用后台线程准备下一批照片，在 `ram_cache_reserve_gb` 之外最多使用 512 MiB 内存。包含超大照片（约 7700 万像素及以上）的批次不会提前准备。可用内存不足时，或在发生内存不足错误、模型无法加载之后，本次扫描的其余部分每次只准备一个批次。CPU、Apple MPS 和 `keep_in_ram: "never"` 始终如此。两种方式的结果完全相同。
 - 扫描摘要会报告 `Plane rebuilds`、`I/O wait (scan thread blocked on decode)` 和 `Decode wall`。
 
 ### 自动调优行为
@@ -781,6 +802,7 @@ Facet 会监控资源占用并据此调整。`memory_limit_percent` 是相对*�
 | GPU 显存 > 上限 | 把 `gpu_batch_size` 下调 25% |
 | 内存占用 > 上限 | 把 `ram_chunk_size` 下调 25%（立即） |
 | 某个完成的分块峰值占用始终 <（上限 - 20%） | 把 `ram_chunk_size` 上调 25% |
+| macOS：某个分块期间交换内存占用增长超过 256 MB | 把 `ram_chunk_size` 下调 25%，本次扫描结束前不再上调 |
 | CPU > 目标 | 建议减少工作线程 |
 | 队列超时 > 5% | 建议增加工作线程 |
 
@@ -790,15 +812,13 @@ Facet 会监控资源占用并据此调整。`memory_limit_percent` 是相对*�
 
 | 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 | 第 4 遍 |
 |---|---|---|---|---|
-| 8GB（`8gb` 配置档） | CLIP | Q-ReAlign + 显著性 | TOPIQ IAA + TOPIQ NR-Face + LIQE | SAMP-Net + InsightFace |
-| 12GB\*（`12gb` 配置档；峰值 9.4 GiB，模拟） | Qwen3.5 标签 VLM + Q-ReAlign | SigLIP + 显著性 + TOPIQ IAA | TOPIQ + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | Q-ReAlign + 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace | - |
-| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + Q-ReAlign + 显著性 | TOPIQ + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 35GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
+| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
+| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM + 显著性 | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
+| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + 显著性 + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
+| 32GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
 
-这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 34.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。
-
-\* 12GB 一行是报告 11.7 GiB 的显卡的分组。报告 11.8 GiB 或更多（例如 11.99 GiB）的显卡则规划三遍：Qwen3.5 标签 VLM + Q-ReAlign；SigLIP + 显著性 + TOPIQ；TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace。
+这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 31.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型。
 
 ### 命令行选项
 
@@ -847,7 +867,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 |---------|---------|-------------|
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
-| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，`/image` 才会使用它而不去马赛克 |
+| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
 | `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
@@ -870,7 +890,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 `sequence_kind` 为 `bracket` 或 `hdr_panorama` 的照片在显示时既没有相机预览，也没有 `bright` 增益。这两项都会压缩你在包围曝光中要判断的高光。普通的 `panorama` 不受影响。
 
 适用范围：
-- `/image`（详情视图、比较放大镜、选片放大镜），即时渲染。
+- `/image`（放大后的详情视图、比较放大镜、选片放大镜）和 `/thumbnail?size=1920`（适应窗口的详情视图），即时渲染。
 - 照片库图块和比较网格，在 `--refresh-thumbnails` 之后。
 - `type=original` 的 `GET /api/download`。
 
@@ -892,7 +912,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 - **重新扫描**会改写缩略图和直方图，并且总是标记为 `1`。
 - **`--refresh-thumbnails`** 会改写 RAW 缩略图，并按当前的 `sequence_kind` 标记为 `1` 或 `2`。它会重建每一行，因此在改动 `bright` 或跑完 `--detect-sequences` 之后请再运行一次。
 
-详情视图（`/image`）始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
+详情视图始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
 
 照片库会显示一条可关闭的横幅，统计仍停留在旧渲染上的照片数。它最多可能滞后一小时；`python database.py --refresh-stats` 会立即更新它。
 
@@ -966,6 +986,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | `similarity_threshold_percent` | `70` | 图像哈希相似度阈值 |
 | `time_window_minutes` | `0.8` | 照片之间的最大时间间隔 |
 | `rapid_burst_seconds` | `0.4` | 在此间隔内的照片自动归为一组 |
+| `embedding_cosine_threshold` | `0.0` | 可选（随附文件中没有）。只有该照片对的 CLIP/SigLIP 余弦值 >= 此值时，候选才会加入连拍（`0.0` = 禁用）。任一照片没有嵌入、或维度不同的照片对，仅按 pHash 分组。分组时会把所有嵌入载入内存（每张照片约 `4 x dim` 字节，10 万张 SigLIP 照片约 460 MB） |
 
 ---
 
@@ -1085,6 +1106,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 说明：
 - `sift_features` 为 400 时每对帧约需 2.3 ms，为 3000 时约需 0.12 s。
 - 改动设置本身不会带来任何变化，直到检测重新运行：请使用 `--detect-panoramas`（或查看器中的重新运行操作），它会重新测量整个图库。
+- 在大型库上，候选帧排序和未测量序列的排队可能会占用临时磁盘空间。队列只保存路径和曝光值，检测完成或失败时即被删除。
 - 扫描之后运行的全景步骤（以及 `--recompute-average` 和 `--recompute-burst` 之后的那一步）只会重新测量发生变化的段。改动 `enabled` 和 `workers` 之外的任何设置，都会让它重新测量全部内容。
 - 你的修正会在下一遍次生效。对未变化的图库运行两遍，会找到相同的组，分组编号也相同。
 
@@ -1150,6 +1172,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
+| `enabled` | `false` | 可选（随附文件中没有）。在每次扫描结束时运行全局近似重复检测。默认关闭：该过程会读取库中所有 pHash 和嵌入，而 `hide_duplicates` 默认开启，因此启用后下一次扫描就会隐藏照片。`--detect-duplicates` 可按需运行 |
 | `similarity_threshold_percent` | `90` | 严格的 pHash 门限（90% = 64 位中汉明距离 <= 6）；当两张照片中有一张缺少嵌入时，它就是唯一判据 |
 | `prefilter_hamming` | `12` | 可选（随附文件中没有）。两张照片都有嵌入时，用于筛出候选的宽松汉明门限（不低于严格门限） |
 | `embedding_cosine_threshold` | `0.90` | 可选（随附文件中没有）。只有 SigLIP/CLIP 余弦值 >= 此值时，候选才会合并 |
@@ -1163,7 +1186,8 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 额外的画质评分器，它们会写入各自的列；它们绝不会取代 TOPIQ。它们在普通扫描过程中运行。加载或显存失败会被记入日志，对应的列留作 `NULL`；扫描会继续。
 
-- `qrealign` 默认为 `"auto"`：在 `8gb`/`12gb`/`16gb`/`24gb` 配置档下**开启**，在 `legacy`/CPU 下**关闭**。
+- `qrealign` 默认为 `"auto"`：在 `8gb`/`12gb`/`16gb`/`24gb` 配置档下，**仅当有功能需要该分数时开启**（`licensing.mode: "commercial"`，或某个类别的 `qrealign_percent` 大于 0），否则**关闭**；在 `legacy` 下 `auto` 始终关闭。`true` / `false` 优先。未启用 `allow_unclear` 的商业模式即使设为 `false`，也会用 Q-ReAlign 计算美学分数。
+- **扫描时未用它评分的照片：** 用 `"iqa_extended": {"qrealign": true}` 开启（或在 `legacy` 以外的配置档使用 `"auto"` 并给它权重），运行 `python facet.py --recompute-iqa`，若设了权重再运行 `--recompute-average`。在此之前，参与加权但没有分数的照片按中性的 5.0 计。关闭 Q-ReAlign 重新扫描时，未改动文件的已存分数会保留；画面或文件大小发生变化的文件会清除该分数，Q-ReAlign 运行失败的照片也一样。Q-ReAlign 开启时，或由它给出美学分数时（商业模式），single-pass 重新扫描会清除该分数。
 - `aesthetic_v25` 和 `deqa` **默认关闭**。
 
 ```json
@@ -1217,7 +1241,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | 设置 | 默认值 | 可接受的值 | 说明 |
 |---------|---------|-----------------|-------------|
 | `mode` | `"default"` | `"default"` · `"commercial"` | `"default"` 加载所有模型；`"commercial"` 只加载适合商业使用的组件 |
-| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、U2-Net-P、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
+| `allow_unclear` | `false` | `true` / `false` | 在商业模式下，同时允许许可证*不明确*的组件（SAMP-Net、LAION CLIP-MLP 美学头）；必须是 JSON 布尔值 |
 
 在 `"commercial"` 模式下：
 - `pyiqa`（TOPIQ、HyperIQA、LIQE 等）和 InsightFace 绝不会被导入或下载。
@@ -1270,7 +1294,7 @@ InsightFace 人脸检测设置。
 | `min_face_size` | `20` | 最小人脸尺寸（像素）（仅 InsightFace） |
 | `blink_ear_threshold` | `0.28` | 用于闭眼检测的眼睛纵横比 |
 | `min_faces_for_group` | `4` | 判定为合影所需的最少人脸数（在 `--recompute-average` 时重新计算） |
-| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 5MB，仅供参考 |
+| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 144 MB，仅供参考 |
 | `eyes_closed_max` | `4.0` | 睁眼评分（0–10），低于或等于此值时选片暗房会标记眨眼（人脸圈、睁眼滑块） |
 | `poor_expression_min` | `4.0` | 微笑/表情评分（0–10），低于此值时暗房会标记表情欠佳 |
 | `blendshapes.enabled` | `true` | 安装了 MediaPipe 时，用其混合形状得到 `eyes_open_score` / `smile_score`，否则使用关键点几何 |
@@ -1279,7 +1303,7 @@ InsightFace 人脸检测设置。
 
 说明：
 - 商业模式的 YuNet 检测器使用固定值（置信度 0.7、30 像素），忽略 `min_confidence_percent` 和 `min_face_size`。
-- MediaPipe 需要 `face_landmarker.task` 模型包。请用 `pip install mediapipe==0.10.35 --no-deps` 安装，切勿直接 `pip install mediapipe`。见 [FACE_RECOGNITION.md](FACE_RECOGNITION.md#逐张人脸的表情信号睁眼--微笑)。
+- MediaPipe 需要 `face_landmarker.task` 模型包。请用 `pip install mediapipe==0.10.33 --no-deps` 安装，切勿直接 `pip install mediapipe`。见 [FACE_RECOGNITION.md](FACE_RECOGNITION.md#逐张人脸的表情信号睁眼--微笑)。
 - `blink_pose_gate_deg`：|yaw| 或 |pitch| 超过该值的人脸不给出眨眼判定，也不给出睁眼 / 微笑评分（NULL），因为转头会让眼睛看起来像闭着。在一个测试图库上，20° 到 45° 之间的任何阈值都没有改善眨眼检测，因此默认关闭。它必须是正数；仅对新扫描的照片生效（`is_blink` 会在重新扫描时改变）。
 
 ---
@@ -1346,7 +1370,7 @@ InsightFace 人脸检测设置。
     "crop_padding": 0.3,
     "use_db_thumbnails": true,
     "face_thumbnail_size": 640,
-    "face_thumbnail_quality": 90,
+    "face_thumbnail_quality": 80,
     "extract_workers": 2,
     "extract_batch_size": 16,
     "refill_workers": 4,
@@ -1365,8 +1389,8 @@ InsightFace 人脸检测设置。
 |---------|---------|-------------|
 | `crop_padding` | `0.3` | 人脸裁切的留白比例 |
 | `use_db_thumbnails` | `true` | 使用已存储的缩略图 |
-| `face_thumbnail_size` | `640` | 缩略图尺寸（像素） |
-| `face_thumbnail_quality` | `90` | JPEG 质量 |
+| `face_thumbnail_size` | `640` | 人脸缩略图的最大边长（像素）；较小的人脸不会放大 |
+| `face_thumbnail_quality` | `80` | JPEG 质量 |
 | `extract_workers` | `2` | 并行提取的工作线程数 |
 | `extract_batch_size` | `16` | 提取批大小 |
 | `refill_workers` | `4` | 缩略图回填的工作线程数 |
@@ -1414,6 +1438,8 @@ InsightFace 人脸检测设置。
 |---------|---------|-------------|
 | `enabled` | `true` | 启用打标签 |
 | `max_tags` | `5` | 每张照片最多的标签数 |
+
+标签词汇表以及叙事时刻、废片清理和成像缺陷的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`、`distortion_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（成像缺陷的向量由之后的 `--recompute-distortions` 使用；Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
 
 **注意：** CLIP/SigLIP 的标签阈值是当前配置档所在块中的 `tag_threshold_percent`：`12gb`/`16gb`/`24gb` 用 `models.clip`，`legacy`/`8gb` 用 `models.clip_legacy`。旧键 `similarity_threshold_percent` 已不再读取。如果你自定义过它，请把值复制到 `tag_threshold_percent`；加载配置时和 `python facet.py --doctor` 都会点名这个旧键。
 
@@ -1571,7 +1597,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
       "best": 9
     },
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,
@@ -1611,6 +1637,9 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `edition_password` | `""` | 解锁编辑模式的密码；留空 = 只读（`trusted_local_editing` 下除外） |
 | `trusted_local_editing` | `false` | 无需密码，即授予同一台计算机上的浏览器编辑权限。参见[受信任的本地编辑](#受信任的本地编辑) |
 | `place_search_url` | `"https://photon.komoot.io/api"` | 照片库**在线搜索**所用的 Photon 端点；`""` 表示关闭。参见[在线地点搜索](#在线地点搜索) |
+| `map_tile_url` | `""` | 地图各界面使用的自托管底图瓦片；`""` 保持 OpenStreetMap 默认。可为同源路径（如 `/tiles/{z}/{x}/{y}.png`）或 `https://` —— `http://` 会被拒绝，CSP 只允许 'self' 与 https 图片 |
+| `map_tile_attribution` | `""` | 自定义瓦片显示的署名行（可含 HTML；由运维配置，属受信内容）。为空显示通用的自托管署名 |
+| `map_tile_max_zoom` | `19` | 自定义瓦片服务器支持的最大缩放级别 |
 | **comparison_mode** | | |
 | `min_comparisons_for_optimization` | `50` | 建议权重之前，该类别所需的最少决定性比较次数（平局不计） |
 | `pair_selection_strategy` | `"learning"` | 配对策略：`learning`、`uncertainty`、`boundary`、`active`、`random` |
@@ -1645,7 +1674,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `tags_per_photo` | `4` | 卡片上显示的标签数 |
 | `card_width_px` | `168` | 卡片宽度 |
 | `image_width_px` | `160` | 图像宽度 |
-| `image_jpeg_quality` | `96` | `/api/download` 和 `/api/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100） |
+| `image_jpeg_quality` | `96` | `/api/download` 和 `/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100）。当 `/image` 原样发送 RAW 文件的相机预览图时不适用（见 `preview_min_sensor_ratio`） |
 | `thumbnail_slider.min_px` | `120` | 缩略图最小尺寸（像素） |
 | `thumbnail_slider.max_px` | `400` | 缩略图最大尺寸（像素） |
 | `thumbnail_slider.default_px` | `168` | 缩略图默认尺寸（像素） |
@@ -1661,7 +1690,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `excellent` | `8` | “优秀”阈值 |
 | `best` | `9` | “最佳”阈值 |
 | **photo_types** | | |
-| `top_picks_min_score` | `7` | 精选照片的最低分 |
+| `top_picks_min_score` | `6.5` | 精选照片的最低分 |
 | `top_picks_min_face_ratio` | `0.2` | 决定采用哪套权重的人脸占比 |
 | `low_light_max_luminance` | `0.2` | 弱光阈值 |
 | **defaults** | | |
@@ -1674,8 +1703,8 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `hide_brackets` | `true` | 默认只显示包围曝光组的基准曝光 |
 | `hide_panoramas` | `true` | 默认每组全景只显示一张代表帧 |
 | `hide_details` | `true` | 默认在卡片上隐藏照片详情 |
-| `tooltip_mode` | `"panel"` | 提示触发方式：`"hover"`、`"click"`、`"off"` 或 `"panel"`（停靠侧栏）；取代 `hide_tooltip` |
-| `panel_activation` | `"both"` | 在 `"panel"` 模式下切换停靠侧栏所示照片的操作：`"hover"`、`"click"` 或 `"both"` |
+| `tooltip_mode` | `"panel"` | 提示触发方式：`"hover"`、`"click"`、`"off"` 或 `"panel"`（停靠侧栏）；取代 `hide_tooltip`；`"click"` 仅在选择模式下生效（其外点击会打开照片），因此在手机上不可用，因为选择时提示已关闭 |
+| `panel_activation` | `"both"` | 在 `"panel"` 模式下切换停靠侧栏所示照片的操作：`"hover"`、`"click"` 或 `"both"`；点击部分仅在选择模式下生效 |
 | `hide_rejected` | `true` | 默认隐藏已淘汰照片 |
 | `gallery_mode` | `"mosaic"` | 默认的照片库布局（`"grid"` 或 `"mosaic"`） |
 | **allowed_origins** | | |
@@ -1684,7 +1713,8 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `security_headers.content_security_policy` | _（兼容 SPA 的默认值）_ | Content-Security-Policy 头；`""` 表示关闭，或提供更严格的策略 |
 | `security_headers.hsts` | `false` | 发送 `Strict-Transport-Security`。仅在查看器通过 HTTPS 提供服务时才启用。 |
 | **其他** | | |
-| `cache_ttl_seconds` | `3600` | 内存中统计/查询缓存的 TTL；应比一次完整统计计算（可能耗时数分钟）更长 |
+| `scan_directories` | `[]` | 浏览器可以扫描的文件夹，同时也是导出允许写入的根目录。一旦设置，查看器对位于其外的照片返回 404。在 Docker 中请使用容器内路径。多用户模式下，所有 `users.<name>.directories` 和 `users.shared_directories` 都会加入此列表。参见[触发扫描](VIEWER.md#触发扫描) |
+| `cache_ttl_seconds` | `3600` | 内存中统计/查询缓存的 TTL；应比一次完整统计计算（可能耗时数分钟）更长；无法解析或非有限的值会带警告回退到 `3600`，`0` 或负值会让条目立即过期 |
 | `notification_duration_ms` | `2000` | 提示条显示时长 |
 | `moment_confidence_min` | `0` | 置信度（0–1）低于此值的时刻标签会变暗并显示“（不确定）”；`0` = 从不变暗 |
 
@@ -1831,7 +1861,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 |---------|---------|-------------|
 | `features.show_proofing` | `false` | 共享相册上客户选片功能的总开关 |
 | `proofing.pin` | `""` | 客户连同分享链接必须输入的可选 PIN 码；留空 = 不需要 PIN（尝试次数有速率限制） |
-| `proofing.session_minutes` | `1440` | 客户会话的有效期（分钟，24 小时）；相册取消共享或选片功能被禁用时，会话立即失效 |
+| `proofing.session_minutes` | `1440` | 客户会话的有效期（分钟，24 小时）；相册取消共享或选片功能被禁用时，会话立即失效；无法解析或非正的值回退到默认值，最长钳制到一周 |
 
 ### 路径映射
 
@@ -1907,7 +1937,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 
 - 该令牌仅对通过上述检查的 `/mcp` 请求为 `edition`：位于 `:5000` 或 `ng serve` 开发代理 `:4200` 上的 `http://localhost:<port>` 或 `127.0.0.1`。
 - 来自局域网客户端、主机名或 `0.0.0.0` 的 URL 或 Docker 部署时，它降为 `readonly`。设置任何密码也会把它降为 `readonly`；清除密码后恢复。
-- 删除类工具仍需要 `viewer.mcp.allow_destructive`。参见 [AI 智能体（MCP）](AGENTS.md)。
+- 删除和合并类工具仍需要 `viewer.mcp.allow_destructive`。参见 [AI 智能体（MCP）](AGENTS.md)。
 - 在开放安装上，无论 `trusted_local_editing` 取何值，创建、列出和吊销助手令牌都只对通过这些检查的请求有效（设置了 `viewer.edition_password` 时，也可在编辑会话中进行）。
 - `ng serve --host 0.0.0.0`，或不添加任何转发头的同一主机代理，会让发送 `Host: localhost` 的局域网客户端通过。反向代理必须发送 `X-Forwarded-For` 或 `Forwarded`。
 
@@ -1934,7 +1964,6 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1945,10 +1974,9 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 |---------|---------|-------------|
 | `mmap_size_mb` | *（取全局值）* | 查看器连接的 SQLite mmap 大小覆盖值。`0` 表示禁用 mmap。 |
 | `cache_size_mb` | *（取全局值）* | 查看器连接的 SQLite 缓存大小覆盖值 |
-| `pool_size` | `5` | 连接池大小（内存较小的系统请调低） |
 | `thumbnail_cache_size` | `2000` | 内存中缩略图缩放缓存的最大条目数 |
 
-未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。
+未设置时，查看器使用全局的 `performance` 取值。推荐的 NAS 设置见[部署](DEPLOYMENT.md)。缩略图读取始终不使用 mmap，并使用 SQLite 默认的 2 MB 缓存。
 
 ---
 
@@ -1961,7 +1989,8 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1972,6 +2001,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 | `cache_size_mb` | `128` | SQLite 缓存大小 |
 | `wal_checkpoint_minutes` | `30` | 可选（随附文件中没有）。查看器后台 WAL 检查点之间的间隔（分钟）；`0` 表示禁用 |
 | `slow_request_ms` | `1000` | 查看器 API 请求耗时超过这么多毫秒时记入日志（WARNING 级别，带 `SLOW` 标记）；`0` 表示禁用 |
+| `viewer_model_idle_minutes` | `30` | 查看器为搜索、图片说明、点评或主体叠加层加载的模型，闲置超过这么多分钟后即被卸载并释放内存。从查看器启动扫描时，会立即卸载未在使用的模型。下次使用时重新加载（几秒钟）。`0` 表示始终保留所有模型，启动扫描时也不例外。使用多个 `--workers` 时，每个进程各有自己的模型，扫描只会释放启动它的那个进程的模型 |
 
 周期性检查点（`PRAGMA wal_checkpoint(TRUNCATE)`）可让长期运行的安装保持较小的 WAL 文件；正常关闭时也会执行一次检查点。
 
@@ -2050,7 +2080,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 
 ### 编写插件
 
-把一个 `.py` 文件放进 `plugins/` 目录。按你想处理的事件名定义同名函数：
+把一个 `.py` 文件放进 `plugins/` 目录，或放进环境变量 `FACET_PLUGINS_DIR` 指定的文件夹。按你想处理的事件名定义同名函数：
 
 ```python
 def on_score_complete(data: dict) -> None:
@@ -2110,8 +2140,9 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
     "max_photo_overlap": 0.2,
     "mmr_lambda": 0.5,
     "mmr_moment_weight": 0.0,
-    "freshness_hours": 24,
+    "freshness_hours": 168,
     "reverse_geocoding": true,
+    "max_dimension_capsules": 1000,
     "journey": {
       "min_distance_km": 50,
       "min_photos": 8,
@@ -2129,7 +2160,6 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
     "seeded": {
       "num_seeds": 10,
       "min_photos": 8,
-      "seed_lifetime_minutes": 1440,
       "time_window_days": 7,
       "embedding_threshold": 0.7,
       "location_radius_km": 30
@@ -2150,8 +2180,9 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `max_photo_overlap` | `0.2` | 两个胶囊之间共享照片的最大占比，超过则去重时删掉其中一个 |
 | `mmr_lambda` | `0.5` | MMR 多样性权重：0 = 多样性最大化，1 = 质量最大化 |
 | `mmr_moment_weight` | `0.0` | 可选权重，把每张照片的 `narrative_moment_confidence` 混入胶囊的 MMR 选择。`0.0` = 行为不变 |
-| `freshness_hours` | `24` | 封面照片和种子胶囊的缓存 TTL 与轮换周期 |
+| `freshness_hours` | `168` | 封面照片和种子胶囊的缓存 TTL 与轮换周期。生成好的列表保存在内存中，因此查看器启动时也会重新生成；新照片在下次生成时或通过页面的刷新按钮加入。每周轮换在服务器时间周一 00:00 进行，列表不会保留到下一周。空列表仅保留 5 分钟 |
 | `reverse_geocoding` | `true` | 为位置/旅程胶囊标题启用离线反向地理编码（需要 `reverse_geocoder` 包） |
+| `max_dimension_capsules` | `1000` | 由数据库字段生成的胶囊（年份、相机、镜头、标签等及其组合）的数量上限 |
 
 ### 胶囊类型
 
@@ -2162,7 +2193,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `seasonal` | 按季节 + 年份分组的照片 |
 | `golden` | 聚合分前 1% |
 | `color_story` | 通过 CLIP 嵌入聚类得到的视觉相似分组 |
-| `this_week` | “那些年的这一周” — 把“那年今日”扩展到 ±3 天 |
+| `this_week` | “那些年的这一周” — 把“那年今日”扩展到周一至周日的整个自然周 |
 | `location` | 带地理标记、并经反向地理编码得到地名的照片簇 |
 | `person_pair` | 一同出现的已命名人物两两组合 |
 | `seeded` | 基于种子的发现：按时间、相似度、人物、标签、位置、氛围 |
@@ -2184,7 +2215,7 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 | `lens` | 镜头型号 |
 | `tag` | 照片标签（需要 `photo_tags` 表） |
 | `day_of_week` | 星期（周日–周六） |
-| `composition` | SAMP-Net 构图模式（rule_of_thirds、horizontal 等） |
+| `composition` | SAMP-Net 构图模式（rule_of_thirds、left_right 等） |
 | `focal_range` | 焦距分档：超广角（<24mm）、广角（24–35mm）、标准（36–70mm）、人像（71–135mm）、长焦（136–300mm）、超长焦（300mm 以上） |
 | `category` | 照片内容类别（portrait、landscape、street 等） |
 | `time_of_day` | 时段分档：清晨金色时刻、上午、正午、下午、傍晚金色时刻、夜晚 |
@@ -2288,7 +2319,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - 无效的 `threshold` 或 `idle_seconds` 会回退到 JSON 中的取值，再回退到内置默认值。两者都只在启动时读取；改动需要重启。
 - 无效的 `auto_retrain.backend` 会回退为 `"external"`（见下文）。
-- 一次未能在留出数据上超过当前模型的重训练不会保存任何内容。
+- 如果一次重训练在留出的选择上未能比当前评分高出至少 2 个百分点，已有的“我的偏好”分数会保留，只更新显示的准确率。
 
 ### 外部学习后端
 
@@ -2300,6 +2331,16 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 - 常规的照片评分和投票不受影响。
 
 格式错误的 `auto_retrain` 块、不是 `"native"` 或 `"external"` 的 `backend`，或无法读取的配置，都会选用外部模式并记录一条警告。没有 `backend` 键的有效配置使用原生模式。
+
+### “我的偏好”的起点
+
+`piaa_prior` 让“我的偏好”从一个用许多人的数据训练出的审美模型起步，而不是从零开始。它默认关闭：在我们的测试中，它的预测并不比从你自己的选择起步更好。
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | 使用起始模型 |
+| `piaa_prior.shrinkage_k` | `10` | 达到这个比较次数时，你的选择与起始模型权重相同 |
+| `piaa_prior.models_dir` | `"pretrained_models"` | 存放 `piaa_prior_<dim>.npz` 的文件夹 |
 
 ## 按题材区分的选片配置
 
@@ -2423,6 +2464,8 @@ Facet 会把每张照片的 AI 描述（只编码一次并存储，即 `caption_
 
 VLM 平局裁决在 `--detect-moments` / `--recompute-moments` 期间运行。
 
+每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片通常会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
+
 > **描述回填的成本。** 描述嵌入只计算一次并存储下来。一次扫描只会编码它新增的描述，但在已有图库上第一次完整跑一遍会编码全部描述：GPU 上很快，CPU 上则要数小时。请运行一次 `python facet.py --detect-moments`（推荐用 GPU）；加上 `--limit N` 可以先在样本上验证。
 
 **发现属于你图库的专属词表。** `python facet.py --discover-moments` 会对存储的 `caption_embedding` 向量做聚类，依据各簇的描述为其命名，并把一个 `event_types.discovered` 块写入 `scoring_config.discovered.json`。它绝不会改写正在生效的配置。要采纳它，请把 `discovered` 复制到 `event_types` 中，把 `default_event_type` 设为 `discovered`，再运行 `--recompute-moments`。`--discover-min-cluster-size N` 控制粒度（越小 = 时刻越多、越细）。
@@ -2502,6 +2545,28 @@ python facet.py --recompute-text   # 重新读取整个图库
 **排查“拒绝访问”。** 网页界面只显示一条通用的“拒绝访问”提示。要了解原因，请打开浏览器的网络面板，找到失败的 `/api/cull/apply` 或 `/api/albums/{id}/export` 请求，读取其 `detail` 字段：要么是这个白名单，要么是编辑会话已过期。真正的文件系统权限错误看起来则不同：请求本身成功，响应中的 `errors` 计数不为零，而且服务器日志中每个文件都有一条栈回溯。容器场景见[部署 — 容器路径语义](DEPLOYMENT.md#容器路径语义)。
 
 见[网页查看器 — 选片后导出／清理](VIEWER.md#选片后导出清理)和[网页查看器 — 导出到后期软件](VIEWER.md#导出到后期软件)。
+
+## 评分转星级
+
+附属文件导出可以把照片的评分换算成星级。默认关闭：只写入你给出的星级。Lightroom 清单始终包含计算出的星级，放在你的星级旁边单独的 `score_stars` 字段中，并且只使用 `thresholds`。
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `enabled` | `false` | 写入根据 `aggregate` 评分计算出的星级 |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | 5、4、3、2 星所需的最低评分。低于最后一个值的照片保持未评星 |
+| `only_when_unrated` | `true` | 跳过你评过星、收藏、保留或淘汰的照片；`false` 则让评分覆盖你的星级 |
 
 ## 社交平台导出
 
@@ -2597,15 +2662,15 @@ python facet.py --recompute-text   # 重新读取整个图库
 | `rate_per_min` | `120` | 每个令牌每分钟的工具调用次数（最小为 1）。 |
 | `write_rate_per_min` | `30` | 每个令牌每分钟的写入调用次数（最小为 1），单独计算，这样读取不会饿死写入 |
 | `tool_profile` | `"full"` | `"full"` 列出所有允许的工具；`"core"` 列出适合小模型的 11 个工具 |
-| `allow_destructive` | `false` | 允许 `delete_photos`、`cull_apply` 的 `move_rejects`/`trash_rejects`，以及带 `allow_reassign` 的 `assign_faces` |
+| `allow_destructive` | `false` | 允许 `delete_photos`、`delete_album`、`delete_person`、`merge_persons`、`cull_apply` 的 `move_rejects`/`trash_rejects`、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces` |
 | `inpage_tools` | `true` | 允许已登录的标签页从页面调用服务器的工具（`GET /api/mcp/inpage_tools`、`POST /api/mcp/call`） |
 | `allowed_origins` | `[]` | 在重写 `Host` 的代理之后，允许打开标签页桥接的额外浏览器来源（例如 `["https://photos.example.com"]`）；不是 CORS 键 `viewer.allowed_origins` |
 
 说明：
 - **`enabled: false`** 会关闭 `/mcp` 和 `/api/mcp/*`（桥接以关闭码 4404 断开）。**`bridge: false`** 会拒绝桥接，并让 `ui_*` 工具返回错误。
-- **`write_rate_per_min`** 涵盖写入类工具，包括 `cull_apply` 和 `delete_photos` 的试运行；参见 [AI 智能体](AGENTS.md#修改内容)。
+- **`write_rate_per_min`** 涵盖写入类工具，包括它们的试运行；参见 [AI 智能体](AGENTS.md#修改内容)。
 - **`"core"`** 列出 `status`、`search_photos`、`semantic_search`、`get_photo`、`filter_options`、`library_stats`、`ui_show_photos`、`set_rating`、`set_favorite`、`set_rejected`、`album_add_photos`。只有列表会变化；若密钥的级别允许，其他工具仍可调用。任何其他取值都视为 `"full"`。参见 [AI 智能体](AGENTS.md#权限级别)。
-- **`allow_destructive: false`** 会隐藏 `delete_photos`；另外两项会返回 `feature_disabled` 并点名此键。参见 [AI 智能体](AGENTS.md#破坏性操作先预览再确认)。
+- **`allow_destructive: false`** 会隐藏 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`；其他项会返回 `feature_disabled` 并点名此键。参见 [AI 智能体](AGENTS.md#破坏性操作先预览再确认)。
 - **`inpage_tools`** 以该会话当前的级别、以会话的身份运行工具。关闭时，`/api/auth/status` 中的 `features.mcp_inpage` 为 false。参见 [AI 智能体](AGENTS.md#页面内-webmcp浏览器智能体)。
 - 超出范围的数字会被限制到边界；类型错误的值会使用默认值。改动在配置重新加载时生效，无需重启。
 
@@ -2633,7 +2698,7 @@ python facet.py --recompute-text   # 重新读取整个图库
 | `count` | `20` | `/api/frame/photos` 默认返回的照片数 |
 | `max_count` | `100` | `count` 查询参数的硬上限 |
 | `min_aggregate` | `7.0` | 照片被选入所需的最低聚合分 |
-| `max_edge` | `1920` | 提供的 JPEG 的长边上限（像素）；`max_edge` 查询参数只能调低它 |
+| `max_edge` | `1920` | 提供的 JPEG 的长边上限（像素）；`max_edge` 查询参数只能调低它。签发的照片 id 携带此上限：调高后在显示端下一次轮询时生效，调低则立即生效 |
 | `favorites_only` | `false` | 为 `true` 时只选入已收藏的照片 |
 | `categories` | `[]` | 类别名白名单（为空 = 所有类别） |
 

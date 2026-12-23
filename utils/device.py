@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import MutableMapping
 from typing import Any, NamedTuple
@@ -13,6 +14,13 @@ from typing import Any, NamedTuple
 # set before torch initialises its MPS backend, so keep it in this lightweight
 # module and import this module before torch in Facet's lazy loaders.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+# transformers 5.25 swaps model layers for "kernels" that it downloads from the Hugging Face
+# Hub while loading a model. That fetches code during a scan, and changed the tags of 10 of 63
+# test photos and the category of 2, so keep it off unless the user turns it on. transformers
+# reads this at each load.
+HUB_KERNELS_ENV = "USE_HUB_KERNELS"
+os.environ.setdefault(HUB_KERNELS_ENV, "0")
 
 MPS_HIGH_WATERMARK_ENV = "PYTORCH_MPS_HIGH_WATERMARK_RATIO"
 MPS_LOW_WATERMARK_ENV = "PYTORCH_MPS_LOW_WATERMARK_RATIO"
@@ -67,6 +75,66 @@ def serialise_hf_weight_loading(platform: str, environ: MutableMapping[str, str]
 
 
 serialise_hf_weight_loading(sys.platform, os.environ)
+
+
+_preloaded_cuda_libraries: list[str] | None = None
+
+
+def preload_cuda_runtime_libraries(search_roots: list[str] | None = None) -> list[str]:
+    """Pre-load bundled CUDA/cuBLAS/cuDNN runtime libraries with ``RTLD_GLOBAL``.
+
+    Pip/conda-installed wheels (``nvidia-cublas-cu12``, ``nvidia-cudnn-cu12``, etc.)
+    reside in ``site-packages/nvidia/*/lib``. ONNX Runtime's ``CUDAExecutionProvider``
+    loads via ``dlopen('libcublasLt.so.12')`` and fails if those directories are
+    not on ``LD_LIBRARY_PATH`` (issue #229). Loading them with ``RTLD_GLOBAL``
+    makes them visible to subsequent ``dlopen`` calls without altering environment
+    variables. Returns the library paths that loaded successfully.
+
+    Call it only just before a CUDA execution provider is requested, never at import:
+    the wheels map about 220 MiB into every process that loads them, CPU runs included.
+    The default search runs once per process; a later call returns the first result.
+    """
+    global _preloaded_cuda_libraries
+    if search_roots is None and _preloaded_cuda_libraries is not None:
+        return _preloaded_cuda_libraries
+    if sys.platform != "linux":
+        return []
+    import ctypes
+    import glob
+    import site
+
+    search_roots_given = search_roots is not None
+    if search_roots is None:
+        search_roots = []
+        try:
+            search_roots.extend(site.getsitepackages())
+        except Exception:
+            pass
+        try:
+            user_site = site.getusersitepackages()
+            if user_site:
+                search_roots.append(user_site)
+        except Exception:
+            pass
+        search_roots.extend(glob.glob("/opt/conda/lib/python*/site-packages"))
+
+    seen: set[str] = set()
+    loaded: list[str] = []
+    for root in search_roots:
+        for path in sorted(glob.glob(os.path.join(root, "nvidia", "*", "lib", "*.so*"))):
+            if path in seen or "nvblas" in os.path.basename(path):
+                # NVBLAS intercepts CPU BLAS calls and aborts when nvblas.conf is absent.
+                continue
+            seen.add(path)
+            try:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+                loaded.append(path)
+            except OSError:
+                pass
+    if not search_roots_given:
+        _preloaded_cuda_libraries = loaded
+    return loaded
+
 
 _DEVICE_ENV = "FACET_DEVICE"
 _VALID_DEVICES = {"auto", "cpu", "cuda", "mps"}
@@ -443,6 +511,23 @@ def synchronize_device(device: str | None = None) -> None:
         synchronize = None
     if callable(synchronize):
         synchronize()
+
+
+def free_card_bytes() -> int | None:
+    """Memory free on the CUDA card, other programs' share taken off, or None if it cannot be read.
+
+    ``nvidia-smi`` is asked because on Windows ``torch.cuda.mem_get_info`` does not see what other
+    programs hold: with 7.9 GiB taken by one of them its figure stayed the same.
+    """
+    import torch
+    try:
+        card = torch.cuda.get_device_properties(0).uuid
+        answer = subprocess.run(
+            ['nvidia-smi', f'--id=GPU-{card}', '--query-gpu=memory.free', '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=5, check=True)
+        return min(int(answer.stdout) * 1024 ** 2, torch.cuda.mem_get_info()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, RuntimeError):
+        return None
 
 
 def is_out_of_memory_error(ex: BaseException) -> bool:

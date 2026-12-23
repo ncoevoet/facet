@@ -14,18 +14,19 @@ import re
 import sqlite3
 import threading
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import groupby
-from typing import Literal, Optional, Any
+from typing import Literal, NamedTuple, Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from api import organization_capture
+from api import culling_cursor, organization_capture
 from api.agent import live_updates
 from api.auth import CurrentUser, get_optional_user, require_edition
+from api.config import _FULL_CONFIG, config_number
 from api.database import get_db
 from api.subject_bbox import parse_subject_bbox
 from api.db_helpers import (
@@ -33,14 +34,18 @@ from api.db_helpers import (
     get_preference_columns,
     trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
-    select_in_chunks, scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
-    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT,
+    scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
+    is_file_state_available, on_disk_where,
+    SEQUENCE_OVERRIDE_SELECT, SEQUENCE_OVERRIDE_PENDING_SELECT, NOT_IN_KEEP_WHOLE_SET_SQL, PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
+    KEEP_WHOLE_SET_KINDS, HIDE_BURSTS_SQL,
 )
-from api.similarity_groups import _get_similarity_config, compute_similarity_groups
+from api.similarity_groups import _get_similarity_config, _lone_in_burst_sql, compute_similarity_groups
 from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBody
 from processing.burst_score import burst_weights_from_config, compute_burst_score
+from db.connection import select_in_chunks
 from db.stats_cache import cache_stats_best_effort
 from utils.date_utils import parse_date
+from db.thumbnails import thumbnail_sql
 from db.sequence_overrides import (
     clear_sequence_overrides, existing_group_key, set_sequence_overrides,
 )
@@ -53,9 +58,23 @@ from api.models.culling import (
 
 logger = logging.getLogger(__name__)
 
-# Kinds whose frames were shot to be combined, so the set is kept whole and no
-# comparison pair is ever recorded from choosing within it.
-_KEEP_WHOLE_KINDS = (BRACKET_KIND, PANORAMA, HDR_PANORAMA)
+
+def _culling_visibility_clause(conn, user_id):
+    """Visible photos whose file is still on disk.
+
+    The darkroom never offers a photo Facet trashed or moved, or one confirmed
+    missing (``photo_file_state``): its row stays for the taste model, but
+    there is nothing left to review. A released schema without the table (an
+    ``--auto-cull`` dry run must not migrate it) has no such photo to leave out.
+    """
+    vis_sql, vis_params = get_visibility_clause(user_id)
+    return _on_disk_culling_scope(conn, vis_sql), vis_params
+
+
+def _on_disk_culling_scope(conn, vis_sql):
+    if vis_sql == NO_VISIBILITY_SQL:
+        return vis_sql
+    return f"({vis_sql}){on_disk_where(conn)}"
 
 
 def _rejected_clause(user_id):
@@ -336,14 +355,13 @@ def _get_face_thresholds(profile=None):
     badges/blink flags reflect the chosen genre (wedding is stricter on eyes,
     sports/wildlife relax them).
     """
-    from api.config import _FULL_CONFIG
     fd = _FULL_CONFIG.get('face_detection', {})
-    eyes_closed_max = float(fd.get('eyes_closed_max', 4.0))
-    poor_expression_min = float(fd.get('poor_expression_min', 4.0))
+    eyes_closed_max = config_number(fd, 'eyes_closed_max', default=4.0, name='face_detection.eyes_closed_max')
+    poor_expression_min = config_number(fd, 'poor_expression_min', default=4.0, name='face_detection.poor_expression_min')
     prof = _resolve_cull_profile(profile)
     if prof:
-        eyes_closed_max = float(prof.get('eyes_closed_max', eyes_closed_max))
-        poor_expression_min = float(prof.get('poor_expression_min', poor_expression_min))
+        eyes_closed_max = config_number(prof, 'eyes_closed_max', default=eyes_closed_max, name='cull_profile.eyes_closed_max')
+        poor_expression_min = config_number(prof, 'poor_expression_min', default=poor_expression_min, name='cull_profile.poor_expression_min')
     return (eyes_closed_max, poor_expression_min)
 
 
@@ -492,10 +510,10 @@ def _format_group(photos, burst_group_id):
 def _group_sequence_kind(photos):
     """The sequence kind when every frame belongs to one, else None.
 
-    Only an unmixed group earns the label. A burst that merely contains a
-    bracket is still a set of competing takes and must keep being culled as one;
-    saying "bracket" there would tell the user not to choose when choosing is
-    exactly what is left to do.
+    Only an unmixed group earns the label. The burst, similar and scene feeds
+    leave set frames out (``NOT_IN_KEEP_WHOLE_SET_SQL``), so a group they build
+    is never mixed; a mixed list still answers None, never a set kind, because
+    its ordinary frames are competing takes.
     """
     kinds = {p.get('sequence_kind') for p in photos}
     if len(kinds) == 1:
@@ -525,11 +543,13 @@ def _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejecte
                                  'is_kept', 'is_rejected', 'is_burst_lead', 'burst_group_id', 'burst_reviewed']))
     personal = is_multi_user_enabled()
     collection = source(columns, owner=(user_id or '') if personal else '', multi_user=personal,
-                        visibility_sql=vis_sql, visibility_params=vis_params)
+                        visibility_sql=vis_sql, visibility_params=vis_params,
+                        file_state='on_disk' if is_file_state_available(conn) else None)
     album_sql, album_params = album_predicate(album_id)
     window, window_params = time_window_clauses(date_from, date_to)
     qualifier = ' AND '.join(['burst_reviewed IS NOT 1', *window])
-    member_where = f'burst_group_id IS NOT NULL AND ({vis_sql}) AND ({album_sql})'
+    member_where = (f'burst_group_id IS NOT NULL AND {NOT_IN_KEEP_WHOLE_SET_SQL} '
+                    f'AND ({_on_disk_culling_scope(conn, vis_sql)}) AND ({album_sql})')
     if exclude_rejected:
         member_where += ' AND COALESCE(photos.is_rejected,0)=0'
     member_params = [*vis_params, *album_params]
@@ -571,7 +591,7 @@ def _query_burst_groups(conn, vis_sql, vis_params, page=None, per_page=None, exc
                                            album_id, date_from, date_to)
         if logical is not None:
             return _query_logical_bursts(conn, logical, page, per_page)
-        return _query_physical_burst_groups(conn, vis_sql, vis_params, page, per_page, exclude_rejected,
+        return _query_physical_burst_groups(conn, _on_disk_culling_scope(conn, vis_sql), vis_params, page, per_page, exclude_rejected,
                                             user_id, album_id, date_from, date_to)
 
 
@@ -590,9 +610,13 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
     """
     album_sql, album_params = album_filter_clause(album_id)
     window_clauses, window_params = time_window_clauses(date_from, date_to)
-    sel_sql = f" AND {album_sql}" + "".join(f" AND {c}" for c in window_clauses)
+    # A bracket or panorama frame is never a competing take: the set is culled
+    # whole in its own feed, so it is left out of both the qualifying count and
+    # the members, and a burst left with one ordinary frame is no group at all.
+    sel_sql = (f" AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
+               + "".join(f" AND {c}" for c in window_clauses))
     sel_params = album_params + window_params
-    member_sql = f" AND {album_sql}"
+    member_sql = f" AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL} AND {album_sql}"
     member_params = album_params
 
     if exclude_rejected:
@@ -609,15 +633,20 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
         order_sql = (f"SELECT burst_group_id FROM {from_clause} WHERE {sel_where} "
                      f"GROUP BY burst_group_id HAVING COUNT(*) >= 2 ORDER BY burst_group_id")
     else:
-        sel_where = f"burst_group_id IS NOT NULL AND burst_reviewed IS NOT 1 AND {vis_sql}{sel_sql}"
-        sel_base_params = vis_params + sel_params
+        # Counted over the members the fetch below returns, so a burst left with
+        # one ordinary frame is neither counted nor paged; the window and the
+        # reviewed flag only qualify a group (as in the logical path).
+        qualifier = " AND ".join(["burst_reviewed IS NOT 1", *window_clauses])
+        groups_sql = (f"SELECT burst_group_id FROM photos "
+                      f"WHERE burst_group_id IS NOT NULL AND {vis_sql}{member_sql} "
+                      f"GROUP BY burst_group_id "
+                      f"HAVING COUNT(*) >= 2 AND MAX(CASE WHEN {qualifier} THEN 1 ELSE 0 END) = 1")
+        sel_base_params = vis_params + member_params + window_params
         count_row = conn.execute(
-            f"SELECT COUNT(DISTINCT burst_group_id) as cnt FROM photos WHERE {sel_where}",
-            sel_base_params,
+            f"SELECT COUNT(*) as cnt FROM ({groups_sql})", sel_base_params,
         ).fetchone()
         total_groups = count_row['cnt'] if count_row else 0
-        order_sql = (f"SELECT DISTINCT burst_group_id FROM photos WHERE {sel_where} "
-                     f"ORDER BY burst_group_id")
+        order_sql = groups_sql + " ORDER BY burst_group_id"
 
     if page is not None and per_page is not None:
         total_pages, offset = paginate(total_groups, page, per_page)
@@ -638,7 +667,7 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
                     FROM {from_clause}
                     WHERE burst_group_id IN ({placeholders}) AND {vis_sql}
                       AND {is_rejected_col} = 0{member_sql}
-                    ORDER BY burst_group_id, date_taken""",
+                    ORDER BY burst_group_id, date_taken, photos.path""",
                 from_params + gid_list + vis_params + member_params,
             ).fetchall()
         else:
@@ -646,7 +675,7 @@ def _query_physical_burst_groups(conn, vis_sql, vis_params, page=None, per_page=
                 f"""SELECT {_culling_photo_columns(burst=True)}
                     FROM photos
                     WHERE burst_group_id IN ({placeholders}) AND {vis_sql}{member_sql}
-                    ORDER BY burst_group_id, date_taken""",
+                    ORDER BY burst_group_id, date_taken, photos.path""",
                 gid_list + vis_params + member_params,
             ).fetchall()
 
@@ -744,7 +773,7 @@ def _sequence_members(rows):
     """
     return {
         r['path'] for r in rows
-        if ('sequence_kind' in r.keys() and r['sequence_kind'] in _KEEP_WHOLE_KINDS)
+        if ('sequence_kind' in r.keys() and r['sequence_kind'] in KEEP_WHOLE_SET_KINDS)
     }
 
 
@@ -758,18 +787,17 @@ def select_burst_photos(
     Sets is_burst_lead=1 for kept photos, is_rejected=1 for non-kept,
     and burst_reviewed=1 for all photos in the group.
 
-    A burst group that merely contains a sequence-kind frame (a bracket rung
-    or a panorama tile riding alongside unrelated shots -- see
-    ``_keep_whole_kind_for``) still resolves keep/reject for every member the
-    same way, but a sequence-kind member is never entered into
-    ``record_culling_pairs``: it can win or lose the group like any photo,
-    just without teaching the ranker that it beat (or lost to) another frame,
-    which would encode how the set was shot rather than a quality judgement.
+    A bracket or panorama frame named here is left untouched -- neither kept,
+    rejected nor marked reviewed. The feeds no longer put one in a burst (a set
+    is culled whole in its own feed), but a stale client or an assistant can
+    still send one, and rejecting it would split the set and overwrite the Keep
+    the user gave it there (issue #584). A wholly-set body never gets here:
+    ``confirm_culling_group`` routes it to ``_confirm_sequence_group``.
     """
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
 
             # Fetch photos in this burst group
             photos = conn.execute(
@@ -792,9 +820,11 @@ def select_burst_photos(
                     status_code=400,
                     detail=f'Paths not in burst group: {list(invalid)[:3]}',
                 )
+            keep_set -= sequence_members
 
             # Batch update burst lead status and mark as reviewed
             decided = group_paths if body.paths is None else group_paths & set(body.paths)
+            decided -= sequence_members
             keep_paths = list(keep_set)
             reject_paths = list(decided - keep_set)
             _mark_burst_reviewed(conn, keep_paths, reject_paths)
@@ -845,7 +875,7 @@ def get_similar_groups(
             page_groups = shuffled[offset:offset + per_page]
 
             # Batch-fetch all photos for this page in a single query
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
             photos_by_group = _fetch_similar_group_photos(conn, page_groups, vis_sql, vis_params)
 
             formatted = []
@@ -879,12 +909,13 @@ def select_similar_photos(
 
     Accepts the full list of group photo paths and keep paths directly from the
     client, avoiding an expensive recomputation of all similarity groups.
-    Non-kept photos are marked as is_rejected=1.
+    Non-kept photos are marked as is_rejected=1. A bracket or panorama frame in
+    ``paths`` is left untouched, as in ``select_burst_photos`` (issue #584).
     """
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
 
             group_paths = set(body.paths)
             keep_set = set(body.keep_paths)
@@ -902,6 +933,8 @@ def select_similar_photos(
                 f"SELECT path, sequence_kind FROM photos WHERE path IN ({{placeholders}}) AND {vis_sql}",
                 group_paths, after=vis_params,
             ))
+            group_paths -= sequence_members
+            keep_set -= sequence_members
 
             # Mark non-kept photos as rejected (per-user in multi-user mode, visibility-checked)
             reject_paths = list(group_paths - keep_set)
@@ -936,9 +969,9 @@ def select_similar_photos(
 
 # --- Unified Culling Groups ---
 
-def _enrich_burst_group(group):
-    """Add time_delta_seconds and a human-readable reason to a burst group."""
-    dates = [p.get('date_taken') for p in group['photos'] if p.get('date_taken')]
+def _burst_span(photos):
+    """The seconds between the first and the last photo of a burst, and the reason that states them."""
+    dates = [p.get('date_taken') for p in photos if p.get('date_taken')]
     time_delta_seconds = None
     reason = 'burst'
     if len(dates) >= 2:
@@ -951,6 +984,12 @@ def _enrich_burst_group(group):
                 reason = f'{time_delta_seconds}s burst'
             else:
                 reason = f'{round(time_delta_seconds / 60, 1)}m burst'
+    return time_delta_seconds, reason
+
+
+def _enrich_burst_group(group):
+    """Add time_delta_seconds and a human-readable reason to a burst group."""
+    time_delta_seconds, reason = _burst_span(group['photos'])
     return {
         'group_id': group['burst_id'],
         'type': 'burst',
@@ -969,6 +1008,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
     logical = _logical_burst_selection(conn, user_id, vis_sql, vis_params, exclude_rejected)
     if logical is not None:
         return conn.execute(f'SELECT COUNT(*) FROM ({logical.groups_sql})', logical.group_params).fetchone()[0]
+    vis_sql = _on_disk_culling_scope(conn, vis_sql)
     if exclude_rejected:
         from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
         row = conn.execute(
@@ -977,6 +1017,7 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
                     FROM {from_clause}
                     WHERE burst_group_id IS NOT NULL
                       AND burst_reviewed IS NOT 1
+                      AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL}
                       AND {vis_sql}
                       AND {is_rejected_col} = 0
                     GROUP BY burst_group_id
@@ -987,11 +1028,16 @@ def _count_unreviewed_burst_groups(conn, vis_sql, vis_params, exclude_rejected=F
         return row['cnt'] if row else 0
     else:
         row = conn.execute(
-            f"""SELECT COUNT(DISTINCT burst_group_id) as cnt
-                FROM photos
-                WHERE burst_group_id IS NOT NULL
-                  AND burst_reviewed IS NOT 1
-                  AND {vis_sql}""",
+            f"""SELECT COUNT(*) as cnt FROM (
+                    SELECT burst_group_id
+                    FROM photos
+                    WHERE burst_group_id IS NOT NULL
+                      AND {PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL}
+                      AND {vis_sql}
+                    GROUP BY burst_group_id
+                    HAVING COUNT(*) >= 2
+                       AND MAX(CASE WHEN burst_reviewed IS NOT 1 THEN 1 ELSE 0 END) = 1
+                )""",
             vis_params,
         ).fetchone()
         return row['cnt'] if row else 0
@@ -1054,9 +1100,11 @@ def _fetch_similar_group_photos(conn, groups, vis_sql="1=1", vis_params=None, ma
         photos = photos[:max_per_group]
         best = photos[0] if photos else None
         for pd in photos:
+            # Score before the wire coercion: a NULL is_blink is unknown and
+            # skips the blink term, it must not be scored as "eyes open".
+            pd['burst_score'] = round(_compute_burst_score(pd), 2)
             pd['is_blink'] = pd.get('is_blink') or 0
             pd['is_burst_lead'] = 0
-            pd['burst_score'] = round(_compute_burst_score(pd), 2)
             pd['cull_reason'] = _compute_cull_reason(pd, best)
         result[idx] = photos
     return result
@@ -1080,7 +1128,7 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
     )
     if not scenes:
         return []
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     max_per_group = max((s['count'] for s in scenes), default=1)
     photos_by_idx = _fetch_similar_group_photos(
         conn,
@@ -1090,15 +1138,21 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
     )
     groups = []
     for idx, scene in enumerate(scenes):
-        photos = photos_by_idx.get(idx, [])
-        if not photos:
+        # The Scenes page still shows a set's frames; only this culling feed
+        # leaves them out, since a set is culled whole in its own feed.
+        photos = [p for p in photos_by_idx.get(idx, [])
+                  if p.get('sequence_kind') not in KEEP_WHOLE_SET_KINDS]
+        # A scene left with one photo (by its set frames or rejected photos) is
+        # no choice at all, as in the burst feed.
+        if len(photos) < 2:
             continue
         present = {p['path'] for p in photos}
         best_path = scene['best_path'] if scene.get('best_path') in present else photos[0]['path']
         moment = scene.get('moment')
         reason = moment if (moment and moment != 'other') else f"{len(photos)} photos"
         groups.append({
-            'group_id': scene['scene_id'],
+            # A confirm splits the scenes again: the same first photo may then open a scene with other photos.
+            'group_id': culling_cursor.stable_group_id('scene', *sorted(present)),
             'type': 'scene',
             'reason': reason,
             'photos': photos,
@@ -1166,7 +1220,7 @@ def _count_unreviewed_similar_groups(conn, threshold, user_id, seed, exclude_rej
     all_groups = compute_similarity_groups(
         conn, threshold=threshold, user_id=user_id,
         album_id=album_id, date_from=date_from, date_to=date_to,
-        use_cache=use_cache, path_scope=path_scope,
+        use_cache=use_cache, path_scope=path_scope, exclude_rejected=exclude_rejected,
     )
     if exclude_rejected:
         all_groups = _filter_similar_groups(conn, all_groups, user_id)
@@ -1178,13 +1232,12 @@ def _count_unreviewed_similar_groups(conn, threshold, user_id, seed, exclude_rej
 
 
 def _fetch_unreviewed_similar_groups(conn, threshold, vis_sql, vis_params, seed, user_id,
-                                     page_groups=None, offset=0, exclude_rejected=False,
+                                     page_groups=None, exclude_rejected=False,
                                      max_per_group=20, album_id=None, date_from=None, date_to=None):
     """Fetch similar groups with photo data for a page slice.
 
     Args:
         page_groups: Pre-sliced list of groups to enrich. If None, fetches all.
-        offset: The global offset of the first group in page_groups (for group_id assignment).
         max_per_group: Photos fetched per group. The paginated UI feed keeps the
             default 20; auto-cull sizes it to the largest group so a >20-photo
             group is culled in full instead of leaving its worst photos untouched.
@@ -1193,6 +1246,7 @@ def _fetch_unreviewed_similar_groups(conn, threshold, vis_sql, vis_params, seed,
         all_groups = compute_similarity_groups(
             conn, threshold=threshold, user_id=user_id,
             album_id=album_id, date_from=date_from, date_to=date_to,
+            exclude_rejected=exclude_rejected,
         )
         if exclude_rejected:
             all_groups = _filter_similar_groups(conn, all_groups, user_id)
@@ -1201,7 +1255,6 @@ def _fetch_unreviewed_similar_groups(conn, threshold, vis_sql, vis_params, seed,
         shuffled = list(all_groups)
         random.Random(seed).shuffle(shuffled)
         page_groups = shuffled
-        offset = 0
 
     if not page_groups:
         return []
@@ -1222,7 +1275,8 @@ def _fetch_unreviewed_similar_groups(conn, threshold, vis_sql, vis_params, seed,
             best_path = photo_list[0]['path']
 
         results.append({
-            'group_id': offset + group_idx,
+            # Photos past ``max_per_group`` come back once the shown ones are confirmed: another group.
+            'group_id': culling_cursor.stable_group_id('similar', *sorted(group['paths'])),
             'type': 'similar',
             'reason': f'{sim_pct}% similar',
             'photos': photo_list,
@@ -1240,7 +1294,8 @@ def _fetch_lookalike_groups(conn, user_id, vis_sql, vis_params, *, album_id=None
     """Two-photo groups for ``group_by='lookalike'``, strongest match first.
 
     Each group carries the evidence behind it (``lookalike``: visual and hash similarity as 0-1,
-    seconds apart, same camera, the earlier keeper's path) so the client can say why two photos were put side by side.
+    seconds apart, same camera, the earlier keeper's path) so the client can say why two photos were put side by side,
+    and the ``confidence`` it is ranked by, which the feed takes out for its position.
     """
     from api.lookalike_pairs import compute_lookalike_pairs
     pairs = compute_lookalike_pairs(
@@ -1253,7 +1308,10 @@ def _fetch_lookalike_groups(conn, user_id, vis_sql, vis_params, *, album_id=None
     )
     for group, pair in zip(groups, pairs):
         group['type'] = 'lookalike'
+        # Two pairs can share one photo, so a pair is named by both.
+        group['group_id'] = culling_cursor.stable_group_id('lookalike', *sorted(pair['paths']))
         group['reason'] = f"{round(pair['visual'] * 100)}% alike"
+        group['confidence'] = pair['confidence']
         group['lookalike'] = {key: pair[key] for key in ('visual', 'hash', 'seconds_apart', 'same_camera', 'earlier_keeper')}
     return groups
 
@@ -1269,6 +1327,9 @@ _CULLING_GROUP_BY = ('all', 'burst', 'similar', 'scene', 'bracket',
 _CULLING_SORT_DESC = {'chronological': False}
 
 _CULLING_DIRECTIONS = ('', 'asc', 'desc')
+
+# Scenes stay chronological and look-alikes ranked by match strength, whatever `sort` says.
+_CULLING_OWN_ORDER = ('scene', 'lookalike')
 
 
 def _culling_sort_reverse(sort, direction):
@@ -1286,64 +1347,84 @@ def _culling_sort_reverse(sort, direction):
         return True
     return _CULLING_SORT_DESC.get(sort, True)
 
-# Memo of the fully-enriched + globally-sorted culling groups, keyed by the
-# request params that determine the set. Pagination over the same set then
-# reuses one enrichment instead of re-materializing + re-scoring every group on
-# every page. Invalidated on any confirm (the unreviewed set shrinks) and on every
-# reject / favorite write (`exclude_rejected` is part of the feed). The key also
-# carries the database's cross-process change token, including logical regrouping
-# and primary changes. Only unchanged computations enter the memo.
-_culling_groups_cache: dict = {}
+# The computed feeds, keyed by everything that shapes one (account, visibility,
+# scope, sort, the weights behind the scores). Computing a feed enriches and
+# ranks the whole undecided library, so its pages share one result.
+#
+# An entry is *fresh* while nothing was committed since its computation began:
+# it is then served as is. Every confirm commits, though, so a later page also
+# takes an older entry, which it re-checks against the current rows
+# (``_recheck_groups``) instead of recomputing the feed.
 _CULLING_GROUPS_CACHE_TTL = 45.0
-_CULLING_GROUPS_CACHE_MAX = 16
-# Handlers run on threadpool threads, so a GET can be computing the groups while
-# a confirm commits and invalidates. Each invalidation bumps the generation, and
-# a result is only stored when no invalidation ran since its computation began:
-# otherwise the GET would put back the set the confirm had just changed, and the
-# memo would serve it for the rest of its TTL.
+_CULLING_GROUPS_CURSOR_TTL = 30 * 60.0
+_CULLING_GROUPS_CACHE_MAX = 4
+
+
+class _ComputedFeed(NamedTuple):
+    ranked: list  # (Position, group) pairs in feed order
+    token: str
+    generation: int
+    computed_at: float
+
+
+_culling_groups_cache: 'OrderedDict[tuple, _ComputedFeed]' = OrderedDict()
+# Handlers run on threadpool threads, so a GET can be computing a feed while a
+# confirm commits and invalidates. The generation is read before computing: a
+# feed crossed by an invalidation is stored, but never fresh.
 _culling_groups_lock = threading.Lock()
 _culling_groups_generation = 0
 
 
 def _invalidate_culling_groups_cache():
-    """Drop the enriched culling-groups memo after a confirm changes the set."""
+    """A confirm, reject or favorite changed the feeds: no stored one is fresh any more.
+
+    They are kept, for the later pages of a feed that is being read.
+    """
     global _culling_groups_generation
     with _culling_groups_lock:
         _culling_groups_generation += 1
+
+
+def reset_culling_groups_cache():
+    """Forget every computed feed (tests: the store is process-global)."""
+    _invalidate_culling_groups_cache()
+    with _culling_groups_lock:
         _culling_groups_cache.clear()
 
 
 def _library_change_token():
-    """Capture before opening the reader, so replacement cannot cache an old handle.
+    """``(database path, change token)``, captured before opening the reader so that
+    a replaced database cannot be cached under the old handle's token.
 
-    A second observation before storage rejects computations crossed by any commit,
-    including the similarity helper's own best-effort cache write. Failed token
-    reads are unique misses. In-memory test databases simply cannot reuse the memo.
+    Failed token reads are unique misses. In-memory test databases simply cannot
+    reuse a computed feed.
     """
     from api import database
     from api.change_token import db_change_token
     return (str(database.DEFAULT_DB_PATH), db_change_token(database.DEFAULT_DB_PATH))
 
 
-def _cached_culling_groups(cache_key, now):
-    """``(groups or None, generation)``: the memoized set if still fresh, and the
-    generation a computation starting now must hand to ``_store_culling_groups``."""
+def _stored_culling_feed(cache_key, token):
+    """``(pairs or None, are they fresh, generation)``: None when too old even for a later page; a
+    computation starting now hands the generation to ``_store_culling_feed``."""
     with _culling_groups_lock:
-        cached = _culling_groups_cache.get(cache_key)
         generation = _culling_groups_generation
-    if cached is not None and now - cached[0] < _CULLING_GROUPS_CACHE_TTL:
-        return cached[1], generation
-    return None, generation
+        entry = _culling_groups_cache.get(cache_key)
+        if entry is not None:
+            _culling_groups_cache.move_to_end(cache_key)
+    age = time.time() - entry.computed_at if entry is not None else _CULLING_GROUPS_CURSOR_TTL
+    if age >= _CULLING_GROUPS_CURSOR_TTL:
+        return None, False, generation
+    fresh = entry.token == token and entry.generation == generation and age < _CULLING_GROUPS_CACHE_TTL
+    return entry.ranked, fresh, generation
 
 
-def _store_culling_groups(cache_key, now, groups, generation):
-    """Memoize ``groups`` unless the set was invalidated while they were computed."""
+def _store_culling_feed(cache_key, entry):
     with _culling_groups_lock:
-        if generation != _culling_groups_generation:
-            return
-        if len(_culling_groups_cache) >= _CULLING_GROUPS_CACHE_MAX:
-            _culling_groups_cache.clear()
-        _culling_groups_cache[cache_key] = (now, groups)
+        _culling_groups_cache[cache_key] = entry
+        _culling_groups_cache.move_to_end(cache_key)
+        while len(_culling_groups_cache) > _CULLING_GROUPS_CACHE_MAX:
+            _culling_groups_cache.popitem(last=False)
 
 
 def _category_comparison_needs(conn):
@@ -1390,6 +1471,31 @@ def _culling_sort_key(group, sort, cat_needs, default_need):
     return (gap,)
 
 
+def _culling_key_types(group_by, sort):
+    """The value types of a position's key, in the order ``_place_culling_group`` gives them."""
+    if group_by == 'lookalike':
+        return (culling_cursor.NUMBER,)
+    if group_by == 'scene' or sort in ('recent', 'chronological'):
+        return (str,)
+    return (culling_cursor.NUMBER,) * (2 if sort == 'needs_comparisons' else 1)
+
+
+def _place_culling_group(group, sort, seed, needs):
+    """The group's ``Position``. It rests on the photos shown, not on a burst or set number: a scan renumbers those."""
+    kind = group['type']
+    paths = sorted(p['path'] for p in group['photos'])
+    name = (kind, *(paths if kind == 'lookalike' else paths[:1]))
+    if kind == 'lookalike':
+        return culling_cursor.Position((-group.pop('confidence'),), (0, '', culling_cursor.digest(*name)))
+    if kind == 'scene':
+        return culling_cursor.Position((group.get('end') or '',), (0, '', culling_cursor.digest(*name)))
+    key = _culling_sort_key(group, sort, *(needs or ({}, 0)))
+    if kind == 'similar':
+        return culling_cursor.Position(key, (1, '', culling_cursor.digest(*name, seed)))
+    first_taken = min((p['date_taken'] for p in group['photos'] if p.get('date_taken')), default='')
+    return culling_cursor.Position(key, (0, first_taken, culling_cursor.digest(*name)))
+
+
 def _order_group_photos_by_capture(groups):
     """Re-order each group's photos into capture order, in place.
 
@@ -1429,8 +1535,8 @@ def api_culling_group_faces(
         return {'faces_by_path': {}, 'thresholds': thresholds}
 
     user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
             f"SELECT photo_path, id, face_index, bbox_x1, bbox_y1, bbox_x2, bbox_y2, "
@@ -1556,11 +1662,11 @@ def api_culling_group_subjects(
         return {'subjects_by_path': {}}
 
     user_id = user.user_id if user else None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         rows = list(select_in_chunks(
             conn,
-            f"SELECT path, thumbnail, subject_bbox, subject_sharpness, subject_prominence "
+            f"SELECT path, {thumbnail_sql()} AS thumbnail, subject_bbox, subject_sharpness, subject_prominence "
             f"FROM photos WHERE path IN ({{placeholders}}) AND {vis_sql}",
             paths, after=vis_params,
         ))
@@ -1609,9 +1715,151 @@ def api_culling_group_subjects(
     return {'subjects_by_path': subjects_by_path}
 
 
+def _compute_culling_feed(conn, group_by, authorization_sql, vis_params, user_id, *, album_id, date_from, date_to,
+                          sort, reverse, similarity_threshold, seed, exclude_rejected, needs):
+    """The whole feed as ``(Position, group)`` pairs, in the order it is read."""
+    vis_sql = _on_disk_culling_scope(conn, authorization_sql)
+    scope = {'album_id': album_id, 'date_from': date_from, 'date_to': date_to}
+    if group_by == 'scene':
+        groups = _fetch_scene_groups(conn, user_id=user_id, exclude_rejected=exclude_rejected, **scope)
+    elif group_by == 'lookalike':
+        groups = _fetch_lookalike_groups(conn, user_id, vis_sql, vis_params, **scope)
+    # Brackets and panoramas are each their own granularity, and never merged
+    # into `all`: their frames were shot to be combined, not to compete, so the
+    # whole point is to see them apart from the bursts they would otherwise be
+    # read as. Plain and HDR sweeps stay apart too -- they are culled with
+    # different expectations.
+    elif group_by == BRACKET_KIND:
+        groups = _fetch_bracket_groups(conn, user_id, vis_sql, vis_params, exclude_rejected=exclude_rejected, **scope)
+    elif group_by in KEEP_WHOLE_SET_KINDS:
+        groups = _fetch_panorama_groups(conn, user_id, group_by, vis_sql, vis_params,
+                                        exclude_rejected=exclude_rejected, **scope)
+    else:
+        groups = []
+        if group_by in ('all', 'burst'):
+            groups += _fetch_unreviewed_burst_groups(
+                conn, authorization_sql, vis_params, page=None, per_page=None,
+                exclude_rejected=exclude_rejected, user_id=user_id, **scope)
+        if group_by in ('all', 'similar'):
+            _, similar_shuffled = _count_unreviewed_similar_groups(
+                conn, similarity_threshold, user_id, seed, exclude_rejected=exclude_rejected, **scope)
+            if similar_shuffled:
+                groups += _fetch_unreviewed_similar_groups(
+                    conn, similarity_threshold, vis_sql, vis_params, seed, user_id,
+                    page_groups=similar_shuffled, exclude_rejected=exclude_rejected, **scope)
+    ranked = [(_place_culling_group(group, sort, seed, needs), group) for group in groups]
+    culling_cursor.rank(ranked, reverse)
+    if sort == 'chronological' and group_by not in _CULLING_OWN_ORDER:
+        _order_group_photos_by_capture(groups)
+    return ranked
+
+
+def _photos_now(conn, paths, user_id, vis_sql, vis_params, album_id):
+    """What the feeds' rules read of these photos, by path; one the caller may not
+    see, whose file is gone or that left the album is absent."""
+    from_clause, from_params = get_photos_from_clause(user_id)
+    marks = get_preference_columns(user_id)
+    album_sql, album_params = album_filter_clause(album_id)
+    rows = select_in_chunks(
+        conn,
+        f"""SELECT photos.path, burst_group_id, burst_reviewed, similarity_reviewed,
+                   sequence_kind, sequence_group_id, category, {HIDE_BURSTS_SQL} AS heads_burst,
+                   {marks['is_rejected']} AS is_rejected, {marks['is_kept']} AS is_kept,
+                   {marks['is_favorite']} AS is_favorite, {marks['star_rating']} AS star_rating
+            FROM {from_clause}
+            WHERE photos.path IN ({{placeholders}}) AND {vis_sql} AND {album_sql}""",
+        paths, before=from_params, after=[*vis_params, *album_params])
+    return {row['path']: row for row in rows}
+
+
+def _still_in_group(row, kind, lone, exclude_rejected):
+    if row['is_rejected'] and (exclude_rejected or kind == 'lookalike'):
+        return False
+    if kind not in KEEP_WHOLE_SET_KINDS and row['sequence_kind'] in KEEP_WHOLE_SET_KINDS:
+        return False
+    return kind != 'similar' or (
+        not row['similarity_reviewed'] and bool(row['heads_burst'] or row['path'] in lone))
+
+
+def _is_settled(rows, kind, exclude_rejected):
+    from api.lookalike_pairs import is_decided, share_a_burst
+    if kind == 'burst':
+        return sum(not row['burst_reviewed'] for row in rows) < (2 if exclude_rejected else 1)
+    if kind == 'lookalike':
+        return share_a_burst(*rows) or all(
+            is_decided(row['similarity_reviewed'] or row['burst_reviewed'],
+                       row['is_kept'], row['is_favorite'], row['star_rating']) for row in rows)
+    return False
+
+
+def _without_departed(group, rows):
+    """``group`` holding only the photos of ``rows``, with what its builder derives from them."""
+    kind = group['type']
+    left = {row['path'] for row in rows}
+    photos = [p for p in group['photos'] if p['path'] in left]
+    shrunk = {**group, 'count': group['count'] - (len(group['photos']) - len(photos))}
+    if kind in KEEP_WHOLE_SET_KINDS:
+        shrunk['reason'] = _set_reason(kind, photos)
+        best = _set_representative(kind, photos)
+    else:
+        score = 'aggregate' if kind == 'similar' else 'burst_score'
+        best = next((p for p in photos if p['path'] == group['best_path']), None) or max(
+            photos, key=lambda p: p.get(score) or 0)
+        if kind == 'burst':
+            shrunk['time_delta_seconds'], shrunk['reason'] = _burst_span(photos)
+    return {**shrunk, 'best_path': best['path'],
+            'category': _dominant_category([dict(row) for row in rows], best['path']),
+            'photos': [{**p, 'cull_reason': _compute_cull_reason(p, best)} if 'cull_reason' in p else p for p in photos]}
+
+
+def _recheck_groups(conn, batch, user_id, vis_sql, vis_params, *, album_id, date_from, date_to, exclude_rejected):
+    """The pairs of ``batch``, computed before some commits, that are still to decide.
+
+    Applies the builders' rules to the current rows: a photo that left its group is dropped, and with it
+    a group that is decided or no choice any more. A photo that joined a group since shows once the feed is
+    computed again. None when a scan renumbered a burst or a set: the whole feed is out of date.
+    """
+    now = _photos_now(conn, {p['path'] for _, group in batch for p in group['photos']},
+                      user_id, vis_sql, vis_params, album_id)
+    # A frame behind its burst's lead is a similarity candidate only while no other frame of the burst is.
+    behind_lead = [p['path'] for _, group in batch if group['type'] == 'similar'
+                   for p in group['photos'] if p['path'] in now and not now[p['path']]['heads_burst']]
+    lone = set()
+    if behind_lead:
+        lone_sql, lone_params = _lone_in_burst_sql(conn, None, user_id, album_id, date_from, date_to, exclude_rejected)
+        lone = {row['path'] for row in select_in_chunks(
+            conn, f"SELECT path FROM photos WHERE path IN ({{placeholders}}) AND {lone_sql}", behind_lead, after=lone_params)}
+    current = []
+    for position, group in batch:
+        kind = group['type']
+        rows = [now[p['path']] for p in group['photos'] if p['path'] in now]
+        if kind == 'burst' and any(row['burst_group_id'] != group['group_id'] for row in rows):
+            return None
+        if kind in KEEP_WHOLE_SET_KINDS and any(
+                (row['sequence_kind'], row['sequence_group_id']) != (kind, group['group_id']) for row in rows):
+            return None
+        rows = [row for row in rows if _still_in_group(row, kind, lone, exclude_rejected)]
+        if len(rows) < 2 or _is_settled(rows, kind, exclude_rejected):
+            continue
+        current.append((position, group if len(rows) == len(group['photos']) else _without_departed(group, rows)))
+    return current
+
+
+def _recheck_from(conn, ranked, start, wanted, *args, **scope):
+    """Up to ``wanted`` pairs of ``ranked`` from ``start`` on that are still to decide; None as ``_recheck_groups``."""
+    found = []
+    while len(found) < wanted and start < len(ranked):
+        batch = _recheck_groups(conn, ranked[start:start + wanted], *args, **scope)
+        if batch is None:
+            return None
+        found += batch
+        start += wanted
+    return found[:wanted]
+
+
 @router.get("/api/culling-groups", response_model=CullingGroupsResponse, response_model_exclude_unset=True)
 def api_culling_groups(
-    page: int = Query(1, ge=1),
+    cursor: str = Query(''),
     per_page: int = Query(20, ge=1, le=100),
     similarity_threshold: float = Query(0.85, ge=0.5, le=1.0),
     seed: int = Query(0),
@@ -1637,6 +1885,12 @@ def api_culling_groups(
     Each group includes a `type` field ("burst" | "similar" | "scene") and a
     human-readable `reason`. Optionally scoped to an album and/or an EXIF
     capture-time window (used by "Cull this scene").
+
+    `cursor` is empty for the first page, then the previous page's `next_cursor`
+    with the same parameters (400 otherwise); `next_cursor` is null at the end.
+    Confirming groups between two pages skips none, unless the list had to be
+    computed again: a group can then have moved before the cursor, so read once
+    more from the start.
     """
     if sort not in _CULLING_SORTS:
         sort = 'easiest'
@@ -1645,132 +1899,74 @@ def api_culling_groups(
     if group_by not in _CULLING_GROUP_BY:
         group_by = 'all'
     date_from, date_to = window_or_400(date_from, date_to)
-    library_token = _library_change_token() if group_by != 'scene' else None
+    # Look-alikes ignores the threshold, seed, sort, direction and rejected
+    # toggle, so they stay out of its key: varying them must not recompute it.
+    feed = (group_by, album_id, date_from, date_to,
+            *(() if group_by == 'lookalike' else (similarity_threshold, seed, sort, direction, exclude_rejected)))
+    feed_digest = culling_cursor.digest(*feed)
+    by_needs = sort == 'needs_comparisons' and group_by not in _CULLING_OWN_ORDER
+    reverse = group_by not in _CULLING_OWN_ORDER and _culling_sort_reverse(sort, direction)
+    after, needs = None, None
+    if cursor:
+        try:
+            after, needs = culling_cursor.decode(cursor, feed_digest, _culling_key_types(group_by, sort), by_needs)
+        except culling_cursor.InvalidCursor as ex:
+            raise HTTPException(status_code=400, detail='Invalid cursor') from ex
+    library, token = _library_change_token()
     with get_db() as conn:
         try:
             user_id = user.user_id if user else None
-            vis_sql, vis_params = get_visibility_clause(user_id)
+            authorization_sql, vis_params = get_visibility_clause(user_id)
+            vis_sql = _on_disk_culling_scope(conn, authorization_sql)
 
             if album_id is not None:
                 from api.routers.albums import _check_album_access
                 _check_album_access(conn, album_id, user_id)
 
-            if group_by == 'scene':
-                # Scenes carry their own stats_cache; bypass the burst/similar memo
-                # and stay chronological (sort is ignored for this mode).
-                all_groups = _fetch_scene_groups(
-                    conn, user_id=user_id, album_id=album_id,
-                    date_from=date_from, date_to=date_to, exclude_rejected=exclude_rejected,
-                )
-            else:
-                # Enriching + globally sorting the whole unreviewed set is identical
-                # across pages, so memo it and let pagination reuse one enrichment
-                # instead of re-materializing + re-scoring every group per page.
-                # Look-alikes ignores the threshold, seed, sort, direction and rejected
-                # toggle, so they stay out of its key: varying them must not recompute it.
-                varying = ((None,) * 5 if group_by == 'lookalike'
-                           else (similarity_threshold, seed, sort, direction, exclude_rejected))
-                cache_key = (*varying,
-                             user_id, album_id, date_from, date_to, group_by,
-                             vis_sql, tuple(vis_params), is_multi_user_enabled(), library_token,
-                             _get_burst_weights(), _get_face_thresholds(),
-                             tuple(sorted(_get_similarity_config().items())))
-                now = time.time()
-                cached_groups, generation = _cached_culling_groups(cache_key, now)
-                if cached_groups is not None:
-                    all_groups = cached_groups
-                elif group_by in _KEEP_WHOLE_KINDS:
-                    # Brackets and panoramas are each their own granularity, and
-                    # never merged into `all`: their frames were shot to be
-                    # combined, not to compete, so the whole point is to see them
-                    # apart from the bursts they would otherwise be read as. Plain
-                    # and HDR sweeps stay apart too -- they are culled with
-                    # different expectations. Everything after the fetch is shared,
-                    # so it is written once rather than per kind.
-                    if group_by == BRACKET_KIND:
-                        all_groups = _fetch_bracket_groups(
-                            conn, user_id, vis_sql, vis_params, album_id=album_id,
-                            date_from=date_from, date_to=date_to,
-                            exclude_rejected=exclude_rejected,
-                        )
-                    else:
-                        all_groups = _fetch_panorama_groups(
-                            conn, user_id, group_by, vis_sql, vis_params, album_id=album_id,
-                            date_from=date_from, date_to=date_to,
-                            exclude_rejected=exclude_rejected,
-                        )
-                    cat_needs, default_need = ({}, 0)
-                    if sort == 'needs_comparisons':
-                        cat_needs, default_need = _category_comparison_needs(conn)
-                    all_groups.sort(key=lambda g: _culling_sort_key(g, sort, cat_needs, default_need),
-                                    reverse=_culling_sort_reverse(sort, direction))
-                    if sort == 'chronological':
-                        _order_group_photos_by_capture(all_groups)
-                    if library_token == _library_change_token():
-                        _store_culling_groups(cache_key, now, all_groups, generation)
-                elif group_by == 'lookalike':
-                    # Ranked by match strength, so `sort` is ignored (as for scenes).
-                    all_groups = _fetch_lookalike_groups(
-                        conn, user_id, vis_sql, vis_params, album_id=album_id,
-                        date_from=date_from, date_to=date_to)
-                    if library_token == _library_change_token():
-                        _store_culling_groups(cache_key, now, all_groups, generation)
-                else:
-                    burst_groups = []
-                    if group_by in ('all', 'burst'):
-                        burst_groups = _fetch_unreviewed_burst_groups(
-                            conn, vis_sql, vis_params,
-                            page=None, per_page=None,
-                            exclude_rejected=exclude_rejected, user_id=user_id,
-                            album_id=album_id, date_from=date_from, date_to=date_to,
-                        )
-                    similar_groups = []
-                    if group_by in ('all', 'similar'):
-                        _, similar_shuffled = _count_unreviewed_similar_groups(
-                            conn, similarity_threshold, user_id, seed, exclude_rejected=exclude_rejected,
-                            album_id=album_id, date_from=date_from, date_to=date_to,
-                        )
-                        if similar_shuffled:
-                            similar_groups = _fetch_unreviewed_similar_groups(
-                                conn, similarity_threshold, vis_sql, vis_params, seed, user_id,
-                                page_groups=similar_shuffled, offset=0,
-                                exclude_rejected=exclude_rejected,
-                                album_id=album_id, date_from=date_from, date_to=date_to,
-                            )
-                            # Keep similar IDs distinct from burst IDs only when both
-                            # feeds are present; the type suffix the client appends
-                            # ('<id>_<type>') already disambiguates the rest.
-                            if burst_groups:
-                                for g in similar_groups:
-                                    g['group_id'] += len(burst_groups)
+            if by_needs and needs is None:
+                needs = _category_comparison_needs(conn)
+            cache_key = (*feed, user_id, vis_sql, tuple(vis_params), is_multi_user_enabled(), library,
+                         _get_burst_weights(), _get_face_thresholds(),
+                         tuple(sorted(_get_similarity_config().items())),
+                         needs and (tuple(sorted(needs[0].items())), needs[1]))
 
-                    all_groups = burst_groups + similar_groups
+            scope = {'album_id': album_id, 'date_from': date_from, 'date_to': date_to, 'exclude_rejected': exclude_rejected}
 
-                    cat_needs, default_need = ({}, 0)
-                    if sort == 'needs_comparisons':
-                        cat_needs, default_need = _category_comparison_needs(conn)
-                    all_groups.sort(key=lambda g: _culling_sort_key(g, sort, cat_needs, default_need),
-                                    reverse=_culling_sort_reverse(sort, direction))
-                    if sort == 'chronological':
-                        _order_group_photos_by_capture(all_groups)
-
-                    if library_token == _library_change_token():
-                        _store_culling_groups(cache_key, now, all_groups, generation)
-
-            total_groups = len(all_groups)
-            total_pages, offset = paginate(total_groups, page, per_page)
-            # Request-local annotations must not mutate photos shared by cached pages
+            # One group more than the page tells whether another page follows.
+            wanted = per_page + 1
+            following = None
+            ranked, fresh, generation = _stored_culling_feed(cache_key, token)
+            if ranked is not None and not fresh:
+                # Logical photos are grouped through tables the re-check does not read.
+                from api.logical_culling import has_groups
+                if after is not None and not has_groups(conn):
+                    following = _recheck_from(conn, ranked, culling_cursor.first_after(ranked, after, reverse), wanted,
+                                              user_id, vis_sql, vis_params, **scope)
+                if following is None:
+                    ranked = None
+            if ranked is None:
+                ranked = _compute_culling_feed(
+                    conn, group_by, authorization_sql, vis_params, user_id, sort=sort, reverse=reverse,
+                    similarity_threshold=similarity_threshold, seed=seed, needs=needs, **scope)
+                # compute_scenes has its own cache.
+                if group_by != 'scene':
+                    _store_culling_feed(cache_key, _ComputedFeed(ranked, token, generation, time.time()))
+            if following is None:
+                start = culling_cursor.first_after(ranked, after, reverse)
+                following = ranked[start:start + wanted]
+            shown = following[:per_page]
+            # Request-local annotations must not mutate photos shared by other pages
             # or another reader. Copy only this page, not the full enriched library.
-            page_groups = deepcopy(all_groups[offset:offset + per_page])
+            page_groups = deepcopy([group for _, group in shown])
             attach_keeper_probs(conn, page_groups, user_id)
             attach_user_marks(conn, page_groups, user_id)
 
             return {
                 'groups': page_groups,
-                'total_groups': total_groups,
-                'page': page,
+                'total_groups': len(ranked),
                 'per_page': per_page,
-                'total_pages': total_pages,
+                'next_cursor': (culling_cursor.encode(shown[-1][0], feed_digest, needs)
+                                if len(following) > per_page else None),
             }
         except sqlite3.Error:
             logger.exception("Failed to fetch culling groups")
@@ -1798,7 +1994,7 @@ def keeper_hints(
             return {}
         from optimization.keeper_head import keeper_probs_for_group
         optimizer = _keeper_optimizer()
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         req = {
             r['path']: r['burst_group_id']
             for r in select_in_chunks(
@@ -1860,8 +2056,8 @@ def _keep_whole_kind_for(paths, user_id):
     paths = [p for p in (paths or []) if p]
     if not paths:
         return None
-    vis_sql, vis_params = get_visibility_clause(user_id)
     with get_db() as conn:
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         kinds = {
             row['sequence_kind'] for row in select_in_chunks(
                 conn,
@@ -1869,17 +2065,14 @@ def _keep_whole_kind_for(paths, user_id):
                 paths, after=vis_params,
             )
         }
-    # Unmixed, exactly as `_group_sequence_kind` requires: a burst that merely
-    # contains a panorama frame is still a set of competing takes for its
-    # ordinary members, so it does not get the full no-pairs treatment this
-    # function grants an unmixed set. The panorama frame itself is still
-    # protected -- every feed that calls `record_culling_pairs` (burst,
-    # similar, scene) filters `_KEEP_WHOLE_KINDS` members out via
-    # `_sequence_members` first, regardless of what this function returns.
+    # Unmixed, exactly as `_group_sequence_kind` requires: a body that mixes a
+    # set's frames with ordinary ones goes to its own feed's confirm, which
+    # decides the ordinary members only -- burst, similar and scene all drop
+    # `_sequence_members` from the decision (issue #584) and from the pairs.
     if len(kinds) != 1:
         return None
     kind = kinds.pop()
-    return kind if kind in _KEEP_WHOLE_KINDS else None
+    return kind if kind in KEEP_WHOLE_SET_KINDS else None
 
 
 def _confirm_sequence_group(body, user, kind):
@@ -1905,7 +2098,7 @@ def _confirm_sequence_group(body, user, kind):
         raise HTTPException(status_code=400, detail=f'paths is required for a {kind} group')
     keep = set(body.keep_paths or [])
     with get_db() as conn:
-        vis_sql, vis_params = get_visibility_clause(user_id)
+        vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
         placeholders = ','.join('?' * len(paths))
         in_set = {
             r['path'] for r in conn.execute(
@@ -1950,7 +2143,7 @@ def confirm_culling_group(
     # A declared sequence kind still routes on its own, so a set reached through
     # its own granularity keeps the existing "paths outside the set are skipped"
     # behaviour. The label is consulted only for the feeds that do NOT name one.
-    keep_whole = (body.type if body.type in _KEEP_WHOLE_KINDS
+    keep_whole = (body.type if body.type in KEEP_WHOLE_SET_KINDS
                   else _keep_whole_kind_for(body.paths, user_id))
     if keep_whole is not None:
         return _confirm_sequence_group(body, user, keep_whole)
@@ -1993,14 +2186,13 @@ _AUTO_CULL_TYPE_ORDER = {'bracket': -1, 'burst': 0, 'similar': 1, 'scene': 2}
 
 def _get_auto_cull_config():
     """auto_cull settings from scoring_config.json (with safe defaults)."""
-    try:
-        from api.config import _FULL_CONFIG
-        ac = _FULL_CONFIG.get('auto_cull', {}) or {}
-    except (ImportError, AttributeError):
-        ac = {}
+    # The import lives at module level: a local import whose ImportError
+    # fallback calls that very helper would raise UnboundLocalError instead of
+    # falling back (the trap c29a70534 fixed in scenes.py).
+    ac = _FULL_CONFIG.get('auto_cull', {}) or {}
     return {
-        'default_strictness': int(ac.get('default_strictness', 50)),
-        'highlights_min': float(ac.get('highlights_min', 8.0)),
+        'default_strictness': int(config_number(ac, 'default_strictness', default=50, name='auto_cull.default_strictness')),
+        'highlights_min': config_number(ac, 'highlights_min', default=8.0, name='auto_cull.highlights_min'),
     }
 
 
@@ -2055,6 +2247,43 @@ def _bracket_keep_split(photos):
     return ranked[:1], ranked[1:]
 
 
+def _set_representative(kind, photos):
+    """A bracket's base exposure, or the middle frame of a sweep in capture order."""
+    if kind == BRACKET_KIND:
+        return _bracket_keep_split(photos)[0][0]
+    return sorted(photos, key=lambda p: (p.get('date_taken') or '', p['path']))[len(photos) // 2]
+
+
+def _set_reason(kind, photos):
+    if kind != BRACKET_KIND:
+        return f'{len(photos)} frames'
+    offsets = [p.get('sequence_ev_offset') or 0 for p in photos]
+    return f'{len(photos)} frames, {max(offsets) - min(offsets):g} EV span'
+
+
+def _set_groups(kind, rows):
+    """The culling groups of one kind of set, from rows ordered by set."""
+    groups = []
+    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
+        photos = [dict(m) for m in members]
+        if len(photos) < 2:
+            continue
+        for photo in photos:
+            photo['burst_score'] = round(_compute_burst_score(photo), 2)
+        best_path = _set_representative(kind, photos)['path']
+        groups.append({
+            'group_id': seq_id,
+            'type': kind,
+            'reason': _set_reason(kind, photos),
+            'photos': photos,
+            'best_path': best_path,
+            'count': len(photos),
+            'category': _dominant_category(photos, best_path),
+            'sequence_kind': kind,
+        })
+    return groups
+
+
 def _fetch_bracket_groups(conn, user_id, vis_sql, vis_params, album_id=None,
                           date_from=None, date_to=None, exclude_rejected=True,
                           redundant_only=False):
@@ -2090,26 +2319,7 @@ def _fetch_bracket_groups(conn, user_id, vis_sql, vis_params, album_id=None,
         from_params + [BRACKET_KIND] + vis_params + scope_params + redundant_params,
     ).fetchall()
 
-    groups = []
-    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
-        photos = [dict(m) for m in members]
-        if len(photos) < 2:
-            continue
-        for photo in photos:
-            photo['burst_score'] = round(_compute_burst_score(photo), 2)
-        offsets = [p.get('sequence_ev_offset') or 0 for p in photos]
-        span = max(offsets) - min(offsets)
-        groups.append({
-            'group_id': seq_id,
-            'type': 'bracket',
-            'reason': f'{len(photos)} frames, {span:g} EV span',
-            'photos': photos,
-            'best_path': photos[0]['path'],
-            'count': len(photos),
-            'category': _dominant_category(photos, photos[0]['path']),
-            'sequence_kind': BRACKET_KIND,
-        })
-    return groups
+    return _set_groups(BRACKET_KIND, rows)
 
 
 def _fetch_panorama_groups(conn, user_id, kind, vis_sql, vis_params, album_id=None,
@@ -2132,24 +2342,7 @@ def _fetch_panorama_groups(conn, user_id, kind, vis_sql, vis_params, album_id=No
         from_params + [kind] + vis_params + scope_params,
     ).fetchall()
 
-    groups = []
-    for seq_id, members in groupby(rows, key=lambda r: r['sequence_group_id']):
-        photos = [dict(m) for m in members]
-        if len(photos) < 2:
-            continue
-        for photo in photos:
-            photo['burst_score'] = round(_compute_burst_score(photo), 2)
-        groups.append({
-            'group_id': seq_id,
-            'type': kind,
-            'reason': f'{len(photos)} frames',
-            'photos': photos,
-            'best_path': photos[len(photos) // 2]['path'],
-            'count': len(photos),
-            'category': _dominant_category(photos, photos[len(photos) // 2]['path']),
-            'sequence_kind': kind,
-        })
-    return groups
+    return _set_groups(kind, rows)
 
 
 def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date_to, *,
@@ -2164,7 +2357,8 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
     ``use_cache=False`` keeps the similar/scene computation from writing
     ``stats_cache``; ``path_scope`` confines their candidates in SQL.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    authorization_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql = _on_disk_culling_scope(conn, authorization_sql)
     if group_by == 'scene':
         groups = _fetch_scene_groups(
             conn, user_id=user_id, album_id=album_id,
@@ -2175,7 +2369,7 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
         groups = []
         if group_by in ('all', 'burst'):
             groups += _fetch_unreviewed_burst_groups(
-                conn, vis_sql, vis_params, page=None, per_page=None,
+                conn, authorization_sql, vis_params, page=None, per_page=None,
                 exclude_rejected=False, user_id=user_id,
                 album_id=album_id, date_from=date_from, date_to=date_to,
             )
@@ -2195,7 +2389,7 @@ def _collect_auto_cull_groups(conn, user_id, group_by, album_id, date_from, date
                 max_per_group = max((g['count'] for g in similar_shuffled), default=1)
                 groups += _fetch_unreviewed_similar_groups(
                     conn, threshold, vis_sql, vis_params, seed=0, user_id=user_id,
-                    page_groups=similar_shuffled, offset=0,
+                    page_groups=similar_shuffled,
                     exclude_rejected=False, max_per_group=max_per_group,
                     album_id=album_id, date_from=date_from, date_to=date_to,
                 )
@@ -2215,13 +2409,13 @@ def _apply_auto_cull_group(conn, group, keep_paths, reject_paths, user_id, vis_s
     whole sweep.
 
     The ``keep_whole`` early return below tests the GROUP's kind, which is
-    ``None`` for a MIXED group (see ``_group_sequence_kind``) -- so it cannot be
-    the only guard. The per-frame ``_sequence_members`` filter is what catches a
-    scene holding a panorama alongside ordinary frames. Returns the number of
-    comparison pairs inserted.
+    ``None`` for a MIXED group (see ``_group_sequence_kind``). The feeds no
+    longer build one (issue #584), and the per-frame ``_sequence_members``
+    filter in ``record_culling_decision`` stays as the backstop should one ever
+    reach here. Returns the number of comparison pairs inserted.
     """
     gtype = group['type']
-    keep_whole = group.get('sequence_kind') in _KEEP_WHOLE_KINDS
+    keep_whole = group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS
     if gtype == 'burst':
         _mark_burst_reviewed(conn, keep_paths, reject_paths)
     elif gtype == 'similar':
@@ -2362,7 +2556,7 @@ def _query_shoot_type_evidence(conn, user_id, album_id, date_from, date_to):
     from ``_shoot_type_evidence`` so its cache wrapper has one single, named
     call to skip on a cache hit.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     album_sql, album_params = album_filter_clause(album_id)
     window_clauses, window_params = time_window_clauses(date_from, date_to)
     where_sql = f"{vis_sql} AND {album_sql}" + "".join(f" AND {c}" for c in window_clauses)
@@ -2399,7 +2593,7 @@ def _shoot_type_evidence(conn, user_id, album_id, date_from, date_to):
     nothing but the scope string itself — which is precisely what an anonymous
     caller on a locked install must not be able to write at will.
     """
-    vis_sql, _ = get_visibility_clause(user_id)
+    vis_sql, _ = _culling_visibility_clause(conn, user_id)
     if vis_sql == NO_VISIBILITY_SQL:
         return []
 
@@ -2656,7 +2850,7 @@ def _plan_group_name(entry):
 
 
 def _plan_keeps_whole(entry):
-    return entry['group'].get('sequence_kind') in _KEEP_WHOLE_KINDS
+    return entry['group'].get('sequence_kind') in KEEP_WHOLE_SET_KINDS
 
 
 def _plan_auto_cull_groups(groups, decided, strictness, min_keep):
@@ -2669,7 +2863,7 @@ def _plan_auto_cull_groups(groups, decided, strictness, min_keep):
             continue
         if group['type'] == 'bracket':
             keep, reject = _bracket_keep_split(photos)
-        elif group.get('sequence_kind') in _KEEP_WHOLE_KINDS:
+        elif group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS:
             # Reached through the `all`/`burst` feed, where a sweep is
             # still burst-grouped and arrives typed 'burst'. Judging it
             # on `type` alone auto-rejected every frame but the
@@ -2885,7 +3079,7 @@ def _confine_groups_to_scope(groups, path_scope):
             continue
         if len(inside) == len(photos):
             confined.append(group)
-        elif group['type'] == 'burst' or group.get('sequence_kind') in _KEEP_WHOLE_KINDS:
+        elif group['type'] == 'burst' or group.get('sequence_kind') in KEEP_WHOLE_SET_KINDS:
             spanning_skipped += 1
         elif len(inside) >= 2:
             confined.append({**group, 'photos': inside})
@@ -2926,7 +3120,7 @@ def run_auto_cull(conn, db_path, user_id, *, group_by, strictness, min_keep,
     if not dry_run and not conn.in_transaction:
         conn.execute('BEGIN IMMEDIATE')
     cfg = _get_auto_cull_config()
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     if album_id is not None:
         from api.routers.albums import _check_album_access
         _check_album_access(conn, album_id, user_id)
@@ -3287,7 +3481,7 @@ def reject_standalone_below(conn, user_id, scope, min_score, exclude_paths, dry_
         from_clause, from_params = logical.sql, logical.params
         is_rejected_col = 'photos.is_rejected'
         prefs = {field: f'photos.{field}' for field in prefs}
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     per_user = bool(user_id and is_multi_user_enabled())
     # A released read-only schema predating Keep cannot hold Keep decisions.
@@ -3350,7 +3544,7 @@ def list_keeper_paths(conn, user_id, scope, exclude_paths=()):
     database does not reflect them yet; after an apply it is empty.
     """
     from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     rows = conn.execute(
         f"""SELECT photos.path FROM {from_clause}
@@ -3365,7 +3559,7 @@ def list_keeper_paths(conn, user_id, scope, exclude_paths=()):
 def list_rejected_paths(conn, user_id, scope):
     """Every visible photo in ``scope`` the user has rejected."""
     from_clause, from_params, is_rejected_col = _rejected_clause(user_id)
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     scope_fragment, scope_params = path_scope_sql(scope, 'photos.path')
     rows = conn.execute(
         f"""SELECT photos.path FROM {from_clause}
@@ -3381,7 +3575,7 @@ def _visible_paths_or_404(conn, paths, user_id):
     Resolved before any write, so a forged path list can never reach a photo
     outside the caller's directory scope.
     """
-    vis_sql, vis_params = get_visibility_clause(user_id)
+    vis_sql, vis_params = _culling_visibility_clause(conn, user_id)
     placeholders = ','.join('?' * len(paths))
     visible = [
         row['path'] for row in conn.execute(
@@ -3418,8 +3612,8 @@ def override_sequence_group(
     moving subject are the same measurement, so a residual error rate is
     inherent and this is how it is corrected. The correction lands in
     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-    clears and rewrites ``photos.sequence_*`` at the start of every run and
-    would erase it.
+    makes ``photos.sequence_*`` match its own result on every run and would
+    erase it.
 
     A forced ``bracket`` is gated here on the same ladder rule the detection
     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs

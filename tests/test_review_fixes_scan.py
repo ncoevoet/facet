@@ -287,7 +287,7 @@ class TestPermissiveDetectorDefaults:
 
 DEFAULT_UPGRADE_FLAGS = [
     "--extract-gps", "--detect-duplicates", "--recompute-iqa", "--recompute-saliency",
-    "--recompute-composition-cpu", "--recompute-burst", "--detect-sequences",
+    "--backfill-composition", "--recompute-burst", "--detect-sequences",
     "--recompute-blinks", "--recompute-eyes-expression", "--recompute-face-signals",
     "--recompute-average",
 ]
@@ -363,7 +363,8 @@ class TestEmptyPassExit:
         db_path = str(tmp_path / "scan.db")
         init_database(db_path)
         monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
-        monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
+        monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
         monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
         monkeypatch.setattr("processing.multi_pass.run_single_pass",
                             lambda paths, name, scorer, mm: processed)

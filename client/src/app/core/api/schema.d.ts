@@ -134,6 +134,10 @@ export interface paths {
          *     context instead of being left unscored (see
          *     ``_clear_album_context_overrides``).
          *
+         *     Removing the stored cover of a manual album promotes its first remaining
+         *     member, or clears the cover when the album is empty. An explicit cover
+         *     outside the album is not affected by a request to remove a non-member.
+         *
          *     A no-op for smart albums: ``album_photos`` carries no rows for them (their
          *     membership is resolved live from ``smart_filter_json``), so there is
          *     nothing to remove — and the removed photos would typically still be
@@ -454,13 +458,12 @@ export interface paths {
          *     Sets is_burst_lead=1 for kept photos, is_rejected=1 for non-kept,
          *     and burst_reviewed=1 for all photos in the group.
          *
-         *     A burst group that merely contains a sequence-kind frame (a bracket rung
-         *     or a panorama tile riding alongside unrelated shots -- see
-         *     ``_keep_whole_kind_for``) still resolves keep/reject for every member the
-         *     same way, but a sequence-kind member is never entered into
-         *     ``record_culling_pairs``: it can win or lose the group like any photo,
-         *     just without teaching the ranker that it beat (or lost to) another frame,
-         *     which would encode how the set was shot rather than a quality judgement.
+         *     A bracket or panorama frame named here is left untouched -- neither kept,
+         *     rejected nor marked reviewed. The feeds no longer put one in a burst (a set
+         *     is culled whole in its own feed), but a stale client or an assistant can
+         *     still send one, and rejecting it would split the set and overwrite the Keep
+         *     the user gave it there (issue #584). A wholly-set body never gets here:
+         *     ``confirm_culling_group`` routes it to ``_confirm_sequence_group``.
          */
         post: operations["select_burst_photos_api_burst_groups_select_post"];
         delete?: never;
@@ -478,7 +481,7 @@ export interface paths {
         };
         /**
          * Get Capsules
-         * @description Return available capsules (cached 1h, paginated).
+         * @description Return available capsules (cached for capsules.freshness_hours, paginated).
          */
         get: operations["get_capsules_api_capsules_get"];
         put?: never;
@@ -1354,6 +1357,12 @@ export interface paths {
          *     Each group includes a `type` field ("burst" | "similar" | "scene") and a
          *     human-readable `reason`. Optionally scoped to an album and/or an EXIF
          *     capture-time window (used by "Cull this scene").
+         *
+         *     `cursor` is empty for the first page, then the previous page's `next_cursor`
+         *     with the same parameters (400 otherwise); `next_cursor` is null at the end.
+         *     Confirming groups between two pages skips none, unless the list had to be
+         *     computed again: a group can then have moved before the cursor, so read once
+         *     more from the start.
          */
         get: operations["api_culling_groups_api_culling_groups_get"];
         put?: never;
@@ -1428,8 +1437,8 @@ export interface paths {
          *     moving subject are the same measurement, so a residual error rate is
          *     inherent and this is how it is corrected. The correction lands in
          *     ``photo_sequence_overrides`` rather than in ``photos``, because the detector
-         *     clears and rewrites ``photos.sequence_*`` at the start of every run and
-         *     would erase it.
+         *     makes ``photos.sequence_*`` match its own result on every run and would
+         *     erase it.
          *
          *     A forced ``bracket`` is gated here on the same ladder rule the detection
          *     pass itself enforces (>=2 frames, every one carrying a usable EV, all EVs
@@ -1919,6 +1928,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/faces/unassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Unassign Faces
+         * @description Detach several faces from their persons, with one answer per face.
+         *
+         *     All in one transaction, and each person is recounted once however many of their faces leave.
+         *     A person left with no face is deleted, as ``/api/face/{face_id}/unassign`` does, unless
+         *     ``refuse_last_face`` keeps the last of their faces the caller named.
+         */
+        post: operations["api_unassign_faces_api_faces_unassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/filter_options/apertures": {
         parameters: {
             query?: never;
@@ -1948,7 +1981,7 @@ export interface paths {
         };
         /**
          * Cameras
-         * @description Lazy-load camera options with counts.
+         * @description Lazy-load camera options with counts. `query` narrows to camera models containing it.
          */
         get: operations["cameras_api_filter_options_cameras_get"];
         put?: never;
@@ -1968,7 +2001,7 @@ export interface paths {
         };
         /**
          * Categories
-         * @description Lazy-load category options with counts.
+         * @description Lazy-load category options with counts. `query` narrows to categories containing it.
          */
         get: operations["categories_api_filter_options_categories_get"];
         put?: never;
@@ -2058,7 +2091,7 @@ export interface paths {
         };
         /**
          * Lenses
-         * @description Lazy-load lens options with counts.
+         * @description Lazy-load lens options with counts. `query` narrows to lens models containing it.
          */
         get: operations["lenses_api_filter_options_lenses_get"];
         put?: never;
@@ -2122,7 +2155,7 @@ export interface paths {
         };
         /**
          * Narrative Moments
-         * @description Lazy-load narrative-moment options with counts.
+         * @description Lazy-load narrative-moment options with counts. `query` narrows to moments containing it.
          */
         get: operations["narrative_moments_api_filter_options_narrative_moments_get"];
         put?: never;
@@ -2142,7 +2175,7 @@ export interface paths {
         };
         /**
          * Patterns
-         * @description Lazy-load composition pattern options with counts.
+         * @description Lazy-load composition pattern options with counts. `query` narrows to patterns containing it.
          */
         get: operations["patterns_api_filter_options_patterns_get"];
         put?: never;
@@ -2163,6 +2196,15 @@ export interface paths {
         /**
          * Persons
          * @description Lazy-load person options with photo counts. `ids` forces specific persons to be included.
+         *
+         *     `ids` is a comma list of person IDs (deduplicated, at most
+         *     ``PERSON_FILTER_LIMIT`` of them); anything else is a 422. `query` narrows the
+         *     ranked list to names containing it — forced ids stay forced, whatever their name.
+         *
+         *     With ``path_prefix`` the number is the person's photo count in that folder. The
+         *     folder never changes who qualifies: ``min_photos_for_person`` still reads the
+         *     count over everything this account may see, and a forced id seen there is
+         *     returned even with 0 photos in the folder.
          */
         get: operations["persons_api_filter_options_persons_get"];
         put?: never;
@@ -2182,12 +2224,14 @@ export interface paths {
         };
         /**
          * Tags
-         * @description Lazy-load tag options with counts.
+         * @description Lazy-load tag options with counts. `query` narrows to tags containing it.
          *
          *     Owns a private cache branch instead of ``_cached_filter_query`` because the
          *     payload is trimmed to ``max_tags`` on the way out, but it is gated on the
-         *     same rule: the cached list is whole-library, so a caller with a non-empty
-         *     ``vis`` fragment must miss it and run the clause.
+         *     same rule: the cached list is whole-library, so a caller with any ``vis``
+         *     fragment but ``on_disk_where()`` must miss it and run the clause. A `query`-filtered read
+         *     misses it too: the cached rows are already LIMIT-cut, so they cannot narrow
+         *     past the cut.
          */
         get: operations["tags_api_filter_options_tags_get"];
         put?: never;
@@ -2964,6 +3008,8 @@ export interface paths {
          *     ``hidden_only=true`` returns the hidden ones alone (the persons page's Ignored
          *     section). It is ignored under ``sort=assignment``: the assignment rule wins,
          *     so hidden persons never become assignment candidates.
+         *     ``person_id`` returns that person alone (``search`` also matches the digits in names), with a
+         *     ``faces_digest`` that changes when a face joins or leaves, which ``face_count`` can miss.
          *     ``offset`` starts the page at that row instead of at ``page``: a list the
          *     viewer patches in place (an un-hide, a delete) asks for the row after its
          *     last one, which page numbers would skip once the rows before it moved.
@@ -3298,6 +3344,29 @@ export interface paths {
          * @description Import one AI edit of a library photo; see the module docstring for the rules.
          */
         post: operations["import_ai_edit_api_photo_ai_edits_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photo/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Photo Albums
+         * @description Albums (manual and smart) the caller may open that contain ``path``.
+         *
+         *     Registered before the ``/api/albums/{album_id}`` routes and under a distinct
+         *     prefix, so it cannot collide with them. Never reachable through a share token.
+         */
+        get: operations["photo_albums_api_photo_albums_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4297,6 +4366,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/mark_missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Api Mark Missing
+         * @description Record photos whose file is gone from disk so the default views stop showing them.
+         *
+         *     The rows are kept, unlike ``POST /api/photo/delete``'s ``remove_missing``,
+         *     so their decisions keep training the taste model. A path qualifies only
+         *     when it is visible to the caller, has no recorded state yet, and its file is
+         *     confirmed gone by ``_confirmed_gone`` -- a disconnected library volume
+         *     reads as every file missing, and those rows are left alone. The filesystem
+         *     checks run outside the write transaction. A later scan that finds the file
+         *     again clears the mark.
+         */
+        post: operations["api_mark_missing_api_photos_mark_missing_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/paths": {
         parameters: {
             query?: never;
@@ -4309,10 +4406,8 @@ export interface paths {
          * @description Every path in the current gallery view, for a whole-view selection.
          *
          *     Unordered: the client builds a Set from these, so an ORDER BY would sort
-         *     the entire view for nothing (and would drag in the ``top_picks_score``
-         *     SELECT alias that the ranked percentile selection needs). ``total`` is
-         *     ``len(paths)``, never a cached count, so the two halves of the payload
-         *     cannot disagree.
+         *     the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+         *     count, so the two halves of the payload cannot disagree.
          *
          *     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
          *     the count and the cap, never truncated. There is no fallback and no partial
@@ -4509,7 +4604,8 @@ export interface paths {
          *     superadmin). Pass ``?user=<id>`` to read a user's per-user snapshot instead. ``coverage`` is the share of embedded photos that
          *     carry a ``learned_score`` in the requested scope (the sort the gallery
          *     exposes). The accuracy fields come from the last train's ``stats_cache``
-         *     snapshot and are ``null`` until the ranker has trained at least once.
+         *     snapshot and are ``null`` until the ranker has trained at least once,
+         *     and when it had too few choices to measure them.
          */
         get: operations["api_ranker_status_api_ranker_status_get"];
         put?: never;
@@ -5246,7 +5342,8 @@ export interface paths {
          *
          *     Accepts the full list of group photo paths and keep paths directly from the
          *     client, avoiding an expensive recomputation of all similarity groups.
-         *     Non-kept photos are marked as is_rejected=1.
+         *     Non-kept photos are marked as is_rejected=1. A bracket or panorama frame in
+         *     ``paths`` is left untouched, as in ``select_burst_photos`` (issue #584).
          */
         post: operations["select_similar_photos_api_similar_groups_select_post"];
         delete?: never;
@@ -5268,7 +5365,7 @@ export interface paths {
          *
          *     Modes:
          *       - visual: scored on the features both photos carry -- pHash similarity
-         *         (70%) + CLIP/SigLIP cosine (30%) when both are shared, the one shared
+         *         (30%) + CLIP/SigLIP cosine (70%) when both are shared, the one shared
          *         feature at full weight otherwise; a photo sharing neither is never
          *         listed. ``total`` counts the complete thresholded set.
          *       - color: histogram intersection + saturation/luminance distance
@@ -5810,7 +5907,7 @@ export interface paths {
         };
         /**
          * Api Type Counts
-         * @description Get photo type counts for sidebar.
+         * @description Get photo type counts for sidebar, of one folder when ``path_prefix`` is set.
          */
         get: operations["api_type_counts_api_type_counts_get"];
         put?: never;
@@ -5878,8 +5975,8 @@ export interface paths {
         };
         /**
          * Health
-         * @description Liveness check — confirms the process is running, and reports the gallery
-         *     index build that follows an upgrade (in-process state, no database access).
+         * @description Liveness check — confirms the process is running, and reports the library upgrade
+         *     and the gallery index build that follow an update (in-process state, no database access).
          */
         get: operations["health_health_get"];
         put?: never;
@@ -5899,7 +5996,10 @@ export interface paths {
         };
         /**
          * Image
-         * @description Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+         * @description Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+         *
+         *     A RAW whose stored camera JPEG looks the same in a browser is answered with
+         *     that JPEG unchanged, metadata included.
          *
          *     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
          *     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -5989,7 +6089,7 @@ export interface paths {
          *     fast paths are unavailable — load balancers should keep routing traffic.
          *     The ``degraded`` array lists subsystems running in fallback mode so
          *     operators can see "did the production deploy actually wire up
-         *     sqlite-vec?" with one curl.
+         *     sqlite-vec?" with one curl. An unpopulated vector index is normal on a fresh library.
          *
          *     Reference implementation of the get_async_db() migration pattern: the
          *     endpoint is fully async, opens an aiosqlite connection, runs a trivial
@@ -6524,10 +6624,29 @@ export interface components {
         BatchGpsResponse: {
             /** Changed */
             changed: number;
+            /**
+             * Overwritten
+             * @description How many of the changed photos already had a location.
+             */
+            overwritten: number;
             /** Preview Token */
             preview_token: string;
+            /**
+             * Samples
+             * @description The first changed photos, with the location each one had.
+             */
+            samples: components["schemas"]["BatchGpsSample"][];
             /** Skipped */
             skipped: number;
+        };
+        /** BatchGpsSample */
+        BatchGpsSample: {
+            /** Old Latitude */
+            old_latitude: number | null;
+            /** Old Longitude */
+            old_longitude: number | null;
+            /** Path */
+            path: string;
         };
         /**
          * BatchManualTagRequest
@@ -7067,6 +7186,29 @@ export interface components {
             face_ids?: number[];
             /** Name */
             name: string;
+            /**
+             * Only Unassigned
+             * @description Answer 409 and create nothing when a face already belongs to a person.
+             * @default false
+             */
+            only_unassigned?: boolean;
+        };
+        /**
+         * CreatePersonResponse
+         * @description ``POST /api/persons``.
+         */
+        CreatePersonResponse: {
+            /** Face Count */
+            face_count: number;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /**
+             * Same Name Persons
+             * @description Other visible, non-hidden persons with the same name, as on rename.
+             */
+            same_name_persons: components["schemas"]["SameNamePerson"][];
         };
         /** CreateStack */
         CreateStack: {
@@ -7146,6 +7288,11 @@ export interface components {
             errors: number | string[];
             /** Excluded By State */
             excluded_by_state: number;
+            /**
+             * Items
+             * @description Dry run only: one entry per photo the action would touch, newest capture first and undated photos last; `files` lists the photo's own file, then its companions.
+             */
+            items?: components["schemas"]["CullItem"][] | null;
             /** Matched */
             matched: number;
             /** Moved */
@@ -7158,13 +7305,6 @@ export interface components {
             sequence_siblings: number;
             /** Skipped */
             skipped: string[];
-            /**
-             * Thumbnail Paths
-             * @description Dry-run disk file paths mapped to authorized library identities for thumbnail requests. Companions without their own entry may have no thumbnail.
-             */
-            thumbnail_paths?: {
-                [key: string]: string;
-            } | null;
             /** Trashed */
             trashed?: number | null;
             /** Would Copy */
@@ -7192,6 +7332,26 @@ export interface components {
             allow_trash: boolean;
             /** Trash Available */
             trash_available: boolean;
+        };
+        /**
+         * CullItem
+         * @description One photo in a cull preview: its library path, the files on disk the
+         *     action would touch (the photo first, then any companions) and what the user
+         *     needs to recognise it.
+         */
+        CullItem: {
+            /** Aggregate */
+            aggregate?: number | null;
+            /** Category */
+            category?: string | null;
+            /** Date Taken */
+            date_taken?: string | null;
+            /** Files */
+            files: string[];
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
         /** CullProfile */
         CullProfile: {
@@ -7277,7 +7437,9 @@ export interface components {
          *     core. A field-by-field union model would either 500 on whichever shape it
          *     was not built from, or duplicate every fetcher's dict-building logic here
          *     just to keep it in sync -- exactly the "tidy the handler to fit the model"
-         *     the phase rules out. The outer pagination envelope is still fully typed.
+         *     the phase rules out. The outer envelope is still fully typed:
+         *     ``total_groups`` counts the feed the page was read from, and ``next_cursor``
+         *     is null on its last page.
          *
          *     Every photo in a page also carries the caller's ``is_rejected``, ``is_favorite`` and ``is_kept`` (0/1
          *     ints, SQLite has no boolean) and ``star_rating`` (0-5), from ``user_preferences`` in multi-user mode and the
@@ -7288,14 +7450,12 @@ export interface components {
             groups: {
                 [key: string]: unknown;
             }[];
-            /** Page */
-            page: number;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Per Page */
             per_page: number;
             /** Total Groups */
             total_groups: number;
-            /** Total Pages */
-            total_pages: number;
         };
         /** CullingPlanBody */
         CullingPlanBody: {
@@ -7645,6 +7805,19 @@ export interface components {
             /** Photo Path */
             photo_path: string;
         };
+        /** FaceOwner */
+        FaceOwner: {
+            /**
+             * Person Id
+             * @description The person the face belonged to; null when it had none.
+             */
+            person_id?: number | null;
+            /**
+             * Person Name
+             * @description That person's name; null when it had none.
+             */
+            person_name?: string | null;
+        };
         /** FaceReviewFeedbackRequest */
         FaceReviewFeedbackRequest: {
             /** Expected Person Name */
@@ -7898,6 +8071,7 @@ export interface components {
         /** HealthResponse */
         HealthResponse: {
             gallery_indexes: components["schemas"]["GalleryIndexStatus"];
+            library_upgrade: components["schemas"]["LibraryUpgradeStatus"];
             /**
              * Status
              * @constant
@@ -8227,6 +8401,23 @@ export interface components {
             started_at?: number | null;
             /** Success */
             success: boolean;
+        };
+        /**
+         * LibraryUpgradeStatus
+         * @description The one-time upgrade of a library from an older release (api/schema_startup.py).
+         *
+         *     Any state but ``ready``: the other routes answer 503 ``library_busy``. ``waiting`` for
+         *     another job to end, ``no_space`` and ``failed`` are tried again without a restart.
+         *     ``progress`` is a percentage, absent in a worker process that does not run the upgrade.
+         */
+        LibraryUpgradeStatus: {
+            /** Progress */
+            progress: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "waiting" | "running" | "no_space" | "failed";
         };
         /** LightroomImportResponse */
         LightroomImportResponse: {
@@ -8615,6 +8806,25 @@ export interface components {
             /** Longitude */
             longitude: number;
         };
+        /** MarkMissingRequest */
+        MarkMissingRequest: {
+            /** Paths */
+            paths: string[];
+        };
+        /**
+         * MarkMissingResponse
+         * @description ``POST /api/photos/mark_missing``: the paths now marked gone; how many already
+         *     carried a state; and how many could not be confirmed missing (their file is on
+         *     disk, their folder is missing or offline, or the caller cannot see them).
+         */
+        MarkMissingResponse: {
+            /** Already Marked */
+            already_marked: number;
+            /** Marked */
+            marked: string[];
+            /** Unconfirmed */
+            unconfirmed: number;
+        };
         /** McpCallRequest */
         McpCallRequest: {
             /** Arguments */
@@ -8630,7 +8840,7 @@ export interface components {
             } | null;
             /**
              * Tab Id
-             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response.
+             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response; a tool that reads the page reads this tab only.
              */
             tab_id?: string | null;
             /** Tool */
@@ -9163,6 +9373,11 @@ export interface components {
             part: number;
             /** Parts */
             parts: number;
+            /**
+             * Photos
+             * @description How many photos the entry changed, whatever `max_changes` returns of them.
+             */
+            photos: number;
             /** Reverted */
             reverted: boolean;
             /** Superseded */
@@ -9305,6 +9520,11 @@ export interface components {
             face_count?: number | null;
             /** Face Thumbnail */
             face_thumbnail: number;
+            /**
+             * Faces Digest
+             * @description Only with `person_id`: changes whenever the person's set of faces does.
+             */
+            faces_digest?: string | null;
             /** Id */
             id: number;
             /** Is Hidden */
@@ -9368,6 +9588,8 @@ export interface components {
             aggregate?: number | null;
             /** Ai Edit Of */
             ai_edit_of?: string | null;
+            /** Artist */
+            artist?: string | null;
             assessment_states?: components["schemas"]["PhotoAssessmentStates"] | null;
             /** Bg Separation */
             bg_separation?: number | null;
@@ -9399,6 +9621,10 @@ export interface components {
             composition_pattern?: string | null;
             /** Contrast Score */
             contrast_score?: number | null;
+            /** Copyright */
+            copyright?: string | null;
+            /** Date Added */
+            date_added?: string | null;
             /** Date Formatted */
             date_formatted?: string | null;
             /** Date Manually Set */
@@ -9415,6 +9641,8 @@ export interface components {
             dynamic_range_stops?: number | null;
             /** Embedding Similarity */
             embedding_similarity?: number | null;
+            /** Exposure Compensation */
+            exposure_compensation?: number | null;
             /** Exposure Score */
             exposure_score?: number | null;
             /** Eye Sharpness */
@@ -9433,10 +9661,18 @@ export interface components {
             face_ratio?: number | null;
             /** Face Sharpness */
             face_sharpness?: number | null;
+            /** File Size */
+            file_size?: number | null;
+            /** File State */
+            file_state?: ("trashed" | "moved" | "missing") | null;
             /** Filename */
             filename?: string | null;
+            /** Flash */
+            flash?: number | null;
             /** Focal Length */
             focal_length?: number | null;
+            /** Focal Length 35Mm */
+            focal_length_35mm?: number | null;
             /** Form Balance */
             form_balance?: number | null;
             /** Form Edge Entropy */
@@ -9503,6 +9739,8 @@ export interface components {
             mean_luminance?: number | null;
             /** Mean Saturation */
             mean_saturation?: number | null;
+            /** Metering Mode */
+            metering_mode?: number | null;
             /** Narrative Moment */
             narrative_moment?: string | null;
             /** Narrative Moment Confidence */
@@ -9573,6 +9811,20 @@ export interface components {
             topiq_score?: number | null;
             /** Unassigned Faces */
             unassigned_faces?: number | null;
+            /** White Balance */
+            white_balance?: number | null;
+        };
+        /**
+         * PhotoAlbum
+         * @description One album a photo belongs to, as listed in the photo info panel.
+         */
+        PhotoAlbum: {
+            /** Id */
+            id: number;
+            /** Is Smart */
+            is_smart: boolean;
+            /** Name */
+            name: string;
         };
         /**
          * PhotoAssessmentStates
@@ -10134,7 +10386,8 @@ export interface components {
          * @description ``GET /api/ranker/status`` success payload.
          *
          *     The accuracy fields come from the last training run's ``stats_cache``
-         *     snapshot and stay ``None`` until the ranker has trained at least once.
+         *     snapshot and stay ``None`` until the ranker has trained at least once,
+         *     and when it had too few choices to measure them.
          */
         RankerStatusResponse: {
             /** Baseline Accuracy */
@@ -10382,6 +10635,19 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * SaveCapsuleAlbumRequest
+         * @description The album's name as the user confirmed it: the capsule's own title is English.
+         */
+        SaveCapsuleAlbumRequest: {
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /** Name */
+            name: string;
+        };
         /** SaveSnapshotBody */
         SaveSnapshotBody: {
             /** Accuracy After */
@@ -10576,6 +10842,8 @@ export interface components {
             } | null;
             /** Running */
             running: boolean;
+            /** Started At */
+            started_at?: number | null;
         };
         /**
          * ScanStreamTokenResponse
@@ -10835,6 +11103,8 @@ export interface components {
             aggregate?: number | null;
             /** Ai Edit Of */
             ai_edit_of?: string | null;
+            /** Artist */
+            artist?: string | null;
             /** Asset Id */
             asset_id: string;
             /** Bg Separation */
@@ -10867,6 +11137,10 @@ export interface components {
             composition_pattern?: string | null;
             /** Contrast Score */
             contrast_score?: number | null;
+            /** Copyright */
+            copyright?: string | null;
+            /** Date Added */
+            date_added?: string | null;
             /** Date Formatted */
             date_formatted?: string | null;
             /** Date Manually Set */
@@ -10883,6 +11157,8 @@ export interface components {
             dynamic_range_stops?: number | null;
             /** Embedding Similarity */
             embedding_similarity?: number | null;
+            /** Exposure Compensation */
+            exposure_compensation?: number | null;
             /** Exposure Score */
             exposure_score?: number | null;
             /** Eye Sharpness */
@@ -10901,10 +11177,18 @@ export interface components {
             face_ratio?: number | null;
             /** Face Sharpness */
             face_sharpness?: number | null;
+            /** File Size */
+            file_size?: number | null;
+            /** File State */
+            file_state?: ("trashed" | "moved" | "missing") | null;
             /** Filename */
             filename?: string | null;
+            /** Flash */
+            flash?: number | null;
             /** Focal Length */
             focal_length?: number | null;
+            /** Focal Length 35Mm */
+            focal_length_35mm?: number | null;
             /** Form Balance */
             form_balance?: number | null;
             /** Form Edge Entropy */
@@ -10970,6 +11254,8 @@ export interface components {
             mean_luminance?: number | null;
             /** Mean Saturation */
             mean_saturation?: number | null;
+            /** Metering Mode */
+            metering_mode?: number | null;
             /** Narrative Moment */
             narrative_moment?: string | null;
             /** Narrative Moment Confidence */
@@ -11038,6 +11324,8 @@ export interface components {
             topiq_score?: number | null;
             /** Unassigned Faces */
             unassigned_faces?: number | null;
+            /** White Balance */
+            white_balance?: number | null;
         };
         /**
          * ShootTypeEvidence
@@ -11766,12 +12054,62 @@ export interface components {
             /** Success */
             success: boolean;
         };
+        /** UnassignFacesRequest */
+        UnassignFacesRequest: {
+            /** Face Ids */
+            face_ids: number[];
+            /**
+             * Refuse Last Face
+             * @description Keep a person's last face, so that nobody is deleted by this call.
+             * @default false
+             */
+            refuse_last_face?: boolean;
+        };
+        /**
+         * UnassignFacesResponse
+         * @description ``POST /api/faces/unassign``.
+         */
+        UnassignFacesResponse: {
+            /**
+             * Affected
+             * @description How many faces were detached.
+             */
+            affected: number;
+            /**
+             * Deleted Persons
+             * @description The persons left with no face, deleted by this call.
+             */
+            deleted_persons: components["schemas"]["FaceOwner"][];
+            /** Results */
+            results: components["schemas"]["UnassignedFace"][];
+        };
         /** UnassignPersonRequest */
         UnassignPersonRequest: {
             /** Person Id */
             person_id: number;
             /** Photo Path */
             photo_path: string;
+        };
+        /** UnassignedFace */
+        UnassignedFace: {
+            /** Face Id */
+            face_id: number;
+            /**
+             * Outcome
+             * @description `already`: it had no person. `last_face`: kept, with `refuse_last_face`.
+             * @enum {string}
+             */
+            outcome: "unassigned" | "already" | "last_face" | "not_found";
+            /**
+             * Person Id
+             * @description The person the face belonged to; null when it had none.
+             */
+            person_id?: number | null;
+            /**
+             * Person Name
+             * @description That person's name; null when it had none.
+             */
+            person_name?: string | null;
         };
         /** UpdateAlbumRequest */
         UpdateAlbumRequest: {
@@ -11898,6 +12236,21 @@ export interface components {
             };
             /** Is Multi User */
             is_multi_user: boolean;
+            /**
+             * Map Tile Attribution
+             * @default
+             */
+            map_tile_attribution?: string;
+            /**
+             * Map Tile Max Zoom
+             * @default 19
+             */
+            map_tile_max_zoom?: number;
+            /**
+             * Map Tile Url
+             * @default
+             */
+            map_tile_url?: string;
             /** Moment Confidence Min */
             moment_confidence_min: unknown;
             /** Notification Duration Ms */
@@ -12859,7 +13212,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCapsuleAlbumRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -14021,7 +14378,7 @@ export interface operations {
     api_culling_groups_api_culling_groups_get: {
         parameters: {
             query?: {
-                page?: number;
+                cursor?: string;
                 per_page?: number;
                 similarity_threshold?: number;
                 seed?: number;
@@ -14821,6 +15178,39 @@ export interface operations {
             };
         };
     };
+    api_unassign_faces_api_faces_unassign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnassignFacesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnassignFacesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     apertures_api_filter_options_apertures_get: {
         parameters: {
             query?: never;
@@ -14843,7 +15233,10 @@ export interface operations {
     };
     cameras_api_filter_options_cameras_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14859,11 +15252,22 @@ export interface operations {
                     "application/json": components["schemas"]["MediaFilterOptionCamerasResponse"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     categories_api_filter_options_categories_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14879,11 +15283,22 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     colors_api_filter_options_colors_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14897,6 +15312,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -14943,7 +15367,10 @@ export interface operations {
     };
     lenses_api_filter_options_lenses_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14957,6 +15384,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaFilterOptionLensesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -15015,7 +15451,9 @@ export interface operations {
     };
     narrative_moments_api_filter_options_narrative_moments_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15031,11 +15469,23 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     patterns_api_filter_options_patterns_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15049,6 +15499,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -15056,7 +15515,9 @@ export interface operations {
     persons_api_filter_options_persons_get: {
         parameters: {
             query?: {
-                ids?: string | null;
+                ids?: string;
+                query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15086,7 +15547,10 @@ export interface operations {
     };
     tags_api_filter_options_tags_get: {
         parameters: {
-            query?: never;
+            query?: {
+                query?: string;
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15100,6 +15564,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MediaFilterOptionTagsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -16211,7 +16684,10 @@ export interface operations {
     };
     list_history_api_organization_history_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return at most this many changes per entry; all of them by default. */
+                max_changes?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16227,14 +16703,20 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationHistory"];
                 };
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     revert_history_api_organization_history__entry_id__revert_post: {
         parameters: {
-            query?: {
-                /** @description Refuse an entry of another kind */
-                kind?: "stack" | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 entry_id: number;
@@ -16432,6 +16914,7 @@ export interface operations {
                 recent_ids?: string;
                 named_only?: boolean;
                 hidden_only?: boolean;
+                person_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -16478,7 +16961,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["CreatePersonResponse"];
                 };
             };
             /** @description Validation Error */
@@ -16969,6 +17452,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiEditImportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    photo_albums_api_photo_albums_get: {
+        parameters: {
+            query: {
+                path: string;
+                token?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAlbum"][];
                 };
             };
             /** @description Validation Error */
@@ -18473,6 +18988,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoMapCountResponse"];
+                };
+            };
+        };
+    };
+    api_mark_missing_api_photos_mark_missing_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkMissingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkMissingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -20860,6 +21408,7 @@ export interface operations {
     api_type_counts_api_type_counts_get: {
         parameters: {
             query?: {
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

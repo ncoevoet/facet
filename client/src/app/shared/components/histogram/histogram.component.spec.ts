@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { HISTOGRAM_MODE_KEYS } from '../../../core/services/histogram-preferences.service';
 import { I18nService } from '../../../core/services/i18n.service';
@@ -13,7 +13,7 @@ describe('HistogramComponent', () => {
   let fixture: ComponentFixture<HistogramComponent>;
   let mockApi: { get: Mock };
   let getContext: Mock;
-  let loadedImages: { src: string; onload: (() => void) | null }[];
+  let loadedImages: { src: string; onload: (() => void) | null; onerror: (() => void) | null }[];
 
   // Echoes the key with its params substituted, so a test can see the values
   // the component passed rather than only the key it chose.
@@ -71,11 +71,12 @@ describe('HistogramComponent', () => {
       naturalWidth = 2;
       naturalHeight = 1;
       onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
       private url = '';
       get src(): string { return this.url; }
       set src(value: string) {
         this.url = value;
-        loadedImages.push(this as unknown as { src: string; onload: (() => void) | null });
+        loadedImages.push(this as unknown as { src: string; onload: (() => void) | null; onerror: (() => void) | null });
       }
     });
 
@@ -174,6 +175,67 @@ describe('HistogramComponent', () => {
     expect(polylines()).toHaveLength(3);
   });
 
+  it('shares a pending legacy thumbnail sample across channel switches', () => {
+    render({ path: '/a.jpg', src: '/thumb/a.jpg', showModeToggle: true, defaultMode: 'luma' });
+
+    modeButtons()[1].click(); // RGB starts thumbnail sampling.
+    fixture.detectChanges();
+    const sample = loadedImages[0];
+    modeButtons()[2].click(); // Red still needs the same sample.
+    fixture.detectChanges();
+    modeButtons()[1].click(); // Back to RGB before the image resolves.
+    fixture.detectChanges();
+
+    loadedImages.at(-1)!.onload!();
+    // On the old path an earlier duplicate could fail after the RGB curves
+    // were already drawn, replacing the success state with a Retry button.
+    if (loadedImages.length > 1) sample.onerror!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-retry]')).toBeNull();
+    expect(polylines()).toHaveLength(3);
+    expect(loadedImages).toEqual([sample]);
+  });
+
+  it('offers a retry when the sampled thumbnail fails to load', () => {
+    // Legacy luma-only row: the panel must sample the thumbnail for RGB.
+    mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0], r: null, g: null, b: null }));
+    render({ path: '/a.jpg', src: '/thumb/a.jpg', defaultMode: 'rgb' });
+    fixture.detectChanges();
+    expect(loadedImages).toHaveLength(1);
+
+    // The thumbnail 404s: the panel says so instead of sitting silently blank.
+    loadedImages[0].onerror!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-unavailable]')).not.toBeNull();
+
+    // Retry spawns a fresh load; loading it recovers the curves.
+    fixture.nativeElement.querySelector('[data-histogram-retry]').click();
+    fixture.detectChanges();
+    expect(loadedImages).toHaveLength(2);
+    loadedImages[1].onload!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-unavailable]')).toBeNull();
+    expect(polylines()).toHaveLength(3);
+  });
+
+  it('drops a failed sample\'s retry state when the photo changes', () => {
+    mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0], r: null, g: null, b: null }));
+    render({ path: '/a.jpg', src: '/thumb/a.jpg', defaultMode: 'rgb' });
+    fixture.detectChanges();
+    loadedImages[0].onerror!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-unavailable]')).not.toBeNull();
+
+    // The next photo carries a stored RGB measurement and never samples: the
+    // previous photo's failure (and its Retry, which would sample /thumb/a.jpg
+    // as this photo's curves) must not follow it.
+    mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0], r: [1, 0, 0, 0], g: [0, 1, 0, 0], b: [0, 0, 1, 0] }));
+    render({ path: '/b.jpg', src: '/thumb/b.jpg' });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-unavailable]')).toBeNull();
+    expect(loadedImages).toHaveLength(1);
+  });
+
   it('keeps clipping markers governed exclusively by the stored measurement, never fabricated from the sample', () => {
     mockApi.get.mockReturnValue(of({
       bins: 4, luma: [1, 0.5, 0, 0], r: null, g: null, b: null, clipped: null,
@@ -218,6 +280,92 @@ describe('HistogramComponent', () => {
     expect(getContext).toHaveBeenCalled();
     expect(polylines()).toHaveLength(3);
   });
+
+  it('keeps a stored-read error visible without a thumbnail and recovers through retry', () => {
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    render({ path: '/a.jpg', defaultMode: 'luma' });
+    const error = () => fixture.nativeElement.querySelector('[data-histogram-stored-unavailable]');
+    expect(error()).not.toBeNull();
+    expect(svg()).toBeNull();
+
+    error().querySelector('button').click();
+    fixture.detectChanges();
+    expect(error()).not.toBeNull();
+
+    mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0] }));
+    error().querySelector('button').click();
+    fixture.detectChanges();
+    expect(mockApi.get).toHaveBeenLastCalledWith('/photo/histogram', { path: '/a.jpg', bins: 64 });
+    expect(error()).toBeNull();
+    expect(fixture.nativeElement.querySelector('polygon')).not.toBeNull();
+  });
+
+  it('keeps a stored-read warning alongside the sampled fallback', () => {
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    render({ path: '/a.jpg', src: '/thumb/a.jpg' });
+    loadedImages[0].onload!();
+    fixture.detectChanges();
+    expect(polylines()).toHaveLength(3);
+    expect(fixture.nativeElement.querySelector('[data-histogram-stored-unavailable]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-histogram-source] summary').textContent)
+      .toContain('histogram.provenance.thumbnail');
+  });
+
+  it('clears a stored-read failure when moving to a thumbnail-only photo', () => {
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    render({ path: '/a.jpg' });
+    expect(fixture.nativeElement.querySelector('[data-histogram-stored-unavailable]')).not.toBeNull();
+    render({ path: '', src: '/thumb/b.jpg' });
+    loadedImages.at(-1)!.onload!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-stored-unavailable]')).toBeNull();
+    expect(polylines()).toHaveLength(3);
+  });
+
+  for (const sampleDone of [true, false]) {
+    it(`restores stored RGB after retry when fallback sampleDone=${sampleDone}`, () => {
+      mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+      render({ path: '/a.jpg', src: '/thumb/a.jpg', defaultMode: 'rgb' });
+      const fallback = loadedImages[0];
+      if (sampleDone) fallback.onload!();
+      fixture.detectChanges();
+      mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0],
+        r: [1, 0.5, 0, 0], g: [1, 0.5, 0, 0], b: [1, 0.5, 0, 0] }));
+      fixture.nativeElement.querySelector('[data-histogram-stored-unavailable] button').click();
+      fixture.detectChanges();
+      if (!sampleDone) fallback.onload!();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('[data-histogram-source] summary').textContent)
+        .toContain('histogram.provenance.stored');
+    });
+  }
+
+  it('ignores an old thumbnail failure after a complete stored retry recovered', () => {
+    mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+    render({ path: '/a.jpg', src: '/thumb/a.jpg', defaultMode: 'rgb' });
+    const fallback = loadedImages[0];
+    mockApi.get.mockReturnValue(of({ bins: 4, luma: [1, 0.5, 0, 0],
+      r: [1, 0.5, 0, 0], g: [1, 0.5, 0, 0], b: [1, 0.5, 0, 0] }));
+    fixture.nativeElement.querySelector('[data-histogram-stored-unavailable] button').click();
+    fixture.detectChanges();
+    fallback.onerror!();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-histogram-unavailable]')).toBeNull();
+  });
+
+  for (const leave of ['navigate', 'destroy'] as const) {
+    it(`cancels a pending stored retry on ${leave}`, () => {
+      mockApi.get.mockReturnValue(throwError(() => new Error('network')));
+      render({ path: '/a.jpg' });
+      const retry = new Subject<{ bins: number; luma: number[] }>();
+      mockApi.get.mockReturnValue(retry);
+      fixture.nativeElement.querySelector('[data-histogram-stored-unavailable] button').click();
+      expect(retry.observed).toBe(true);
+      if (leave === 'destroy') fixture.destroy();
+      else render({ path: '', src: '/thumb/b.jpg' });
+      expect(retry.observed).toBe(false);
+    });
+  }
 
   it('samples the thumbnail when no path is provided at all', () => {
     render({ src: '/thumb/a.jpg' });
@@ -494,4 +642,10 @@ describe('HistogramComponent', () => {
 
     expect(polylines()).toHaveLength(0);
   });
+  it.each([[404, false], [500, true]])('a %i stored read sets the failure state: %s', (status, failed) => {
+    mockApi.get.mockReturnValue(throwError(() => ({ status })));
+    render({ path: '/a.jpg' });
+    expect(fixture.nativeElement.querySelector('[data-histogram-stored-unavailable]') !== null).toBe(failed);
+  });
+
 });

@@ -85,6 +85,7 @@ from processing.xmp_keywords import keyword_key, parse_keyword_state
 from utils.image_loading import WATCHABLE_IMAGE_EXTENSIONS
 
 logger = logging.getLogger(__name__)
+_WINDOWS = os.name == "nt"
 
 # Field groups an import may select; the CLI validates against the same tuple.
 SIDECAR_FIELDS = ('review', 'gps', 'keywords')
@@ -131,15 +132,13 @@ def _to_epoch(dt) -> float | None:
     return dt.timestamp()
 
 
-def _parse_xmp(path: str):
-    """Parse an XMP file, rejecting any ``DOCTYPE`` declaration.
+def _parse_xmp(data: bytes):
+    """Parse XMP bytes, rejecting any ``DOCTYPE`` declaration.
 
     A standard XMP packet never declares a DTD, so refusing one closes the
     entity-expansion ("billion laughs") DoS class without adding a third-party
     parser. Returns the root element.
     """
-    with open(path, "rb") as handle:
-        data = handle.read()
     if b"<!DOCTYPE" in data.upper():
         raise ET.ParseError("DOCTYPE declarations are not allowed in XMP sidecars")
     return ET.fromstring(data)
@@ -186,10 +185,15 @@ def parse_sidecar(path: str):
     rejected, Yellow → favorite), ``dc:subject`` → tags, and ``xmp:MetadataDate``.
     """
     try:
-        root = _parse_xmp(path)
+        with open(path, "rb") as handle:
+            data = handle.read()
+        return _parse_sidecar_data(data)
     except (ET.ParseError, OSError):
         return None
 
+
+def _parse_sidecar_data(data: bytes) -> dict:
+    root = _parse_xmp(data)
     rating_raw = _find_scalar(root, f"{{{NS_XMP}}}Rating")
     label = _find_scalar(root, f"{{{NS_XMP}}}Label")
     metadata_date = _find_scalar(root, f"{{{NS_XMP}}}MetadataDate")
@@ -234,6 +238,36 @@ def parse_sidecar(path: str):
         "has_rating": rating_raw is not None or label is not None,
         "invalid_rating": invalid_rating,
     }
+
+
+class _SidecarChanged(Exception):
+    """The selected file no longer describes the packet that was read."""
+
+
+def _sidecar_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _read_sidecar_snapshot(path: str) -> tuple[dict, float]:
+    """Pair packet bytes with their own mtime and reject a detected change."""
+    with open(path, "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        data = handle.read()
+    parsed = _parse_sidecar_data(data)
+    # Read the fallback timestamp only from the opened file, not from the
+    # name, which an editor/sync client may have replaced in the meantime.
+    # Also reject an observable move or in-place edit before planning this row.
+    if _WINDOWS:
+        # Windows' path stat can expose creation time as st_ctime_ns while
+        # fstat exposes metadata change time. Compare like with like without
+        # reading the replacement's content or using its clock.
+        with open(path, "rb") as handle:
+            current = os.fstat(handle.fileno())
+    else:
+        current = os.stat(path)
+    if _sidecar_identity(current) != _sidecar_identity(opened):
+        raise _SidecarChanged
+    return parsed, opened.st_mtime
 
 
 def _person_names(conn, path: str) -> set[str]:
@@ -519,6 +553,13 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
     reported: set[str] = set()
     created_by = user_id if per_user else None
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    # One schema snapshot for the whole import: the per-photo helpers each used
+    # to re-probe sqlite_master inside the write transaction -- several probes
+    # per photo, 50k sidecars meant 200k queries stretching the import's lock.
+    schema_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    hierarchy_table = 'photo_keyword_nodes' in schema_tables
+    manual_tags_table = 'photo_manual_tags' in schema_tables
+    metadata_edits_table = 'photo_metadata_edits' in schema_tables
     for row in rows:
         try:
             sidecar, reason = _discover_sidecar(row["path"], sidecar_naming, shared_stems, directory_images, reported)
@@ -543,15 +584,22 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         elif reason == "basename_ignored":
             basename_ignored += 1
         diagnostics = [{"reason": reason}] if reason in ("full_ignored", "basename_ignored") else []
-        parsed = parse_sidecar(sidecar)
-        if parsed is None:
-            logger.warning("Skipping %s: cannot parse sidecar %s", row["path"], sidecar)
+        try:
+            parsed, packet_mtime = _read_sidecar_snapshot(sidecar)
+        except (ET.ParseError, OSError, _SidecarChanged) as ex:
+            if isinstance(ex, _SidecarChanged):
+                diagnostic = "sidecar_changed_during_read"
+            elif isinstance(ex, OSError):
+                diagnostic = "sidecar_inspection_failed"
+            else:
+                diagnostic = "unparseable_sidecar"
+            logger.warning("Skipping %s: %s (%s)", row["path"], sidecar, diagnostic)
             skipped += 1
-            diagnostics.append({"reason": "unparseable_sidecar"})
+            diagnostics.append({"reason": diagnostic})
             _plan_entry(entries, row["path"], sidecar, {}, diagnostics)
             continue
 
-        existing = set(load_manual_tags(conn, row["path"]))
+        existing = set(load_manual_tags(conn, row["path"], has_table=manual_tags_table))
         marker = parsed.get("keyword_state") or {}
         manual = {keyword_key(tag) for tag in marker.get("manual", [])}
         # Present subjects supersede stale deletion markers: another editor
@@ -571,15 +619,22 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             if parsed['keyword_state'] is not None and parsed['hierarchy_state'] is None:
                 # Facet <= 1.28 wrote its generated Category|/People| paths with
                 # no HierarchyState; such a packet's own marker is KeywordState.
+                # A path the user typed under those roots cannot be told apart, so it is set aside
+                # too; each one is reported rather than dropped silently.
                 legacy_roots = {HIER_CATEGORY.casefold(), HIER_PEOPLE.casefold()}
-                generated |= {key for path in parsed['hierarchy_paths']
-                              if (key := _hierarchy_key(path)) is not None and key[0] in legacy_roots}
+                for path in parsed['hierarchy_paths']:
+                    key = _hierarchy_key(path)
+                    if key is not None and key[0] in legacy_roots:
+                        generated.add(key)
+                        diagnostics.append({'field': 'hierarchy', 'value': path, 'reason': 'legacy_generated_path'})
             if parsed['hierarchy_state_invalid']:
                 diagnostics.append({'field': 'hierarchy', 'reason': 'invalid_hierarchy_ownership'})
             else:
-                hierarchy_plan, hierarchy_diagnostics = plan_path_import(conn, row['path'], [
-                    path for path in parsed['hierarchy_paths'] if _hierarchy_key(path) not in generated],
-                    pending_prefixes=projected_prefixes if dry_run else None)
+                hierarchy_plan, hierarchy_diagnostics = plan_path_import(
+                    conn, row['path'], [
+                        path for path in parsed['hierarchy_paths'] if _hierarchy_key(path) not in generated],
+                    pending_prefixes=projected_prefixes if dry_run else None,
+                    tables_snapshot=schema_tables)
                 diagnostics.extend(hierarchy_diagnostics)
         new_keywords = [
             tag for tag in _foreign_keywords(conn, row["path"], row["tags"], keywords, diagnostics)
@@ -600,10 +655,11 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         untouched = not (star or favorite or rejected or kept)
 
         metadata_epoch = _to_epoch(parsed["metadata_date"])
-        sidecar_epoch = os.path.getmtime(sidecar) if metadata_epoch is None else metadata_epoch
+        sidecar_epoch = packet_mtime if metadata_epoch is None else metadata_epoch
         photo_epoch = _to_epoch(_parse_date(row["scanned_at"]))
         clock_scope = user_id if per_user else ''
-        clocks = review_edit_state(conn, row['path'], clock_scope)
+        clocks = review_edit_state(conn, row['path'], clock_scope,
+                                   has_table=metadata_edits_table)
         # A row with edit receipts is judged by them (the stale check below);
         # only an untracked row falls back to the legacy scan-time gate.
         sidecar_wins = overwrite_review or bool(clocks) or photo_epoch is None or sidecar_epoch >= photo_epoch
@@ -686,7 +742,7 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             tags_added += len(new_keywords)
             hierarchy_updated += len(hierarchy_plan)
         else:
-            if hierarchy_plan and not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='photo_keyword_nodes'").fetchone():
+            if hierarchy_plan and not hierarchy_table:
                 raise HierarchyError('Initialize the database schema before importing keyword hierarchies')
             for segments, raw in hierarchy_plan:
                 _, changed = assign_path(conn, row['path'], segments, source='xmp',

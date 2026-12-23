@@ -11,24 +11,21 @@ asserts its old scan_failures row is gone.
 import sqlite3
 import sys
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 import facet
-from config import ScoringConfig
 from db import get_connection
 from db.schema import init_database
 
 
 class _FakeFacet:
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
-
-    def filter_unscanned_paths(self, paths):
-        return set(paths)
 
     def commit(self):
         pass
@@ -40,6 +37,47 @@ class _SucceedingProcessor:
 
     def process_directory(self, paths):
         pass
+
+
+def _stub_scan(monkeypatch, processor=_SucceedingProcessor):
+    """Stub the models and the library-wide steps, so ``facet.main`` runs a bare scan."""
+    monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
+    monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", processor)
+    monkeypatch.setattr("models.model_manager.ModelManager",
+                        lambda *a, **k: SimpleNamespace(text_encoder_name="clip"))
+    monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
+
+    monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
+    monkeypatch.setattr("tag_existing.run_tagging", lambda *a, **k: 0)
+    monkeypatch.setattr("tag_existing.resolve_scan_tagger", lambda *a, **k: None)
+    monkeypatch.setattr("db.vec.populate_vec_table", lambda *a, **k: None)
+    monkeypatch.setattr(facet, "run_moment_detection", lambda *a, **k: {})
+    monkeypatch.setattr(facet, "run_junk_detection", lambda *a, **k: {})
+    monkeypatch.setattr(facet, "_print_scan_summary", lambda *a, **k: None)
+
+
+@pytest.mark.timeout(30)
+def test_a_failure_is_recorded_under_the_path_the_photo_is_saved_with(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "scan.db")
+    init_database(db_path)
+    Image.new("RGB", (8, 8)).save(tmp_path / "a.jpg", "JPEG")
+
+    class _Failing(_SucceedingProcessor):
+        def __init__(self, *args, on_error, **kwargs):
+            super().__init__()
+            self.on_error = on_error
+
+        def process_directory(self, paths):
+            self.on_error(tmp_path / "linked" / ".." / "a.jpg", "load", "boom")
+
+    _stub_scan(monkeypatch, _Failing)
+    monkeypatch.setattr(sys, "argv", ["facet.py", str(tmp_path), "--db", db_path])
+
+    facet.main()
+
+    with get_connection(db_path, row_factory=False) as conn:
+        assert conn.execute("SELECT path FROM scan_failures").fetchall() == [
+            (str((tmp_path / "a.jpg").resolve()),)]
 
 
 @pytest.mark.timeout(30)
@@ -65,18 +103,7 @@ def test_retry_failed_clears_stale_failure_row(tmp_path, monkeypatch):
         )
         conn.commit()
 
-    monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
-    monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _SucceedingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
-    monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
-
-    monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
-    monkeypatch.setattr("tag_existing.run_tagging", lambda *a, **k: 0)
-    monkeypatch.setattr("tag_existing.resolve_scan_tagger", lambda *a, **k: None)
-    monkeypatch.setattr("db.vec.populate_vec_table", lambda *a, **k: None)
-    monkeypatch.setattr(facet, "run_moment_detection", lambda *a, **k: {})
-    monkeypatch.setattr(facet, "run_junk_detection", lambda *a, **k: {})
-    monkeypatch.setattr(facet, "_print_scan_summary", lambda *a, **k: None)
+    _stub_scan(monkeypatch)
 
     monkeypatch.setattr(sys, "argv", ["facet.py", "--retry-failed", "--db", db_path])
 
@@ -129,18 +156,7 @@ def test_retry_failed_clears_large_failure_set(tmp_path, monkeypatch):
         )
         conn.commit()
 
-    monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
-    monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", _SucceedingProcessor)
-    monkeypatch.setattr("models.model_manager.ModelManager", lambda *a, **k: object())
-    monkeypatch.setattr("plugins.init_global_plugin_manager", lambda *a, **k: None)
-
-    monkeypatch.setattr("processing.scorer.process_bursts", lambda *a, **k: None)
-    monkeypatch.setattr("tag_existing.run_tagging", lambda *a, **k: 0)
-    monkeypatch.setattr("tag_existing.resolve_scan_tagger", lambda *a, **k: None)
-    monkeypatch.setattr("db.vec.populate_vec_table", lambda *a, **k: None)
-    monkeypatch.setattr(facet, "run_moment_detection", lambda *a, **k: {})
-    monkeypatch.setattr(facet, "run_junk_detection", lambda *a, **k: {})
-    monkeypatch.setattr(facet, "_print_scan_summary", lambda *a, **k: None)
+    _stub_scan(monkeypatch)
 
     # Cap the SQLite variable limit so `count` paths exceed it regardless of the
     # host SQLite build — a single IN(?, …) delete would raise here; executemany

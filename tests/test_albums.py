@@ -5,6 +5,7 @@ that file for why dependency_overrides is the only pattern that works for
 FastAPI Depends() chains.
 """
 
+import sqlite3
 from contextlib import nullcontext
 from unittest import mock
 
@@ -54,6 +55,94 @@ _ALBUMS_MODULE = "api.routers.albums"
 class TestListAlbums:
     """Tests for GET /api/albums."""
 
+    def test_manual_pages_have_stable_ties_and_exclude_other_owners(self, client, album_factory):
+        from tests.conftest import _TEST_DB_FILE
+
+        name = "Picker pagination"
+        make = album_factory("/picker-pages/", None, name)
+        manual = [make() for _ in range(5)]
+        other = make()
+        make(smart_filter={"min_score": 9})
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("UPDATE albums SET updated_at = '2026-01-01' WHERE name = ?", (name,))
+            conn.execute("UPDATE albums SET user_id = 'another-owner' WHERE id = ?", (other,))
+        found = []
+        for page in (1, 2, 3):
+            response = client.get("/api/albums", params={
+                "type": "manual", "search": name, "page": page, "per_page": 2,
+            })
+            assert response.status_code == 200
+            body = response.json()
+            assert body["total"] == len(manual)
+            assert body["has_more"] == (page < 3)
+            found.extend(a["id"] for a in body["albums"])
+        assert found == manual[::-1]
+
+    def test_page_batches_member_and_smart_covers(self, client, album_factory, seed_photos_prefix, monkeypatch):
+        from api import database
+        from api.routers import albums
+        from tests.conftest import _TEST_DB_FILE
+
+        prefix = "/list-covers/"
+        seed_photos_prefix(prefix, [
+            {"path": prefix + "a.jpg", "aggregate": 9.0, "preview_revision": "cover-a"},
+            {"path": prefix + "b.jpg", "aggregate": 5.0, "preview_revision": "cover-b"},
+        ])
+        name = "Batch covers"
+        make = album_factory(prefix, None, name)
+        first = make(member_names=("a.jpg", "b.jpg"))
+        second = make(member_names=("b.jpg",))
+        empty = make()
+        explicit = make(member_names=("a.jpg",))
+        smart = make(smart_filter={"path_prefix": prefix})
+        no_match = make(smart_filter={"path_prefix": prefix + "empty/"})
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            conn.execute("UPDATE album_photos SET position = 2 WHERE album_id = ? AND position = 0", (first,))
+            conn.execute("UPDATE albums SET cover_photo_path = ? WHERE id = ?", (prefix + "b.jpg", explicit))
+
+        queries = []
+        connect = database.get_db_connection
+
+        def traced():
+            conn = connect()
+            conn.set_trace_callback(queries.append)
+            return conn
+
+        monkeypatch.setattr(database, "get_db_connection", traced)
+
+        def page():
+            response = client.get("/api/albums", params={"search": name})
+            assert response.status_code == 200, response.text
+            return {a["id"]: a for a in response.json()["albums"]}
+
+        try:
+            cold = page()
+            assert cold[first]["photo_count"] == 2
+            assert cold[empty]["photo_count"] == 0
+            assert cold[empty]["first_photo_path"] is None
+            for album_id in (first, second, explicit):
+                assert cold[album_id]["first_photo_path"] == prefix + "b.jpg"
+                assert cold[album_id]["preview_revision"] == "cover-b"
+            assert cold[smart]["photo_count"] is None
+            assert cold[smart]["first_photo_path"] == prefix + "a.jpg"
+            assert cold[no_match]["first_photo_path"] is None
+
+            queries.clear()
+            with mock.patch.object(albums, "_compute_smart_album_cover", wraps=albums._compute_smart_album_cover) as compute:
+                assert page() == cold
+                compute.assert_not_called()
+            assert len([q for q in queries if "FROM album_photos" in q]) == 1
+            assert len([q for q in queries if "FROM stats_cache" in q]) == 1
+
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                conn.execute("UPDATE stats_cache SET updated_at = 0, value = '' WHERE key GLOB ?",
+                             (f"album_cover_{smart}_*",))
+            assert page() == cold
+        finally:
+            with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+                conn.executemany("DELETE FROM stats_cache WHERE key GLOB ?",
+                                 [(f"album_cover_{i}_*",) for i in (smart, no_match)])
+
     def test_list_albums_empty(self, client):
         """No albums returns empty list."""
         mock_conn = mock.MagicMock()
@@ -74,17 +163,10 @@ class TestListAlbums:
     def test_list_albums_with_results(self, client):
         """Returns album dicts with expected fields."""
         album_row = _make_album_row(id=1, name="Vacation")
-        count_row = {"album_id": 1, "cnt": 5}
+        count_row = {"album_id": 1, "cnt": 5, "first_photo_path": "/a.jpg"}
 
         mock_conn = mock.MagicMock()
-        # First execute: COUNT(*) for total
-        # Second execute: album rows
-        # Third execute: photo counts
-        # Fourth execute: first photo path (from _get_first_photo_path)
-        mock_conn.execute.return_value.fetchone.side_effect = [
-            (1,),         # total count
-            None,         # _get_first_photo_path: manual album first photo
-        ]
+        mock_conn.execute.return_value.fetchone.return_value = (1,)
         mock_conn.execute.return_value.fetchall.side_effect = [
             [album_row],  # album rows
             [count_row],  # photo count batch
@@ -102,7 +184,8 @@ class TestListAlbums:
         assert album["description"] == "A test album"
         assert "is_smart" in album
         assert "created_at" in album
-        assert "photo_count" in album
+        assert album["photo_count"] == 5
+        assert album["first_photo_path"] == "/a.jpg"
 
 
 
@@ -143,6 +226,10 @@ class TestCrud:
         assert body["photo_count"] == 0
         mock_conn.commit.assert_called_once()
 
+    def test_create_album_refuses_a_blank_name(self, client):
+        resp = client.post("/api/albums", json={"name": "   "})
+
+        assert resp.status_code == 422
 
     def test_get_album_not_found(self, client):
         """GET /api/albums/999 returns 404 when album does not exist."""
@@ -663,6 +750,29 @@ class TestAlbumScoringContextSmartAlbum:
         assert "warning" in result
 
 
+class TestClearAlbumContextOverridesIsLazy:
+    """Removing photos from an album compiles another album's membership
+    check only when a removed path needs it: a removal that cleared nothing
+    must not build (or fail on) an unrelated smart album's filter."""
+
+    def test_removal_that_clears_nothing_ignores_a_malformed_smart_album(self, tmp_path):
+        from db.connection import get_connection
+        from db.schema import init_database
+        from api.routers.albums import _clear_album_context_overrides
+
+        db_path = str(tmp_path / "lazy_probe.db")
+        init_database(db_path)
+        with get_connection(db_path) as conn:
+            conn.execute("INSERT INTO albums (id, name) VALUES (1, 'Plain')")
+            conn.execute(
+                "INSERT INTO albums (id, name, is_smart, smart_filter_json, scoring_context) "
+                "VALUES (2, 'Broken', 1, '{not json', 'motorsport')"
+            )
+            conn.execute("INSERT INTO photos (path) VALUES ('/a.jpg')")
+            conn.commit()
+            assert _clear_album_context_overrides(conn, 1, paths=['/a.jpg']) == 0
+
+
 class TestAlbumScoringContextClear:
     """DEFECT 2 regression: an album scoring context previously could never
     be undone -- DELETE .../scoring_context must clear the album's own field
@@ -781,6 +891,48 @@ class TestRemovePhotosFromAlbumClearsScoringOverrides:
             overrides = get_photo_scoring_overrides(conn, paths=["/a.jpg", "/b.jpg"])
         assert "/a.jpg" not in overrides
         assert overrides["/b.jpg"]["scoring_context"] == "motorsport"
+
+
+class TestRemovePhotosFromAlbumCover:
+    def test_removed_cover_is_replaced_cleared_and_can_be_set_again(self, client, seed_photos_prefix):
+        prefix = "/album-cover-removal/"
+        a, b, c = [prefix + name for name in ("a.jpg", "b.jpg", "c.jpg")]
+        seed_photos_prefix(prefix, [{"path": p} for p in (a, b, c)])
+        album = client.post("/api/albums", json={"name": "Cover after removal"}).json()
+        album_id = album["id"]
+        members = f"/api/albums/{album_id}/photos"
+
+        def assert_listing(count, cover):
+            listing = client.get("/api/albums", params={"search": album["name"]}).json()["albums"]
+            row = next(row for row in listing if row["id"] == album_id)
+            assert row["photo_count"] == count
+            assert row["first_photo_path"] == row["cover_photo_path"] == cover
+
+        try:
+            assert client.post(members, json={"photo_paths": [a, b]}).json()["added"] == 2
+            assert_listing(2, a)
+            assert client.request("DELETE", members, json={"photo_paths": [a]}).json()["photo_count"] == 1
+            assert_listing(1, b)
+            assert client.request("DELETE", members, json={"photo_paths": [b]}).json()["photo_count"] == 0
+            assert_listing(0, None)
+            assert client.post(members, json={"photo_paths": [c]}).json()["added"] == 1
+            assert_listing(1, c)
+        finally:
+            client.delete(f"/api/albums/{album_id}")
+
+    def test_request_to_remove_nonmember_does_not_clear_explicit_outside_cover(self, client, seed_photos_prefix):
+        prefix = "/explicit-album-cover/"
+        member, cover = [prefix + name for name in ("member.jpg", "cover.jpg")]
+        seed_photos_prefix(prefix, [{"path": p} for p in (member, cover)])
+        album = client.post("/api/albums", json={"name": "Explicit cover"}).json()
+        url = f"/api/albums/{album['id']}"
+        try:
+            assert client.post(f"{url}/photos", json={"photo_paths": [member]}).json()["added"] == 1
+            assert client.put(url, json={"cover_photo_path": cover}).json()["cover_photo_path"] == cover
+            assert client.request("DELETE", f"{url}/photos", json={"photo_paths": [cover]}).json()["photo_count"] == 1
+            assert client.get(url).json()["cover_photo_path"] == cover
+        finally:
+            client.delete(url)
 
 
 class TestAlbumSuggestedContext:

@@ -262,6 +262,84 @@ def test_tagger_uses_the_loaded_profile_model_identity(scan):
                     'backend': 'open_clip', 'device': 'cpu'}
 
 
+class _SiglipManager(_FakeModelManager):
+    """A SigLIP profile: the pass holds the image tower, the text tower is separate."""
+
+    text_encoder_name = 'clip_text'
+
+    def __init__(self, text_model):
+        super().__init__({'model_name': 'google/siglip2-x', 'backend': 'transformers'})
+        self.text_model = text_model
+        self.events = []
+
+    def load_text_encoder(self):
+        self.events.append('load clip_text')
+        return self.text_model and {'model': self.text_model, 'backend': 'transformers'}
+
+    def unload_model(self, name, reclaim=True):
+        self.events.append(f'unload {name}')
+
+
+def _siglip_pass(proc, cfg, images, paths, encode):
+    """``_pass_clip`` over a SigLIP image tower that has no way to encode text."""
+    _, axis, dim = _text_matrix_for(cfg)
+    rows = torch.zeros((len(paths), dim))
+    for row, tag in enumerate(CATEGORY_TAGS):
+        rows[row, axis[tag]] = 1.0
+
+    class ImageTower:
+        def get_image_features(self, **_inputs):
+            return rows
+
+    model_dict = {'model': ImageTower(), 'backend': 'transformers',
+                  'preprocess': lambda **_kw: {'pixel_values': torch.zeros(1)}}
+    results = {p: {} for p in paths}
+    with mock.patch('models.tagger.encode_text_prompts', encode):
+        proc._pass_clip(model_dict, images, results)
+    return results
+
+
+def test_siglip_loads_the_text_tower_for_the_vocabulary_and_releases_it(scan):
+    cfg, facet, _db, paths = scan
+    text_model = object()
+    manager = _SiglipManager(text_model)
+    proc = _processor(facet, [['clip']], manager=manager)
+    images = _load(proc, paths)
+    encode, _, _ = _text_matrix_for(cfg)
+    asked = []
+
+    def spy(model, *args):
+        asked.append(model)
+        return encode(model, *args)
+
+    first = _siglip_pass(proc, cfg, images, paths, spy)
+    second = _siglip_pass(proc, cfg, images, paths, spy)
+
+    assert asked == [text_model]                    # the text tower, once per scan
+    assert manager.events == ['load clip_text', 'unload clip_text']
+    assert proc._clip_tagger.model is None
+    for results in (first, second):
+        assert [results[p]['tags'] for p in paths] == list(CATEGORY_TAGS)
+
+
+def test_a_scan_tagged_by_a_vlm_never_loads_the_text_tower(scan):
+    cfg, facet, _db, paths = scan
+    manager = _SiglipManager(object())
+    proc = _processor(facet, [['clip'], ['qwen3_5_tagger']], manager=manager)
+    images = _load(proc, paths)
+    results = _siglip_pass(proc, cfg, images, paths, _text_matrix_for(cfg)[0])
+    assert manager.events == []
+    assert all(r['clip_embedding'] and 'tags' not in r for r in results.values())
+
+
+def test_a_text_tower_that_does_not_load_leaves_the_tags_to_the_post_scan_step(scan):
+    cfg, facet, _db, paths = scan
+    proc = _processor(facet, [['clip']], manager=_SiglipManager(None))
+    images = _load(proc, paths)
+    results = _siglip_pass(proc, cfg, images, paths, _text_matrix_for(cfg)[0])
+    assert all(r['clip_embedding'] and 'tags' not in r for r in results.values())
+
+
 def test_stored_tags_equal_the_post_scan_tagger_output(scan):
     """Same string tag_existing.tag_untagged_photos writes for the same embedding."""
     from tag_existing import tag_untagged_photos
@@ -276,12 +354,59 @@ def test_stored_tags_equal_the_post_scan_tagger_output(scan):
 
     with get_connection(db, row_factory=False) as conn:
         scan_tags = dict(conn.execute("SELECT path, tags FROM photos").fetchall())
-        conn.execute("UPDATE photos SET tags = NULL")  # untag; let the post-scan step redo it
+        assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [('ViT-L-14',)]
+        conn.execute("UPDATE photos SET tags = NULL, tag_model = NULL")  # untag; let the post-scan step redo it
         conn.commit()
     assert tag_untagged_photos(db, proc._clip_tagger, *_tag_params(cfg)) == len(paths)
     with get_connection(db, row_factory=False) as conn:
         assert dict(conn.execute("SELECT path, tags FROM photos").fetchall()) == scan_tags
+        assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [('ViT-L-14',)]
     assert {str(Path(p).resolve()) for p in paths} == set(scan_tags)
+
+
+@pytest.mark.parametrize('tag_model, expected', [('ViT-L-14', 'landscape'), (None, 'aerial')])
+def test_the_scan_category_counts_only_the_strongest_clip_tags(scan, tag_model, expected):
+    _cfg, facet, db, paths = scan
+    proc = _processor(facet, [['clip']])
+    images = _load(proc, paths)
+    # "aerial" comes before "landscape" in the shipped order, so it wins wherever it counts.
+    results = {p: {'aesthetic': 5.0, 'tags': 'landscape,mountain,aerial', 'tag_model': tag_model} for p in paths}
+    proc._compute_aggregates(results, images)
+    proc._save_results(results, images)
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT DISTINCT category FROM photos").fetchall() == [(expected,)]
+
+
+class _VlmTagger:
+    """``batch_fails``: the first call raises, so every photo is tagged on its own."""
+
+    def __init__(self, batch_fails):
+        self.fails = batch_fails
+
+    def tag_batch(self, images, max_tags=5):
+        if self.fails:
+            self.fails = False
+            raise RuntimeError('batch refused')
+        return [['landscape'] for _ in images]
+
+
+@pytest.mark.parametrize('batch_fails', [False, True])
+def test_a_vision_model_pass_clears_the_clip_ranking(scan, batch_fails):
+    cfg, facet, db, paths = scan
+    proc = _processor(facet, [['clip']])
+    images = _load(proc, paths)
+    results = {p: {} for p in paths}
+    _run_clip_pass(proc, cfg, images, results)
+    proc._compute_aggregates(results, images)
+    proc._save_results(results, images)
+
+    again = _processor(facet, [['qwen3_5_tagger']], restricted=True)
+    results = {p: {} for p in paths}
+    again._pass_vlm_tagger(_VlmTagger(batch_fails), images, results)
+    again._save_results_restricted(results, images)
+
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT DISTINCT tags, tag_model FROM photos").fetchall() == [('landscape', None)]
 
 
 def _tag_params(cfg):

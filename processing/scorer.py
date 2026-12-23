@@ -3,6 +3,7 @@ Facet scoring engine.
 
 Facet class and supporting functions extracted from facet.py.
 """
+from collections.abc import Iterable, Iterator
 from typing import Any
 import array
 import os
@@ -23,6 +24,7 @@ import json
 import logging
 import functools
 import re as _re
+from operator import mul
 from pathlib import Path
 import licensing
 from int_affinity import storable_int
@@ -32,19 +34,47 @@ from db.render_version import DISPLAY_RENDER_VERSION
 from db.manual_faces import validate_review_paths, apply_review_states
 from db.embedding_space import SFACE_MODEL, active_embedding_model
 from db.person_carry_over import replace_photo_faces
-from db.person_centroids import recompute_person_centroid
+from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
 from db.tags import sync_photo_tags
+from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
+from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean_exif_text
 from processing.progress import emit_progress
+from processing.scan_state import filter_unscanned_paths
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
+from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import note_error
 from utils.selection import LEAD_SCORE_COLUMNS_SQL
 
 
+# The histogram's 256 levels on a 0-1 scale.
+_LUMA_LEVELS = [level / 255.0 for level in range(256)]
+
+
+# A row that predates date_added inherits its old scanned_at: SET reads the stored row.
+DATE_ADDED_NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+DATE_ADDED_KEEP_SET = ("date_added=COALESCE(photos.date_added, "
+                       "replace(photos.scanned_at, ' ', 'T') || 'Z', excluded.date_added)")
+
+
+# A full save keeps the stored Q-ReAlign score only when the model was not planned for this run
+# (``:qrealign_planned``) and the picture is the one that was scored: same perceptual hash and same
+# file size (a row from before file_size existed has none to compare).
+QREALIGN_KEEP_SET = (
+    "qrealign_score=COALESCE(excluded.qrealign_score, CASE WHEN NOT :qrealign_planned"
+    " AND photos.phash = excluded.phash"
+    " AND COALESCE(photos.file_size, excluded.file_size) IS excluded.file_size"
+    " THEN photos.qrealign_score END)")
+
+
 def _manual_override_set(c):
-    """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan."""
+    """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan, and
+    ``date_added`` is only ever filled."""
+    if c == 'date_added':
+        return DATE_ADDED_KEEP_SET
     if c in ('gps_latitude', 'gps_longitude'):
         return f"{c}=CASE WHEN photos.gps_manually_set=1 THEN photos.{c} ELSE excluded.{c} END"
     if c in ('date_taken', 'date_manually_set'):
@@ -70,19 +100,21 @@ def _photos_upsert(insert_sql):
     """
     cols_match = _re.search(r'INTO\s+photos\s*\((.*?)\)\s*VALUES', insert_sql, _re.S | _re.I)
     columns = [c.strip() for c in cols_match.group(1).split(',')]
-    updates = ', '.join(_manual_override_set(c) for c in columns if c != 'path')
+    updates = ', '.join(QREALIGN_KEEP_SET if c == 'qrealign_score' else _manual_override_set(c)
+                        for c in columns if c != 'path')
     base = _re.sub(r'INSERT\s+OR\s+REPLACE\s+INTO\s+photos', 'INSERT INTO photos', insert_sql, flags=_re.I)
     return f"{base}\nON CONFLICT(path) DO UPDATE SET {updates}"
 
 
 # Identity/EXIF columns inserted for a genuinely new file but never updated on
-# conflict, so a restricted pass on an existing row leaves them (and scanned_at,
-# thumbnail) alone.
+# conflict, so a restricted pass on an existing row leaves them (and scanned_at) alone.
 _PARTIAL_CORE_COLUMNS = (
     'path', 'filename', 'image_width', 'image_height', 'date_taken',
     'camera_model', 'lens_model', 'iso', 'f_stop', 'shutter_speed',
     'focal_length', 'focal_length_35mm', 'gps_latitude', 'gps_longitude',
-    'phash', 'config_version', 'thumbnail',
+    'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
+    'artist', 'copyright',
+    'phash', 'config_version',
 )
 
 
@@ -91,17 +123,17 @@ def _photos_partial_upsert(computed_columns):
     """Build a partial UPSERT that writes ONLY the columns a restricted pass computed.
 
     A ``--pass X`` / ``--recompute-*`` backfill runs one model, so only its
-    columns should change. New identity/EXIF, ``thumbnail``, ``scanned_at`` and
+    columns should change. New identity/EXIF, ``scanned_at`` and
     ``render_version`` are inserted for a genuinely new file but excluded from the
     conflict update, so an existing row keeps everything the pass did not touch —
-    no reset of ``scanned_at`` (``--force-since`` reads it), no thumbnail
-    re-encode, no NULLing of another pass's data, and no stamp claiming a
-    thumbnail this pass never rebuilt.
+    no reset of ``scanned_at`` (``--force-since`` reads it), no NULLing of another pass's data, and no stamp claiming a
+    thumbnail this pass never rebuilt. ``date_added`` is only ever filled, never
+    replaced (``DATE_ADDED_KEEP_SET``).
     """
     insert_cols = list(_PARTIAL_CORE_COLUMNS) + list(computed_columns)
-    placeholders = [f":{c}" for c in insert_cols] + ["datetime('now')", str(DISPLAY_RENDER_VERSION)]
-    all_cols = insert_cols + ['scanned_at', 'render_version']
-    updates = ', '.join(_manual_override_set(c) for c in computed_columns)
+    placeholders = [f":{c}" for c in insert_cols] + ["datetime('now')", str(DISPLAY_RENDER_VERSION), DATE_ADDED_NOW_SQL]
+    all_cols = insert_cols + ['scanned_at', 'render_version', 'date_added']
+    updates = ', '.join([*(_manual_override_set(c) for c in computed_columns), DATE_ADDED_KEEP_SET])
     return (
         f"INSERT INTO photos ({', '.join(all_cols)}) "
         f"VALUES ({', '.join(placeholders)}) "
@@ -130,6 +162,7 @@ from config.category_filter import _to_float, with_face_defaults
 logger = logging.getLogger("facet.scorer")
 
 # Import shared utilities (lightweight, no cv2/torch dependency)
+from utils.path_cache import cached_resolve
 from utils import (
     get_tag_params, detect_silhouette, tags_to_string,
     load_image_from_path, thumbnail_source,
@@ -297,10 +330,20 @@ def _apply_exif_rotation(img, orientation):
 
 _EXIF_NUMERIC_FIELDS = (
     'iso', 'f_stop', 'focal_length', 'focal_length_35mm',
-    'gps_latitude', 'gps_longitude',
+    'gps_latitude', 'gps_longitude', 'file_size', 'exposure_compensation',
+    'flash', 'white_balance', 'metering_mode',
 )
 
-_EXIF_INT_FIELDS = ('iso',)
+_EXIF_INT_FIELDS = ('iso', 'flash', 'white_balance', 'metering_mode', 'file_size')
+
+
+def _stat_size(image_path):
+    """File size in bytes for the exifread / Pillow fallbacks (exiftool reports its own)."""
+    try:
+        size = os.stat(image_path).st_size
+    except OSError:
+        return None
+    return size if size > 0 else None
 
 
 def _sanitize_exif_numeric(exif_data):
@@ -330,6 +373,60 @@ def _sanitize_exif_numeric(exif_data):
     return exif_data
 
 
+_MAINTENANCE_PAGE_SIZE = 64
+
+
+def _maintenance_rows(
+    conn: sqlite3.Connection, columns: str, table: str, where: str,
+) -> tuple[int, Iterator[sqlite3.Row]]:
+    """Page the ``where`` rows of ``table`` by rowid. Finish each SELECT before
+    the caller updates the same table or commits a batch. Stop at the original
+    upper bound even if photos are added during the pass. All SQL fragments are
+    internal.
+    """
+    total, first, last = conn.execute(
+        f"SELECT COUNT(*), MIN(rowid), MAX(rowid) FROM {table} WHERE {where}"
+    ).fetchone()
+
+    def pages() -> Iterator[sqlite3.Row]:
+        start = first
+        while start is not None and start <= last:
+            rows = conn.execute(
+                f"SELECT rowid AS page_id, {columns} FROM {table} "
+                f"WHERE ({where}) AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?",
+                (start, last, _MAINTENANCE_PAGE_SIZE),
+            ).fetchall()
+            if not rows:
+                break
+            start = rows[-1]['page_id'] + 1
+            yield from rows
+            del rows
+
+    return total, pages()
+
+
+def _thumbnail_rows(conn: sqlite3.Connection, desc: str, only: str = "1") -> Iterable[sqlite3.Row]:
+    total, rows = _maintenance_rows(
+        conn, f"path, {thumbnail_sql()} AS thumbnail", "photos", f"thumbnail_bytes IS NOT NULL AND ({only})")
+    logger.info("Found %s photos to process with thumbnails", total)
+    return tqdm(rows, total=total, desc=desc)
+
+
+# Old scans stored a power-point score of 5.0 for "no subject box"; a full scan that stamps date_added
+# stores NULL. A restricted --pass run stamps date_added too, without measuring power points: such a row
+# is not recognised and keeps its 5.0 until a full rescan or --recompute-composition-cpu. The unary plus
+# keeps SQLite off the date_added index, which would read every photo of an old library.
+_LEGACY_POWER_POINT_SQL = "power_point_score = 5.0 AND +date_added IS NULL"
+# A NULL power-point score alone is a result (no subject box), not a gap.
+_COMPOSITION_GAP_SQL = "comp_score IS NULL OR leading_lines_score IS NULL"
+_COMPOSITION_REPLACE_SET = "comp_score = :comp, power_point_score = :power_point, leading_lines_score = :lines"
+_COMPOSITION_FILL_SET = (
+    "comp_score = COALESCE(comp_score, :comp), "
+    "leading_lines_score = COALESCE(leading_lines_score, :lines), "
+    "power_point_score = CASE WHEN leading_lines_score IS NULL "
+    "THEN COALESCE(power_point_score, :power_point) ELSE power_point_score END")
+
+
 def fix_thumbnail_rotation(db_path):
     """
     Fix thumbnail rotation by reading EXIF orientation from original files
@@ -347,21 +444,13 @@ def fix_thumbnail_rotation(db_path):
     logger.info("Fixing thumbnail rotation using EXIF orientation data...")
 
     with get_connection(db_path) as conn:
-        # Get all photos with thumbnails
-        cursor = conn.execute(
-            "SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL"
-        )
-        photos = cursor.fetchall()
-
-        logger.info("Found %d photos with thumbnails", len(photos))
-
         updated = 0
         skipped = 0
         missing = 0
         errors = 0
 
         try:
-            for row in tqdm(photos, desc="Fixing rotations"):
+            for row in _thumbnail_rows(conn, "Fixing rotations"):
                 photo_path = row['path']
                 thumbnail_bytes = row['thumbnail']
 
@@ -393,10 +482,7 @@ def fix_thumbnail_rotation(db_path):
                         # Save rotated thumbnail back to DB
                         buf = BytesIO()
                         rotated.save(buf, format='JPEG', quality=80)
-                        conn.execute(
-                            "UPDATE photos SET thumbnail = ? WHERE path = ?",
-                            (buf.getvalue(), photo_path)
-                        )
+                        save_thumbnails(conn, [(photo_path, buf.getvalue())])
                         # A rotated thumbnail is a different image, but this writer
                         # leaves scanned_at alone: a decline of the old one would
                         # still match its fingerprint, so drop it explicitly.
@@ -543,9 +629,11 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
     visually indistinguishable at thumbnail scale), swapping the stored
     dimensions back, turning its stored faces with it, dropping its
     ``iqa_declined`` rows (they were declined against the old thumbnail) and
-    NULLing the five subject columns so the next ``--recompute-saliency``
-    rescores the upright frame. ``--recompute-composition-cpu`` rescoring is
-    whole-library by design and needs nothing here.
+    NULLing the five subject columns and the four composition columns so the
+    next ``--recompute-saliency`` and ``--backfill-composition`` rescore the
+    upright frame. The backfill is rule-based and does not fill
+    ``composition_pattern``: only ``--recompute-composition-gpu`` brings SAMP-Net's
+    score and pattern back.
 
     Idempotent twice over: repaired rows drop out of the size predicate, and
     the watermark advances only when every candidate could be read and, where
@@ -569,7 +657,7 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
                            (HEIF_DOUBLE_TRANSPOSE_WATERMARK_KEY,)).fetchone()
         watermark = row[0] if row and row[0] else None
         where = ("(lower(path) LIKE '%.hif' OR lower(path) LIKE '%.heic' OR lower(path) LIKE '%.heif')"
-                 " AND thumbnail IS NOT NULL AND image_width > image_height")
+                 " AND thumbnail_bytes IS NOT NULL AND image_width > image_height")
         params = []
         if watermark:
             where += " AND scanned_at > ?"
@@ -596,21 +684,22 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
             if transpose is None:
                 continue  # upright in file terms, or unreadable: leave it alone
             try:
-                blob = conn.execute("SELECT thumbnail FROM photos WHERE path = ?",
-                                    (entry['path'],)).fetchone()[0]
                 buf = BytesIO()
-                PILImage.open(BytesIO(blob)).transpose(
+                PILImage.open(BytesIO(get_thumbnail(conn, entry['path']))).transpose(
                     getattr(PILImage.Transpose, transpose)).save(buf, format='JPEG', quality=95)
             except Exception as e:
                 blocked = True
                 logger.error("Could not re-upright %s: %s", entry['path'], e)
                 continue
             conn.execute(
-                "UPDATE photos SET thumbnail = ?, image_width = ?, image_height = ?, "
+                "UPDATE photos SET image_width = ?, image_height = ?, "
                 "subject_sharpness = NULL, subject_prominence = NULL, "
-                "subject_placement = NULL, bg_separation = NULL, subject_bbox = NULL "
+                "subject_placement = NULL, bg_separation = NULL, subject_bbox = NULL, "
+                "comp_score = NULL, composition_pattern = NULL, "
+                "power_point_score = NULL, leading_lines_score = NULL "
                 "WHERE path = ?",
-                (buf.getvalue(), entry['image_height'], entry['image_width'], entry['path']))
+                (entry['image_height'], entry['image_width'], entry['path']))
+            save_thumbnails(conn, [(entry['path'], buf.getvalue())])
             _upright_faces(conn, entry['path'], entry['image_width'], entry['image_height'], transpose)
             conn.execute("DELETE FROM iqa_declined WHERE photo_path = ?", (entry['path'],))
             fixed += 1
@@ -625,6 +714,9 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
 
     logger.info("HEIF orientation repair: examined %d candidate row(s), "
                 "re-uprighted %d thumbnail(s)", examined, fixed)
+    if fixed:
+        logger.info("Run --recompute-composition-gpu, then --recompute-average, to bring back the SAMP-Net "
+                    "composition score and pattern of the re-uprighted photos")
     return fixed
 
 
@@ -674,7 +766,7 @@ def _calculate_scoring_penalties(metrics, config):
         config: ScoringConfig instance (or None).
 
     Returns:
-        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines, leading_lines_blend
+        dict with: noise_penalty, noise_sigma, oversaturation_penalty, leading_lines
     """
     penalty_settings = config.get_penalty_settings() if config else {}
 
@@ -692,14 +784,12 @@ def _calculate_scoring_penalties(metrics, config):
     oversaturation_penalty = oversat_penalty_amount if mean_saturation > oversat_threshold else 0
 
     leading_lines = min(10.0, _safe_float(metrics.get('leading_lines_score'), 0) * 1.77)
-    leading_lines_blend = penalty_settings.get('leading_lines_blend_percent', 30) / 100
 
     return {
         'noise_penalty': noise_penalty,
         'noise_sigma': noise_sigma,
         'oversaturation_penalty': oversaturation_penalty,
         'leading_lines': leading_lines,
-        'leading_lines_blend': leading_lines_blend,
     }
 
 
@@ -718,7 +808,7 @@ SCORING_METRIC_KEYS = (
 )
 
 
-def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
+def build_metric_vector(m, cfg, penalties=None, unavailable=()):
     """Build the per-metric 0-10 scoring vector (pre-weighting).
 
     Single source of truth for the metric values that feed the weighted
@@ -758,24 +848,15 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
     if penalties is None:
         penalties = _calculate_scoring_penalties(m, cfg)
     noise_sigma = penalties['noise_sigma']
-    leading_lines = penalties['leading_lines']
-    leading_lines_blend = penalties['leading_lines_blend']
 
     aes = safe_float(m.get('aesthetic'), 5.0)
     exp = safe_float(m.get('exposure_score'), 5.0)
     col = safe_float(m.get('color_score'), 5.0)
     if m.get('is_monochrome', 0):
         col = 5.0  # Neutral - don't penalize B&W for low color entropy
-    comp_raw = safe_float(m.get('comp_score'), 5.0)
     contrast = safe_float(m.get('contrast_score'), 5.0)
     face_qual = safe_float(m.get('face_quality'), 5.0)
     eye_sharp = safe_float(m.get('eye_sharpness'), 5.0)
-
-    # Leading-lines bonus only for non-portrait categories
-    if category not in ('portrait', 'group_portrait') and leading_lines > 0:
-        comp = min(10.0, comp_raw + (leading_lines * leading_lines_blend))
-    else:
-        comp = comp_raw
 
     face_sharp = safe_float(m.get('face_sharpness'), 5.0, min_value=0, max_value=None)
     power_point = safe_float(m.get('power_point_score'), 5.0)
@@ -788,9 +869,9 @@ def build_metric_vector(m, cfg, category, penalties=None, unavailable=()):
         'face_sharpness': face_sharp,
         'eye_sharpness': eye_sharp,
         'tech_sharpness': adjusted_sharpness,
-        'composition': comp,
+        'composition': safe_float(m.get('comp_score'), 5.0),
         'power_point': power_point,
-        'leading_lines': leading_lines,
+        'leading_lines': penalties['leading_lines'],
         'exposure': exp,
         'color': col,
         'contrast': contrast,
@@ -870,7 +951,7 @@ SERVED_ROW_COLUMNS = (
     'path', 'aesthetic', 'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness',
     'face_ratio', 'tech_sharpness', 'color_score', 'exposure_score', 'comp_score',
     'isolation_bonus', 'is_blink', 'iso', 'f_stop', 'focal_length', 'shadow_clipped', 'highlight_clipped',
-    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags',
+    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags', 'tag_model',
     'leading_lines_score', 'histogram_bimodality',
     'raw_sharpness_variance', 'raw_color_entropy', 'raw_eye_sharpness',
     'shutter_speed', 'is_group_portrait', 'mean_luminance', 'scoring_model', 'quality_score',
@@ -955,7 +1036,7 @@ def build_scoring_metrics(
     subject_sharpness=None, subject_prominence=None,
     subject_placement=None, bg_separation=None,
     form_data=None,
-    scoring_context=None, category_override=None,
+    scoring_context=None, category_override=None, tag_model=None,
 ):
     """Build the metrics dict consumed by :meth:`Facet.calculate_aggregate_logic`.
 
@@ -984,6 +1065,7 @@ def build_scoring_metrics(
         'exposure_score': histogram_data.get('exposure_score', 5.0),
         'face_ratio': face_ratio,
         'tags': tags,
+        'tag_model': tag_model,
         'isolation_bonus': isolation_bonus,
         'is_blink': is_blink,
         'is_group_portrait': is_group_portrait,
@@ -1103,7 +1185,8 @@ _NO_AESTHETIC_HEAD_ERROR = (
 class Facet:
     """Core engine for scoring photos and maintaining the persistent database."""
 
-    def __init__(self, db_path='photo_scores_pro.db', config_path=None, lightweight=False, multi_pass=False):
+    def __init__(self, db_path='photo_scores_pro.db', config_path=None, lightweight=False, multi_pass=False,
+                 config=None):
         """
         Initialize the photo scorer.
 
@@ -1115,6 +1198,7 @@ class Facet:
                         Multi-pass loads its own models via ModelManager per pass,
                         the face analyzer included.
                         Still loads aesthetic_head, tech_analyzer, model_manager.
+            config: The ScoringConfig to score with, instead of loading config_path
         """
         self.db_path = db_path
         self.lightweight = lightweight
@@ -1124,7 +1208,7 @@ class Facet:
         self._pending_centroid_persons = set()
 
         # Load scoring configuration
-        self.config = ScoringConfig(config_path)
+        self.config = ScoringConfig(config_path) if config is None else config
         logger.info("Config version: %s", self.config.version_hash)
 
         if not lightweight:
@@ -1184,8 +1268,6 @@ class Facet:
                             model_path=model_path,
                             device=self.device
                         )
-                        # Eagerly load U2-Net-P saliency model to avoid loading during batch workers
-                        self.samp_scorer.ensure_loaded()
                         logger.info("SAMP-Net composition scorer initialized")
                     except Exception as e:
                         licensing.reraise_if_refused()
@@ -1206,15 +1288,13 @@ class Facet:
                 if self._clip_backend == 'transformers':
                     from transformers import AutoProcessor
 
-                    from utils.siglip import load_siglip_model
-                    self.model = load_siglip_model(self._clip_model_name, self.device)
+                    from utils.siglip import load_siglip_image_encoder
+                    self.model = load_siglip_image_encoder(self._clip_model_name, self.device)
                     if self.device == 'cuda':
                         logger.info("SigLIP 2 NaFlex loaded (FP16): %s", self._clip_model_name)
                     else:
                         logger.info("SigLIP 2 NaFlex loaded: %s", self._clip_model_name)
-                    self.preprocess = AutoProcessor.from_pretrained(
-                        self._clip_model_name, trust_remote_code=True
-                    )
+                    self.preprocess = keep_channels_last(AutoProcessor.from_pretrained(self._clip_model_name, trust_remote_code=True))
                 else:
                     clip_pretrained = clip_config.get('pretrained', 'laion2b_s32b_b82k')
                     self.model, _, self.preprocess = open_clip.create_model_and_transforms(
@@ -1254,11 +1334,18 @@ class Facet:
                 tagging_settings = self.config.get_tagging_settings()
                 if tagging_settings.get('enabled', True):
                     from models.tagger import CLIPTagger
+                    text_encoder = self.model
+                    if self._clip_backend == 'transformers':
+                        from utils.siglip import load_siglip_text_encoder
+                        text_encoder = load_siglip_text_encoder(
+                            self._clip_model_name, self.device)
                     self.tagger = CLIPTagger(
-                        self.model, self.device, config=self.config,
+                        text_encoder, self.device, config=self.config,
                         model_name=self._clip_model_name,
                         backend=self._clip_backend
                     )
+                    # The vocabulary is encoded: keep its matrix, not the encoder.
+                    self.tagger.model = None
                 else:
                     self.tagger = None
         else:
@@ -1512,7 +1599,7 @@ class Facet:
             try:
                 result = self.samp_scorer.score(img_cv)
                 base_comp_data['score'] = result['comp_score']
-                # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
+                # power_point_score stays the rule-based one: SAMP-Net has none
                 pattern = result.get('pattern', 'unknown')
             except Exception as e:
                 logger.error("SAMP-Net failed: %s", e)
@@ -1568,6 +1655,7 @@ class Facet:
         # Build photo_data dict for config-driven category determination
         photo_data = with_face_defaults({
             'tags': m.get('tags', '') or '',
+            'tag_model': m.get('tag_model'),
             'face_count': int(safe_float(m.get('face_count'), 0, min_value=0, max_value=None)),
             'face_ratio': safe_float(m.get('face_ratio'), 0, min_value=0, max_value=None),
             'is_silhouette': m.get('is_silhouette', 0),
@@ -1584,10 +1672,11 @@ class Facet:
         # Delegate to config-driven category determination
         return cfg.determine_category(photo_data, context=scoring_context)
 
-    def calculate_aggregate_logic(self, m, config=None):
+    def calculate_aggregate_logic(self, m, config=None, category=None):
         """
         THE BRAIN: Centralized math for the final score.
         Uses config weights if provided, otherwise uses instance config or defaults.
+        ``category`` is the photo's own category when the caller already determined it.
         """
         cfg = config or self.config if hasattr(self, 'config') else None
 
@@ -1621,7 +1710,8 @@ class Facet:
         oversaturation_penalty = penalties['oversaturation_penalty']
 
         # Determine photo category and load weights
-        category = self._determine_photo_category(m, cfg)
+        if category is None:
+            category = self._determine_photo_category(m, cfg)
         w = fold_quality_weight(cfg.get_weights(category) if cfg else {})
         unavailable = unavailable_for_config(cfg)
         w = weights_for_row(w, m, unavailable)
@@ -1630,7 +1720,7 @@ class Facet:
         # DATA-DRIVEN SCORING: weighted sum over the shared metric vector
         # (same feature space used by the weight optimizer for training)
         # =================================================================
-        metric_values = build_metric_vector(m, cfg, category, penalties=penalties,
+        metric_values = build_metric_vector(m, cfg, penalties=penalties,
                                             unavailable=unavailable)
 
         # Get category flags from config (with sensible defaults)
@@ -1734,7 +1824,7 @@ class Facet:
             # 5. Composition with power points and leading lines
             face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
             comp_data = CompositionAnalyzer.get_placement_data(
-                face_res.get('bbox'), img_w, img_h, self.config, img_cv
+                face_res.get('bbox'), img_w, img_h, self.config, img_cv, cache=cache
             )
 
             # Leading lines detection (for landscapes) - with cache
@@ -1758,11 +1848,11 @@ class Facet:
             # 6. Get EXIF data first so we can use it in scoring
             exif_data = self.get_exif_data(metadata_source)
 
-            resolved_path = str(Path(metadata_source).resolve())
+            resolved_path = cached_resolve(metadata_source)
             photo_override = get_photo_scoring_overrides(self.db_path, paths=[resolved_path]).get(resolved_path, {})
 
             # 7. Generate semantic tags from CLIP embedding
-            tags = None
+            tags = tag_model = None
             if self.tagger is not None and clip_embedding is not None:
                 threshold, max_tags = get_tag_params(self.config)
                 tag_list = self.tagger.get_tags_from_embedding(
@@ -1772,13 +1862,12 @@ class Facet:
                 )
                 if tag_list:
                     tags = tags_to_string(tag_list)
+                    tag_model = self.tagger.model_name
 
             # 8. Determine silhouette using shared function (face-aware, pixel-only)
             is_silhouette = detect_silhouette(cache.gray, face_res.get('face_details'))
 
-            # 9. Use base comp_score - leading lines are added in calculate_aggregate_logic
-            # to avoid double-counting (integrate_leading_lines was adding bonus here,
-            # then calculate_aggregate_logic was adding it again via leading_lines_blend)
+            # 9. Leading lines have their own weight, so they stay out of comp_score
             final_comp = comp_data['score']
 
             # Pack ingredients for the score calculation via the shared builder so
@@ -1816,6 +1905,7 @@ class Facet:
                 form_data=form_data,
                 scoring_context=photo_override.get('scoring_context'),
                 category_override=photo_override.get('category_override'),
+                tag_model=tag_model,
             )
 
             # Calculate final aggregate score and category using the centralized logic
@@ -1880,6 +1970,7 @@ class Facet:
                 'color_harmony': form_data.get('color_harmony'),
                 # Semantic tags
                 'tags': tags,
+                'tag_model': tag_model,
                 # Advanced model outputs
                 'quality_score': quality_score,
                 'topiq_score': None,  # Populated by --score-topiq or multi-pass TOPIQ
@@ -1964,14 +2055,15 @@ class Facet:
             hist = decoded_histogram['luma']
             total = float(hist.sum())
             if total > 0:
-                # Back to plain floats: the per-bin loops below are far
-                # slower over NumPy scalars, and this runs per row.
+                # Back to plain floats: the per-bin sums below are far
+                # slower over NumPy scalars, and this runs per row. Python's
+                # own sum, not NumPy's: the two round differently.
                 norm_hist = (hist / total).tolist()
-                mean_luminance = sum(i * norm_hist[i] for i in range(256)) / 255.0
-                variance = sum(((i / 255.0 - mean_luminance) ** 2) * norm_hist[i] for i in range(256))
+                mean_luminance = sum(map(mul, range(256), norm_hist)) / 255.0
+                variance = sum([(level - mean_luminance) ** 2 * share for level, share in zip(_LUMA_LEVELS, norm_hist)])
                 spread = (variance ** 0.5) * 255.0
-                shadow_mass = sum(norm_hist[i] for i in range(30))    # 0-29 (matches get_histogram_data)
-                highlight_mass = sum(norm_hist[i] for i in range(225, 256))  # 225-255 (matches get_histogram_data)
+                shadow_mass = sum(norm_hist[:30])    # 0-29 (matches get_histogram_data)
+                highlight_mass = sum(norm_hist[225:])  # 225-255 (matches get_histogram_data)
                 bimodality = row_dict.get('histogram_bimodality') or 0
                 is_sil = row_dict.get('is_silhouette', 0)
                 luminance_penalty = abs(mean_luminance - 0.5) * 8
@@ -2014,7 +2106,6 @@ class Facet:
 
         recalc_from_embedding = 0
         recalc_standard = 0
-        categories_updated = 0
 
         with get_connection(self.db_path) as conn:
             # Columns needed for recalculation and category determination, built
@@ -2023,7 +2114,7 @@ class Facet:
             # otherwise a 127k library streams ~0.5GB of embeddings into RAM only
             # to discard them (honours the BLOB-exclusion invariant). histogram_data
             # stays: it is decoded below to recompute exposure_score.
-            recalc_cols = list(SERVED_ROW_COLUMNS)
+            recalc_cols = [*SERVED_ROW_COLUMNS, 'aggregate', 'config_version', 'category']
             if use_embeddings:
                 recalc_cols.append('clip_embedding')
             cols_sql = ', '.join(recalc_cols)
@@ -2075,22 +2166,26 @@ class Facet:
 
                 # The row exactly as the scorer serves it: category, percentile-normalized
                 # sharpness/colour/eye, group-portrait flag and histogram exposure
-                Facet.prepare_scoring_row(row_dict, self.config, normalizer)
+                category = self._determine_photo_category(row_dict, self.config)
+                Facet.prepare_scoring_row(row_dict, self.config, normalizer, category=category)
                 new_is_group = row_dict['is_group_portrait']
 
-                # Recalculate aggregate and category with current config
-                new_score, category = self.calculate_aggregate_logic(row_dict)
+                # Recalculate aggregate and category with current config. Of all that decides a
+                # category the preparation changes only the group flag, so the category above
+                # stands unless that flag moved.
+                new_score, category = self.calculate_aggregate_logic(
+                    row_dict, category=category if new_is_group == row['is_group_portrait'] else None)
                 recalc_standard += 1
-                categories_updated += 1
 
                 # Unknown stays unknown: a NULL exposure_score with no histogram to
                 # derive one from is written back as NULL, never a fabricated 5.0.
                 stored_exposure = row_dict.get('exposure_score')
                 new_exposure = round(stored_exposure, 4) if stored_exposure is not None else None
-                updates.append(
-                    (round(new_score, 2), self.config.version_hash, category,
-                     new_is_group, new_exposure, row_dict['path'])
-                )
+                # An UPDATE that changes nothing still rewrites the row and its search index entry
+                rescored = (round(new_score, 2), self.config.version_hash, category, new_is_group, new_exposure)
+                if rescored != (row['aggregate'], row['config_version'], row['category'],
+                                row['is_group_portrait'], row['exposure_score']):
+                    updates.append((*rescored, row_dict['path']))
 
                 processed = i + 1
                 elapsed = time.time() - recompute_t0
@@ -2123,17 +2218,21 @@ class Facet:
             conn.commit()
 
         emit_progress('recompute', row_count, row_count, force=True)
-        logger.info("Updated %s photos", recalc_standard)
-        logger.info("Stored categories for %s photos", categories_updated)
+        logger.info("Recalculated %s photos, %s of them changed", recalc_standard, len(updates))
         if use_embeddings:
             logger.info("Recalculated %s aesthetics from stored embeddings", recalc_from_embedding)
 
-    def recompute_composition_scores(self):
+    def recompute_composition_scores(self, missing_only=False):
         """
         Re-run composition analysis using stored thumbnails.
 
         This allows updating comp_score after changes to detect_subject_region()
         without re-processing original images (much faster).
+
+        Args:
+            missing_only: Fill what no scan measured and set the legacy power-point
+                placeholder to NULL. Otherwise every row is rewritten, SAMP-Net's
+                comp_score included.
         """
         # Load image modules (cv2, CompositionAnalyzer) - needed even in lightweight mode
         _load_image_modules()
@@ -2141,17 +2240,16 @@ class Facet:
         logger.info("Recomputing composition scores from stored thumbnails...")
 
         with get_connection(self.db_path) as conn:
-            cursor = conn.execute("SELECT path, thumbnail, face_count FROM photos WHERE thumbnail IS NOT NULL")
-            rows = list(cursor.fetchall())
-
-            logger.info("Found %s photos with thumbnails", len(rows))
-
+            if missing_only:
+                cleared = conn.execute(
+                    f"UPDATE photos SET power_point_score = NULL WHERE {_LEGACY_POWER_POINT_SQL}").rowcount
+                logger.info("Cleared %s old power-point placeholders", cleared)
             updated = 0
             decode_failed = 0
-            for row in tqdm(rows, desc="Recomputing composition"):
+            for row in _thumbnail_rows(conn, "Recomputing composition",
+                                       _COMPOSITION_GAP_SQL if missing_only else "1"):
                 path = row['path']
                 thumbnail_blob = row['thumbnail']
-                row['face_count'] or 0
 
                 if not thumbnail_blob:
                     continue
@@ -2178,20 +2276,17 @@ class Facet:
                 # Get leading lines score
                 leading_lines_data = CompositionAnalyzer.detect_leading_lines(img_cv)
 
-                # Use base comp_score - leading lines are added in calculate_aggregate_logic
-                # to avoid double-counting
+                # Leading lines have their own weight, so they stay out of comp_score
                 new_comp_score = comp_data['score']
-                # None = no subject box: stored as NULL (this is the one writer that
-                # also replaces the legacy 5.0 placeholders)
+                # None = no subject box: stored as NULL
                 new_power_point = comp_data.get('power_point_score', 5.0)
 
                 conn.execute(
-                    """UPDATE photos
-                       SET comp_score = ?, power_point_score = ?, leading_lines_score = ?
-                       WHERE path = ?""",
-                    (round(new_comp_score, 2),
-                     None if new_power_point is None else round(new_power_point, 2),
-                     round(leading_lines_data.get('leading_lines_score', 0), 2), path)
+                    f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
+                    "WHERE path = :path",
+                    {'comp': round(new_comp_score, 2),
+                     'power_point': None if new_power_point is None else round(new_power_point, 2),
+                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path}
                 )
                 updated += 1
 
@@ -2213,29 +2308,23 @@ class Facet:
         ``compute(row, landmarks)`` per face. Returns
         ``(results, total_faces, no_landmark_count, decode_errors)``.
         """
-        import numpy as np
-        from tqdm import tqdm
-
+        results = []
+        decode_errors = 0
         with get_connection(db_path) as conn:
-            rows = conn.execute(
-                f"SELECT {select_cols} FROM faces "
-                f"WHERE landmark_2d_106 IS NOT NULL{where_extra}"
-            ).fetchall()
+            total, rows = _maintenance_rows(
+                conn, select_cols, "faces", f"landmark_2d_106 IS NOT NULL{where_extra}")
             no_landmark_count = conn.execute(
                 "SELECT COUNT(*) FROM faces WHERE landmark_2d_106 IS NULL"
             ).fetchone()[0]
-
-        results = []
-        decode_errors = 0
-        for row in tqdm(rows, desc=desc):
-            try:
-                landmarks = np.frombuffer(
-                    row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
-            except (ValueError, TypeError):
-                decode_errors += 1
-                continue
-            results.append(compute(row, landmarks))
-        return results, len(rows), no_landmark_count, decode_errors
+            for row in tqdm(rows, total=total, desc=desc):
+                try:
+                    landmarks = np.frombuffer(
+                        row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
+                except (ValueError, TypeError):
+                    decode_errors += 1
+                    continue
+                results.append(compute(row, landmarks))
+        return results, len(results) + decode_errors, no_landmark_count, decode_errors
 
     def recompute_blink_detection(self):
         """
@@ -2403,12 +2492,8 @@ class Facet:
         """
         Rescan composition scores using SAMP-Net from stored thumbnails.
 
-        This requires:
-        - GPU for SAMP-Net inference
-        - Thumbnails of at least 384x384 (SAMP-Net input size)
-        - SAMP-Net weights (downloaded automatically)
-
-        Updates comp_score, composition_pattern, and power_point_score columns.
+        Runs without a graphics card too, only slower. The weights are downloaded when missing.
+        Updates the comp_score and composition_pattern columns.
         """
         # Load image modules (cv2, Image) - needed even in lightweight mode
         _load_image_modules()
@@ -2416,33 +2501,27 @@ class Facet:
 
         logger.info("Rescanning composition with SAMP-Net from stored thumbnails...")
 
-        # Initialize SAMP-Net scorer (requires GPU)
         scorer = SAMPNetScorer()
 
         with get_connection(self.db_path) as conn:
-            cursor = conn.execute("SELECT path, thumbnail FROM photos WHERE thumbnail IS NOT NULL")
-            rows = list(cursor.fetchall())
-
-            logger.info("Found %s photos with thumbnails", len(rows))
-
-            # Check thumbnail sizes for a sample to warn user
-            if rows:
-                sample_blob = rows[0]['thumbnail']
-                img_array = np.frombuffer(sample_blob, dtype=np.uint8)
-                img_cv = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
-                if img_cv is not None:
-                    h, w = img_cv.shape[:2]
-                    if min(h, w) < 384:
-                        logger.warning("WARNING: Thumbnails are %sx%s, but SAMP-Net requires 384x384 minimum.", w, h)
-                        logger.info("         Run a full rescan with --force to generate larger thumbnails.")
-                        logger.info("         Proceeding with upscaling (results may be less accurate)...")
-
             updated = 0
             decode_failed = 0
-            batched_paths = []
-            batched_images = []
+            batched_paths: list[str] = []
+            batched_images: list[Any] = []
 
-            for row in tqdm(rows, desc="Processing SAMP-Net"):
+            def store_scores():
+                """Score and save the collected photos, and return how many there were."""
+                results = scorer.score_batch(batched_images)
+                conn.executemany(
+                    "UPDATE photos SET comp_score = ?, composition_pattern = ? WHERE path = ?",
+                    [(result['comp_score'], result['pattern'], path)
+                     for path, result in zip(batched_paths, results, strict=True)])
+                conn.commit()
+                batched_paths.clear()
+                batched_images.clear()
+                return len(results)
+
+            for row in _thumbnail_rows(conn, "Processing SAMP-Net"):
                 path = row['path']
                 thumbnail_blob = row['thumbnail']
 
@@ -2469,33 +2548,11 @@ class Facet:
 
                 # Process batch when full
                 if len(batched_images) >= batch_size:
-                    results = scorer.score_batch(batched_images)
-                    for i, result in enumerate(results):
-                        # Only update comp_score and composition_pattern
-                        # Keep rule-based power_point_score (SAMP-Net's is just comp_score/2 approximation)
-                        conn.execute(
-                            """UPDATE photos
-                               SET comp_score = ?, composition_pattern = ?
-                               WHERE path = ?""",
-                            (result['comp_score'], result['pattern'], batched_paths[i])
-                        )
-                        updated += 1
-                    conn.commit()
-                    batched_paths = []
-                    batched_images = []
+                    updated += store_scores()
 
             # Process remaining images
             if batched_images:
-                results = scorer.score_batch(batched_images)
-                for i, result in enumerate(results):
-                    conn.execute(
-                        """UPDATE photos
-                           SET comp_score = ?, composition_pattern = ?
-                           WHERE path = ?""",
-                        (result['comp_score'], result['pattern'], batched_paths[i])
-                    )
-                    updated += 1
-                conn.commit()
+                updated += store_scores()
 
         logger.info("Updated SAMP-Net composition scores for %s photos", updated)
         if decode_failed > 0:
@@ -2517,9 +2574,8 @@ class Facet:
         Q-ReAlign is a native ``transformers`` scorer (no pyiqa); when
         ``iqa_extended.qrealign`` resolves to enabled it slots into the same
         VRAM-aware multi-pass scoring as the base models (writing the
-        qrealign_score column). Its default is ``"auto"``,
-        which is on for every profile but legacy — at ~3GB it fits from the 8gb
-        profile up. Non-pyiqa extended scorers (Aesthetic V2.5, DeQA) have their
+        qrealign_score column). ``"auto"``, the default, resolves as
+        ``config.scoring_config.resolve_qrealign`` states. Non-pyiqa extended scorers (Aesthetic V2.5, DeQA) have their
         own loaders and are not part of this list.
         """
         # Commercial mode keeps only the models the registry allows (none of the
@@ -2570,13 +2626,13 @@ class Facet:
             for model_name, column in self._IQA_MODELS:
                 count = conn.execute(
                     f"SELECT COUNT(*) FROM photos WHERE {self._iqa_needs_score_sql(column)} "
-                    "AND thumbnail IS NOT NULL"
+                    "AND thumbnail_bytes IS NOT NULL"
                 ).fetchone()[0]
                 logger.info("  %s -> %s: %s NULL", model_name, column, count)
 
             where_any_null = " OR ".join(self._iqa_needs_score_sql(c) for c in columns)
             total = conn.execute(
-                f"SELECT COUNT(*) FROM photos WHERE ({where_any_null}) AND thumbnail IS NOT NULL"
+                f"SELECT COUNT(*) FROM photos WHERE ({where_any_null}) AND thumbnail_bytes IS NOT NULL"
             ).fetchone()[0]
 
         if total == 0:
@@ -2702,7 +2758,7 @@ class Facet:
                 rowids = array.array('q', (
                     r[0] for r in conn.execute(
                         f"SELECT rowid FROM photos WHERE ({where_null}) "
-                        "AND thumbnail IS NOT NULL ORDER BY rowid").fetchall()))
+                        "AND thumbnail_bytes IS NOT NULL ORDER BY rowid").fetchall()))
                 if not rowids:
                     return
 
@@ -2745,8 +2801,8 @@ class Facet:
                         part = chunk[start:start + _IQA_FETCH_CHUNK]
                         marks = ",".join("?" * len(part))
                         fetched.extend(conn.execute(
-                            f"SELECT path, thumbnail, {need_flags} FROM photos "
-                            f"WHERE rowid IN ({marks}) AND thumbnail IS NOT NULL ORDER BY rowid",
+                            f"SELECT path, {thumbnail_sql()} AS thumbnail, {need_flags} FROM photos "
+                            f"WHERE rowid IN ({marks}) AND thumbnail_bytes IS NOT NULL ORDER BY rowid",
                             part).fetchall())
                     jobs = []
                     for row in fetched:
@@ -2796,7 +2852,9 @@ class Facet:
         exif_data = {
             'date_taken': None, 'camera_model': None, 'lens_model': None,
             'iso': None, 'f_stop': None, 'shutter_speed': None, 'focal_length': None,
-            'focal_length_35mm': None, 'gps_latitude': None, 'gps_longitude': None
+            'focal_length_35mm': None, 'gps_latitude': None, 'gps_longitude': None,
+            'file_size': None, 'exposure_compensation': None, 'flash': None,
+            'white_balance': None, 'metering_mode': None, 'artist': None, 'copyright': None,
         }
 
         # 1. Try persistent ExifTool (fastest - no subprocess spawn)
@@ -2807,8 +2865,8 @@ class Facet:
                 return result
         except ImportError:
             pass
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 2. Fallback to subprocess ExifTool (Best for CR3/RAW)
         import subprocess
@@ -2817,23 +2875,13 @@ class Facet:
                 ['exiftool', '-j', '-n', str(image_path)],
                 capture_output=True, text=True, check=True, timeout=30
             )
-            data = json.loads(result.stdout)[0]
-            exif_data['date_taken'] = data.get('DateTimeOriginal') or data.get('CreateDate')
-            exif_data['camera_model'] = data.get('Model')
-            exif_data['lens_model'] = data.get('LensModel') or data.get('LensID')
-            exif_data['iso'] = data.get('ISO')
-            exif_data['f_stop'] = data.get('Aperture')
-            exposure = data.get('ExposureTime')
-            exif_data['shutter_speed'] = str(exposure) if exposure else None
-            exif_data['focal_length'] = data.get('FocalLength')
-            exif_data['focal_length_35mm'] = data.get('FocalLengthIn35mmFilm')
-            exif_data['gps_latitude'] = data.get('GPSLatitude')
-            exif_data['gps_longitude'] = data.get('GPSLongitude')
+            from exiftool import parse_exif_data
+            exif_data.update(parse_exif_data(json.loads(result.stdout)[0]))
 
             if exif_data['camera_model']:
                 return _sanitize_exif_numeric(exif_data)
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 3. Fallback to exifread (works with DNG, ARW, and most RAW formats)
         try:
@@ -2871,10 +2919,27 @@ class Facet:
                         exif_data['focal_length_35mm'] = float(tags['EXIF FocalLengthIn35mmFilm'].values[0])
                 except (ValueError, IndexError, ZeroDivisionError):
                     pass
+                try:
+                    if 'EXIF ExposureBiasValue' in tags:
+                        exif_data['exposure_compensation'] = float(tags['EXIF ExposureBiasValue'].values[0])
+                except (ValueError, IndexError, ZeroDivisionError):
+                    pass
+                for column, tag in (('flash', 'EXIF Flash'), ('white_balance', 'EXIF WhiteBalance'),
+                                    ('metering_mode', 'EXIF MeteringMode')):
+                    try:
+                        if tag in tags:
+                            exif_data[column] = int(tags[tag].values[0])
+                    except (ValueError, IndexError, TypeError):
+                        pass
+                for column, tag in (('artist', 'Image Artist'), ('copyright', 'Image Copyright')):
+                    if tag in tags:
+                        exif_data[column] = clean_exif_text(str(tags[tag]))
+                exif_data['file_size'] = _stat_size(image_path)
+                clamp_exif_domains(exif_data)
                 if exif_data['camera_model']:
                     return _sanitize_exif_numeric(exif_data)
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 4. Fallback to Pillow (JPEG and TIFF/DNG via modern getexif API)
         try:
@@ -2904,8 +2969,22 @@ class Facet:
                         exif_data['focal_length'] = float(value)
                     elif decoded == 'FocalLengthIn35mmFilm':
                         exif_data['focal_length_35mm'] = float(value)
+                    elif decoded in ('ExposureBiasValue', 'Flash', 'WhiteBalance', 'MeteringMode'):
+                        # Guarded per field: a malformed value must not stop the loop
+                        # before the tags that follow it (focal length, lens).
+                        key, cast = {'ExposureBiasValue': ('exposure_compensation', float), 'Flash': ('flash', int),
+                                     'WhiteBalance': ('white_balance', int), 'MeteringMode': ('metering_mode', int)}[decoded]
+                        try:
+                            exif_data[key] = cast(value)
+                        except (TypeError, ValueError, ZeroDivisionError):
+                            pass
+                    elif decoded in ('Artist', 'Copyright'):
+                        exif_data[decoded.lower()] = clean_exif_text(str(value))
         except Exception as e:
+            note_error(e)
             logger.warning("EXIF extraction failed for %s: %s", image_path, e)
+        exif_data['file_size'] = _stat_size(image_path)
+        clamp_exif_domains(exif_data)
         return _sanitize_exif_numeric(exif_data)
 
     def save_photos_batch(self, results):
@@ -2952,11 +3031,15 @@ class Facet:
                 # Optional extended-IQA columns default to NULL for callers/passes
                 # that did not compute them (named-param INSERT needs every key).
                 res.setdefault('qrealign_score', None)
+                res.setdefault('qrealign_planned', False)
                 res.setdefault('aesthetic_v25', None)
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)
+                res.setdefault('tag_model', None)
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
+                for exif_col in EXIF_META_COLUMNS:
+                    res.setdefault(exif_col, None)
                 for form_col in FORM_METRIC_COLUMNS:
                     res.setdefault(form_col, None)
                 conn.execute(_photos_upsert(f'''
@@ -2965,7 +3048,7 @@ class Facet:
                         date_taken, camera_model, lens_model, iso, f_stop,
                         shutter_speed, focal_length, focal_length_35mm, aesthetic, face_count, face_quality,
                         eye_sharpness, face_sharpness, face_ratio, tech_sharpness, color_score,
-                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate, thumbnail,
+                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate,
                         clip_embedding, raw_sharpness_variance, histogram_data, histogram_spread,
                         mean_luminance, histogram_bimodality, power_point_score, raw_color_entropy,
                         raw_eye_sharpness, config_version,
@@ -2973,20 +3056,22 @@ class Facet:
                         channel_clip_shadow_pct, channel_clip_highlight_pct,
                         is_silhouette, is_group_portrait, leading_lines_score,
                         face_confidence, is_monochrome, mean_saturation,
-                        dynamic_range_stops, noise_sigma, contrast_score, tags,
+                        dynamic_range_stops, noise_sigma, contrast_score, tags, tag_model,
                         quality_score, topiq_score, composition_explanation, scoring_model, composition_pattern,
                         aesthetic_iaa, face_quality_iqa, liqe_score,
                         qrealign_score, aesthetic_v25, deqa_score,
                         subject_sharpness, subject_prominence, subject_placement, bg_separation, subject_bbox,
                         form_symmetry, form_balance, form_edge_entropy, form_fractal, color_harmony,
-                        gps_latitude, gps_longitude, scanned_at, render_version
+                        gps_latitude, gps_longitude,
+                        file_size, exposure_compensation, flash, white_balance, metering_mode,
+                        artist, copyright, scanned_at, render_version, date_added
                     )
                     VALUES (
                         :path, :filename, :category, :image_width, :image_height,
                         :date_taken, :camera_model, :lens_model, :iso, :f_stop,
                         :shutter_speed, :focal_length, :focal_length_35mm, :aesthetic, :face_count, :face_quality,
                         :eye_sharpness, :face_sharpness, :face_ratio, :tech_sharpness, :color_score,
-                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate, :thumbnail,
+                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate,
                         :clip_embedding, :raw_sharpness_variance, :histogram_data, :histogram_spread,
                         :mean_luminance, :histogram_bimodality, :power_point_score, :raw_color_entropy,
                         :raw_eye_sharpness, :config_version,
@@ -2994,19 +3079,22 @@ class Facet:
                         :channel_clip_shadow_pct, :channel_clip_highlight_pct,
                         :is_silhouette, :is_group_portrait, :leading_lines_score,
                         :face_confidence, :is_monochrome, :mean_saturation,
-                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags,
+                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags, :tag_model,
                         :quality_score, :topiq_score, :composition_explanation, :scoring_model, :composition_pattern,
                         :aesthetic_iaa, :face_quality_iqa, :liqe_score,
                         :qrealign_score, :aesthetic_v25, :deqa_score,
                         :subject_sharpness, :subject_prominence, :subject_placement, :bg_separation, :subject_bbox,
                         :form_symmetry, :form_balance, :form_edge_entropy, :form_fractal, :color_harmony,
-                        :gps_latitude, :gps_longitude, datetime('now'), {DISPLAY_RENDER_VERSION}
+                        :gps_latitude, :gps_longitude,
+                        :file_size, :exposure_compensation, :flash, :white_balance, :metering_mode,
+                        :artist, :copyright, datetime('now'), {DISPLAY_RENDER_VERSION}, {DATE_ADDED_NOW_SQL}
                     )
                 '''), res)
                 # A full save replaces the observation even when two scans land
                 # in the same timestamp second with equal thumbnail lengths.
                 # Do not let the old intentional decline survive that collision.
                 conn.execute('DELETE FROM iqa_declined WHERE photo_path=?', (res['path'],))
+            save_thumbnails(conn, [(res['path'], res['thumbnail']) for res in results])
 
             # Refresh faces for every photo we just wrote (the UPSERT no longer
             # cascade-deletes them) — this also clears stale faces on a photo
@@ -3071,13 +3159,12 @@ class Facet:
         if not batch:
             return
 
-        new_paths = self.filter_unscanned_paths([res['path'] for res, _, _ in batch])
+        new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
+        new_thumbnails = []
         for res, pil_img, _ in batch:
             if res['path'] in new_paths:
-                res['thumbnail'] = generate_photo_thumbnail(
-                    thumbnail_source(res['path'], pil_img))
-            else:
-                res['thumbnail'] = None
+                new_thumbnails.append((res['path'], generate_photo_thumbnail(
+                    thumbnail_source(res['path'], pil_img))))
 
         face_records = []
         if refresh_faces:
@@ -3091,7 +3178,10 @@ class Facet:
         with get_connection(self.db_path, row_factory=False) as conn:
             apply_review_states(conn, review_states)
             for res, _, computed_columns in batch:
-                conn.execute(_photos_partial_upsert(computed_columns), res)
+                # A caller that never read the file metadata binds NULL for it.
+                conn.execute(_photos_partial_upsert(computed_columns),
+                             {**dict.fromkeys(EXIF_META_COLUMNS), **res})
+            save_thumbnails(conn, new_thumbnails)
 
             if refresh_faces:
                 replace_photo_faces(
@@ -3114,33 +3204,6 @@ class Facet:
 
             conn.commit()
 
-    def filter_unscanned_paths(self, paths, chunk=900):
-        """Return the subset of paths not yet present in the photos table.
-
-        Uses chunked IN() probes against the path primary key instead of
-        loading the entire path column into memory, so memory stays O(chunk)
-        regardless of library size.
-
-        Args:
-            paths: Iterable of resolved path strings
-            chunk: Paths per query (SQLite parameter limit is 999)
-
-        Returns:
-            Set of paths from the input that are NOT in the database
-        """
-        paths = list(paths)
-        unscanned = set(paths)
-        with get_connection(self.db_path, row_factory=False) as conn:
-            for i in range(0, len(paths), chunk):
-                batch = paths[i:i + chunk]
-                placeholders = ','.join('?' * len(batch))
-                cursor = conn.execute(
-                    f'SELECT path FROM photos WHERE path IN ({placeholders})',
-                    batch,
-                )
-                unscanned.difference_update(row[0] for row in cursor.fetchall())
-        return unscanned
-
     def commit(self):
         with get_connection(self.db_path, row_factory=False) as conn:
             conn.commit()
@@ -3156,11 +3219,9 @@ class Facet:
         pending = self._pending_centroid_persons
         if not pending:
             return 0
-        person_ids = sorted(pending)
+        person_ids = set(pending)
         with get_connection(self.db_path, row_factory=False) as conn:
-            for person_id in person_ids:
-                recompute_person_centroid(conn, person_id)
-            conn.commit()
+            recompute_person_centroids(conn, person_ids)
         pending.difference_update(person_ids)
         return len(person_ids)
 
@@ -3224,12 +3285,17 @@ def process_bursts(db_path, config_path=None):
     similarity_percent = burst_config.get('similarity_threshold_percent', 88)
     time_window_minutes = burst_config.get('time_window_minutes', 60)
     rapid_burst_seconds = burst_config.get('rapid_burst_seconds', 5)
+    embedding_cosine_threshold = float(burst_config.get('embedding_cosine_threshold', 0.0) or 0.0)
 
     # Convert percentage to hamming distance (64-bit phash)
     # 100% = 0 distance, 0% = 64 distance
     max_hamming_distance = int(64 * (1 - similarity_percent / 100))
 
-    logger.info("Processing burst groups (rapid<=%ss, similarity>=%s%%, window=%smin)...", rapid_burst_seconds, similarity_percent, time_window_minutes)
+    logger.info(
+        "Processing burst groups (rapid<=%ss, similarity>=%s%%, window=%smin%s)...",
+        rapid_burst_seconds, similarity_percent, time_window_minutes,
+        f", cosine>={embedding_cosine_threshold:.2f}" if embedding_cosine_threshold > 0 else "",
+    )
 
     from utils.date_utils import parse_date
     from utils.selection import pick_lead
@@ -3273,6 +3339,20 @@ def process_bursts(db_path, config_path=None):
             for row in face_data:
                 photo_persons.setdefault(row['photo_path'], set()).add(row['person_id'])
 
+        # Load normalized embeddings only when an embedding cosine gate is configured.
+        # Streamed row by row: a fetchall would hold every raw BLOB next to its decoded
+        # vector, doubling the peak (about 4 * dim bytes per photo is the floor).
+        photo_embeddings = {}
+        if embedding_cosine_threshold > 0:
+            from utils.embedding import bytes_to_normalized_embedding
+            for er in conn.execute(
+                "SELECT path, clip_embedding FROM photos "
+                "WHERE phash IS NOT NULL AND clip_embedding IS NOT NULL"
+            ):
+                vec = bytes_to_normalized_embedding(er['clip_embedding'])
+                if vec is not None:
+                    photo_embeddings[er['path']] = vec
+
         def phash_distance(hash1, hash2):
             """Compute hamming distance between two hex phash strings."""
             if not hash1 or not hash2:
@@ -3288,6 +3368,16 @@ def process_bursts(db_path, config_path=None):
                 return True
             # Otherwise require at least one shared person
             return bool(persons1 & persons2)
+
+        def embedding_consistent(path1, path2):
+            """Require semantic similarity when both photos carry compatible embeddings."""
+            if embedding_cosine_threshold <= 0:
+                return True
+            e1 = photo_embeddings.get(path1)
+            e2 = photo_embeddings.get(path2)
+            if e1 is None or e2 is None or e1.shape != e2.shape:
+                return True
+            return float(np.dot(e1, e2)) >= embedding_cosine_threshold
 
         def is_similar_to_burst(photo, burst, threshold, time_limit, rapid_seconds):
             """Check if photo belongs to burst - rapid shots require face consistency."""
@@ -3307,12 +3397,14 @@ def process_bursts(db_path, config_path=None):
                 if time_diff <= rapid_seconds:
                     if shares_person(photo['path'], b['path']):
                         if phash_distance(photo['phash'], b['phash']) <= threshold * 2:
-                            return True
+                            if embedding_consistent(photo['path'], b['path']):
+                                return True
 
                 # Slow burst: within time window AND visually similar
                 if time_diff <= time_limit * 60:
                     if phash_distance(photo['phash'], b['phash']) <= threshold:
-                        return True
+                        if embedding_consistent(photo['path'], b['path']):
+                            return True
 
             return False
 
@@ -3381,6 +3473,9 @@ def process_bursts(db_path, config_path=None):
         conn.commit()
         logger.info("Burst state: %d rows changed", len(changes))
         logger.info("Assigned %d burst groups", group_id + 1 if last_grouped else group_id)
+
+    from db.file_state import reassign_gone_leads
+    reassign_gone_leads(db_path)
 
     # Emit plugin events for burst groups
     from plugins import get_plugin_manager

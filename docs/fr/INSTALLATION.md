@@ -12,14 +12,15 @@ contre les performances. Choisissez celle qui vous convient.
 
 | | Docker | Sans Docker |
 |---|---|---|
-| Installation | Une commande : tout est dans l'image | `install.sh` (Linux, macOS) ou l'installeur Windows crée un environnement Python sur la machine |
-| Mise à jour | Récupérer la nouvelle image | Mettre à jour le code et relancer `install.sh`, ou installer le nouvel installeur Windows |
+| Installation | Une commande : tout est dans l'image | `install.sh` (Linux, macOS), l'application macOS ou l'installeur Windows crée un environnement Python sur la machine |
+| [Mise à jour](#mise-à-jour) | Récupérer la nouvelle image | Mettre à jour le code et relancer `install.sh`, ou installer la nouvelle application macOS ou le nouvel installeur Windows |
 | Performances | Un conteneur se place entre Facet et vos fichiers et votre carte graphique ; sous Windows il tourne dans WSL2 | Facet utilise directement la carte graphique et les fichiers de la machine |
 
 | Votre situation | Aller à |
 |----------------|-------|
 | Windows, macOS ou Linux, dans un conteneur | [Installer avec Docker](#installer-avec-docker) |
 | Windows, macOS ou Linux, sans conteneur | [Installer sans Docker](#installer-sans-docker) |
+| Un Mac Apple Silicon, sans terminal | [Application macOS](#application-macos) |
 | Un NAS, ou un serveur que vous voulez atteindre depuis d'autres machines | [Déploiement](DEPLOYMENT.md) |
 
 ## Quel profil correspond à mon matériel ?
@@ -29,7 +30,7 @@ Un *profil* est un jeu de modèles IA dimensionné pour votre machine. Vous en c
 
 | Votre matériel | Profil | Ce que vous obtenez |
 |---------------|---------|--------------|
-| Pas de carte graphique | `legacy` | Tout fonctionne, juste plus lentement. |
+| Pas de carte graphique | `legacy` | La notation, les visages, le tri et la recherche fonctionnent, simplement plus lentement. Les légendes rédigées, les critiques et les tags d'un modèle de vision demandent `12gb` ou plus, ou un [serveur distant](CONFIGURATION.md#backend-vlm). |
 | Carte NVIDIA, 6–11,5 Go | `8gb` | Les modèles `legacy`, exécutés sur la carte graphique. |
 | Carte NVIDIA, 11,5–14 Go | `12gb` | Les mêmes modèles que `16gb`, exécutés en plus de passes. |
 | Carte NVIDIA, 14–20 Go | `16gb` | L'évaluation la plus poussée, avec des tags et légendes IA. |
@@ -45,6 +46,15 @@ aussi le
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html).
 Sous Windows, cela signifie exécuter Facet dans WSL2
 ([guide pas à pas](DEPLOYMENT.md#windows-wsl2-avec-un-gpu-nvidia)).
+
+Sous Linux, après avoir installé le Container Toolkit, enregistrez-le auprès de Docker et redémarrez le démon :
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+docker run --rm --gpus all nvidia/cuda:12.6.0-base-ubuntu24.04 nvidia-smi
+```
+
+La seconde commande doit afficher votre carte. Si elle échoue, les blocs GPU ci-dessous ne fonctionneront pas non plus.
 
 Chaque bloc part de zéro. Choisissez-en **un seul**.
 
@@ -120,12 +130,39 @@ La galerie est vide tant que vous n'avez pas évalué vos photos. À l'intérieu
 toujours `/data/photos` :
 
 ```bash
-docker compose exec facet python facet.py /data/photos   # évaluer vos photos
-docker compose logs -f                                   # suivre ce qu'il se passe
-docker compose down                                      # l'arrêter
+docker compose exec -u facet facet python facet.py /data/photos   # évaluer vos photos
+docker compose logs -f                                            # suivre ce qu'il se passe
+docker compose down                                               # l'arrêter
 ```
 
-Pour redémarrer, relancez la ligne `docker compose … up -d` utilisée ci-dessus.
+Ajoutez toujours `-u facet` à `docker compose exec`. Un `exec` simple s'exécute en root et peut laisser
+des fichiers appartenant à root (un téléchargement de modèle, par exemple) que la galerie ne pourra plus lire ensuite.
+Toute commande `python facet.py …` ou `python database.py …` de cette documentation prend le même
+préfixe dans Docker, et chaque chemin qu'elle contient est un chemin à l'intérieur du conteneur.
+
+Pour redémarrer, relancez la ligne `docker compose … up -d` utilisée ci-dessus. Si vous utilisez les
+blocs GPU, [mettez la liste des `-f` dans `.env`](#autres-dossiers-de-photos-et-surcharges-locales) pour qu'un
+simple `docker compose up -d` suffise.
+
+Pour lancer le scan depuis le navigateur, déclarez plutôt le dossier dans
+`./facet-config/scoring_config.json`. Ajoutez ces clés à son bloc `viewer`, à côté du
+`edition_password` déjà présent :
+
+```json
+{
+  "viewer": {
+    "scan_directories": ["/data/photos"],
+    "features": {
+      "show_scan_button": true
+    }
+  }
+}
+```
+
+Indiquez le chemin vu depuis le conteneur (`/data/photos`), pas celui de l'hôte. Lancez
+`docker compose restart facet` (la galerie ne lit le fichier qu'au démarrage), puis déverrouillez l'édition dans le menu utilisateur avec
+le mot de passe d'édition (`docker compose logs facet` affiche celui imprimé au premier démarrage). **Lancer un scan pour commencer** apparaît alors dans la galerie
+vide. Voir [Déclenchement d'un scan](VIEWER.md#déclenchement-dun-scan).
 
 ## Installer sans Docker
 
@@ -147,7 +184,49 @@ python viewer.py                       # démarrer la galerie
 
 Ouvrez <http://localhost:5000>.
 
-### macOS
+### Application macOS
+
+Facet.app est une application de barre des menus pour les Mac Apple Silicon sous macOS 15 ou ultérieur.
+Elle installe Facet à sa première ouverture, puis fait tourner la galerie en arrière-plan.
+
+**Obtenir l'application.** Les GitHub Releases postérieures à 1.31.0 fournissent l'image disque
+`Facet-<version>-<commit>.dmg` parmi leurs fichiers, avec sa somme de contrôle dans `SHA256SUMS`. `gh attestation verify Facet-<version>-<commit>.dmg --repo ncoevoet/facet` vérifie qu'elle a été construite par le workflow de publication de ce dépôt. Pour la construire vous-même, utilisez
+`macos/build-app.sh`, qui exige les Xcode Command Line Tools (`xcode-select --install`) et un
+client compilé (`cd client && npm ci && npm run build`, avec Node.js 24). Il empaquette l'arborescence
+commitée et écrit `macos/out/Facet-<version>-<commit>.dmg`.
+
+**Première ouverture.** Ouvrez l'image disque et glissez Facet dans Applications. L'application n'est pas
+notarisée, donc macOS bloque une copie téléchargée : ouvrez-la une fois, puis choisissez **Ouvrir quand
+même** dans Réglages Système, Confidentialité et sécurité. Une fenêtre vous guide ensuite dans
+l'installation. Elle télécharge les paquets dont Facet a besoin (environ 450 Mo, 1,5 Go une fois
+installés), demande vos dossiers de photos et vérifie le GPU. Le premier scan télécharge aussi les
+modèles, de 4 à 16 Go selon la mémoire du Mac.
+
+| Dossier | Contenu |
+|---|---|
+| `~/Library/Application Support/Facet/venv` | l'environnement Python, reconstruit quand une mise à jour modifie les dépendances de Facet ou que l'application est déplacée |
+| `~/Library/Application Support/Facet/library` | la base de données (`photo_scores_pro.db`) |
+| `~/Library/Application Support/Facet/config` | `scoring_config.json` |
+| `~/Library/Application Support/Facet/models`, `huggingface`, `torch` | les modèles téléchargés |
+| `~/.insightface` | les modèles de visage, là où InsightFace les range toujours (environ 300 Mo) |
+| `~/Library/Logs/Facet` | `setup.log`, `viewer.log` et `viewer.previous.log`, celui de l'exécution précédente |
+
+**Au quotidien.** L'icône d'appareil photo dans la barre des menus ouvre la galerie, ajoute des dossiers,
+les scanne tous et affiche les journaux. La galerie ne répond que sur ce Mac, sur le port utilisé la
+dernière fois s'il est encore libre, sinon sur le premier port à partir de 5000 sur lequel rien d'autre
+n'écoute (AirPlay, ou une visionneuse lancée dans un terminal, occupe souvent le 5000). L'application active `viewer.trusted_local_editing`, si bien que le navigateur qu'elle ouvre peut modifier et lancer des scans sans mot de passe. Elle donne aussi à la galerie une clé que seul votre compte utilisateur peut lire (`access.key` dans son dossier de données) : le menu ouvre la galerie une fois avec elle, votre navigateur la garde comme cookie, et toute requête sans elle est refusée avec une note invitant à ouvrir Facet depuis la barre des menus. Cela tient à l'écart les autres appareils, les autres comptes de ce Mac et les pages web qui tentent d'atteindre la galerie, tandis que les assistants continuent d'utiliser leurs propres jetons sur `/mcp`. **Ouvrir Facet** utilise votre navigateur par défaut ; un autre navigateur affiche cette note. Si vous définissez `viewer.password` ou `viewer.edition_password`, la confiance se désactive et le menu ne peut plus lancer de scans ni les suivre ; lancez-les donc depuis le navigateur. Ajouter un dossier redémarre la galerie ; si un scan est en cours, le redémarrage attend la fin de ce scan. Les photothèques Apple Photos sont ignorées :
+indiquez à Facet des dossiers de photos ordinaires.
+
+**Mise à jour.** Une fois par jour, l'application demande à GitHub la dernière version, et le menu propose **Mettre à jour vers Facet …** quand il y en a une ; **Rechercher des mises à jour…** demande tout de suite. La mise à jour télécharge l'image disque de la version, la vérifie avec le `SHA256SUMS` de la version, son identifiant de bundle, sa version et sa signature, remplace l'application et la rouvre ; si une vérification échoue, l'application installée reste. Désactivez la vérification quotidienne avec `defaults write io.github.ncoevoet.facet AutomaticUpdateChecks -bool false`. Glisser la nouvelle version par-dessus l'ancienne fonctionne toujours. Quand une mise à jour exige un nouvel
+environnement, la fenêtre d'installation s'ouvre à l'étape de téléchargement ; votre bibliothèque, votre
+configuration et vos modèles sont conservés. L'application est signée ad hoc, donc macOS peut redemander
+l'accès aux dossiers protégés comme Documents après une mise à jour. Juste avant l’installation, Facet vérifie de nouveau si un scan est en cours. Si le menu ne peut pas consulter l’état du scan (par exemple, si vous avez défini un mot de passe pour la visionneuse), attendez la fin des scans, quittez Facet et installez la mise à jour manuellement.
+
+**Désinstallation.** Quittez Facet depuis son menu, supprimez l'application, puis supprimez
+`~/Library/Application Support/Facet`, `~/Library/Caches/Facet` et `~/Library/Logs/Facet`.
+Supprimez aussi `~/.insightface`, sauf si une autre installation de Facet sur ce Mac l'utilise encore.
+
+### macOS depuis un clone
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
@@ -244,10 +323,41 @@ préfixe temporaire.
 
 Docker fonctionne aussi sous Windows ; pour une carte NVIDIA, suivez le [guide WSL2](DEPLOYMENT.md#windows-wsl2-avec-un-gpu-nvidia).
 
+## Mise à jour
+
+Faites d'abord une copie de la bibliothèque. Une nouvelle version peut changer son format, et un Facet plus ancien risque de ne plus pouvoir la lire ensuite. Laissez se terminer un scan en cours.
+
+**Docker**, dans le dossier `facet` :
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # copier la bibliothèque
+git pull                                                         # nouveaux fichiers compose
+docker compose pull                                              # nouvelle image
+docker compose up -d                                             # redémarrer dessus
+```
+
+- Vous avez démarré avec une liste de `-f` ? Donnez la même liste à chaque commande, ou [définissez-la une fois dans `.env`](#autres-dossiers-de-photos-et-surcharges-locales).
+- `git pull` refuse parce que vous avez modifié un fichier compose, par exemple sa ligne `image:` ? Lancez `git stash`, puis `git pull`, puis `git stash pop`.
+
+**Linux ou macOS, depuis un clone.** Arrêtez la visionneuse, puis :
+
+```bash
+venv/bin/python database.py --backup   # copier la bibliothèque
+git pull
+bash install.sh                        # nouveaux paquets et nouvelle galerie
+venv/bin/python viewer.py              # démarrer la galerie
+```
+
+**Application macOS.** Choisissez **Mettre à jour vers Facet …** dans son menu ([détails](#application-macos)). Pour faire une copie, quittez d'abord Facet et dupliquez son dossier `library`.
+
+**Windows.** Quittez Facet, copiez son dossier `data`, puis lancez le nouvel installeur par-dessus l'ancien ([détails](#windows)).
+
+La copie est écrite à côté de la bibliothèque sous le nom `photo_scores_pro.db.backup-<time>` ; les trois dernières sont conservées. Le premier démarrage d'une nouvelle version peut prendre quelques minutes sur une grande bibliothèque, le temps de la convertir : voir [Mise à niveau depuis la 1.33 ou une version antérieure](DEPLOYMENT.md#mise-à-niveau-depuis-la-133-ou-une-version-antérieure).
+
 ## Premier lancement : à quoi s'attendre
 
-- **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 4,7 Go pour
-  `legacy`, 6,9 Go pour `8gb`, 14,6 Go pour `12gb`/`16gb`, 19,3 Go pour `24gb`
+- **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 3,8 Go pour
+  `legacy`, 3,8 Go pour `8gb`, 11,4 Go pour `12gb`/`16gb`, 16,2 Go pour `24gb`
   ([Tailles de téléchargement](#tailles-de-téléchargement)). Cela n'arrive qu'une fois.
 - **Aucune configuration pour scanner.** Facet crée sa base de données au premier scan.
 - **Lecture seule tant que vous n'avez pas défini de mot de passe.** Pour modifier (noter, trier, albums, personnes), définissez
@@ -262,7 +372,7 @@ Docker fonctionne aussi sous Windows ; pour une carte NVIDIA, suivez le [guide W
 
 ```bash
 python facet.py --doctor                             # sans Docker
-docker compose exec facet python facet.py --doctor   # avec Docker
+docker compose exec -u facet facet python facet.py --doctor   # avec Docker
 ```
 
 Cela affiche votre carte graphique, le profil choisi et tout ce qui manque. Tant que la galerie
@@ -303,6 +413,10 @@ Les réglages de déploiement se trouvent dans `.env` (copiez `.env.example`) :
 | `FACET_VRAM_PROFILE` | `auto` | `auto`, `legacy`, `8gb`, `12gb`, `16gb`, `24gb` ; remplace `models.vram_profile` |
 | `DB_PATH` | `/app/data/photo_scores_pro.db` | Chemin de la base de données dans le conteneur, sur le montage `./data` |
 | `FACET_RETRAIN_THRESHOLD` / `FACET_RETRAIN_IDLE_S` | `auto_retrain` de la config | Déclencheur de réentraînement du classeur personnel, pour les utilisateurs qui notent beaucoup |
+| `HF_TOKEN` | non défini | Jeton Hugging Face optionnel, transmis au conteneur. Sans lui, les téléchargements de modèles sont anonymes et affichent un avis « unauthenticated requests » |
+| `COMPOSE_FILE` | non défini | Fichiers compose chargés pour chaque commande `docker compose` ; voir [Autres dossiers de photos et surcharges locales](#autres-dossiers-de-photos-et-surcharges-locales) |
+
+Une modification de `.env` ou d'un fichier compose prend effet avec `docker compose up -d`. `docker compose restart` ne l'applique pas.
 
 `scoring_config.json` est votre **surcharge**. Les valeurs livrées vivent dans
 `config/scoring_config.default.json` à l'intérieur de l'image. Votre fichier ne contient que ce que vous avez
@@ -318,6 +432,53 @@ Au premier lancement, `docker-entrypoint.sh` crée `./facet-config/scoring_confi
   `docker compose logs facet`. Un simple `docker run` sans `FACET_CONFIG` crée une surcharge
   vide et aucun mot de passe.
 - Un fichier déjà présent n'est jamais écrasé, et son propriétaire et ses droits restent intacts.
+
+### Autres dossiers de photos et surcharges locales
+
+`PHOTOS_DIR` monte un seul dossier. Pour d'autres dossiers, ou toute autre modification locale, créez
+`docker-compose.override.yml` à côté de `docker-compose.yml`. Compose le fusionne
+automatiquement, mais seulement si vous lancez un simple `docker compose`, sans `-f` :
+
+```yaml
+services:
+  facet:
+    volumes:
+      # Même chemin que celui vu par le conteneur Immich, donc la correspondance de chemins Immich n'a rien à réécrire.
+      - type: bind
+        source: /mnt/photos
+        target: /usr/src/app/external
+        read_only: true
+      - type: bind
+        source: /mnt/archive
+        target: /data/archive
+        read_only: true
+```
+
+- Utilisez `read_only: true` pour un dossier qu'un autre outil synchronise (Syncthing, icloudpd, Lightroom).
+  Facet peut écrire des fichiers annexes XMP à côté des photos, et un fichier annexe écrit là se propage à
+  toutes les machines qui synchronisent le dossier. Facet ne peut pas écrire de fichiers annexes dans un dossier en lecture seule.
+- Dès que `viewer.scan_directories` est défini (voir [Commandes du quotidien](#commandes-du-quotidien)), la
+  galerie répond 404 pour toute photo située en dehors. Ajoutez chaque montage supplémentaire à cette liste, avec les
+  chemins du conteneur : `["/data/photos", "/usr/src/app/external", "/data/archive"]`.
+  En mode multi-utilisateur, la liste est `users.<name>.directories`.
+- Scannez chaque dossier avec son chemin dans le conteneur :
+  `docker compose exec -u facet facet python facet.py /data/archive`.
+- Pour Immich, voir [Comment les deux voient le même fichier](IMMICH.md#comment-les-deux-voient-le-même-fichier).
+
+Les lignes `-f docker-compose.yml -f docker-compose.8gb.yml` ci-dessus désactivent le chargement automatique,
+donc le fichier de surcharge est ignoré sans aucun avertissement. Pour l'éviter, définissez la liste de fichiers une fois dans `.env`
+et utilisez ensuite un simple `docker compose` :
+
+```bash
+# .env — pick the GPU file you use; use ; instead of : on Windows
+COMPOSE_FILE=docker-compose.yml:docker-compose.8gb.yml
+```
+
+Ajoutez `:docker-compose.override.yml` à la fin de cette ligne une fois le fichier de surcharge créé.
+Compose s'arrête avec une erreur si un fichier listé est absent.
+
+Ensuite, `docker compose up -d`, `docker compose exec -u facet facet …` et `docker compose logs -f`
+utilisent tous la même pile.
 
 ### Propriété du fichier en conteneur
 
@@ -356,7 +517,7 @@ directive `user:` dans le compose) pour que l'utilisateur du conteneur soit vous
 >
 > Une configuration reportée telle quelle est une copie complète des anciennes valeurs par défaut. Elle fonctionne toujours, mais vos
 > modifications y sont difficiles à repérer. Exécutez `python database.py --compact-config` (Docker :
-> `docker compose exec facet python database.py --compact-config`) pour la réduire à ce que vous avez
+> `docker compose exec -u facet facet python database.py --compact-config`) pour la réduire à ce que vous avez
 > changé. Il prend d'abord une sauvegarde en `0600` et se résout sur la même configuration.
 
 Les caches de modèles vivent dans des volumes nommés (`facet-hf-cache`, `facet-torch-cache`,
@@ -413,7 +574,7 @@ se trouvent dans les extras `faces-insightface` et `iqa` et dans `requirements.r
 |----------|----------|
 | Tout (par défaut) | `bash install.sh` ou `pip install -e .[all]` |
 | Compatible usage commercial | `bash install.sh --commercial` |
-| Commercial, à la main | `pip install -r requirements.txt`, puis `pip install -e .[commercial]` et `pip install mediapipe==0.10.35 --no-deps` |
+| Commercial, à la main | `pip install -r requirements.txt`, puis `pip install mediapipe==0.10.33 --no-deps` et `pip install -e .[commercial]` |
 | Commercial, Docker | `docker build --build-arg FACET_LICENSING=commercial .` |
 
 - `pip install -e .[all]` et l'extra `faces-insightface` installent le `onnxruntime` CPU.
@@ -422,7 +583,8 @@ se trouvent dans les extras `faces-insightface` et `iqa` et dans `requirements.r
   et les images CUDA le font déjà.
 - Installez toujours `mediapipe` avec `--no-deps`, sinon son `opencv-contrib-python` installe l'espace de noms
   `cv2` en double. L'extra `commercial` déclare ses dépendances d'exécution (`absl-py`,
-  `flatbuffers`).
+  `flatbuffers`, `matplotlib`).
+  Là où la 0.10.33 n'a pas de wheel (Windows ou Linux sur ARM, Mac Intel), lancez plutôt `pip uninstall mediapipe` et n'installez pas matplotlib pour lui.
 - `python-ofiq` (les liaisons OFIQ de qualité de visage) n'a de wheels que pour Linux x86-64 et macOS arm64.
   Installez-le à la main avec `pip install python-ofiq` là où il est disponible.
 
@@ -444,11 +606,14 @@ source venv/bin/activate
 #    cu128 = CUDA 12.8+/13.x, cu126 = 12.6-12.7, cu124 = 12.4-12.5, cu118 = 11.8-12.3.
 #    Votre CARTE compte aussi : Maxwell/Pascal/Volta (GTX 900/série 10, Titan V) exigent cu126,
 #    même avec un pilote CUDA 12.8. Vérifiez : `nvidia-smi --query-gpu=compute_cap --format=csv`
-#    En cas de doute, copiez la commande depuis https://pytorch.org/get-started/locally/
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#    En cas de doute, consultez https://pytorch.org/get-started/locally/, mais évitez cu135 : il n'a aucune version inférieure à 2.16.
+#    Conservez les limites de version : PyTorch 2.16 et les versions suivantes ne peuvent pas charger LIQE, TOPIQ NR-Face ni SAMP-Net.
+pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch.org/whl/cu128
 
 # 3. Installer le reste en une seule fois, pour que pip résolve tout le graphe
 pip install -r requirements.txt -r requirements.restricted.txt
+# Sans carte graphique (x86-64, Windows ou Linux) : ajoutez aussi OpenVINO, pour détecter le sujet bien plus vite :
+# pip install -r requirements.cpu.txt
 
 # 4. CUDA uniquement, APRÈS l'étape 3 : installer l'ONNX Runtime GPU (selon votre build CUDA de PyTorch)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -487,7 +652,7 @@ Des erreurs ? Consultez [Résoudre les conflits de dépendances](#résoudre-les
 
 1. vérifie Node.js 24.15.0+ (24.x) et npm, sauf avec `--skip-client`, puis repère un Python 3.10+ et crée le `venv` ;
 2. détecte l'OS et le GPU (Apple Silicon → Metal, sinon `nvidia-smi` → build CUDA correspondant) ;
-3. installe PyTorch, `requirements.txt`, `transformers` et `accelerate` ;
+3. installe PyTorch, `requirements.txt`, `transformers` et `accelerate`, plus `requirements.cpu.txt` avec la version CPU de PyTorch ;
 4. met en place le bon [ONNX Runtime](#onnx-runtime-pour-la-détection-de-visages) et le
    [build headless d'OpenCV](#opencv-en-build-headless) ;
 5. vérifie la présence d'`exiftool`, compile le client Angular et vérifie chaque import (code de sortie 1 si l'un échoue).
@@ -501,6 +666,8 @@ Mettre à jour le code et relancer `install.sh` recompile la galerie même si `c
 | `--skip-client` | Ignore les vérifications Node/npm et la compilation du frontend Angular ; conserve le frontend actuel |
 | `--no-uv` | Utilise pip au lieu de uv |
 | `--commercial` | Installation compatible usage commercial : sans insightface, pyiqa ni ONNX Runtime, mediapipe installé avec `--no-deps` ; vous réglez vous-même `licensing.mode` sur `commercial` |
+
+Le programme d’installation utilise l’environnement virtuel actif pour les paquets et les vérifications, et mémorise le choix explicite `--cpu` pour `--doctor`. L’installation par défaut conserve uniquement OpenCV sans interface graphique pour `cv2`. Ainsi, `pip check` peut signaler que `opencv-python` manque à InsightFace ou facexlib alors que `import cv2` fonctionne.
 
 | Cible Make | Exécute |
 |-------------|------|
@@ -667,19 +834,19 @@ mémoire insuffisante plutôt que de recourir au swap, ce qui vaut mieux que de 
 car le chargement concurrent peut faire planter un scan sur MPS. Rien à configurer ; définissez
 vous-même `HF_DEACTIVATE_ASYNC_LOAD=0` pour retrouver le chargement concurrent.
 
-**2. Désactivez les deux modèles optionnels les plus lourds.** N'ajoutez que ces clés à
+**2. Désactivez le modèle optionnel le plus lourd.** N'ajoutez que cette clé à
 `scoring_config.json` :
 
 ```json
 {
-  "models": { "profiles": { "16gb": { "saliency_enabled": false } } },
-  "iqa_extended": { "qrealign": false }
+  "models": { "profiles": { "16gb": { "saliency_enabled": false } } }
 }
 ```
 
-`saliency_enabled` désactive la détection du sujet ; `qrealign` désactive un modèle de qualité supplémentaire.
+`saliency_enabled` désactive la détection du sujet.
 L'esthétique, la composition, les visages et la qualité technique restent notés. Utilisez la clé de profil de
 votre Mac : `"16gb"` sur 32-47 Go, `"24gb"` à partir de 48 Go.
+Si vous avez activé Q-ReAlign ou lui avez donné un poids, `"iqa_extended": {"qrealign": false}` le désactive aussi ; retirez également le poids, sinon sa part manque dans ces scores.
 
 **3. Traitez moins de photos à la fois :**
 
@@ -698,8 +865,11 @@ Les modèles se téléchargent à la première utilisation dans :
 - `~/.cache/huggingface/` (modèles Hugging Face)
 - `~/.cache/torch/hub/` (poids PyIQA)
 - `~/.insightface/` (détection/reconnaissance de visages)
-- `pretrained_models/` à la racine du dépôt : `samp_net.pth`, `u2netp.pth`,
-  `face_landmarker.task` et `aesthetic_predictor_weights.pth` (`legacy`/`8gb` uniquement)
+- `pretrained_models/` à la racine du dépôt : `samp_net.pth`,
+  `face_landmarker.task` et `aesthetic_predictor_weights.pth` (`legacy`/`8gb` uniquement).
+  Définissez `FACET_MODELS_DIR` pour les placer ailleurs, par exemple quand le dossier
+  d'installation est en lecture seule. Un chemin configuré qui commence par `pretrained_models/`
+  (`samp_net.model_path`, `piaa_prior.models_dir`) le suit.
 
 Sous Docker, ce sont des volumes nommés (`pretrained_models/` est `facet-pretrained`), si bien que rien
 ne se retélécharge à la recréation du conteneur. Aucun poids n'est intégré à l'image.
@@ -716,22 +886,20 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
 | Qwen2-VL-2B (composition) | 4,430 Go | aucun par défaut ; voir la note 1 |
 | InsightFace buffalo_l (visages) | 289 Mo téléchargés / 630 Mo sur disque (le zip est conservé à côté des fichiers `.onnx`) | tous |
 | Poids SAMP-Net (composition) | 183 Mo | tous |
-| U2-Net-P (sous-modèle de saillance de SAMP-Net) | 4,7 Mo | comme SAMP-Net |
 | BiRefNet_dynamic (saillance du sujet) | 445 Mo | tous |
 | TOPIQ NR (modèle esthétique) | 181 Mo | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA (esthétique complémentaire) | 873 Mo | tous |
-| TOPIQ NR-Face (qualité des visages complémentaire) | 376 Mo | tous |
-| LIQE (qualité/distorsion complémentaire) | 708 Mo | tous |
-| timm resnet50.a1_in1k (backbone PyIQA partagé) | 102 Mo | tous |
-| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 Go | `8gb`/`12gb`/`16gb`/`24gb`, **activé par défaut** (`"auto"`) |
+| TOPIQ IAA (esthétique complémentaire) | 508 Mo | tous |
+| TOPIQ NR-Face (qualité des visages complémentaire) | 291 Mo | tous |
+| LIQE (qualité/distorsion complémentaire) | 354 Mo | tous |
+| Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 Go | `8gb`/`12gb`/`16gb`/`24gb`, **seulement si nécessaire** (`true`, un poids de catégorie ou le mode commercial) ; aussi `legacy` avec `true` ou en mode commercial |
 
 1. Qwen2-VL-2B ne se charge que si vous définissez `composition_model: "qwen2-vl-2b"` **et**
-   `processing.mode: "single-pass"`, en remplacement de SAMP-Net/U2-Net-P. Hors mode commercial,
+   `processing.mode: "single-pass"`, en remplacement de SAMP-Net. Hors mode commercial,
    cela ne fonctionne que sur `legacy`/`8gb` : sur `12gb`/`16gb`/`24gb`, le single-pass bascule en multi-pass,
    qui n'a pas de passe Qwen2-VL.
 
-Totaux par profil (téléchargement) : `legacy` 4,69 Go · `8gb` 6,93 Go · `12gb`/`16gb` 14,55 Go ·
-`24gb` 19,32 Go · `24gb` avec la composition Qwen2-VL 23,56 Go (mode commercial uniquement, voir la note 1).
+Totaux par profil (téléchargement) : `legacy` 3,79 Go · `8gb` 3,79 Go · `12gb`/`16gb` 11,41 Go ·
+`24gb` 16,18 Go · `24gb` avec la composition Qwen2-VL environ 11,3 Go (mode commercial uniquement, voir la note 1 ; SigLIP 2, Qwen2-VL, Q-ReAlign et les modèles de visages commerciaux). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
 Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
 `latest-cuda` 13,1 Go, `latest-cuda-legacy` 13,8 Go
@@ -745,7 +913,7 @@ Modèles optionnels, non comptés dans les totaux :
 | DeQA-Score-Mix3 (`iqa_extended.deqa`) | 16,41 Go | désactivé par défaut |
 | Backbone SigLIP so400m-patch14-384 (`iqa_extended.aesthetic_v25`) | 3,515 Go | désactivé par défaut, **déprécié** (préférez `qrealign`) |
 | Helsinki-NLP OPUS-MT, par langue cible (traduction des légendes) | en→fr 303 Mo · en→de 298 Mo · en→es 312 Mo · en→it 343 Mo · en→pt 465 Mo | uniquement pour les langues activées |
-| MediaPipe `face_landmarker.task` | 3,76 Mo | uniquement si `mediapipe` est installé |
+| MediaPipe `face_landmarker.task` | 3,76 Mo | au premier passage de visages, si `mediapipe` est installé (les images Docker x86_64 publiées après la v1.33.1 l'incluent) |
 
 `reverse_geocoder` ne nécessite aucun téléchargement ; ses données sont embarquées dans le wheel.
 
@@ -790,11 +958,12 @@ Chacun débloque une fonctionnalité ; sans lui, la fonctionnalité est ignoré
 
 | Paquet | Débloque | Sans lui |
 |---------|---------|-----------|
-| `watchdog` | Mode surveillance (`--watch`) ; **absent de `requirements.txt`**, à installer avec `pip install .[watch]` | `--watch` indisponible |
+| `watchdog` | Le mode surveillance (`--watch`) remarque aussitôt les nouvelles photos ; **absent de `requirements.txt`**, à installer avec `pip install .[watch]` | `--watch` liste seulement les dossiers toutes les 10 minutes (`--watch-poll`) |
 | `pillow-heif` | Décodage HEIF/HEIC | Les fichiers HEIF/HEIC sont ignorés |
 | `rawpy` | Décodage RAW (CR2/CR3/NEF/ARW/…), déjà dans `requirements.txt` | Les fichiers RAW sont ignorés |
 | `cuml`, `cupy` | Regroupement de visages sur GPU (conda + CUDA) | Regroupement sur CPU via `hdbscan` (par défaut) |
 | `onnxruntime-gpu` | Détection de visages sur GPU, **à la place de** `onnxruntime` ([détails](#onnx-runtime-pour-la-détection-de-visages)) | `onnxruntime` sur CPU (plus lent) |
+| `openvino` | Détection du sujet bien plus rapide sans carte graphique (x86-64, Windows et Linux, AVX2, Python 3.11+) : `pip install -r requirements.cpu.txt` ([détails](COMMANDS.md#saillance-du-sujet)) | PyTorch (plus lent) |
 | `aesthetic-predictor-v2-5` | Évaluateur `aesthetic_v25` (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, désactivé par défaut). **Déprécié** (AGPL-3.0, sans maintenance depuis le 2024-12-18) ; préférez `qrealign`, qui ne nécessite aucun paquet supplémentaire | `aesthetic_v25` indisponible |
 | `darktable-cli` (système) | Export RAW/profil darktable depuis la galerie | Seul le téléchargement original/intégré est proposé |
 | `exiftool` (système) | Meilleure extraction EXIF/GPS | Repli sur `exifread`, puis PIL |
@@ -822,7 +991,7 @@ utilisées dans la documentation :
 | Regroupement de visages (HDBSCAN) | non (CPU) | tout | — | `cuml`/`cupy` (accélération GPU optionnelle) |
 | Recherche sémantique | non | tout | — | `sqlite-vec` (repli sur NumPy) |
 | Décodage RAW / HEIF | non | tout | — | `rawpy` / `pillow-heif` |
-| Mode surveillance (`--watch`) | non | tout | — | `watchdog` |
+| Mode surveillance (`--watch`) | non | tout | — | `watchdog` (sinon, liste seulement les dossiers) |
 | Extraction GPS / export darktable | non | tout | — | `exiftool` / `darktable-cli` |
 | Notes, favoris, édition des visages et personnes, tri | non | tout | edition | — |
 | Déclencher des analyses depuis l'interface web | non | tout | edition (mono-utilisateur) / superadmin (multi-utilisateurs) | — |
@@ -853,8 +1022,8 @@ graphe complet. N'installez pas les paquets individuellement
 ```bash
 pip install uv
 uv pip install -r requirements.txt
-# Avec l'index CUDA pour PyTorch :
-uv pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
+# Ou avec l'index CUDA pour PyTorch :
+uv pip install -r requirements.txt --torch-backend cu128
 ```
 
 **3. Repartir de zéro :** `deactivate`, `rm -rf venv`, puis refaites

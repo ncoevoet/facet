@@ -285,7 +285,7 @@ class _TrimManager:
     def unload_model(self, name, reclaim=True):
         pass
 
-    def unload_all(self):
+    def unload_all(self, keep_cached=()):
         pass
 
     def evict_cpu_cache(self, needed_available_bytes=None, next_use=None):
@@ -333,7 +333,7 @@ class TestNextUseOrder:
             self, monkeypatch):
         proc = _processor(_TrimManager(0), [['a'], ['b'], ['c']], monkeypatch)
         seen = []
-        monkeypatch.setattr(proc, '_load_images', lambda paths: {})
+        monkeypatch.setattr(proc, '_load_images', lambda paths: {p: {} for p in paths})
         monkeypatch.setattr(proc, '_load_pass_models',
                             lambda group, supp, failed: {n: object() for n in group})
         monkeypatch.setattr(proc, '_run_model_pass',

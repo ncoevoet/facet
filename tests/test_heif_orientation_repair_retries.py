@@ -10,7 +10,9 @@ from PIL import Image
 pillow_heif = pytest.importorskip('pillow_heif')
 
 from db import init_database  # noqa: E402
+from db.thumbnails import save_thumbnails, thumbnail_sql  # noqa: E402
 from processing import scorer  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 
 
 def _write_source_heif(path, orientation=8):
@@ -32,11 +34,10 @@ def _sideways_thumbnail(orientation=8, *, comment=b''):
 
 def _seed_photo(conn, path, scanned_at, *, orientation=8, blob=None):
     blob = _sideways_thumbnail(orientation) if blob is None else blob
-    conn.execute(
-        'INSERT INTO photos(path,filename,scanned_at,thumbnail,image_width,image_height,'
-        'subject_sharpness,subject_prominence,subject_placement,bg_separation,subject_bbox) '
-        'VALUES (?,?,?,?,800,600,5,5,5,5,?)',
-        (str(path), path.name, scanned_at, blob, '[0.1,0.2,0.3,0.4]'))
+    insert_photo(conn, {
+        'path': str(path), 'filename': path.name, 'scanned_at': scanned_at, 'image_width': 800, 'image_height': 600,
+        'subject_sharpness': 5, 'subject_prominence': 5, 'subject_placement': 5, 'bg_separation': 5,
+        'subject_bbox': '[0.1,0.2,0.3,0.4]', 'thumbnail': blob})
     box, point = ((200, 400, 300, 500), (250, 450)) if orientation == 8 else ((500, 100, 600, 200), (550, 150))
     conn.execute(
         'INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2,'
@@ -49,7 +50,7 @@ def _seed_photo(conn, path, scanned_at, *, orientation=8, blob=None):
 def _stored_state(db, path):
     with sqlite3.connect(db) as conn:
         photo = conn.execute(
-            'SELECT thumbnail,image_width,image_height,subject_sharpness,subject_prominence,'
+            f'SELECT {thumbnail_sql()},image_width,image_height,subject_sharpness,subject_prominence,'
             'subject_placement,bg_separation,subject_bbox FROM photos WHERE path=?', (str(path),)).fetchone()
         faces = conn.execute('SELECT * FROM faces WHERE photo_path=? ORDER BY id', (str(path),)).fetchall()
         declines = conn.execute('SELECT * FROM iqa_declined WHERE photo_path=?', (str(path),)).fetchall()
@@ -154,7 +155,7 @@ def test_bad_thumbnail_retries_after_replacement_without_rotating_ready_rows(tmp
     _assert_upright(db, ready)
     ready_after = _stored_state(db, ready)
     with sqlite3.connect(db) as conn:
-        conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (_sideways_thumbnail(6), str(failed)))
+        save_thumbnails(conn, [(str(failed), _sideways_thumbnail(6))])
     assert scorer.fix_double_transposed_heif_thumbnails(db, batch_size=1) == 1
     _assert_upright(db, failed)
     assert _stored_state(db, ready) == ready_after
