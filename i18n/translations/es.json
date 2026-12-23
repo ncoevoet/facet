@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "Fusionar todo",
     "find_more_merge_named_title": "¿Fusionar {name}?",
     "find_more_merge_named_message": "Las {count} caras de {name} pasan a {target} y {name} se elimina. Una fusión no se puede deshacer.",
+    "find_more_merge_takes_name_message": "Las {count} caras de {name} pasan aquí y esta persona recibe el nombre {name}. Una fusión no se puede deshacer.",
     "find_more_merge_error": "No se pudo fusionar el grupo",
     "find_more_none_closest": "Ninguna cara se parece a {name} (la más cercana: {percent} %).",
     "find_more_try_loose": "Probar Amplio",

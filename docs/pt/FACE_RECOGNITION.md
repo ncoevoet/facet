@@ -460,7 +460,7 @@ Acesse por `/merge-suggestions` ou pelo botão "Sugestões de mesclagem" na pág
 - Mostra pares de pessoas cujos rostos se parecem
 - **Controle deslizante de limiar** — corte de similaridade (mais baixo = mais sugestões)
 - **Mesclagem com um clique** — mescle um par sugerido
-- **Mesclagem em lote** — mescle várias sugestões de uma vez
+- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos
 
 ### Cartões de foto
 

@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "Unisci tutto",
     "find_more_merge_named_title": "Unire {name}?",
     "find_more_merge_named_message": "Tutti i {count} volti di {name} passano a {target} e {name} viene rimosso. Un’unione non può essere annullata.",
+    "find_more_merge_takes_name_message": "Tutti i {count} volti di {name} passano qui e questa persona prende il nome {name}. Un’unione non può essere annullata.",
     "find_more_merge_error": "Impossibile unire il gruppo",
     "find_more_none_closest": "Nessun volto somiglia a {name} (il più vicino: {percent}%).",
     "find_more_try_loose": "Prova Ampio",

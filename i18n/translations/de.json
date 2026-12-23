@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "Alle zusammenführen",
     "find_more_merge_named_title": "{name} zusammenführen?",
     "find_more_merge_named_message": "Alle {count} Gesichter von {name} gehen zu {target}, und {name} wird entfernt. Eine Zusammenführung lässt sich nicht rückgängig machen.",
+    "find_more_merge_takes_name_message": "Alle {count} Gesichter von {name} kommen hierher, und diese Person erhält den Namen {name}. Eine Zusammenführung lässt sich nicht rückgängig machen.",
     "find_more_merge_error": "Die Gruppe konnte nicht zusammengeführt werden",
     "find_more_none_closest": "Keine Gesichter ähneln {name} (am nächsten: {percent} %).",
     "find_more_try_loose": "Locker versuchen",

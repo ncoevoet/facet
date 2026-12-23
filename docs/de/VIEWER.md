@@ -605,7 +605,7 @@ Beim Speichern, Bearbeiten oder Entfernen eines manuellen Gesichts werden die Ge
 - Gelöschte Markierungen bleiben bei späteren Synchronisierungen gelöscht.
 - Änderungen liegen in der Bibliotheksdatenbank; Originale und Sidecars werden nicht berührt.
 
-> **Warnung:** Ein erzwungener Neuaufbau der Viewer-Datenbank ersetzt reine Viewer-Änderungen, manuelle Markierungen eingeschlossen, durch die Quelldatenbank. Exportieren oder sichern Sie sie zuvor. Die normale inkrementelle Synchronisierung bewahrt sie.
+> **Warnung:** Ein erzwungener Neuaufbau der Viewer-Datenbank ersetzt reine Viewer-Änderungen, manuelle Markierungen eingeschlossen, durch die Quelldatenbank. Exportieren oder sichern Sie sie zuvor. Die inkrementelle Synchronisierung behält manuelle Markierungen und die meisten anderen Änderungen, übernimmt aber Personen (Namen, Zusammenführungen, ausgeblendete Personen) und Bildunterschriften aus der Quelle ([Details](COMMANDS.md#datenbankpflege)).
 
 Die veraltete Einstellung `viewer.performance.face_cache_size` wird ignoriert und kann entfernt werden.
 

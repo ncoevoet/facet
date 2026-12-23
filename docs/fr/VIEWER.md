@@ -604,7 +604,7 @@ Enregistrer, modifier ou supprimer un visage manuel actualise les cadres et les 
 - Les marques supprimées restent supprimées lors des synchronisations suivantes.
 - Les changements vivent dans la base de données de la bibliothèque ; les originaux et les sidecars ne sont pas touchés.
 
-> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale normale les conserve.
+> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale conserve les marques manuelles et la plupart des autres modifications, mais reprend de la source les personnes (noms, fusions, personnes masquées) et les légendes ([détails](COMMANDS.md#maintenance-de-la-base-de-données)).
 
 L'ancien réglage `viewer.performance.face_cache_size` est ignoré et peut être retiré.
 

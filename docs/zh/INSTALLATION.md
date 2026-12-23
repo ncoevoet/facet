@@ -343,6 +343,8 @@ Facet，再复制它的 `library` 文件夹。
 
 副本以 `photo_scores_pro.db.backup-<time>` 的名称写在图库旁边，保留最近三份。在大型图库上，新版本首次启动时需要转换图库，可能要花几分钟：参见[从 1.33 或更早版本升级](DEPLOYMENT.md#从-133-或更早版本升级)。
 
+**退回旧版本：** 停止 Facet，先装回旧版本（使用克隆仓库时，例如先运行 `git checkout v1.33.1`，再运行 `bash install.sh`）：新版本会在下次启动时再次转换图库。然后，如果有 `photo_scores_pro.db-wal` 和 `photo_scores_pro.db-shm` 就先删除，再用备份覆盖 `photo_scores_pro.db`。升级被强行中断后留下的这两个文件会损坏图库。使用克隆仓库时，下次 `git pull` 之前先运行 `git checkout master`。
+
 ## 首次运行会遇到什么
 
 - **一次下载。** 首次扫描会拉取你所选配置档的模型：`legacy` 约 3.8 GB、

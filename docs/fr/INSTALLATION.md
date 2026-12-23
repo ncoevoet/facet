@@ -360,6 +360,8 @@ venv/bin/python viewer.py              # démarrer la galerie
 
 La copie est écrite à côté de la bibliothèque sous le nom `photo_scores_pro.db.backup-<time>` ; les trois dernières sont conservées. Le premier démarrage d'une nouvelle version peut prendre quelques minutes sur une grande bibliothèque, le temps de la convertir : voir [Mise à niveau depuis la 1.33 ou une version antérieure](DEPLOYMENT.md#mise-à-niveau-depuis-la-133-ou-une-version-antérieure).
 
+**Pour revenir en arrière,** arrêtez Facet et installez d'abord l'ancienne version (dans un clone, par exemple `git checkout v1.33.1`, puis `bash install.sh`) : une nouvelle version convertirait de nouveau la bibliothèque à son prochain démarrage. Supprimez ensuite `photo_scores_pro.db-wal` et `photo_scores_pro.db-shm` s'ils sont présents, puis copiez la sauvegarde sur `photo_scores_pro.db`. Laissés par une mise à niveau interrompue, ces deux fichiers endommageraient la bibliothèque. Dans un clone, lancez `git checkout master` avant le prochain `git pull`.
+
 ## Premier lancement : à quoi s'attendre
 
 - **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 3,8 Go pour

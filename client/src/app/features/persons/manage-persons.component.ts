@@ -1262,13 +1262,15 @@ export class ManagePersonsComponent implements OnInit {
 
     let totalMergedFaces = 0;
     let merged = 0;
+    let name: string | null | undefined;
     try {
       for (const sourceId of sourceIds) {
         const sourcePerson = this.persons().find((p) => p.id === sourceId);
         totalMergedFaces += sourcePerson?.face_count ?? 0;
-        await firstValueFrom(
-          this.api.post('/persons/merge', { source_id: sourceId, target_id: targetId }),
-        );
+        // An unnamed target takes the name of a named source.
+        ({ name } = await firstValueFrom(
+          this.api.post<{ name?: string | null }>('/persons/merge', { source_id: sourceId, target_id: targetId }),
+        ));
         merged += 1;
       }
       this.faceBoxes.clear();
@@ -1278,7 +1280,7 @@ export class ManagePersonsComponent implements OnInit {
         list
           .filter((p) => !sourceIds.includes(p.id))
           .map((p) =>
-            p.id === targetId ? { ...p, face_count: p.face_count + totalMergedFaces } : p,
+            p.id === targetId ? { ...p, name: name ?? p.name, face_count: p.face_count + totalMergedFaces } : p,
           ),
       );
       this.total.update((t) => t - sourceIds.length);

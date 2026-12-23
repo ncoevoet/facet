@@ -605,7 +605,7 @@ Al guardar, editar o eliminar un rostro manual, los recuadros y las personas de 
 - Las marcas eliminadas siguen eliminadas durante la sincronización posterior.
 - Los cambios viven en la base de datos de la biblioteca; los originales y los sidecars no se tocan.
 
-> **Advertencia:** una reconstrucción forzada de la base de datos del visor sustituye las ediciones exclusivas del visor, incluidas las marcas manuales, por las de la base de datos de origen. Expórtalas o haz una copia de seguridad antes. La sincronización incremental normal las conserva.
+> **Advertencia:** una reconstrucción forzada de la base de datos del visor sustituye las ediciones exclusivas del visor, incluidas las marcas manuales, por las de la base de datos de origen. Expórtalas o haz una copia de seguridad antes. La sincronización incremental conserva las marcas manuales y la mayoría de las demás ediciones, pero toma del origen las personas (nombres, fusiones, personas ocultas) y las leyendas ([detalles](COMMANDS.md#mantenimiento-de-la-base-de-datos)).
 
 El ajuste heredado `viewer.performance.face_cache_size` se ignora y se puede quitar.
 

@@ -606,7 +606,7 @@ Saving, editing or removing a manual face updates the photo’s face boxes and p
 - Deleted marks stay deleted during later synchronization.
 - Changes live in the library database; originals and sidecars are not touched.
 
-> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Normal incremental synchronization keeps them.
+> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Incremental synchronization keeps manual marks and most other edits, but takes people (names, merges, hidden people) and captions from the source ([details](COMMANDS.md#database-maintenance)).
 
 The legacy `viewer.performance.face_cache_size` setting is ignored and can be removed.
 

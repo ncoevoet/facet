@@ -468,7 +468,7 @@ Zugriff über `/merge-suggestions` oder die Schaltfläche „Zusammenführungsvo
 - Zeigt Paare von Personen, deren Gesichter ähnlich aussehen
 - **Schieberegler für den Schwellenwert** — Ähnlichkeitsgrenze (niedriger = mehr Vorschläge)
 - **Ein-Klick-Zusammenführung** — ein vorgeschlagenes Paar zusammenführen
-- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen
+- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen. Eine benannte Person bleibt vor einer unbenannten erhalten, sonst die mit mehr Gesichtern
 
 ### Foto-Karten
 

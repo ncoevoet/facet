@@ -604,7 +604,7 @@ Salvare, modificare o rimuovere un volto manuale aggiorna i riquadri e le person
 - Le marcature eliminate restano eliminate durante la sincronizzazione successiva.
 - Le modifiche risiedono nel database della libreria; originali e sidecar non vengono toccati.
 
-> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La normale sincronizzazione incrementale le mantiene.
+> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La sincronizzazione incrementale mantiene le marcature manuali e la maggior parte delle altre modifiche, ma prende dalla sorgente le persone (nomi, unioni, persone nascoste) e le didascalie ([dettagli](COMMANDS.md#manutenzione-del-database)).
 
 L'impostazione legacy `viewer.performance.face_cache_size` viene ignorata e si può rimuovere.
 

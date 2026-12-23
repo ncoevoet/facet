@@ -133,7 +133,7 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
             source, kept = people["source"], people["target"]
             shown = {**people, "faces_after": source["face_count"] + kept["face_count"]}
             warnings = []
-            if source["name"] and source["name"] != kept["name"]:
+            if source["name"] and kept["name"] and source["name"] != kept["name"]:
                 warnings.append(f"The name \"{source['name']}\" is lost: the target keeps its own name. Merge the "
                                 "other way round to keep it.")
             if kept["hidden"] and not source["hidden"]:
@@ -151,8 +151,9 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
                 "merge_persons", "the two people")
             if not merged["ok"]:
                 return merged
-            return ok({"affected": source["face_count"], "person_id": target_id, "name": kept["name"],
-                       "face_count": (merged["data"] or {}).get("new_count"), "deleted_person": source})
+            after = merged["data"] or {}
+            return ok({"affected": source["face_count"], "person_id": target_id, "name": after.get("name"),
+                       "face_count": after.get("new_count"), "deleted_person": source})
         return await run_tool(ctx, "merge_persons", handler, write=True)
 
     async def delete_person(ctx: Context, person_id: RowId, dry_run: bool = True,
@@ -194,7 +195,7 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
     ARG_REQUIRES["unassign_faces"] = ("allow_delete_person", {True: destructive_allowed})
     add_write_tool(server, merge_persons, "merge_persons",
                    "Merge two people who are the same: `source_id`'s faces move to `target_id` and the source is "
-                   "deleted, its name with it. It cannot be undone."
+                   "deleted. A target without a name takes the source's; one with a name keeps its own. It cannot be undone."
                    + destructive_note("the two people", "either person changes") + GATED_NOTE,
                    destructive=True, requires=destructive_allowed)
     add_write_tool(server, delete_person, "delete_person",

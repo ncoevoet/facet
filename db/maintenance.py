@@ -477,13 +477,16 @@ def _backup_snapshots(db_path, base_dir):
 
     Covers both the current `.backup-<ts>` (dash) and legacy `.backup.<ts>`
     (dot) naming, sorted by mtime so the two timestamp schemes still prune by
-    age rather than by lexical order of their differing separators.
+    age rather than by lexical order of their differing separators. The files SQLite
+    leaves beside a snapshot that was opened are not snapshots.
     """
     prefix = glob.escape(os.path.join(base_dir, os.path.basename(db_path)))
     patterns = (f"{prefix}.backup-*", f"{prefix}.backup.*")
     snapshots = []
     for pat in patterns:
         for path in glob.glob(pat):
+            if path.endswith(_SQLITE_COMPANION_SUFFIXES):
+                continue
             try:
                 snapshots.append((os.path.getmtime(path), path))
             except FileNotFoundError:
@@ -492,15 +495,17 @@ def _backup_snapshots(db_path, base_dir):
 
 
 def _rotate_backups(previous, keep):
-    """Remove the oldest entries from the list captured before publication."""
+    """Remove the oldest entries of the list captured before publication, with their SQLite companions."""
     excess = previous[:-keep] if keep > 0 else previous
     for old in excess:
-        try:
-            os.remove(old)
-        except FileNotFoundError:
-            pass  # Another completed backup already removed this snapshot.
-        except OSError as ex:
-            logger.warning("Could not remove old backup %s: %s", old, ex)
+        for path in (old, *(old + suffix for suffix in _SQLITE_COMPANION_SUFFIXES)):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass  # No such companion, or another completed backup already removed it.
+            except OSError as ex:
+                logger.warning("Could not remove old backup %s: %s", path, ex)
+                break  # A snapshot that stays may need its WAL.
 
 
 def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbose=True):

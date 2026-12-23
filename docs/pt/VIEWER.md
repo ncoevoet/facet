@@ -602,7 +602,7 @@ Salvar, editar ou remover um rosto manual atualiza as caixas e as pessoas da fot
 - As marcas excluídas continuam excluídas nas sincronizações seguintes.
 - As alterações ficam no banco de dados da biblioteca; originais e sidecars não são tocados.
 
-> **Aviso:** uma reconstrução forçada do banco de dados do visualizador substitui as edições exclusivas do visualizador, marcas manuais incluídas, pelo banco de dados de origem. Exporte-as ou faça backup antes. A sincronização incremental normal as mantém.
+> **Aviso:** uma reconstrução forçada do banco de dados do visualizador substitui as edições exclusivas do visualizador, marcas manuais incluídas, pelo banco de dados de origem. Exporte-as ou faça backup antes. A sincronização incremental mantém as marcas manuais e a maioria das outras edições, mas traz da origem as pessoas (nomes, mesclagens, pessoas ocultas) e as legendas ([detalhes](COMMANDS.md#database-maintenance)).
 
 A configuração antiga `viewer.performance.face_cache_size` é ignorada e pode ser removida.
 

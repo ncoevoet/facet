@@ -362,6 +362,12 @@ La copia se escribe junto a la biblioteca como `photo_scores_pro.db.backup-<time
 tres últimas. El primer arranque de una versión nueva puede tardar unos minutos en una biblioteca
 grande mientras la convierte: consulta [Actualizar desde la 1.33 o anterior](DEPLOYMENT.md#actualizar-desde-la-133-o-anterior).
 
+**Para volver atrás,** detén Facet e instala primero la versión anterior (en un clon, por ejemplo
+`git checkout v1.33.1` y luego `bash install.sh`): una versión nueva volvería a convertir la biblioteca en su
+próximo arranque. Después borra `photo_scores_pro.db-wal` y `photo_scores_pro.db-shm` si están ahí y copia
+la copia de seguridad sobre `photo_scores_pro.db`. Si se quedan ahí tras una actualización interrumpida, esos
+dos archivos dañan la biblioteca. En un clon, ejecuta `git checkout master` antes del próximo `git pull`.
+
 ## Primera ejecución: qué esperar
 
 - **Una descarga.** El primer escaneo obtiene los modelos de tu perfil: aproximadamente 3,8 GB para

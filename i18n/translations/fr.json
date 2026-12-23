@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "Tout fusionner",
     "find_more_merge_named_title": "Fusionner {name} ?",
     "find_more_merge_named_message": "Les {count} visages de {name} passent à {target}, et {name} est supprimé. Une fusion ne peut pas être annulée.",
+    "find_more_merge_takes_name_message": "Les {count} visages de {name} passent ici, et cette personne prend le nom {name}. Une fusion ne peut pas être annulée.",
     "find_more_merge_error": "Impossible de fusionner le groupe",
     "find_more_none_closest": "Aucun visage ne ressemble à {name} (le plus proche : {percent} %).",
     "find_more_try_loose": "Essayer Large",

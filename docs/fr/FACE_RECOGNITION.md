@@ -456,7 +456,7 @@ Accès via `/merge-suggestions` ou le bouton « Suggestions de fusion » de la
 - Présente des paires de personnes dont les visages se ressemblent
 - **Curseur de seuil** — seuil de similarité (plus bas = plus de suggestions)
 - **Fusion en un clic** — fusionne une paire suggérée
-- **Fusion par lot** — fusionne plusieurs suggestions à la fois
+- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages
 
 ### Cartes de photos
 

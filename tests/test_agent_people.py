@@ -216,6 +216,21 @@ class TestMergeAndDelete:
         warning = edition("merge_persons", source_id=people.bob, target_id=people.ghost)["data"]["warning"]
         assert "is lost" not in warning and "will be hidden" in warning
 
+    def test_an_unnamed_target_takes_the_name(self, edition, people):
+        edition("update_person", person_id=people.ann, name="")
+        request = {"source_id": people.bob, "target_id": people.ann}
+        preview = edition("merge_persons", **request)["data"]
+        assert "warning" not in preview
+        done = edition("merge_persons", **request, dry_run=False, confirm=preview["confirm"])
+        assert done["data"]["name"] == person(people.ann)[0] == "Bob"
+
+    def test_a_merge_answers_the_name_the_server_kept(self, edition, people):
+        agent_db("UPDATE persons SET name = ' ' WHERE id = ?", people.ann)
+        request = {"source_id": people.bob, "target_id": people.ann}
+        confirm = edition("merge_persons", **request)["data"]["confirm"]
+        done = edition("merge_persons", **request, dry_run=False, confirm=confirm)
+        assert done["data"]["name"] == person(people.ann)[0] == "Bob"
+
     def test_a_merge_with_oneself_or_an_unknown_person_is_refused(self, edition, people):
         assert edition("merge_persons", source_id=people.ann, target_id=people.ann)["error"] == "invalid_input"
         assert edition("merge_persons", source_id=people.ann, target_id=999999999)["error"] == "not_found"

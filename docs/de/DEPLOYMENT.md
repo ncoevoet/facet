@@ -204,6 +204,8 @@ Dies erstellt `photo_scores_viewer.db`, die:
 - startet mit leeren Listen gespeicherter und zuletzt verwendeter Orte; die privaten Orte des Bewertungsrechners werden nicht kopiert;
 - eine 14-GB-Datenbank typischerweise auf ~4-5 GB reduziert.
 
+Aktualisieren Sie Facet auf dem NAS, bevor es einen Export aus 1.34 oder neuer erhält: Ein älterer Viewer zeigt diesen Export ohne Vorschaubilder der Fotos, bis er aktualisiert ist.
+
 Exporte erfolgen inkrementell: Es werden nur neue und geänderte Fotos synchronisiert. Für eine vollständige Neuerstellung:
 
 ```bash
@@ -215,7 +217,7 @@ python database.py --export-viewer-db --force-export
 
 **Abschluss und Wiederholung.** Ein vollständiger Export wird in einem nur für den Eigentümer lesbaren temporären Verzeichnis neben dem Ziel vorbereitet, vom privaten Quellzustand befreit, verdichtet und vor der Veröffentlichung auf SQLite- und Fremdschlüssel-Konsistenz geprüft. Eine neue Ausgabe erscheint erst, wenn sie fertig ist. Das Ersetzen einer vorhandenen Ausgabe nutzt die Backup-Transaktion von SQLite und erhält ihren Inode für offene Leser und WAL-Verbindungen; bei einem Fehler bleibt die vorherige Datenbank erhalten. Eine vorhandene Ausgabe, die SQLite nicht öffnen kann, weil sie keine Datenbank oder beschädigt ist, wird als Datei ersetzt. Neue Ausgaben und Backup-Snapshots erfordern ein Dateisystem mit Hardlink-Unterstützung. Ohne diese schlägt der Befehl fehl, ohne eine unvollständige Datei zu veröffentlichen; wählen Sie dann ein kompatibles Ausgabeverzeichnis.
 
-Ein inkrementeller Export aktualisiert zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
+Ein inkrementeller Export startet nicht (Exit-Code 1, keine Datei wird geändert), solange eine der beiden Datenbanken noch das [Upgrade von 1.33 oder älter](#upgrade-von-133-oder-älter) braucht. Sonst aktualisiert er zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
 
 Ausgabepfade sind wörtliche Dateinamen, auch Namen, die mit `file:` beginnen, auf Dateisystemen, die sie zulassen; SQLite-URI-Parameter werden nicht akzeptiert.
 
@@ -722,7 +724,7 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
 
 1. **Stoppen Sie jeden Viewer und jeden Scan**, der die Datenbank verwendet, auf jeder Maschine.
 2. **Kopieren Sie die Datenbank.** Ein älteres Facet kann eine aktualisierte Bibliothek nicht mehr scannen
-   und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie.
+   und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie ([so spielen Sie sie zurück](INSTALLATION.md#aktualisieren)).
 3. Führen Sie `python database.py` aus oder starten Sie den neuen Viewer.
 
 - **Speicherplatz:** Neben der Datenbank müssen 30 KB pro Foto plus 256 MB frei sein. Ist es weniger,

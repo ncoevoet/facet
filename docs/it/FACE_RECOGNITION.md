@@ -460,7 +460,7 @@ Accessibile tramite `/merge-suggestions` o il pulsante "Suggerimenti di unione" 
 - Mostra coppie di persone i cui volti si assomigliano
 - **Cursore della soglia** — limite di somiglianza (più basso = più suggerimenti)
 - **Unione con un clic** — unisci una coppia suggerita
-- **Unione in blocco** — unisci più suggerimenti in una volta
+- **Unione in blocco** — unisci più suggerimenti in una volta. Resta la persona con un nome rispetto a quella senza, altrimenti quella con più volti
 
 ### Schede foto
 

@@ -460,7 +460,7 @@ Access via `/merge-suggestions` or the "Merge Suggestions" button on the Manage 
 - Shows pairs of persons whose faces look alike
 - **Threshold slider** — similarity cutoff (lower = more suggestions)
 - **One-click merge** — merge a suggested pair
-- **Batch merge** — merge several suggestions at once
+- **Batch merge** — merge several suggestions at once. A named person is kept over an unnamed one, otherwise the one with more faces
 
 ### Photo Cards
 

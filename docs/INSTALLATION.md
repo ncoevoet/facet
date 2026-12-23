@@ -359,6 +359,12 @@ The copy is written next to the library as `photo_scores_pro.db.backup-<time>`; 
 kept. The first start of a new version can take a few minutes on a large library while it converts
 it: see [Upgrading from 1.33 or earlier](DEPLOYMENT.md#upgrading-from-133-or-earlier).
 
+**To go back,** stop Facet and install the older version first (in a clone, for example
+`git checkout v1.33.1`, then `bash install.sh`): a new version would convert the library again at its next
+start. Then delete `photo_scores_pro.db-wal` and `photo_scores_pro.db-shm` if they are there, and copy the
+backup over `photo_scores_pro.db`. Left there by an upgrade that was killed, the two files would damage it.
+In a clone, run `git checkout master` before the next `git pull`.
+
 ## First run: what to expect
 
 - **A download.** The first scan fetches the models for your profile: about 3.8 GB for

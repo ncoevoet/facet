@@ -372,6 +372,13 @@ bleiben erhalten. Der erste Start einer neuen Version kann bei einer großen Bib
 dauern, weil sie dabei umgewandelt wird: siehe
 [Upgrade von 1.33 oder älter](DEPLOYMENT.md#upgrade-von-133-oder-älter).
 
+**Zurück zum alten Stand:** Beenden Sie Facet und installieren Sie zuerst die ältere Version (in einem Klon zum
+Beispiel `git checkout v1.33.1`, dann `bash install.sh`): Eine neue Version würde die Bibliothek beim nächsten
+Start erneut umwandeln. Löschen Sie dann `photo_scores_pro.db-wal` und `photo_scores_pro.db-shm`, falls
+vorhanden, und kopieren Sie die Sicherung über `photo_scores_pro.db`. Bleiben die beiden Dateien eines
+abgebrochenen Upgrades liegen, beschädigen sie die Bibliothek. Führen Sie in einem Klon vor dem nächsten
+`git pull` erst `git checkout master` aus.
+
 ## Erster Start: was Sie erwartet
 
 - **Ein Download.** Der erste Scan lädt die Modelle für Ihr Profil herunter: etwa 3,8 GB

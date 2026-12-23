@@ -799,6 +799,24 @@ describe('ManagePersonsComponent', () => {
     });
   });
 
+  describe('merge into the picked target', () => {
+    it.each([
+      ['an unnamed target takes the name the server kept', 1, 3, { name: 'Alice' }, 'Alice'],
+      ['a named target keeps its name', 3, 2, { name: 'Bob' }, 'Bob'],
+    ])('%s', async (_, source, target, answer, name) => {
+      component.persons.set(mockPersonsResponse.persons);
+      component.toggleSelect(source, true);
+      component.toggleSelect(target, true);
+      mockDialog.open.mockReturnValue({ afterClosed: () => of(target) });
+      mockApi.post.mockReturnValue(of(answer));
+
+      await component.openMergeDialog();
+
+      expect(component.persons().find((p) => p.id === target)).toMatchObject({ name, face_count: source === 1 ? 13 : 8 });
+      expect(component.persons().some((p) => p.id === source)).toBe(false);
+    });
+  });
+
   describe('showHidden toggle (filters service)', () => {
     it('should flip the shared signal the way the toolbar button does', () => {
       const personsFilters = TestBed.inject(PersonsFiltersService);

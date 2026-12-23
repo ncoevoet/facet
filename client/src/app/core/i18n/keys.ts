@@ -2416,6 +2416,7 @@ export interface I18nKeys {
     readonly find_more_merge_all: "persons.find_more_merge_all";
     readonly find_more_merge_named_title: "persons.find_more_merge_named_title";
     readonly find_more_merge_named_message: "persons.find_more_merge_named_message";
+    readonly find_more_merge_takes_name_message: "persons.find_more_merge_takes_name_message";
     readonly find_more_merge_error: "persons.find_more_merge_error";
     readonly find_more_none_closest: "persons.find_more_none_closest";
     readonly find_more_try_loose: "persons.find_more_try_loose";
@@ -6668,6 +6669,7 @@ find_more_alike
 find_more_merge_all
 find_more_merge_named_title
 find_more_merge_named_message
+find_more_merge_takes_name_message
 find_more_merge_error
 find_more_none_closest
 find_more_try_loose

@@ -461,7 +461,7 @@ Accede mediante `/merge-suggestions` o el botón "Merge Suggestions" en la pági
 - Muestra pares de personas cuyos rostros se parecen
 - **Control deslizante de umbral** — límite de similitud (más bajo = más sugerencias)
 - **Fusión con un clic** — fusiona un par sugerido
-- **Fusión por lotes** — fusiona varias sugerencias a la vez
+- **Fusión por lotes** — fusiona varias sugerencias a la vez. Se conserva la persona con nombre antes que la que no lo tiene; si no, la que tiene más rostros
 
 ### Tarjetas de foto
 

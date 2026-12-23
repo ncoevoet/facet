@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "Mesclar tudo",
     "find_more_merge_named_title": "Mesclar {name}?",
     "find_more_merge_named_message": "Os {count} rostos de {name} passam para {target} e {name} é removido. Uma mesclagem não pode ser desfeita.",
+    "find_more_merge_takes_name_message": "Os {count} rostos de {name} passam para cá e esta pessoa recebe o nome {name}. Uma mesclagem não pode ser desfeita.",
     "find_more_merge_error": "Não foi possível mesclar o grupo",
     "find_more_none_closest": "Nenhum rosto se parece com {name} (o mais próximo: {percent}%).",
     "find_more_try_loose": "Tentar Amplo",

@@ -200,6 +200,8 @@ Isso cria `photo_scores_viewer.db`, que:
 - começa com listas vazias de locais salvos e localizações recentes; os locais privados da máquina de pontuação não são copiados;
 - normalmente reduz um banco de dados de 14GB para ~4-5GB.
 
+Atualize o Facet no NAS antes que ele receba uma exportação da 1.34 ou posterior: um visualizador mais antigo mostra essa exportação sem as miniaturas das fotos até ser atualizado.
+
 As exportações são incrementais: apenas as fotos novas e alteradas são sincronizadas. Para uma reconstrução completa:
 
 ```bash
@@ -211,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Conclusão e nova tentativa.** Uma exportação completa é preparada em um diretório temporário exclusivo do proprietário ao lado do destino, livre do estado privado da origem, compactada e verificada quanto à consistência do SQLite e das chaves estrangeiras antes da publicação. Uma saída nova só aparece quando está pronta. Substituir uma saída existente usa a transação de backup do SQLite, preservando o inode para leitores abertos e conexões WAL; se falhar, o banco anterior é mantido. Uma saída existente que o SQLite não consegue abrir, por não ser um banco de dados ou estar corrompida, é substituída como arquivo. Saídas novas e snapshots de backup exigem um sistema de arquivos com suporte a hard links. Se não houver, o comando falha sem publicar um arquivo parcial; escolha um diretório de saída compatível.
 
-Uma exportação incremental primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
+Uma exportação incremental não começa (código de saída 1, nenhum arquivo alterado) enquanto um dos dois bancos de dados ainda precisar da [atualização a partir da 1.33 ou anterior](#atualizar-a-partir-da-133-ou-anterior). Caso contrário, ela primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
 
 Os caminhos de saída são nomes de arquivo literais, inclusive nomes que começam com `file:` em sistemas de arquivos que os aceitam; parâmetros de URI do SQLite não são aceitos.
 
@@ -719,7 +721,7 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
 
 1. **Pare todos os visualizadores e varreduras** que usam o banco de dados, em todas as máquinas.
 2. **Copie o banco de dados.** Um Facet mais antigo não consegue mais varrer uma biblioteca atualizada e a mostra
-   sem miniaturas; para voltar atrás é preciso essa cópia.
+   sem miniaturas; para voltar atrás é preciso essa cópia ([como restaurá-la](INSTALLATION.md#atualização)).
 3. Execute `python database.py` ou inicie o novo visualizador.
 
 - **Espaço em disco:** ao lado do banco de dados devem estar livres 30 KB por foto mais 256 MB. Com menos,

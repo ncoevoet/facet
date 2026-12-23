@@ -384,6 +384,20 @@ def merge_persons(
     return _do_merge(source_id, target_id, user.user_id if user else None)
 
 
+def _keep_name(conn, source_ids, target_id):
+    """Give an unnamed target the name of its largest named source, and return the target's name.
+
+    The merge deletes the sources, so a name only they carry would be lost for good.
+    """
+    placeholders = ",".join("?" * len(source_ids))
+    conn.execute(
+        f"UPDATE persons SET name = (SELECT s.name FROM persons s WHERE s.id IN ({placeholders}) "
+        f"AND NOT {person_unnamed_clause('s')} ORDER BY s.face_count DESC, s.id LIMIT 1) "
+        f"WHERE id = ? AND {person_unnamed_clause('persons')}",
+        [*source_ids, target_id])
+    return conn.execute("SELECT name FROM persons WHERE id = ?", (target_id,)).fetchone()[0]
+
+
 def _do_merge(source_id: int, target_id: int, user_id, expected_source=None, expected_target=None):
     """Shared merge logic."""
     if source_id == target_id:
@@ -420,13 +434,14 @@ def _do_merge(source_id: int, target_id: int, user_id, expected_source=None, exp
             #    clustering and future merge suggestions match the merged person.
             recompute_person_centroid(conn, target_id)
 
-            # 4. Delete source person
+            # 4. Delete source person, but not the only name of the two
+            name = _keep_name(conn, [source_id], target_id)
             conn.execute("DELETE FROM persons WHERE id = ?", (source_id,))
 
             conn.commit()
             invalidate_stats_cache()
 
-            return {"success": True, "new_count": count}
+            return {"success": True, "new_count": count, "name": name}
         except HTTPException:
             raise
         except sqlite3.Error:
@@ -439,12 +454,13 @@ def _resolve_merge_chains(pairs):
     """Collapse (source -> target) pairs into {final_target: set(ids_to_fold)}.
 
     Follows chains transitively (e.g. 2->1 and 1->4 means both 1 and 2 fold into
-    4) and is cycle-safe — a visited set breaks any accidental loop.
+    4) and is cycle-safe — a visited set breaks any accidental loop. A source paired
+    with several targets goes to the first: the viewer lists the closest match first.
     """
     direct = {}
     for source_id, target_id in pairs:
         if source_id != target_id:
-            direct[source_id] = target_id
+            direct.setdefault(source_id, target_id)
 
     def final_target(node):
         seen = set()
@@ -514,6 +530,7 @@ def merge_persons_batch(
                 )
                 # Recompute the surviving target's centroid over its merged faces.
                 recompute_person_centroid(conn, target_id)
+                _keep_name(conn, ids, target_id)
                 # Delete the folded persons
                 conn.execute(
                     f"DELETE FROM persons WHERE id IN ({placeholders})", ids

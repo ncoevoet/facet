@@ -200,6 +200,8 @@ This creates `photo_scores_viewer.db`, which:
 - starts with empty saved-place and recent-location lists; the scoring machine's private places are not copied;
 - typically turns a 14GB database into ~4-5GB.
 
+Update Facet on the NAS before it gets an export from 1.34 or later: an older viewer shows that export without photo thumbnails until it is updated.
+
 Exports are incremental: only new and changed photos are synced. For a full rebuild:
 
 ```bash
@@ -211,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.
 
-An incremental export first upgrades the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
+An incremental export refuses to start (exit code 1, no file is changed) while either database still needs the [upgrade from 1.33 or earlier](#upgrading-from-133-or-earlier). Otherwise it first updates the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
 
 Output paths are literal filenames, including names beginning with `file:` on filesystems that support them; SQLite URI parameters are not accepted.
 
@@ -718,7 +720,7 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
 
 1. **Stop every viewer and scan** that uses the database, on every machine.
 2. **Copy the database.** An older Facet can no longer scan an upgraded library and shows it
-   without thumbnails, so going back needs that copy.
+   without thumbnails, so going back needs that copy ([how to put it back](INSTALLATION.md#updating)).
 3. Run `python database.py`, or start the new viewer.
 
 - **Disk space:** 30 KB per photo plus 256 MB must be free beside the database. With less,

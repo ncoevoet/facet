@@ -200,6 +200,8 @@ Cela crée `photo_scores_viewer.db`, qui :
 - démarre avec des listes de lieux enregistrés et de positions récentes vides ; les lieux privés de la machine de scoring ne sont pas copiés ;
 - fait généralement passer une base de 14 Go à environ 4-5 Go.
 
+Mettez à jour Facet sur le NAS avant qu'il ne reçoive un export de la 1.34 ou d'une version ultérieure : une visionneuse plus ancienne affiche cet export sans les vignettes des photos tant qu'elle n'est pas mise à jour.
+
 Les exports sont incrémentaux : seules les photos nouvelles et modifiées sont synchronisées. Pour une reconstruction complète :
 
 ```bash
@@ -211,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Achèvement et nouvelle tentative.** Un export complet est préparé dans un répertoire temporaire réservé au propriétaire à côté de la destination, débarrassé de l'état privé de la source, compacté et vérifié pour la cohérence SQLite et des clés étrangères avant publication. Une nouvelle sortie n'apparaît que lorsqu'elle est prête. Le remplacement d'une sortie existante utilise la transaction de sauvegarde de SQLite, en préservant son inode pour les lecteurs ouverts et les connexions WAL ; en cas d'échec, la base précédente est conservée. Une sortie existante que SQLite ne peut pas ouvrir, parce qu'elle n'est pas une base ou qu'elle est corrompue, est remplacée comme un fichier. Les nouvelles sorties et les instantanés de sauvegarde exigent un système de fichiers qui prend en charge les liens physiques. Sinon, la commande échoue sans publier de fichier partiel ; choisissez un répertoire de sortie compatible.
 
-Un export incrémental met d'abord à niveau le schéma de la destination, puis synchronise un instantané de la source dans une seule transaction de la destination. Les vignettes des nouvelles photos sont réduites et l'intégrité de la destination est vérifiée avant le début de cette transaction, si bien que les écritures de la visionneuse n'attendent que pendant l'application des changements. Une synchronisation de données en échec ou interrompue annule ensemble les changements de photos, visages, tags, vecteurs et reçus de révision ; la mise à niveau du schéma peut subsister. Corrigez la cause signalée et relancez la même commande. Une vignette corrompue sur une nouvelle photo est une erreur : la réparer dans la source puis réessayer génère aussi sa vignette. Les vignettes existantes restent inchangées. Les modifications de révision, les tags manuels et les lieux enregistrés/récents de la destination restent locaux et sont conservés par la synchronisation incrémentale.
+Un export incrémental ne démarre pas (code de sortie 1, aucun fichier modifié) tant que l'une des deux bases a besoin de la [mise à niveau depuis la 1.33 ou une version antérieure](#mise-à-niveau-depuis-la-133-ou-une-version-antérieure). Sinon, il met d'abord à niveau le schéma de la destination, puis synchronise un instantané de la source dans une seule transaction de la destination. Les vignettes des nouvelles photos sont réduites et l'intégrité de la destination est vérifiée avant le début de cette transaction, si bien que les écritures de la visionneuse n'attendent que pendant l'application des changements. Une synchronisation de données en échec ou interrompue annule ensemble les changements de photos, visages, tags, vecteurs et reçus de révision ; la mise à niveau du schéma peut subsister. Corrigez la cause signalée et relancez la même commande. Une vignette corrompue sur une nouvelle photo est une erreur : la réparer dans la source puis réessayer génère aussi sa vignette. Les vignettes existantes restent inchangées. Les modifications de révision, les tags manuels et les lieux enregistrés/récents de la destination restent locaux et sont conservés par la synchronisation incrémentale.
 
 Les chemins de sortie sont des noms de fichier littéraux, y compris les noms commençant par `file:` sur les systèmes de fichiers qui les acceptent ; les paramètres d'URI SQLite ne sont pas acceptés.
 
@@ -719,7 +721,7 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
 
 1. **Arrêtez toutes les visionneuses et tous les scans** qui utilisent la base, sur toutes les machines.
 2. **Copiez la base de données.** Un Facet plus ancien ne peut plus scanner une bibliothèque mise à niveau et
-   l'affiche sans miniatures : revenir en arrière demande cette copie.
+   l'affiche sans miniatures : revenir en arrière demande cette copie ([comment la remettre en place](INSTALLATION.md#mise-à-jour)).
 3. Lancez `python database.py`, ou démarrez la nouvelle visionneuse.
 
 - **Espace disque :** 30 Ko par photo plus 256 Mo doivent être libres à côté de la base. Avec moins,

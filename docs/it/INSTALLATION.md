@@ -364,6 +364,12 @@ La copia viene scritta accanto alla libreria come `photo_scores_pro.db.backup-<t
 Il primo avvio di una nuova versione può richiedere qualche minuto su una libreria grande, mentre la
 converte: vedi [Aggiornamento dalla 1.33 o precedente](DEPLOYMENT.md#aggiornamento-dalla-133-o-precedente).
 
+**Per tornare indietro,** ferma Facet e installa prima la versione precedente (in un clone, per esempio
+`git checkout v1.33.1`, poi `bash install.sh`): una versione nuova convertirebbe di nuovo la libreria al
+prossimo avvio. Poi elimina `photo_scores_pro.db-wal` e `photo_scores_pro.db-shm` se ci sono e copia
+il backup su `photo_scores_pro.db`. Lasciati lì da un aggiornamento interrotto, i due file danneggerebbero la
+libreria. In un clone, esegui `git checkout master` prima del prossimo `git pull`.
+
 ## Primo avvio: cosa aspettarsi
 
 - **Un download.** La prima scansione scarica i modelli per il tuo profilo: circa 3,8 GB per
