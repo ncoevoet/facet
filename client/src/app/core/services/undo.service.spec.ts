@@ -246,6 +246,15 @@ describe('UndoService', () => {
       expect(settled).toBe(true);
     });
 
+    it('settle() reports a pending command that failed to commit, once its bar has closed', async () => {
+      service.register({ labelKey: 'x', commit: () => Promise.reject(new Error('boom')), undo: () => Promise.resolve() });
+      await service.settle();
+      expect(snackOpen).toHaveBeenCalledTimes(1);
+      refs[0].afterDismissed.next();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(snackOpen).toHaveBeenLastCalledWith('errors.action_failed', '', { duration: 3000 });
+    });
+
     it('settle() waits for an Undo reversal still on the wire, and survives its failure', async () => {
       let fail!: (error: Error) => void;
       service.register({ labelKey: 'x', undo: () => new Promise<void>((_, reject) => { fail = reject; }) });

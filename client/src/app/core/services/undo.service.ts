@@ -142,9 +142,10 @@ export class UndoService {
   }
 
   /** Commits any pending deferred command, then waits until every commit and
-   *  Undo reversal already sent has settled, so the server's history holds them. */
+   *  Undo reversal already sent has settled, so the server's history holds them.
+   *  A key press asked for it, so a commit that fails is reported. */
   async settle(): Promise<void> {
-    await this.flushPending();
+    await this.flushPending({ silent: false });
     while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
   }
 
