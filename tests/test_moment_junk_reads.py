@@ -241,6 +241,17 @@ def test_a_photo_changed_while_the_model_loads(new_library, tower, monkeypatch, 
     assert _stored(late) == _stored(early)
 
 
+@pytest.mark.parametrize("only_missing", [True, False])
+def test_a_photo_kept_while_the_model_loads_stays_kept(new_library, tower, only_missing):
+    db, other = new_library(), new_library("other.db")
+    JUNK(other, CONFIG, model_manager=_manager())
+    path, kind = _sql(other, "SELECT path, junk_kind FROM photos WHERE junk_kind NOT IN ('not_junk', 'document') LIMIT 1")[0]
+    keep = "UPDATE photos SET junk_kind = 'not_junk' WHERE path = ?"
+    JUNK(db, CONFIG, only_missing=only_missing, model_manager=_manager(lambda: _sql(db, keep, [path])))
+    stored = _sql(db, "SELECT junk_kind FROM photos WHERE path = ?", [path])[0][0]
+    assert stored == ("not_junk" if only_missing else kind)
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize("text", ["another text", "", None])
 def test_a_caption_changed_while_the_model_loads_is_not_scored_on_its_old_text(

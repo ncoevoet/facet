@@ -976,8 +976,10 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
 
     if updates and not dry_run:
         with get_connection(db_path) as conn:
+            # A "keep" set in the viewer since the photos were read stays.
+            still = " AND junk_kind IS NULL" if only_missing else ""
             _commit_in_chunks(
-                conn, "UPDATE photos SET junk_kind = ? WHERE path = ?", updates)
+                conn, f"UPDATE photos SET junk_kind = ? WHERE path = ?{still}", updates)
 
     if owns_manager:
         model_manager.unload_all()
