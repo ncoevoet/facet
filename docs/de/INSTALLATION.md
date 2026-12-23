@@ -603,6 +603,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. Den Rest in einem Rutsch installieren, damit pip den gesamten Graphen auflöst
 pip install -r requirements.txt -r requirements.restricted.txt
+# Ohne Grafikkarte (x86-64, Windows oder Linux): zusätzlich OpenVINO für eine viel schnellere Motiverkennung:
+# pip install -r requirements.cpu.txt
 
 # 4. Nur CUDA, NACH Schritt 3: die GPU-ONNX-Runtime einsetzen (passend zu Ihrem PyTorch-CUDA-Build)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -642,7 +644,7 @@ Fehler? Siehe [Abhängigkeitskonflikte beheben](#abhängigkeitskonflikte-beheben
 
 1. prüft Node.js 24.15.0+ (24.x) und npm, außer bei `--skip-client`, sucht dann ein Python 3.10+ und legt das `venv` an;
 2. erkennt das Betriebssystem und die GPU (Apple Silicon → Metal, sonst `nvidia-smi` → passender CUDA-Build);
-3. installiert PyTorch, `requirements.txt`, `transformers` und `accelerate`;
+3. installiert PyTorch, `requirements.txt`, `transformers` und `accelerate`, dazu `requirements.cpu.txt` beim CPU-Build von PyTorch;
 4. tauscht die richtige [ONNX Runtime](#onnx-runtime-für-die-gesichtserkennung) und den
    [Headless-Build von OpenCV](#opencv-headless-build) ein;
 5. prüft auf `exiftool`, baut den Angular-Client und verifiziert jeden Import (Exit-Status 1, wenn einer fehlschlägt).
@@ -970,6 +972,7 @@ Fallback verwendet.
 | `rawpy` | RAW-Dekodierung (CR2/CR3/NEF/ARW/…), bereits in `requirements.txt` | RAW-Dateien werden übersprungen |
 | `cuml`, `cupy` | GPU-Gesichtsclustering (conda + CUDA) | Clustering auf der CPU via `hdbscan` (Standard) |
 | `onnxruntime-gpu` | GPU-Gesichtserkennung, **anstelle von** `onnxruntime` ([Details](#onnx-runtime-für-die-gesichtserkennung)) | CPU-`onnxruntime` (langsamer) |
+| `openvino` | Viel schnellere Motiverkennung ohne Grafikkarte (x86-64, Windows und Linux, AVX2, Python 3.11+): `pip install -r requirements.cpu.txt` ([Details](COMMANDS.md#motiv-salienz)) | PyTorch (langsamer) |
 | `aesthetic-predictor-v2-5` | Bewerter `aesthetic_v25` (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, standardmäßig aus). **Veraltet** (AGPL-3.0, seit 2024-12-18 unmaintained); bevorzugen Sie `qrealign`, das kein zusätzliches Paket benötigt | `aesthetic_v25` nicht verfügbar |
 | `darktable-cli` (System) | RAW-/Darktable-Profil-Export aus dem Viewer | Nur Original-/eingebetteter Download angeboten |
 | `exiftool` (System) | Beste EXIF-/GPS-Extraktion | Greift auf `exifread`, dann PIL zurück |
