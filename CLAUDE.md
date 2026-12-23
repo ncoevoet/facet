@@ -515,6 +515,8 @@ only what reading those two will NOT tell you.
   an SMB-mounted DB directory would each believe they hold it (the acquire warns once on such a
   mount; NFS between Linux clients is fine). The mutex is the OS lock, not the file's existence,
   so a leftover file can never wedge a later job.
+  Holding it also keeps a Windows PC or Mac on mains power awake (`utils/keep_awake.py`), so a process that only
+  waits, like watch mode, must not hold it.
 - **Auto-retrain arms on a counter but fires on idle.** Crossing `auto_retrain.threshold` starts
   an idle timer that each later action pushes back, so the write never lands mid-rating-burst
   where it would contend with the user's own saves.

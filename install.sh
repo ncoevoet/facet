@@ -324,7 +324,7 @@ fi
 # --- Step 9: Keep only the headless OpenCV build (every mode, commercial included) ---
 # opencv-python and opencv-python-headless install into the same cv2/ directory, so whichever
 # pip installs last wins, exactly as with the two ONNX Runtime distributions above. The
-# requirements ask for both: requirements.txt for opencv-python, pyiqa for the headless one,
+# requirements ask for both: requirements.txt for the two of them, pyiqa for the headless one,
 # insightface and facexlib for opencv-python again, so the build left providing cv2 follows
 # install order. The GUI build links libGL.so.1, which Debian/WSL and slim hosts do not have,
 # and `import cv2` then fails with an ImportError. Facet calls no OpenCV GUI function (no

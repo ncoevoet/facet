@@ -73,6 +73,7 @@ All notable changes to Facet are documented in this file.
 - **The `undo_photo_stack` assistant tool is now `undo_change`**, which undoes every kind of recorded change. `POST /api/organization_history/{entry_id}/revert` no longer takes `kind`.
 - **Grouping faces into persons is much faster on the processor, with the same groups as before.** On a 6-core desktop processor (Ryzen 5 7600X), grouping 20,000 faces of a real library went from about 3.5 minutes to 15 seconds, and all of its 145,791 faces took about 8 minutes and at most 1.2 GB of memory. This is the default (`face_clustering.clustering_algorithm: "best"`).
 - **The two GPU Docker images are 5.75 GB smaller: they no longer contain RAPIDS cuML.** They now group faces on the processor, like the CPU image (145,791 faces in about 8 minutes on a Ryzen 5 7600X). cuML made slightly different groups, so the first full regrouping changes some of them. `--cluster-faces-incremental` keeps the persons you already have; `--cluster-faces-incremental-named` deletes those without a name, and `--cluster-faces-force` deletes all of them. A person with a manually added face always stays. The `INSTALL_CUML` build argument is gone. A cuML you install yourself with conda is still used.
+- **New installs stay on OpenCV 4**, the version of the lock files. `install.sh` and a plain `pip install` could pick OpenCV 5, which cuts out faces slightly differently.
 
 ### Fixed
 
@@ -134,6 +135,7 @@ All notable changes to Facet are documented in this file.
 - **Watch mode finds photos that another machine writes to a network drive.** The system accepts a watch on an SMB or NFS folder, or on a Windows drive in WSL, but reports nothing written elsewhere, so those photos stayed unscanned without any message. `--watch` now also lists the folders every 10 minutes (`--watch-poll SECONDS`, `0` = off) and scans a new photo once its size and date stop changing. It also works without the `watchdog` package, by listing alone: in the Docker image, which does not have it, `--watch` stopped at once. A folder that cannot be watched, or that goes away and comes back, is covered by the listing too. A long copy to a local drive is no longer scanned halfway either: Windows reports it only when it begins and when it ends.
 - **Tag chips on gallery cards are easier to tap.** Their clickable height grew from 19 to 24 px (WCAG 2.2, 2.5.8) without making cards taller. Where the chips wrap, the upper rows reach 21 px.
 - **The Windows installer downloads ExifTool again when a mirror sends a wrong file**, up to three times, instead of stopping at the first one.
+- **A scan no longer stops because the computer goes to sleep.** A Windows PC or a Mac on mains power stays awake during a scan and every other command that takes the library lock; the display may still switch off. Watch mode lets the computer sleep between its scans.
 
 ### Security
 

@@ -27,7 +27,11 @@ transformers>=5.3.0,<5.26
 accelerate>=0.25.0
 
 # Image Processing
-opencv-python>=4.8.0
+# OpenCV 5 computes warpAffine and remap in another way, so the values differ slightly, and InsightFace
+# cuts out every face with warpAffine. The lock files use 4.14. The limit is on both builds: pyiqa asks
+# for the headless one without a limit, and that is the build install.sh keeps.
+opencv-python>=4.8.0,<5
+opencv-python-headless>=4.8.0,<5
 pillow>=11.3
 pillow-heif>=1.5.0
 imagehash>=4.3.0

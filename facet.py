@@ -116,6 +116,7 @@ from utils.exit_codes import (
     LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE,
     INTERRUPTED_EXIT_CODE,
 )
+from utils.keep_awake import KeepAwake
 
 
 
@@ -1785,6 +1786,10 @@ class LibraryLock:
     than letting the promise stand unqualified. NFS between Linux clients is
     unaffected. Run library jobs from one machine at a time on an SMB-mounted
     library (``docs/DEPLOYMENT.md``).
+
+    Holding it also keeps a PC on mains power awake (``utils/keep_awake.py``), so
+    every job that rewrites the library is covered, and watch mode, which only
+    waits and never holds it, is not.
     """
 
     def __init__(self, db_path, kind, force=False, origin=None):
@@ -1796,6 +1801,7 @@ class LibraryLock:
         self.origin = origin or os.environ.get(JOB_ORIGIN_ENV_VAR, 'cli')
         self._fd = None
         self._prev_sigterm_handler = None
+        self._awake = KeepAwake()
 
     def acquire(self):
         try:
@@ -1804,6 +1810,7 @@ class LibraryLock:
             if not self.force:
                 raise
             logger.warning("%s Running anyway (%s).", ex, LIBRARY_LOCK_OVERRIDE_FLAG)
+        self._awake.start()
         return self
 
     def _acquire(self):
@@ -1870,6 +1877,7 @@ class LibraryLock:
         race from reading this finished job's identity and reporting it as
         still running.
         """
+        self._awake.stop()
         if self._fd is None:
             return
         atexit.unregister(self.release)

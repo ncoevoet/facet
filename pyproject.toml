@@ -55,7 +55,9 @@ dependencies = [
     "torch<2.16",
     "torchvision<0.30",
     "open-clip-torch>=2.20.0",
-    "opencv-python>=4.8.0",
+    # The limit, and why both builds carry it, is explained in requirements.txt.
+    "opencv-python>=4.8.0,<5",
+    "opencv-python-headless>=4.8.0,<5",
     "pillow>=11.3",  # AVIF is native only from Pillow 11.3
     # HEIF/HEIC/.HIF decoding. Not optional: utils/image_loading registers the
     # opener at import and, without it, every HEIF extension drops out of
