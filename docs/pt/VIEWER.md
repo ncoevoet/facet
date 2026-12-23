@@ -1410,7 +1410,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois.
+`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois. Sem o `watchdog`, como na imagem Docker, ou com o visualizador em outra máquina, o `--watch` o encontra na próxima vez que lista as pastas, em até 10 minutos ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuração
 

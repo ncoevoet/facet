@@ -711,8 +711,8 @@ PHOTO_OPTIONAL_COLS = [
 # A correlated primary-key lookup rather than a LEFT JOIN because every caller
 # of build_photo_select_columns brings its own FROM clause -- from a bare
 # `photos` to a three-way join -- and adding the join to each by hand is how the
-# feeds drift apart. It reads NOT from `photos`: the detector clears and
-# rewrites those columns on every run, so a correction lives only here.
+# feeds drift apart. It reads NOT from `photos`: the detector makes those
+# columns match its own result on every run, so a correction lives only here.
 SEQUENCE_OVERRIDE_SELECT = (
     "(SELECT COALESCE(o.sequence_kind, 'suppressed') FROM photo_sequence_overrides o "
     "WHERE o.photo_path = photos.path) AS sequence_override"

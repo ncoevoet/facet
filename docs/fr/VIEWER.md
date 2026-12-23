@@ -1412,7 +1412,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (ou `204 No Content` en cas d'écrasement) signifie que le fichier a atteint le dépôt ; `--watch` le note peu après.
+`201 Created` (ou `204 No Content` en cas d'écrasement) signifie que le fichier a atteint le dépôt ; `--watch` le note peu après. Sans `watchdog`, comme dans l’image Docker, ou si la visionneuse tourne sur une autre machine, `--watch` le trouve la prochaine fois qu’il liste les dossiers, dans les 10 minutes ([`--watch-poll`](COMMANDS.md#analyse)).
 
 ## Configuration
 

@@ -132,9 +132,14 @@ Configuration:
                         help='Like --force, but only re-process photos last scanned before this date')
     scan_group.add_argument('--watch', action='store_true',
                         help='Stay running and re-scan whenever new photos appear in the given '
-                             'directories (requires the optional watchdog package)')
+                             'directories (noticed at once with the optional watchdog package, '
+                             'otherwise at the next --watch-poll)')
     scan_group.add_argument('--watch-debounce', type=int, default=30, metavar='SECONDS',
                         help='Quiet period before a watch-mode scan fires (default: 30)')
+    scan_group.add_argument('--watch-poll', type=int, default=600, metavar='SECONDS',
+                        help='How often watch mode also lists the directories for new photos, because '
+                             'network drives do not report what another machine writes '
+                             '(default: 600; 0 = never, which requires the watchdog package)')
     scan_group.add_argument('--force-low-space', action='store_true',
                         help='Proceed with a scan even when the volume looks too small for '
                              'the thumbnails/embeddings it will write (overrides the guard)')

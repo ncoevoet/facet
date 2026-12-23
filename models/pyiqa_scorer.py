@@ -12,6 +12,7 @@ from PIL import Image
 from typing import Any, Optional, TypedDict
 
 import licensing
+from utils.fast_load import create_pyiqa_metric
 from utils.image_bounds import bound_to_inference_size
 
 logger = logging.getLogger("facet.pyiqa")
@@ -233,12 +234,7 @@ class PyIQAScorer:
 
         _ensure_pyiqa()
 
-        pyiqa_id = self.model_info['pyiqa_id']
-
-        self.model = pyiqa.create_metric(
-            pyiqa_id,
-            device=torch.device(self.device)
-        )
+        self.model = create_pyiqa_metric(pyiqa, self.model_info['pyiqa_id'], torch.device(self.device))
         self.forward_batch = self.MAX_FORWARD_BATCH
         self._loaded = True
 

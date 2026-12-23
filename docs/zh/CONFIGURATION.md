@@ -1285,7 +1285,7 @@ InsightFace 人脸检测设置。
 | `min_face_size` | `20` | 最小人脸尺寸（像素）（仅 InsightFace） |
 | `blink_ear_threshold` | `0.28` | 用于闭眼检测的眼睛纵横比 |
 | `min_faces_for_group` | `4` | 判定为合影所需的最少人脸数（在 `--recompute-average` 时重新计算） |
-| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 5MB，仅供参考 |
+| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 144 MB，仅供参考 |
 | `eyes_closed_max` | `4.0` | 睁眼评分（0–10），低于或等于此值时选片暗房会标记眨眼（人脸圈、睁眼滑块） |
 | `poor_expression_min` | `4.0` | 微笑/表情评分（0–10），低于此值时暗房会标记表情欠佳 |
 | `blendshapes.enabled` | `true` | 安装了 MediaPipe 时，用其混合形状得到 `eyes_open_score` / `smile_score`，否则使用关键点几何 |

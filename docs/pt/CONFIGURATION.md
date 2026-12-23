@@ -1284,7 +1284,7 @@ Configurações de detecção de faces do InsightFace.
 | `min_face_size` | `20` | Tamanho mínimo da face em pixels (apenas InsightFace) |
 | `blink_ear_threshold` | `0.28` | Razão de Aspecto do Olho (EAR) para detecção de piscar |
 | `min_faces_for_group` | `4` | Mínimo de faces para classificar como retrato de grupo (recalculado em `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Opcional (ausente no arquivo distribuído). Carrega o `landmark_3d_68` do InsightFace para a pose da cabeça (yaw/pitch/roll); ~5MB, apenas informativo |
+| `enable_3d_landmarks` | `false` | Opcional (ausente no arquivo distribuído). Carrega o `landmark_3d_68` do InsightFace para a pose da cabeça (yaw/pitch/roll); ~144 MB, apenas informativo |
 | `eyes_closed_max` | `4.0` | Pontuação de olhos-abertos (0–10) igual ou abaixo da qual o laboratório de triagem sinaliza uma piscada (anéis de rosto, controle deslizante de olhos) |
 | `poor_expression_min` | `4.0` | Pontuação de sorriso/expressão (0–10) abaixo da qual o laboratório sinaliza uma expressão fraca |
 | `blendshapes.enabled` | `true` | Usa os blendshapes do MediaPipe para `eyes_open_score` / `smile_score` quando instalado; caso contrário, a geometria de pontos de referência |

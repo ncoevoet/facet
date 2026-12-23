@@ -1414,7 +1414,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after.
+`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after. Without `watchdog`, as in the Docker image, or with the viewer on another machine, `--watch` finds it at its next listing of the folders, within 10 minutes ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuration
 

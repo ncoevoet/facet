@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sqlite3
 import stat
 import sys
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from db.schema import init_database
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY
 
 _GROUP_READABLE_MODE = 0o664
@@ -124,6 +126,79 @@ class TestComputePercentilesPerCategory:
         n.compute_percentiles_per_category()
         # 200 > 50 in each category → no qualifying categories.
         assert n.category_percentiles == {}
+
+
+class TestOneReadPercentiles:
+    METRICS = ('raw_sharpness_variance', 'raw_color_entropy', 'raw_eye_sharpness', 'histogram_spread', 'mean_luminance')
+
+    @pytest.fixture()
+    def library(self, tmp_path):
+        """600 photos with ties, unknown values, values that are no number and unknown categories."""
+        db_path = str(tmp_path / 'library.db')
+        init_database(db_path)
+        rng = random.Random(1)
+        with sqlite3.connect(db_path) as conn:
+            for i in range(600):
+                values = [rng.choice([None, 0, 3, b'xx', 'text', round(rng.uniform(0, 9), 1), rng.uniform(0, 900)])
+                          for _ in self.METRICS]
+                conn.execute(
+                    f"INSERT INTO photos (path, filename, category, {', '.join(self.METRICS)}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (f'/l/{i}.jpg', f'{i}.jpg', rng.choice([None, 'macro', 'macro', 'street', 'rare'] if i % 20 else ['once']),
+                     *values))
+            conn.execute("UPDATE photos SET raw_eye_sharpness = x'00' WHERE category = 'street' AND raw_eye_sharpness IS NOT NULL")
+        conn.close()
+        return db_path
+
+    @staticmethod
+    def _sorted_by_sqlite(conn, metric, where, params, target):
+        values = [value for (value,) in conn.execute(
+            f'SELECT {metric} FROM photos WHERE {metric} IS NOT NULL AND {where} ORDER BY {metric}', params)
+            if isinstance(value, (int, float))]
+        return values[min(int(len(values) * target / 100), len(values) - 1)] if values else None
+
+    @pytest.mark.parametrize('target', [50, 90, 100])
+    def test_equal_to_one_sorted_query_per_metric_and_category(self, library, target):
+        from config.percentile_normalizer import PercentileNormalizer
+        n = PercentileNormalizer(library, target_percentile=target, per_category=True, category_min_samples=80)
+        n.compute_percentiles()
+        n.compute_percentiles_per_category()
+        with sqlite3.connect(library) as conn:
+            assert n.percentiles == {
+                metric: self._sorted_by_sqlite(conn, metric, '1', (), target) for metric in self.METRICS}
+            expected = {}
+            for metric in n.CATEGORY_NORMALIZED_METRICS:
+                for category, count in conn.execute(
+                        f'SELECT category, COUNT({metric}) FROM photos WHERE category IS NOT NULL GROUP BY 1').fetchall():
+                    if count >= 80:
+                        value = self._sorted_by_sqlite(conn, metric, 'category = ?', (category,), target)
+                        expected.setdefault(metric, {}).update({} if value is None else {category: value})
+        conn.close()
+        assert n.category_percentiles == expected
+        assert {'macro', 'rare'} <= expected['raw_eye_sharpness'].keys()
+        assert 'street' in expected['histogram_spread']
+        assert 'street' not in expected['raw_eye_sharpness'] and 'once' not in expected['histogram_spread']
+
+    def test_a_category_reaches_the_floor_with_exactly_that_many_values(self, library):
+        from config.percentile_normalizer import PercentileNormalizer
+        with sqlite3.connect(library) as conn:
+            count, = conn.execute("SELECT COUNT(histogram_spread) FROM photos WHERE category = 'rare'").fetchone()
+        conn.close()
+        for floor, reached in ((count, True), (count + 1, False)):
+            n = PercentileNormalizer(library, per_category=True, category_min_samples=floor)
+            n.compute_percentiles_per_category()
+            assert ('rare' in n.category_percentiles.get('histogram_spread', {})) is reached
+
+    def test_the_same_photos_in_another_order_store_the_same_text(self, library):
+        from config.percentile_normalizer import PercentileNormalizer
+        texts = []
+        for turn in ('', 'UPDATE photos SET rowid = -rowid'):
+            with sqlite3.connect(library) as conn:
+                conn.execute(turn)
+            conn.close()
+            n = PercentileNormalizer(library, per_category=True, category_min_samples=80)
+            texts.append(json.dumps([n.compute_percentiles(), n.compute_percentiles_per_category()]))
+        assert texts[0] == texts[1]
+        assert list(n.category_percentiles['histogram_spread']) == ['macro', 'rare', 'street']
 
 
 class TestNormalize:

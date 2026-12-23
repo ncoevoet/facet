@@ -1412,7 +1412,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created`（覆盖时为 `204 No Content`）表示文件已到达收件箱；`--watch` 随后很快会为它评分。
+`201 Created`（覆盖时为 `204 No Content`）表示文件已到达收件箱；`--watch` 随后很快会为它评分。没有 `watchdog` 时（例如在 Docker 镜像中），或查看器运行在另一台机器上时，`--watch` 会在下一次列出文件夹时找到它，最多 10 分钟（[`--watch-poll`](COMMANDS.md#扫描)）。
 
 ## 配置
 

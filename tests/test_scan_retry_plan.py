@@ -11,7 +11,6 @@ from types import SimpleNamespace
 import pytest
 
 import facet
-from config import ScoringConfig
 from db.schema import init_database
 from processing.scan_retry import (
     RetryPlanError, capture_retry_plan, read_retry_manifest, retry_plan_paths,
@@ -46,16 +45,13 @@ def scanner_spies(monkeypatch):
     calls = {'initialized': 0, 'paths': [], 'bursts': 0}
 
     class FakeFacet:
-        def __init__(self, db_path, config_path, multi_pass):
+        def __init__(self, db_path, config, multi_pass):
             calls['initialized'] += 1
             self.db_path = db_path
-            self.config = ScoringConfig(config_path)
+            self.config = config
 
         def commit(self):
             pass
-
-        def filter_unscanned_paths(self, paths):
-            return set(paths)
 
     class Processor:
         def __init__(self, *args, **kwargs):

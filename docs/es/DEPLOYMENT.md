@@ -341,7 +341,7 @@ imagen `arm64`. En un NAS ARM o una Raspberry Pi, compílala localmente con
 - Imágenes, descomprimidas: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
   `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 GB ([Tamaño de la imagen](#tamaño-de-la-imagen)).
   `docker pull` transfiere menos, comprimida.
-- Modelos: `legacy` 4,69 GB, `8gb` 4,69 GB, `12gb`/`16gb` 12,31 GB, `24gb` 17,09 GB
+- Modelos: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Tamaños de descarga](INSTALLATION.md#tamaños-de-descarga)).
 - `docker compose down -v` elimina los volúmenes de modelos y fuerza una nueva descarga.
 

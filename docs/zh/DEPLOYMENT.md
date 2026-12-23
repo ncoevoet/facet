@@ -333,7 +333,7 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 - 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
   `latest-cuda-legacy`（`sm_50`-`sm_90`）约 13.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
-- 模型：`legacy` 4.69 GB、`8gb` 4.69 GB、`12gb`/`16gb` 12.31 GB、`24gb` 17.09 GB
+- 模型：`legacy` 3.79 GB、`8gb` 3.79 GB、`12gb`/`16gb` 11.41 GB、`24gb` 16.18 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
 - `docker compose down -v` 会删除模型卷并强制重新下载。
 

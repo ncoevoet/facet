@@ -204,13 +204,10 @@ class TestSharedPredicate:
 
 
 class _FakeFacet:
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
-
-    def filter_unscanned_paths(self, paths):
-        return set(paths)
 
     def commit(self):
         pass

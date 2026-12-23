@@ -27,6 +27,7 @@ import utils.duplicate as dup
 from config_resolve import defaults_path
 from db.schema import init_database
 from tests._post_scan_reference_dup import reference_duplicate_state
+from tests._write_log import log_writes, take_writes
 from tests.test_post_scan_indexes import MIN_COVERING_SQLITE
 from utils.duplicate import (
     _DUP_NULL_PHASH_SQL,
@@ -263,21 +264,14 @@ def _set_state(db_path, updates):
 
 
 def _install_write_counter(db_path):
-    """An AFTER UPDATE trigger that logs every row UPDATE touches, even a same-value one."""
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("CREATE TABLE write_log (path TEXT)")
-        conn.execute("CREATE TRIGGER write_log_t AFTER UPDATE ON photos "
-                     "BEGIN INSERT INTO write_log VALUES (new.path); END")
-        conn.commit()
+    with closing(sqlite3.connect(db_path)) as conn:
+        log_writes(conn)
 
 
-def _writes(db_path, reset=False):
-    with sqlite3.connect(db_path) as conn:
-        n = conn.execute("SELECT COUNT(*) FROM write_log").fetchone()[0]
-        if reset:
-            conn.execute("DELETE FROM write_log")
-            conn.commit()
-    return n
+def _writes(db_path):
+    """The number of row writes since the last call."""
+    with closing(sqlite3.connect(db_path)) as conn:
+        return len(take_writes(conn))
 
 
 def _align_some_rows_with_the_answer(db_path, fraction=0.4, seed=11):
@@ -389,7 +383,7 @@ def test_only_perturbed_rows_are_rewritten(tmp_path, caplog):
         loner: (5, 1),                                          # phantom group
         stale_nophash: (4, 1),                                  # phantom on a no-pHash row
     })
-    _writes(db_path, reset=True)  # the perturbation above is not the code under test
+    _writes(db_path)  # the perturbation above is not the code under test
     caplog.set_level(logging.INFO, logger="facet.duplicate")
     detect_duplicates(db_path, CONFIG)
     assert _state(db_path) == settled
