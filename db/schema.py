@@ -130,6 +130,7 @@ PHOTOS_COLUMNS = [
     ('phash', 'TEXT'),
     ('config_version', 'TEXT'),
     ('tags', 'TEXT'),
+    ('tag_model', 'TEXT'),  # CLIP model that ranked `tags`; NULL = another tagger, or not recorded
     ('quality_score', 'REAL'),
     ('topiq_score', 'REAL'),
     ('composition_explanation', 'TEXT'),
@@ -606,12 +607,12 @@ INDEXES = [
     # (tests/test_stats_category_plan.py pins it). The columns after lens_model
     # answer the correlations tab's presets (date_taken, noise_sigma) and the
     # category overlap scan (_OVERLAP_COLUMNS in api/routers/stats.py).
-    ('idx_stats_metrics', 'photos',
+    ('idx_stats_columns', 'photos',
      'category, aggregate, aesthetic, comp_score, tech_sharpness, color_score, '
      'exposure_score, iso, f_stop, focal_length_35mm, focal_length, face_quality, '
      'contrast_score, camera_model, lens_model, date_taken, noise_sigma, tags, '
      'face_count, face_ratio, is_silhouette, is_group_portrait, is_monochrome, '
-     'mean_luminance, shutter_speed'),
+     'mean_luminance, shutter_speed, tag_model'),
 ]
 
 # Photo tags lookup table for fast exact-match queries (replaces LIKE '%tag%')
@@ -1882,7 +1883,7 @@ ANALYZE_KEY_INDEXES = ('idx_moment_confidence', 'idx_gallery_aggregate')
 # 16 GB table, so it costs seconds where ``ANALYZE photos`` costs the whole file.
 ANALYZE_ON_BUILD_INDEXES = ('idx_post_scan', 'idx_date_asc_cover', 'idx_qrealign_sort', 'idx_date_added_sort',
                             'idx_date_added_asc', 'idx_deqa_sort', 'idx_aesthetic_v25_sort', 'idx_faces_photo_person',
-                            'idx_burst_members', 'idx_stats_metrics')
+                            'idx_burst_members', 'idx_stats_columns')
 
 
 def missing_photo_indexes(conn):
@@ -1896,7 +1897,7 @@ def missing_photo_indexes(conn):
 # transaction, never before: the reads it served keep an index while the wider
 # one builds in the background on an upgraded library.
 SUPERSEDED_INDEXES = {'idx_burst_members': ('idx_burst_group',),
-                      'idx_stats_metrics': ('idx_stats_categories',)}
+                      'idx_stats_columns': ('idx_stats_metrics', 'idx_stats_categories')}
 
 
 def create_photo_indexes(conn, should_stop=None, on_built=None):

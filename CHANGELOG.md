@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **Photos get a fitting category more often on `legacy` and `8gb`** (no graphics card, or a small one). Only the two strongest tags of a photo now decide its category; before, a weak fifth tag counted as much as the first. On 226 labelled photos, 170 instead of 115 got an accepted category: 64 improved, 9 got worse. The tags themselves are the same, and the other profiles do not change. Existing photos keep their category until you run `python facet.py --recompute-tags` and then `python facet.py --recompute-average`; neither reads the photo files on these profiles.
 - **With a folder open, the filter lists and type counts now show what the folder holds.** This covers cameras, lenses, tags, people, composition patterns and colours. Statistics, the timeline, the map, search and the sliders still cover the whole library.
 - **A photo opens much faster on its own page.** The page now shows a render of up to 1920 px and loads the full-size image only when you zoom in, on a screen with room for more pixels, for a GIF, WebP or AVIF, or, after the render, for a JPEG on an HDR screen. With 24-megapixel JPEGs, a photo appeared in 0.5 s instead of 4.3 s on a 9 Mbps connection and in 0.3 s instead of 0.6 s at 100 Mbps, with 0.3 MB instead of 4.5 MB to download. The next and previous photos are prepared in advance, unless the browser is set to save data.
 - **RAW photos open faster in full size.** When the camera stored a large JPEG in the file, Facet now sends it as it is instead of encoding it again. This works for 38 of 49 public sample files (CR2, CR3, NEF, ARW, RAF, RW2, DNG, ORF and PEF): on a Windows computer they took 27 ms instead of 112 (median) and 102 MB together instead of 161, though a few files get larger. The 1920 px version of these photos takes about half the time. The other samples, mostly Sony and Panasonic files with a small camera JPEG, are converted as before, and so are shared albums and downloads. The camera's JPEG keeps its metadata, which can include the location.
@@ -60,6 +61,8 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **The score explanation names only the tags that decided the category.** `waterfall` no longer shows as `water` too. The tag statistics of `--compute-recommendations --verbose` count the same tags.
+- **`calibrate.py` reads the stored tags when it checks the required ones.** Before, it reported every wrongly classified photo as lacking them.
 - **Asking why a photo is not in a category no longer fails when a value of the photo is unknown.** Unknown values count as they do in scoring.
 - **A photo that a later scan saved is no longer listed as failed.** `--retry-failed` no longer works on it again. Each recorded scan keeps its count of failures.
 - **A batch of photos that cannot be read no longer loads models or reports a second error.** Only the unreadable files are reported.

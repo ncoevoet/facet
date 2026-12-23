@@ -84,7 +84,7 @@ def tag_untagged_photos(db_path, tagger, threshold=0.22, max_tags=5, verbose=Fal
 
             # Inference runs outside the write transaction. Commit the tags and
             # their lookup entries together before reading the next page.
-            write_photo_tags(conn, tagged)
+            write_photo_tags(conn, tagged, tagger.model_name)
             conn.commit()
             tagged_count += len(tagged)
 

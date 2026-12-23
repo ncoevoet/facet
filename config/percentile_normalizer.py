@@ -18,6 +18,7 @@ from config_resolve import load_resolved, write_user_config
 
 logger = logging.getLogger("facet.normalizer")
 
+from config.category_filter import photo_tag_set
 from config.scoring_config import _calc_stats
 
 # Maximum weight change per recommendation run to prevent over-correction
@@ -1687,41 +1688,39 @@ class PercentileNormalizer:
                         cat_tags = cat.get('tags', {})
                         if cat_name and cat_tags and isinstance(cat_tags, dict):
                             tag_category_tags[cat_name] = cat_tags
-                tag_categories = list(tag_category_tags.keys())
                 min_samples = 50
 
+                tag_names = {cat: {tag.lower() for tag in tags} for cat, tags in tag_category_tags.items()}
+                counts = dict.fromkeys(tag_names, 0)
+                # [sum, number of known values] of aggregate, aesthetic and comp_score
+                totals = {cat: [[0.0, 0] for _ in range(3)] for cat in tag_names}
+                try:
+                    for tags, tag_model, *photo_scores in conn.execute(
+                            "SELECT tags, tag_model, aggregate, aesthetic, comp_score FROM photos "
+                            "WHERE tags IS NOT NULL"):
+                        deciding = photo_tag_set(tags, tag_model)
+                        for cat, names in tag_names.items():
+                            if not names.isdisjoint(deciding):
+                                counts[cat] += 1
+                                for running, value in zip(totals[cat], photo_scores):
+                                    if isinstance(value, (int, float)):
+                                        running[0] += value
+                                        running[1] += 1
+                except sqlite3.OperationalError:
+                    pass
+
                 category_stats = []
-                for cat in tag_categories:
-                    cat_tags = list(tag_category_tags.get(cat, {}).keys())
-                    if not cat_tags:
-                        continue
-
-                    like_conditions = " OR ".join(
-                        f"(',' || tags || ',' LIKE '%,{tag},%')" for tag in cat_tags
-                    )
-
-                    try:
-                        row = conn.execute(f"""
-                            SELECT
-                                COUNT(*) as count,
-                                ROUND(AVG(aggregate), 2) as avg_agg,
-                                ROUND(AVG(aesthetic), 2) as avg_aes,
-                                ROUND(AVG(comp_score), 2) as avg_comp
-                            FROM photos
-                            WHERE tags IS NOT NULL AND ({like_conditions})
-                        """).fetchone()
-
-                        if row and row[0] > 0:
-                            category_stats.append({
-                                'category': cat,
-                                'count': row[0],
-                                'avg_agg': row[1] or 0,
-                                'avg_aes': row[2] or 0,
-                                'avg_comp': row[3] or 0,
-                                'sufficient': row[0] >= min_samples
-                            })
-                    except sqlite3.OperationalError:
-                        pass
+                for cat, count in counts.items():
+                    if count:
+                        avg_agg, avg_aes, avg_comp = (round(s / n, 2) if n else 0 for s, n in totals[cat])
+                        category_stats.append({
+                            'category': cat,
+                            'count': count,
+                            'avg_agg': avg_agg,
+                            'avg_aes': avg_aes,
+                            'avg_comp': avg_comp,
+                            'sufficient': count >= min_samples
+                        })
 
                 category_stats.sort(key=lambda x: x['count'], reverse=True)
 
