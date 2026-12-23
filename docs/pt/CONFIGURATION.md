@@ -1974,7 +1974,8 @@ Configurações de desempenho do banco de dados.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1985,6 +1986,7 @@ Configurações de desempenho do banco de dados.
 | `cache_size_mb` | `128` | Tamanho do cache do SQLite |
 | `wal_checkpoint_minutes` | `30` | Opcional (ausente no arquivo distribuído). Minutos entre os checkpoints do WAL em segundo plano do visualizador; `0` os desativa |
 | `slow_request_ms` | `1000` | Registra requisições da API do visualizador mais lentas que isto (WARNING, marcador `SLOW`); `0` desativa |
+| `viewer_model_idle_minutes` | `30` | Minutos sem uso após os quais o visualizador descarta um modelo carregado para a busca, as legendas, as críticas ou a camada do assunto, e libera sua memória. Iniciar uma varredura pelo visualizador descarta de imediato os que não estão em uso. O próximo uso carrega o modelo de novo (alguns segundos). `0` mantém todos os modelos carregados, também ao iniciar uma varredura. Com vários `--workers`, cada processo tem seus próprios modelos e uma varredura só libera os do processo que a inicia |
 
 O checkpoint periódico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantém o arquivo WAL pequeno em instalações de longa duração; um checkpoint também é executado em um encerramento limpo.
 

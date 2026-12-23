@@ -30,6 +30,7 @@ from api.model_cache import (
     translation_target,
     vlm_accelerator_lock,
     vlm_generate_lock,
+    vlm_model,
 )
 
 router = APIRouter(tags=["caption"])
@@ -189,19 +190,20 @@ def _generate_caption(photo_path: str) -> Optional[str]:
     try:
         from utils.image_loading import load_image_from_path
 
-        tagger = get_or_load_vlm_tagger(vlm_config)
+        with vlm_model.use():
+            tagger = get_or_load_vlm_tagger(vlm_config)
 
-        img, _ = load_image_from_path(disk_path, use_thumbnail=True)
-        if img is None:
-            return None
-        img.thumbnail((640, 640))
+            img, _ = load_image_from_path(disk_path, use_thumbnail=True)
+            if img is None:
+                return None
+            img.thumbnail((640, 640))
 
-        with vlm_generate_lock, vlm_accelerator_lock(tagger):
-            caption = tagger.generate(
-                img,
-                "Describe this photo in one concise sentence.",
-                max_new_tokens=100,
-            )
+            with vlm_generate_lock, vlm_accelerator_lock(tagger):
+                caption = tagger.generate(
+                    img,
+                    "Describe this photo in one concise sentence.",
+                    max_new_tokens=100,
+                )
         return caption.strip() if caption else None
 
     except Exception:

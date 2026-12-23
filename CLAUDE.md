@@ -371,7 +371,8 @@ The cache is stored in the `stats_cache` table with a 5-minute TTL. Run `--stats
 "performance": {
   "mmap_size_mb": 2048,
   "cache_size_mb": 128,
-  "slow_request_ms": 1000
+  "slow_request_ms": 1000,
+  "viewer_model_idle_minutes": 30
 }
 ```
 
@@ -537,6 +538,11 @@ only what reading those two will NOT tell you.
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)
   abort the whole viewer inside Metal with no Python traceback. Take a model's own lock first and
   this one second; on CUDA and CPU it is a no-op.
+- **A cached viewer model is loaded and run inside its `IdleModel.use()`** (`api/model_cache.py`).
+  A timer (`performance.viewer_model_idle_minutes`) and every scan started from the viewer drop the
+  models nobody is using, so code that keeps a model past its `use()` block keeps its memory too, and
+  a new cached model must be registered with `register_idle_model`. The caption translator, which
+  runs on the CPU, is the one exception.
 - **`/api/frame/*` ids are signed rowids, never filesystem paths**, and `/dav` authenticates with
   HTTP Basic against `upload.*` — never a user session or JWT — with every path realpath-contained
   to `upload.inbox_dir`.

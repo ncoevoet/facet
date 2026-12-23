@@ -1982,7 +1982,8 @@ Réglages de performance de la base de données.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1993,6 +1994,7 @@ Réglages de performance de la base de données.
 | `cache_size_mb` | `128` | Taille du cache SQLite |
 | `wal_checkpoint_minutes` | `30` | Optionnel (absent du fichier livré). Minutes entre les checkpoints WAL d'arrière-plan de la visionneuse ; `0` les désactive |
 | `slow_request_ms` | `1000` | Journalise les requêtes de l'API de la visionneuse plus lentes que cette valeur (WARNING, marqueur `SLOW`) ; `0` désactive |
+| `viewer_model_idle_minutes` | `30` | Minutes sans utilisation après lesquelles la visionneuse abandonne un modèle chargé pour la recherche, les légendes, les critiques ou le calque du sujet, et libère sa mémoire. Lancer un scan depuis la visionneuse abandonne aussitôt ceux qui ne servent pas. L'utilisation suivante recharge le modèle (quelques secondes). `0` garde tous les modèles chargés, même au lancement d'un scan. Avec plusieurs `--workers`, chaque processus a ses propres modèles et un scan ne libère que ceux du processus qui le lance |
 
 Le checkpoint périodique (`PRAGMA wal_checkpoint(TRUNCATE)`) garde le fichier WAL petit sur les installations de longue durée ; un checkpoint s'exécute aussi à l'arrêt propre.
 
