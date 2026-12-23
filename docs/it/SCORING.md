@@ -94,6 +94,8 @@ Esempio: `sports` (priorità 71) porta `shutter_speed_max: 0.02`. Un fotogramma 
 
 **Le foto esistenti mantengono i tag che hanno già.** Un cambio di vocabolario riguarda solo i nuovi tagging; esegui `python facet.py --recompute-tags` per applicarlo alla libreria.
 
+**Con `legacy` e `8gb` solo i due tag più forti decidono la categoria.** CLIP ordina i tag di una foto per somiglianza e riempie l'elenco fino a `max_tags`, quindi gli ultimi sono spesso ipotesi deboli. Restano tutti disponibili per la ricerca e i filtri, ma `required_tags` ed `excluded_tags` guardano solo i primi due. I tag di un modello di visione e quelli del tagger SigLIP 2 contano tutti, come prima. Le foto taggate prima di questa regola mantengono la loro categoria finché non esegui `python facet.py --recompute-tags` e poi `python facet.py --recompute-average`; con questi profili nessuno dei due comandi legge i file delle foto.
+
 ### Riordinare la priorità globale
 
 Puoi riordinare la priorità globale nel visualizzatore (modalità edizione). Il riordino permuta i numeri di priorità esistenti tra le categorie invece di rinumerarli, quindi i numeri nella tabella qui sopra restano significativi. `default` (priorità 999) resta sempre ultima. Ogni scrittura crea prima una copia con timestamp `.backup.<timestamp>` di `scoring_config.json`.

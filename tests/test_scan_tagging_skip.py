@@ -56,6 +56,8 @@ def _snapshot(db_path):
 class _AlwaysTags:
     """Tagger stand-in: every stored embedding yields one tag."""
 
+    model_name = "ViT-L-14"
+
     def get_tags_from_embedding(self, embedding, threshold=0.22, max_tags=5):
         return ["sky"]
 
@@ -109,6 +111,8 @@ def test_tagging_advances_past_an_empty_page_and_keeps_the_tail(tmp_path, monkey
     seen = []
 
     class Tagger:
+        model_name = "ViT-L-14"
+
         def get_tags_from_embedding(self, embedding, threshold, max_tags):
             (index,) = struct.unpack("f", embedding)
             if not seen:
@@ -143,6 +147,8 @@ def test_untagged_pages_do_not_rescan_the_remaining_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(tag_existing, "get_connection", counted)
 
     class NeverTags:
+        model_name = "ViT-L-14"
+
         def get_tags_from_embedding(self, embedding, threshold, max_tags):
             return []
 

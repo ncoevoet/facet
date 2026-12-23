@@ -89,9 +89,21 @@ def _boolean_value(field, value):
     return bool(value or 0)
 
 
-def photo_tag_set(tags_str) -> set:
-    """The comma-separated tags column as the stripped, lowercased set filters compare."""
-    return {t.strip().lower() for t in (tags_str or "").split(",") if t.strip()}
+# How many leading tags decide the category, per CLIP model that ranked them
+# (``photos.tag_model``). CLIP fills the tag list up to ``max_tags`` even when the last
+# ones hardly fit. A model that is not listed, or NULL, lets every tag decide.
+CATEGORY_TAG_LIMITS = {"ViT-L-14": 2}
+
+
+def category_tags(tags_str, tag_model) -> list:
+    """The stripped, lowercased tags that count for the category, strongest first."""
+    tags = [t.strip().lower() for t in (tags_str or "").split(",") if t.strip()]
+    return tags[:CATEGORY_TAG_LIMITS.get(tag_model)]
+
+
+def photo_tag_set(tags_str, tag_model) -> set:
+    """:func:`category_tags` as the set filters compare."""
+    return set(category_tags(tags_str, tag_model))
 
 VALID_TAG_FILTERS = [
     "required_tags", "excluded_tags", "tag_match_mode"
@@ -211,7 +223,7 @@ class CategoryFilter:
         if not required_tags and not excluded_tags:
             return None
 
-        photo_tags = photo_tag_set(photo_data.get("tags"))
+        photo_tags = photo_tag_set(photo_data.get("tags"), photo_data.get("tag_model"))
 
         if required_tags:
             required_lower = [t.lower() for t in required_tags]
@@ -242,7 +254,7 @@ class CategoryFilter:
         ``match(values, photo_tags) -> bool`` with exactly the outcome of
         :meth:`matches` over the same values: the caller applies
         ``with_face_defaults`` and any shutter parsing to ``values`` first, and
-        passes :func:`photo_tag_set` of the tags column (or None when
+        passes :func:`photo_tag_set` of the tag columns (or None when
         :meth:`uses_tags` is false). A filter field whose key is missing from
         ``column_index`` raises KeyError rather than silently over-matching.
         """

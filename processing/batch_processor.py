@@ -412,7 +412,7 @@ class BatchProcessor:
                 aesthetic, clip_embedding, quality_score, scoring_model = aesthetic_results[i]
 
                 # Generate semantic tags from CLIP embedding (same as facet.py)
-                tags = None
+                tags = tag_model = None
                 if self.scorer.tagger is not None and clip_embedding is not None:
                     threshold, max_tags = get_tag_params(self.scorer.config)
                     tag_list = self.scorer.tagger.get_tags_from_embedding(
@@ -422,6 +422,7 @@ class BatchProcessor:
                     )
                     if tag_list:
                         tags = tags_to_string(tag_list)
+                        tag_model = self.scorer.tagger.model_name
 
                 # Perceptual hash
                 phash = str(imagehash.phash(pil_img))
@@ -514,6 +515,7 @@ class BatchProcessor:
                     face_quality_iqa=face_res.get('face_quality_iqa'),
                     scoring_context=photo_override.get('scoring_context'),
                     category_override=photo_override.get('category_override'),
+                    tag_model=tag_model,
                 )
                 aggregate, category = self.scorer.calculate_aggregate_logic(metrics)
 
@@ -571,6 +573,7 @@ class BatchProcessor:
                     'contrast_score': contrast_data['contrast_score'],
                     # Semantic tags from CLIP embedding
                     'tags': tags,
+                    'tag_model': tag_model,
                     # Advanced model outputs (now from shared batch method)
                     'quality_score': quality_score,
                     'composition_explanation': comp_data.get('vlm_explanation'),

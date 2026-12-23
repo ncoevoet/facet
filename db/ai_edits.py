@@ -130,15 +130,15 @@ def join_ai_edits_to_original_sets(conn, edit_paths) -> int:
     placed = 0
     for edit_path in edit_paths:
         row = conn.execute(
-            "SELECT o.path, o.burst_group_id, o.tags, p.tags, o.phash IS NOT NULL AND p.phash IS NOT NULL "
+            "SELECT o.path, o.burst_group_id, o.tags, o.tag_model, p.tags, o.phash IS NOT NULL AND p.phash IS NOT NULL "
             "FROM photo_ai_edits e "
             "JOIN photos o ON o.path = e.source_path JOIN photos p ON p.path = e.edit_path "
             "WHERE e.edit_path = ?", (edit_path,)).fetchone()
         if row is None:
             continue
-        original, group, original_tags, edit_tags, groupable = row
+        original, group, original_tags, tag_model, edit_tags, groupable = row
         if not (edit_tags or '').strip() and (original_tags or '').strip():
-            write_photo_tags(conn, [(edit_path, original_tags)])
+            write_photo_tags(conn, [(edit_path, original_tags)], tag_model)
         if not groupable:
             continue
         if group is None:

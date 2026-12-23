@@ -84,6 +84,8 @@ def _seed_rows():
         _photo('/r12.jpg', category='cats_noface', tags='people', face_count=3, face_ratio=0.4,
                aggregate=7.9),
         _photo('/r13.jpg', face_count=1, face_ratio=0.05, is_monochrome=1, aggregate=6.1),  # boundary min
+        # The third tag of a CLIP list does not count.
+        _photo('/r15.jpg', tags='people, car, scenery', tag_model='ViT-L-14', face_count=1, aggregate=6.2),
         _photo('/r14.jpg', face_count='', tags='people', face_ratio=0.1, aggregate=6.3),  # falsy TEXT face_count
     ]
 

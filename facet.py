@@ -4396,7 +4396,7 @@ def main():
                         tag_rows.append((row['path'], tags_to_string(tag_list) if tag_list else None))
                 # Written after the read cursor is drained: an UPDATE of the
                 # table being iterated is avoided rather than relied upon.
-                write_photo_tags(conn, tag_rows)
+                write_photo_tags(conn, tag_rows, scorer.tagger.model_name)
                 updated = len(tag_rows)
                 conn.commit()
             logger.info("Updated tags for %d photos", updated)

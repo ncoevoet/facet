@@ -933,7 +933,7 @@ SERVED_ROW_COLUMNS = (
     'path', 'aesthetic', 'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness',
     'face_ratio', 'tech_sharpness', 'color_score', 'exposure_score', 'comp_score',
     'isolation_bonus', 'is_blink', 'iso', 'f_stop', 'focal_length', 'shadow_clipped', 'highlight_clipped',
-    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags',
+    'is_silhouette', 'histogram_spread', 'is_monochrome', 'contrast_score', 'tags', 'tag_model',
     'leading_lines_score', 'histogram_bimodality',
     'raw_sharpness_variance', 'raw_color_entropy', 'raw_eye_sharpness',
     'shutter_speed', 'is_group_portrait', 'mean_luminance', 'scoring_model', 'quality_score',
@@ -1018,7 +1018,7 @@ def build_scoring_metrics(
     subject_sharpness=None, subject_prominence=None,
     subject_placement=None, bg_separation=None,
     form_data=None,
-    scoring_context=None, category_override=None,
+    scoring_context=None, category_override=None, tag_model=None,
 ):
     """Build the metrics dict consumed by :meth:`Facet.calculate_aggregate_logic`.
 
@@ -1047,6 +1047,7 @@ def build_scoring_metrics(
         'exposure_score': histogram_data.get('exposure_score', 5.0),
         'face_ratio': face_ratio,
         'tags': tags,
+        'tag_model': tag_model,
         'isolation_bonus': isolation_bonus,
         'is_blink': is_blink,
         'is_group_portrait': is_group_portrait,
@@ -1636,6 +1637,7 @@ class Facet:
         # Build photo_data dict for config-driven category determination
         photo_data = with_face_defaults({
             'tags': m.get('tags', '') or '',
+            'tag_model': m.get('tag_model'),
             'face_count': int(safe_float(m.get('face_count'), 0, min_value=0, max_value=None)),
             'face_ratio': safe_float(m.get('face_ratio'), 0, min_value=0, max_value=None),
             'is_silhouette': m.get('is_silhouette', 0),
@@ -1830,7 +1832,7 @@ class Facet:
             photo_override = get_photo_scoring_overrides(self.db_path, paths=[resolved_path]).get(resolved_path, {})
 
             # 7. Generate semantic tags from CLIP embedding
-            tags = None
+            tags = tag_model = None
             if self.tagger is not None and clip_embedding is not None:
                 threshold, max_tags = get_tag_params(self.config)
                 tag_list = self.tagger.get_tags_from_embedding(
@@ -1840,6 +1842,7 @@ class Facet:
                 )
                 if tag_list:
                     tags = tags_to_string(tag_list)
+                    tag_model = self.tagger.model_name
 
             # 8. Determine silhouette using shared function (face-aware, pixel-only)
             is_silhouette = detect_silhouette(cache.gray, face_res.get('face_details'))
@@ -1884,6 +1887,7 @@ class Facet:
                 form_data=form_data,
                 scoring_context=photo_override.get('scoring_context'),
                 category_override=photo_override.get('category_override'),
+                tag_model=tag_model,
             )
 
             # Calculate final aggregate score and category using the centralized logic
@@ -1948,6 +1952,7 @@ class Facet:
                 'color_harmony': form_data.get('color_harmony'),
                 # Semantic tags
                 'tags': tags,
+                'tag_model': tag_model,
                 # Advanced model outputs
                 'quality_score': quality_score,
                 'topiq_score': None,  # Populated by --score-topiq or multi-pass TOPIQ
@@ -3026,6 +3031,7 @@ class Facet:
                 res.setdefault('aesthetic_v25', None)
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)
+                res.setdefault('tag_model', None)
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3046,7 +3052,7 @@ class Facet:
                         channel_clip_shadow_pct, channel_clip_highlight_pct,
                         is_silhouette, is_group_portrait, leading_lines_score,
                         face_confidence, is_monochrome, mean_saturation,
-                        dynamic_range_stops, noise_sigma, contrast_score, tags,
+                        dynamic_range_stops, noise_sigma, contrast_score, tags, tag_model,
                         quality_score, topiq_score, composition_explanation, scoring_model, composition_pattern,
                         aesthetic_iaa, face_quality_iqa, liqe_score,
                         qrealign_score, aesthetic_v25, deqa_score,
@@ -3069,7 +3075,7 @@ class Facet:
                         :channel_clip_shadow_pct, :channel_clip_highlight_pct,
                         :is_silhouette, :is_group_portrait, :leading_lines_score,
                         :face_confidence, :is_monochrome, :mean_saturation,
-                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags,
+                        :dynamic_range_stops, :noise_sigma, :contrast_score, :tags, :tag_model,
                         :quality_score, :topiq_score, :composition_explanation, :scoring_model, :composition_pattern,
                         :aesthetic_iaa, :face_quality_iqa, :liqe_score,
                         :qrealign_score, :aesthetic_v25, :deqa_score,

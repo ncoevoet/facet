@@ -38,6 +38,7 @@ from scipy.optimize import differential_evolution, minimize
 from scipy.stats import pearsonr, spearmanr
 
 from config import default_config_path
+from config.category_filter import photo_tag_set
 from config_resolve import load_resolved, path_is_named, write_user_config
 
 # ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ EXTRA_COLUMNS = [
     'noise_sigma', 'shadow_clipped', 'highlight_clipped',
     'mean_saturation', 'is_blink',
     'is_monochrome', 'is_silhouette', 'face_ratio', 'face_count',
-    'iso', 'shutter_speed', 'tags', 'mean_luminance',
+    'iso', 'shutter_speed', 'tags', 'tag_model', 'mean_luminance',
 ]
 
 MIN_PHOTOS_FOR_CATEGORY = 100
@@ -847,21 +848,9 @@ def _analyze_tag_filters(
         return
 
     # Check what % of misclassified photos lack the required tags
-    missing_count = 0
-    for r in misclassified:
-        photo_tags = r.get('tags')
-        if not photo_tags:
-            missing_count += 1
-            continue
-        # Tags may be stored as JSON string or already a list
-        if isinstance(photo_tags, str):
-            try:
-                photo_tags = json.loads(photo_tags)
-            except (json.JSONDecodeError, TypeError):
-                photo_tags = []
-        has_required = any(t in photo_tags for t in required_tags)
-        if not has_required:
-            missing_count += 1
+    required = {t.lower() for t in required_tags}
+    missing_count = sum(required.isdisjoint(photo_tag_set(r.get('tags'), r.get('tag_model')))
+                        for r in misclassified)
 
     if missing_count > 0:
         pct = missing_count / len(misclassified) * 100
