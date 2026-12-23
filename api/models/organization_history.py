@@ -1,5 +1,6 @@
 from typing import Literal
-from pydantic import BaseModel
+
+from pydantic import BaseModel, Field
 
 
 class OrganizationChange(BaseModel):
@@ -17,6 +18,7 @@ class OrganizationEntry(BaseModel):
     parts: int
     reverted: bool
     superseded: bool
+    photos: int = Field(description='How many photos the entry changed, whatever `max_changes` returns of them.')
     changes: list[OrganizationChange]
 
 

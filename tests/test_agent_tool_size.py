@@ -3,12 +3,11 @@
 [REAL] the served list of a real ``agent_app``, so a bound here is what a client pays.
 """
 
-import json
-
 import pytest
 from pydantic import ValidationError
 
-from api.agent.tools_common import FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, slim_schema
+from api.agent.limits import encoded_size
+from api.agent.tools_common import FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, UNTRUSTED_NOTE, slim_schema
 from api.agent.tools_read import SearchFilters
 from api.agent.ui_tools import UiFilterPatch
 
@@ -21,10 +20,6 @@ TOOL_MAX = 11_500
 def listed(agent_app):
     env = agent_app("legacy", allow_destructive=True)
     return env.rpc(env.token(env.login(edition=True), "edition"), "tools/list").json()["result"]["tools"]
-
-
-def size(value):
-    return len(json.dumps(value, separators=(",", ":")).encode())
 
 
 def schema_nodes(node, names=False):
@@ -40,10 +35,14 @@ def schema_nodes(node, names=False):
 
 
 def test_the_whole_list_and_every_tool_stay_small(listed):
-    sizes = {tool["name"]: size(tool) for tool in listed}
+    sizes = {tool["name"]: encoded_size(tool) for tool in listed}
     assert len(sizes) > 75
     assert {name: n for name, n in sizes.items() if n > TOOL_MAX} == {}
     assert sum(sizes.values()) < LIST_MAX
+
+
+def test_every_tool_says_that_library_text_is_untrusted(listed):
+    assert [tool["name"] for tool in listed if not tool["description"].endswith(UNTRUSTED_NOTE)] == []
 
 
 def test_no_tool_carries_a_generated_title_or_a_null_default(listed):

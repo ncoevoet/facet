@@ -953,6 +953,10 @@ class FakeTab:
     def calls(self):
         return [m for m in self.inbox if m.get("type") == "call"]
 
+    @property
+    def changed(self):
+        return [m for m in self.inbox if m.get("type") == "changed"]
+
     def start(self, wait=True):
         self._thread.start()
         if wait:

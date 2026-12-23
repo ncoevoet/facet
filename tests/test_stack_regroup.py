@@ -406,7 +406,7 @@ def test_regroup_endpoints_auth_and_wire_contract(conn, http_client):
     assert member_paths(result['stack']) == ['d', 'a']
     stale = client.post('/api/stacks/regroup/apply', json=request)
     assert stale.status_code == 409 and stale.headers['cache-control'] == 'no-store'
-    undone = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert?kind=stack")
+    undone = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert")
     assert undone.status_code == 200, undone.text
     assert undone.json()['changed'] == 4
     assert member_paths(stacks.get_stack(conn, '', original['id'])) == ['a', 'b', 'c']
@@ -480,7 +480,7 @@ def test_http_undo_refuses_intervening_residual_edit_atomically(conn, http_clien
         conn.execute('BEGIN IMMEDIATE')
         stacks.update_stack(conn, '', residual['id'], ['c', 'b'], 'c', residual['revision'])
     before = state(conn)
-    refused = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert?kind=stack")
+    refused = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert")
     assert refused.status_code == 409
     assert state(conn) == before
 
@@ -589,7 +589,7 @@ def test_http_excluded_source_edits_do_not_block_undo(conn, http_client, mode, f
     edited = client.put('/api/stacks/' + excluded['id'], json={
         'paths': ['d', 'c'], 'cover_path': 'd', 'expected_revision': excluded['revision']})
     assert edited.status_code == 200, edited.text
-    undone = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert?kind=stack")
+    undone = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert")
     assert undone.status_code == 200, undone.text
     assert undone.json()['changed'] == 2
     assert client.get('/api/stacks/' + excluded['id']).json() == edited.json()['stack']
@@ -699,7 +699,7 @@ def test_regroup_http_reserves_legacy_bindings_through_preview_apply_and_undo(
     assert client.put('/api/stacks/' + stack_id, json={
         'paths': [*paths, hidden], 'cover_path': paths[0],
         'expected_revision': result['stack']['revision']}).status_code == 409
-    response = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert?kind=stack")
+    response = client.post(f"/api/organization_history/{result['undo']['entry_id']}/revert")
     assert response.status_code == 200, response.text
     assert response.json()['changed'] == len(paths)
     assert state(conn)['photo_stack_members'] == before['photo_stack_members']

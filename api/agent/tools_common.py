@@ -16,6 +16,9 @@ READ_ANNOTATIONS = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                                    idempotent_hint=True, open_world_hint=False)
 WRITE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=False,
                                     idempotent_hint=True, open_world_hint=False)
+# A write that a repeated call makes a second time.
+UNREPEATABLE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=False,
+                                           idempotent_hint=False, open_world_hint=False)
 DESTRUCTIVE_ANNOTATIONS = ToolAnnotations(read_only_hint=False, destructive_hint=True,
                                           idempotent_hint=False, open_world_hint=False)
 
@@ -60,15 +63,20 @@ OPTIONAL_TAB_ID = over_mcp(" (and optionally `tab_id`)")
 OR_TAB_ID = over_mcp(", optional `tab_id`")
 
 
+def is_schema_noise(key: str, value: Any) -> bool:
+    """What pydantic writes into a schema but no reader needs: a generated title, a null default."""
+    return (key == "title" and isinstance(value, str)) or (key == "default" and value is None)
+
+
 def slim_schema(node: Any) -> Any:
-    """``node`` without what pydantic writes but no reader needs: generated titles and null defaults."""
+    """``node`` without its :func:`is_schema_noise` entries."""
     if isinstance(node, list):
         return [slim_schema(item) for item in node]
     if not isinstance(node, dict):
         return node
     out = {}
     for key, value in node.items():
-        if (key == "title" and isinstance(value, str)) or (key == "default" and value is None):
+        if is_schema_noise(key, value):
             continue
         # The keys of these two are names (an argument may be called ``title``), not schema keywords.
         out[key] = ({name: slim_schema(item) for name, item in value.items()}

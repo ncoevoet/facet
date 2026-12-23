@@ -90,9 +90,13 @@
       ]
     },
     {
-      "id": "match_faces",
-      "summary": "Find faces that look like a recognised person",
+      "id": "manage_people",
+      "summary": "See who is in a photo, name, hide, merge or delete people and correct whose face is whose",
       "tools": [
+        {
+          "name": "list_faces",
+          "required_level": "readonly"
+        },
         {
           "name": "possible_faces",
           "required_level": "readonly"
@@ -100,10 +104,54 @@
         {
           "name": "assign_faces",
           "required_level": "edition"
+        },
+        {
+          "name": "unassign_faces",
+          "required_level": "edition"
+        },
+        {
+          "name": "create_person",
+          "required_level": "edition"
+        },
+        {
+          "name": "update_person",
+          "required_level": "edition"
+        },
+        {
+          "name": "merge_persons",
+          "required_level": "edition"
+        },
+        {
+          "name": "delete_person",
+          "required_level": "edition"
         }
       ],
       "when": [
+        "detail",
         "persons"
+      ]
+    },
+    {
+      "id": "fix_places_and_dates",
+      "summary": "Set where photos were taken or correct when, and go back to what the file says",
+      "tools": [
+        {
+          "name": "set_location",
+          "required_level": "edition"
+        },
+        {
+          "name": "set_capture_dates",
+          "required_level": "edition"
+        },
+        {
+          "name": "reset_from_file",
+          "required_level": "edition"
+        }
+      ],
+      "when": [
+        "detail",
+        "gallery",
+        "selection"
       ]
     },
     {
@@ -227,7 +275,7 @@
     },
     {
       "id": "manage_albums",
-      "summary": "Create an album and add photos to it or remove them",
+      "summary": "Create, rename or delete an album, pick its cover and add or remove photos",
       "tools": [
         {
           "name": "create_album",
@@ -239,6 +287,14 @@
         },
         {
           "name": "album_remove_photos",
+          "required_level": "edition"
+        },
+        {
+          "name": "update_album",
+          "required_level": "edition"
+        },
+        {
+          "name": "delete_album",
           "required_level": "edition"
         }
       ],
@@ -268,16 +324,29 @@
         {
           "name": "unstack_photos",
           "required_level": "edition"
-        },
-        {
-          "name": "undo_photo_stack",
-          "required_level": "edition"
         }
       ],
       "when": [
         "detail",
         "gallery",
         "selection"
+      ]
+    },
+    {
+      "id": "undo_changes",
+      "summary": "List the latest locations, dates, ratings and stacks that changed and undo one",
+      "tools": [
+        {
+          "name": "list_changes",
+          "required_level": "edition"
+        },
+        {
+          "name": "undo_change",
+          "required_level": "edition"
+        }
+      ],
+      "when": [
+        "any"
       ]
     },
     {

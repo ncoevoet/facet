@@ -4055,8 +4055,18 @@
       "create_photo_stack": "Pila di foto creata",
       "update_photo_stack": "Pila di foto aggiornata",
       "unstack_photos": "Pila di foto separata",
-      "undo_photo_stack": "Modifica della pila annullata",
-      "import_ai_edit": "Ha importato una modifica IA"
+      "import_ai_edit": "Ha importato una modifica IA",
+      "update_person": "Persona modificata",
+      "create_person": "Persona creata",
+      "unassign_faces": "Volti scollegati",
+      "merge_persons": "Persone unite",
+      "delete_person": "Persona eliminata",
+      "set_location": "Posizione impostata",
+      "set_capture_dates": "Date di scatto corrette",
+      "reset_from_file": "Dati del file ripristinati",
+      "update_album": "Album modificato",
+      "delete_album": "Album eliminato",
+      "undo_change": "Modifica annullata"
     },
     "ui": {
       "ui_navigate": "Pagina aperta",

@@ -475,16 +475,19 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         ctx: Context,
         query: Annotated[Optional[str], Field(max_length=100)] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 48,
+        include_hidden: bool = False,
         show: Annotated[bool, Field(description=SHOW_LIST_DESCRIPTION)] = False,
         tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
             upstream = await client.call(grant, "list_persons", query={
-                "search": query or "", "per_page": limit}, timeout=settings["call_timeout_s"])
+                "search": query or "", "per_page": limit, "include_hidden": include_hidden},
+                timeout=settings["call_timeout_s"])
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}
             rows = [{k: p.get(k) for k in ("id", "name", "face_count")}
+                    | ({"hidden": bool(p.get("is_hidden"))} if include_hidden else {})
                     for p in body.get("persons", [])]
             result = ok({"rows": rows, "total": body.get("total", len(rows))})
             if show:
@@ -650,7 +653,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             ", which the gallery's own controls cannot represent") + ".")
     add(semantic_search, "semantic_search",
         "Find photos by meaning (text-to-image) or, with scope='text', by words in captions/OCR. "
-        "Rows carry their `similarity`. `filters` (the `search_photos` filters, no hide defaults) narrows "
+        "Rows carry their `similarity`, a ranking score: the match with the picture plus a bonus for a matching tag, "
+        "caption or file name. It can be above 1; use it to compare rows of one answer only. `filters` (the `search_photos` filters, no hide defaults) narrows "
         "the best 200 matches and keeps similarity order; the result adds `candidates` and "
         "`filtered_out`, and a `note` when the 200 limit may have hidden more. "
         + SHOW_RULE + over_mcp(

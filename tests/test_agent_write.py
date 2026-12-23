@@ -87,7 +87,14 @@ class TestGrantMatrix:
         "create_photo_stack": {"paths": [P[0]] , "cover_path": P[0]},
         "update_photo_stack": {"stack_id": "invalid", "paths": [], "expected_revision": 1},
         "unstack_photos": {"stack_id": "invalid", "expected_revision": 1},
-        "undo_photo_stack": {"entry_id": 0},
+        "list_changes": {}, "undo_change": {"entry_id": 0},
+        "list_faces": {"path": P[0]}, "update_person": {"person_id": 999999, "name": "x"},
+        "create_person": {"name": "x", "face_ids": [999999999]}, "unassign_faces": {"face_ids": [999999999]},
+        "merge_persons": {"source_id": 999998, "target_id": 999999}, "delete_person": {"person_id": 999999},
+        "set_location": {"latitude": 1.0, "longitude": 2.0, "paths": [P[0]]},
+        "set_capture_dates": {"offset_seconds": 60, "paths": [P[0]]},
+        "reset_from_file": {"path": AGENT_DIR + "nope1.jpg", "field": "location"},
+        "update_album": {"album_id": 999999, "name": "x"}, "delete_album": {"album_id": 999999},
         "import_ai_edit": {"original_path": P[0], "source_file": "out.jpg",
                            "tool": "antigravity-gemini"},
         "set_rating": {"paths": [P[0]], "rating": 2}, "set_favorite": {"paths": [P[0]], "value": True},
@@ -119,7 +126,8 @@ class TestGrantMatrix:
     }
     READ_ONLY = ("junk_list", "scan_status", "comparison_status", "group_compare", "cull_report",
                  "explain_score", "category_weights", "preview_weights", "list_weight_snapshots",
-                 "recompute_status", "learned_weights", "misassigned_categories")
+                 "recompute_status", "learned_weights", "misassigned_categories", "list_faces", "list_changes")
+    DESTRUCTIVE = ("cull_apply", "delete_photos", "merge_persons", "delete_person", "delete_album")
 
     def test_every_write_tool_has_args_and_a_level(self):
         assert set(self.ARGS) == set(WRITE_TOOL_LEVELS)
@@ -161,14 +169,16 @@ class TestGrantMatrix:
         assert env.call(token, "set_rating", {"paths": [P[0]], "rating": 5})["error"] == "forbidden_level"
         assert pref("root", P[0]) is None
 
-    def test_write_tools_are_not_read_only_and_destructive_hint_only_on_two(self, edition):
+    def test_write_tools_are_not_read_only_and_destructive_hint_only_where_nothing_undoes(self, edition):
         env, token = edition
         api_config.VIEWER_CONFIG.setdefault("features", {})["show_scan_button"] = True
         tools = {t["name"]: t for t in env.rpc(token, "tools/list").json()["result"]["tools"]}
         for name in WRITE_TOOL_LEVELS:
             hints = tools[name]["annotations"]
             assert hints["readOnlyHint"] is (name in TestGrantMatrix.READ_ONLY), name
-            assert hints["destructiveHint"] is (name in ("cull_apply", "delete_photos")), name
+            assert hints["destructiveHint"] is (name in TestGrantMatrix.DESTRUCTIVE), name
+        assert {name for name in ("create_album", "create_person", "set_rating")
+                if not tools[name]["annotations"]["idempotentHint"]} == {"create_album", "create_person"}
 
 
 class TestPerPhotoTools:

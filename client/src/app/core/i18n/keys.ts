@@ -4095,8 +4095,18 @@ export interface I18nKeys {
       readonly create_photo_stack: "assistant_activity.tools.create_photo_stack";
       readonly update_photo_stack: "assistant_activity.tools.update_photo_stack";
       readonly unstack_photos: "assistant_activity.tools.unstack_photos";
-      readonly undo_photo_stack: "assistant_activity.tools.undo_photo_stack";
       readonly import_ai_edit: "assistant_activity.tools.import_ai_edit";
+      readonly update_person: "assistant_activity.tools.update_person";
+      readonly create_person: "assistant_activity.tools.create_person";
+      readonly unassign_faces: "assistant_activity.tools.unassign_faces";
+      readonly merge_persons: "assistant_activity.tools.merge_persons";
+      readonly delete_person: "assistant_activity.tools.delete_person";
+      readonly set_location: "assistant_activity.tools.set_location";
+      readonly set_capture_dates: "assistant_activity.tools.set_capture_dates";
+      readonly reset_from_file: "assistant_activity.tools.reset_from_file";
+      readonly update_album: "assistant_activity.tools.update_album";
+      readonly delete_album: "assistant_activity.tools.delete_album";
+      readonly undo_change: "assistant_activity.tools.undo_change";
     };
     readonly ui: {
       readonly ui_navigate: "assistant_activity.ui.ui_navigate";
@@ -8139,8 +8149,18 @@ start_scan
 create_photo_stack
 update_photo_stack
 unstack_photos
-undo_photo_stack
-import_ai_edit}
+import_ai_edit
+update_person
+create_person
+unassign_faces
+merge_persons
+delete_person
+set_location
+set_capture_dates
+reset_from_file
+update_album
+delete_album
+undo_change}
 ui{ui_navigate
 ui_set_gallery_filters
 ui_open_photo

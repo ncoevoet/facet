@@ -13,6 +13,8 @@ FIELDS = {
     'date': ('date_taken', 'date_manually_set'),
     'review': ('star_rating', 'is_favorite', 'is_rejected', 'is_kept'),
 }
+# The values of a ``stack`` change, in the order ``db.stacks`` records them.
+STACK_FIELDS = ('stack_id', 'cover_path', 'position')
 MAX_ENTRIES = 50
 MAX_PHOTOS = 1000
 MAX_BYTES = 1024 * 1024

@@ -229,12 +229,21 @@ class BatchGpsRequest(BatchPhotoRequest):
     preview_token: str | None = Field(default=None, max_length=64)
 
 
+class BatchGpsSample(BaseModel):
+    path: str
+    old_latitude: float | None
+    old_longitude: float | None
+
+
 class BatchGpsResponse(BaseModel):
     changed: int
     skipped: int
+    overwritten: int = Field(description="How many of the changed photos already had a location.")
+    samples: list[BatchGpsSample] = Field(description="The first changed photos, with the location each one had.")
     preview_token: str
 
 
+GPS_SAMPLES = 20
 _GPS_BATCH_COLUMNS = "path, gps_latitude, gps_longitude, gps_manually_set"
 
 
@@ -290,9 +299,10 @@ def api_batch_gps(body: BatchGpsRequest, user: CurrentUser = Depends(require_edi
             ).encode()).hexdigest()
             if not body.preview and body.preview_token != token:
                 raise HTTPException(status_code=409, detail="Selection changed; preview again before applying")
-            changed_paths = [row['path'] for row in rows
-                             if (row['gps_latitude'], row['gps_longitude']) != tuple(coordinates)
-                             and (not body.only_missing or row['gps_latitude'] is None or row['gps_longitude'] is None)]
+            changing = [row for row in rows
+                        if (row['gps_latitude'], row['gps_longitude']) != tuple(coordinates)
+                        and (not body.only_missing or row['gps_latitude'] is None or row['gps_longitude'] is None)]
+            changed_paths = [row['path'] for row in changing]
             if not body.preview:
                 history_before = organization_capture.begin(conn, user.user_id, 'gps', changed_paths)
                 for start in range(0, len(changed_paths), 400):
@@ -307,7 +317,12 @@ def api_batch_gps(body: BatchGpsRequest, user: CurrentUser = Depends(require_edi
                     # One user action, regardless of the size of the selection.
                     places.record_assignment(conn, owner, body.gps_latitude, body.gps_longitude, body.saved_place_id)
             conn.commit()
-            return {'changed': len(changed_paths), 'skipped': len(rows) - len(changed_paths), 'preview_token': token}
+            return {
+                'changed': len(changing), 'skipped': len(rows) - len(changing), 'preview_token': token,
+                'overwritten': sum(row['gps_latitude'] is not None and row['gps_longitude'] is not None for row in changing),
+                'samples': [{'path': row['path'], 'old_latitude': row['gps_latitude'],
+                             'old_longitude': row['gps_longitude']} for row in changing[:GPS_SAMPLES]],
+            }
         except places.PlaceError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
         except sqlite3.Error as exc:

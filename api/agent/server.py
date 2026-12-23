@@ -40,6 +40,8 @@ from api.agent.tools_common import TOOL_LEVELS, slim_schema, tool_visible
 from api.agent.tools_corrections import register_correction_tools
 from api.agent.tools_culling import register_culling_tools
 from api.agent.tools_report import register_report_tools
+from api.agent.tools_organize import register_organize_tools
+from api.agent.tools_people import register_people_tools
 from api.agent.tools_scoring import register_scoring_tools
 from api.agent.tools_read import register_read_tools
 from api.agent.tools_ui import register_ui_tools
@@ -83,6 +85,9 @@ INSTRUCTIONS = (
     "apply_weights, restore_weight_snapshot and override_categories change things only after the user agreed to the "
     "previewed result and you pass back its single-use digest; a weight change re-scores nothing until recompute_scores, "
     "which you start only when asked and follow with recompute_status. "
+    "list_changes shows the latest locations, capture dates, ratings and photo stacks that changed, made by the user "
+    "or by you, and undo_change takes one back. People, albums, tags and captions have no undo: ask before you replace "
+    "a name or remove anything. "
     "The tools offered to you are those your key may call: status reports `hidden_tools` (how many more "
     "need a higher level, and which an operator's setting turns off), so tell the user instead of guessing. "
     "Reference lists (categories, tags, "
@@ -289,6 +294,8 @@ def register_all_tools(server: MCPServer, app: Any, client: InternalClient, stat
     """The one registration list, shared by the mounted server and the levels builder."""
     register_read_tools(server, client, status_extra, registry)
     register_write_tools(server, client, registry)
+    register_people_tools(server, client)
+    register_organize_tools(server, client, registry)
     register_stack_tools(server, client)
     register_ai_edit_tools(server, client)
     register_ui_tools(server, registry)

@@ -4055,8 +4055,18 @@
       "create_photo_stack": "已创建照片堆叠",
       "update_photo_stack": "已更新照片堆叠",
       "unstack_photos": "已取消照片堆叠",
-      "undo_photo_stack": "已撤销照片堆叠更改",
-      "import_ai_edit": "导入了 AI 编辑版本"
+      "import_ai_edit": "导入了 AI 编辑版本",
+      "update_person": "已更新人物",
+      "create_person": "已创建人物",
+      "unassign_faces": "已取消指定人脸",
+      "merge_persons": "已合并人物",
+      "delete_person": "已删除人物",
+      "set_location": "已设置位置",
+      "set_capture_dates": "已校正拍摄日期",
+      "reset_from_file": "已恢复文件中的数据",
+      "update_album": "已更新相册",
+      "delete_album": "已删除相册",
+      "undo_change": "已撤销更改"
     },
     "ui": {
       "ui_navigate": "已打开页面",

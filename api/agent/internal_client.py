@@ -56,7 +56,8 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "import_ai_edit": RouteSpec("POST", "/api/photo/ai_edits/import", "edition", write=True),
     "update_photo_stack": RouteSpec("PUT", "/api/stacks/{stack_id}", "edition", write=True),
     "unstack_photos": RouteSpec("DELETE", "/api/stacks/{stack_id}", "edition", write=True),
-    "undo_photo_stack": RouteSpec("POST", "/api/organization_history/{entry_id}/revert", "edition", write=True),
+    "list_changes": RouteSpec("GET", "/api/organization_history", "edition"),
+    "undo_change": RouteSpec("POST", "/api/organization_history/{entry_id}/revert", "edition", write=True),
     "thumbnail": RouteSpec("GET", "/thumbnail", "readonly"),
     "possible_faces": RouteSpec("GET", "/api/person/{person_id}/possible_faces", "readonly"),
     "similar_photos": RouteSpec("GET", "/api/similar_photos/{path}", "readonly"),
@@ -102,9 +103,27 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "batch_manual_tags": RouteSpec("POST", "/api/photos/batch_manual_tags", "edition", write=True),
     "clear_junk": RouteSpec("POST", "/api/photo/clear_junk", "edition", write=True),
     "assign_faces": RouteSpec("POST", "/api/persons/{person_id}/assign_faces", "edition", write=True),
+    "photo_faces": RouteSpec("GET", "/api/photo/faces", "readonly"),
+    "person_faces": RouteSpec("GET", "/api/person/{person_id}/faces", "readonly"),
+    "rename_person": RouteSpec("POST", "/api/persons/{person_id}/rename", "edition", write=True),
+    "hide_person": RouteSpec("POST", "/api/persons/{person_id}/hide", "edition", write=True),
+    "unhide_person": RouteSpec("POST", "/api/persons/{person_id}/unhide", "edition", write=True),
+    "create_person": RouteSpec("POST", "/api/persons", "edition", write=True),
+    "unassign_faces": RouteSpec("POST", "/api/faces/unassign", "edition", write=True),
+    "merge_persons": RouteSpec("POST", "/api/persons/merge", "edition", write=True),
+    "delete_person": RouteSpec("POST", "/api/persons/{person_id}/delete", "edition", write=True),
+    "saved_places": RouteSpec("GET", "/api/places", "edition"),
+    "set_location": RouteSpec("POST", "/api/photos/batch_gps", "edition", write=True),
+    "set_capture_dates": RouteSpec("POST", "/api/photos/capture_date/apply", "edition", write=True),
+    "reset_location": RouteSpec("DELETE", "/api/photo/gps", "edition", write=True),
+    "reset_capture_date": RouteSpec("DELETE", "/api/photo/capture_date", "edition", write=True),
     "set_caption": RouteSpec("PUT", "/api/caption", "edition", write=True),
     "export_metadata": RouteSpec("POST", "/api/export/sidecars", "edition", write=True),
     "create_album": RouteSpec("POST", "/api/albums", "edition", write=True),
+    "get_album": RouteSpec("GET", "/api/albums/{album_id}", "readonly"),
+    "album_picks": RouteSpec("GET", "/api/albums/{album_id}/picks", "edition"),
+    "update_album": RouteSpec("PUT", "/api/albums/{album_id}", "edition", write=True),
+    "delete_album": RouteSpec("DELETE", "/api/albums/{album_id}", "edition", write=True),
     "album_add_photos": RouteSpec("POST", "/api/albums/{album_id}/photos", "edition", write=True),
     "album_remove_photos": RouteSpec("DELETE", "/api/albums/{album_id}/photos", "edition", write=True),
     "cull_apply": RouteSpec("POST", "/api/cull/apply", "edition", write=True),
@@ -140,10 +159,12 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     # The background recompute: returns after the spawn, so a slow job can never read as outcome_unknown.
     "recompute_start": RouteSpec("POST", "/api/scan/recompute", "edition", write=True),
     "recompute_status": RouteSpec("GET", "/api/scan/recompute_status", "edition"),
-    # The same two routes with ``dry_run=true``: nothing is written, so a timeout is a
-    # plain upstream error rather than ``outcome_unknown``.
+    # Previews of the write routes above: nothing is written, so a timeout is a plain
+    # upstream error rather than ``outcome_unknown`` and no tab is told to refresh.
     "cull_apply.preview": RouteSpec("POST", "/api/cull/apply", "edition"),
     "delete_photos.preview": RouteSpec("POST", "/api/photo/delete", "edition"),
+    "set_location.preview": RouteSpec("POST", "/api/photos/batch_gps", "edition"),
+    "set_capture_dates.preview": RouteSpec("POST", "/api/photos/capture_date/preview", "edition"),
 })
 
 

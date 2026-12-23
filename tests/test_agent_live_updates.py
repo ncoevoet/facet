@@ -169,22 +169,18 @@ class TestClassification:
         assert writes - PHOTO_EFFECT_TOOLS - NO_PHOTO_EFFECT_TOOLS == {"brand_new"}
 
 
-def changed_frames(tab):
-    return [m for m in tab.inbox if m.get("type") == "changed"]
-
-
 def wait_frames(tab, count, timeout=5.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if len(changed_frames(tab)) >= count:
+        if len(tab.changed) >= count:
             break
         time.sleep(0.05)
-    return changed_frames(tab)
+    return tab.changed
 
 
 def settle(tab, seconds=0.6):
     time.sleep(seconds)
-    return changed_frames(tab)
+    return tab.changed
 
 
 @pytest.fixture()

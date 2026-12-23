@@ -1939,7 +1939,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 
 - 该令牌仅对通过上述检查的 `/mcp` 请求为 `edition`：位于 `:5000` 或 `ng serve` 开发代理 `:4200` 上的 `http://localhost:<port>` 或 `127.0.0.1`。
 - 来自局域网客户端、主机名或 `0.0.0.0` 的 URL 或 Docker 部署时，它降为 `readonly`。设置任何密码也会把它降为 `readonly`；清除密码后恢复。
-- 删除类工具仍需要 `viewer.mcp.allow_destructive`。参见 [AI 智能体（MCP）](AGENTS.md)。
+- 删除和合并类工具仍需要 `viewer.mcp.allow_destructive`。参见 [AI 智能体（MCP）](AGENTS.md)。
 - 在开放安装上，无论 `trusted_local_editing` 取何值，创建、列出和吊销助手令牌都只对通过这些检查的请求有效（设置了 `viewer.edition_password` 时，也可在编辑会话中进行）。
 - `ng serve --host 0.0.0.0`，或不添加任何转发头的同一主机代理，会让发送 `Host: localhost` 的局域网客户端通过。反向代理必须发送 `X-Forwarded-For` 或 `Forwarded`。
 
@@ -2664,15 +2664,15 @@ python facet.py --recompute-text   # 重新读取整个图库
 | `rate_per_min` | `120` | 每个令牌每分钟的工具调用次数（最小为 1）。 |
 | `write_rate_per_min` | `30` | 每个令牌每分钟的写入调用次数（最小为 1），单独计算，这样读取不会饿死写入 |
 | `tool_profile` | `"full"` | `"full"` 列出所有允许的工具；`"core"` 列出适合小模型的 11 个工具 |
-| `allow_destructive` | `false` | 允许 `delete_photos`、`cull_apply` 的 `move_rejects`/`trash_rejects`，以及带 `allow_reassign` 的 `assign_faces` |
+| `allow_destructive` | `false` | 允许 `delete_photos`、`delete_album`、`delete_person`、`merge_persons`、`cull_apply` 的 `move_rejects`/`trash_rejects`、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces` |
 | `inpage_tools` | `true` | 允许已登录的标签页从页面调用服务器的工具（`GET /api/mcp/inpage_tools`、`POST /api/mcp/call`） |
 | `allowed_origins` | `[]` | 在重写 `Host` 的代理之后，允许打开标签页桥接的额外浏览器来源（例如 `["https://photos.example.com"]`）；不是 CORS 键 `viewer.allowed_origins` |
 
 说明：
 - **`enabled: false`** 会关闭 `/mcp` 和 `/api/mcp/*`（桥接以关闭码 4404 断开）。**`bridge: false`** 会拒绝桥接，并让 `ui_*` 工具返回错误。
-- **`write_rate_per_min`** 涵盖写入类工具，包括 `cull_apply` 和 `delete_photos` 的试运行；参见 [AI 智能体](AGENTS.md#修改内容)。
+- **`write_rate_per_min`** 涵盖写入类工具，包括它们的试运行；参见 [AI 智能体](AGENTS.md#修改内容)。
 - **`"core"`** 列出 `status`、`search_photos`、`semantic_search`、`get_photo`、`filter_options`、`library_stats`、`ui_show_photos`、`set_rating`、`set_favorite`、`set_rejected`、`album_add_photos`。只有列表会变化；若密钥的级别允许，其他工具仍可调用。任何其他取值都视为 `"full"`。参见 [AI 智能体](AGENTS.md#权限级别)。
-- **`allow_destructive: false`** 会隐藏 `delete_photos`；另外两项会返回 `feature_disabled` 并点名此键。参见 [AI 智能体](AGENTS.md#破坏性操作先预览再确认)。
+- **`allow_destructive: false`** 会隐藏 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`；其他项会返回 `feature_disabled` 并点名此键。参见 [AI 智能体](AGENTS.md#破坏性操作先预览再确认)。
 - **`inpage_tools`** 以该会话当前的级别、以会话的身份运行工具。关闭时，`/api/auth/status` 中的 `features.mcp_inpage` 为 false。参见 [AI 智能体](AGENTS.md#页面内-webmcp浏览器智能体)。
 - 超出范围的数字会被限制到边界；类型错误的值会使用默认值。改动在配置重新加载时生效，无需重启。
 

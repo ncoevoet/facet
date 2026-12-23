@@ -41,15 +41,15 @@ def test_create_read_update_unstack_undo_preserve_decisions(edition):
     assert updated['data']['stack']['cover_path'] == P[3]
     stale = env.call(token, 'unstack_photos', dict(stack_id=stack['id'], expected_revision=stack['revision']))
     assert not stale['ok']
-    assert env.call(token, 'undo_photo_stack', updated['data']['undo'])['ok']
+    assert env.call(token, 'undo_change', updated['data']['undo'])['ok']
     restored = env.call(token, 'get_photo_stack', dict(path=P[0]))['data']
     assert restored['cover_path'] == P[1]
     assert [m['path'] for m in restored['members']] == P[:3]
     deleted = env.call(token, 'unstack_photos', dict(stack_id=stack['id'], expected_revision=restored['revision']))
     assert deleted['ok'] and deleted['data']['stack'] is None
     assert env.call(token, 'get_photo_stack', dict(path=P[0]))['data'] is None
-    assert env.call(token, 'undo_photo_stack', deleted['data']['undo'])['ok']
-    assert not env.call(token, 'undo_photo_stack', original['undo'])['ok']
+    assert env.call(token, 'undo_change', deleted['data']['undo'])['ok']
+    assert not env.call(token, 'undo_change', original['undo'])['ok']
     with get_db() as conn:
         rows = conn.execute('SELECT star_rating,is_kept,is_rejected FROM photos WHERE path IN (?,?,?,?)', P).fetchall()
     assert [tuple(row) for row in rows] == [(3, 1, 0)] * 4
@@ -80,7 +80,7 @@ def test_owner_scope_and_edition_floor(agent_app, photos, monkeypatch):
         ('create_photo_stack', dict(paths=P[:2], cover_path=P[0])),
         ('update_photo_stack', dict(stack_id=stack['id'], paths=P[:2], expected_revision=1)),
         ('unstack_photos', dict(stack_id=stack['id'], expected_revision=1)),
-        ('undo_photo_stack', dict(entry_id=1)),
+        ('undo_change', dict(entry_id=1)),
     ):
         assert env.call(bob, name, args)['error'] == 'forbidden_level'
     assert env.call(root, 'get_photo_stack', dict(path=P[0]))['data'] == stack
@@ -94,7 +94,7 @@ def test_owner_scope_and_edition_floor(agent_app, photos, monkeypatch):
     ('update_photo_stack', {'stack_id': 'not-uuid', 'paths': [], 'expected_revision': 1}),
     ('unstack_photos', {'stack_id': '../stacks', 'expected_revision': 1}),
     ('unstack_photos', {'stack_id': '00000000-0000-0000-0000-000000000001', 'expected_revision': 0}),
-    ('undo_photo_stack', {'entry_id': 0}),
+    ('undo_change', {'entry_id': 0}),
 ])
 def test_invalid_inputs_never_route(edition, monkeypatch, name, args):
     env, token = edition
@@ -104,7 +104,7 @@ def test_invalid_inputs_never_route(edition, monkeypatch, name, args):
     assert calls == []
 
 
-def test_undo_rejects_unrelated_history_without_writing(edition, monkeypatch):
+def test_undo_also_takes_back_a_change_the_user_made_in_the_viewer(edition, monkeypatch):
     env, token = edition
     headers = env.login(edition=True)
     edited = env.client.post('/api/photos/batch_review', headers=headers,
@@ -114,11 +114,11 @@ def test_undo_rejects_unrelated_history_without_writing(edition, monkeypatch):
     entry = next(entry for entry in history if entry['kind'] == 'review' and entry['changes'][0]['path'] == P[0])
     calls = []
     intercept_internal_call(monkeypatch, lambda tool, kw: calls.append(tool))
-    result = env.call(token, 'undo_photo_stack', dict(entry_id=entry['id']))
-    assert not result['ok'] and result['error'] == 'invalid_input'
-    assert calls == ['undo_photo_stack']
+    result = env.call(token, 'undo_change', dict(entry_id=entry['id']))
+    assert result['ok'] and result['data']['affected'] == 1
+    assert calls == ['undo_change']
     with get_db() as conn:
-        assert conn.execute('SELECT is_kept FROM photos WHERE path=?', [P[0]]).fetchone()[0] == 0
+        assert conn.execute('SELECT is_kept FROM photos WHERE path=?', [P[0]]).fetchone()[0] == 1
 
 
 def test_undo_accepts_a_stack_entry_older_than_the_history_list_window(edition):
@@ -129,7 +129,7 @@ def test_undo_accepts_a_stack_entry_older_than_the_history_list_window(edition):
                          [()] * 55)
     listed = env.client.get('/api/organization_history', headers=env.login(edition=True)).json()['entries']
     assert all(entry['id'] != created['undo']['entry_id'] for entry in listed)
-    assert env.call(token, 'undo_photo_stack', created['undo'])['ok']
+    assert env.call(token, 'undo_change', created['undo'])['ok']
     assert env.call(token, 'get_photo_stack', dict(path=P[0]))['data'] is None
 
 
@@ -146,7 +146,7 @@ def test_partial_visibility_refuses_updates_unstack_and_undo(agent_app, photos, 
     for name, args in (
         ('update_photo_stack', dict(stack_id=stack['id'], paths=P[1:3], expected_revision=stack['revision'])),
         ('unstack_photos', dict(stack_id=stack['id'], expected_revision=stack['revision'])),
-        ('undo_photo_stack', created['undo']),
+        ('undo_change', created['undo']),
     ):
         refusal = env.call(token, name, args)
         assert not refusal['ok'] and P[0] not in str(refusal)
@@ -169,7 +169,7 @@ def test_stack_writes_emit_library_refresh_hints(edition, monkeypatch):
     stack = create(env, token)['stack']
     changed = env.call(token, 'update_photo_stack', dict(stack_id=stack['id'], paths=P[1:],
                       cover_path=P[3], expected_revision=stack['revision']))['data']
-    assert env.call(token, 'undo_photo_stack', changed['undo'])['ok']
+    assert env.call(token, 'undo_change', changed['undo'])['ok']
     stack = env.call(token, 'get_photo_stack', dict(path=P[0]))['data']
     assert env.call(token, 'unstack_photos', dict(stack_id=stack['id'], expected_revision=stack['revision']))['ok']
     assert len(frames) == 4
@@ -216,4 +216,4 @@ def test_large_mutation_preserves_success_and_undo_below_response_cap(agent_app,
     with get_db() as conn:
         assert conn.execute('SELECT count(*) FROM photo_stack_members WHERE stack_id=?',
                             [result['data']['stack']['id']]).fetchone()[0] == 20
-    assert env.call(token, 'undo_photo_stack', result['data']['undo'])['ok']
+    assert env.call(token, 'undo_change', result['data']['undo'])['ok']

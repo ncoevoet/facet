@@ -46,6 +46,16 @@ def test_direct_writer_aba_blocks_whole_entry(edition_client, seed_photos_prefix
         assert [r[0] for r in conn.execute("SELECT is_kept FROM photos WHERE path LIKE '/history/%'")] == [1, 1]
 
 
+def test_a_capped_listing_still_counts_every_photo(edition_client, seed_photos_prefix):
+    paths = [f'/history/{name}.jpg' for name in 'abc']
+    seed_photos_prefix('/history/', [dict(path=path, filename=path[-5:]) for path in paths])
+    assert edition_client.post('/api/photos/batch_review', json=dict(photo_paths=paths, decision='kept')).status_code == 200
+    for query, listed in ({}, paths), ({'max_changes': 2}, paths[:2]):
+        entry, = edition_client.get('/api/organization_history', params=query).json()['entries']
+        assert (entry['photos'], [change['path'] for change in entry['changes']]) == (3, listed)
+    assert edition_client.get('/api/organization_history', params={'max_changes': 0}).status_code == 422
+
+
 def test_history_requires_edition(regular_client):
     assert regular_client.get('/api/organization_history').status_code in (401, 403)
     assert regular_client.post('/api/organization_history/1/revert').status_code in (401, 403)
@@ -372,8 +382,8 @@ def test_failed_finish_maps_to_422_and_rolls_back(edition_client, seed_photos_pr
 
 
 
-def _entries(client):
-    return client.get('/api/organization_history').json()['entries']
+def _entries(client, **query):
+    return client.get('/api/organization_history', params=query).json()['entries']
 
 
 def test_newer_same_kind_entry_on_overlapping_path_supersedes_older(edition_client, seed_photos_prefix):
@@ -384,6 +394,9 @@ def test_newer_same_kind_entry_on_overlapping_path_supersedes_older(edition_clie
     assert (newest['kind'], older['kind']) == ('review', 'review')
     assert newest['superseded'] is False
     assert older['superseded'] is True
+    newest, older = _entries(edition_client, max_changes=1)
+    assert [change['path'] for change in older['changes']] == ['/history-sup/a.jpg']
+    assert (newest['superseded'], older['superseded']) == (False, True), 'the photo changed since is not among those listed'
 
 
 def test_newer_entry_of_another_kind_does_not_supersede(edition_client, seed_photos_prefix):
