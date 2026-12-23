@@ -22,7 +22,9 @@ const isGallery = (route: ActivatedRouteSnapshot) => GALLERY_PATHS.includes(rout
 export class GalleryReuseStrategy extends BaseRouteReuseStrategy implements OnDestroy {
   // The Router injects this strategy, so it can only be looked up lazily.
   private readonly injector = inject(Injector);
-  private kept: { key: string; handle: DetachedRouteHandle } | null = null;
+  private kept: { key: string; handle: DetachedRouteHandle; setVisit: boolean } | null = null;
+  /** The gallery on screen was opened from a photo to show its set, which its address does not say. */
+  private setVisit = false;
 
   private get router(): Router {
     return this.injector.get(Router);
@@ -49,7 +51,11 @@ export class GalleryReuseStrategy extends BaseRouteReuseStrategy implements OnDe
   }
 
   override shouldDetach(route: ActivatedRouteSnapshot): boolean {
-    const next = this.router.currentNavigation()?.finalUrl;
+    const navigation = this.router.currentNavigation();
+    // Back from such a set leads to its photo, and then to the gallery before it, which can have the
+    // same address: a kept set would be shown there instead.
+    if (this.setVisit && navigation?.trigger === 'popstate') return false;
+    const next = navigation?.finalUrl;
     const segments = next?.root.children['primary']?.segments.map(segment => segment.path) ?? [];
     return isGallery(route) && (segments[0] === PHOTO_PATH || [STACK_EDITOR_PATH, PHOTO_COMPARE_PATH].includes(segments.join('/')));
   }
@@ -60,12 +66,14 @@ export class GalleryReuseStrategy extends BaseRouteReuseStrategy implements OnDe
       return;
     }
     this.drop();
-    this.kept = { key: this.keyOf(route), handle };
+    this.kept = { key: this.keyOf(route), handle, setVisit: this.setVisit };
   }
 
   override shouldAttach(route: ActivatedRouteSnapshot): boolean {
+    const back = !!this.kept && isGallery(route) && this.isBackToKept(route);
+    if (isGallery(route)) this.setVisit = back ? this.kept!.setVisit : !!this.router.currentNavigation()?.extras.state?.['setScope'];
     if (!this.kept) return false;
-    if (isGallery(route) && this.isBackToKept(route)) return true;
+    if (back) return true;
     // Activation asks about the photo immediately after storing the gallery.
     if (![PHOTO_PATH, STACK_EDITOR_PATH, PHOTO_COMPARE_PATH].includes(route.routeConfig?.path ?? '')) this.drop();
     return false;
