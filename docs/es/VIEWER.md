@@ -245,7 +245,7 @@ Columnas ordenables por grupo (de `viewer.sort_options`):
 
 ### My Taste
 
-Ordena por el `learned_score` del clasificador personal: lo que ha aprendido de tus comparaciones A/B, valoraciones y decisiones de descarte. Una insignia junto a la ordenación muestra la cobertura (% de fotos con una puntuación aprendida) y la precisión del clasificador con datos reservados, para que juzgues cuánto fiarte de él. Entrena o actualiza el clasificador con `python facet.py --train-ranker`.
+Ordena por el `learned_score` del clasificador personal: lo que ha aprendido de tus comparaciones A/B, valoraciones y decisiones de descarte. Una insignia junto a la ordenación muestra la cobertura (% de fotos con una puntuación aprendida) y la precisión del clasificador con datos reservados, para que juzgues cuánto fiarte de él. Entrena o actualiza el clasificador con `python facet.py --train-ranker`. La precisión se mide solo con elecciones cuyas fotos quedaron fuera del entrenamiento, junto con las demás tomas de sus ráfagas. La insignia aparece cuando ya hay puntuaciones de «Mis gustos» e indica si aún hay muy pocas elecciones de este tipo para medirla. Si un reentrenamiento no supera a la puntuación actual en al menos 2 puntos porcentuales, solo cambia esta precisión: las puntuaciones de «Mis gustos» que ya tienes se conservan hasta que un entrenamiento posterior las sustituya.
 
 Se controla con `viewer.features.show_my_taste` (por defecto: `true`). Estado del clasificador: `GET /api/ranker/status`.
 

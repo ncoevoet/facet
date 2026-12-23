@@ -245,7 +245,7 @@ Colonnes triables par groupe (d'après `viewer.sort_options`) :
 
 ### My Taste
 
-Trie selon le `learned_score` du classeur personnel : ce qu'il a appris de vos comparaisons A/B, de vos notes et de vos décisions de tri. Un badge à côté du tri indique la couverture (% de photos ayant un score appris) et la précision du classeur sur données écartées, pour que vous puissiez juger dans quelle mesure lui faire confiance. Entraînez ou rafraîchissez le classeur avec `python facet.py --train-ranker`.
+Trie selon le `learned_score` du classeur personnel : ce qu'il a appris de vos comparaisons A/B, de vos notes et de vos décisions de tri. Un badge à côté du tri indique la couverture (% de photos ayant un score appris) et la précision du classeur sur données écartées, pour que vous puissiez juger dans quelle mesure lui faire confiance. Entraînez ou rafraîchissez le classeur avec `python facet.py --train-ranker`. La précision est mesurée uniquement sur des choix dont les photos ont été tenues à l'écart de l'entraînement, avec les autres vues de leurs rafales. Le badge apparaît dès que des scores « Mes goûts » existent et indique quand ces choix sont trop peu nombreux pour la mesurer. Si un ré-entraînement ne dépasse pas le score actuel d'au moins 2 points de pourcentage, seule cette précision change : vos scores « Mes goûts » existants restent jusqu'à ce qu'un entraînement ultérieur les remplace.
 
 Contrôlé par `viewer.features.show_my_taste` (par défaut : `true`). État du classeur : `GET /api/ranker/status`.
 

@@ -3223,6 +3223,7 @@ def main():
     # Train the personal ranker -> learned_scores (lightweight - no GPU needed)
     if args.train_ranker:
         from optimization import train_ranker
+        from optimization.personal_ranker import accuracy_text
         config_path, user_id = _resolve_trainer_cli_context(args)
         init_database(args.db)
         result = train_ranker(
@@ -3235,14 +3236,14 @@ def main():
         if 'error' in result:
             logger.warning("Ranker not trained: %s", result['error'])
         else:
-            logger.info("Ranker: held-out %.1f%% vs aggregate baseline %.1f%% (%+.1f pp); %s %d learned_scores",
-                        result['cv_accuracy'], result['baseline_accuracy'], result['improvement_pp'],
+            logger.info("Ranker: %s; %s %d learned_scores", accuracy_text(result, 'aggregate baseline'),
                         'gated, wrote' if result.get('gated') else 'wrote', result.get('written', 0))
         exit()
 
     # Train the learned keeper-ranking head -> stats_cache snapshot (no GPU needed)
     if args.train_keeper:
         from optimization import train_keeper_head
+        from optimization.personal_ranker import accuracy_text
         config_path, user_id = _resolve_trainer_cli_context(args)
         init_database(args.db)
         result = train_keeper_head(
@@ -3255,8 +3256,7 @@ def main():
         if 'error' in result:
             logger.warning("Keeper head not trained: %s", result['error'])
         else:
-            logger.info("Keeper head: held-out %.1f%% vs heuristic baseline %.1f%% (%+.1f pp); %s",
-                        result['cv_accuracy'], result['baseline_accuracy'], result['improvement_pp'],
+            logger.info("Keeper head: %s; %s", accuracy_text(result, 'heuristic baseline'),
                         'written' if result.get('written')
                         else ('gated, not written' if result.get('gated') else 'not written'))
         exit()

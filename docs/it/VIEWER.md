@@ -245,7 +245,7 @@ Colonne ordinabili per gruppo (da `viewer.sort_options`):
 
 ### I miei gusti
 
-Ordina per `learned_score` del ranker personale: ciò che ha appreso dai tuoi confronti A/B, dalle valutazioni e dalle decisioni di selezione. Un badge accanto all'ordinamento mostra la copertura (% di foto con un punteggio appreso) e l'accuratezza del ranker su dati tenuti fuori, così puoi giudicare quanto fidarti. Addestra o aggiorna il ranker con `python facet.py --train-ranker`.
+Ordina per `learned_score` del ranker personale: ciò che ha appreso dai tuoi confronti A/B, dalle valutazioni e dalle decisioni di selezione. Un badge accanto all'ordinamento mostra la copertura (% di foto con un punteggio appreso) e l'accuratezza del ranker su dati tenuti fuori, così puoi giudicare quanto fidarti. Addestra o aggiorna il ranker con `python facet.py --train-ranker`. L'accuratezza è misurata solo su scelte le cui foto sono rimaste fuori dall'addestramento, insieme agli altri scatti delle loro raffiche. Il badge compare quando esistono punteggi "I miei gusti" e segnala se queste scelte sono ancora troppo poche per misurarla. Se un riaddestramento non supera il punteggio attuale di almeno 2 punti percentuali, cambia solo questa accuratezza: i punteggi "I miei gusti" che hai già restano finché un addestramento successivo non li sostituisce.
 
 Controllato da `viewer.features.show_my_taste` (predefinito: `true`). Stato del ranker: `GET /api/ranker/status`.
 

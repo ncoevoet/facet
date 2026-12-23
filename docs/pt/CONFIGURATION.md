@@ -2302,7 +2302,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Um `threshold` ou `idle_seconds` inválido recai no valor do JSON e depois no padrão embutido. Ambos são lidos na inicialização; alterá-los exige um reinício.
 - Um `auto_retrain.backend` inválido recai em `"external"` (veja abaixo).
-- Um re-treinamento que não supera o modelo atual em dados reservados não grava nada.
+- Um novo treinamento que não supera a pontuação atual em pelo menos 2 pontos percentuais em escolhas reservadas mantém as suas pontuações de "Meu gosto" e só atualiza a precisão exibida.
 
 ### Backend de aprendizado externo
 

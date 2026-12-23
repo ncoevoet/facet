@@ -1241,6 +1241,7 @@ export interface I18nKeys {
     readonly sort_my_taste: "gallery.sort_my_taste";
     readonly sort_relevance: "gallery.sort_relevance";
     readonly my_taste_badge_tooltip: "gallery.my_taste_badge_tooltip";
+    readonly my_taste_badge_unmeasured: "gallery.my_taste_badge_unmeasured";
     readonly sort_desc: "gallery.sort_desc";
     readonly sort_asc: "gallery.sort_asc";
     readonly filters: "gallery.filters";
@@ -5535,6 +5536,7 @@ sort_face_quality
 sort_my_taste
 sort_relevance
 my_taste_badge_tooltip
+my_taste_badge_unmeasured
 sort_desc
 sort_asc
 filters

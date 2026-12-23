@@ -18,6 +18,7 @@ from db.schema import init_database
 from optimization import keeper_head as kh
 from optimization import personal_ranker as pr
 from optimization.weight_optimizer import WeightOptimizer
+from tests.test_personal_ranker import add_pairs, random_keeper_pairs, seed_bursts
 from processing.burst_score import (
     DEFAULT_BURST_WEIGHTS, burst_weights_from_config, compute_burst_score,
 )
@@ -169,13 +170,6 @@ def test_burst_score_extraction_values():
                                 'is_blink': None}) == pytest.approx(6.1)
 
 
-def test_keeper_baseline_accuracy():
-    heur_a = np.array([8.0, 3.0, 5.0])
-    heur_b = np.array([4.0, 6.0, 5.0])
-    y = np.array([1, 1, 0])
-    assert kh._keeper_baseline_accuracy(heur_a, heur_b, y) == pytest.approx(2 / 3)
-
-
 # --- dataset extension ---
 
 def test_with_heuristic_dataset_shapes(keeper_db):
@@ -213,7 +207,7 @@ def test_too_few_culling_pairs_errors(keeper_db):
 
 def test_head_beats_heuristic_and_persists(keeper_db):
     signals = _seed_photos(keeper_db, n=40, aggregate="noise")
-    _add_culling(keeper_db, signals, count=80)
+    _add_culling(keeper_db, signals, count=300)
     result = kh.train_keeper_head(keeper_db, min_improvement_pp=2.0)
     assert 'error' not in result
     assert result['cv_accuracy'] > 80.0
@@ -227,10 +221,28 @@ def test_head_beats_heuristic_and_persists(keeper_db):
 
 def test_gate_blocks_when_heuristic_already_optimal(keeper_db):
     signals = _seed_photos(keeper_db, n=40, aggregate="signal")
-    _add_culling(keeper_db, signals, count=80)
+    _add_culling(keeper_db, signals, count=300)
     result = kh.train_keeper_head(keeper_db, min_improvement_pp=2.0)
     assert result.get('gated') is True and result['written'] is False
     assert _load_head(keeper_db) is None
+
+
+def test_random_keepers_train_no_head(keeper_db):
+    add_pairs(keeper_db, random_keeper_pairs(seed_bursts(keeper_db, 80)))
+    result = kh.train_keeper_head(keeper_db)
+    assert 40.0 < result['cv_accuracy'] < 60.0
+    assert result['gated'] is True and result['written'] is False
+    assert _load_head(keeper_db) is None
+
+
+def test_too_few_bursts_keep_the_stored_head(keeper_db):
+    add_pairs(keeper_db, random_keeper_pairs(seed_bursts(keeper_db, 4, frames=12)))
+    forced = kh.train_keeper_head(keeper_db, force=True)
+    assert forced['written'] is True and forced['cv_accuracy'] is None
+    head = _load_head(keeper_db)
+    result = kh.train_keeper_head(keeper_db)
+    assert 'not enough choices yet' in result['error']
+    assert _load_head(keeper_db).meta == head.meta
 
 
 def test_force_persists_despite_gate(keeper_db):
