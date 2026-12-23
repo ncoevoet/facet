@@ -28,6 +28,7 @@ from api.models.media import MediaSocialCropPreviewResponse
 from api.subject_bbox import parse_subject_bbox
 from api.path_validation import resolve_photo_disk_path
 from processing.social_crop import compute_crop_rect, parse_aspect
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +185,7 @@ def api_social_crop(
 
     quality = int(config_number(_social_export_config(), "jpeg_quality", default=92, name="social_crop.jpeg_quality"))
     buf = io.BytesIO()
-    cropped.save(buf, format="JPEG", quality=quality)
+    cropped.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(cropped))
     buf.seek(0)
 
     stem = _safe_disposition_stem(os.path.splitext(os.path.basename(row["path"]))[0])

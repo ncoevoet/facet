@@ -18,7 +18,7 @@ from unittest import mock
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
 from processing.social_crop import compute_crop_rect, parse_aspect
 from models.saliency_scorer import bbox_from_mask
@@ -172,9 +172,9 @@ def _seed(tmp_path, *, path, subject_bbox=None, faces=None, width=200, height=10
     return db
 
 
-def _write_jpeg(tmp_path, name, size=(200, 100)):
+def _write_jpeg(tmp_path, name, size=(200, 100), profile=None):
     p = tmp_path / name
-    Image.fromarray(np.zeros((size[1], size[0], 3), dtype=np.uint8)).save(str(p), "JPEG")
+    Image.fromarray(np.zeros((size[1], size[0], 3), dtype=np.uint8)).save(str(p), "JPEG", icc_profile=profile)
     return str(p)
 
 
@@ -302,6 +302,14 @@ class TestDownload:
                                       params={"path": disk, "preset": "square"})
         assert resp.status_code == 200
         assert Image.open(io.BytesIO(resp.content)).size == (100, 100)
+
+    def test_the_crop_keeps_the_colour_profile_of_the_photo(self, edition_client, tmp_path):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        disk = _write_jpeg(tmp_path, "wide.jpg", profile=profile)
+        with mock.patch(f"{_MODULE}.get_db", _db_cm(_seed(tmp_path, path=disk))):
+            resp = edition_client.get("/api/photo/social_crop",
+                                      params={"path": disk, "preset": "square"})
+        assert Image.open(io.BytesIO(resp.content)).info.get("icc_profile") == profile
 
     def test_face_boxes_from_another_frame_crop_like_no_subject(self, edition_client, tmp_path):
         """An untrustworthy face box must fall back to the exact same center
