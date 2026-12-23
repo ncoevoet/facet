@@ -42,3 +42,36 @@ test('opening a burst from its card lists its frames, and clearing the set folds
     await expect(cards).toHaveCount(1);
   });
 });
+
+// The photo page opens the same set by another way, which did not record the lift: a later change
+// of any other option wrote the released Hide bursts into the address and the saved settings.
+test('a burst opened from the photo page folds again after a reload and after Back', async ({ page }) => {
+  const cards = page.getByRole('button', { name: /^IMG_000\d(_agy_\d+)?\.jpg$/ });
+  const openSet = async () => {
+    await cards.dblclick();
+    await expect(page).toHaveURL(/\/photo\?/);
+    await page.getByRole('button', { name: 'Open this set in the gallery' }).click();
+    await expect(page.getByText('Showing one photo set')).toBeVisible();
+    await expect(cards).toHaveCount(3);
+  };
+  await page.goto('/');
+  await expect(cards).toHaveCount(1);
+
+  await test.step('1. Open the set, then go Back past the photo: the gallery is folded', async () => {
+    await openSet();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/photo\?/);
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/photo\?/);
+    await expect(cards).toHaveCount(1);
+  });
+
+  await test.step('2. Change the order inside the set and reload: the gallery is folded', async () => {
+    await openSet();
+    await page.getByRole('button', { name: 'Descending', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Ascending', exact: true })).toBeVisible();
+    await expect(cards).toHaveCount(3);
+    await page.reload();
+    await expect(cards).toHaveCount(1);
+  });
+});

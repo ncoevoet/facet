@@ -1899,6 +1899,31 @@ describe('GalleryStore', () => {
   });
 
   describe('scopeToSet()', () => {
+    it.each([['read', false], ['unreadable', true]])('leaves the hide choice of a newly loaded address alone (config %s)', async (_case, fails) => {
+      const config = () => (fails ? throwError(() => new Error('down')) : of(makeConfig()));
+      apiGet.mockImplementation((path: string) => path === '/config' ? config() : of(makePhotosResponse()));
+      store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+      await store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+      queryParams['hide_bursts'] = 'false';
+
+      await store.loadConfig();
+
+      expect(store.filters().hide_bursts).toBe(false);
+      expect(store.galleryQueryParams()['hide_bursts']).toBe('false');
+      expect(store.takeTransientRestore()).toEqual({});
+    });
+
+    it('keeps the release when a config load is refused', async () => {
+      apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+      store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+      await store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+      let accepted = true;
+      const load = store.loadConfig(() => accepted);
+      accepted = false;
+      expect(await load).toBe(false);
+      expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
+    });
+
     beforeEach(() => {
       apiGet.mockReturnValue(of(makePhotosResponse()));
     });
@@ -1959,7 +1984,7 @@ describe('GalleryStore', () => {
       });
 
       it('stays out of them as well when the page opens on the set, as it does from the photo page', async () => {
-        store.openOnSet({ burst_group_id: '3', hide_bursts: false });
+        store.applySetScope({ burst_group_id: '3', hide_bursts: false });
         expect(store.filters()).toMatchObject({ burst_group_id: '3', hide_bursts: false });
         await store.updateFilter('hide_details', false);
         expect(saved()).toMatchObject({ hide_bursts: true, hide_details: false });
@@ -1974,6 +1999,28 @@ describe('GalleryStore', () => {
         await store.updateFilter('hide_bursts', false);
         expect(store.takeTransientRestore()).toEqual({});
         expect(saved()['hide_bursts']).toBe(false);
+      });
+
+      it('does not overwrite the hide choice of a review queue resumed from the open set', async () => {
+        localStorage.removeItem('facet_review_queues_v1');
+        store.filters.update(f => ({ ...f, review_status: 'undecided', hide_bursts: false }));
+        await store.loadPhotos();
+        store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+        await openBurst();
+
+        await store.continueReview();
+
+        expect(store.filters()).toMatchObject({ review_status: 'undecided', burst_group_id: '', hide_bursts: false });
+        expect(store.galleryQueryParams()['hide_bursts']).toBe('false');
+        expect(store.takeTransientRestore()).toEqual({});
+        localStorage.removeItem('facet_review_queues_v1');
+      });
+
+      it('survives an album rules reset, which keeps the display options, and is still put back', async () => {
+        await openBurst();
+        await store.restoreAlbumRules({ ...store.filters(), camera: 'Gamma' });
+        expect(store.galleryQueryParams()['hide_bursts']).toBe('true');
+        expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
       });
 
       it('stays released when the open view is read back from its URL', async () => {

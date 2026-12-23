@@ -2201,7 +2201,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       // URL: sequence_group_id is renumbered on every detection pass, so a
       // bookmarked/shared/reloaded link must never resolve to a different set.
       if (setScope) {
-        this.store.openOnSet(setScope);
+        this.store.applySetScope(setScope);
       }
       // Set album_id from route path param (for /album/:albumId route)
       const albumId = this.store.filters().album_id === '0' ? null

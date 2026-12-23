@@ -1961,7 +1961,7 @@ export class GalleryStore {
   }
 
   /** `scopeToSet` for a page that is opening on the set and loads its rows itself. */
-  openOnSet(scope: Partial<GalleryFilters>): void {
+  applySetScope(scope: Partial<GalleryFilters>): void {
     this.liftDisplayOptions(scope);
     this.filters.update(current => ({ ...current, ...scope }));
   }
