@@ -6,6 +6,8 @@ reach already-exported photos).
 """
 
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
@@ -1075,3 +1077,148 @@ def test_incremental_export_keeps_thumbnail_sizes_in_step(tmp_path):
     sizes = _thumbnail_sizes(out)
     assert set(sizes) == {_A, _B, '/photos/c.jpg'}
     assert all(recorded and recorded == actual for recorded, actual in sizes.values()), sizes
+
+
+def _reference_downsize(blob):
+    """The serial shrink of one picture at 320 px, written out to pin the exported bytes."""
+    img = Image.open(BytesIO(blob))
+    if max(img.size) <= 320:
+        return blob
+    img.thumbnail((320, 320), Image.Resampling.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, format='JPEG', quality=80)
+    return buf.getvalue()
+
+
+# Pages of 4: corrupt pictures in the middle and at the end of a page, one small
+# enough to be kept as it is, and three pages in all.
+_PAGED_CORRUPT = {1: b'not a JPEG', 3: b'', 7: b'also not a JPEG'}
+
+
+def _paged_picture(i, corrupt=_PAGED_CORRUPT):
+    if i in corrupt:
+        return corrupt[i]
+    buf = BytesIO()
+    edge = 200 if i == 5 else 640
+    Image.effect_noise((edge, edge - i), 40).convert('RGB').save(buf, format='JPEG', quality=85)
+    return buf.getvalue()
+
+
+def _add_paged_photos(path, names, corrupt=_PAGED_CORRUPT):
+    pictures = {}
+    with sqlite3.connect(path) as conn:
+        for i, name in names:
+            photo = f'/paged/{name}.jpg'
+            pictures[photo] = _paged_picture(i, corrupt)
+            insert_photo(conn, {'path': photo, 'filename': f'{name}.jpg', 'thumbnail': pictures[photo]})
+            conn.execute("INSERT INTO faces(photo_path,face_index,embedding,face_thumbnail) VALUES (?,0,X'',?)",
+                         (photo, None if i == 6 else pictures[photo]))
+    return pictures
+
+
+def _exported_pictures(path):
+    with sqlite3.connect(path) as conn:
+        photos = dict(conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails'))
+        faces = dict(conn.execute('SELECT photo_path, face_thumbnail FROM faces'))
+    return photos, faces
+
+
+def _expected(pictures, corrupt=_PAGED_CORRUPT):
+    broken = set(corrupt.values())
+    photos = {path: blob if blob in broken else _reference_downsize(blob) for path, blob in pictures.items()}
+    faces = {path: None if path.endswith('/06.jpg') else blob for path, blob in photos.items()}
+    return photos, faces
+
+
+def test_full_export_shrinks_every_page_like_the_serial_loop(tmp_path, monkeypatch, caplog):
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    init_database(src)
+    pictures = _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)])
+    # A gap in the rowids, as deleted photos leave one.
+    with sqlite3.connect(src) as conn:
+        conn.execute('PRAGMA foreign_keys = ON')
+        conn.execute("DELETE FROM photos WHERE path = '/paged/08.jpg'")
+    del pictures['/paged/08.jpg']
+    monkeypatch.setattr(maintenance, '_EXPORT_BATCH_SIZE', 4)
+
+    with caplog.at_level('WARNING', logger='facet.db_maintenance'):
+        export_viewer_db(src, out, verbose=False)
+
+    assert _exported_pictures(out) == _expected(pictures)
+    warnings = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Skipping corrupt')]
+    with sqlite3.connect(out) as conn:
+        face_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM faces WHERE photo_path IN ('/paged/01.jpg','/paged/03.jpg','/paged/07.jpg') ORDER BY id")]
+    assert warnings == [f'Skipping corrupt thumbnail for /paged/{i:02}.jpg' for i in (1, 3, 7)] + \
+        [f'Skipping corrupt face thumbnail {face_id}' for face_id in face_ids]
+
+
+@pytest.mark.parametrize('cap', [256 * 1024 * 1024, 1])
+def test_incremental_export_shrinks_new_pictures_like_the_serial_loop(tmp_path, monkeypatch, cap):
+    """A cap of 1 leaves all pages but the first to be shrunk under the writer lock."""
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, verbose=False)
+    pictures = _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)], corrupt={})
+    monkeypatch.setattr(maintenance, '_EXPORT_BATCH_SIZE', 4)
+    monkeypatch.setattr(maintenance, '_PREPARED_THUMBNAIL_CAP', cap)
+
+    export_viewer_db(src, out, verbose=False)
+
+    photos, faces = _exported_pictures(out)
+    expected_photos, expected_faces = _expected(pictures, corrupt={})
+    assert {path: photos[path] for path in pictures} == expected_photos
+    assert faces == expected_faces
+
+
+def test_incremental_export_names_the_first_corrupt_new_thumbnail(tmp_path):
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    export_viewer_db(src, out, verbose=False)
+    _add_paged_photos(src, [(i, f'{i:02}') for i in range(13)])
+
+    with pytest.raises(ValueError, match=r'Cannot export thumbnail for /paged/01\.jpg'):
+        export_viewer_db(src, out, verbose=False)
+
+
+def test_picture_pool_drops_queued_pictures_on_ctrl_c(monkeypatch):
+    from db import picture_pool
+    monkeypatch.setattr(picture_pool, '_WORKERS', 1)
+    started, queued, shrunk = threading.Event(), [], []
+
+    def shrink(number):
+        started.set()
+        deadline = time.monotonic() + 1
+        while not (queued and queued[-1].cancelled()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        shrunk.append(number)
+
+    with pytest.raises(KeyboardInterrupt), picture_pool.picture_pool() as pool:
+        queued.extend(pool.submit(shrink, number) for number in range(3))
+        assert started.wait(10)
+        raise KeyboardInterrupt
+
+    assert shrunk == [0]
+
+
+@pytest.mark.parametrize('error', [RuntimeError, KeyboardInterrupt])
+def test_full_export_stops_its_shrink_threads_on_an_error(tmp_path, monkeypatch, error):
+    from db import maintenance
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    shrinking = []
+
+    def fail(*args):
+        shrinking.append(threading.current_thread())
+        raise error('shrink failed')
+
+    monkeypatch.setattr(maintenance, '_downsized_jpeg', fail)
+
+    with pytest.raises(error, match='shrink failed'):
+        export_viewer_db(src, out, verbose=False)
+
+    assert shrinking and threading.current_thread() not in shrinking
+    assert not any(thread.is_alive() for thread in shrinking)
+    assert not Path(out).exists()

@@ -4,6 +4,8 @@
 # the Docker entrypoint on Windows checkouts.
 *.sh text eol=lf
 docker-entrypoint.sh text eol=lf
+# grep -f would take a CR as part of each pattern.
+build-tools/docker-lock-excludes.txt text eol=lf
 
 # Binary image fixtures. Marked explicitly so a Windows checkout with
 # core.autocrlf=true can never fall back to the NUL-byte heuristic and rewrite
