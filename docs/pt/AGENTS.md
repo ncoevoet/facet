@@ -60,6 +60,51 @@ Em uma instalação aberta (sem `viewer.password`) estas rotas recusam também q
 
 Execute a receita acima no host do Facet (por SSH em um NAS; no Docker, `docker compose exec facet python -c "import urllib.request ..."`, porque a imagem não tem curl) ou defina `viewer.password`. Uma sessão iniciada com `viewer.edition_password` é aceita a partir de qualquer máquina. Um proxy inverso tem de enviar `X-Forwarded-For` ou `Forwarded`; caso contrário é tratado como a máquina local.
 
+## Complementos
+
+Um complemento é um programa independente que trabalha com a sua biblioteca, como uma ferramenta que descobre onde as fotos foram tiradas. O token dele só alcança as ferramentas que ele pediu, enquanto o token de um assistente alcança todas as do seu nível. O Facet não inicia, não instala nem contata um complemento: ele roda por conta própria e chama `/mcp`.
+
+1. Defina `addons.enabled` e `viewer.mcp.enabled` como `true` em `scoring_config.json` e reinicie o visualizador.
+2. Crie `addons/<id>/addon.json` na pasta que contém o banco de dados. O instalador do complemento pode fazer isso por você:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Verifique se o Facet o aceita. A resposta lista os complementos utilizáveis, e os recusados com o motivo (`$TOKEN` como [acima](#criar-um-token)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Leia o que ele pede, depois crie o token e entregue-o ao complemento:
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Permissão | Ferramentas | Nível do token |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | sempre `readonly` quando é a única permissão |
+| `gps.write` | `status`, `set_location` | o nível que você pedir, como para um assistente; `set_location` exige `edition`. **Sem `photos.read`** aceita apenas os `paths` exatos das fotos, não `filters`, e a prévia mostra contagens, mas não `samples` (caminhos e localizações antigas) |
+
+- **Os lugares salvos continuam privados.** Nenhum complemento pode usar `place` em `set_location`, sejam quais forem as suas permissões: ele envia `latitude` e `longitude`.
+- **O que `gps.write` sozinho revela a um complemento** sobre um caminho que ele já conhece: se a foto pode ser alterada e se já tem uma localização, ou exatamente a enviada. Uma foto que o proprietário do token não pode ver recebe a mesma resposta que uma que não existe.
+- **`photos.read` mostra tudo o que essas ferramentas devolvem sobre uma foto**, incluindo nomes de pessoas, caminhos de arquivo e posições GPS, para as fotos que o proprietário do token pode ver.
+- **Todo o resto é recusado**: as outras ferramentas, os prompts, os recursos, a sua aba aberta, e `/api`, as imagens e as rotas de tokens.
+- **Sem `viewer.password`, o limite cobre apenas `/mcp`.** Quem alcança uma instalação assim pode ler a biblioteca por `/api` sem token, e um complemento também. Se `viewer.trusted_local_editing` também estiver ativo, qualquer programa no mesmo computador também pode editar por `/api`.
+- **O manifesto é lido a cada chamada.** O complemento pode fazer o que o token e o manifesto permitem ao mesmo tempo. Retirar uma permissão do manifesto tem efeito imediato; acrescentar uma exige um novo token.
+- **Para parar um complemento, revogue o token dele.** Apagar a pasta, ou definir `addons.enabled` como `false` (o que exige reiniciar), apenas suspende o token: ele volta a funcionar se o manifesto voltar.
+- `id` deve ser igual ao nome da pasta, também em minúsculas: de 1 a 64 caracteres entre `a-z`, `0-9`, `.`, `_` e `-`, começando com uma letra ou um dígito. O arquivo pode ter até 64 KB. Chaves desconhecidas não têm efeito e aparecem em `ignored_keys`; uma permissão desconhecida faz o manifesto ser recusado.
+
+> **Aviso:** As permissões limitam o token, não o programa. Um complemento roda no seu computador com os seus direitos e pode ler arquivos que o Facet nunca lhe deu. Instale apenas complementos em que confia. Antes de voltar a um Facet mais antigo, revogue os tokens dos complementos: uma versão sem complementos os trata como tokens de assistente comuns.
+
 ## Ligar o seu assistente
 
 O prompt da caixa contém tudo o que um assistente precisa: o nome do servidor `facet`, o URL (`http://<host>/mcp`), o transporte (Streamable HTTP), o cabeçalho `Authorization: Bearer fct_...`, o nível concedido e uma chamada à ferramenta `status` para confirmar a conexão. Cole-o no seu assistente, ou adicione você mesmo o servidor ao seu cliente MCP. Use HTTPS quando o visualizador for acessível além da sua máquina: o token viaja em um cabeçalho em cada chamada.

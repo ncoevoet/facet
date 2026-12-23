@@ -60,6 +60,51 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 请在 Facet 主机上运行上面的示例（NAS 上通过 SSH；在 Docker 中使用 `docker compose exec facet python -c "import urllib.request ..."`，因为镜像里没有 curl），或者设置 `viewer.password`。使用 `viewer.edition_password` 登录的会话可从任何设备接受。反向代理必须发送 `X-Forwarded-For` 或 `Forwarded`，否则会被当作本机。
 
+## 附加组件
+
+附加组件是与您的图库协同工作的独立程序，例如用来找出照片拍摄地点的工具。它的令牌只能使用它所申请的工具，而助手的令牌可以使用其级别内的所有工具。Facet 不会启动、安装或联系附加组件：附加组件自行运行，并调用 `/mcp`。
+
+1. 在 `scoring_config.json` 中将 `addons.enabled` 和 `viewer.mcp.enabled` 设为 `true`，然后重启查看器。
+2. 在数据库所在的文件夹中创建 `addons/<id>/addon.json`。附加组件的安装程序可能会替您完成：
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. 检查 Facet 是否接受它。响应会列出可用的附加组件，以及被拒绝的附加组件和原因（`$TOKEN` 见[上文](#创建令牌)）：
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. 阅读它申请的权限，然后创建它的令牌并交给该附加组件：
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| 权限 | 工具 | 令牌级别 |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | 如果这是唯一的权限，则始终为 `readonly` |
+| `gps.write` | `status`, `set_location` | 您申请的级别，与助手相同；`set_location` 需要 `edition`**。没有 `photos.read` 时**，它只接受照片的确切 `paths`，不接受 `filters`，预览只显示数量，不显示 `samples`（路径和原位置） |
+
+- **已保存的地点保持私密**。无论拥有哪些权限，任何附加组件都不能在 `set_location` 中使用 `place`：它须发送 `latitude` 和 `longitude`。
+- **仅有 `gps.write` 时，附加组件能得知的信息**仅限于它已知道的路径：该照片能否更改，以及是否已有位置，或位置是否恰好与所发送的相同。令牌所有者无法看到的照片与不存在的照片得到相同的答复。
+- **`photos.read` 会显示这些工具返回的有关照片的一切信息**，包括人物姓名、文件路径和 GPS 位置，范围是令牌所有者能看到的照片。
+- **其他一切都会被拒绝**：其余工具、提示词、资源、您打开的标签页，以及 `/api`、图片和令牌路由。
+- **没有 `viewer.password` 时，限制仅适用于 `/mcp`**。能访问这种安装的任何人都可以不用令牌，通过 `/api` 读取图库，附加组件也一样。如果还启用了 `viewer.trusted_local_editing`，同一台计算机上的任何程序还可以通过 `/api` 进行编辑。
+- **每次调用都会读取清单**。附加组件只能做其令牌和清单都允许的事。从清单中删除权限会立即生效；添加权限则需要新的令牌。
+- **要停止附加组件，请吊销它的令牌**。删除它的文件夹，或将 `addons.enabled` 设为 `false`（需要重启），只会暂停令牌：清单恢复后，令牌会重新生效。
+- `id` 必须与文件夹名称相同，文件夹名称也须为小写：1 到 64 个字符，取自 `a-z`、`0-9`、`.`、`_` 和 `-`，以字母或数字开头。文件最大 64 KB。未知的键不起作用，并列在 `ignored_keys` 中；未知的权限会使清单被拒绝。
+
+> **警告**：权限限制的是令牌，而不是程序。附加组件以您的权限在您的计算机上运行，可以读取 Facet 从未提供给它的文件。只安装您信任的附加组件。在退回到旧版 Facet 之前，请吊销附加组件的令牌：不支持附加组件的版本会把它们当作普通的助手令牌。
+
 ## 连接您的助手
 
 对话框生成的提示词包含助手所需的一切：服务器名称 `facet`、URL（`http://<主机>/mcp`）、传输方式（Streamable HTTP）、请求头 `Authorization: Bearer fct_...`、已授予的级别，以及用于确认连接的 `status` 工具调用。请把它粘贴到您的助手中，或自行把该服务器添加到您使用的 MCP 客户端。只要查看器可以从你自己的机器之外访问，就请使用 HTTPS，因为每次调用令牌都会放在请求头里传输。

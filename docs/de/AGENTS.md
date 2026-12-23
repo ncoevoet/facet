@@ -60,6 +60,51 @@ Bei einer offenen Installation (ohne `viewer.password`) lehnen diese Routen auß
 
 Führen Sie das Rezept oben auf dem Facet-Host aus (per SSH auf einem NAS; unter Docker `docker compose exec facet python -c "import urllib.request ..."`, denn das Image enthält kein curl) oder setzen Sie `viewer.password`. Eine mit `viewer.edition_password` angemeldete Sitzung wird von jedem Rechner akzeptiert. Ein Reverse-Proxy muss `X-Forwarded-For` oder `Forwarded` senden, sonst wird er wie der lokale Rechner behandelt.
 
+## Add-ons
+
+Ein Add-on ist ein eigenständiges Programm, das mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das herausfindet, wo Fotos aufgenommen wurden. Sein Token erreicht nur die Werkzeuge, um die es gebeten hat, während das Token eines Assistenten jedes Werkzeug seiner Stufe erreicht. Facet startet, installiert und kontaktiert kein Add-on: Es läuft eigenständig und ruft `/mcp` auf.
+
+1. Setzen Sie `addons.enabled` und `viewer.mcp.enabled` in `scoring_config.json` auf `true` und starten Sie den Viewer neu.
+2. Legen Sie `addons/<id>/addon.json` in dem Ordner an, der die Datenbank enthält. Das Installationsprogramm eines Add-ons kann das übernehmen:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Prüfen Sie, ob Facet es annimmt. Die Antwort listet die nutzbaren Add-ons auf und die abgelehnten mit dem Grund (`$TOKEN` wie [oben](#token-erstellen)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Lesen Sie, was es verlangt, erstellen Sie dann sein Token und geben Sie es dem Add-on:
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Berechtigung | Werkzeuge | Token-Stufe |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | immer `readonly`, wenn es die einzige Berechtigung ist |
+| `gps.write` | `status`, `set_location` | die angeforderte Stufe, wie bei einem Assistenten; `set_location` braucht `edition`. **Ohne `photos.read`** nimmt es nur die genauen `paths` von Fotos an, keine `filters`, und seine Vorschau zeigt Anzahlen, aber keine `samples` (Pfade und alte Standorte) |
+
+- **Gespeicherte Orte bleiben privat.** Kein Add-on kann `place` in `set_location` verwenden, egal welche Berechtigungen es hat: Es sendet `latitude` und `longitude`.
+- **Was `gps.write` allein einem Add-on verrät** über einen Pfad, den es schon kennt: ob sich das Foto ändern lässt und ob es bereits einen Standort hat oder genau den gesendeten. Ein Foto, das der Besitzer des Tokens nicht sehen kann, erhält dieselbe Antwort wie eines, das es nicht gibt.
+- **`photos.read` zeigt alles über ein Foto, was diese Werkzeuge zurückgeben**, auch Namen von Personen, Dateipfade und GPS-Positionen, für die Fotos, die der Besitzer des Tokens sehen kann.
+- **Alles andere wird abgelehnt**: die übrigen Werkzeuge, die Prompts, die Ressourcen, Ihr offener Tab sowie `/api`, die Bilder und die Token-Routen.
+- **Ohne `viewer.password` gilt die Grenze nur für `/mcp`.** Wer eine solche Installation erreicht, kann die Bibliothek ohne Token über `/api` lesen, also auch ein Add-on. Ist zusätzlich `viewer.trusted_local_editing` aktiv, kann jedes Programm auf demselben Rechner über `/api` auch bearbeiten.
+- **Das Manifest wird bei jedem Aufruf gelesen.** Das Add-on darf, was sowohl sein Token als auch sein Manifest erlauben. Eine aus dem Manifest entfernte Berechtigung entfällt sofort; eine hinzugefügte braucht ein neues Token.
+- **Um ein Add-on zu stoppen, widerrufen Sie sein Token.** Seinen Ordner zu löschen oder `addons.enabled` auf `false` zu setzen (mit Neustart) setzt das Token nur aus: Es funktioniert wieder, wenn das Manifest zurückkommt.
+- `id` muss dem Namen des Ordners entsprechen, auch in Kleinschreibung: 1 bis 64 Zeichen aus `a-z`, `0-9`, `.`, `_` und `-`, beginnend mit einem Buchstaben oder einer Ziffer. Die Datei darf bis zu 64 KB groß sein. Unbekannte Schlüssel haben keine Wirkung und stehen in `ignored_keys`; eine unbekannte Berechtigung führt zur Ablehnung des Manifests.
+
+> **Warnung:** Die Berechtigungen begrenzen das Token, nicht das Programm. Ein Add-on läuft mit Ihren Rechten auf Ihrem Rechner und kann Dateien lesen, die Facet ihm nie gegeben hat. Installieren Sie nur Add-ons, denen Sie vertrauen. Widerrufen Sie die Add-on-Tokens, bevor Sie zu einem älteren Facet zurückkehren: Eine Version ohne Add-ons behandelt sie wie gewöhnliche Assistenten-Tokens.
+
 ## Ihren Assistenten verbinden
 
 Der Prompt des Dialogs enthält alles, was ein Assistent braucht: den Servernamen `facet`, die URL (`http://<Host>/mcp`), den Transport (Streamable HTTP), den Header `Authorization: Bearer fct_...`, die gewährte Stufe und einen Aufruf des Werkzeugs `status` zur Bestätigung der Verbindung. Fügen Sie ihn in Ihren Assistenten ein oder tragen Sie den Server selbst in Ihren MCP-Client ein. Verwenden Sie HTTPS, sobald der Viewer über Ihren eigenen Rechner hinaus erreichbar ist: Das Token wird bei jedem Aufruf in einem Header übertragen.

@@ -60,6 +60,51 @@ Sur une installation ouverte (sans `viewer.password`), ces routes refusent aussi
 
 Exécutez la recette ci-dessus sur l'hôte Facet (en SSH sur un NAS ; sous Docker, `docker compose exec facet python -c "import urllib.request ..."`, car l'image n'a pas curl) ou définissez `viewer.password`. Une session ouverte avec `viewer.edition_password` est acceptée depuis n'importe quelle machine. Un proxy inverse doit envoyer `X-Forwarded-For` ou `Forwarded`, sinon il est traité comme la machine locale.
 
+## Modules complémentaires
+
+Un module complémentaire est un programme à part qui travaille avec votre bibliothèque, par exemple un outil qui retrouve où les photos ont été prises. Son jeton n'atteint que les outils qu'il a demandés, alors que celui d'un assistant atteint tous les outils de son niveau. Facet ne démarre, n'installe et ne contacte aucun module : celui-ci s'exécute de lui-même et appelle `/mcp`.
+
+1. Mettez `addons.enabled` et `viewer.mcp.enabled` à `true` dans `scoring_config.json`, puis redémarrez la visionneuse.
+2. Créez `addons/<id>/addon.json` dans le dossier qui contient la base de données. L'installateur du module peut le faire pour vous :
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Vérifiez que Facet l'accepte. La réponse liste les modules utilisables, et les refusés avec la raison (`$TOKEN` comme [ci-dessus](#créer-un-jeton)) :
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Lisez ce qu'il demande, puis créez son jeton et donnez-le au module :
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Autorisation | Outils | Niveau du jeton |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | toujours `readonly` quand c'est la seule autorisation |
+| `gps.write` | `status`, `set_location` | le niveau que vous demandez, comme pour un assistant ; `set_location` exige `edition`. **Sans `photos.read`**, il n'accepte que les `paths` exacts des photos, pas de `filters`, et son aperçu montre des nombres mais pas de `samples` (chemins et anciennes positions) |
+
+- **Les lieux enregistrés restent privés.** Aucun module ne peut utiliser `place` dans `set_location`, quelles que soient ses autorisations : il envoie `latitude` et `longitude`.
+- **Ce que `gps.write` seul apprend à un module** sur un chemin qu'il connaît déjà : si la photo peut être modifiée, et si elle a déjà une position, ou exactement celle envoyée. Une photo que le propriétaire du jeton ne peut pas voir reçoit la même réponse qu'une photo qui n'existe pas.
+- **`photos.read` montre tout ce que ces outils renvoient sur une photo**, y compris les noms des personnes, les chemins des fichiers et les positions GPS, pour les photos que le propriétaire du jeton peut voir.
+- **Tout le reste est refusé** : les autres outils, les invites, les ressources, votre onglet ouvert, ainsi que `/api`, les images et les routes des jetons.
+- **Sans `viewer.password`, la limite ne couvre que `/mcp`.** Quiconque atteint une telle installation peut lire la bibliothèque par `/api` sans jeton, et un module aussi. Si `viewer.trusted_local_editing` est également actif, tout programme du même ordinateur peut aussi modifier par `/api`.
+- **Le manifeste est lu à chaque appel.** Le module peut faire ce que permettent à la fois son jeton et son manifeste. Retirer une autorisation du manifeste prend effet aussitôt ; en ajouter une demande un nouveau jeton.
+- **Pour arrêter un module, révoquez son jeton.** Supprimer son dossier, ou mettre `addons.enabled` à `false` (ce qui demande un redémarrage), ne fait que suspendre le jeton : il fonctionne de nouveau si le manifeste revient.
+- `id` doit être égal au nom du dossier, en minuscules lui aussi : 1 à 64 caractères parmi `a-z`, `0-9`, `.`, `_` et `-`, en commençant par une lettre ou un chiffre. Le fichier peut faire jusqu'à 64 Ko. Les clés inconnues sont sans effet et listées dans `ignored_keys` ; une autorisation inconnue fait refuser le manifeste.
+
+> **Avertissement :** Les autorisations limitent le jeton, pas le programme. Un module s'exécute sur votre ordinateur avec vos droits et peut lire des fichiers que Facet ne lui a jamais donnés. N'installez que des modules de confiance. Avant de revenir à un Facet plus ancien, révoquez les jetons des modules : une version sans modules les traite comme des jetons d'assistant ordinaires.
+
 ## Connecter votre assistant
 
 L'invite de la boîte contient tout ce dont un assistant a besoin : le nom du serveur `facet`, l'URL (`http://<hôte>/mcp`), le transport (Streamable HTTP), l'en-tête `Authorization: Bearer fct_...`, le niveau accordé et un appel à l'outil `status` pour confirmer la connexion. Collez-la dans votre assistant, ou ajoutez vous-même ce serveur à votre client MCP. Utilisez HTTPS dès que la visionneuse est accessible au-delà de votre machine : le jeton transite dans un en-tête à chaque appel.

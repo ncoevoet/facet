@@ -60,6 +60,51 @@ In un'installazione aperta (senza `viewer.password`) queste route rifiutano inol
 
 Esegui la ricetta qui sopra sull'host di Facet (via SSH su un NAS; in Docker, `docker compose exec facet python -c "import urllib.request ..."`, perché l'immagine non ha curl), oppure imposta `viewer.password`. Una sessione autenticata con `viewer.edition_password` è accettata da qualsiasi macchina. Un reverse proxy deve inviare `X-Forwarded-For` o `Forwarded`, altrimenti viene trattato come la macchina locale.
 
+## Componenti aggiuntivi
+
+Un componente aggiuntivo è un programma a sé che lavora con la tua libreria, per esempio uno strumento che scopre dove sono state scattate le foto. Il suo token raggiunge solo gli strumenti che ha chiesto, mentre quello di un assistente raggiunge tutti gli strumenti del suo livello. Facet non avvia, non installa e non contatta alcun componente: questo gira per conto suo e chiama `/mcp`.
+
+1. Imposta `addons.enabled` e `viewer.mcp.enabled` su `true` in `scoring_config.json` e riavvia il visualizzatore.
+2. Crea `addons/<id>/addon.json` nella cartella che contiene il database. Può farlo per te il programma di installazione del componente:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Controlla che Facet lo accetti. La risposta elenca i componenti utilizzabili, e quelli rifiutati con il motivo (`$TOKEN` come [sopra](#creare-un-token)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Leggi che cosa chiede, poi crea il suo token e dallo al componente:
+
+   ```bash
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Permesso | Strumenti | Livello del token |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | sempre `readonly` quando è l'unico permesso |
+| `gps.write` | `status`, `set_location` | il livello che chiedi, come per un assistente; `set_location` richiede `edition`. **Senza `photos.read`** accetta solo i `paths` esatti delle foto, non i `filters`, e la sua anteprima mostra i conteggi ma non i `samples` (percorsi e vecchie posizioni) |
+
+- **I luoghi salvati restano privati.** Nessun componente può usare `place` in `set_location`, qualunque siano i suoi permessi: invia `latitude` e `longitude`.
+- **Che cosa rivela il solo `gps.write` a un componente** su un percorso che conosce già: se quella foto si può modificare e se ha già una posizione, o esattamente quella inviata. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste.
+- **`photos.read` mostra tutto ciò che questi strumenti restituiscono su una foto**, compresi i nomi delle persone, i percorsi dei file e le posizioni GPS, per le foto che il proprietario del token può vedere.
+- **Tutto il resto è rifiutato**: gli altri strumenti, i prompt, le risorse, la tua scheda aperta, e `/api`, le immagini e le route dei token.
+- **Senza `viewer.password` il limite copre solo `/mcp`.** Chiunque raggiunga un'installazione simile può leggere la libreria tramite `/api` senza token, e quindi anche un componente. Se è attivo anche `viewer.trusted_local_editing`, qualsiasi programma sullo stesso computer può anche modificare tramite `/api`.
+- **Il manifesto viene letto a ogni chiamata.** Il componente può fare ciò che permettono sia il suo token sia il suo manifesto. Togliere un permesso dal manifesto ha effetto immediato; aggiungerne uno richiede un nuovo token.
+- **Per fermare un componente, revoca il suo token.** Eliminare la sua cartella, o impostare `addons.enabled` su `false` (che richiede un riavvio), sospende soltanto il token: funziona di nuovo se il manifesto ritorna.
+- `id` deve essere uguale al nome della cartella, anch'esso in minuscolo: da 1 a 64 caratteri tra `a-z`, `0-9`, `.`, `_` e `-`, iniziando con una lettera o una cifra. Il file può arrivare a 64 KB. Le chiavi sconosciute non hanno effetto e sono elencate in `ignored_keys`; un permesso sconosciuto fa rifiutare il manifesto.
+
+> **Attenzione:** I permessi limitano il token, non il programma. Un componente gira sul tuo computer con i tuoi diritti e può leggere file che Facet non gli ha mai dato. Installa solo componenti di cui ti fidi. Prima di tornare a un Facet precedente, revoca i token dei componenti: una versione senza componenti li tratta come normali token di assistente.
+
 ## Collegare il tuo assistente
 
 Il prompt della finestra contiene tutto ciò di cui un assistente ha bisogno: il nome del server `facet`, l'URL (`http://<host>/mcp`), il trasporto (Streamable HTTP), l'intestazione `Authorization: Bearer fct_...`, il livello concesso e una chiamata allo strumento `status` per verificare la connessione. Incollalo nel tuo assistente, oppure aggiungi tu stesso il server al tuo client MCP. Usa HTTPS quando il viewer è raggiungibile oltre la tua macchina: il token viaggia in un'intestazione a ogni chiamata.
