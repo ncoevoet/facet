@@ -68,7 +68,7 @@ with sqlite3.connect(db_path) as conn:        # Facet's photo_scores_pro.db
 - `upsert_annotation` validates the payload (`AnnotationError`: `version` must be
   1, the shapes need their coordinates, item ids are unique, a point's optional
   `r` is positive, every range has `min <= max` and a positive `step`, at most
-  5,000 items and 512 KB of JSON) and does not commit; `with conn:` does. Unknown
+  5,000 items, 64 levels of nesting and 512 KB of JSON) and does not commit; `with conn:` does. Unknown
   fields are kept. `PUT /api/photo/annotations` and the MCP `set_annotations`
   tool apply the same checks.
 

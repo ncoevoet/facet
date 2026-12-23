@@ -19,6 +19,13 @@ from tests.conftest import _TEST_DB_FILE, insert_photo
 PREFIX = "/photo-annotations-test/"
 
 
+def _nested(depth):
+    value = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
 def _payload(**over):
     payload = {
         "version": 1, "source": "sky-labels", "title": "Sky annotations",
@@ -69,6 +76,9 @@ class TestValidate:
                     "values": {"mag": "bright"}}]},
         {"items": [{"id": "a", "label": "A", "group": "g", "shape": "point", "x": float("nan"), "y": 1}]},
         {"title": "\ud800"},  # a lone surrogate has no UTF-8 form
+        {"extra": {1, 2}},  # a value JSON has no form for
+        {"extra": _nested(100)},  # stored, it could not be answered by the API
+        {"extra": _nested(100_000)},
     ])
     def test_rejects_a_bad_payload(self, over):
         with pytest.raises(AnnotationError):
@@ -104,11 +114,25 @@ class TestHelper:
         assert [r[0] for r in rows] == ["other", "sky-labels"]
         assert json.loads(rows[1][1])["title"] == "second"
 
+    def test_json_text_nested_beyond_the_parser_is_refused(self):
+        with pytest.raises(AnnotationError):
+            validate_payload('{"version": 1, "extra": ' + "[" * 100_000 + "]" * 100_000 + "}")
+
+    def test_ordinary_unknown_fields_are_kept(self):
+        assert json.loads(validate_payload(_payload(extra=_nested(20))))["extra"] == _nested(20)
+
+    def test_a_photo_deleted_before_the_write_leaves_no_orphan(self, db):
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("DELETE FROM photos WHERE path = '/p/a.jpg'")
+        with pytest.raises(LookupError):
+            upsert_annotation(db, "/p/a.jpg", "sky-labels", _payload())
+        assert db.execute("SELECT COUNT(*) FROM photo_annotations").fetchone()[0] == 0
+
     def test_unknown_photo_is_refused(self, db):
         with pytest.raises(LookupError):
             upsert_annotation(db, "/p/missing.jpg", "sky-labels", _payload())
 
-    @pytest.mark.parametrize("source", ["", "Sky", "a b", "x" * 65, None, "../x"])
+    @pytest.mark.parametrize("source", ["", "Sky", "a b", "x" * 65, None, "../x", "sky\n", "x" * 64 + "\n"])
     def test_bad_source_is_refused(self, db, source):
         with pytest.raises(AnnotationError):
             upsert_annotation(db, "/p/a.jpg", source, _payload())

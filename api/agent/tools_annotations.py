@@ -29,6 +29,23 @@ def _source(resolved: Any, source: Optional[str]) -> tuple[Optional[str], Option
     return source, None
 
 
+# A summary quotes at most this much of a plugin's own metadata, so it fits the result cap.
+SUMMARY_TEXT_CHARS = 200
+SUMMARY_ROWS = 30
+
+
+def _brief(value: Any) -> Any:
+    """A plain value for a summary: long text cut, anything nested left out."""
+    if isinstance(value, str):
+        return value if len(value) <= SUMMARY_TEXT_CHARS else value[:SUMMARY_TEXT_CHARS] + "..."
+    return value if isinstance(value, (int, float)) else None
+
+
+def _pick(node: Any, keys: tuple[str, ...]) -> Optional[dict]:
+    """The payload v1 ``keys`` that ``node`` has, brief; None when it is not an object."""
+    return {k: _brief(node[k]) for k in keys if k in node} if isinstance(node, dict) else None
+
+
 def _summary(annotation: dict) -> dict:
     """One overlay without geometry: its source, title, legend, frame, ranges and item counts per group."""
     payload = annotation.get("payload") or {}
@@ -37,11 +54,17 @@ def _summary(annotation: dict) -> dict:
     for item in items:
         group = item.get("group")
         counts[group] = counts.get(group, 0) + 1
-    groups = [{**{k: g.get(k) for k in ("id", "label", "default") if k in g}, "count": counts.get(g.get("id"), 0)}
-              for g in payload.get("groups") or [] if isinstance(g, dict)]
-    return {"source": annotation.get("source"), "version": payload.get("version"), "title": payload.get("title"),
-            "legend": payload.get("legend"), "image": payload.get("image"), "groups": groups,
-            "metrics": payload.get("metrics") or [], "score": payload.get("score"), "items": len(items)}
+    groups, metrics = payload.get("groups") or [], payload.get("metrics") or []
+    out = {"source": annotation.get("source"), "version": payload.get("version"), "title": _brief(payload.get("title")),
+           "legend": _brief(payload.get("legend")), "image": _pick(payload.get("image"), ("width", "height")),
+           "groups": [{**(_pick(g, ("id", "label", "default")) or {}), "count": counts.get(g.get("id"), 0)}
+                      for g in groups[:SUMMARY_ROWS]],
+           "metrics": [_pick(m, ("key", "label", "min", "max", "step", "default", "direction"))
+                       for m in metrics[:SUMMARY_ROWS]],
+           "score": _pick(payload.get("score"), ("label", "min", "max", "default")), "items": len(items)}
+    if len(groups) > SUMMARY_ROWS or len(metrics) > SUMMARY_ROWS:
+        out["group_total"], out["metric_total"] = len(groups), len(metrics)
+    return out
 
 
 def register_annotation_tools(server: MCPServer, client: InternalClient) -> None:
@@ -61,7 +84,7 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
     register_tool(
         server, get_annotations, "get_annotations",
         "The plugin overlays stored for one photo, every source unless `source` names one. By default a summary "
-        "with no geometry, small enough for any overlay: `summary: [{source, version, title, legend, image, groups "
+        "with no geometry, long texts cut and at most 30 groups and metrics listed: `summary: [{source, version, title, legend, image, groups "
         "(with item counts), metrics, score, items}]`. `summary: false` answers `annotations: [{source, payload}]` "
         "instead (payload v1, see docs/API.md); payloads over viewer.mcp.max_bytes (60000 by default) are refused as "
         "`too_large`, so name the `source`. A single larger overlay can only be read through "

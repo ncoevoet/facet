@@ -736,6 +736,16 @@ class TestAnnotations:
         assert env.call(token, "get_annotations", named)["data"]["summary"][0]["items"] == 900
         assert env.call(token, "get_annotations", {**named, "summary": False})["error"] == "too_large"
 
+    def test_a_summary_stays_small_when_the_metadata_is_large(self, edition, photos):
+        env, token = edition
+        payload = {**self.PAYLOAD, "title": "t" * 60_000, "image": {"width": 1, "height": 1, "note": "n" * 60_000},
+                   "groups": [{"id": f"g{i}", "label": "l" * 500} for i in range(400)]}
+        named = {"path": P[0], "source": "sky-labels"}
+        assert env.call(token, "set_annotations", {**named, "payload": payload})["ok"]
+        [summary] = env.call(token, "get_annotations", named)["data"]["summary"]
+        assert len(summary["title"]) < 300 and summary["image"] == {"width": 1, "height": 1}
+        assert len(summary["groups"]) == 30 and summary["group_total"] == 400
+
     def test_overlay_writes_send_no_live_update(self):
         # An overlay changes no photo row: neither write may make an open tab reload its view.
         from api.agent.live_updates import frame_for

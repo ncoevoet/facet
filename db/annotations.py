@@ -43,6 +43,8 @@ PAYLOAD_VERSION = 1
 # photo's row from growing without bound and the GET response small.
 MAX_PAYLOAD_BYTES = 512 * 1024
 MAX_ITEMS = 5000
+# Unknown fields are kept, so nesting needs its own bound: the API cannot answer a payload nested too deep.
+MAX_DEPTH = 64
 SHAPES = ('point', 'circle', 'lines')
 # A source names the plugin that wrote the row: lowercase letters, digits, '-', '_', '.'.
 _SOURCE_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
@@ -73,9 +75,20 @@ def _point(value):
     return isinstance(value, (list, tuple)) and len(value) == 2 and all(_number(v) for v in value)
 
 
+def _deeper_than(value, limit):
+    """Whether a JSON value nests more than ``limit`` levels; a loop, so it cannot exhaust the stack itself."""
+    level = [value]
+    for _ in range(limit + 1):
+        level = [child for node in level if isinstance(node, (dict, list, tuple))
+                 for child in (node.values() if isinstance(node, dict) else node)]
+        if not level:
+            return False
+    return True
+
+
 def validate_source(source):
     """Return ``source`` or raise :class:`AnnotationError`."""
-    if not isinstance(source, str) or not _SOURCE_RE.match(source):
+    if not isinstance(source, str) or not _SOURCE_RE.fullmatch(source):
         raise AnnotationError(
             "source must be 1-64 characters: lowercase letters, digits, '.', '_' or '-'")
     return source
@@ -122,7 +135,7 @@ def validate_payload(payload):
     if isinstance(payload, (str, bytes)):
         try:
             payload = json.loads(payload)
-        except ValueError as ex:
+        except (ValueError, RecursionError) as ex:
             raise AnnotationError(f"payload is not valid JSON: {ex}") from None
     if not isinstance(payload, dict):
         raise AnnotationError("payload must be a JSON object")
@@ -158,10 +171,13 @@ def validate_payload(payload):
     try:
         text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         size = len(text.encode('utf-8'))
-    except ValueError as ex:  # NaN, or a lone surrogate that UTF-8 cannot hold
+    # NaN or a lone surrogate, a value JSON has no form for, nesting beyond the stack.
+    except (ValueError, TypeError, RecursionError) as ex:
         raise AnnotationError(f"payload is not serialisable: {ex}") from None
     if size > MAX_PAYLOAD_BYTES:
         raise AnnotationError(f"payload exceeds {MAX_PAYLOAD_BYTES // 1024} KB")
+    if _deeper_than(payload, MAX_DEPTH):
+        raise AnnotationError(f"payload is nested more than {MAX_DEPTH} levels deep")
     return text
 
 
@@ -175,14 +191,15 @@ def upsert_annotation(conn, photo_path, source, payload):
     """
     validate_source(source)
     text = validate_payload(payload)
-    if conn.execute('SELECT 1 FROM photos WHERE path = ?', (photo_path,)).fetchone() is None:
-        raise LookupError(f"not a photo in this library: {photo_path}")
-    conn.execute(
+    # One statement checks the photo and writes: a photo deleted in between would leave an orphan row.
+    written = conn.execute(
         "INSERT INTO photo_annotations (photo_path, source, payload, created_at) "
-        "VALUES (?, ?, ?, datetime('now')) "
+        "SELECT path, ?, ?, datetime('now') FROM photos WHERE path = ? "
         "ON CONFLICT(photo_path, source) DO UPDATE SET "
         "payload = excluded.payload, created_at = excluded.created_at",
-        (photo_path, source, text))
+        (source, text, photo_path))
+    if not written.rowcount:
+        raise LookupError(f"not a photo in this library: {photo_path}")
 
 
 def delete_annotation(conn, photo_path, source):
