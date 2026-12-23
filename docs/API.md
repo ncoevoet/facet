@@ -118,7 +118,7 @@ All endpoints here use the [batch target contract](#conventions).
 | Endpoint | Description |
 |----------|-------------|
 | `GET /api/albums` | List all albums |
-| `POST /api/albums` | Create album |
+| `POST /api/albums` | Create album. `name` is trimmed and must be 1–200 characters |
 | `GET /api/albums/{id}` | Get album details |
 | `PUT /api/albums/{id}` | Update album |
 | `DELETE /api/albums/{id}` | Delete album |
@@ -184,7 +184,7 @@ Timeline routes return 503 when the query fails. Week keys use ISO 8601 week yea
 |----------|-------------|
 | `GET /api/capsules` | Paginated capsule list (cached) |
 | `GET /api/capsules/{id}/photos` | Photos for a specific capsule |
-| `POST /api/capsules/{id}/save-album` | Save capsule as album (edition mode) |
+| `POST /api/capsules/{id}/save-album` | Save capsule as album (edition mode). Body: `{"name": "…", "description": "…"}`; `name` is required (1–200 characters), `description` defaults to empty |
 
 ## Statistics
 

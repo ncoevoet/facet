@@ -227,12 +227,62 @@ class TestSaveCapsuleAsAlbum:
         ):
             admin = CurrentUser(user_id="a1", role="admin")
             app.dependency_overrides[require_authenticated] = lambda: admin
-            resp = client.post("/api/capsules/c1/save-album")
+            resp = client.post("/api/capsules/c1/save-album", json={"name": "My trip"})
 
         assert resp.status_code == 200
         body = resp.json()
         assert body["album_id"] == 42
-        assert body["name"] == "Trip"
+        assert body["name"] == "My trip"
+
+
+class TestSaveCapsuleAlbumName:
+    """The album takes the name the user confirmed, never the capsule's English title."""
+
+    PREFIX = "/capsule-name/"
+
+    @pytest.fixture()
+    def cached(self, seed_photos_prefix, monkeypatch):
+        path = self.PREFIX + "a.jpg"
+        seed_photos_prefix(self.PREFIX, [{"path": path, "filename": "a.jpg", "aggregate": 8.0}])
+        capsule = _make_capsule("c1", title="Golden_Hour \u2014 2022-04", subtitle="1 photos",
+                                cover=path, photo_count=1, paths=[path])
+        monkeypatch.setattr(f"{_ROUTER_MODULE}._capsule_cache",
+                            {("test", "", ""): {"data": [capsule], "ts": time.time()}})
+        monkeypatch.setattr(f"{_ROUTER_MODULE}.get_on_disk_visibility_clause", lambda *a, **k: ("1=1", []))
+        monkeypatch.setattr("api.db_helpers.is_multi_user_enabled", lambda: False)
+        yield
+        from db.connection import get_connection
+        from tests.conftest import _TEST_DB_FILE
+        with get_connection(_TEST_DB_FILE.name) as conn:
+            # Every album these tests make holds the seeded photo: the session DB's others stay.
+            created = [r[0] for r in conn.execute(
+                "SELECT DISTINCT album_id FROM album_photos WHERE photo_path LIKE ?", [self.PREFIX + "%"])]
+            conn.execute("DELETE FROM album_photos WHERE photo_path LIKE ?", [self.PREFIX + "%"])
+            conn.executemany("DELETE FROM albums WHERE id = ?", [(album_id,) for album_id in created])
+            conn.commit()
+
+    @pytest.mark.parametrize("body,description", [
+        ({"name": "  Heure dor\u00e9e \u2014 avril 2022 "}, ""),
+        ({"name": "Heure dor\u00e9e \u2014 avril 2022", "description": "Spring"}, "Spring"),
+    ])
+    def test_stores_the_given_name_and_description(self, edition_client, cached, body, description):
+        resp = edition_client.post("/api/capsules/c1/save-album", json=body)
+
+        assert resp.status_code == 200
+        assert resp.json()["name"] == "Heure dor\u00e9e \u2014 avril 2022"
+        album = edition_client.get(f"/api/albums/{resp.json()['album_id']}").json()
+        assert (album["name"], album["description"]) == ("Heure dor\u00e9e \u2014 avril 2022", description)
+
+    def test_takes_the_longest_name_the_dialog_can_send(self, edition_client, cached):
+        resp = edition_client.post("/api/capsules/c1/save-album", json={"name": "x" * 200})
+
+        assert (resp.status_code, resp.json()["name"]) == (200, "x" * 200)
+
+    @pytest.mark.parametrize("body", [None, {}, {"name": "   "}, {"name": "x" * 201}])
+    def test_refuses_a_missing_or_unusable_name(self, edition_client, cached, body):
+        resp = edition_client.post("/api/capsules/c1/save-album", json=body)
+
+        assert resp.status_code == 422
 
 
 class TestCapsuleCacheLimits:

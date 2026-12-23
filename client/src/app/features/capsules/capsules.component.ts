@@ -1,10 +1,11 @@
 import { Component, inject, signal, computed, effect, untracked, OnDestroy, afterNextRender, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, map, tap } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -18,6 +19,7 @@ import { ThumbnailUrlPipe, ThumbnailSrcsetPipe } from '../../shared/pipes/thumbn
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { Photo, normalisePhotoFlagsAll } from '../../shared/models/photo.model';
 import { SlideshowComponent } from '../gallery/slideshow.component';
+import { ALBUM_NAME_MAX_LENGTH, CreateAlbumDialogComponent, CreateAlbumDialogData } from '../albums/create-album-dialog.component';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 
 interface Capsule {
@@ -140,7 +142,6 @@ interface CapsulesResponse {
                 class="shrink-0"
                 [matTooltip]="I18N.capsules.save_as_album | translate"
                 [attr.aria-label]="I18N.capsules.save_as_album | translate"
-                [disabled]="savingAlbum()"
                 (click)="saveAsAlbumFromCard($event, capsule)"
               >
                 <mat-icon class="opacity-60">playlist_add</mat-icon>
@@ -194,6 +195,7 @@ export class CapsulesComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   private readonly i18n = inject(I18nService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
   protected readonly capsuleFilters = inject(CapsuleFiltersService);
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
@@ -212,8 +214,6 @@ export class CapsulesComponent implements OnDestroy {
   protected readonly total = signal(0);
   /** A failed load: the empty state must not read as "you have no capsules". */
   protected readonly loadError = signal(false);
-
-  protected readonly savingAlbum = signal(false);
 
   // Slideshow state
   protected readonly slideshowActive = signal(false);
@@ -430,31 +430,28 @@ export class CapsulesComponent implements OnDestroy {
     }
   }
 
-  protected async saveAsAlbumFromCard(event: Event, capsule: Capsule): Promise<void> {
+  protected saveAsAlbumFromCard(event: Event, capsule: Capsule): void {
     event.stopPropagation();
-    if (this.savingAlbum()) return;
-    this.savingAlbum.set(true);
-    try {
-      const params = new URLSearchParams();
-      if (this.capsuleFilters.dateFrom()) params.set('date_from', this.capsuleFilters.dateFrom());
-      if (this.capsuleFilters.dateTo()) params.set('date_to', this.capsuleFilters.dateTo());
-      const qs = params.toString();
-      await firstValueFrom(
-        this.api.post<{ album_id: number; name: string }>(
-          `/capsules/${capsule.id}/save-album${qs ? '?' + qs : ''}`,
+    const params = new URLSearchParams();
+    if (this.capsuleFilters.dateFrom()) params.set('date_from', this.capsuleFilters.dateFrom());
+    if (this.capsuleFilters.dateTo()) params.set('date_to', this.capsuleFilters.dateTo());
+    const qs = params.toString();
+    const url = `/capsules/${capsule.id}/save-album${qs ? '?' + qs : ''}`;
+    const data: CreateAlbumDialogData = {
+      // The title on the card, within the length an album name may have.
+      name: this.i18n.t(capsule.title_key, capsule.title_params).slice(0, ALBUM_NAME_MAX_LENGTH),
+      create: (name, description) => this.api
+        .post<{ album_id: number; name: string }>(url, { name, description })
+        .pipe(
+          // Here, not on close: the album is stored even if the dialog was cancelled meanwhile.
+          tap(() => this.snackBar.open(
+            this.i18n.t(I18N.capsules.saved_as_album),
+            '', { duration: 3000, horizontalPosition: 'right', verticalPosition: 'bottom' },
+          )),
+          map(res => ({ id: res.album_id, name: res.name })),
         ),
-      );
-      this.snackBar.open(
-        this.i18n.t(I18N.capsules.saved_as_album),
-        '', { duration: 3000, horizontalPosition: 'right', verticalPosition: 'bottom' },
-      );
-    } catch {
-      this.snackBar.open(
-        this.i18n.t(I18N.capsules.save_album_error), '', { duration: 3000 },
-      );
-    } finally {
-      this.savingAlbum.set(false);
-    }
+    };
+    this.dialog.open(CreateAlbumDialogComponent, { width: '400px', data });
   }
 
   protected onSlideIndexChanged(index: number): void {
