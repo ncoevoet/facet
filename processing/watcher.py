@@ -170,7 +170,7 @@ class _FolderListing:
 
     def look(self, queue_new=True, batch=()):
         """Queue what is new and forget what is gone of ``batch``; False when no directory could be read."""
-        photos, unreadable, _ = self._list_photos(self._directories)
+        photos, unreadable, *_ = self._list_photos(self._directories)
         waiting = {os.path.normcase(path) for path in self._pending.waiting()}
         gone = {os.path.normcase(path) for path in batch}
         for path in map(str, photos):

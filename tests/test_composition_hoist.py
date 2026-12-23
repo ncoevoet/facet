@@ -25,7 +25,6 @@ from PIL import Image  # noqa: E402
 
 from analyzers import CompositionAnalyzer, ImageCache  # noqa: E402
 from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
-from utils.image_loading import pil_to_bgr  # noqa: E402
 
 
 class _FakeModelManager:
@@ -104,10 +103,10 @@ def _load(proc, paths):
 def _reference_inline(img_data, data, config):
     """Verbatim copy of the pre-hoist logic in ``_compute_aggregates``.
 
-    The BGR array and the gray plane are no longer retained, so they are rebuilt from the
-    retained PIL image: the same arrays the load path used to keep (see test_scan_retained_bytes).
+    The BGR array and the gray plane are not retained, so they are built from the
+    kept pixels: the same arrays the load path used to keep (see test_scan_retained_bytes).
     """
-    img_cv = pil_to_bgr(img_data["pil"])
+    img_cv = img_data["pixels"].bgr()
     img_h, img_w = img_data["height"], img_data["width"]
     if "comp_score" not in data or data.get("comp_score") is None:
         face_bbox = None

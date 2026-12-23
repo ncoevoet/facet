@@ -7,13 +7,16 @@ import sqlite3
 import subprocess
 import sys
 
+from PIL import Image
 import pytest
 
 import facet
 from config import ScoringConfig
 from db.schema import PHOTOS_COLUMNS, init_database
+from db.thumbnails import save_thumbnails
 from processing.progress import parse_progress_line
 from processing.scorer import Facet
+from utils.image_transforms import generate_photo_thumbnail
 
 REPO = Path(facet.__file__).parent
 REFUSED = 9
@@ -41,8 +44,8 @@ def library(tmp_path):
     config.write_text('{}', encoding='utf-8')
     init_database(str(db))
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("INSERT INTO photos (path, filename) VALUES (?, 'known.jpg')",
-                     (str((folder / 'known.jpg').resolve()),))
+        conn.execute("INSERT INTO photos (path, filename, file_size) VALUES (?, 'known.jpg', ?)",
+                     (str((folder / 'known.jpg').resolve()), len(b'fixture')))
     return folder, db, [str(folder), '--db', str(db), '--config', str(config)]
 
 
@@ -63,12 +66,27 @@ def test_a_rescan_without_new_files_loads_neither_pytorch_nor_opencv(library, fl
     assert events == [{'phase': 'gather'}, {'phase': 'done', 'saved': 0}]
 
 
+def test_a_rescan_after_a_metadata_write_loads_neither_pytorch_nor_opencv(library):
+    folder, db, args = library
+    photo, picture = folder / 'known.jpg', Image.radial_gradient('L').convert('RGB')
+    picture.save(photo, comment=b'rated ***')
+    os.utime(photo, (1e9, 1e9))  # A file changed a moment ago would wait for the next scan.
+    with closing(sqlite3.connect(db)) as conn, conn:
+        save_thumbnails(conn, [(str(photo.resolve()), generate_photo_thumbnail(picture))])
+    scan = _fresh_scan(args)
+    assert scan.returncode == 0, scan.stdout
+    assert '0 photos were edited or replaced and are scored again, 1 kept their picture.' in scan.stdout
+    assert 'No new files to process.' in scan.stdout
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute('SELECT file_size FROM photos').fetchall() == [(photo.stat().st_size,)]
+
+
 def test_a_rescan_with_a_new_file_reaches_the_scorer(library):
     folder, _, args = library
     (folder / 'new.jpg').write_bytes(b'fixture')
     scan = _fresh_scan(args)
     assert scan.returncode == REFUSED, scan.stdout
-    assert 'Found 2 total, processing 1 new files.' in scan.stdout
+    assert 'Found 2 total, processing 1 new or edited files.' in scan.stdout
     assert 'Config version: ' in scan.stdout  # The first line the scorer logs.
 
 
@@ -95,10 +113,10 @@ def test_a_library_of_an_older_release_is_upgraded_before_the_folders_are_read(l
         conn.execute('DROP TABLE photo_file_state')
     gather, upgraded = facet._gather_scan_files, []
 
-    def recording(*folders):
+    def recording(*folders, **options):
         with closing(sqlite3.connect(db)) as conn:
             upgraded.append(conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'photo_file_state'").fetchone())
-        return gather(*folders)
+        return gather(*folders, **options)
     monkeypatch.setattr(facet, '_gather_scan_files', recording)
     _scan(monkeypatch, args)
     assert upgraded == [(1,)]

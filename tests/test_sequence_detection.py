@@ -7,13 +7,21 @@ the drifting exposures of an ordinary hand-held run are not.
 """
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
 
+from api.db_helpers import (
+    HIDDEN_BRACKET_SQL, HIDDEN_BURST_SQL, HIDDEN_DUPLICATE_SQL, HIDDEN_PANORAMA_SQL, HIDE_BRACKETS_SQL,
+    HIDE_BURSTS_SQL, build_hide_clauses,
+)
+from config_resolve import defaults_path
 from db.sequence_overrides import set_sequence_overrides
+from processing.scorer import process_bursts
 from tests.test_post_scan_indexes import IDX_DATE_ASC_COVER, MIN_COVERING_SQLITE
+from utils.duplicate import detect_duplicates
 from utils.sequence import (
     _LOAD_PHOTOS_SQL,
     DEFAULTS,
@@ -304,6 +312,20 @@ def _config(tmp_path, **sequence_detection):
     return str(cfg)
 
 
+@pytest.fixture
+def summary_count(monkeypatch, caplog):
+    """One line of the summary a scan of these photos ends with, as its number."""
+    import facet
+    monkeypatch.setattr('utils.path_cache.cached_resolve', str)
+
+    def count(db, paths, label):
+        caplog.clear()
+        with caplog.at_level(logging.INFO):
+            facet._print_scan_summary(str(db), paths, 0)
+        return [int(message.split()[-1]) for message in caplog.messages if message.startswith(label)]
+    return count
+
+
 def _bracket_rows(burst_group_id=1):
     """A 3-frame 1-stop bracket. The over-exposed frame scores highest, so a
     score-picked lead lands on the wrong rung -- exactly the case this fixes."""
@@ -450,6 +472,55 @@ class TestDetectSequencesEndToEnd:
             lead = conn.execute(
                 "SELECT path FROM photos WHERE is_burst_lead = 1").fetchall()
         assert [r[0] for r in lead] == ['/b2.jpg']
+
+    @pytest.mark.parametrize('between', [
+        pytest.param([], id='right-before-the-bracket'),
+        pytest.param([('/odd.jpg', 'odd.jpg', '2025:04:15 19:59:03', 'Canon EOS R6', 4.0, '0.01', 100,
+                       '00ff00ff00ff00ff', 6.0, None, 0)], id='an-odd-frame-in-between'),
+    ])
+    def test_a_bracket_that_shares_a_burst_with_a_photo_stays_in_the_gallery(
+            self, tmp_path, summary_count, between):
+        db = tmp_path / 'seq.db'
+        shot = ('/shot.jpg', 'shot.jpg', '2025:04:15 19:59:01', 'Canon EOS R6', 4.0, '0.01', 100,
+                'ff00ff00ff00ff00', 6.0, None, 0)
+        rows = [shot, *between, *_bracket_rows(burst_group_id=None)]
+        _seed(db, rows)
+        process_bursts(str(db), config_path=defaults_path())
+        assert detect_sequences(str(db))['sets'] == 1
+
+        with sqlite3.connect(db) as conn:
+            bursts = conn.execute(
+                "SELECT path, is_burst_lead FROM photos WHERE burst_group_id IS NOT NULL ORDER BY path").fetchall()
+            shown = conn.execute(
+                f"SELECT path FROM photos WHERE {HIDE_BURSTS_SQL} AND {HIDE_BRACKETS_SQL} ORDER BY path").fetchall()
+        # The brightest exposure leads the burst and hide-brackets hides it, so the base stands for them all.
+        assert bursts == [('/b0.jpg', 0), ('/b1.jpg', 0), ('/b2.jpg', 1), ('/shot.jpg', 0)]
+        assert [path for path, in shown] == ['/b1.jpg', *(row[0] for row in between)]
+
+        # The scan's closing summary counts the photos the toggle hides: the darkest exposure and the shot.
+        assert summary_count(db, [row[0] for row in rows], 'Bursts (non-lead') == [2]
+
+    def test_a_bracket_whose_best_frame_leads_the_duplicates_stays_in_the_gallery(self, tmp_path, summary_count):
+        db = tmp_path / 'seq.db'
+        rows = _bracket_rows(burst_group_id=None)
+        _seed(db, rows)
+        process_bursts(str(db), config_path=defaults_path())
+        detect_sequences(str(db))
+        detect_duplicates(str(db), defaults_path())
+
+        with sqlite3.connect(db) as conn:
+            duplicates = conn.execute(
+                "SELECT path, is_duplicate_lead FROM photos WHERE duplicate_group_id IS NOT NULL ORDER BY path").fetchall()
+            shown, hidden = (
+                [path for path, in conn.execute(f"SELECT path FROM photos WHERE {where} ORDER BY path")]
+                for where in (' AND '.join(build_hide_clauses('1', '1', '1', '1', '1')),
+                              ' OR '.join((HIDDEN_BURST_SQL, HIDDEN_DUPLICATE_SQL, HIDDEN_BRACKET_SQL,
+                                           HIDDEN_PANORAMA_SQL))))
+        assert duplicates == [('/b0.jpg', 0), ('/b1.jpg', 0), ('/b2.jpg', 1)]
+        assert shown == ['/b1.jpg']
+        assert hidden == ['/b0.jpg', '/b2.jpg']
+        # The toggle itself hides one: the best frame leads the group and the base is exempt.
+        assert summary_count(db, [row[0] for row in rows], 'Duplicates (non-lead') == [1]
 
     def test_disabled_in_config_writes_nothing(self, tmp_path):
         db = tmp_path / 'seq.db'

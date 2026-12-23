@@ -27,8 +27,13 @@ def wait_in_slices(future: Future) -> None:
 # The most RAM one batch prepared ahead may need; a batch that may need more is prepared in line.
 MAX_EXTRA_BYTES = 512 * 1024 ** 2
 
-# Copying one photo out of PIL holds its 3 bytes per pixel twice for a moment.
+# Saliency builds one photo as a Pillow image (4 bytes per pixel), the Qwen3 taggers read the kept
+# pixels without a copy; the rest is reserve.
 PIXEL_BYTES = 6
+
+# With a transparent colour the processor blends the photo with white in Pillow: up to four images
+# of 4 bytes per pixel and the copy above.
+TRANSPARENT_PIXEL_BYTES = 22
 
 
 def extra_bytes(prepared: Any, photos: Sequence[Any]) -> int:
@@ -40,7 +45,9 @@ def extra_bytes(prepared: Any, photos: Sequence[Any]) -> int:
     gate. After photos smaller than that size it may miss up to two batches' bytes, once.
     """
     tensors = prepared.values() if isinstance(prepared, dict) else [prepared]
-    return 2 * sum(getattr(t, 'nbytes', 0) for t in tensors) + PIXEL_BYTES * max(p.width * p.height for p in photos)
+    pixels = max(p.width * p.height * (TRANSPARENT_PIXEL_BYTES if 'transparency' in p.info else PIXEL_BYTES)
+                 for p in photos)
+    return 2 * sum(getattr(t, 'nbytes', 0) for t in tensors) + pixels
 
 
 _noted_errors = 0

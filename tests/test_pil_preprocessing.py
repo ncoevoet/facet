@@ -15,6 +15,7 @@ transformers = pytest.importorskip("transformers")
 pytest.importorskip("transformers.image_processing_backends")  # not in the oldest supported releases
 
 from utils.pil_preprocessing import keep_channels_last  # noqa: E402
+from utils.photo_pixels import PhotoPixels  # noqa: E402
 
 # Default configs, so nothing is downloaded. Qwen3.5 uses the Qwen2-VL image processor.
 PROCESSORS = ["SiglipImageProcessor", "Siglip2ImageProcessor", "Qwen2VLImageProcessor"]
@@ -91,6 +92,32 @@ def test_output_is_byte_identical(name):
 
 
 @pytest.mark.parametrize("name", PROCESSORS)
+@pytest.mark.parametrize("size", [(97, 61), (333, 201), (640, 480), (301, 47), (1501, 1003)])
+def test_a_kept_photo_gives_the_output_of_its_pillow_image(name, size):
+    stock, patched = _pair(name)
+    image = _rgb(*size)
+    photo = PhotoPixels(np.array(image))
+    expected = _outcome(stock, [image, image])
+    assert "pixel_values" in expected
+    for processor in (stock, patched):
+        assert _outcome(processor, [photo.to_tensor(), photo.to_tensor()]) == expected
+    assert np.array_equal(photo.rgb, np.asarray(image))
+
+
+@pytest.mark.parametrize("name", PROCESSORS)
+def test_a_kept_photo_is_not_copied(name, stock_calls):
+    _, patched = _pair(name)
+    tensor = PhotoPixels(np.array(_rgb())).to_tensor()
+    assert patched.process_image(tensor, do_convert_rgb=True).data_ptr() == tensor.data_ptr()
+    assert not stock_calls
+    others = [tensor.float(), tensor[:1], tensor[None]]
+    for other in others:
+        patched.process_image(other, do_convert_rgb=True)
+    patched.process_image(tensor, input_data_format="channels_first")
+    assert len(stock_calls) == len(others) + 1
+
+
+@pytest.mark.parametrize("name", PROCESSORS)
 @pytest.mark.parametrize("kwargs", [{"do_convert_rgb": False}, {"input_data_format": "channels_first"},
                                     {"device": "cpu"}])
 def test_output_is_byte_identical_with_call_options(name, kwargs):
@@ -127,10 +154,10 @@ def stock_calls(monkeypatch):
 
 
 @pytest.mark.parametrize("name", PROCESSORS)
-def test_shortcut_is_used_for_opaque_rgb_only(name, stock_calls):
+def test_shortcut_is_used_for_opaque_rgb_and_kept_photos_only(name, stock_calls):
     _, patched = _pair(name)
     inputs = _inputs()
-    shortcut = ("rgb", "from_file", "odd_size", "one_px_high")
+    shortcut = ("rgb", "from_file", "tensor", "odd_size", "one_px_high")
     for label in shortcut:
         image = patched.process_image(inputs[label], do_convert_rgb=True)
         assert not stock_calls, label

@@ -487,7 +487,7 @@ Antwortfelder und Statuscodes: [API.md](../API.md).
 - **Blinzler ausblenden** — Fotos mit erkanntem Blinzeln ausblenden
 - **Nur Blinker / Nur Duplikate** — Nur Fotos mit Blinzeln bzw. jedes Mitglied jeder Duplikatgruppe zeigen. Die Ausblend-Schalter ruhen für diese Ansicht.
 - **Nur Abgelehnte anzeigen** — Nur Ihre abgelehnten Fotos auflisten. Bearbeiten Sie sie mit „Alle auswählen“ und **In Ordner aussortieren** oder mit **Alle abgelehnten Fotos in den Papierkorb** im Aussortieren. Beide begrenzen den Filterbereich auf 10.000 Fotos; grenzen Sie für mehr nach Datum oder Album ein und schalten Sie die Gruppen-Ausblendfilter aus, um jede abgelehnte Aufnahme einzubeziehen. Deaktiviert, solange ein Auswahlstatus gewählt ist.
-- **Beste aus Serie** — Nur das am höchsten bewertete Foto jedes Serienbilds anzeigen
+- **Beste aus Serie** — Nur das am höchsten bewertete Foto jedes Serienbilds anzeigen. Die Basisbelichtung einer Belichtungsreihe und das mittlere Bild eines Panoramas bleiben ebenfalls sichtbar, auch bei **Duplikate ausblenden**.
 - **Beste der Belichtungsreihe** — Nur die Basisbelichtung jeder Belichtungsreihe anzeigen. **Standardmäßig an.** Unabhängig von „Beste aus Serie“, da das Serien-Leitfoto einer Reihe nicht immer ihre Basisbelichtung ist.
 - **Beste des Panoramas** — Nur das mittlere Bild jedes Panoramas oder HDR-Panoramas anzeigen. **Standardmäßig an.**
 - **Endloses Scrollen** — Fotos werden beim Scrollen geladen
@@ -1649,3 +1649,4 @@ Lesen Sie die Metadaten eines Fotos neu ein und bauen Sie seine Vorschau ohne vo
 - Es wird abgelehnt, solange ein anderer Bibliotheksauftrag läuft; versuchen Sie es später erneut.
 - Jedes Foto wird einzeln gespeichert; ein erneuter Versuch verarbeitet die Fehlschläge.
 - Bis zum nächsten erneuten Scan verwenden Histogramme die neue Vorschau, und die Farbähnlichkeitssuche überspringt das Foto.
+- Hat sich das Bild selbst geändert, bewertet der nächste Scan seines Ordners das Foto neu. Bis dahin wird keine Dateigröße angezeigt.

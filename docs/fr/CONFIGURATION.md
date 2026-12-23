@@ -383,7 +383,7 @@ Ajustements de notation automatiques fondés sur les réglages de l'appareil.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -391,7 +391,7 @@ Ajustements de notation automatiques fondés sur les réglages de l'appareil.
 
 | Réglage | Défaut | Description |
 |---------|--------|-------------|
-| `iso_sharpness_compensation` | `true` | Réduit la pénalité de netteté pour les ISO élevés |
+| `iso_sharpness_compensation` | `false` | Ajoute 0,5 point de netteté technique à chaque doublement de l'ISO au-delà de 800. Désactivé par défaut : le bruit augmente déjà la netteté mesurée, et cet ajout peut donc placer une photo bruitée et floue au-dessus d'une photo propre et nette. Après un changement, lancez `python facet.py --recompute-average` ; les fichiers originaux ne sont pas nécessaires |
 | `aperture_isolation_boost` | `true` | Renforce l'isolation pour les grandes ouvertures (f/1.4-f/2.8) |
 
 ---
@@ -791,7 +791,7 @@ Chaque image est décodée une fois par bloc et partagée par toutes les passes.
 - Une erreur de composition ne fait échouer que cette photo. Elle est enregistrée dans `scan_failures` à l'étape `composition` ; réessayez avec `--retry-failed`.
 - Sur un GPU CUDA, un bloc est décodé pendant le chargement des modèles suivants, lorsque la mémoire libre de l'hôte le permet et que `keep_in_ram` n'est pas `"never"`. Sinon (et toujours sur CPU et Apple MPS), il est décodé d'abord. Les résultats sont identiques dans les deux cas. Une fois un chunk décodé, le worker décode aussi les premières photos du suivant pendant que les modèles de celui-ci tournent, autant que la mémoire libre, la marge de commit Windows et le seuil de croissance le permettent (aucune pour le premier chunk, avec l'auto-ajustement actif après un chunk plus court que l'intervalle du moniteur mémoire, avec `keep_in_ram: "never"` ou quand le cache RAM ne pourrait pas garder les modèles du chunk) ; voir [COMMANDS.md](COMMANDS.md).
 - Lorsque la mémoire manque avant un bloc, le cache RAM libère d'abord le modèle nécessaire le plus tard dans le futur, et garde `ram_cache_reserve_gb` libre.
-- Sur un GPU CUDA, les étiqueteurs Qwen3-VL et Qwen3.5 et la saillance du sujet préparent le lot de photos suivant dans un thread en arrière-plan pendant que le GPU traite le lot en cours, avec au plus 512 Mio de RAM au-delà de `ram_cache_reserve_gb`. Un lot contenant une très grande photo (à partir d'environ 77 MP) n'est pas préparé à l'avance. S'il reste moins de RAM, après une erreur de mémoire insuffisante ou si un modèle ne peut pas être chargé, le reste du scan prépare un seul lot à la fois. Le CPU, Apple MPS et `keep_in_ram: "never"` procèdent toujours ainsi. Les résultats sont identiques dans les deux cas.
+- Sur un GPU CUDA, les étiqueteurs Qwen3-VL et Qwen3.5 et la saillance du sujet préparent le lot de photos suivant dans un thread en arrière-plan pendant que le GPU traite le lot en cours, avec au plus 512 Mio de RAM au-delà de `ram_cache_reserve_gb`. Un lot contenant une très grande photo (à partir d'environ 77 MP, ou d'environ 20 MP pour un PNG avec une couleur transparente) n'est pas préparé à l'avance. S'il reste moins de RAM, après une erreur de mémoire insuffisante ou si un modèle ne peut pas être chargé, le reste du scan prépare un seul lot à la fois. Le CPU, Apple MPS et `keep_in_ram: "never"` procèdent toujours ainsi. Les résultats sont identiques dans les deux cas.
 - Le résumé du scan indique `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` et `Decode wall`.
 
 ### Comportement de l'auto-réglage
@@ -989,6 +989,8 @@ Regroupe les photos similaires prises en succession rapide.
 | `time_window_minutes` | `0.8` | Temps maximal entre deux photos |
 | `rapid_burst_seconds` | `0.4` | Photos prises dans cet intervalle automatiquement regroupées |
 | `embedding_cosine_threshold` | `0.0` | Optionnel (absent du fichier livré). Une photo candidate ne rejoint une rafale que si le cosinus CLIP/SigLIP de la paire est >= à cette valeur (`0.0` = désactivé). Une paire dont une photo n'a pas d'embedding, ou dont les dimensions diffèrent, est regroupée sur le seul pHash. Charge tous les embeddings en mémoire pendant le regroupement (environ `4 x dim` octets par photo, soit près de 460 Mo pour 100 000 photos avec SigLIP) |
+
+Une série continue après deux photos différentes au plus : une seule image à part ne la coupe pas, et deux sujets photographiés à tour de rôle donnent deux groupes. Le prochain scan qui enregistre de nouvelles photos l'applique aussi aux photos déjà dans la bibliothèque ; `python facet.py --recompute-burst` le fait à tout moment, sans les originaux.
 
 ---
 
@@ -1337,8 +1339,8 @@ Regroupement HDBSCAN pour la reconnaissance des visages.
 | `enabled` | `true` | Activer le regroupement des visages |
 | `min_faces_per_person` | `2` | Nombre minimal de photos par personne |
 | `min_samples` | `2` | Paramètre min_samples de HDBSCAN |
-| `clustering_algorithm` | `"best"` | Algorithme HDBSCAN |
-| `leaf_size` | `40` | Taille des feuilles de l'arbre (CPU uniquement) |
+| `clustering_algorithm` | `"best"` | Comment le CPU regroupe les visages, voir ci-dessous |
+| `leaf_size` | `40` | Taille des feuilles de l'arbre des algorithmes `prims_*` et `boruvka_*` |
 | `use_gpu` | `"auto"` | Mode GPU : `auto`, `always`, `never` |
 | `thresholds_by_model` | voir le JSON | Par modèle de reconnaissance : `auto_merge_distance_percent` et `merge_threshold`. Valeurs par défaut : ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1346,20 +1348,20 @@ Regroupement HDBSCAN pour la reconnaissance des visages.
 
 **Notes sur le regroupement GPU (`use_gpu`) :**
 
-- Nécessite les paquets optionnels `cuml` + `cupy`. L'image Docker GPU inclut cuML.
+- Nécessite les paquets optionnels `cuml` + `cupy`, que vous installez vous-même. Sans eux, comme dans les images Docker, les visages sont regroupés sur le processeur.
 - Le profil `legacy` regroupe toujours sur CPU, quelle que soit la valeur de `use_gpu`.
 - Sans périphérique CUDA utilisable, le regroupement se rabat sur HDBSCAN CPU.
 - `always` avertit et utilise le CPU si cuML est absent ; une erreur GPU pendant le regroupement se rabat aussi sur le CPU.
 
 **Algorithmes de regroupement :**
 
-| Algorithme | Complexité | Idéal pour |
-|------------|------------|------------|
-| `boruvka_balltree` | O(n log n) | Données de haute dimension (recommandé) |
-| `boruvka_kdtree` | O(n log n) | Données de faible dimension |
-| `prims_balltree` | O(n²) | Mémoire limitée, haute dimension |
-| `prims_kdtree` | O(n²) | Mémoire limitée, faible dimension |
-| `best` | Auto | Laisser HDBSCAN décider |
+| Algorithme | Personnes | Fonctionnement |
+|---|---|---|
+| `best` | Exactes | Compare de nombreux visages à la fois, sur tous les cœurs du CPU |
+| `prims_kdtree`, `prims_balltree` | Les mêmes que `best` | Une paire de visages à la fois, sur un seul cœur : beaucoup plus lent |
+| `boruvka_balltree`, `boruvka_kdtree` | Peuvent différer de `best` | Une recherche approchée |
+
+Durée : [Reconnaissance faciale](FACE_RECOGNITION.md#algorithmes-de-regroupement).
 
 ---
 

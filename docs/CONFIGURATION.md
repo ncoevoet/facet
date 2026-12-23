@@ -384,7 +384,7 @@ Automatic scoring adjustments based on camera settings.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -392,7 +392,7 @@ Automatic scoring adjustments based on camera settings.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | Reduce sharpness penalty for high-ISO |
+| `iso_sharpness_compensation` | `false` | Adds 0.5 points of technical sharpness for each doubling of the ISO above 800. Off by default: noise already raises the measured sharpness, so the addition can put a noisy, soft photo above a clean, sharp one. After a change, run `python facet.py --recompute-average`; the original files are not needed |
 | `aperture_isolation_boost` | `true` | Boost isolation for wide apertures (f/1.4-f/2.8) |
 
 ---
@@ -792,7 +792,7 @@ Each image is decoded once per chunk and shared by all passes. Passes are groupe
 - A composition error fails only that photo. It is recorded in `scan_failures` under stage `composition`; retry with `--retry-failed`.
 - On a CUDA GPU, a chunk is decoded while the next models load, when free host memory allows and `keep_in_ram` is not `"never"`. Otherwise (and always on CPU and Apple MPS) it is decoded first. Results are identical either way. Once a chunk is decoded, the worker also decodes the first photos of the next chunk while this chunk's models run, as many as free memory, Windows commit headroom and the growth threshold allow (none for the first chunk, with auto-tuning on after a chunk shorter than the memory-monitor interval, with `keep_in_ram: "never"`, or when the RAM cache could not keep the chunk's models); see [COMMANDS.md](COMMANDS.md).
 - When memory runs short before a chunk, the RAM cache releases the model needed farthest in the future first, and keeps `ram_cache_reserve_gb` free.
-- On a CUDA GPU, the Qwen3-VL and Qwen3.5 taggers and subject saliency prepare the next batch of photos on a background thread while the GPU works on the current one, with at most 512 MiB of RAM beyond `ram_cache_reserve_gb`. A batch with a very large photo (about 77 MP or more) is not prepared ahead. When less RAM is free, after an out-of-memory error, or when a model fails to load, the rest of the scan prepares one batch at a time. CPU, Apple MPS and `keep_in_ram: "never"` always do. Results are identical either way.
+- On a CUDA GPU, the Qwen3-VL and Qwen3.5 taggers and subject saliency prepare the next batch of photos on a background thread while the GPU works on the current one, with at most 512 MiB of RAM beyond `ram_cache_reserve_gb`. A batch with a very large photo (about 77 MP or more, or about 20 MP for a PNG with a transparent colour) is not prepared ahead. When less RAM is free, after an out-of-memory error, or when a model fails to load, the rest of the scan prepares one batch at a time. CPU, Apple MPS and `keep_in_ram: "never"` always do. Results are identical either way.
 - The scan summary reports `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` and `Decode wall`.
 
 ### Auto-Tuning Behavior
@@ -989,6 +989,8 @@ Groups similar photos taken in quick succession.
 | `time_window_minutes` | `0.8` | Maximum time between photos |
 | `rapid_burst_seconds` | `0.4` | Photos within this auto-grouped |
 | `embedding_cosine_threshold` | `0.0` | Optional (not in the shipped file). A burst candidate only joins when the CLIP/SigLIP cosine of the pair is >= this (`0.0` = disabled). A pair where either photo has no embedding, or the two differ in width, is grouped on pHash alone. Loads every embedding into memory while grouping (about `4 x dim` bytes per photo, roughly 460 MB at 100k photos with SigLIP) |
+
+A series goes on after up to two photos that do not match it, so one odd frame does not split it and two subjects photographed in turn give two groups. The next scan that saves new photos also applies this to photos already in the library; `python facet.py --recompute-burst` does so at any time, without the originals.
 
 ---
 
@@ -1336,8 +1338,8 @@ HDBSCAN clustering for face recognition.
 | `enabled` | `true` | Enable face clustering |
 | `min_faces_per_person` | `2` | Minimum photos per person |
 | `min_samples` | `2` | HDBSCAN min_samples parameter |
-| `clustering_algorithm` | `"best"` | HDBSCAN algorithm |
-| `leaf_size` | `40` | Tree leaf size (CPU only) |
+| `clustering_algorithm` | `"best"` | How the CPU groups the faces, see below |
+| `leaf_size` | `40` | Tree leaf size of the `prims_*` and `boruvka_*` algorithms |
 | `use_gpu` | `"auto"` | GPU mode: `auto`, `always`, `never` (see notes below) |
 | `thresholds_by_model` | see JSON | Per recognition model: `auto_merge_distance_percent` and `merge_threshold`. Defaults: ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1345,20 +1347,20 @@ HDBSCAN clustering for face recognition.
 
 **GPU clustering notes (`use_gpu`):**
 
-- Requires the optional `cuml` + `cupy` packages. The Docker GPU image includes cuML.
+- Requires the optional `cuml` + `cupy` packages, which you install yourself. Without them, as in the Docker images, faces are grouped on the processor.
 - The `legacy` profile always clusters on CPU, whatever `use_gpu` says.
 - Without a usable CUDA device, clustering falls back to CPU HDBSCAN.
 - `always` warns and uses CPU if cuML is missing; a GPU error during clustering also falls back to CPU.
 
 **Clustering algorithms:**
 
-| Algorithm | Complexity | Best For |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | High-dimensional data (recommended) |
-| `boruvka_kdtree` | O(n log n) | Low-dimensional data |
-| `prims_balltree` | O(n²) | Memory-constrained, high-dim |
-| `prims_kdtree` | O(n²) | Memory-constrained, low-dim |
-| `best` | Auto | Let HDBSCAN decide |
+| Algorithm | Persons | How it works |
+|---|---|---|
+| `best` | Exact | Compares many faces at once, on all CPU cores |
+| `prims_kdtree`, `prims_balltree` | The same as `best` | One pair of faces at a time, on one core: much slower |
+| `boruvka_balltree`, `boruvka_kdtree` | Can differ from `best` | An approximate search |
+
+How long it takes: [Face recognition](FACE_RECOGNITION.md#clustering-algorithms).
 
 ---
 

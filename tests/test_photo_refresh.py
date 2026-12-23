@@ -1,13 +1,18 @@
 """Refresh uses actual source bytes and preserves viewer/AI state."""
 import hashlib
 import os
+import sys
 from io import BytesIO
 from unittest.mock import patch
 
+import pytest
 from PIL import Image
 
 from api.database import get_db
+from api.routers import photo_refresh
 from db.thumbnails import get_thumbnail
+from processing.edited_photos import edited_photos
+from utils.image_transforms import generate_photo_thumbnail
 
 
 def _source(tmp_path, color='red', **tags):
@@ -68,6 +73,49 @@ def test_refresh_fills_file_size_and_extra_exif_fields(edition_client, seed_phot
     assert after['file_size'] == os.path.getsize(path)
     assert (after['artist'], after['copyright']) == ('Jane Doe', '(c) 2024 Jane')
     assert (after['flash'], after['metering_mode'], after['white_balance']) == (1, 5, 1)
+
+
+@pytest.mark.parametrize('edited', [True, False])
+def test_a_refresh_leaves_an_edit_for_the_next_scan(edition_client, seed_photos_prefix, tmp_path, edited):
+    def refresh():
+        assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+        return _row(path)
+
+    path = _source(tmp_path)
+    _seed(seed_photos_prefix, path, phash='0' * 16)
+    scored = refresh()
+    _source(tmp_path, 'blue' if edited else 'red', ifd0={315: 'Jane Doe'})
+    os.utime(path, (1e9, 1e9))
+    size = os.path.getsize(path)
+    assert size != scored['file_size']
+    for _ in range(2):   # the second one keeps the mark of the first
+        row = refresh()
+        assert row['artist'] == 'Jane Doe'
+        assert (row['thumbnail'] != scored['thumbnail']) == edited
+        assert (row['file_size'], row['phash']) == (0 if edited else size, '0' * 16)
+    with get_db() as conn:
+        library = conn.execute('PRAGMA database_list').fetchone()[2]
+    assert edited_photos(library, {path: size}) == ({path} if edited else set())
+    _source(tmp_path)   # the scored picture is back, with the size it had
+    os.utime(path, (1e9, 1e9))
+    assert os.path.getsize(path) == scored['file_size']
+    assert edited_photos(library, {path: scored['file_size']}) == ({path} if edited else set())
+
+
+def test_a_viewer_only_install_refreshes_a_photo_of_another_size(edition_client, seed_photos_prefix, tmp_path, monkeypatch):
+    """It has no ImageHash. Only a RAW file needs that, and it fails alone."""
+    path, raw = _source(tmp_path), str(tmp_path / 'image.dng')
+    picture = Image.open(path).convert('RGB')
+    (tmp_path / 'image.dng').write_bytes(b'x' * 10)
+    seed_photos_prefix(str(tmp_path) + os.sep, [
+        dict(path=p, filename=os.path.basename(p), file_size=9, thumbnail=generate_photo_thumbnail(picture)) for p in (raw, path)])
+    monkeypatch.setattr(photo_refresh, 'load_image_from_path', lambda disk: (picture.copy(), None))
+    monkeypatch.setattr(photo_refresh, 'load_viewer_image', lambda *args, **options: picture.copy())
+    monkeypatch.setitem(sys.modules, 'imagehash', None)
+    response = edition_client.post('/api/photos/refresh', json={'paths': [raw, path]})
+    assert response.json() == {'refreshed': [path], 'failed': [{'path': raw, 'reason': 'failed'}]}
+    assert _row(path)['file_size'] != 0   # the same picture
+    assert _row(raw)['file_size'] == 9
 
 
 def test_refresh_preserves_manual_date_gps_and_refreshes_token_even_same_thumbnail(edition_client, seed_photos_prefix, tmp_path):
@@ -238,13 +286,13 @@ def test_refresh_updates_original_upright_dimensions_after_external_crop(edition
     _seed(seed_photos_prefix, path, image_width=800, image_height=600)
     exif = Image.Exif()
     exif[274] = 6
-    Image.new('RGB', (500, 300), 'green').save(path, exif=exif)
+    Image.new('RGB', (2500, 1500), 'green').save(path, exif=exif)   # large enough for a draft decode
     response = edition_client.post('/api/photos/refresh', json={'paths': [path]})
     assert response.json()['refreshed'] == [path]
     row = _row(path)
-    assert (row['image_width'], row['image_height']) == (300, 500)
+    assert (row['image_width'], row['image_height']) == (1500, 2500)
     with Image.open(BytesIO(row['thumbnail'])) as thumbnail:
-        assert thumbnail.size == (300, 500)
+        assert thumbnail.size == (384, 640)
 
 
 def test_refresh_marks_changed_manual_face_for_review_without_deleting_assignment(edition_client, seed_photos_prefix, tmp_path):
