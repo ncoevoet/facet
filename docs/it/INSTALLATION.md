@@ -200,7 +200,7 @@ del commit corrente e scrive `macos/out/Facet-<version>-<commit>.dmg`.
 quindi macOS blocca una copia scaricata: aprila una volta, poi scegli **Apri comunque** in Impostazioni
 di Sistema, Privacy e sicurezza. Una finestra ti guida poi nella configurazione. Scarica i pacchetti
 che servono a Facet (circa 450 MB, 1,5 GB una volta installati), chiede le cartelle delle foto e
-verifica la GPU. La prima scansione scarica anche i modelli, da 5 a 20 GB a seconda della memoria del Mac.
+verifica la GPU. La prima scansione scarica anche i modelli, da 4 a 16 GB a seconda della memoria del Mac.
 
 | Cartella | Contenuto |
 |---|---|
@@ -323,8 +323,8 @@ Docker funziona anche su Windows; per una scheda NVIDIA, segui la [guida WSL2](D
 
 ## Primo avvio: cosa aspettarsi
 
-- **Un download.** La prima scansione scarica i modelli per il tuo profilo: circa 4,7 GB per
-  `legacy`, 6,9 GB per `8gb`, 14,6 GB per `12gb`/`16gb`, 19,3 GB per `24gb`
+- **Un download.** La prima scansione scarica i modelli per il tuo profilo: circa 3,8 GB per
+  `legacy`, 3,8 GB per `8gb`, 11,4 GB per `12gb`/`16gb`, 16,2 GB per `24gb`
   ([Dimensioni dei download](#dimensioni-dei-download)). Succede una sola volta.
 - **Nessuna configurazione per scansionare.** Facet crea il proprio database alla prima scansione.
 - **Sola lettura finché non imposti una password.** Per modificare (valutare, selezionare, album, persone), imposta
@@ -856,10 +856,9 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
 | U2-Net-P (sotto-modello di salienza di SAMP-Net) | 4,7 MB | come SAMP-Net |
 | BiRefNet_dynamic (salienza del soggetto) | 445 MB | tutti |
 | TOPIQ NR (modello estetico) | 181 MB | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA (estetica supplementare) | 873 MB | tutti |
-| TOPIQ NR-Face (qualità del volto supplementare) | 376 MB | tutti |
-| LIQE (qualità/distorsione supplementare) | 708 MB | tutti |
-| timm resnet50.a1_in1k (backbone PyIQA condiviso) | 102 MB | tutti |
+| TOPIQ IAA (estetica supplementare) | 508 MB | tutti |
+| TOPIQ NR-Face (qualità del volto supplementare) | 291 MB | tutti |
+| LIQE (qualità/distorsione supplementare) | 354 MB | tutti |
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **solo se serve** (`true`, un peso di categoria o la modalità commerciale); con `true` o in modalità commerciale anche `legacy` |
 
 1. Qwen2-VL-2B si carica solo se imposti `composition_model: "qwen2-vl-2b"` **e**
@@ -867,8 +866,8 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
    funziona solo su `legacy`/`8gb`: su `12gb`/`16gb`/`24gb` il single-pass ricade sul multi-pass,
    che non ha un pass Qwen2-VL.
 
-Totali per profilo (download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` con composizione Qwen2-VL 23,56 GB (solo modalità commerciale, vedi nota 1; Q-ReAlign compreso). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
+Totali per profilo (download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
+`24gb` 16,18 GB · `24gb` con composizione Qwen2-VL circa 11,3 GB (solo modalità commerciale, vedi nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign e i modelli per i volti commerciali). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
 Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
@@ -927,7 +926,7 @@ Ognuno sblocca una funzionalità; senza di esso la funzionalità viene saltata o
 
 | Pacchetto | Sblocca | Senza di esso |
 |---------|---------|-----------|
-| `watchdog` | Modalità watch (`--watch`); **non è in `requirements.txt`**, installa con `pip install .[watch]` | `--watch` non disponibile |
+| `watchdog` | La modalità watch (`--watch`) si accorge subito delle nuove foto; **non è in `requirements.txt`**, installa con `pip install .[watch]` | `--watch` si limita a elencare le cartelle ogni 10 minuti (`--watch-poll`) |
 | `pillow-heif` | Decodifica HEIF/HEIC | File HEIF/HEIC saltati |
 | `rawpy` | Decodifica RAW (CR2/CR3/NEF/ARW/…), già in `requirements.txt` | File RAW saltati |
 | `cuml`, `cupy` | Clustering dei volti su GPU (conda + CUDA) | Clustering su CPU tramite `hdbscan` (predefinito) |
@@ -960,7 +959,7 @@ VRAM** superiore, un pacchetto opzionale, oppure la **password di modifica** del
 | Clustering dei volti (HDBSCAN) | no (CPU) | qualsiasi | — | `cuml`/`cupy` (accelerazione GPU opzionale) |
 | Ricerca semantica | no | qualsiasi | — | `sqlite-vec` (ripiega su NumPy) |
 | Decodifica RAW / HEIF | no | qualsiasi | — | `rawpy` / `pillow-heif` |
-| Modalità watch (`--watch`) | no | qualsiasi | — | `watchdog` |
+| Modalità watch (`--watch`) | no | qualsiasi | — | `watchdog` (senza, elenca solo le cartelle) |
 | Estrazione GPS / esportazione darktable | no | qualsiasi | — | `exiftool` / `darktable-cli` |
 | Valutazioni, preferiti, modifiche a volti e persone, selezione | no | qualsiasi | edition | — |
 | Avvio delle scansioni dall'interfaccia web | no | qualsiasi | edition (utente singolo) / superadmin (multiutente) | — |

@@ -866,7 +866,7 @@ How RAW files are turned into pixels. Facet uses two profiles:
 |---------|---------|-------------|
 | `bright` | `1.62` | Fixed exposure gain for every demosaic (`1.0` = LibRaw's own level; `1.62` ≈ darktable's +0.7 EV) |
 | `prefer_embedded_preview` | `true` | Show the camera preview when there is one; `false` demosaics everything (slower, no camera tone curve) |
-| `preview_min_sensor_ratio` | `0.5` | Share of the sensor a preview must cover for `/image` to use it instead of demosaicing |
+| `preview_min_sensor_ratio` | `0.5` | Share of the sensor a preview must cover for `/image` and the 1920 px `/thumbnail` to use it instead of demosaicing; stored thumbnails ignore it. When a JPEG preview passes and a browser shows it like the picture Facet would encode, `/image` sends the camera's file unchanged, with its metadata; shared albums are always re-encoded |
 | `viewer_concurrency` | `3` | Max simultaneous RAW demosaics for the viewer's `/image` and `/thumbnail`, separate from `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Show bracketed frames with no correction (no preview, no `bright` gain); see [below](#bracketed-frames-render-uncorrected) |
 
@@ -889,7 +889,7 @@ Raising `bright` brightens every rendering. Exposure metrics move with it: re-ru
 A photo whose `sequence_kind` is `bracket` or `hdr_panorama` is shown with no camera preview and no `bright` gain. Both would clip the highlights you are judging in a bracket. A plain `panorama` is not affected.
 
 Where it applies:
-- `/image` (detail view, comparison loupe, culling loupe), rendered on the fly.
+- `/image` (detail view when enlarged, comparison loupe, culling loupe) and `/thumbnail?size=1920` (detail view at Fit), rendered on the fly.
 - Gallery tiles and the comparison grid, after `--refresh-thumbnails`.
 - `GET /api/download` with `type=original`.
 
@@ -911,7 +911,7 @@ Only two things update stored thumbnails:
 - **A rescan** rewrites the thumbnail and histogram, and always stamps `1`.
 - **`--refresh-thumbnails`** rewrites RAW thumbnails and stamps `1` or `2` from the current `sequence_kind`. It rebuilds every row, so re-run it after a `bright` change or a `--detect-sequences` pass.
 
-The detail view (`/image`) is always current; the gallery grid only changes after one of the two above.
+The detail view is always current; the gallery grid only changes after one of the two above.
 
 The gallery shows a dismissible banner counting photos still on the old rendering. It can lag up to an hour; `python database.py --refresh-stats` updates it at once.
 
@@ -1293,7 +1293,7 @@ InsightFace face detection settings.
 | `min_face_size` | `20` | Minimum face size in pixels (InsightFace only) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio for blink detection |
 | `min_faces_for_group` | `4` | Minimum faces to classify as group portrait (recomputed on `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Optional (not in the shipped file). Load InsightFace `landmark_3d_68` for head pose (yaw/pitch/roll); ~5MB, informational only |
+| `enable_3d_landmarks` | `false` | Optional (not in the shipped file). Load InsightFace `landmark_3d_68` for head pose (yaw/pitch/roll); ~144 MB, informational only |
 | `eyes_closed_max` | `4.0` | Eyes-open score (0–10) at or below which the culling darkroom flags a blink (face rings, eyes slider) |
 | `poor_expression_min` | `4.0` | Smile/expression score (0–10) below which the darkroom flags a weak expression |
 | `blendshapes.enabled` | `true` | Use MediaPipe blendshapes for `eyes_open_score` / `smile_score` when installed, else landmark geometry |
@@ -1438,7 +1438,7 @@ General tagging settings. The tagging model is configured per-profile in `models
 | `enabled` | `true` | Enable tagging |
 | `max_tags` | `5` | Maximum tags per photo |
 
-The text vectors of the tag vocabulary are kept in `pretrained_models/tag_vectors_*.pt` and reused by later scans on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version changes, or a file is damaged; deleting the files is safe.
+The text vectors of the tag vocabulary and of the moment and junk prompts are kept in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) and reused by later scans on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, prompts, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version changes, or a file is damaged; deleting the files is safe.
 
 
 **Note:** The CLIP/SigLIP tag threshold is `tag_threshold_percent` in the active profile's block: `models.clip` for `12gb`/`16gb`/`24gb`, `models.clip_legacy` for `legacy`/`8gb`. The old `similarity_threshold_percent` key is no longer read. If you customised it, copy the value to `tag_threshold_percent`; the config load and `python facet.py --doctor` flag the old key.
@@ -1674,7 +1674,7 @@ Web gallery display and behavior.
 | `tags_per_photo` | `4` | Tags shown on cards |
 | `card_width_px` | `168` | Card width |
 | `image_width_px` | `160` | Image width |
-| `image_jpeg_quality` | `96` | JPEG quality for RAW/HEIF conversion in `/api/download` and `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | JPEG quality for RAW/HEIF conversion in `/api/download` and `/image` (1–100). It does not apply when `/image` sends a RAW file's camera preview unchanged (see `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Minimum thumbnail size (px) |
 | `thumbnail_slider.max_px` | `400` | Maximum thumbnail size (px) |
 | `thumbnail_slider.default_px` | `168` | Default thumbnail size (px) |
@@ -1988,7 +1988,8 @@ Database performance settings.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1999,6 +2000,7 @@ Database performance settings.
 | `cache_size_mb` | `128` | SQLite cache size |
 | `wal_checkpoint_minutes` | `30` | Optional (not in the shipped file). Minutes between the viewer's background WAL checkpoints; `0` disables them |
 | `slow_request_ms` | `1000` | Log viewer API requests slower than this (WARNING, `SLOW` marker); `0` disables |
+| `viewer_model_idle_minutes` | `30` | Minutes without use after which the viewer drops a model it loaded for search, captions, critiques or the subject overlay, and frees its memory. Starting a scan from the viewer drops the unused ones at once. The next use loads the model again (a few seconds). `0` keeps every model loaded, also when a scan starts. With several `--workers`, each process holds its own models and a scan only frees those of the process that starts it |
 
 The periodic checkpoint (`PRAGMA wal_checkpoint(TRUNCATE)`) keeps the WAL file small on long-running installs; a checkpoint also runs on clean shutdown.
 

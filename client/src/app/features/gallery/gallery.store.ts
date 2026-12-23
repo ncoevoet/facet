@@ -294,6 +294,34 @@ const BATCH_ACTIVITY: Record<string, { kind: UserActivityKind; value: (extra: Re
 
 type FilterReadFamily = 'types' | 'options' | 'persons' | 'ranges';
 
+/** The lists of the open folder; a family that is missing shows the library list. */
+interface FolderLists {
+  prefix: string;
+  types?: TypeCount[];
+  cameras?: FilterOption[];
+  lenses?: FilterOption[];
+  tags?: FilterOption[];
+  persons?: PersonOption[];
+  patterns?: FilterOption[];
+  colorTemps?: FilterOption[];
+  hueBuckets?: FilterOption[];
+}
+
+const FOLDER_FAMILIES = ['types', 'cameras', 'lenses', 'tags', 'persons', 'patterns', 'colors'] as const;
+type FolderFamily = typeof FOLDER_FAMILIES[number];
+
+function toOptions(rows: [string, number][] | undefined): FilterOption[] {
+  return (rows ?? []).map(([value, count]) => ({ value, count }));
+}
+
+function toPersons(rows: [number, string | null, number][] | undefined): PersonOption[] {
+  return (rows ?? []).map(([id, name, face_count]) => ({ id, name, face_count }));
+}
+
+function toTypes(types: TypeCount[]): TypeCount[] {
+  return types.filter(t => t.id).sort((a, b) => b.count - a.count);
+}
+
 @Injectable({ providedIn: 'root' })
 export class GalleryStore {
   private api = inject(ApiService);
@@ -310,6 +338,9 @@ export class GalleryStore {
   private filterOptionsSeq = 0;
   private typeOptionsSeq = 0;
   private personOptionsSeq = 0;
+  private readonly folderSeqs = new Map<FolderFamily, number>();
+  /** The path prefix the folder lists were last asked for. */
+  private folderPrefix = '';
   private readonly filterFamilyScopes = new Map<FilterReadFamily, typeof this.filterReadScope>();
   private listingReadsActive = true;
   private listingViewParked = false;
@@ -926,6 +957,28 @@ export class GalleryStore {
   readonly colorTemps = signal<FilterOption[]>([]);
   readonly hueBuckets = signal<FilterOption[]>([]);
   readonly metricRanges = signal<Record<string, MetricDistribution>>({});
+
+  private readonly folderLists = signal<FolderLists | null>(null);
+  private readonly activeFolderLists = computed(() => {
+    const lists = this.folderLists();
+    return lists && lists.prefix === this.filters().path_prefix ? lists : null;
+  });
+  /** What the filter sidebar offers: the open folder's lists, else the library's. */
+  readonly shownTypes = computed(() => this.activeFolderLists()?.types ?? this.types());
+  readonly shownCameras = computed(() => this.activeFolderLists()?.cameras ?? this.cameras());
+  readonly shownLenses = computed(() => this.activeFolderLists()?.lenses ?? this.lenses());
+  readonly shownTags = computed(() => this.activeFolderLists()?.tags ?? this.tags());
+  readonly shownPersons = computed(() => this.activeFolderLists()?.persons ?? this.persons());
+  readonly shownPatterns = computed(() => this.activeFolderLists()?.patterns ?? this.patterns());
+  readonly shownColorTemps = computed(() => this.activeFolderLists()?.colorTemps ?? this.colorTemps());
+  readonly shownHueBuckets = computed(() => this.activeFolderLists()?.hueBuckets ?? this.hueBuckets());
+  /** Every person whose name is known: the library list is cut, so a folder can hold others. */
+  readonly knownPersons = computed(() => {
+    const library = this.persons();
+    const ids = new Set(library.map(p => p.id));
+    return [...library, ...(this.activeFolderLists()?.persons ?? []).filter(p => !ids.has(p.id))];
+  });
+
   /** The same ranges keyed by the photo field they describe, for placing one photo's value. */
   readonly metricRangesByColumn = computed(() => {
     const out: Record<string, MetricDistribution> = {};
@@ -1335,6 +1388,7 @@ export class GalleryStore {
       this.loadError.set(true);
     } finally {
       if (fresh()) {
+        this.syncFolderLists();
         // Timeline sees one settled reload, not its transient clear and repopulation.
         this.timelineMembershipRevision.update(value => value + 1);
         this.loading.set(false);
@@ -2029,6 +2083,7 @@ export class GalleryStore {
     this.types.set([]); this.cameras.set([]); this.lenses.set([]); this.tags.set([]);
     this.persons.set([]); this.patterns.set([]); this.colorTemps.set([]); this.hueBuckets.set([]);
     this.metricRanges.set({});
+    this.folderLists.set(null);
   }
 
   private needsFilterRefresh(family: FilterReadFamily): boolean {
@@ -2055,9 +2110,75 @@ export class GalleryStore {
     this.filterFamilyScopes.set('types', scope);
     try {
       const res = await this.fetchFilterOption<{types: TypeCount[]}>('/type_counts', { ...this.viewFilterParams() });
-      if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set(res.types.filter(t => t.id).sort((a, b) => b.count - a.count));
+      if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set(toTypes(res.types));
     } catch {
       if (this.currentFilterRead(scope) && seq === this.typeOptionsSeq) this.types.set([]);
+    }
+    await this.reloadFolderFamily('types');
+  }
+
+  /** Reload one folder list that is already shown, beside its library list. */
+  private async reloadFolderFamily(family: FolderFamily): Promise<void> {
+    if (this.folderListsShown()) await this.loadFolderLists([family]);
+  }
+
+  private folderListsShown(): boolean {
+    return !this.initializing() && this.activeFolderLists() !== null;
+  }
+
+  /** Follow a folder change once the first page of photos is in. While the gallery starts,
+   *  `loadFilterOptions` does it. */
+  private syncFolderLists(): void {
+    if (this.initializing() || !this.filterFamilyScopes.has('options')) return;
+    const prefix = this.filters().path_prefix;
+    if (prefix === this.folderPrefix) return;
+    void this.loadFolderLists();
+    // A person picked inside the folder can be outside the library list: ask for them by id.
+    const known = new Set(this.persons().map(p => String(p.id)));
+    if (!prefix && this.filters().person_id.split(',').some(id => id && !known.has(id))) void this.reloadPersonOptions();
+  }
+
+  /** Load the lists of the open folder, or drop them when no folder is open. */
+  private async loadFolderLists(families: readonly FolderFamily[] = FOLDER_FAMILIES): Promise<void> {
+    this.syncFilterReadScope();
+    const scope = this.filterReadScope, prefix = this.filters().path_prefix;
+    this.folderPrefix = prefix;
+    if (!prefix) {
+      this.folderLists.set(null);
+      return;
+    }
+    await Promise.all(families.map(async family => {
+      const seq = (this.folderSeqs.get(family) ?? 0) + 1;
+      this.folderSeqs.set(family, seq);
+      const lists = await this.fetchFolderFamily(family, prefix).catch(() => family === 'colors'
+        ? { colorTemps: undefined, hueBuckets: undefined } : { [family]: undefined });
+      if (!this.currentFilterRead(scope) || seq !== this.folderSeqs.get(family) || prefix !== this.folderPrefix) return;
+      this.folderLists.update(current => ({ ...(current?.prefix === prefix ? current : {}), ...lists, prefix }));
+    }));
+  }
+
+  private async fetchFolderFamily(family: FolderFamily, path_prefix: string): Promise<Partial<FolderLists>> {
+    const params = { path_prefix };
+    switch (family) {
+      case 'types': {
+        const res = await this.fetchFilterOption<{types: TypeCount[]}>('/type_counts', { ...this.viewFilterParams(), ...params });
+        return { types: toTypes(res.types) };
+      }
+      case 'persons': {
+        const ids = this.filters().person_id;
+        const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>(
+          '/filter_options/persons', ids ? { ...params, ids } : params);
+        return { persons: toPersons(res.persons) };
+      }
+      case 'colors': {
+        const res = await this.fetchFilterOption<{temps: [string, number][]; hue_buckets: [string, number][]}>(
+          '/filter_options/colors', params);
+        return { colorTemps: toOptions(res.temps), hueBuckets: toOptions(res.hue_buckets) };
+      }
+      default: {
+        const res = await this.fetchFilterOption<Record<string, [string, number][]>>(`/filter_options/${family}`, params);
+        return { [family]: toOptions(res[family]) };
+      }
     }
   }
 
@@ -2067,6 +2188,8 @@ export class GalleryStore {
     const scope = this.filterReadScope, seq = ++this.filterOptionsSeq, personSeq = ++this.personOptionsSeq;
     this.filterFamilyScopes.set('options', scope);
     this.filterFamilyScopes.set('persons', scope);
+    // loadTypeCounts reloads the types of a folder already shown.
+    const folder = this.loadFolderLists(this.folderListsShown() ? FOLDER_FAMILIES.filter(family => family !== 'types') : FOLDER_FAMILIES);
     const [camerasRes, lensesRes, tagsRes, personsRes, patternsRes, colorsRes] = await Promise.all([
       this.fetchFilterOption<{cameras: [string, number][]}>('/filter_options/cameras').catch(() => ({cameras: []})),
       this.fetchFilterOption<{lenses: [string, number][]}>('/filter_options/lenses').catch(() => ({lenses: []})),
@@ -2079,16 +2202,14 @@ export class GalleryStore {
       this.loadMetricRanges(),
     ]);
     if (!this.currentFilterRead(scope) || seq !== this.filterOptionsSeq) return;
-    this.cameras.set((camerasRes.cameras ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.lenses.set((lensesRes.lenses ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.tags.set((tagsRes.tags ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    if (personSeq === this.personOptionsSeq) this.persons.set(
-      (personsRes.persons ?? [])
-        .map(([id, name, face_count]: [number, string | null, number]) => ({id, name, face_count})),
-    );
-    this.patterns.set((patternsRes.patterns ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.colorTemps.set((colorsRes.temps ?? []).map(([value, count]: [string, number]) => ({value, count})));
-    this.hueBuckets.set((colorsRes.hue_buckets ?? []).map(([value, count]: [string, number]) => ({value, count})));
+    this.cameras.set(toOptions(camerasRes.cameras));
+    this.lenses.set(toOptions(lensesRes.lenses));
+    this.tags.set(toOptions(tagsRes.tags));
+    if (personSeq === this.personOptionsSeq) this.persons.set(toPersons(personsRes.persons));
+    this.patterns.set(toOptions(patternsRes.patterns));
+    this.colorTemps.set(toOptions(colorsRes.temps));
+    this.hueBuckets.set(toOptions(colorsRes.hue_buckets));
+    await folder;
   }
 
   /** Load the metric ranges unless they already are: a deep-linked photo page never ran the gallery's load. */
@@ -2116,13 +2237,14 @@ export class GalleryStore {
     this.syncFilterReadScope();
     const scope = this.filterReadScope, seq = ++this.personOptionsSeq;
     this.filterFamilyScopes.set('persons', scope);
+    const folder = this.reloadFolderFamily('persons');
+    const ids = this.filters().person_id;
     try {
-      const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>('/filter_options/persons');
-      if (!this.currentFilterRead(scope) || seq !== this.personOptionsSeq) return;
-      this.persons.set(
-        (res.persons ?? []).map(([id, name, face_count]: [number, string | null, number]) => ({id, name, face_count})),
-      );
+      const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>(
+        '/filter_options/persons', ids ? { ids } : undefined);
+      if (this.currentFilterRead(scope) && seq === this.personOptionsSeq) this.persons.set(toPersons(res.persons));
     } catch { /* keep existing list */ }
+    await folder;
   }
 
   private readonly logicalReviews = inject(LogicalReviewService);
@@ -2932,6 +3054,8 @@ export class GalleryStore {
       const newPerson: PersonOption = { id: res.id, name: res.name, face_count: res.face_count };
       this.personOptionsSeq++;
       this.persons.update(list => [newPerson, ...list]);
+      this.folderSeqs.set('persons', (this.folderSeqs.get('persons') ?? 0) + 1);
+      this.folderLists.update(lists => lists?.persons ? { ...lists, persons: [newPerson, ...lists.persons] } : lists);
       if (photoPath && faceIds.length > 0) {
         this.photos.update(photos =>
           photos.map(p => {

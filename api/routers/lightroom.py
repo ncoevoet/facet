@@ -28,7 +28,7 @@ from pydantic import BaseModel
 from api.auth import CurrentUser, require_edition
 from api.config import get_xmp_export_config, invalidate_stats_cache
 from api.database import get_db
-from api.db_helpers import get_visibility_clause, select_in_chunks
+from api.db_helpers import get_visibility_clause
 from api.routers.export import (
     _PathsOrFiltersRequest,
     _selected_paths,
@@ -36,6 +36,7 @@ from api.routers.export import (
     _visible_photo_paths,
 )
 from db import DEFAULT_DB_PATH
+from db.connection import select_in_chunks
 from processing.lightroom_sync import (
     InvalidLightroomStateFile,
     import_lightroom_state,

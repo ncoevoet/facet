@@ -30,9 +30,10 @@ from pydantic import BaseModel, Field
 from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG
 from api.database import get_db
-from api.db_helpers import get_visibility_clause, normalized_face_box, select_in_chunks
+from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.models.media import MediaFaceMarkersResponse
 from api.subject_bbox import parse_subject_bbox
+from db.connection import select_in_chunks
 from db.schema import person_not_hidden_clause
 from db.thumbnails import thumbnail_sql
 
@@ -53,11 +54,12 @@ def _render_overlay(thumbnail: bytes) -> bytes:
     bytes, so a re-scanned thumbnail naturally produces a fresh cache entry.
     """
     pil = Image.open(io.BytesIO(thumbnail)).convert("RGB")
-    from api.model_cache import accelerator_lock, get_or_load_saliency_scorer
+    from api.model_cache import accelerator_lock, get_or_load_saliency_scorer, saliency_model
 
-    scorer = get_or_load_saliency_scorer()
-    with accelerator_lock(scorer.device):
-        soft = scorer.get_saliency_soft(pil)  # HxW float 0..1
+    with saliency_model.use():
+        scorer = get_or_load_saliency_scorer()
+        with accelerator_lock(scorer.device):
+            soft = scorer.get_saliency_soft(pil)  # HxW float 0..1
     heat = (np.clip(soft, 0.0, 1.0) * 255).astype(np.uint8)
     colored = cv2.applyColorMap(heat, cv2.COLORMAP_JET)  # BGR
     bgra = np.dstack([colored, heat])  # alpha = saliency -> background transparent

@@ -51,6 +51,7 @@ import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { privateImageSessionKey, resetPrivateImageSession } from '../../shared/utils/private-image-session';
 import { makePhoto } from '../../../testing/photo.fixture';
+import { showLibraryLists } from '../../../testing/library-lists';
 
 @Component({ template: 'Photo route' })
 class MenuPhotoRoute {}
@@ -249,6 +250,7 @@ describe('GalleryComponent', () => {
       gpsLocationName: signal(''),
       viewFilterParams: signal({}),
     };
+    showLibraryLists(mockStore);
 
     mockApi = {
       thumbnailUrl: vi.fn((path: string) => `/thumbnail?path=${path}`),
@@ -405,6 +407,24 @@ describe('GalleryComponent', () => {
     expect(header.textContent).not.toContain('4 photos');
     expect(header.querySelector('[role="status"]')).toBe(status);
     expect(status?.textContent).toContain('2 photos');
+    fixture.destroy();
+  });
+
+  // Eager, it was checked after every event of the page, and every mounted card with it.
+  it('is redrawn for a signal, not for a change nothing announces', () => {
+    let matching = 4;
+    mockStore.photoTotal = () => matching;
+    mockStore.total.set(2);
+    const fixture = TestBed.createComponent(GalleryComponent);
+    fixture.detectChanges();
+    const status = () => fixture.nativeElement.querySelector('[data-collection-header] [role="status"]').textContent;
+    const shown = status();
+    matching = 2;
+    fixture.detectChanges();
+    expect(status()).toBe(shown);
+    mockStore.pinnedPaths.set(['/a.jpg']);
+    fixture.detectChanges();
+    expect(status()).not.toBe(shown);
     fixture.destroy();
   });
 

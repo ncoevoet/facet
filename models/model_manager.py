@@ -12,6 +12,7 @@ from typing import Dict, List
 
 import licensing
 from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 from utils.pil_preprocessing import keep_channels_last
 from utils.prepare_ahead import note_error
 from utils.system_memory import BYTES_PER_GB
@@ -70,7 +71,7 @@ def build_face_analyzer(config, device):
         min_confidence=face_settings.get('min_confidence_percent', 70) / 100,
         min_face_size=face_settings.get('min_face_size', 30),
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 80),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
         blink_ear_threshold=face_settings.get('blink_ear_threshold', 0.21),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_3d_landmarks=face_settings.get('enable_3d_landmarks', False),
@@ -99,7 +100,7 @@ def build_permissive_face_analyzer(config):
     return PermissiveFaceAnalyzer(
         'cpu',
         thumbnail_size=face_proc_settings.get('face_thumbnail_size', 128),
-        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', 80),
+        thumbnail_quality=face_proc_settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
         min_faces_for_group=face_settings.get('min_faces_for_group', 4),
         enable_blendshapes=blendshape_settings.get('enabled', True),
         blendshape_min_crop=blendshape_settings.get('min_crop_size', 192),
@@ -711,8 +712,8 @@ class ModelManager:
         """Modules a wrapper's ``model.model`` holds outside its module tree.
 
         pyiqa's face-quality net keeps a facexlib ``FaceRestoreHelper`` as a
-        plain attribute, so its detector and parser (~0.19 GiB) are not
-        children of ``model.model`` and ``.cpu()`` / ``.to()`` on it skip them.
+        plain attribute, so its detector (~0.1 GiB) is not a child of
+        ``model.model`` and ``.cpu()`` / ``.to()`` on that skip it.
         Looks one holder deep into ``model.model.net``; a wrapper without a
         net yields nothing.
         """

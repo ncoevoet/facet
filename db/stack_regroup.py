@@ -6,11 +6,11 @@ import sqlite3
 import uuid
 
 from db import organization_history as history, stacks
+from db.connection import select_in_chunks
 
 
 def _load_membership(conn, owner, selected_paths):
     """Map each selected, already-stacked path to its stack id; refuse orphan members."""
-    from api.db_helpers import select_in_chunks
     membership = {}
     for path, stack_id in select_in_chunks(
             conn, '''SELECT m.photo_path,s.id
@@ -30,7 +30,6 @@ def _authorize_sources(conn, source_ids, visibility_sql, visibility_params):
     IDs are globally unique; matching parent/member owners retains that authorization
     without rebinding owner, leaving one ID slot even with 998 visibility bindings.
     """
-    from api.db_helpers import select_in_chunks
     total = 0
     for count, permitted in select_in_chunks(
             conn, f'''SELECT COUNT(*),

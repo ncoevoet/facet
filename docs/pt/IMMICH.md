@@ -108,7 +108,7 @@ Nenhum arquivo é duplicado em disco.
 
 > **Aviso:** monte somente leitura, no container do Facet, uma pasta que outra ferramenta sincroniza (Syncthing, icloudpd, Lightroom). O Facet pode gravar sidecars XMP ao lado das fotos, e um sidecar gravado ali se espalha por todas as máquinas que sincronizam a pasta.
 
-Você também pode fazer upload para o Immich normalmente (backup automático do celular, envio pela web) e apontar o Facet para o diretório de upload do Immich. Só os prefixos mudam. Reexecute o escaneamento do Facet depois dos uploads, ou use `--watch`.
+Você também pode fazer upload para o Immich normalmente (backup automático do celular, envio pela web) e apontar o Facet para o diretório de upload do Immich. Só os prefixos mudam. Reexecute o escaneamento do Facet depois dos uploads, ou use `--watch`: ele encontra em até 10 minutos as fotos gravadas por outra máquina (`--watch-poll`).
 
 ## Passo 2 — criar uma chave de API
 

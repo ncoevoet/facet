@@ -397,7 +397,7 @@ O indicador de posição na imagem identifica a coleção. As secções expansí
 
 No telefone, o nome ocupa uma linha de largura total, com até duas linhas de texto. Nomes muito longos mantêm o início e o sufixo distintivo. A leitura estreita mantém visível o tipo de imagem; dimensões sem espaço continuam disponíveis para leitores de ecrã. Carregamento e erros permanecem visíveis. Favoritos, zoom e ícones do cabeçalho têm alvos de pelo menos 44 píxeis com ponteiros grosseiros.
 
-Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
+Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Ajustada, a página mostra uma renderização de até 1920 px; a imagem em tamanho real carrega ao ampliar, ou logo num ecrã que consegue mostrar mais píxeis e para um GIF, WebP ou AVIF, que pode ser animado. Num ecrã HDR, a imagem em tamanho real de um JPEG substitui a renderização assim que carrega. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
 
 A inspeção ampliada reserva os arrastos táteis para deslocar a imagem; Ajustar restaura o deslocamento da página. Os limites seguem a imagem ajustada em cada direção para alcançar todos os bordos com grande ampliação e respeitar os limites ao reduzir. Legendas e nomes longos quebram dentro do painel.
 
@@ -908,7 +908,7 @@ Navegue por diretório em `/folders`.
 
 A seção **Pasta** da barra lateral de filtros tem **Escolher pasta…**, um seletor que percorre a árvore. Aplicá-lo restringe a galeria a essa pasta **e às suas subpastas**. Aparece como chip, combina com outros filtros, sobrevive a um recarregamento (parâmetro de URL `path_prefix`) e é salvo em álbuns inteligentes.
 
-Ele restringe apenas a grade de fotos. As listas suspensas da barra lateral, as contagens por tipo, as estatísticas, a linha do tempo, o mapa e a busca continuam em toda a biblioteca.
+Ele restringe a grade de fotos, as contagens por tipo e as listas de câmeras, lentes, tags, pessoas, padrões de composição e cores da barra lateral, que passam a mostrar o que a pasta contém. Os números das listas contam todas as fotos da pasta, antes das opções de ocultar, como os da biblioteca; as contagens por tipo seguem as opções de ocultar. Uma pessoa é oferecida quando você pode ver fotos suficientes dela em toda a biblioteca (`min_photos_for_person`) e pelo menos uma está na pasta. As estatísticas, a linha do tempo, o mapa, a busca e os controles deslizantes continuam em toda a biblioteca.
 
 ## Diálogo de Filtro por GPS
 
@@ -1410,7 +1410,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois.
+`201 Created` (ou `204 No Content` ao sobrescrever) significa que o arquivo chegou ao diretório de entrada; o `--watch` o pontua logo depois. Sem o `watchdog`, como na imagem Docker, ou com o visualizador em outra máquina, o `--watch` o encontra na próxima vez que lista as pastas, em até 10 minutos ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuração
 
@@ -1551,7 +1551,7 @@ A referência da API HTTP está em [API.md](../API.md). A documentação interat
 
 O Facet varre JPEG XL (`.jxl`) com a dependência principal `imagecodecs`, incluída nas instalações padrão e no Docker. Nenhum pacote extra é necessário; as varreduras ignoram `.jxl` apenas se esse codec não estiver disponível.
 
-- **Visualização.** Os navegadores que aceitam `image/jxl` recebem o arquivo original; os demais recebem um JPEG. As miniaturas da galeria são JPEGs.
+- **Visualização.** Para a imagem em tamanho real, os navegadores que aceitam `image/jxl` recebem o arquivo original; os demais recebem um JPEG. As miniaturas da galeria e a imagem ajustada da página da foto são JPEGs.
 - **Metadados.** Os originais permanecem `.jxl`. As edições de revisão vão para sidecars, não para dentro do arquivo.
 - **Animações.** Só o primeiro quadro é usado.
 - **Cor.** Um JXL que reconstrói um JPEG mantém o seu perfil ICC e as pré-visualizações são convertidas para sRGB. Para JXL nativo, o perfil de cor incorporado não está disponível, então as pontuações e pré-visualizações de arquivos de gama ampla ou HDR podem não ter exatidão de cor. Os downloads de originais mantêm a profundidade de bits e o perfil.

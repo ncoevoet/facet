@@ -200,7 +200,7 @@ notarisée, donc macOS bloque une copie téléchargée : ouvrez-la une fois, pui
 même** dans Réglages Système, Confidentialité et sécurité. Une fenêtre vous guide ensuite dans
 l'installation. Elle télécharge les paquets dont Facet a besoin (environ 450 Mo, 1,5 Go une fois
 installés), demande vos dossiers de photos et vérifie le GPU. Le premier scan télécharge aussi les
-modèles, de 5 à 20 Go selon la mémoire du Mac.
+modèles, de 4 à 16 Go selon la mémoire du Mac.
 
 | Dossier | Contenu |
 |---|---|
@@ -325,8 +325,8 @@ Docker fonctionne aussi sous Windows ; pour une carte NVIDIA, suivez le [guide W
 
 ## Premier lancement : à quoi s'attendre
 
-- **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 4,7 Go pour
-  `legacy`, 6,9 Go pour `8gb`, 14,6 Go pour `12gb`/`16gb`, 19,3 Go pour `24gb`
+- **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 3,8 Go pour
+  `legacy`, 3,8 Go pour `8gb`, 11,4 Go pour `12gb`/`16gb`, 16,2 Go pour `24gb`
   ([Tailles de téléchargement](#tailles-de-téléchargement)). Cela n'arrive qu'une fois.
 - **Aucune configuration pour scanner.** Facet crée sa base de données au premier scan.
 - **Lecture seule tant que vous n'avez pas défini de mot de passe.** Pour modifier (noter, trier, albums, personnes), définissez
@@ -858,10 +858,9 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
 | U2-Net-P (sous-modèle de saillance de SAMP-Net) | 4,7 Mo | comme SAMP-Net |
 | BiRefNet_dynamic (saillance du sujet) | 445 Mo | tous |
 | TOPIQ NR (modèle esthétique) | 181 Mo | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA (esthétique complémentaire) | 873 Mo | tous |
-| TOPIQ NR-Face (qualité des visages complémentaire) | 376 Mo | tous |
-| LIQE (qualité/distorsion complémentaire) | 708 Mo | tous |
-| timm resnet50.a1_in1k (backbone PyIQA partagé) | 102 Mo | tous |
+| TOPIQ IAA (esthétique complémentaire) | 508 Mo | tous |
+| TOPIQ NR-Face (qualité des visages complémentaire) | 291 Mo | tous |
+| LIQE (qualité/distorsion complémentaire) | 354 Mo | tous |
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2,235 Go | `8gb`/`12gb`/`16gb`/`24gb`, **seulement si nécessaire** (`true`, un poids de catégorie ou le mode commercial) ; aussi `legacy` avec `true` ou en mode commercial |
 
 1. Qwen2-VL-2B ne se charge que si vous définissez `composition_model: "qwen2-vl-2b"` **et**
@@ -869,8 +868,8 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
    cela ne fonctionne que sur `legacy`/`8gb` : sur `12gb`/`16gb`/`24gb`, le single-pass bascule en multi-pass,
    qui n'a pas de passe Qwen2-VL.
 
-Totaux par profil (téléchargement) : `legacy` 4,69 Go · `8gb` 4,69 Go · `12gb`/`16gb` 12,31 Go ·
-`24gb` 17,09 Go · `24gb` avec la composition Qwen2-VL 23,56 Go (mode commercial uniquement, voir la note 1 ; Q-ReAlign compris). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
+Totaux par profil (téléchargement) : `legacy` 3,79 Go · `8gb` 3,79 Go · `12gb`/`16gb` 11,41 Go ·
+`24gb` 16,18 Go · `24gb` avec la composition Qwen2-VL environ 11,3 Go (mode commercial uniquement, voir la note 1 ; SigLIP 2, Qwen2-VL, Q-ReAlign et les modèles de visages commerciaux). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
 Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
 `latest-cuda` 13,1 Go, `latest-cuda-legacy` 13,8 Go
@@ -929,7 +928,7 @@ Chacun débloque une fonctionnalité ; sans lui, la fonctionnalité est ignoré
 
 | Paquet | Débloque | Sans lui |
 |---------|---------|-----------|
-| `watchdog` | Mode surveillance (`--watch`) ; **absent de `requirements.txt`**, à installer avec `pip install .[watch]` | `--watch` indisponible |
+| `watchdog` | Le mode surveillance (`--watch`) remarque aussitôt les nouvelles photos ; **absent de `requirements.txt`**, à installer avec `pip install .[watch]` | `--watch` liste seulement les dossiers toutes les 10 minutes (`--watch-poll`) |
 | `pillow-heif` | Décodage HEIF/HEIC | Les fichiers HEIF/HEIC sont ignorés |
 | `rawpy` | Décodage RAW (CR2/CR3/NEF/ARW/…), déjà dans `requirements.txt` | Les fichiers RAW sont ignorés |
 | `cuml`, `cupy` | Regroupement de visages sur GPU (conda + CUDA) | Regroupement sur CPU via `hdbscan` (par défaut) |
@@ -962,7 +961,7 @@ utilisées dans la documentation :
 | Regroupement de visages (HDBSCAN) | non (CPU) | tout | — | `cuml`/`cupy` (accélération GPU optionnelle) |
 | Recherche sémantique | non | tout | — | `sqlite-vec` (repli sur NumPy) |
 | Décodage RAW / HEIF | non | tout | — | `rawpy` / `pillow-heif` |
-| Mode surveillance (`--watch`) | non | tout | — | `watchdog` |
+| Mode surveillance (`--watch`) | non | tout | — | `watchdog` (sinon, liste seulement les dossiers) |
 | Extraction GPS / export darktable | non | tout | — | `exiftool` / `darktable-cli` |
 | Notes, favoris, édition des visages et personnes, tri | non | tout | edition | — |
 | Déclencher des analyses depuis l'interface web | non | tout | edition (mono-utilisateur) / superadmin (multi-utilisateurs) | — |

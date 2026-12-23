@@ -867,7 +867,7 @@ Cómo se convierten los archivos RAW en píxeles. Facet usa dos perfiles:
 |--------|-----------------|-------------|
 | `bright` | `1.62` | Ganancia de exposición fija para cada demosaicado (`1.0` = el nivel propio de LibRaw; `1.62` ≈ el +0,7 EV de darktable) |
 | `prefer_embedded_preview` | `true` | Muestra la vista previa de la cámara cuando existe una; `false` demosaica todo (más lento, sin la curva tonal de la cámara) |
-| `preview_min_sensor_ratio` | `0.5` | Parte del sensor que debe cubrir una vista previa para que `/image` la use en lugar de demosaicar |
+| `preview_min_sensor_ratio` | `0.5` | Parte del sensor que debe cubrir una vista previa para que `/image` y el `/thumbnail` de 1920 px la usen en lugar de demosaicar; las miniaturas guardadas la ignoran. Cuando una vista previa JPEG lo cumple y un navegador la muestra como la imagen que Facet codificaría, `/image` envía el archivo de la cámara sin cambios, con sus metadatos; los álbumes compartidos siempre se recodifican |
 | `viewer_concurrency` | `3` | Máximo de demosaicados RAW simultáneos para `/image` y `/thumbnail` del visor, separado de `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Muestra las tomas de un horquillado sin corrección (sin vista previa, sin ganancia `bright`); ver [más abajo](#las-tomas-de-un-horquillado-se-representan-sin-corrección) |
 
@@ -890,7 +890,7 @@ Aumentar `bright` ilumina cada renderizado. Las métricas de exposición se muev
 Una foto cuyo `sequence_kind` es `bracket` o `hdr_panorama` se muestra sin vista previa de la cámara y sin ganancia `bright`. Ambas recortarían las altas luces que estás juzgando en un horquillado. Un `panorama` corriente no se ve afectado.
 
 Dónde se aplica:
-- `/image` (vista de detalle, lupa de comparación, lupa de descarte), renderizado al vuelo.
+- `/image` (vista de detalle ampliada, lupa de comparación, lupa de descarte) y `/thumbnail?size=1920` (vista de detalle ajustada), renderizados al vuelo.
 - Las tarjetas de galería y la cuadrícula de comparación, tras `--refresh-thumbnails`.
 - `GET /api/download` con `type=original`.
 
@@ -912,7 +912,7 @@ Solo dos cosas actualizan las miniaturas almacenadas:
 - **Un nuevo escaneo** reescribe la miniatura y el histograma, y siempre marca `1`.
 - **`--refresh-thumbnails`** reescribe las miniaturas RAW y marca `1` o `2` según el `sequence_kind` actual. Reconstruye todas las filas, así que vuelve a ejecutarlo tras un cambio de `bright` o un paso de `--detect-sequences`.
 
-La vista de detalle (`/image`) siempre está al día; la cuadrícula de la galería solo cambia tras una de las dos anteriores.
+La vista de detalle siempre está al día; la cuadrícula de la galería solo cambia tras una de las dos anteriores.
 
 La galería muestra un banner descartable que cuenta las fotos que siguen en el renderizado antiguo. Puede ir con hasta una hora de retraso; `python database.py --refresh-stats` lo actualiza de inmediato.
 
@@ -1296,7 +1296,7 @@ Ajustes de detección de rostros de InsightFace.
 | `min_face_size` | `20` | Tamaño mínimo del rostro en píxeles (solo InsightFace) |
 | `blink_ear_threshold` | `0.28` | Relación de aspecto del ojo (EAR) para la detección de parpadeos |
 | `min_faces_for_group` | `4` | Rostros mínimos para clasificar como retrato de grupo (recalculado con `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Opcional (ausente en el archivo incluido). Carga `landmark_3d_68` de InsightFace para la pose de la cabeza (yaw/pitch/roll); ~5MB, solo informativo |
+| `enable_3d_landmarks` | `false` | Opcional (ausente en el archivo incluido). Carga `landmark_3d_68` de InsightFace para la pose de la cabeza (yaw/pitch/roll); ~144 MB, solo informativo |
 | `eyes_closed_max` | `4.0` | Puntuación de ojos abiertos (0–10) igual o inferior a la cual el estudio de descarte marca un parpadeo (anillos de cara, control deslizante de ojos) |
 | `poor_expression_min` | `4.0` | Puntuación de sonrisa/expresión (0–10) por debajo de la cual el estudio marca una expresión débil |
 | `blendshapes.enabled` | `true` | Usa los blendshapes de MediaPipe para `eyes_open_score` / `smile_score` cuando está instalado; si no, la geometría de puntos de referencia |
@@ -1441,7 +1441,7 @@ Ajustes generales de etiquetado. El modelo de etiquetado se configura por perfil
 | `enabled` | `true` | Activar el etiquetado |
 | `max_tags` | `5` | Máximo de etiquetas por foto |
 
-Los vectores de texto del vocabulario de etiquetas se guardan en `pretrained_models/tag_vectors_*.pt` y los reutilizan los escaneos posteriores en la CPU y en las GPU CUDA (no en Apple MPS). Facet los vuelve a calcular cuando cambian el vocabulario, el tokenizador, el modelo, el tipo de dispositivo o la versión de `torch`, `open_clip` o `transformers`, o si un archivo está dañado; se pueden borrar sin riesgo.
+Los vectores de texto del vocabulario de etiquetas y de los prompts de los momentos narrativos y de la limpieza de basura se guardan en `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) y los reutilizan los escaneos posteriores en la CPU y en las GPU CUDA (no en Apple MPS). Facet los vuelve a calcular cuando cambian el vocabulario, los prompts, el tokenizador, el modelo, el tipo de dispositivo o la versión de `torch`, `open_clip` o `transformers`, o si un archivo está dañado; se pueden borrar sin riesgo.
 
 **Nota:** El umbral de etiquetas de CLIP/SigLIP es `tag_threshold_percent` en el bloque del perfil activo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. La antigua clave `similarity_threshold_percent` ya no se lee. Si la habías personalizado, copia el valor a `tag_threshold_percent`; la carga de la configuración y `python facet.py --doctor` señalan la clave antigua.
 
@@ -1676,7 +1676,7 @@ Visualización y comportamiento de la galería web.
 | `tags_per_photo` | `4` | Etiquetas mostradas en las tarjetas |
 | `card_width_px` | `168` | Ancho de la tarjeta |
 | `image_width_px` | `160` | Ancho de la imagen |
-| `image_jpeg_quality` | `96` | Calidad JPEG para la conversión RAW/HEIF en `/api/download` y `/api/image` (1-100) |
+| `image_jpeg_quality` | `96` | Calidad JPEG para la conversión RAW/HEIF en `/api/download` y `/image` (1-100). No se aplica cuando `/image` envía sin cambios la vista previa de cámara de un archivo RAW (consulte `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Tamaño mínimo de miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Tamaño máximo de miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Tamaño de miniatura por defecto (px) |
@@ -1990,7 +1990,8 @@ Ajustes de rendimiento de la base de datos.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -2001,6 +2002,7 @@ Ajustes de rendimiento de la base de datos.
 | `cache_size_mb` | `128` | Tamaño de la caché de SQLite |
 | `wal_checkpoint_minutes` | `30` | Opcional (ausente en el archivo incluido). Minutos entre los checkpoints WAL en segundo plano del visor; `0` los desactiva |
 | `slow_request_ms` | `1000` | Registra las solicitudes de la API del visor más lentas que esto (WARNING, marcador `SLOW`); `0` lo desactiva |
+| `viewer_model_idle_minutes` | `30` | Minutos sin uso tras los cuales el visor descarta un modelo cargado para la búsqueda, las descripciones, las críticas o la capa del sujeto, y libera su memoria. Iniciar un escaneo desde el visor descarta de inmediato los que no se usan. El siguiente uso vuelve a cargar el modelo (unos segundos). `0` mantiene todos los modelos cargados, también al iniciar un escaneo. Con varios `--workers`, cada proceso tiene sus propios modelos y un escaneo solo libera los del proceso que lo inicia |
 
 El checkpoint periódico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantiene pequeño el archivo WAL en instalaciones de larga duración; también se ejecuta un checkpoint en un cierre limpio.
 

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._insightface_fake import install_fake_insightface
+
 REPO = Path(__file__).resolve().parent.parent
 
 # Runs in a clean interpreter: reports the variables as they are when the entry
@@ -86,27 +88,28 @@ def calls(monkeypatch):
     ort.InferenceSession = object
 
     class FaceAnalysis:
-        def __init__(self, **kwargs):
+        def __init__(self, allowed_modules, **kwargs):
             log.append("session")
-            self.models = {}
+            self.models = dict.fromkeys(allowed_modules)
 
         def prepare(self, **kwargs):
             pass
 
-    app = types.ModuleType("insightface.app")
-    app.FaceAnalysis = FaceAnalysis
+    install_fake_insightface(monkeypatch, FaceAnalysis)
     monkeypatch.setitem(sys.modules, "onnxruntime", ort)
-    monkeypatch.setitem(sys.modules, "insightface", types.ModuleType("insightface"))
-    monkeypatch.setitem(sys.modules, "insightface.app", app)
     return log
 
 
-def test_face_analyzer_switches_off_before_its_sessions(calls):
+def test_face_analyzer_switches_off_before_its_sessions(calls, monkeypatch):
     from analyzers.face import FaceAnalyzer
+    from utils import fast_load
+
+    monkeypatch.setattr(fast_load, "_told_changed", set())
 
     FaceAnalyzer(device="cpu", enable_blendshapes=False)
 
     assert calls == ["switch", "session"]
+    assert fast_load._told_changed == set()
 
 
 def test_doctor_switches_off_as_it_imports_onnxruntime(calls):
@@ -132,17 +135,18 @@ def test_every_session_creator_calls_the_switch_first():
     creators = {}
     for path in files:
         source = path.read_text(encoding="utf-8")
-        positions = [source.find(c) for c in ("= FaceAnalysis(", "ort.InferenceSession(", "= InferenceSession(")]
+        positions = [source.find(c) for c in ("FaceAnalysis(", "ort.InferenceSession(", "= InferenceSession(")]
         if any(p >= 0 for p in positions):
             creators[path.relative_to(REPO).as_posix()] = (source, min(p for p in positions if p >= 0))
 
-    assert set(creators) == {"analyzers/face.py", "diagnostics.py", "optimization/model_eval.py"}
+    assert set(creators) == {"diagnostics.py", "utils/fast_load.py"}
     # diagnostics.py gets its module from _import_onnxruntime, which the test above covers.
     del creators["diagnostics.py"]
     for name, (source, position) in creators.items():
         assert "    disable_onnxruntime_telemetry()\n" in source[:position], name
 
 
+@pytest.mark.cross_file
 def test_angular_cli_analytics_is_off():
     config = json.loads((REPO / "client" / "angular.json").read_text(encoding="utf-8"))
 

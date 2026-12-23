@@ -349,7 +349,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Ambos comandos usan procesamiento en paralelo para mayor velocidad. La extracción de rostros y la regeneración de miniaturas guardan sus resultados por lotes. Un error de escritura en la base de datos detiene el trabajo y revierte el lote que falló, mientras que los lotes ya confirmados permanecen en la biblioteca. Para reanudar, vuelve a ejecutar `--extract-faces-gpu-incremental` si era una extracción o `--refill-face-thumbnails-incremental` si eran miniaturas.
+Ambos comandos usan procesamiento en paralelo para mayor velocidad. La extracción de rostros y la regeneración de miniaturas guardan sus resultados por lotes. Un error de escritura en la base de datos detiene el trabajo y revierte el lote que falló, mientras que los lotes ya confirmados permanecen en la biblioteca. Para reanudar, vuelve a ejecutar `--extract-faces-gpu-incremental` si era una extracción o `--refill-face-thumbnails-incremental` si faltan miniaturas. `--refill-face-thumbnails-force` vuelve a empezar desde el principio; un rostro cuya foto no se puede leer conserva su miniatura actual. Un archivo RAW claramente más pequeño que al escanearlo, por ejemplo una copia a medias, cuenta como ilegible.
 
 ## Esquema de la base de datos
 

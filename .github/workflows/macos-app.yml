@@ -52,6 +52,13 @@ jobs:
           # The build label names the PR head, not the merge commit the checkout packages.
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: macos/build-app.sh
+      # Before the next step, so nothing installed for the tests can touch the uploaded image.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: facet-macos-app
+          path: macos/out/*.dmg
+          if-no-files-found: error
+          retention-days: 14
       - name: Set up the app from scratch
         # What the first-run window does: install the lock (every file hash-checked), build the
         # library, check the GPU. Then the helper's tests, in the environment it just built.
@@ -63,17 +70,11 @@ jobs:
           export FACET_HOME="$RUNNER_TEMP/facet-home"
           "$resources/python/bin/python3" -I "$resources/app/macos/facet_mac.py" setup | tail -3
           "$resources/python/bin/python3" -I "$resources/app/macos/facet_mac.py" ready
-          # The app does without pytest, so it is added here, at the version the other builds test.
-          "$resources/bin/uv" pip install --quiet --python "$FACET_HOME/venv/bin/python" -c requirements.lock.txt pytest
+          # The app does without pytest, so it is added here.
+          "$resources/bin/uv" pip install --quiet --python "$FACET_HOME/venv/bin/python" pytest==9.2.0 iniconfig==2.3.1 pluggy==1.7.0
           "$FACET_HOME/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_macos_helper.py
           # Spotlight or a test process can hold the volume a moment longer ("Resource busy").
           hdiutil detach "$mount" || { sleep 5; hdiutil detach -force "$mount"; }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: facet-macos-app
-          path: macos/out/*.dmg
-          if-no-files-found: error
-          retention-days: 14
 
   release:
     name: Attach the disk image to the release

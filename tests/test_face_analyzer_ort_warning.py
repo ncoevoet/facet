@@ -15,6 +15,8 @@ import pytest
 
 from analyzers import face as face_module
 from analyzers.face import FaceAnalyzer
+from tests._insightface_fake import install_fake_insightface
+from utils import fast_load
 
 CPU_ONLY = ['CPUExecutionProvider']
 CUDA_FIRST = ['CUDAExecutionProvider', 'CPUExecutionProvider']
@@ -22,24 +24,19 @@ REPAIR_COMMAND = 'pip uninstall -y onnxruntime onnxruntime-gpu && pip install "o
 
 
 class _FakeModel:
-    def __init__(self, providers):
-        self.session = types.SimpleNamespace(get_providers=lambda: list(providers))
+    def __init__(self, providers, probed):
+        self.session = types.SimpleNamespace(get_providers=lambda: probed.append('providers') or list(providers))
 
 
-def _fake_face_analysis(session_providers, accessed):
-    """A FaceAnalysis stand-in whose models report ``session_providers``; reads of ``models`` are recorded."""
+def _fake_face_analysis(session_providers, probed):
+    """A FaceAnalysis stand-in whose models report ``session_providers``; each probe of a session is recorded."""
 
     class FakeFaceAnalysis:
-        def __init__(self, **kwargs):
-            pass
+        def __init__(self, allowed_modules, **kwargs):
+            self.models = {task: _FakeModel(session_providers, probed) for task in allowed_modules}
 
         def prepare(self, **kwargs):
             pass
-
-        @property
-        def models(self):
-            accessed.append('models')
-            return {'detection': _FakeModel(session_providers), 'recognition': _FakeModel(session_providers)}
 
     return FakeFaceAnalysis
 
@@ -56,14 +53,9 @@ class _NoModelsFaceAnalysis:
 
 def _install_fakes(monkeypatch, face_analysis, torch_cuda='12.6', ort_cuda='12.6'):
     """``ort_cuda=None`` fakes a CPU wheel (no ``cuda_version``); ``'absent'`` removes onnxruntime."""
-    insightface = types.ModuleType('insightface')
-    app = types.ModuleType('insightface.app')
-    app.FaceAnalysis = face_analysis
-    insightface.app = app
+    install_fake_insightface(monkeypatch, face_analysis)
     torch = types.ModuleType('torch')
     torch.version = types.SimpleNamespace(cuda=torch_cuda)
-    monkeypatch.setitem(sys.modules, 'insightface', insightface)
-    monkeypatch.setitem(sys.modules, 'insightface.app', app)
     monkeypatch.setitem(sys.modules, 'torch', torch)
     # Never read the box's real onnxruntime: its CUDA major decides whether the clause appears.
     if ort_cuda == 'absent':
@@ -78,6 +70,9 @@ def _fresh_process_state(monkeypatch):
     """A new process's warn-once flag, on the platform the pinned repair command targets."""
     monkeypatch.setattr(face_module, '_cpu_session_warned', False)
     monkeypatch.setattr(platform, 'machine', lambda: 'x86_64')
+    monkeypatch.setattr(fast_load, '_told_changed', set())
+    yield
+    assert fast_load._told_changed == set()     # the fakes load the way the real library does
 
 
 @pytest.fixture(autouse=True)
@@ -102,9 +97,10 @@ def warnings_logged(caplog):
 
 class TestCpuSessionWarning:
     def test_cpu_sessions_on_cuda_log_one_warning_with_the_fix(self, monkeypatch, warnings_logged):
-        accessed = []
-        _install_fakes(monkeypatch, _fake_face_analysis(CPU_ONLY, accessed))
+        probed = []
+        _install_fakes(monkeypatch, _fake_face_analysis(CPU_ONLY, probed))
         analyzer = FaceAnalyzer(device='cuda')
+        assert probed
         (record,) = warnings_logged()
         assert record.levelno == logging.WARNING
         message = record.getMessage()
@@ -134,10 +130,10 @@ class TestCpuSessionWarning:
         assert analyzer.available is True
 
     def test_cpu_device_never_probes_the_sessions(self, monkeypatch, warnings_logged):
-        accessed = []
-        _install_fakes(monkeypatch, _fake_face_analysis(CPU_ONLY, accessed))
+        probed = []
+        _install_fakes(monkeypatch, _fake_face_analysis(CPU_ONLY, probed))
         analyzer = FaceAnalyzer(device='cpu')
-        assert accessed == []
+        assert probed == []
         assert warnings_logged() == []
         assert analyzer.available is True
 
@@ -146,6 +142,8 @@ class TestCpuSessionWarning:
         analyzer = FaceAnalyzer(device='cuda')
         assert warnings_logged() == []
         assert analyzer.available is True
+        assert fast_load._told_changed == {'InsightFace'}   # such a library is loaded its own way
+        fast_load._told_changed.clear()
 
     def test_rocm_torch_explains_instead_of_pinning_a_command(self, monkeypatch, warnings_logged):
         _install_fakes(monkeypatch, _fake_face_analysis(CPU_ONLY, []), torch_cuda=None)

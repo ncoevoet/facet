@@ -1,10 +1,12 @@
 """
 Watch mode: monitor scan directories and re-run incremental scans on changes.
 
-Each settled batch of filesystem events triggers a fresh `facet.py` scan
+Each settled batch of new or changed photos triggers a fresh `facet.py` scan
 subprocess - that reuses the whole pipeline unchanged (incremental detection,
 scan_runs bookkeeping, structured progress) and guarantees GPU/RAM are fully
-released between scans. Requires the optional `watchdog` package.
+released between scans. Photos are noticed by filesystem events, with the
+optional `watchdog` package, and by listing the folders now and then: a network
+drive accepts the watch but reports nothing written on another machine.
 """
 
 import json
@@ -44,24 +46,43 @@ WATCH_SCAN_TIMEOUT_SECONDS = 6 * 60 * 60
 _LIBRARY_BUSY = object()
 
 
+def _size_and_date(path):
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_size, found.st_mtime_ns
+
+
 class _PendingChanges:
     """Track when the batch began and when each path last changed."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._paths: dict[str, float] = {}
+        # Size and date of each path at its last event or listing.
+        self._looks: dict[str, tuple[int, int] | None] = {}
         self._first_event = 0.0
         self._last_event = 0.0
 
     def add(self, path):
         if os.path.splitext(path)[1].lower() not in WATCH_SUFFIXES:
             return
+        look = _size_and_date(path)
         with self._lock:
             now = time.monotonic()
             if not self._paths:
                 self._first_event = now
             self._paths[path] = now
+            self._looks[path] = look
             self._last_event = now
+
+    def date_set(self, path):
+        """A copy ends with this: look again at a path that waits, but queue no other."""
+        with self._lock:
+            if path not in self._paths:
+                return
+        self.add(path)
 
     def take_if_settled(self, debounce_seconds):
         """Drain quiet paths, even when other paths keep receiving events."""
@@ -82,20 +103,98 @@ class _PendingChanges:
                 self._first_event = min(self._paths.values())
             return paths or None
 
-    def unsettled_paths(self, debounce_seconds):
-        """Snapshot paths the next subprocess should defer to a later scan."""
+    def with_looks(self, paths):
+        """Map ``paths``, just taken, to their size and date at the last event or listing."""
         with self._lock:
-            now = time.monotonic()
-            return [os.path.abspath(path) for path, changed in self._paths.items()
-                    if now - changed < debounce_seconds]
+            return {path: self._looks.get(path) if path in self._paths else self._looks.pop(path, None)
+                    for path in paths}
+
+    def waiting(self):
+        """Every path that has not been handed to a scan yet."""
+        with self._lock:
+            return set(self._paths)
 
 
 def read_deferred_watch_paths():
-    """Read the watcher's snapshot of files still receiving change events."""
+    """Read the watcher's snapshot of files that wait for a later scan."""
     manifest = os.environ.get(WATCH_DEFERRED_PATHS_ENV)
     if not manifest:
         return set()
     return {str(Path(path).resolve()) for path in json.loads(Path(manifest).read_text(encoding="utf-8"))}
+
+
+def _start_observer(pending):
+    """A running watchdog observer without any folder yet, and the handler that queues what it reports."""
+    from watchdog.events import FileSystemEventHandler
+    from watchdog.observers import Observer
+
+    class _Handler(FileSystemEventHandler):
+        def on_created(self, event):
+            if not event.is_directory:
+                pending.add(event.src_path)
+
+        def on_moved(self, event):
+            if not event.is_directory:
+                pending.add(event.dest_path)
+
+        def on_modified(self, event):
+            if not event.is_directory:
+                pending.add(event.src_path)
+
+        def on_attrib(self, event):  # Since watchdog 7; part of on_modified before.
+            if not event.is_directory:
+                pending.date_set(event.src_path)
+
+    # Start the dispatcher empty. Scheduling on a running dispatcher starts
+    # just that root's emitter, so a missing root cannot discard healthy watches.
+    observer = Observer()
+    observer.start()
+    return observer, _Handler()
+
+
+class _FolderListing:
+    """Lists the folders and queues the photos no event reported, as on a network drive."""
+
+    def __init__(self, directories, list_photos, poll_seconds, pending):
+        self._directories = directories
+        self._list_photos = list_photos
+        self._poll_seconds = poll_seconds
+        self._pending = pending
+        # Every photo listed or about to be scanned. One that a listing does not show
+        # stays in: a mount that goes away and comes back must not look like a library
+        # full of new photos. Only a photo that is gone when its scan is due, when that
+        # scan is over, or at a later scan or listing up to the first regular one, is
+        # taken out, to be new again when it returns.
+        self._known: set[str] = set()
+        self.due_at = 0.0
+
+    def look(self, queue_new=True, batch=()):
+        """Queue what is new and forget what is gone of ``batch``; False when no directory could be read."""
+        photos, unreadable, _ = self._list_photos(self._directories)
+        waiting = {os.path.normcase(path) for path in self._pending.waiting()}
+        gone = {os.path.normcase(path) for path in batch}
+        for path in map(str, photos):
+            key = os.path.normcase(path)
+            gone.discard(key)
+            if key in self._known:
+                continue
+            self._known.add(key)
+            if queue_new and key not in waiting:
+                self._pending.add(path)
+        self._known -= gone
+        self.due_at = time.monotonic() + self._poll_seconds
+        return len(unreadable) < len(self._directories)
+
+    def shows(self, batch):
+        """List the folders right before a scan of ``batch``; False when they show none of it."""
+        self.look(batch=batch)
+        return any(os.path.normcase(path) in self._known for path in batch)
+
+    def remember(self, batch):
+        self._known.update(map(os.path.normcase, batch))
+
+    def forget(self, path):
+        self._known.discard(os.path.normcase(path))
 
 
 def _has_scannable_path(paths):
@@ -125,15 +224,17 @@ def _build_scan_command(directories, db_path, config_path, extra_scan_args=None)
 
 
 def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
-                   initial_scan=True, extra_scan_args=None, initial_scan_args=None):
+                   initial_scan=True, extra_scan_args=None, initial_scan_args=None,
+                   list_photos=None, poll_seconds=0, library_job=lambda: None):
     """Re-scan whenever directory contents settle, until Ctrl+C or a give-up.
 
     Returns True when the user stopped watching (Ctrl+C) and False when
-    MAX_CONSECUTIVE_FAILURES consecutive scans failed or no directory watch
-    remains live, so the caller can exit non-zero on the give-up.
+    MAX_CONSECUTIVE_FAILURES consecutive scans failed or nothing is left to
+    watch, so the caller can exit non-zero on the give-up.
 
     Args:
-        directories: Directories to watch (recursive)
+        directories: Directories to watch (recursive), resolved like the scan
+            resolves them, so events and listings spell a path the same way
         db_path: Database path passed through to scans
         config_path: Optional scoring config path passed through to scans
         debounce_seconds: Quiet period required before a scan fires
@@ -143,59 +244,54 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
         initial_scan_args: Flags added to the initial scan only, after
             ``extra_scan_args`` -- ``--force``, which would otherwise re-score
             the whole library on every change
+        list_photos: The scan's own listing of ``directories``: a function
+            that returns ``(files, unreadable directories, ...)`` like
+            ``facet._gather_scan_files``
+        poll_seconds: How often to list; 0 relies on filesystem events alone
+        library_job: Returns a sentence on the job that holds the library lock,
+            or None when it is free
     """
-    try:
-        from watchdog.observers import Observer
-        from watchdog.observers.polling import PollingObserver
-        from watchdog.events import FileSystemEventHandler
-    except ImportError:
-        logger.error("Watch mode requires the optional 'watchdog' package: pip install watchdog")
-        raise SystemExit(1)
-
     pending = _PendingChanges()
+    listing = _FolderListing(directories, list_photos, poll_seconds, pending) if poll_seconds else None
 
-    class _Handler(FileSystemEventHandler):
-        def on_created(self, event):
-            if not event.is_directory:
-                pending.add(event.src_path)
-
-        def on_moved(self, event):
-            if not event.is_directory:
-                pending.add(event.dest_path)
-
-        def on_modified(self, event):
-            if not event.is_directory:
-                pending.add(event.src_path)
-
-    # Start the dispatcher empty. Scheduling on a running dispatcher starts
-    # just that root's emitter, so a missing root cannot discard healthy watches.
-    backends = {}
+    try:
+        observer, handler = _start_observer(pending)
+    except ImportError:
+        if not poll_seconds:
+            logger.error("Watch mode requires the optional 'watchdog' package: pip install watchdog")
+            raise SystemExit(1)
+        observer = None
+        logger.warning("Looking for new photos every %ds only: change events need the optional "
+                       "'watchdog' package (pip install watchdog)", poll_seconds)
+    instead = (f"looking for new photos there every {poll_seconds}s instead" if poll_seconds
+               else "restart watch mode to monitor it again")
     active_watches = {}
+    # The photos of the current scan, and those scanned since the last regular listing,
+    # with the size and date they had when they were taken.
+    batch: dict[str, tuple[int, int] | None] = {}
+    scanned: dict[str, tuple[int, int] | None] = {}
 
-    def _watch_root(observer_cls, directory: str):
-        if observer_cls not in backends:
-            try:
-                observer = observer_cls()
-                observer.start()
-            except OSError as exc:
-                backends[observer_cls] = exc
+    def _unchanged(photos):
+        """Those of ``photos`` that are as they were. One with another size or date waits again, as
+        no event tells that a copy goes on; one that is gone is new again when a listing shows it."""
+        same = {}
+        for path, look in photos.items():
+            now = _size_and_date(path)
+            if now is None and listing:
+                listing.forget(path)
+            elif now is None or now == look:
+                same[path] = look
             else:
-                backends[observer_cls] = observer
-        observer = backends[observer_cls]
-        if isinstance(observer, OSError):
-            raise observer
-        watch = observer.schedule(_Handler(), directory, recursive=True)
-        # Keep the emitter itself. The dispatch thread can outlive every emitter
-        # and a path can reappear without resurrecting the old watch.
-        emitter = next(e for e in observer.emitters if e.watch == watch)
-        return observer, emitter
+                pending.add(path)
+        return same
 
-    def _has_live_watches() -> bool:
-        for directory, (observer, emitter) in list(active_watches.items()):
+    def _can_notice_photos() -> bool:
+        """Report each watch that was lost; False when neither a watch nor the listing is left."""
+        for directory, emitter in list(active_watches.items()):
             if not observer.is_alive() or not emitter.is_alive():
                 del active_watches[directory]
-                logger.warning("Lost watch for %s; restart watch mode to monitor it again.", directory)
-        if active_watches:
+                logger.warning("Lost watch for %s; %s.", directory, instead)
+        if active_watches or listing:
             return True
         logger.error("Stopping watch mode: no live directory watches remain.")
         return False
@@ -203,10 +299,32 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     cmd = _build_scan_command(directories, db_path, config_path, extra_scan_args)
     initial_cmd = cmd + list(initial_scan_args or ())
 
-    def _run_scan(reason, scan_cmd=cmd, timeout=WATCH_SCAN_TIMEOUT_SECONDS):
-        logger.info("Starting scan (%s)...", reason)
+    def _run_scan(reason=None, scan_cmd=cmd, timeout=WATCH_SCAN_TIMEOUT_SECONDS):
+        nonlocal batch, scanned
+        job = library_job()
+        if job:
+            logger.warning("Scan skipped: %s Retrying after one debounce interval.", job)
+            return _LIBRARY_BUSY
+        if batch:
+            batch = _unchanged(batch)
+            if not batch:
+                return None
+            # What arrived since the last listing may still be being copied: it has to
+            # wait, like all that waits already, and the scan is told to leave it out.
+            if listing:
+                if not listing.shows(batch):
+                    logger.info("Scan skipped: a scan would not read the %d changed file(s), "
+                                "because of the scanning settings or because they are gone.", len(batch))
+                    return None
+                # A copy may have gone on while the folders were listed.
+                batch = _unchanged(batch)
+                if not batch:
+                    return None
+        # The copy of a photo scanned before may have gone on since: then it waits as well.
+        scanned = _unchanged({path: look for path, look in scanned.items() if path not in batch})
+        logger.info("Starting scan (%s)...", reason or f"{len(batch)} changed files")
         try:
-            deferred = pending.unsettled_paths(debounce_seconds) if timeout is not None else []
+            deferred = [os.path.abspath(path) for path in pending.waiting()]
             if deferred:
                 # A manifest avoids command-line size limits on large imports.
                 with tempfile.TemporaryDirectory(prefix="facet-watch-") as directory:
@@ -223,6 +341,10 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
         except OSError as exc:
             logger.warning("Could not start scan: %s", exc)
             return False
+        if result.returncode in (0, SAVED_NOTHING_EXIT_CODE):
+            same = _unchanged(batch)
+            if listing:
+                scanned.update(same)
         if result.returncode == 0:
             logger.info("Scan finished.")
             return True
@@ -247,18 +369,27 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     initial_retry_at: float | None = None
     retry_at: float | None = None
     try:
-        for directory in dict.fromkeys(directories):
+        for directory in dict.fromkeys(directories if observer is not None else ()):
             try:
-                active_watches[directory] = _watch_root(Observer, directory)
+                watch = observer.schedule(handler, directory, recursive=True)
             except OSError as exc:
-                logger.warning("Native observer failed for %s (%s), falling back to polling", directory, exc)
-                try:
-                    active_watches[directory] = _watch_root(PollingObserver, directory)
-                except OSError as poll_exc:
-                    logger.error("Cannot watch %s: %s", directory, poll_exc)
-        if not _has_live_watches():
+                if poll_seconds:
+                    logger.warning("Cannot watch %s (%s); %s.", directory, exc, instead)
+                else:
+                    logger.error("Cannot watch %s: %s", directory, exc)
+            else:
+                # Keep the emitter itself. The dispatch thread can outlive every emitter
+                # and a path can reappear without resurrecting the old watch.
+                active_watches[directory] = next(e for e in observer.emitters if e.watch == watch)
+        if not _can_notice_photos():
             return False
-        logger.info("Watching %d of %d directories", len(active_watches), len(set(directories)))
+        logger.info("Watching %d of %d directories%s", len(active_watches), len(set(directories)),
+                    f" for change events, looking for new photos in all of them every {poll_seconds}s"
+                    if listing else "")
+        # Before the initial scan, so that what arrives during it is noticed.
+        if listing and not listing.look(queue_new=False):
+            logger.error("Stopping watch mode: none of the directories can be read.")
+            return False
         if initial_scan:
             # A failing initial scan counts as the streak's first failure, so a
             # broken install cannot watch forever while every scan crashes. It is
@@ -274,9 +405,14 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                     "(Ctrl+C to stop)", debounce_seconds, MAX_DEBOUNCE_WINDOWS * debounce_seconds)
         while True:
             time.sleep(1)
-            if not _has_live_watches():
+            if not _can_notice_photos():
                 gave_up = True
                 break
+            if listing and time.monotonic() >= listing.due_at:
+                listing.look()
+                # A copy that paused during its scan may have gone on since.
+                _unchanged(scanned)
+                scanned.clear()
             retrying_initial = initial_retry_at is not None
             if retrying_initial:
                 if time.monotonic() < initial_retry_at:
@@ -297,9 +433,11 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                     retry_at = time.monotonic() + debounce_seconds
                     continue
             else:
-                batch = pending.take_if_settled(debounce_seconds)
+                batch = pending.with_looks(pending.take_if_settled(debounce_seconds) or ())
                 if not batch:
                     continue
+                if listing:
+                    listing.remember(batch)
                 if not _has_scannable_path(batch):
                     logger.info(
                         "Skipping scan: %d changed file(s) have no extension this "
@@ -307,7 +445,7 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                         len(batch),
                     )
                     continue
-                outcome = _run_scan(f'{len(batch)} changed files')
+                outcome = _run_scan()
                 if outcome is _LIBRARY_BUSY:
                     retry_at = time.monotonic() + debounce_seconds
                     continue
@@ -332,9 +470,7 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     except KeyboardInterrupt:
         logger.info("Watch mode stopped.")
     finally:
-        observers = [o for o in backends.values() if not isinstance(o, OSError)]
-        for observer in observers:
+        if observer is not None:
             observer.stop()
-        for observer in observers:
             observer.join(timeout=5)
     return not gave_up

@@ -174,7 +174,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # 安装依赖（仅查看器需要）
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### 导出轻量数据库
@@ -228,10 +228,12 @@ python database.py --export-viewer-db --force-export
 再同步到 NAS：
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -331,7 +333,7 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 - 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
   `latest-cuda-legacy`（`sm_50`-`sm_90`）约 13.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
-- 模型：`legacy` 4.69 GB、`8gb` 4.69 GB、`12gb`/`16gb` 12.31 GB、`24gb` 17.09 GB
+- 模型：`legacy` 3.79 GB、`8gb` 3.79 GB、`12gb`/`16gb` 11.41 GB、`24gb` 16.18 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
 - `docker compose down -v` 会删除模型卷并强制重新下载。
 
@@ -348,20 +350,37 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 `REQUIREMENTS_LOCK` 推导而来（legacy lock 对应 `requirements.legacy.restricted.lock.txt`）。参见
 [安装](INSTALLATION.md#商业安装与受限软件包)。
 
-如果需要只跑查看器的小镜像（不带 CUDA），可以构建一个精简镜像。每个 `COPY` 源都必须被
-git 跟踪，这也是这里不复制 `scoring_config.json` 的原因；没有它，容器
-就跑在 `config/` 里的默认值上。
+如果需要只跑查看器的小镜像（不带 CUDA），可以构建一个精简镜像。`.dockerignore` 会把
+`client/dist/` 和 `scoring_config.json` 排除在构建之外：第一阶段构建客户端，
+容器则使用 `config/` 里的默认值。
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -538,9 +557,9 @@ curl -s localhost:5000/health          # -> ok
 
 - **版本被钉死。** 镜像基于 `requirements.lock.txt` 构建，那是一个经过验证的容器的
   `pip freeze`，不含 `torch`/`torchvision` 和 `nvidia-*`（由 CUDA 基础镜像
-  提供）。BiRefNet 需要的 `kornia` 也固定在其中；CPU 镜像另外加入 `requirements.cpu.txt` 中的
+  提供），也不含 Facet 从不使用的开发工具。BiRefNet 需要的 `kornia` 也固定在其中；CPU 镜像另外加入 `requirements.cpu.txt` 中的
   两个 OpenVINO 版本。在有意升级之后重新生成：
-  `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`。
+  `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`。
 - **内置 GPU 人脸聚类。** RAPIDS cuML（`cuml-cu12`，约 5.75 GB）让 GPU 配置档
   在 GPU 上做人脸聚类（`face_clustering.use_gpu="auto"`）。`legacy` 以及没有 CUDA 的宿主机
   在 CPU 上聚类。
@@ -568,7 +587,7 @@ curl -s localhost:5000/health          # -> ok
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 

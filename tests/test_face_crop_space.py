@@ -117,15 +117,16 @@ class TestRefillCrop:
                                   batch_size=1, mode='refill')
         with mock.patch("faces.processor.load_image_for_face_crop",
                         return_value=image):
-            return processor._refill_one((7, "/lib/shot.nef", *STORED_BBOX))
+            return processor._refill_one((7, "/lib/shot.nef", *STORED_BBOX, None))
 
     def test_thumbnail_is_cropped_at_the_stored_bbox(self):
         result = self._refill(_marked_image())
         assert result['face_id'] == 7
         assert _center_brightness(result['thumbnail']) > 200
 
-    def test_unloadable_photo_is_skipped(self):
-        assert self._refill(None) is None
+    def test_unreadable_photo_is_an_error(self):
+        with pytest.raises(OSError, match="shot.nef"):
+            self._refill(None)
 
 
 class TestClustererThumbnailCrop:

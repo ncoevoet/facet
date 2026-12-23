@@ -397,7 +397,7 @@ L’indicatore di posizione sull’immagine identifica la raccolta. Le sezioni e
 
 Sul telefono il nome ha una riga a larghezza piena, con al massimo due righe di testo. I nomi molto lunghi conservano inizio e suffisso distintivo. Le letture strette mantengono visibile il tipo di immagine; le dimensioni che non entrano restano disponibili agli screen reader. Caricamento ed errori restano visibili. Preferiti, zoom e icone dell’intestazione hanno bersagli di almeno 44 pixel con puntatori grossolani.
 
-Metti a fuoco l’immagine: +/− regola lo zoom, le frecce spostano l’immagine ingrandita e Home la adatta. Quando è adattata, le frecce riprendono la navigazione; Tab esce dall’immagine. Viene annunciato un solo nome durante i cambi di resa. Le miniature della pila evidenziano il membro attivo e usano nomi di file anziché percorsi del server. La raccolta ha un solo arresto Tab; `↑`/`↓`, Home e Fine aprono la foto raggiunta. Sul telefono restano visibili l’inizio e il suffisso distintivo dei nomi lunghi. I controlli di revisione vengono per primi; data di scatto e categoria li seguono, con un’etichetta esplicita per la data mancante. **Analisi** nell’intestazione e **Perché questo punteggio?** sulla riga del punteggio IA aprono entrambi la spiegazione del punteggio. I tag lunghi vanno a capo nel pannello. Le letture compatte mantengono il tipo di immagine; le dimensioni nascoste restano disponibili agli screen reader.
+Metti a fuoco l’immagine: +/− regola lo zoom, le frecce spostano l’immagine ingrandita e Home la adatta. Quando è adattata, la pagina mostra un rendering fino a 1920 px; l’immagine a piena risoluzione si carica ingrandendo, o subito su uno schermo che può mostrare più pixel e per un GIF, WebP o AVIF, che può essere animato. Su uno schermo HDR, l’immagine a piena risoluzione di un JPEG sostituisce il rendering appena è caricata. Quando è adattata, le frecce riprendono la navigazione; Tab esce dall’immagine. Viene annunciato un solo nome durante i cambi di resa. Le miniature della pila evidenziano il membro attivo e usano nomi di file anziché percorsi del server. La raccolta ha un solo arresto Tab; `↑`/`↓`, Home e Fine aprono la foto raggiunta. Sul telefono restano visibili l’inizio e il suffisso distintivo dei nomi lunghi. I controlli di revisione vengono per primi; data di scatto e categoria li seguono, con un’etichetta esplicita per la data mancante. **Analisi** nell’intestazione e **Perché questo punteggio?** sulla riga del punteggio IA aprono entrambi la spiegazione del punteggio. I tag lunghi vanno a capo nel pannello. Le letture compatte mantengono il tipo di immagine; le dimensioni nascoste restano disponibili agli screen reader.
 
 Nell’ispezione ingrandita i trascinamenti tattili spostano l’immagine; Adatta ripristina lo scorrimento della pagina. I limiti seguono l’immagine adattata in ogni direzione per raggiungere tutti i bordi ad alto ingrandimento e rispettare i limiti riducendo lo zoom. Didascalie e nomi lunghi vanno a capo nel pannello.
 
@@ -910,7 +910,7 @@ Sfoglia per directory su `/folders`.
 
 La sezione **Cartella** della barra laterale dei filtri ha **Scegli cartella…**, un selettore che percorre l'albero. Applicarlo limita la galleria a quella cartella **e alle sue sottocartelle**. Compare come chip, si combina con altri filtri, sopravvive a un ricaricamento (parametro URL `path_prefix`) e si salva negli album intelligenti.
 
-Restringe solo la griglia delle foto. I menu a tendina della barra laterale, i conteggi per tipo, le statistiche, la cronologia, la mappa e la ricerca restano su tutta la libreria.
+Restringe la griglia delle foto, i conteggi per tipo e gli elenchi di fotocamere, obiettivi, tag, persone, schemi di composizione e colori della barra laterale, che mostrano quindi il contenuto della cartella. I numeri degli elenchi contano tutte le foto della cartella, prima delle opzioni per nascondere, come quelli della libreria; i conteggi per tipo seguono le opzioni per nascondere. Una persona viene proposta quando puoi vedere abbastanza sue foto in tutta la libreria (`min_photos_for_person`) e almeno una è nella cartella. Le statistiche, la cronologia, la mappa, la ricerca e i cursori restano su tutta la libreria.
 
 ## Finestra filtro GPS
 
@@ -1412,7 +1412,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (o `204 No Content` in caso di sovrascrittura) significa che il file è arrivato nella directory di ingresso; `--watch` lo valuta poco dopo.
+`201 Created` (o `204 No Content` in caso di sovrascrittura) significa che il file è arrivato nella directory di ingresso; `--watch` lo valuta poco dopo. Senza `watchdog`, come nell'immagine Docker, o se il visualizzatore gira su un altro computer, `--watch` lo trova la volta successiva che elenca le cartelle, entro 10 minuti ([`--watch-poll`](COMMANDS.md#scansione)).
 
 ## Configurazione
 
@@ -1553,7 +1553,7 @@ Il riferimento dell'API HTTP è in [API.md](../API.md). La documentazione intera
 
 Facet scansiona JPEG XL (`.jxl`) con la dipendenza principale `imagecodecs`, inclusa nelle installazioni standard e in Docker. Non serve alcun pacchetto aggiuntivo; le scansioni saltano `.jxl` solo se quel codec non è disponibile.
 
-- **Visualizzazione.** I browser che accettano `image/jxl` ricevono il file originale; gli altri ricevono un JPEG. Le miniature della galleria sono JPEG.
+- **Visualizzazione.** Per l’immagine a piena risoluzione, i browser che accettano `image/jxl` ricevono il file originale; gli altri ricevono un JPEG. Le miniature della galleria e l’immagine adattata della pagina della foto sono JPEG.
 - **Metadati.** Gli originali restano `.jxl`. Le modifiche di revisione vanno nei sidecar, non nel file.
 - **Animazioni.** Si usa solo il primo fotogramma.
 - **Colore.** Un JXL che ricostruisce un JPEG mantiene il suo profilo ICC e le anteprime sono convertite in sRGB. Per un JXL nativo, il profilo colore incorporato non è disponibile, quindi punteggi e anteprime di file ad ampia gamma o HDR possono non essere accurati nel colore. I download degli originali mantengono profondità di bit e profilo.

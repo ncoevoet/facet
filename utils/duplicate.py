@@ -72,29 +72,40 @@ def _hamming_to_all(query_hash, hashes):
     return distances
 
 
-def _build_embedding_matrix(emb_blobs):
+def _build_embedding_matrix(n, read_embeddings):
     """Decode stored embeddings into an (n, dim) matrix + a per-row presence mask.
 
     Rows lacking an embedding, or whose dimension differs from the dominant
     dimension (mixed CLIP-768 / SigLIP-1152 databases), are marked absent so the
     cosine gate cleanly degrades to the strict pHash-only path for them.
+
+    ``read_embeddings()`` starts a read of ``(row index, stored embedding)`` in any order. Each
+    vector goes straight into the matrix, so the embeddings are never in memory twice. The
+    first one sets the dimension; only when another turns out to be dominant are they read again.
     """
-    from collections import Counter
     from utils.embedding import bytes_to_normalized_embedding
 
-    decoded = [bytes_to_normalized_embedding(b) for b in emb_blobs]
-    dims = [e.shape[0] for e in decoded if e is not None]
-    n = len(decoded)
-    has_emb = np.zeros(n, dtype=bool)
-    if not dims:
-        return None, has_emb
-    target_dim = Counter(dims).most_common(1)[0][0]
-    matrix = np.zeros((n, target_dim), dtype=np.float32)
-    for idx, e in enumerate(decoded):
-        if e is not None and e.shape[0] == target_dim:
-            matrix[idx] = e
-            has_emb[idx] = True
-    return matrix, has_emb
+    dim = None
+    while True:
+        matrix, has_emb, dims = None, np.zeros(n, dtype=bool), {}
+        for idx, blob in read_embeddings():
+            embedding = bytes_to_normalized_embedding(blob)
+            if embedding is None:
+                continue
+            size = embedding.shape[0]
+            count, first = dims.get(size, (0, idx))
+            dims[size] = (count + 1, min(first, idx))
+            dim = dim or size
+            if size == dim:
+                if matrix is None:
+                    matrix = np.zeros((n, dim), dtype=np.float32)
+                matrix[idx] = embedding
+                has_emb[idx] = True
+        # The most frequent; between equals the one of the lowest row
+        dominant = max(dims, key=lambda size: (dims[size][0], -dims[size][1]), default=None)
+        if dominant == dim:
+            return matrix, has_emb
+        dim = dominant
 
 
 def _two_stage_union(hashes, matrix, has_emb, max_distance, prefilter_hamming, cosine_threshold):
@@ -180,20 +191,20 @@ def detect_duplicates(db_path, config_path=None):
         rows = conn.execute(_DUP_ROWS_SQL).fetchall()
         if rows:
             null_phash_rows = conn.execute(_DUP_NULL_PHASH_SQL).fetchall()
-            embeddings = {r['path']: r['clip_embedding']
-                          for r in conn.execute(_DUP_EMBEDDINGS_SQL)}
+            # The read has no ORDER BY (it would defeat the covering index); sort here. SQLite's
+            # BINARY collation on UTF-8 orders exactly as Python orders code points, and ``path``
+            # is unique, so this is the order HEAD's ``ORDER BY path`` produced.
+            rows.sort(key=lambda r: r['path'])
+            paths = [r['path'] for r in rows]
+            index_of = {path: idx for idx, path in enumerate(paths)}
+            matrix, has_emb = _build_embedding_matrix(len(paths), lambda: (
+                (index_of[r['path']], r['clip_embedding']) for r in conn.execute(_DUP_EMBEDDINGS_SQL)))
         conn.rollback()
 
     if not rows:
         logger.info("No photos with pHash found.")
         return
 
-    # The read has no ORDER BY (it would defeat the covering index); sort here. SQLite's
-    # BINARY collation on UTF-8 orders exactly as Python orders code points, and ``path``
-    # is unique, so this is the order HEAD's ``ORDER BY path`` produced.
-    rows.sort(key=lambda r: r['path'])
-
-    paths = [r['path'] for r in rows]
     # Per-row dicts for composite lead selection (aggregate + eyes/expression/sharpness).
     lead_data = [
         {
@@ -210,8 +221,6 @@ def detect_duplicates(db_path, config_path=None):
 
     # Convert hex hashes to uint64 numpy array for vectorized comparison
     hashes = np.array([_hex_to_uint64(r['phash']) for r in rows], dtype=np.uint64)
-    matrix, has_emb = _build_embedding_matrix([embeddings.get(p) for p in paths])
-    del embeddings  # the raw blobs are decoded into ``matrix``; do not hold both
     logger.info("Comparing %d photos (%d with embeddings)...", n, int(has_emb.sum()))
 
     uf = _two_stage_union(hashes, matrix, has_emb, max_distance, prefilter_hamming, cosine_threshold)
@@ -331,7 +340,7 @@ def _candidate_cosines(db_path, prefilter_hamming, config_path=None):
             "WHERE phash IS NOT NULL AND clip_embedding IS NOT NULL ORDER BY path"
         ).fetchall()
     hashes = np.array([_hex_to_uint64(r['phash']) for r in rows], dtype=np.uint64)
-    matrix, has_emb = _build_embedding_matrix([r['clip_embedding'] for r in rows])
+    matrix, has_emb = _build_embedding_matrix(len(rows), lambda: enumerate(r['clip_embedding'] for r in rows))
     pairs = []
     n = len(rows)
     for i in range(n):

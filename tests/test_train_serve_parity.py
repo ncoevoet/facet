@@ -85,8 +85,8 @@ def served(tmp_path, cfg_path):
     captured = {}
     real = Facet.calculate_aggregate_logic
 
-    def spy(self, m, config=None):
-        result = real(self, m, config)
+    def spy(self, m, config=None, category=None):
+        result = real(self, m, config, category)
         captured[m['path']] = (dict(m), result[1])
         return result
 

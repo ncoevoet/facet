@@ -86,11 +86,27 @@ describe('localizeCapsule', () => {
     it('writes the month, days and weekday that were sent, not the ones before', () => {
       // The zone took: UTC midnight on 1 April is still March here.
       expect(new Date(Date.UTC(2022, 3, 1)).getMonth()).toBe(2);
-      expect(params('fr', 'month', { date: '2022-04' })['date']).toBe('Avril 2022');
+      // A locale no other test uses, so its formatters are built in this zone.
+      expect(params('fr-CA', 'month', { date: '2022-04' })['date']).toBe('Avril 2022');
       const day = { date: '1 April 2022', date_start: '2022-04-01', date_end: '2022-04-01' };
-      expect(params('fr', 'journey', day)['date']).toBe('1 avril 2022');
-      expect(params('fr', 'day_of_week', { day: 'Tuesday' })['day']).toBe('mardi');
+      expect(params('fr-CA', 'journey', day)['date']).toBe('1 avril 2022');
+      expect(params('fr-CA', 'day_of_week', { day: 'Tuesday' })['day']).toBe('mardi');
     });
+  });
+
+  it.each([
+    ['fr', 'Avril 2022', 'mardi'],
+    ['de', 'April 2022', 'Dienstag'],
+  ])('builds no second date formatter for the same titles in %s', (lang, month, weekday) => {
+    const titles = () => [
+      params(lang, 'month', { date: '2022-04' })['date'], params(lang, 'day_of_week', { day: 'Tuesday' })['day'],
+    ];
+    expect(titles()).toEqual([month, weekday]);
+    const build = vi.spyOn(Intl, 'DateTimeFormat');
+    onTestFinished(() => { build.mockRestore(); });
+
+    expect(titles()).toEqual([month, weekday]);
+    expect(build).not.toHaveBeenCalled();
   });
 
   it('writes months in Chinese', () => {

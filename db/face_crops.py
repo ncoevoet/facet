@@ -12,12 +12,14 @@ run reads it and writes nothing.
 import io
 import json
 import logging
+import math
 import os
-from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
 from db.connection import get_connection
+from db.picture_pool import picture_pool
+from utils.image_transforms import padded_face_bbox
 
 logger = logging.getLogger("facet.face_crops")
 
@@ -27,8 +29,6 @@ _SIZE_SLACK = 2
 # The scanners have always padded by 0.3; a smaller configured padding would
 # understate the source size of those crops.
 _SCAN_PADDING = 0.3
-# Decoding, resizing and encoding release the GIL.
-_WORKERS = min(8, os.cpu_count() or 1)
 
 
 def _table_sum(jpeg):
@@ -70,13 +70,11 @@ def source_long_side(face, size, padding):
     if x2 <= x1 or y2 <= y1:
         return None
     pad_x, pad_y = int((x2 - x1) * padding), int((y2 - y1) * padding)
-    left, top = max(0, x1 - pad_x), max(0, y1 - pad_y)
-    candidates = [(x2 - x1 + 2 * pad_x, y2 - y1 + 2 * pad_y)]
     width, height = face['image_width'], face['image_height']
-    right, bottom = x2 + pad_x, y2 + pad_y
-    if width and height and x2 <= width and y2 <= height:
-        right, bottom = min(right, width), min(bottom, height)
-    candidates.append((right - left, bottom - top))
+    if not (width and height and x2 <= width and y2 <= height):
+        width = height = math.inf   # not this box's frame: only the top and left edges are known
+    left, top, right, bottom = padded_face_bbox((height, width), box, padding)
+    candidates = [(x2 - x1 + 2 * pad_x, y2 - y1 + 2 * pad_y), (right - left, bottom - top)]
     long_side, short_side = max(size), min(size)
     for crop_width, crop_height in candidates:
         # Orientation must agree too: a turned crop is not this box's crop.
@@ -140,14 +138,9 @@ def shrink_face_thumbnails(db_path, max_size, quality, padding=_SCAN_PADDING,
     """
     converter = _Converter(max_size, quality, padding)
     stats = _new_stats()
-    pool = ThreadPoolExecutor(max_workers=_WORKERS)
-    try:
-        with get_connection(db_path, read_only=dry_run) as conn:
-            _convert_faces(conn, converter, pool, stats, dry_run, batch_size)
-            _convert_persons(conn, converter, stats, dry_run, batch_size)
-    finally:
-        # Also on Ctrl-C: queued crops are dropped and the threads are joined.
-        pool.shutdown(wait=True, cancel_futures=True)
+    with picture_pool() as pool, get_connection(db_path, read_only=dry_run) as conn:
+        _convert_faces(conn, converter, pool, stats, dry_run, batch_size)
+        _convert_persons(conn, converter, stats, dry_run, batch_size)
     return stats
 
 

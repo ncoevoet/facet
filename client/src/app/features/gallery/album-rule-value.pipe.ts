@@ -17,7 +17,7 @@ export class AlbumRuleValuePipe implements PipeTransform {
     }
     if (key === 'person_id') {
       // `person_id` is a comma-separated id list; each id reads as its own name.
-      const persons = this.store.persons();
+      const persons = this.store.knownPersons();
       return value.split(',').map(raw => raw.trim()).filter(Boolean).map(id =>
         persons.find(person => String(person.id) === id)?.name || this.i18n.t(I18N.albums.rules.person_fallback, { id })).join(', ');
     }

@@ -398,7 +398,7 @@ En teléfonos, el nombre tiene una fila de ancho completo y hasta dos líneas. L
 
 Al ampliar una imagen en la comparación, una miniatura muestra la foto completa y un marco rojo señala la región visible. El marco sigue el desplazamiento y el zoom, también en paneles vinculados, y desaparece al ajustar la imagen.
 
-Enfoca la imagen para usar +/−, desplazarla ampliada con las flechas y ajustarla con Inicio. Una vez ajustada, las flechas vuelven a navegar; Tab sale de la imagen. Solo se anuncia un nombre de imagen al cambiar la representación. Las miniaturas de pila marcan el miembro activo y usan nombres de archivo, no rutas del servidor. La colección tiene una sola parada de Tab; `↑`/`↓`, Inicio y Fin abren la foto a la que llegan. En móviles se conservan el inicio y el sufijo distintivo de nombres largos. Los controles de revisión van primero; la fecha de captura y la categoría los siguen, con una indicación explícita de fecha ausente. **Análisis** en la cabecera y **¿Por qué esta puntuación?** en la línea de la puntuación IA abren la explicación de la puntuación. Las etiquetas largas se ajustan al panel. La lectura pequeña conserva el tipo de imagen; las dimensiones que no caben siguen disponibles para lectores de pantalla.
+Enfoca la imagen para usar +/−, desplazarla ampliada con las flechas y ajustarla con Inicio. Ajustada, la página muestra un renderizado de hasta 1920 px; la imagen a tamaño completo se carga al ampliar, o de inmediato en una pantalla que puede mostrar más píxeles y con un GIF, WebP o AVIF, que puede estar animado. En una pantalla HDR, la imagen a tamaño completo de un JPEG sustituye al renderizado en cuanto se carga. Una vez ajustada, las flechas vuelven a navegar; Tab sale de la imagen. Solo se anuncia un nombre de imagen al cambiar la representación. Las miniaturas de pila marcan el miembro activo y usan nombres de archivo, no rutas del servidor. La colección tiene una sola parada de Tab; `↑`/`↓`, Inicio y Fin abren la foto a la que llegan. En móviles se conservan el inicio y el sufijo distintivo de nombres largos. Los controles de revisión van primero; la fecha de captura y la categoría los siguen, con una indicación explícita de fecha ausente. **Análisis** en la cabecera y **¿Por qué esta puntuación?** en la línea de la puntuación IA abren la explicación de la puntuación. Las etiquetas largas se ajustan al panel. La lectura pequeña conserva el tipo de imagen; las dimensiones que no caben siguen disponibles para lectores de pantalla.
 
 La imagen ampliada reserva los arrastres táctiles para desplazarla; Ajustar restaura el desplazamiento de la página. Los límites siguen la imagen ajustada en cada dirección para alcanzar todos los bordes con gran aumento y mantenerla dentro de los límites al reducir. Las descripciones y nombres largos se ajustan al panel.
 
@@ -911,7 +911,7 @@ Explora por directorio en `/folders`.
 
 La sección **Carpeta** de la barra lateral de filtros tiene **Elegir carpeta…**, un selector que recorre el árbol. Al aplicarlo, la galería se restringe a esa carpeta **y sus subcarpetas**. Se muestra como chip, se combina con otros filtros, sobrevive a una recarga (parámetro de URL `path_prefix`) y se guarda en los álbumes inteligentes.
 
-Solo acota la cuadrícula de fotos. Los desplegables de la barra lateral, los recuentos por tipo, las estadísticas, la línea de tiempo, el mapa y la búsqueda siguen abarcando toda la biblioteca.
+Acota la cuadrícula de fotos, los recuentos por tipo y las listas de cámaras, objetivos, etiquetas, personas, patrones de composición y colores de la barra lateral, que muestran entonces lo que contiene la carpeta. Los números de las listas cuentan todas las fotos de la carpeta, antes de las opciones de ocultar, igual que los de la biblioteca; los recuentos por tipo siguen las opciones de ocultar. Una persona se ofrece cuando puede ver suficientes fotos suyas en toda la biblioteca (`min_photos_for_person`) y al menos una está en la carpeta. Las estadísticas, la línea de tiempo, el mapa, la búsqueda y los controles deslizantes siguen abarcando toda la biblioteca.
 
 ## Diálogo de filtro GPS
 
@@ -1413,7 +1413,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (o `204 No Content` al sobrescribir) significa que el archivo llegó a la bandeja de entrada; `--watch` lo puntúa poco después.
+`201 Created` (o `204 No Content` al sobrescribir) significa que el archivo llegó a la bandeja de entrada; `--watch` lo puntúa poco después. Sin `watchdog`, como en la imagen de Docker, o si el visor está en otro equipo, `--watch` lo encuentra la próxima vez que lista las carpetas, en 10 minutos como máximo ([`--watch-poll`](COMMANDS.md#escaneo)).
 
 ## Configuración
 
@@ -1554,7 +1554,7 @@ La referencia de la API HTTP está en [API.md](../API.md). La documentación int
 
 Facet escanea JPEG XL (`.jxl`) con la dependencia principal `imagecodecs`, incluida en las instalaciones estándar y Docker. No hace falta ningún paquete adicional; los escaneos omiten `.jxl` solo si ese códec no está disponible.
 
-- **Visualización.** Los navegadores que aceptan `image/jxl` reciben el archivo original; los demás reciben un JPEG. Las miniaturas de la galería son JPEG.
+- **Visualización.** Para la imagen a tamaño completo, los navegadores que aceptan `image/jxl` reciben el archivo original; los demás reciben un JPEG. Las miniaturas de la galería y la imagen ajustada de la página de la foto son JPEG.
 - **Metadatos.** Los originales siguen siendo `.jxl`. Las ediciones de revisión van a sidecars, no al archivo.
 - **Animaciones.** Solo se usa el primer fotograma.
 - **Color.** Un JXL que reconstruye un JPEG conserva su perfil ICC y las vistas previas se convierten a sRGB. Para JXL nativo, el perfil de color incorporado no está disponible, así que las puntuaciones y vistas previas de archivos de amplia gama o HDR pueden no ser exactas en color. Las descargas del original conservan su profundidad de bits y perfil.

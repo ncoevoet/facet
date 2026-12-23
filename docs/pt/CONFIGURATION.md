@@ -863,7 +863,7 @@ Como os arquivos RAW são transformados em pixels. O Facet usa dois perfis:
 |-----------|--------|-----------|
 | `bright` | `1.62` | Ganho de exposição fixo para cada demosaicagem (`1.0` = o nível próprio do LibRaw; `1.62` ≈ +0,7 EV do darktable) |
 | `prefer_embedded_preview` | `true` | Mostra a pré-visualização da câmera quando existe uma; `false` faz a demosaicagem de tudo (mais lento, sem a curva de tons da câmera) |
-| `preview_min_sensor_ratio` | `0.5` | Quanto do sensor uma pré-visualização precisa cobrir para que `/image` a use em vez de fazer a demosaicagem |
+| `preview_min_sensor_ratio` | `0.5` | Quanto do sensor uma pré-visualização precisa cobrir para que `/image` e o `/thumbnail` de 1920 px a usem em vez de fazer a demosaicagem; as miniaturas armazenadas a ignoram. Quando uma pré-visualização JPEG atende a isso e um navegador a mostra como a imagem que o Facet codificaria, `/image` envia o arquivo da câmera sem alterações, com os metadados; álbuns compartilhados são sempre recodificados |
 | `viewer_concurrency` | `3` | Máximo de demosaicagens RAW simultâneas para `/image` e `/thumbnail` do visualizador, separado de `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Mostra os quadros de bracketing sem nenhuma correção (sem pré-visualização, sem ganho `bright`); veja [mais abaixo](#quadros-de-bracketing-são-renderizados-sem-correção) |
 
@@ -886,7 +886,7 @@ Aumentar `bright` clareia cada renderização. As métricas de exposição se mo
 Uma foto cujo `sequence_kind` é `bracket` ou `hdr_panorama` é exibida sem pré-visualização da câmera e sem ganho `bright`. Ambos cortariam as luzes altas que você está avaliando em um bracketing. Uma `panorama` comum não é afetada.
 
 Onde se aplica:
-- `/image` (vista de detalhe, lupa de comparação, lupa de triagem), renderizado em tempo real.
+- `/image` (vista de detalhe ampliada, lupa de comparação, lupa de triagem) e `/thumbnail?size=1920` (vista de detalhe ajustada), renderizados em tempo real.
 - Os blocos da galeria e a grade de comparação, depois de `--refresh-thumbnails`.
 - `GET /api/download` com `type=original`.
 
@@ -908,7 +908,7 @@ Apenas duas coisas atualizam as miniaturas armazenadas:
 - **Uma nova varredura** reescreve a miniatura e o histograma, e marca sempre `1`.
 - **`--refresh-thumbnails`** reescreve as miniaturas RAW e marca `1` ou `2` conforme o `sequence_kind` atual. Reconstrói todas as linhas, por isso execute-o novamente depois de uma alteração de `bright` ou de uma passagem de `--detect-sequences`.
 
-A vista de detalhe (`/image`) está sempre atual; a grade da galeria só muda depois de uma das duas acima.
+A vista de detalhe está sempre atual; a grade da galeria só muda depois de uma das duas acima.
 
 A galeria mostra um banner descartável que conta as fotos ainda na renderização antiga. Pode ficar atrás da realidade até uma hora; `python database.py --refresh-stats` o atualiza de imediato.
 
@@ -1290,7 +1290,7 @@ Configurações de detecção de faces do InsightFace.
 | `min_face_size` | `20` | Tamanho mínimo da face em pixels (apenas InsightFace) |
 | `blink_ear_threshold` | `0.28` | Razão de Aspecto do Olho (EAR) para detecção de piscar |
 | `min_faces_for_group` | `4` | Mínimo de faces para classificar como retrato de grupo (recalculado em `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Opcional (ausente no arquivo distribuído). Carrega o `landmark_3d_68` do InsightFace para a pose da cabeça (yaw/pitch/roll); ~5MB, apenas informativo |
+| `enable_3d_landmarks` | `false` | Opcional (ausente no arquivo distribuído). Carrega o `landmark_3d_68` do InsightFace para a pose da cabeça (yaw/pitch/roll); ~144 MB, apenas informativo |
 | `eyes_closed_max` | `4.0` | Pontuação de olhos-abertos (0–10) igual ou abaixo da qual o laboratório de triagem sinaliza uma piscada (anéis de rosto, controle deslizante de olhos) |
 | `poor_expression_min` | `4.0` | Pontuação de sorriso/expressão (0–10) abaixo da qual o laboratório sinaliza uma expressão fraca |
 | `blendshapes.enabled` | `true` | Usa os blendshapes do MediaPipe para `eyes_open_score` / `smile_score` quando instalado; caso contrário, a geometria de pontos de referência |
@@ -1435,7 +1435,7 @@ Configurações gerais de tagging. O modelo de tagging é configurado por perfil
 | `enabled` | `true` | Ativa o tagging |
 | `max_tags` | `5` | Máximo de tags por foto |
 
-Os vetores de texto do vocabulário de tags são guardados em `pretrained_models/tag_vectors_*.pt` e reutilizados pelos scans seguintes na CPU e em GPUs CUDA (não no Apple MPS). O Facet volta a calculá-los quando mudam o vocabulário, o tokenizador, o modelo, o tipo de dispositivo ou a versão de `torch`, `open_clip` ou `transformers`, ou quando um ficheiro está danificado; os ficheiros podem ser apagados sem risco.
+Os vetores de texto do vocabulário de tags e dos prompts de momentos narrativos e do Junk Sweep são guardados em `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) e reutilizados pelos scans seguintes na CPU e em GPUs CUDA (não no Apple MPS). O Facet volta a calculá-los quando mudam o vocabulário, os prompts, o tokenizador, o modelo, o tipo de dispositivo ou a versão de `torch`, `open_clip` ou `transformers`, ou quando um ficheiro está danificado; os ficheiros podem ser apagados sem risco.
 
 
 **Nota:** o limiar de tags do CLIP/SigLIP é `tag_threshold_percent` no bloco do perfil ativo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. A antiga chave `similarity_threshold_percent` não é mais lida. Se você a personalizou, copie o valor para `tag_threshold_percent`; o carregamento da configuração e `python facet.py --doctor` sinalizam a chave antiga.
@@ -1670,7 +1670,7 @@ Exibição e comportamento da galeria web.
 | `tags_per_photo` | `4` | Tags exibidas nos cartões |
 | `card_width_px` | `168` | Largura do cartão |
 | `image_width_px` | `160` | Largura da imagem |
-| `image_jpeg_quality` | `96` | Qualidade JPEG para conversão de RAW/HEIF em `/api/download` e `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | Qualidade JPEG para conversão de RAW/HEIF em `/api/download` e `/image` (1–100). Não se aplica quando `/image` envia sem alterações a pré-visualização da câmera de um arquivo RAW (consulte `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Tamanho mínimo de miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Tamanho máximo de miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Tamanho padrão de miniatura (px) |
@@ -1980,7 +1980,8 @@ Configurações de desempenho do banco de dados.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1991,6 +1992,7 @@ Configurações de desempenho do banco de dados.
 | `cache_size_mb` | `128` | Tamanho do cache do SQLite |
 | `wal_checkpoint_minutes` | `30` | Opcional (ausente no arquivo distribuído). Minutos entre os checkpoints do WAL em segundo plano do visualizador; `0` os desativa |
 | `slow_request_ms` | `1000` | Registra requisições da API do visualizador mais lentas que isto (WARNING, marcador `SLOW`); `0` desativa |
+| `viewer_model_idle_minutes` | `30` | Minutos sem uso após os quais o visualizador descarta um modelo carregado para a busca, as legendas, as críticas ou a camada do assunto, e libera sua memória. Iniciar uma varredura pelo visualizador descarta de imediato os que não estão em uso. O próximo uso carrega o modelo de novo (alguns segundos). `0` mantém todos os modelos carregados, também ao iniciar uma varredura. Com vários `--workers`, cada processo tem seus próprios modelos e uma varredura só libera os do processo que a inicia |
 
 O checkpoint periódico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantém o arquivo WAL pequeno em instalações de longa duração; um checkpoint também é executado em um encerramento limpo.
 

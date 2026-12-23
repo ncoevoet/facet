@@ -54,7 +54,7 @@ describe('Typed album rule values', () => {
   const make = (bundle: object) => {
     TestBed.configureTestingModule({ providers: [
       { provide: I18nService, useValue: { locale: signal('en'), t: (key: string, params?: Record<string, unknown>) => translated(bundle, key).replace('{id}', String(params?.['id'])) } },
-      { provide: GalleryStore, useValue: { persons } },
+      { provide: GalleryStore, useValue: { knownPersons: persons } },
     ] });
     return TestBed.runInInjectionContext(() => new AlbumRuleValuePipe());
   };
@@ -76,7 +76,7 @@ describe('Typed album rule values', () => {
     const bundle = signal<object>(fr);
     TestBed.configureTestingModule({ providers: [
       { provide: I18nService, useValue: { locale: signal('en'), t: (key: string) => translated(bundle(), key) } },
-      { provide: GalleryStore, useValue: { persons: signal([]) } },
+      { provide: GalleryStore, useValue: { knownPersons: signal([]) } },
     ] });
     const pipe = TestBed.runInInjectionContext(() => new AlbumRuleValuePipe());
     for (const key of ['camera', 'lens', 'tag', 'search', 'path_prefix']) {

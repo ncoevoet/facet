@@ -864,7 +864,7 @@ def _clear_album_context_overrides(conn, album_id, paths=None):
     if paths is not None:
         if not paths:
             return 0
-        from api.db_helpers import select_in_chunks
+        from db.connection import select_in_chunks
         rows = list(select_in_chunks(
             conn,
             "SELECT photo_path FROM photo_scoring_overrides "
@@ -914,7 +914,7 @@ def _existing_photo_paths(conn, paths):
     """
     if not paths:
         return []
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
     known = {r[0] for r in select_in_chunks(
         conn, "SELECT path FROM photos WHERE path IN ({placeholders})", paths)}
     return [p for p in paths if p in known]
@@ -930,7 +930,7 @@ def _manual_override_paths(conn, paths):
     """
     if not paths:
         return set()
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
     rows = select_in_chunks(
         conn,
         "SELECT photo_path FROM photo_scoring_overrides "
@@ -1210,7 +1210,7 @@ def get_album_suggested_context(
     Suggestion only — writes nothing; the caller confirms via
     ``PUT .../scoring_context``.
     """
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
 
     with get_db() as conn:
         user_id = _get_user_id(user)

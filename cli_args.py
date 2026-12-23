@@ -118,7 +118,7 @@ Configuration:
     scan_group.add_argument('--resume', action='store_true',
                         help='Resume an interrupted/failed scan run (without paths, use the latest run '
                              'with reusable directories; with --force, skip files already re-scored since '
-                             'that run started)')
+                             'that run started, or with --pass only the photos it added)')
     from processing.scan_retry import retry_scope
     scan_group.add_argument('--retry-failed', nargs='?', const='last', type=retry_scope, metavar='last|all|RUN_ID',
                         help='Re-process failed files from the last run, all runs, or an exact run ID; '
@@ -132,9 +132,14 @@ Configuration:
                         help='Like --force, but only re-process photos last scanned before this date')
     scan_group.add_argument('--watch', action='store_true',
                         help='Stay running and re-scan whenever new photos appear in the given '
-                             'directories (requires the optional watchdog package)')
+                             'directories (noticed at once with the optional watchdog package, '
+                             'otherwise at the next --watch-poll)')
     scan_group.add_argument('--watch-debounce', type=int, default=30, metavar='SECONDS',
                         help='Quiet period before a watch-mode scan fires (default: 30)')
+    scan_group.add_argument('--watch-poll', type=int, default=600, metavar='SECONDS',
+                        help='How often watch mode also lists the directories for new photos, because '
+                             'network drives do not report what another machine writes '
+                             '(default: 600; 0 = never, which requires the watchdog package)')
     scan_group.add_argument('--force-low-space', action='store_true',
                         help='Proceed with a scan even when the volume looks too small for '
                              'the thumbnails/embeddings it will write (overrides the guard)')
@@ -298,7 +303,7 @@ Configuration:
     face_group.add_argument('--refill-face-thumbnails-incremental', action='store_true',
                         help='Generate thumbnails only for faces missing them')
     face_group.add_argument('--refill-face-thumbnails-force', action='store_true',
-                        help='Clear and regenerate ALL face thumbnails from original images')
+                        help='Regenerate ALL face thumbnails from original images')
     face_group.add_argument('--recompute-blinks', action='store_true',
                         help='Recompute blink detection using stored landmarks (CPU only, fast)')
     face_group.add_argument('--recompute-eyes-expression', action='store_true',

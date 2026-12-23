@@ -21,7 +21,6 @@ from config import ScoringConfig
 from db.schema import init_database
 from processing.progress import parse_progress_line
 from processing.scan_state import ScanJobLifecycle, ScanRun, VIEWER_JOB_ID_ENV
-from processing.scorer import Facet
 from utils.exit_codes import ERROR_EXIT_CODE, SAVED_NOTHING_EXIT_CODE, SCAN_DID_NOT_RUN_EXIT_CODE
 
 JOB = 'a' * 32
@@ -54,11 +53,9 @@ def pipeline(tmp_path, monkeypatch):
     photo.write_bytes(b'fixture')
     observations = []
     class Scorer:
-        def __init__(self, db_path, config_path, **kwargs):
+        def __init__(self, db_path, config, **kwargs):
             self.db_path = db_path
-            self.config = ScoringConfig(config_path)
-        def filter_unscanned_paths(self, paths):
-            return set(paths)
+            self.config = config
         def commit(self):
             pass
     class Processor:
@@ -328,16 +325,13 @@ def library(pipeline, tmp_path, monkeypatch):
             return result
         return run
 
-    class Scorer(sys.modules['processing.scorer'].Facet):
-        filter_unscanned_paths = Facet.filter_unscanned_paths
-
     def sql(statement, rows=((),)):
         with closing(sqlite3.connect(db)) as conn:
             conn.executemany(statement, rows)
             conn.commit()
 
     def save(scorer, paths, on_conflict):
-        saved = [p for p in paths[:lib.saves] if os.path.basename(p) != 'damaged.jpg']
+        saved = [p for p in sorted(paths)[:lib.saves] if os.path.basename(p) != 'damaged.jpg']
         sql("INSERT INTO photos (path, filename, config_version, scanned_at) VALUES (?, ?, ?, datetime('now')) "
             f"ON CONFLICT(path) DO {on_conflict}",
             [(os.path.realpath(p), os.path.basename(p), scorer.config.version_hash) for p in saved])
@@ -382,7 +376,6 @@ def library(pipeline, tmp_path, monkeypatch):
         with closing(sqlite3.connect(db)) as conn:
             return conn.execute(f'SELECT {columns} FROM scan_runs ORDER BY id').fetchall()
 
-    monkeypatch.setattr('processing.scorer.Facet', Scorer)
     monkeypatch.setattr('processing.multi_pass.ChunkedMultiPassProcessor', Processor)
     monkeypatch.setattr('processing.multi_pass.run_single_pass', single_pass)
     monkeypatch.setattr('processing.scorer.process_bursts', step('bursts'))
@@ -451,6 +444,51 @@ def test_the_finishing_run_holds_the_library_lock_and_reports_like_a_scan(librar
     assert [e['phase'] for e in events] == ['gather', *LIBRARY_STEPS, 'done']
     assert events[-1]['saved'] == 0
     assert library.runs('viewer_job_id')[-1] == ('b' * 32,)
+
+
+def test_the_scorer_is_built_once_and_only_for_a_scan_that_needs_it(library, monkeypatch):
+    from processing import scorer
+    built, stand_in = [], scorer.Facet
+
+    def build(**kwargs):
+        built.append(kwargs['config'])
+        return stand_in(**kwargs)
+    monkeypatch.setattr(scorer, 'Facet', build)
+    monkeypatch.setattr('plugins.init_global_plugin_manager', lambda config: built.append(config))
+
+    def needs_it(scan, *args, **kwargs):
+        built.clear()
+        scan(*args, **kwargs)
+        if built:  # Once, then the plugins with the same settings.
+            config, plugin_settings = built
+            assert plugin_settings is config.config
+        return bool(built)
+
+    assert needs_it(library.scan)
+    assert not needs_it(library.scan)
+    library.add('damaged.jpg')
+    library.stopped_scan('bursts', KeyboardInterrupt, '--force')
+    assert needs_it(library.exit_code)  # Nothing saved, then the steps the stopped scan left.
+    assert library.steps == LIBRARY_STEPS
+    (library.folder / 'damaged.jpg').unlink()
+    library.stopped_scan('bursts', KeyboardInterrupt, '--force')
+    assert not needs_it(library.scan, '--ai-edit')
+    assert needs_it(library.scan)  # No new file, but steps to finish.
+    assert library.steps == LIBRARY_STEPS
+
+
+def test_a_scorer_that_fails_to_load_is_no_attempt_at_the_steps(library, monkeypatch):
+    library.stopped_scan('bursts')
+
+    def broken(**kwargs):
+        raise RuntimeError('no such model')
+    with monkeypatch.context() as patch, pytest.raises(RuntimeError, match='no such model'):
+        patch.setattr('processing.scorer.Facet', broken)
+        library.scan()
+    assert len(library.runs()) == 1
+    library.scan()
+    assert library.steps == LIBRARY_STEPS
+    assert library.runs()[1:] == [FINISHED]
 
 
 def test_photos_left_unscored_make_the_rescan_a_normal_scan(library):
@@ -592,13 +630,14 @@ def test_an_unreachable_share_never_ends_a_scan_in_a_traceback(library, monkeypa
 
 
 @pytest.mark.parametrize('killed', [False, True], ids=['failed', 'killed'])
-def test_a_step_that_keeps_failing_is_tried_once_then_reported(library, caplog, killed):
+def test_a_step_that_keeps_failing_is_tried_once_then_reported(library, monkeypatch, caplog, killed):
     library.stopped_scan('bursts', RuntimeError)
     assert isinstance(library.stopped_scan('bursts', RuntimeError, killed=killed), RuntimeError)
     assert library.steps == ['bursts']
     assert library.runs()[1:] == [('post-scan', 0, 'completed', 'running' if killed else 'failed', 'bursts')]
 
-    with caplog.at_level('WARNING', logger='facet'):
+    with monkeypatch.context() as patch, caplog.at_level('WARNING', logger='facet'):
+        patch.setattr('processing.scorer.Facet', lambda **kwargs: pytest.fail('the scorer was built'))
         library.scan()
     assert library.steps == []
     assert len(library.runs()) == 2
@@ -623,11 +662,7 @@ def test_a_finishing_run_stopped_with_ctrl_c_is_tried_again(library):
     (('--force',), ('--force', '--resume'), 'Scan again with --force --resume: it scores the photos that are left'),
     (('--force', '--resume'), ('--force', '--resume'),
      'Scan again with --force --resume: it skips only the photos scored by this run, not those scored before it'),
-    (FORCE_SINCE, FORCE_SINCE, 'Scan again with the same --force-since: it scores the photos that are left'),
-    (('--pass', 'faces', '--force'), ('--pass', 'faces', '--force'),
-     'Scan again with the same options: the pass starts from the beginning'),
-    (('--pass', 'faces', *FORCE_SINCE), ('--pass', 'faces', *FORCE_SINCE),
-     'Scan again with the same options: the pass starts from the beginning'),
+    (FORCE_SINCE, FORCE_SINCE, 'Scan again with the same options: it takes the photos never scanned or last scanned before the --force-since date'),
     (('--retry-failed',), ('--retry-failed', 'all'),
      'Scan again with --retry-failed all: it tries every recorded failure again'),
     (('--ai-edit',), None, None),
@@ -659,7 +694,31 @@ def test_the_scan_the_interrupt_message_names_does_what_it_promises(library, mon
     library.saves = None
     library.scan(*again)
     both = {'a.jpg', 'b.jpg'}
-    assert set(library.scored) == (both if promise.endswith(('beginning', 'again')) else both - first)
+    assert set(library.scored) == (both if promise.endswith('again') else both - first)
+    assert library.steps == LIBRARY_STEPS
+
+
+@pytest.mark.parametrize('options, promise', [
+    (('--force',), 'the pass starts from the beginning'),
+    (('--force', '--resume'), 'the pass skips only the photos this run added to the library'),
+    (FORCE_SINCE, 'it takes the photos never scanned or last scanned before the --force-since date'),
+    (('--force', '--resume', *FORCE_SINCE), 'it takes the photos never scanned or last scanned before the --force-since date'),
+], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else '')
+def test_a_stopped_pass_over_old_and_new_photos_does_what_its_message_says(library, caplog, options, promise):
+    scanned_before(library)
+    library.add('c.jpg', 'd.jpg')
+    library.saves = 3  # The two photos the library has already, and a new one.
+    options = ('--pass', 'faces', *options)
+    with caplog.at_level('INFO', logger='facet'):
+        library.stopped_scan('scoring', KeyboardInterrupt, *options)
+    line, = [m for m in caplog.messages if m.startswith('Interrupted')]
+    assert library.scored == ['a.jpg', 'b.jpg', 'c.jpg']
+
+    library.saves = None
+    library.scan(*options)
+    # Only a pass that starts over does the new photo again.
+    assert library.scored == ['a.jpg', 'b.jpg', *['c.jpg'] * ('from the beginning' in line), 'd.jpg']
+    assert line.endswith(f'did not run. Scan again with the same options: {promise}, then runs these steps.')
     assert library.steps == LIBRARY_STEPS
 
 
@@ -685,6 +744,19 @@ def test_a_scan_that_saves_nothing_finishes_the_steps_too_and_still_exits_4(libr
     assert library.exit_code() == SAVED_NOTHING_EXIT_CODE
     assert library.steps == []
     assert library.runs()[3:] == [SAVED_NOTHING]
+
+
+@pytest.mark.parametrize('damaged', [False, True], ids=['no new files', 'saved nothing'])
+def test_finished_steps_whose_outcome_cannot_be_stored_exit_1(library, monkeypatch, caplog, damaged):
+    if damaged:
+        library.add('damaged.jpg')
+    library.stopped_scan('bursts')
+    with monkeypatch.context() as patch:
+        patch.setattr(ScanRun, 'finish_job', lambda run, status: False)
+        assert library.exit_code() == ERROR_EXIT_CODE == 1
+    assert library.steps == LIBRARY_STEPS
+    assert 'Scan job outcome could not be reliably recorded' in caplog.text
+    assert library.runs()[-1] == ('post-scan', 0, 'completed', 'running', 'done')
 
 
 def test_a_scan_that_saves_nothing_after_a_completed_one_only_exits_4(library, caplog):

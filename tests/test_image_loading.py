@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from processing.scan_state import filter_unscanned_paths
 from utils import image_loading, system_memory
 from utils.image_loading import (
     bgr_to_gray, configure_raw_decoding, load_image_from_path, pil_to_bgr,
@@ -274,9 +275,8 @@ class TestMultiPassParallelLoader:
 
 class TestFilterUnscannedPaths:
     @pytest.fixture()
-    def scorer_db(self, tmp_path):
+    def library_db(self, tmp_path):
         from db.schema import init_database
-        from processing.scorer import Facet
         db_path = str(tmp_path / "scan.db")
         init_database(db_path)
         conn = sqlite3.connect(db_path)
@@ -286,24 +286,24 @@ class TestFilterUnscannedPaths:
         )
         conn.commit()
         conn.close()
-        return Facet(db_path=db_path, lightweight=True)
+        return db_path
 
-    def test_filters_known_paths(self, scorer_db):
+    def test_filters_known_paths(self, library_db):
         candidates = [f"/lib/p{i}.jpg" for i in range(20)] + ["/new/a.jpg", "/new/b.jpg"]
-        result = scorer_db.filter_unscanned_paths(candidates)
+        result = filter_unscanned_paths(library_db, candidates)
         assert result == {"/new/a.jpg", "/new/b.jpg"}
 
-    def test_chunk_boundaries(self, scorer_db):
+    def test_chunk_boundaries(self, library_db):
         candidates = [f"/lib/p{i}.jpg" for i in range(25)] + ["/new/x.jpg"]
-        result = scorer_db.filter_unscanned_paths(candidates, chunk=10)
+        result = filter_unscanned_paths(library_db, candidates, chunk=10)
         assert result == {"/new/x.jpg"}
 
-    def test_empty_input(self, scorer_db):
-        assert scorer_db.filter_unscanned_paths([]) == set()
+    def test_empty_input(self, library_db):
+        assert filter_unscanned_paths(library_db, []) == set()
 
-    def test_all_new(self, scorer_db):
+    def test_all_new(self, library_db):
         candidates = ["/other/1.jpg", "/other/2.jpg"]
-        assert scorer_db.filter_unscanned_paths(candidates, chunk=1) == set(candidates)
+        assert filter_unscanned_paths(library_db, candidates, chunk=1) == set(candidates)
 
 
 class TestExifPrefetch:
