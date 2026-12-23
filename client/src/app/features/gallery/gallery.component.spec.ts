@@ -149,7 +149,7 @@ describe('GalleryComponent', () => {
       ]),
       galleryQueryParams: () => buildSyncParams(mockStore.filters(), undefined),
       applySetScope: vi.fn((scope: Partial<GalleryFilters>) => mockStore.filters.update((f: GalleryFilters) => ({ ...f, ...scope }))),
-      filtersFromUrl: (params: Record<string, string>) => applyQueryParams(mockStore.filters(), params),
+      addressKey: vi.fn((params: Record<string, string> = {}) => mockStore.filterKey(applyQueryParams(mockStore.filters(), params))),
       photos: signal([]),
       focusedPath: signal<string | null>(null),
       total: signal(0),
@@ -2140,16 +2140,15 @@ describe('GalleryComponent', () => {
     });
 
     it('restores an opened set whose address carries the hide option as the view before it had it', async () => {
-      const opened = { ...DEFAULT_FILTERS, burst_group_id: '3', hide_bursts: false };
-      mockStore.filters.set(opened);
-      mockStore.filtersFromUrl = vi.fn(() => opened);
+      mockStore.filters.set({ ...DEFAULT_FILTERS, burst_group_id: '3', hide_bursts: false });
+      mockStore.addressKey.mockReturnValue(mockStore.filterKey());
       mockStore.photos.set([{ path: '/a.jpg' }]);
       mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
       routeMock.snapshot.queryParams = { hide_bursts: 'true' };
 
       await component.ngOnInit();
 
-      expect(mockStore.filtersFromUrl).toHaveBeenCalledWith({ hide_bursts: 'true' });
+      expect(mockStore.addressKey).toHaveBeenCalledWith({ hide_bursts: 'true' });
       expect(mockStore.loadConfig).not.toHaveBeenCalled();
       expect(mockStore.resumeListingReads).toHaveBeenCalledOnce();
     });

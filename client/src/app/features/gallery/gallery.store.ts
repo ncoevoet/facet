@@ -1859,7 +1859,8 @@ export class GalleryStore {
    * hdr_panorama alike — they all share the `(sequence_kind, sequence_group_id)`
    * pair and the `hide_panoramas` toggle.
    *
-   * The release is for the open set alone, so it is not saved: leaving the set puts it back.
+   * The release is for the open set alone, so it is not saved: leaving the set puts it back,
+   * and so does opening another one from it.
    */
   async scopeToSet(photo: Photo, kind: CardSetKind): Promise<void> {
     let updates: Partial<GalleryFilters>;
@@ -1872,8 +1873,10 @@ export class GalleryStore {
     } else {
       return;
     }
-    this.liftDisplayOptions(updates);
-    await this.updateFilters(updates, { persist: false });
+    const previousSet = this.takeTransientRestore();
+    if (this.stashedForSet) this.hiddenFiltersStash.set(null);
+    this.liftDisplayOptions(updates, { ...this.filters(), ...previousSet });
+    await this.updateFilters({ ...previousSet, ...updates }, { persist: false });
   }
 
   /** The sort control's entry point: apply the sort AND remember it as this
@@ -1948,11 +1951,12 @@ export class GalleryStore {
    *  differ in a view opened from a link. Null while nothing is lifted. */
   private lifted: { stored: Partial<DisplayOptions>; view: Partial<DisplayOptions> } | null = null;
 
-  /** Notes the display options `updates` is about to switch off; one lifted already keeps its first values. */
-  private liftDisplayOptions(updates: Partial<GalleryFilters>): void {
+  /** Notes the display options `updates` is about to switch off, with their values in `before`;
+   *  one lifted already keeps its first values. */
+  private liftDisplayOptions(updates: Partial<GalleryFilters>, before: GalleryFilters = this.filters()): void {
     const { stored, view } = (this.lifted ??= { stored: {}, view: {} }) as Record<'stored' | 'view', Record<string, unknown>>;
     const saved = loadDisplayOptionsFromStorage() as Record<string, unknown>;
-    const current = this.filters() as unknown as Record<string, unknown>;
+    const current = before as unknown as Record<string, unknown>;
     for (const key of DISPLAY_OPTION_KEYS as string[]) {
       if (!(key in updates) || key in view) continue;
       view[key] = current[key];
@@ -1971,11 +1975,10 @@ export class GalleryStore {
     return { ...this.filters(), ...this.lifted?.view } as GalleryFilters;
   }
 
-  /** The current filters read again from the page's own URL, which does not carry the lift. */
-  filtersFromUrl(params: Record<string, string>): GalleryFilters {
-    const current = this.filters();
-    const lifted = Object.keys(this.lifted?.view ?? {}) as (keyof GalleryFilters)[];
-    return { ...applyQueryParams(current, params), ...Object.fromEntries(lifted.map(key => [key, current[key]])) };
+  /** What the page's address stands for, or would with `params`, as one key. A view is shown again
+   *  only for the same key: the open set's lift is not part of it, on either side. */
+  addressKey(params: Record<string, string> = {}): string {
+    return this.filterKey(applyQueryParams(this.addressFilters(), params));
   }
 
   /** The one place display options reach storage. An option the caller names was changed

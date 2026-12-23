@@ -2464,7 +2464,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.store.viewSnapshot.set({
       scrollTop: this.parked ? this.returnTo?.scroll ?? 0 : this.scrollContent()?.measureScrollOffset('top') ?? 0,
       albumId: this.route.snapshot.paramMap.get('albumId'),
-      filterKey: this.store.filterKey(),
+      filterKey: this.store.addressKey(),
       photoSession: this.photoSession,
     });
   }
@@ -2499,8 +2499,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.store.viewSnapshot.set(null);
     if (!snap || snap.photoSession !== this.photoSession || !this.store.photos().length) return false;
     if (snap.albumId !== this.route.snapshot.paramMap.get('albumId')) return false;
-    const candidate = this.store.filtersFromUrl(this.route.snapshot.queryParams);
-    if (snap.filterKey !== this.store.filterKey(candidate)) return false;
+    if (snap.filterKey !== this.store.addressKey(this.route.snapshot.queryParams)) return false;
     afterNextRender(() => {
       this.scrollContent()?.scrollTo({ top: snap.scrollTop });
       requestAnimationFrame(() => setTimeout(() => this.scrollDirective()?.recheck()));

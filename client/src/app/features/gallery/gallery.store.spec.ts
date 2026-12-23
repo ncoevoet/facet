@@ -2023,10 +2023,29 @@ describe('GalleryStore', () => {
         expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
       });
 
-      it('stays released when the open view is read back from its URL', async () => {
+      it.each([[true, 'true', 'false'], [false, 'false', 'true']])(
+        'is shown again for its own address alone (hide_bursts %s before it)', async (before, own, other) => {
+          store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: before });
+          await openBurst();
+          expect(store.addressKey({ hide_bursts: own })).toBe(store.addressKey());
+          expect(store.addressKey({ hide_bursts: other })).not.toBe(store.addressKey());
+        });
+
+      it('is put back when another set is opened from the open one, the Show all of the first with it', async () => {
+        const openDuplicates = () => store.scopeToSet({ path: '/a.jpg', duplicate_group_id: 7 } as never, 'duplicate');
+        store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true, hide_duplicates: true, hide_blinks: true, hide_rejected: true });
         await openBurst();
-        const back = store.filtersFromUrl({ hide_bursts: 'true', sort: 'date_taken' });
-        expect(back).toMatchObject({ burst_group_id: '3', hide_bursts: false, sort: 'date_taken' });
+        store.showAllHidden({ persist: false, includeRejected: true });
+        await openDuplicates();
+
+        expect(store.filters()).toMatchObject({
+          duplicate_group_id: '7', burst_group_id: '', hide_duplicates: false, hide_bursts: true, hide_blinks: true, hide_rejected: true,
+        });
+        expect(store.hiddenFiltersStash()).toBeNull();
+        await openDuplicates();
+        expect(store.galleryQueryParams()).toMatchObject({ hide_bursts: 'true', hide_duplicates: 'true' });
+        expect(saved()['hide_bursts']).toBe(true);
+        expect(store.takeTransientRestore()).toEqual({ hide_duplicates: true });
       });
 
       it('gives a view opened from a link its own value back, and leaves the saved one alone', async () => {
