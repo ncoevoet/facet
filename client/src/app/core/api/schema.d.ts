@@ -6938,6 +6938,11 @@ export interface components {
         };
         /** CaptureDatePreview */
         CaptureDatePreview: {
+            /**
+             * Already Corrected
+             * @default 0
+             */
+            already_corrected?: number;
             /** Changed */
             changed: number;
             /** Preview Token */
@@ -6974,15 +6979,32 @@ export interface components {
             date_manually_set?: number;
             /** Date Taken */
             date_taken: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /** CaptureDateSample */
         CaptureDateSample: {
+            /**
+             * Already Corrected
+             * @default false
+             */
+            already_corrected?: boolean;
+            /** Camera Date */
+            camera_date?: string | null;
             /** New Date */
             new_date: string;
             /** Old Date */
             old_date: string | null;
             /** Path */
             path: string;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /**
          * CategoryOverrideResponse
@@ -9626,6 +9648,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -9800,6 +9824,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */
@@ -11142,6 +11170,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -11313,6 +11343,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */

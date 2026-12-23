@@ -1105,6 +1105,17 @@ PHOTO_SCORING_OVERRIDES_COLUMNS = [
     ('created_by', 'TEXT'),
 ]
 
+# The camera's own capture time of a photo whose ``photos.date_taken`` was corrected by
+# hand (``date_manually_set``). A correction overwrites ``date_taken``, so the camera's
+# value is copied here first and never overwritten by a later correction; "use file
+# date" refreshes it from the file. The offset is derived (corrected - camera), never
+# stored. See db/camera_dates.py.
+PHOTO_CAMERA_DATES_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE'),
+    ('camera_date', 'TEXT'),
+    ('recorded_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
 # What became of a photo's file after Facet trashed or moved it, or after the
 # user confirmed it is gone from disk. A side table rather than a column on
 # `photos`: the row itself stays so the decisions and comparisons that train the
@@ -1309,6 +1320,7 @@ _MIGRATED_TABLES = [
     ('photo_scoring_overrides', PHOTO_SCORING_OVERRIDES_COLUMNS),
     ('photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS),
     ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
+    ('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1671,6 +1683,19 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
 
         # Create photo_file_state for photos whose file Facet trashed or moved
         conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
+
+        # Create photo_camera_dates (the camera's time kept beside a corrected date_taken).
+        # The triggers keep the rows with their photo for a writer
+        # that leaves foreign keys off.
+        conn.execute(_build_create_table_sql('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_camera_dates_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_camera_dates WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_camera_dates_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_camera_dates SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
 
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)
         conn.execute(_build_create_table_sql(

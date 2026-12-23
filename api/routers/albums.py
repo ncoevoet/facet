@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from db.preview_versions import attach_preview_versions
+from db.camera_dates import attach_capture_times_async
 from api.auth import CurrentUser, get_optional_user, require_authenticated, require_edition
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db, get_db
@@ -274,6 +275,7 @@ async def _fetch_album_photos(conn, album_row, user_id, page, per_page, sort_col
 
     tags_limit = VIEWER_CONFIG['display']['tags_per_photo']
     photos = split_photo_tags(rows, tags_limit, include_manual_tags=include_manual)
+    await attach_capture_times_async(conn, photos)
     for photo in photos:
         photo['date_formatted'] = format_date(photo.get('date_taken'))
     await attach_person_data_async(photos, conn)

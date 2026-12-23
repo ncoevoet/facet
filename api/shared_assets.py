@@ -17,8 +17,11 @@ _REFERENCE = re.compile(r'(-?[1-9][0-9]{0,18}|0)\.([0-9a-f]{64})')
 # Authorship (artist, copyright) names the owner; a link recipient gets the photo, not who took it.
 # date_added is when the owner imported it: library history, not the photo's. A guest can't read it or sort by it.
 OWNER_HISTORY_FIELDS = frozenset({'date_added'})
+# A capture-time correction is the owner's edit, not the photo's: a guest sees the
+# (corrected) date_taken only, never the camera time or that and how it was corrected.
+CAPTURE_EDIT_FIELDS = frozenset({'date_manually_set', 'date_taken_camera', 'time_correction', 'time_correction_seconds'})
 _PRIVATE_FIELDS = frozenset({'path', 'star_rating', 'is_favorite', 'is_rejected', 'is_kept', 'artist', 'copyright',
-                             *OWNER_HISTORY_FIELDS})
+                             *OWNER_HISTORY_FIELDS, *CAPTURE_EDIT_FIELDS})
 
 
 def public_photo_fields(photo: dict) -> dict:

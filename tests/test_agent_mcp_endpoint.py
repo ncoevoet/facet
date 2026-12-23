@@ -453,6 +453,26 @@ class TestFieldsAndDefaultRows:
             "query": "sunset", "scope": "text", "fields": ["leading_lines_score"]})["data"]["rows"][0]
         assert semantic["leading_lines_score"] == 4.5
 
+    def test_fields_carry_camera_time_and_offset(self, agent_app, photos):
+        from api.database import get_db
+        with get_db() as conn, conn:
+            date = conn.execute("SELECT date_taken FROM photos WHERE path=?", (AGENT_DIR + "a.jpg",)).fetchone()[0]
+        row = self.call_a(agent_app("open"), fields=["date_taken_camera", "time_correction", "time_correction_seconds", "date_manually_set"])
+        assert (row["date_taken_camera"], row["time_correction"], row["time_correction_seconds"]) == (date, None, None)
+        with get_db() as conn, conn:
+            conn.execute("UPDATE photos SET date_taken='2024:12:20 21:03:10', date_manually_set=1 WHERE path=?",
+                         (AGENT_DIR + "a.jpg",))
+            conn.execute("INSERT OR REPLACE INTO photo_camera_dates(photo_path, camera_date) VALUES (?, ?)",
+                         (AGENT_DIR + "a.jpg", "2024:12:20 21:00:10"))
+        try:
+            row = self.call_a(agent_app("open"), fields=["date_taken_camera", "time_correction", "time_correction_seconds"])
+            assert (row["date_taken"], row["date_taken_camera"], row["time_correction"], row["time_correction_seconds"]) == (
+                "2024:12:20 21:03:10", "2024:12:20 21:00:10", "+3m", 180)
+        finally:
+            with get_db() as conn, conn:
+                conn.execute("UPDATE photos SET date_taken=?, date_manually_set=0 WHERE path=?", (date, AGENT_DIR + "a.jpg"))
+                conn.execute("DELETE FROM photo_camera_dates WHERE photo_path=?", (AGENT_DIR + "a.jpg",))
+
     def test_row_keys_are_accepted_as_no_ops(self, agent_app, photos):
         row = self.call_a(agent_app("open"), fields=["aggregate", "tags", "caption", "camera_model"])
         assert row["aggregate"] == 8.0 and row["caption"].startswith("a red sunset")

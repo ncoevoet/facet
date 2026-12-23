@@ -83,6 +83,16 @@ def test_refresh_preserves_manual_date_gps_and_refreshes_token_even_same_thumbna
         assert row['preview_revision'] != old['preview_revision']
 
 
+def test_refresh_fills_the_camera_time_of_a_correction_made_before_the_record(edition_client, seed_photos_prefix, tmp_path):
+    path = _source(tmp_path)
+    _seed(seed_photos_prefix, path, date_taken='2024:01:02 03:10:05', date_manually_set=1)
+    assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    with get_db() as conn:
+        assert conn.execute('SELECT camera_date FROM photo_camera_dates WHERE photo_path=?', (path,)).fetchone()[0] == '2024:01:02 03:04:05'
+    photo = edition_client.get('/api/photo', params={'path': path}).json()
+    assert (photo['date_taken'], photo['time_correction'], photo['time_correction_seconds']) == ('2024:01:02 03:10:05', '+6m', 360)
+
+
 def test_partial_failure_leaves_bad_row_untouched_and_success_can_be_retried(edition_client, seed_photos_prefix, tmp_path):
     good = _source(tmp_path)
     bad = str(tmp_path/'broken.jpg')

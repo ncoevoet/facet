@@ -4106,7 +4106,7 @@
     "use_file": "Dateidatum verwenden",
     "preview": "Vorschau",
     "apply": "Korrektur anwenden ({count})",
-    "hint": "Verschiebt die gespeicherte Kamera-Uhrzeit ohne Ableitung von Zeitzone oder Sommerzeit. Originale ändern sich erst beim ausdrücklichen Metadatenexport.",
+    "hint": "Verschiebt die Aufnahmezeit; die Uhrzeit der Kamera bleibt neben der Korrektur erhalten. Keine Ableitung von Zeitzone oder Sommerzeit. Originale ändern sich erst beim ausdrücklichen Metadatenexport.",
     "mode_shift": "Verschieben um",
     "mode_exact": "Genaue Zeit festlegen",
     "mode": "Korrekturmodus",
@@ -4128,7 +4128,13 @@
     "reference": "Referenzfoto:",
     "exact_label_set": "Aufnahmedatum und -uhrzeit",
     "invalid_set": "Geben Sie ein gültiges Datum und eine gültige Uhrzeit ein; wählen Sie höchstens 1000 Fotos aus.",
-    "summary_set": "Fotos ohne Aufnahmedatum auf {amount} setzen; datierte Fotos behalten ihres"
+    "summary_set": "Fotos ohne Aufnahmedatum auf {amount} setzen; datierte Fotos behalten ihres",
+    "corrected_time": "Korrigierte Zeit",
+    "camera_time": "Kamerazeit",
+    "camera_time_unknown": "nicht erfasst",
+    "offset_tooltip": "Auf die Kamerazeit angewendete Korrektur",
+    "already_corrected": "{count} Fotos haben bereits eine korrigierte Zeit: Die Verschiebung wird dazu addiert.",
+    "already_corrected_one": "1 Foto hat bereits eine korrigierte Zeit: Die Verschiebung wird dazu addiert."
   },
   "organization_history": {
     "title": "Änderungsverlauf",

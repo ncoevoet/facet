@@ -55,6 +55,7 @@ from metric_columns import SCORE_RANGE_COLUMNS
 from score_presence import score_presence_policies
 from api.visual_similarity import find_visual_page, iter_batches
 from db.ai_edits import attach_ai_edit_sources_async
+from db.camera_dates import attach_capture_times_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
@@ -999,6 +1000,7 @@ async def api_photo(
             await cur.close()
             photo['category_override'] = override['category_override'] if override else None
             await attach_ai_edit_sources_async(conn, [photo])
+            await attach_capture_times_async(conn, [photo])
 
             # A deliberate model decline is evidence only for the stored scan
             # fingerprint, never a guess based on face_count or a NULL score.
@@ -1543,6 +1545,7 @@ async def _assemble_gallery_rows(rows, conn, user_id) -> list[dict]:
     from api.logical_reviews import attach_async as attach_logical_reviews
     await attach_logical_reviews(conn, photos, user_id)
     await attach_ai_edit_sources_async(conn, photos)
+    await attach_capture_times_async(conn, photos)
     return photos
 
 
@@ -1812,6 +1815,7 @@ async def _enrich_similar_with_full_rows_async(page_results, conn, user_id):
     await cur.close()
     photos = split_photo_tags(rows, VIEWER_CONFIG['display']['tags_per_photo'])
     await attach_person_data_async(photos, conn)
+    await attach_capture_times_async(conn, photos)
     sanitize_float_values(photos)
     path_to_photo = {p['path']: p for p in photos}
     ordered = []

@@ -4131,7 +4131,7 @@
     "use_file": "Use file date",
     "preview": "Preview",
     "apply": "Apply correction ({count})",
-    "hint": "Shift stored camera walltime; no timezone or daylight-saving inference. Originals stay unchanged until explicit metadata export.",
+    "hint": "Shift the capture time; the camera's own time is kept beside the correction. No timezone or daylight-saving inference. Originals stay unchanged until explicit metadata export.",
     "mode_shift": "Shift by",
     "mode_exact": "Set exact time",
     "mode": "Correction mode",
@@ -4153,7 +4153,13 @@
     "reference": "Reference photo:",
     "exact_label_set": "Capture date and time",
     "invalid_set": "Enter a valid date and time; select at most 1000 photos.",
-    "summary_set": "Set photos without a capture date to {amount}; dated photos keep theirs"
+    "summary_set": "Set photos without a capture date to {amount}; dated photos keep theirs",
+    "corrected_time": "Corrected time",
+    "camera_time": "Camera time",
+    "camera_time_unknown": "not recorded",
+    "offset_tooltip": "Correction applied to the camera time",
+    "already_corrected": "{count} photos already have a corrected time: the shift adds to it.",
+    "already_corrected_one": "1 photo already has a corrected time: the shift adds to it."
   },
   "organization_history": {
     "title": "Organization history",

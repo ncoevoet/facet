@@ -15,6 +15,7 @@ from api.raw_processing import load_viewer_image
 from api.routers.capture_dates import _identity
 from api.routers.faces import _require_writable_photo
 from api.routers.thumbnails import _image_render_budget
+from db.camera_dates import fill_camera_dates
 from db.maintenance import evict_derived_stats_cache
 from db.manual_faces import apply_review_states, is_current
 from db.render_version import render_version_for
@@ -112,6 +113,8 @@ def _refresh(path, user):
         if date:
             assignments.append('date_taken=CASE WHEN date_manually_set=1 THEN date_taken ELSE ? END')
             params.append(format_capture_date(date))
+            # A corrected photo with no recorded camera time gets the file's (fill-only).
+            fill_camera_dates(conn, [(path, format_capture_date(date))])
         latitude, longitude = values.get('gps_latitude'), values.get('gps_longitude')
         if latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180:
             assignments += ['gps_latitude=CASE WHEN gps_manually_set=1 THEN gps_latitude ELSE ? END',

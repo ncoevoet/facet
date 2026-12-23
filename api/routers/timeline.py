@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from db.preview_versions import attach_preview_versions_async
+from db.camera_dates import attach_capture_times_async
 from api.auth import CurrentUser, get_optional_user
 from api.config import VIEWER_CONFIG
 from api.database import get_async_db
@@ -264,6 +265,7 @@ async def api_timeline(
                 rows = await photo_cur.fetchall()
                 await photo_cur.close()
                 all_photos = split_photo_tags(rows, tags_limit)
+                await attach_capture_times_async(conn, all_photos)
 
                 for photo in all_photos:
                     photo['date_formatted'] = format_date(photo.get('date_taken'))

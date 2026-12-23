@@ -1602,10 +1602,14 @@ Fix a wrong camera clock. In edition mode, choose **Correct capture date** from 
 **What changes.**
 
 - Camera time is shifted as-is: no timezone or daylight-saving logic.
+- The camera's own time is kept. Before a photo's first correction Facet copies it aside; a later correction never overwrites it. On its own page a corrected photo shows **Corrected time** with the correction, such as **(+3m)**, and below it **Camera time** (**not recorded** for a photo corrected before Facet kept it, until a rescan fills it from the file). The preview table lists the camera time of each photo.
+- Sorting, filtering, the timeline, scenes and bursts use the corrected time.
 - Only complete `YYYY:MM:DD HH:MM:SS` or `YYYY-MM-DD[T or space]HH:MM:SS` dates are supported. A shift skips unknown, date-only, timezone/subsecond and invalid dates; an exact time set without a reference fills in only those and skips every dated photo.
 - Corrected dates survive rescans and incremental viewer database exports.
 - **Use file date** removes the correction and rereads the file. No file date means an unknown capture date.
+- A shift adds to the time a photo has now. When some selected photos already carry a correction, the preview says how many, because the shift adds to their earlier correction. An exact time typed for one photo replaces its time, so it shows no such note.
 - Applying a correction never writes the original or changes its file time. XMP export writes `exif:DateTimeOriginal`; **Write metadata to file** also updates EXIF `DateTimeOriginal` in supported formats.
+- All capture times are local walltime with the zone unknown.
 - Burst and sequence groups are not recomputed; rerun detection if you need regrouping.
 
 Endpoints: `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — see [API.md](API.md).

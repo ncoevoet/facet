@@ -119,8 +119,10 @@ TRIMMED_KEYS = ("tags", "caption")
 PHOTO_FIELDS = tuple(dict.fromkeys(
     c for c in (*PHOTO_BASE_COLS, *PHOTO_OPTIONAL_COLS, "learned_score")
     if c not in COMPACT_KEYS and c not in TRIMMED_KEYS and c not in BLOB_COLUMNS))
+# Keys the gallery routes compute per row rather than select (db/camera_dates.py).
+DERIVED_FIELDS = ("date_taken_camera", "time_correction", "time_correction_seconds")
 # Row keys are accepted as no-ops so an agent that lists them is not refused.
-ACCEPTED_FIELDS = (*PHOTO_FIELDS, *COMPACT_KEYS, *TRIMMED_KEYS)
+ACCEPTED_FIELDS = (*PHOTO_FIELDS, *DERIVED_FIELDS, *COMPACT_KEYS, *TRIMMED_KEYS)
 MetricField: Any = operator.getitem(Literal, ACCEPTED_FIELDS)
 SHOW_DESCRIPTION = ("true (default): after a successful first-page search, the same query is applied to "
                     "the user's open Facet tab. false only for intermediate probes and counts.")
@@ -131,7 +133,10 @@ READ_SELECTION_RULE = ('Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' ins
 SelectionTarget = Optional[Literal["selection"]]
 FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any photo column except the image data). "
                       "Rows already carry camera, lens, aperture, shutter, ISO, focal length and "
-                      "is_monochrome, so ask only for what is missing.")
+                      "is_monochrome, so ask only for what is missing. date_taken is the effective capture "
+                      "time (hand-corrected when date_manually_set is 1); date_taken_camera is the camera's own "
+                      "time; time_correction is the correction as text such as +3m or -9h41m and time_correction_seconds the same "
+                      "in seconds. All are local walltimes with the zone unknown.")
 # Built by subscripting at runtime: pydantic reads the enum from it, and mypy never has to
 # accept a variable inside a type expression.
 FIELDS_ANNOTATION: Any = operator.getitem(Annotated, (

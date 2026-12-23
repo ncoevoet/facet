@@ -26,7 +26,9 @@ def test_preview_apply_and_replay(edition_client, seed_photos_prefix):
     assert preview.status_code == 200
     data = preview.json()
     assert (data['changed'], data['skipped']) == (1, 2)
-    assert data['samples'][0] == dict(path=paths[0], old_date='2024:02:28 23:59:59', new_date='2024:02:29 00:00:00')
+    assert data['samples'][0] == dict(path=paths[0], old_date='2024:02:28 23:59:59', new_date='2024:02:29 00:00:00',
+                                     camera_date='2024:02:28 23:59:59', time_correction='+1s',
+                                     time_correction_seconds=1, already_corrected=False)
     assert values(paths)[0] == ('2024:02:28 23:59:59', 0)
     applied = edition_client.post('/api/photos/capture_date/apply', json={**body, 'preview_token': data['preview_token']})
     assert applied.status_code == 200
@@ -336,7 +338,9 @@ def test_reset_retries_real_writer_contention(edition_client, reset_photo, monke
         if release_on_busy:
             assert response.status_code == 200, response.text
             assert len(attempts) == 1
-            assert response.json() == dict(date_taken='2000:01:01 00:00:00', date_manually_set=0)
+            assert response.json() == dict(date_taken='2000:01:01 00:00:00', date_manually_set=0,
+                                           date_taken_camera='2000:01:01 00:00:00', time_correction=None,
+                                           time_correction_seconds=None)
         else:
             assert response.status_code == 503, response.text
             assert response.json() == {'detail': LIBRARY_BUSY_DETAIL}
@@ -373,8 +377,11 @@ def test_set_date_dates_only_the_rows_without_a_usable_date(edition_client, seed
     body = dict(photo_paths=paths, set_date='2024-05-06T07:08:09')
     data = edition_client.post('/api/photos/capture_date/preview', json=body).json()
     assert (data['changed'], data['skipped']) == (2, 2)
-    assert data['samples'] == [dict(path=paths[0], old_date=None, new_date='2024:05:06 07:08:09'),
-                               dict(path=paths[1], old_date='2024-01-01', new_date='2024:05:06 07:08:09')]
+    assert data['samples'] == [dict(path=paths[0], old_date=None, new_date='2024:05:06 07:08:09', camera_date=None,
+                                    time_correction=None, time_correction_seconds=None, already_corrected=False),
+                               dict(path=paths[1], old_date='2024-01-01', new_date='2024:05:06 07:08:09',
+                                    camera_date='2024-01-01', time_correction=None,
+                                    time_correction_seconds=None, already_corrected=False)]
     assert values(paths)[0] == (None, 0)
     assert edition_client.post('/api/photos/capture_date/apply', json={**body, 'preview_token': data['preview_token']}).status_code == 200
     assert values(paths) == [('2024:05:06 07:08:09', 1), ('2024:05:06 07:08:09', 1),
