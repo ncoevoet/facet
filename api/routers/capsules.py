@@ -11,6 +11,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from db.preview_versions import attach_preview_versions
 from api.auth import CurrentUser, get_optional_user, require_edition
@@ -26,7 +27,7 @@ from api.db_helpers import (
     attach_person_data_async,
     format_date,
 )
-from api.models.albums import CapsulesResponse, CapsulePhotosResponse
+from api.models.albums import AlbumName, CapsulesResponse, CapsulePhotosResponse
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,13 @@ _CACHE_MAX_ENTRIES = 32
 # Orders reads for eviction: a reader must not move dict keys, the sync endpoints share the cache across threads
 _use_counter = itertools.count()
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class SaveCapsuleAlbumRequest(BaseModel):
+    """The album's name as the user confirmed it: the capsule's own title is English."""
+
+    name: AlbumName
+    description: str = ''
 
 
 def _capsule_summary(capsule: dict) -> dict:
@@ -303,6 +311,7 @@ async def get_capsule_photos(
 @router.post("/api/capsules/{capsule_id}/save-album")
 def save_capsule_as_album(
     capsule_id: str,
+    body: SaveCapsuleAlbumRequest,
     user: CurrentUser = Depends(require_edition),
     date_from: str = Query(""),
     date_to: str = Query(""),
@@ -313,8 +322,6 @@ def save_capsule_as_album(
     date_to = _validate_date(date_to)
     capsule = _resolve_capsule(capsule_id, user_id, date_from=date_from, date_to=date_to)
 
-    name = capsule["title"]
-
     with get_db() as conn:
         try:
             paths = capsule["params"].get("paths", [])
@@ -322,12 +329,11 @@ def save_capsule_as_album(
                 paths = _current_paths(conn, paths, user_id)
             if not paths:
                 raise HTTPException(status_code=400, detail="Capsule has no photos")
-            summary = _current_summary(capsule, paths)
-            description, cover_path = summary["subtitle"], summary["cover_photo_path"]
+            cover_path = _current_summary(capsule, paths)["cover_photo_path"]
             cursor = conn.execute(
                 """INSERT INTO albums (user_id, name, description, is_smart, cover_photo_path)
                    VALUES (?, ?, ?, 0, ?)""",
-                (user_id, name, description, cover_path),
+                (user_id, body.name, body.description, cover_path),
             )
             album_id = cursor.lastrowid
             conn.executemany(
@@ -335,7 +341,7 @@ def save_capsule_as_album(
                 [(album_id, path, i) for i, path in enumerate(paths)],
             )
             conn.commit()
-            return {"album_id": album_id, "name": name}
+            return {"album_id": album_id, "name": body.name}
         except sqlite3.Error:
             logger.exception("Failed to save capsule %s as album", capsule_id)
             raise HTTPException(status_code=500, detail="Failed to save album")

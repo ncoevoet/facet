@@ -15,7 +15,7 @@ DEFAULT_GLOBS = ["@eaDir", "#recycle", "#snapshot", "@Recycle", "*.photoslibrary
 
 def _gather(paths, settings):
     from facet import _gather_scan_files
-    # (files, dead_roots): the pruning tests exercise roots that exist, so the
+    # (files, dead_roots, doubtful): the pruning tests exercise roots that exist, so the
     # dead-root half stays empty.
     return _gather_scan_files([str(p) for p in paths], settings)[0]
 
@@ -152,7 +152,7 @@ def test_unreadable_root_does_not_discard_other_roots(tmp_path, monkeypatch, ope
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, operation, denied)
-    files, dead = _gather_scan_files([str(blocked), str(good.parent)], {})
+    files, dead, _ = _gather_scan_files([str(blocked), str(good.parent)], {})
     assert files == [good]
     assert dead == [str(blocked)]
 
@@ -167,7 +167,7 @@ def test_root_with_inaccessible_parent_is_classified_as_dead(tmp_path):
     good = _touch(tmp_path, 'valid/ok.jpg')
     blocked.chmod(0)
     try:
-        files, dead = _gather_scan_files([str(hidden), str(good.parent)], {})
+        files, dead, _ = _gather_scan_files([str(hidden), str(good.parent)], {})
         assert files == [good]
         assert dead == [str(hidden)]
     finally:

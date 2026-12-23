@@ -60,7 +60,7 @@ class TestExtensionTables:
 
 
 # ---------------------------------------------------------------------------
-# Step 1b -- RAW pairing stays JPEG+HEIF only (facet.py:1505 jpeg_like)
+# Step 1b -- RAW pairing stays JPEG+HEIF only (facet.JPEG_LIKE_EXTENSIONS)
 # ---------------------------------------------------------------------------
 
 class _FakeFacet:
@@ -91,7 +91,7 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
 
     Stubs out every heavy dependency the same way test_scan_interrupt.py
     does, so this exercises the REAL pairing predicate in facet.py's
-    _run_scan (jpeg_like = JPEG_EXTENSIONS | HEIF_EXTENSIONS) against the
+    _run_scan (facet.JPEG_LIKE_EXTENSIONS) against the
     real SCANNABLE_IMAGE_EXTENSIONS constants, without a GPU or any model.
     """
     import facet
@@ -125,7 +125,7 @@ def _run_dry_scan(tmp_path, photo_dir, monkeypatch, processed):
 class TestRawPairingStaysJpegHeifOnly:
     @pytest.mark.timeout(30)
     def test_raw_and_tif_sibling_both_scan(self, tmp_path, monkeypatch):
-        # decision (this session): jpeg_like is NOT widened to include TIFF/PNG,
+        # decision (this session): JPEG_LIKE_EXTENSIONS is NOT widened to include TIFF/PNG,
         # so a darktable/Lightroom "RAW + edited TIFF export" layout scans as
         # TWO photos rather than the TIFF silently suppressing the RAW.
         photo_dir = tmp_path / "photos_tif"

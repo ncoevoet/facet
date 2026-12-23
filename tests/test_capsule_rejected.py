@@ -194,7 +194,7 @@ def test_save_as_album_leaves_out_a_reject_made_after_caching(edition_client, ca
     cached_capsule("test", multi_user)
     _reject_in_shared_db(multi_user, "test")
 
-    resp = edition_client.post("/api/capsules/c1/save-album")
+    resp = edition_client.post("/api/capsules/c1/save-album", json={"name": "Best"})
 
     assert resp.status_code == 200
     album_id = resp.json()["album_id"]

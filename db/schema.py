@@ -786,7 +786,7 @@ SCAN_RUNS_COLUMNS = [
     ('started_at', "TEXT DEFAULT (datetime('now'))"),
     ('finished_at', 'TEXT'),
     ('status', "TEXT NOT NULL DEFAULT 'running'"),  # running|completed|interrupted|failed
-    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>
+    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>|post-scan
     ('args_json', 'TEXT'),     # directories + relevant flags for --resume
     ('total_files', 'INTEGER'),
     ('processed_files', 'INTEGER DEFAULT 0'),
@@ -1731,6 +1731,16 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute("""CREATE TRIGGER IF NOT EXISTS persons_assign_key AFTER INSERT ON persons
             WHEN NEW.person_key IS NULL BEGIN
               UPDATE persons SET person_key=lower(hex(randomblob(16))) WHERE id=NEW.id;
+            END""")
+
+        # The vector of a caption goes with its text, whoever changes it: moments are labelled from
+        # it and only a missing one is encoded, so an old vector would stand for the old text for good.
+        # After the sweep: SQLite checks every trigger on a table rename, and an old library has no such column yet.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photos_caption_vector
+            AFTER UPDATE OF caption ON photos
+            WHEN NEW.caption IS NOT OLD.caption AND OLD.caption_embedding IS NOT NULL
+                AND NEW.caption_embedding IS OLD.caption_embedding BEGIN
+            UPDATE photos SET caption_embedding=NULL WHERE path=NEW.path;
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace

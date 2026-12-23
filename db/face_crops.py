@@ -12,12 +12,14 @@ run reads it and writes nothing.
 import io
 import json
 import logging
+import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
 from db.connection import get_connection
+from utils.image_transforms import padded_face_bbox
 
 logger = logging.getLogger("facet.face_crops")
 
@@ -70,13 +72,11 @@ def source_long_side(face, size, padding):
     if x2 <= x1 or y2 <= y1:
         return None
     pad_x, pad_y = int((x2 - x1) * padding), int((y2 - y1) * padding)
-    left, top = max(0, x1 - pad_x), max(0, y1 - pad_y)
-    candidates = [(x2 - x1 + 2 * pad_x, y2 - y1 + 2 * pad_y)]
     width, height = face['image_width'], face['image_height']
-    right, bottom = x2 + pad_x, y2 + pad_y
-    if width and height and x2 <= width and y2 <= height:
-        right, bottom = min(right, width), min(bottom, height)
-    candidates.append((right - left, bottom - top))
+    if not (width and height and x2 <= width and y2 <= height):
+        width = height = math.inf   # not this box's frame: only the top and left edges are known
+    left, top, right, bottom = padded_face_bbox((height, width), box, padding)
+    candidates = [(x2 - x1 + 2 * pad_x, y2 - y1 + 2 * pad_y), (right - left, bottom - top)]
     long_side, short_side = max(size), min(size)
     for crop_width, crop_height in candidates:
         # Orientation must agree too: a turned crop is not this box's crop.

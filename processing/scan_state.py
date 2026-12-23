@@ -19,6 +19,8 @@ from db import get_connection
 logger = logging.getLogger("facet.scan_state")
 VIEWER_JOB_ID_ENV = 'FACET_SCAN_JOB_ID'
 JOB_PHASES = frozenset({'scoring', 'bursts', 'sequences', 'tagging', 'moments', 'junk', 'vec', 'done'})
+# scan_runs.mode of the row for an earlier scan's library-wide steps, done by a scan that saved nothing.
+POST_SCAN_MODE = 'post-scan'
 # Failures kept for retry while the bookkeeping database stays unwritable;
 # beyond this the newest are dropped and the run is reported as failed.
 MAX_PENDING_FAILURES = 10_000
@@ -208,13 +210,18 @@ class ScanJobLifecycle:
         return self.run.finish_job(status)
 
 
-def recorded_scan_directories(args_json):
-    """Read a complete list of reusable paths from a saved directory scan."""
+def _recorded_args(args_json):
     try:
         args = json.loads(args_json)
     except (TypeError, ValueError):
-        return []
-    if not isinstance(args, dict) or 'retry_of' in args:
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def recorded_scan_directories(args_json):
+    """Read a complete list of reusable paths from a saved directory scan."""
+    args = _recorded_args(args_json)
+    if 'retry_of' in args:
         return []
     paths = args.get('directories')
     if not isinstance(paths, list) or not all(
@@ -246,6 +253,53 @@ def get_last_resumable_run(db_path, stale_seconds=120, *, require_directories=Fa
             if not require_directories or recorded_scan_directories(row['args_json']):
                 return dict(row)
         return None
+
+
+def unfinished_post_scan_run(db_path, current_run_id=None):
+    """Return the newest run whose library-wide steps are still to be done, or None.
+
+    Those steps cover the whole library, so the newest completed run settles all
+    before it. Left out: the caller's own run, runs from before the job fields
+    (``job_status`` NULL), runs that skip the steps on purpose (``finalization``
+    in their arguments) and runs that ended in scoring without saving a photo.
+    A stopped ``--pass`` always counts: on a photo that has a row already it
+    keeps ``scanned_at``, so what it saved cannot be seen.
+    A ``running`` row counts: the caller holds the library lock, so its process
+    is dead. That lock covers one computer; a scan that another one runs on the
+    same shared database is taken for a dead one too.
+    """
+    with get_connection(db_path) as conn:
+        for run in conn.execute(
+            "SELECT id, started_at, mode, args_json, job_status, job_phase FROM scan_runs "
+            "WHERE job_status IS NOT NULL ORDER BY id DESC"
+        ):
+            if run['id'] == current_run_id or 'finalization' in _recorded_args(run['args_json']):
+                continue
+            if run['job_status'] == 'completed':
+                return None
+            if (run['mode'] == POST_SCAN_MODE or run['mode'].startswith('pass:') or run['job_phase'] != 'scoring'
+                    or conn.execute("SELECT 1 FROM photos WHERE scanned_at >= ? LIMIT 1",
+                                    (run['started_at'],)).fetchone()):
+                return dict(run)
+    return None
+
+
+def interrupt_stopped_job(db_path, job_id, since):
+    """Close as interrupted what the scan the viewer just stopped left open.
+
+    Ending a process on Windows gives it no chance to record that itself, and an
+    open ``post-scan`` row reads as a failed attempt. ``since`` is when the
+    viewer started the scan (epoch seconds). The row for an earlier scan's steps
+    may carry no job id; a row the scan closed itself keeps its outcome.
+    """
+    with get_connection(db_path, row_factory=False) as conn:
+        conn.execute(
+            "UPDATE scan_runs SET job_status = 'interrupted', job_finished_at = datetime('now') "
+            "WHERE job_status = 'running' AND started_at >= datetime(?, 'unixepoch') "
+            "AND (viewer_job_id = ? OR (viewer_job_id IS NULL AND mode = ?))",
+            (since, job_id, POST_SCAN_MODE),
+        )
+        conn.commit()
 
 
 def scan_in_progress(db_path, stale_seconds=120):

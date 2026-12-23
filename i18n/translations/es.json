@@ -3326,13 +3326,13 @@
     "best_face_quality_title": "Mejor calidad de rostro",
     "save_as_album": "Guardar como álbum",
     "saved_as_album": "Guardado como álbum",
-    "save_album_error": "Error al guardar el álbum",
     "load_error": "No se pudieron cargar las fotos de la cápsula",
     "seeded_time_title": "Alrededor de {date}",
     "seeded_similar_title": "Visualmente similares",
     "seeded_person_title": "Más de {name}",
     "seeded_tag_title": "Colección {tag}",
     "seeded_location_title": "Lugares cercanos",
+    "seeded_location_place_title": "Cerca de {place}",
     "seeded_mood_title": "Ambiente de color",
     "progress_title": "Tu fotografía está mejorando",
     "color_palette_title": "{mood} — {date}",
@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Se comprueba al terminar la configuración",
       "gpu_ok": "Lista",
       "gpu_cpu": "No disponible, Facet usará la CPU",
-      "models_note": "El primer escaneo también descarga los modelos de Facet: de 5 a 20 GB, según la memoria de tu Mac.",
+      "models_note": "El primer escaneo también descarga los modelos de Facet: de 5 a 17 GB, según la memoria de tu Mac.",
       "low_disk": "Solo {gb} GB libres: el primer escaneo necesita espacio para los modelos."
     },
     "folders": {

@@ -9,6 +9,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 from itertools import islice
 import logging
+import os
+from pathlib import Path
 import threading
 import time
 
@@ -19,7 +21,11 @@ from db.schema import FACES_UPSERT_SQL, face_upsert_row
 
 logger = logging.getLogger("facet.face_processor")
 
-from utils import load_image_from_path, crop_face_with_padding, load_image_for_face_crop
+from utils import (
+    DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS,
+    crop_face_with_padding, load_image_for_face_crop, load_image_from_path,
+)
+from utils.image_transforms import DEGENERATE_THUMBNAIL_PEAK
 from faces.resource_monitor import FaceResourceMonitor
 
 try:
@@ -30,6 +36,11 @@ except ImportError:
         if desc:
             logger.info("%s...", desc)
         return iterable
+
+# A RAW file may lack this much of its scanned size: rewriting its metadata, as Facet does
+# too, can drop some padding. Real files cut by this much gave nearly the same face crops.
+RAW_SIZE_TOLERANCE = 8 * 1024
+
 
 class FaceProcessor:
     """
@@ -44,8 +55,8 @@ class FaceProcessor:
     """
 
     def __init__(self, db_path, config, num_workers, batch_size, mode='extract',
-                 face_analyzer=None, thumbnail_size=128, thumbnail_quality=80,
-                 crop_padding=0.3):
+                 face_analyzer=None, thumbnail_size=128,
+                 thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY, crop_padding=0.3):
         """
         Initialize the face processor.
 
@@ -72,6 +83,8 @@ class FaceProcessor:
         # Thread-safe config updates
         self.config_lock = threading.Lock()
 
+        self._refused = set()  # photos already named in the log, guarded by config_lock
+
         # Metrics
         self.metrics = {
             'processed': 0,
@@ -95,13 +108,31 @@ class FaceProcessor:
             return {'type': 'extract', 'photo_path': photo_path, 'face_details': face_details}
         return None
 
+    def _refusal(self, photo_path, reason):
+        """The error for a photo that decodes to a wrong picture, logged once for all its faces."""
+        with self.config_lock:
+            first = photo_path not in self._refused
+            self._refused.add(photo_path)
+        if first:
+            logger.error("Face thumbnails not regenerated from %s: %s", photo_path, reason)
+        return OSError(f"Could not decode {photo_path}")
+
     def _refill_one(self, item):
         """Regenerate one face thumbnail with the shared crop_face_with_padding() from
-        image_utils, for consistency with FaceAnalyzer._crop_face_thumbnail()."""
-        face_id, photo_path, x1, y1, x2, y2 = item
+        image_utils, for consistency with FaceAnalyzer._crop_face_thumbnail().
+        Raise OSError when the photo cannot be decoded."""
+        face_id, photo_path, x1, y1, x2, y2, scanned_size = item
+        # A half-copied RAW file can decode to a full frame with garbage in its lower part.
+        if (scanned_size is not None and Path(photo_path).suffix.lower() in RAW_EXTENSIONS
+                and os.path.exists(photo_path) and os.path.getsize(photo_path) < scanned_size - RAW_SIZE_TOLERANCE):
+            raise self._refusal(photo_path, "the file is smaller than when it was scanned")
         img_cv = load_image_for_face_crop(photo_path)
         if img_cv is None:
-            return None
+            raise OSError(f"Could not decode {photo_path}")
+        # A cut RW2 can decode to an all-black frame. The frame is tested and not the crop,
+        # because a face in a night photo can be that dark.
+        if img_cv.max() < DEGENERATE_THUMBNAIL_PEAK:
+            raise self._refusal(photo_path, "it decodes to an all-black frame")
 
         thumbnail = crop_face_with_padding(
             img_cv, [x1, y1, x2, y2], padding=self.crop_padding,

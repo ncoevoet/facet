@@ -881,7 +881,7 @@ Click a capsule card to start a slideshow:
 - **Auto-chaining** — when a capsule ends, a card previews the next one
 - **Shuffle & resume** — photos are shuffled; your position is kept per capsule
 - **Adaptive grouping** — portrait photos are shown side by side to fit the screen
-- **Save as album** — keep any capsule as an album
+- **Save as album** — keep any capsule as an album: a dialog asks for its name, filled with the title shown
 - **Controls** — Space pauses and resumes, ← → go back or forward, F toggles fullscreen and Esc closes. Move the pointer to show the bottom bar: its slider sets 1–15 seconds per photo (a slide of side-by-side portraits lasts that long per photo). The browser remembers the duration for every slideshow, including the gallery's and shared albums'.
 
 ### Freshness

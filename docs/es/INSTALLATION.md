@@ -199,7 +199,7 @@ confirmado en git y escribe `macos/out/Facet-<version>-<commit>.dmg`.
 así que macOS bloquea una copia descargada: ábrela una vez y luego elige **Abrir igualmente** en Ajustes del
 Sistema, Privacidad y seguridad. Después, una ventana te guía por la configuración. Descarga los paquetes
 que Facet necesita (unos 450 MB, 1,5 GB una vez instalados), te pide tus carpetas de fotos y comprueba la
-GPU. El primer escaneo también descarga los modelos, de 5 a 20 GB según la memoria del Mac.
+GPU. El primer escaneo también descarga los modelos, de 5 a 17 GB según la memoria del Mac.
 
 | Carpeta | Contenido |
 |---|---|
@@ -322,7 +322,7 @@ Docker también funciona en Windows; para una tarjeta NVIDIA, sigue la [guía de
 ## Primera ejecución: qué esperar
 
 - **Una descarga.** El primer escaneo obtiene los modelos de tu perfil: aproximadamente 4,7 GB para
-  `legacy`, 6,9 GB para `8gb`, 14,6 GB para `12gb`/`16gb`, 19,3 GB para `24gb`
+  `legacy`, 4,7 GB para `8gb`, 12,3 GB para `12gb`/`16gb`, 17,1 GB para `24gb`
   ([Tamaños de descarga](#tamaños-de-descarga)). Esto ocurre una sola vez.
 - **Sin configuración para escanear.** Facet crea su base de datos en el primer escaneo.
 - **Solo lectura hasta que definas una contraseña.** Para editar (valorar, seleccionar, álbumes, personas), define
@@ -578,6 +578,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. Instala el resto de una vez para que pip resuelva todo el grafo
 pip install -r requirements.txt -r requirements.restricted.txt
+# Sin tarjeta gráfica (x86-64, Windows o Linux): añade también OpenVINO, para detectar el sujeto mucho más rápido:
+# pip install -r requirements.cpu.txt
 
 # 4. Solo CUDA, DESPUÉS del paso 3: cambia a ONNX Runtime para GPU (acorde con tu compilación CUDA de PyTorch)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -616,7 +618,7 @@ python -c "import torch, cv2, fastapi, insightface, open_clip, pyiqa, numpy, sci
 
 1. comprueba Node.js 24.15.0+ (24.x) y npm salvo con `--skip-client`, luego busca un Python 3.10+ y crea el `venv`;
 2. detecta el SO y la GPU (Apple Silicon → Metal; si no, `nvidia-smi` → compilación CUDA correspondiente);
-3. instala PyTorch, `requirements.txt`, `transformers` y `accelerate`;
+3. instala PyTorch, `requirements.txt`, `transformers` y `accelerate`, además de `requirements.cpu.txt` con la compilación de PyTorch para CPU;
 4. cambia al [ONNX Runtime](#onnx-runtime-para-la-detección-de-rostros) adecuado y a la
    [compilación headless de OpenCV](#compilación-headless-de-opencv);
 5. busca `exiftool`, compila el cliente Angular y verifica todas las importaciones (estado de salida 1 si alguna falla).
@@ -864,7 +866,7 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
    que no tiene paso de Qwen2-VL.
 
 Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1; incluye Q-ReAlign). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
+`24gb` 17,09 GB · `24gb` con composición Qwen2-VL unos 11,3 GB (solo modo comercial, ver nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign y los modelos de rostros comerciales). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
 Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
@@ -928,6 +930,7 @@ Cada uno desbloquea una función; sin él, la función se omite o se utiliza una
 | `rawpy` | Decodificación RAW (CR2/CR3/NEF/ARW/…), ya en `requirements.txt` | Los archivos RAW se omiten |
 | `cuml`, `cupy` | Agrupación de rostros en GPU (conda + CUDA) | Agrupación en CPU mediante `hdbscan` (predeterminado) |
 | `onnxruntime-gpu` | Detección de rostros en GPU, **en lugar de** `onnxruntime` ([detalles](#onnx-runtime-para-la-detección-de-rostros)) | `onnxruntime` en CPU (más lento) |
+| `openvino` | Detección del sujeto mucho más rápida sin tarjeta gráfica (x86-64, Windows y Linux, AVX2, Python 3.11+): `pip install -r requirements.cpu.txt` ([detalles](COMMANDS.md#saliencia-del-sujeto)) | PyTorch (más lento) |
 | `aesthetic-predictor-v2-5` | Puntuador `aesthetic_v25` (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, desactivado por defecto). **Obsoleto** (AGPL-3.0, sin mantenimiento desde el 2024-12-18); prefiere `qrealign`, que no necesita ningún paquete adicional | `aesthetic_v25` no disponible |
 | `darktable-cli` (sistema) | Exportación de perfiles RAW/darktable desde el visor | Solo se ofrece descarga original/incrustada |
 | `exiftool` (sistema) | Mejor extracción de EXIF/GPS | Recurre a `exifread` y luego a PIL |

@@ -77,6 +77,17 @@ class TestChunkSizeTuning:
         assert proc.chunk_size == 42
 
 
+@pytest.mark.parametrize("groups, planned", [([["clip", "topiq"], ["qrealign"]], True), ([["clip", "topiq"]], False)])
+def test_saved_result_says_whether_qrealign_was_planned(groups, planned):
+    proc = _make(_config())
+    proc.pass_groups = groups
+
+    proc._save_results({"/a.jpg": {"aesthetic": 6.0}}, {"/a.jpg": {"width": 1, "height": 1}})
+
+    (saved,), = proc.scorer.save_photos_batch.call_args.args
+    assert saved["qrealign_planned"] is planned
+
+
 class _ProfileModelManager:
     """Model manager stub exposing a fixed active profile for routing tests."""
 
