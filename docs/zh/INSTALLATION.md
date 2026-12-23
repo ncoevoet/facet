@@ -530,9 +530,9 @@ chmod 664 facet-config/scoring_config.json
 
 | 镜像 | 内容 | 解包后 |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | 精简的 CPU 构建 | 3.34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8、PyTorch `sm_75`-`sm_120`（Turing–Blackwell，含 RTX 50 系列）；`8gb`/`12gb`/`16gb`/`24gb` 的默认镜像 | 7.4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6、PyTorch `sm_50`-`sm_90`（Maxwell、Pascal、Volta–Hopper）；参见[较旧的 NVIDIA 显卡](#较旧的-nvidia-显卡-maxwell-pascal-volta) | 8.1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | 精简的 CPU 构建 | 3.63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8、PyTorch `sm_75`-`sm_120`（Turing–Blackwell，含 RTX 50 系列）；`8gb`/`12gb`/`16gb`/`24gb` 的默认镜像 | 10.5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6、PyTorch `sm_50`-`sm_90`（Maxwell、Pascal、Volta–Hopper）；参见[较旧的 NVIDIA 显卡](#较旧的-nvidia-显卡-maxwell-pascal-volta) | 8.8 GB |
 
 - 两个 CUDA 镜像都内置 `onnxruntime-gpu`（1.26.0，CUDA 12）来取代 `onnxruntime`，因此
   人脸检测运行在 GPU 上。CPU 镜像保留 `onnxruntime`。
@@ -881,8 +881,8 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 各配置档的下载总量：`legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
 `24gb` 16.18 GB · `24gb` 搭配 Qwen2-VL 构图约为 11.3 GB（仅限商业模式，见注 1；包括 SigLIP 2、Qwen2-VL、Q-ReAlign 和商用人脸模型）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
-Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
-`latest-cuda` 为 7.4 GB、`latest-cuda-legacy` 为 8.1 GB
+Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.63 GB、
+`latest-cuda` 为 10.5 GB、`latest-cuda-legacy` 为 8.8 GB
 （[部署 › 镜像大小](DEPLOYMENT.md#镜像大小)）。压缩后的下载体积尚未
 测量。
 

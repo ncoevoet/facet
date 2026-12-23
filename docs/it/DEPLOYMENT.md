@@ -341,8 +341,8 @@ altro computer e avvia il viewer [direttamente con Python](#nas-synology-ds420j-
 
 **Prevedi il disco:** l'immagine più i modelli che ogni profilo scarica al primo avvio.
 
-- Immagini, decompresse: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7,4 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,1 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
+- Immagini, decompresse: CPU ~3,63 GB, `latest-cuda` (`sm_75`-`sm_120`) ~10,5 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,8 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
   `docker pull` trasferisce meno, compresso.
 - Modelli: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Dimensioni dei download](INSTALLATION.md#dimensioni-dei-download)).
@@ -586,11 +586,11 @@ Nessuna immagine contiene i pesi dei modelli; vengono scaricati al primo avvio n
 
 | Immagine | Su disco | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + PyTorch con wheel CPU |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7,4 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,1 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,63 GB | `python:3.12-slim` + PyTorch con wheel CPU |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 10,5 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,8 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) |
 
-"Su disco" è la dimensione decompressa (`docker images`); le due dimensioni GPU sono calcolate, non misurate. `docker pull` trasferisce meno; le dimensioni
+"Su disco" è la dimensione decompressa (`docker images`). `docker pull` trasferisce meno; le dimensioni
 compresse non sono ancora misurate.
 
 ## Server Linux generico

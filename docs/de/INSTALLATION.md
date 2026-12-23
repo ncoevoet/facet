@@ -576,9 +576,9 @@ Drei Images werden veröffentlicht:
 
 | Image | Inhalt | Entpackt |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Schlanker CPU-Build | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Schlanker CPU-Build | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 8,8 GB |
 
 - Beide CUDA-Images liefern `onnxruntime-gpu` (1.26.0, CUDA 12) anstelle von
   `onnxruntime` mit, sodass die Gesichtserkennung auf der GPU läuft. Das CPU-Image behält
@@ -960,8 +960,8 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
 Summen pro Profil (Download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` mit Qwen2-VL-Komposition etwa 11,3 GB (nur im kommerziellen Modus, siehe Anmerkung 1; SigLIP 2, Qwen2-VL, Q-ReAlign und die kommerziellen Gesichtsmodelle). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
-Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,63 GB entpackt,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Bereitstellung › Image-Größe](DEPLOYMENT.md#image-größe)). Komprimierte Downloadgrößen
 sind noch nicht gemessen.
 

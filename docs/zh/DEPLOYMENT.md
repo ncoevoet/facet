@@ -333,8 +333,8 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 
 **规划好磁盘空间：** 镜像，加上每个配置档首次运行时下载的模型。
 
-- 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 7.4 GB，
-  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 8.1 GB（[镜像大小](#镜像大小)）。
+- 解压后的镜像：CPU 约 3.63 GB，`latest-cuda`（`sm_75`-`sm_120`）约 10.5 GB，
+  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 8.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
 - 模型：`legacy` 3.79 GB、`8gb` 3.79 GB、`12gb`/`16gb` 11.41 GB、`24gb` 16.18 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
@@ -577,11 +577,11 @@ curl -s localhost:5000/health          # -> ok
 
 | 镜像 | 磁盘占用 | 基础镜像 |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.42 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 7.4 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell） |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 8.1 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper） |
+| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.63 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
+| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 10.5 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell） |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 8.8 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper） |
 
-“磁盘占用”指解压后的大小（`docker images`）；两个 GPU 镜像的大小是计算值，并非实测。`docker pull` 传输的更少；压缩后的
+“磁盘占用”指解压后的大小（`docker images`）。`docker pull` 传输的更少；压缩后的
 大小尚未测量。
 
 ## 通用 Linux 服务器

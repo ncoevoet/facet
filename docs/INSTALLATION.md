@@ -550,9 +550,9 @@ Three images are published:
 
 | Image | Contents | Unpacked |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Slim CPU build | 3.34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. RTX 50-series); default for `8gb`/`12gb`/`16gb`/`24gb` | 7.4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); see [Older NVIDIA card](#older-nvidia-card-maxwell-pascal-volta) | 8.1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Slim CPU build | 3.63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. RTX 50-series); default for `8gb`/`12gb`/`16gb`/`24gb` | 10.5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); see [Older NVIDIA card](#older-nvidia-card-maxwell-pascal-volta) | 8.8 GB |
 
 - Both CUDA images ship `onnxruntime-gpu` (1.26.0, CUDA 12) instead of `onnxruntime`, so
   face detection runs on the GPU. The CPU image keeps `onnxruntime`.
@@ -916,8 +916,8 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 Totals per profile (download): `legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
 `24gb` 16.18 GB · `24gb` with Qwen2-VL composition about 11.3 GB (commercial mode only, see note 1; SigLIP 2, Qwen2-VL, Q-ReAlign and the commercial face models). Q-ReAlign, when on, adds 2.24 GB to the other totals.
 
-The Docker images themselves, before any model download: `latest` 3.34 GB unpacked,
-`latest-cuda` 7.4 GB, `latest-cuda-legacy` 8.1 GB
+The Docker images themselves, before any model download: `latest` 3.63 GB unpacked,
+`latest-cuda` 10.5 GB, `latest-cuda-legacy` 8.8 GB
 ([Deployment › Image size](DEPLOYMENT.md#image-size)). Compressed download sizes are not
 measured yet.
 

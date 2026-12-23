@@ -547,9 +547,9 @@ Trois images sont publiées :
 
 | Image | Contenu | Décompressée |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Build CPU allégée | 3,34 Go |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, RTX série 50 incluse) ; par défaut pour `8gb`/`12gb`/`16gb`/`24gb` | 7,4 Go |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper) ; voir [Ancienne carte NVIDIA](#ancienne-carte-nvidia-maxwell-pascal-volta) | 8,1 Go |
+| `ghcr.io/ncoevoet/facet:latest` | Build CPU allégée | 3,63 Go |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, RTX série 50 incluse) ; par défaut pour `8gb`/`12gb`/`16gb`/`24gb` | 10,5 Go |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper) ; voir [Ancienne carte NVIDIA](#ancienne-carte-nvidia-maxwell-pascal-volta) | 8,8 Go |
 
 - Les deux images CUDA embarquent `onnxruntime-gpu` (1.26.0, CUDA 12) à la place de `onnxruntime`, si bien que
   la détection de visages s'exécute sur le GPU. L'image CPU garde `onnxruntime`.
@@ -913,8 +913,8 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
 Totaux par profil (téléchargement) : `legacy` 3,79 Go · `8gb` 3,79 Go · `12gb`/`16gb` 11,41 Go ·
 `24gb` 16,18 Go · `24gb` avec la composition Qwen2-VL environ 11,3 Go (mode commercial uniquement, voir la note 1 ; SigLIP 2, Qwen2-VL, Q-ReAlign et les modèles de visages commerciaux). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
-Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
-`latest-cuda` 7,4 Go, `latest-cuda-legacy` 8,1 Go
+Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,63 Go décompressés,
+`latest-cuda` 10,5 Go, `latest-cuda-legacy` 8,8 Go
 ([Déploiement › Taille de l'image](DEPLOYMENT.md#taille-de-limage)). Les tailles de téléchargement compressées ne sont pas
 encore mesurées.
 

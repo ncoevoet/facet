@@ -555,9 +555,9 @@ Vengono pubblicate tre immagini:
 
 | Immagine | Contenuto | Decompressa |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Build CPU snella | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Build CPU snella | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 8,8 GB |
 
 - Entrambe le immagini CUDA includono `onnxruntime-gpu` (1.26.0, CUDA 12) al posto di `onnxruntime`, così il
   rilevamento dei volti gira sulla GPU. L'immagine CPU mantiene `onnxruntime`.
@@ -921,8 +921,8 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
 Totali per profilo (download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` con composizione Qwen2-VL circa 11,3 GB (solo modalità commerciale, vedi nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign e i modelli per i volti commerciali). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
-Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,63 GB decompressa,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Distribuzione › Dimensione dell'immagine](DEPLOYMENT.md#dimensione-dellimmagine)). Le dimensioni di download
 compresse non sono ancora misurate.
 

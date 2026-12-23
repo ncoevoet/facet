@@ -556,9 +556,9 @@ Três imagens são publicadas:
 
 | Imagem | Conteúdo | Descompactada |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Build enxuta somente CPU | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incluindo a série RTX 50); padrão para `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); veja [Placa NVIDIA mais antiga](#placa-nvidia-mais-antiga-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Build enxuta somente CPU | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incluindo a série RTX 50); padrão para `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); veja [Placa NVIDIA mais antiga](#placa-nvidia-mais-antiga-maxwell-pascal-volta) | 8,8 GB |
 
 - As duas imagens CUDA trazem o `onnxruntime-gpu` (1.26.0, CUDA 12) no lugar do `onnxruntime`, então
   a detecção de faces roda na GPU. A imagem de CPU mantém o `onnxruntime`.
@@ -922,8 +922,8 @@ Os tamanhos são decimais (GB = 10⁹ bytes, MB = 10⁶ bytes).
 Totais por perfil (download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` com composição Qwen2-VL cerca de 11,3 GB (somente no modo comercial, veja a nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign e os modelos de rostos comerciais). O Q-ReAlign, quando ligado, acrescenta 2,24 GB aos outros totais.
 
-As próprias imagens Docker, antes de qualquer download de modelo: `latest` 3,34 GB descompactada,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+As próprias imagens Docker, antes de qualquer download de modelo: `latest` 3,63 GB descompactada,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Implantação › Tamanho da imagem](DEPLOYMENT.md#tamanho-da-imagem)). Os tamanhos de download compactados ainda não foram
 medidos.
 

@@ -553,9 +553,9 @@ Se publican tres imágenes:
 
 | Imagen | Contenido | Descomprimida |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Compilación ligera para CPU | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Compilación ligera para CPU | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 8,8 GB |
 
 - Las dos imágenes CUDA incluyen `onnxruntime-gpu` (1.26.0, CUDA 12) en lugar de `onnxruntime`, de modo que
   la detección de rostros se ejecuta en la GPU. La imagen de CPU conserva `onnxruntime`.
@@ -919,8 +919,8 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
 Totales por perfil (descarga): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` con composición Qwen2-VL unos 11,3 GB (solo modo comercial, ver nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign y los modelos de rostros comerciales). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
-Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,63 GB descomprimida,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Despliegue › Tamaño de la imagen](DEPLOYMENT.md#tamaño-de-la-imagen)). Los tamaños de descarga comprimidos aún no se han
 medido.
 
