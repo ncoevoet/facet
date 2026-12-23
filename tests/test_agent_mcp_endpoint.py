@@ -179,9 +179,10 @@ class TestMount:
             with pytest.raises(ValidationError):
                 model(tag="x" * (FILTER_STRING_MAX_LENGTH + 1))
             assert model(tag="x" * FILTER_STRING_MAX_LENGTH) is not None
-            schema = model.model_json_schema()["properties"]["tag"]
-            branch = schema["anyOf"][0] if "anyOf" in schema else schema
-            assert branch.get("maxLength") == FILTER_STRING_MAX_LENGTH, model.__name__
+            schema = model.model_json_schema()
+            assert schema["properties"]["tag"]["$ref"] == "#/$defs/FilterValue", model.__name__
+            text = next(b for b in schema["$defs"]["FilterValue"]["anyOf"] if b["type"] == "string")
+            assert text["maxLength"] == FILTER_STRING_MAX_LENGTH, model.__name__
             assert model(min_aesthetic=3.5) is not None
 
 

@@ -59,6 +59,7 @@ All notable changes to Facet are documented in this file.
 - **Labelling moments and junk is faster on the CPU and needs less memory.** The prompts of both steps are encoded once and kept in `pretrained_models/` like the tag vocabulary (not on Apple MPS). With CLIP on a 6-core CPU both steps take 1 s instead of 5 s for 63 photos; on a CUDA card the gain is too small to show in the total. The stored vectors are read in blocks: for 130,000 photos with CLIP vectors, labelling moments adds 0.55 GiB of memory instead of 1.2 GiB, and junk 0.1 GiB instead of 0.5 GiB. Labels are unchanged.
 - **`--recompute-distortions` encodes its prompts once.** They are kept in `pretrained_models/` for its next run (not on Apple MPS). Labels are unchanged.
 - **A scan no longer loads the viewer's web server code.** Its first look-up of the scoring overrides loaded it, which took about 0.6 s and 19 MiB of memory per scan on a 6-core PC, and wrote `.facet_secret` where there was none.
+- **The assistant's tool list is less than half its former size.** An assistant reads the whole list when it connects: it went from 439 KB to 186 KB. Descriptions are shorter and shared parts are no longer repeated.
 
 ### Fixed
 

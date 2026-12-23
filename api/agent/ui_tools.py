@@ -97,8 +97,7 @@ SMART_ALBUM_EXCLUDE_KEYS = frozenset({
     "sequence_group_id", "sequence_kind", "burst_group_id", "duplicate_group_id",
 })
 _PATCH_FIELDS: dict[str, Any] = {
-    key: (Optional[FilterValue], Field(default=None, description=f"Gallery filter `{key}`."))
-    for key in MCP_FILTER_KEYS
+    key: (FilterValue, None) for key in MCP_FILTER_KEYS
     if key not in TAB_UNSUPPORTED_FILTER_KEYS
 }
 _PATCH_FIELDS["tag_groups"] = (Optional[TagQuery], Field(

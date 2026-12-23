@@ -36,7 +36,7 @@ from api.agent.internal_client import InternalClient, err, validation_issues
 from api.agent.live_updates import WriteSink, make_emitter
 from api.agent.bridge import TabRegistry, same_origin
 from api.agent.runtime import SETTINGS_SCOPE_KEY, bearer_token, level_refusal, resolve_context, to_result
-from api.agent.tools_common import TOOL_LEVELS, tool_visible
+from api.agent.tools_common import TOOL_LEVELS, slim_schema, tool_visible
 from api.agent.tools_corrections import register_correction_tools
 from api.agent.tools_culling import register_culling_tools
 from api.agent.tools_report import register_report_tools
@@ -134,6 +134,12 @@ class AgentMCPServer(MCPServer):
     plain text full of pydantic URLs. Here an unknown top-level key, an unknown
     tool and a validation failure all answer ``{ok: false, error: "invalid_input"}``.
     """
+
+    def add_tool(self, fn: Any, name: str | None = None, **kwargs: Any) -> None:
+        super().add_tool(fn, name=name, **kwargs)
+        tool = self._tool_manager.get_tool(name or fn.__name__)
+        if tool is not None:
+            tool.parameters = slim_schema(tool.parameters)
 
     async def call_tool(self, name: str, arguments: dict[str, Any],
                         context: Context | None = None) -> Any:

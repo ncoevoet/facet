@@ -32,11 +32,7 @@ from api.db_helpers import PHOTO_BASE_COLS, PHOTO_OPTIONAL_COLS, to_day_granular
 HIDE_DEFAULT_KEYS = ("hide_blinks", "hide_bursts", "hide_duplicates", "hide_brackets", "hide_panoramas",
                      "hide_rejected")
 
-_FILTER_FIELDS: dict[str, Any] = {
-    key: (Optional[FilterValue], Field(
-        default=None, description=f"Gallery filter `{key}` (same meaning as in the viewer)."))
-    for key in MCP_FILTER_KEYS
-}
+_FILTER_FIELDS: dict[str, Any] = {key: (FilterValue, None) for key in MCP_FILTER_KEYS}
 # Rejected-only is a boolean flag; reject unrelated values rather than silently
 # treating them as the normal listing. An explicit review status takes precedence.
 _FILTER_FIELDS["show_rejected"] = (Optional[bool], Field(
@@ -52,7 +48,9 @@ _FILTER_FIELDS['score_presence'] = (Optional[ScorePresence], Field(
     default=None, description='JSON map from min_metric keys to include_missing, missing_only or measured_only. Missing means NULL stored measurement, not zero.'))
 _FILTER_FIELDS['keyword_branch'] = (Optional[KeywordBranch], Field(
     default=None, description='Explicit hierarchy node UUID; matches assignments to it or descendants, never flat tag names.'))
-SearchFilters = create_model("SearchFilters", __config__=ConfigDict(extra="forbid"), **_FILTER_FIELDS)
+SearchFilters = create_model(
+    "SearchFilters", __config__=ConfigDict(extra="forbid"),
+    __doc__="Gallery filters: each key means what it means in the viewer.", **_FILTER_FIELDS)
 
 # Every column the gallery routes serve is requestable, except the BLOBs (a guard: none is
 # listed today) and the two keys whose trimmed form is already in every row.
