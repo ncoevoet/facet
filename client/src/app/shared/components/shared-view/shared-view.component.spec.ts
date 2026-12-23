@@ -9,10 +9,12 @@ import { provideNativeDateAdapter } from '@angular/material/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { SlideshowComponent } from '../../../features/gallery/slideshow.component';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { AppUpdateService } from '../../../core/services/app-update.service';
 import { ApiService } from '../../../core/services/api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { SharedViewComponent } from './shared-view.component';
+import type { SavedFile } from '../../utils/download';
 
 const asset1 = '1.' + 'a'.repeat(64);
 const asset2 = '2.' + 'b'.repeat(64);
@@ -49,7 +51,7 @@ function buildMockRoute(
 describe('SharedViewComponent', () => {
    
   let component: any;
-  let mockApi: { get: Mock; getRaw: Mock };
+  let mockApi: { get: Mock; getFile: Mock };
   let mockI18n: { t: Mock };
 
   const sharedAlbumResponse = {
@@ -77,6 +79,7 @@ describe('SharedViewComponent', () => {
         provideNativeDateAdapter(),
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
+        { provide: AppUpdateService, useValue: { waiting: signal(null) } },
         { provide: ApiService, useValue: mockApi },
         { provide: AuthService, useValue: { downloadProfiles: signal([]) } },
         { provide: I18nService, useValue: mockI18n },
@@ -89,7 +92,7 @@ describe('SharedViewComponent', () => {
   beforeEach(() => {
     mockApi = {
       get: vi.fn(() => of(sharedAlbumResponse)),
-      getRaw: vi.fn(() => of(new Blob(['fixture']))),
+      getFile: vi.fn(() => of({ blob: new Blob(['fixture']), name: null })),
     };
     mockI18n = {
       t: vi.fn((key: string) => key),
@@ -148,8 +151,8 @@ describe('SharedViewComponent', () => {
     const { save, filenames, restore } = observeDownloads();
     try {
       await component.downloadSelected();
-      expect(mockApi.getRaw).toHaveBeenCalledTimes(2);
-      for (const [url] of mockApi.getRaw.mock.calls) {
+      expect(mockApi.getFile).toHaveBeenCalledTimes(2);
+      for (const [url] of mockApi.getFile.mock.calls) {
         const parsed = new URL(url, 'http://facet.test');
         expect(parsed.pathname).toBe('/api/shared/album/1/media/download');
         expect(parsed.searchParams.get('token')).toBe('fixture-token');
@@ -158,7 +161,7 @@ describe('SharedViewComponent', () => {
       expect(save).toHaveBeenCalledTimes(2);
       expect(filenames).toEqual(['p1.jpg', 'p2.jpg']);
       await component.downloadSelected('raw');
-      expect(mockApi.getRaw).toHaveBeenCalledTimes(2);
+      expect(mockApi.getFile).toHaveBeenCalledTimes(2);
     } finally { restore(); }
   });
 
@@ -247,7 +250,7 @@ describe('SharedViewComponent', () => {
     createComponent('1', 'fixture-token'); await component.ngOnInit();
     component.toggleSelection(component.photos()[0]);
     const notice = vi.spyOn(TestBed.inject(MatSnackBar), 'open').mockReturnValue({} as never);
-    mockApi.getRaw.mockReturnValue(throwError(() => new Error('download failed')));
+    mockApi.getFile.mockReturnValue(throwError(() => new Error('download failed')));
     await component.downloadSelected();
     expect(component.error()).toBe('');
     expect(component.photos()).toHaveLength(2);
@@ -290,7 +293,7 @@ describe('SharedViewComponent', () => {
       expect(writeText).toHaveBeenCalledWith('Holiday 夜景.jpg');
       await component.downloadSelected();
       expect(filenames).toEqual(['Holiday 夜景.jpg']);
-      expect(new URL(mockApi.getRaw.mock.calls[0][0], 'http://facet.test').searchParams.get('asset_id')).toBe(asset1);
+      expect(new URL(mockApi.getFile.mock.calls[0][0], 'http://facet.test').searchParams.get('asset_id')).toBe(asset1);
       component.clearSelection();
       expect(component.selectionCount()).toBe(0);
     } finally {
@@ -324,14 +327,14 @@ describe('SharedViewComponent', () => {
   it('does not save a late blob or fetch the next file after the shared link changes', async () => {
     createComponent('1', 'fixture-token'); await component.ngOnInit();
     for (const photo of component.photos()) component.toggleSelection(photo);
-    const pending = new Subject<Blob>(); mockApi.getRaw.mockReturnValueOnce(pending);
+    const pending = new Subject<SavedFile>(); mockApi.getFile.mockReturnValueOnce(pending);
     const { save, restore } = observeDownloads();
     try {
       const operation = component.downloadSelected();
       const route = TestBed.inject(ActivatedRoute);
       vi.mocked(route.snapshot.queryParamMap.get).mockReturnValue('new-token');
-      pending.next(new Blob(['old'])); pending.complete(); await operation;
-      expect(mockApi.getRaw).toHaveBeenCalledTimes(1);
+      pending.next({ blob: new Blob(['old']), name: null }); pending.complete(); await operation;
+      expect(mockApi.getFile).toHaveBeenCalledTimes(1);
       expect(save).not.toHaveBeenCalled();
     } finally { restore(); }
   });

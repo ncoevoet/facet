@@ -1,3 +1,4 @@
+import { AppUpdateButtonComponent } from '../app-update-button/app-update-button.component';
 import { ContextHelpComponent } from '../context-help/context-help.component';
 import { I18nService } from '../../../core/services/i18n.service';
 import { Component, inject, signal, OnInit, HostListener, ChangeDetectionStrategy, DestroyRef } from '@angular/core';
@@ -24,7 +25,7 @@ import { sharedAssetPhoto, type SharedAsset, sharedAlbumMediaUrl } from '../../u
 @Component({
   selector: 'app-shared-photo-detail',
   standalone: true,
-  imports: [ContextHelpComponent,
+  imports: [AppUpdateButtonComponent, ContextHelpComponent,
     ExtendedQualityComponent,
     MatIconModule, MatButtonModule, MatTooltipModule,
     FixedPipe, ShutterSpeedPipe, TranslatePipe, CaptureDatePipe, RenditionReadoutComponent, PhotoAssessmentComponent,
@@ -49,6 +50,7 @@ import { sharedAssetPhoto, type SharedAsset, sharedAlbumMediaUrl } from '../../u
           <mat-icon>arrow_back</mat-icon>
         </button>
         <span class="flex-1 truncate font-medium">{{ p.filename }}</span>
+        <app-update-button />
         <button mat-button (click)="download(p.path)" [matTooltip]="I18N.photo_detail.download | translate">
           <mat-icon>download</mat-icon>
           {{ I18N.photo_detail.download | translate }}

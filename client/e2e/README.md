@@ -51,7 +51,7 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | Flow | Checks |
 |---|---|
 | `01-ai-edit-burst-strip` | The gallery shows a burst once, as its leading AI edit; the original's strip labels the edit "AI edit" and opens it |
-| `02-hide-bursts` | Hide bursts folds each burst behind its lead; Show all brings every frame back |
+| `02-hide-bursts` | Hide bursts folds each burst behind its lead; Show all brings every frame back. A burst opened from its card folds again once the set is cleared, and one opened from the photo page after Back or a reload |
 | `03-reused-name-new-picture` | An edit imported under a deleted edit's name shows the new picture, not the cached thumbnail (fails without `apply_ai_edit_captions`' fresh `preview_revision`) |
 | `04-delete-burst-lead` | Deleting the AI edit that leads its burst keeps the burst in the gallery (fails without `reassign_removed_leads`) |
 | `05-route-smoke` | Each top-level page (`/albums`, `/capsules`, `/compare`, `/culling`, `/folders`, `/junk`, `/map`, `/persons`, `/scenes`, `/stats`, `/timeline`) loads on its own URL with no page error, console error or 5xx |
@@ -80,6 +80,8 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `28-portfolio-export` | Export portfolio waits for a target folder (allow-listed in the seed config) and writes the album's static site there |
 | `29-capsules-date-range` | Setting and clearing the last date filter reloads the capsule grid with page 1 and no stale date parameter |
 | `30-photo-source-readout` | At Fit the photo page asks for the preview only, never the original; desktop and phone source-information preference, persistence, floating zoom/Fit bounds and source-failure retry while hidden |
+| `33-app-update` | With the service worker on, a new build is applied by a reload without a click once the tab is shown again; once the page is in use it waits, a gallery left scrolled down is not reloaded, and the next change of page through the main menu or the header's Reload button applies it. The flow marks the served `index.html` as a new build and restores `dist/` afterwards |
+| `32-album-switch` | Opening an album on a slow network (its config and album reads held back) never shows a photo of the view before it, or "No photos found" |
 
 Not covered yet: merge suggestions and the other persons tabs (the unnamed seed cluster does not reach "Needs naming"),
 starting a scan (it would run the scoring models), the library export, and settings beyond the Display switches.

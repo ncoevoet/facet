@@ -3424,6 +3424,7 @@
   },
   "photo_detail": {
     "actual_pixels": "缩放到实际像素 (1:1)",
+    "file_shown": "显示的文件",
     "retry_face_boxes": "重试加载人脸框",
     "retry_object_boxes": "重试加载物体框",
     "copy_image": "复制图像",

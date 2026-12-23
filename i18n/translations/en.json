@@ -3449,6 +3449,7 @@
   },
   "photo_detail": {
     "actual_pixels": "Zoom to actual pixels (1:1)",
+    "file_shown": "File shown",
     "retry_face_boxes": "Retry loading face boxes",
     "retry_object_boxes": "Retry loading object boxes",
     "copy_image": "Copy image",

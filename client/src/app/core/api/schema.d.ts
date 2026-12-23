@@ -6006,6 +6006,9 @@ export interface paths {
          *     convert. The loupe in Scenes/Culling uses this so it degrades to the embedded
          *     thumbnail rather than going blank.
          *
+         *     ``variant=raw`` shows the RAW beside the photo instead, under the same rule
+         *     as its download: 404 when there is none or this account may not see it.
+         *
          *     ``sequence_kind`` rides along on the visibility query rather than costing a
          *     second round trip: it selects how a RAW renders (see
          *     ``utils.image_loading.renders_faithfully``).
@@ -21523,6 +21526,8 @@ export interface operations {
             query: {
                 path: string;
                 fallback?: string;
+                /** @description 'raw': the RAW beside a photo of another format, as Facet shows a RAW */
+                variant?: "raw" | null;
             };
             header?: never;
             path?: never;

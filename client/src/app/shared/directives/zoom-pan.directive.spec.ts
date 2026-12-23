@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import type { Size } from './zoom-math';
+import { Size, fitFactor } from './zoom-math';
 import { ZoomPanDirective } from './zoom-pan.directive';
 
 @Component({
@@ -464,6 +464,68 @@ describe('ZoomPanDirective', () => {
       touch('touchstart', [50, 150], [50 + apart, 150]);
       for (let move = 1; move * step <= 100; move++) touch('touchmove', [50, 150], [50 + apart + move * step, 150]);
       expect(zoom.scale()).toBeCloseTo((apart + 100) / apart, 2);
+    });
+  });
+
+  it('takes the pan limits from the given image size, and pulls the view back when it changes', () => {
+    const zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+    Object.defineProperty(panel, 'clientWidth', { value: 400 });
+    Object.defineProperty(panel, 'clientHeight', { value: 300 });
+    for (let i = 0; i < 4; i++) zoom.zoomStep(1);
+    fixture.detectChanges();
+    expect(zoom.scale()).toBe(2);
+    pointer('pointerdown', 0, 0); pointer('pointermove', 1000, 1000); pointer('pointerup', 1000, 1000);
+    expect([zoom.panX(), zoom.panY()]).toEqual([100, 75]);
+    // A square image is 300 wide in this panel, 600 at 2x: 100 px past each side, 50 before the scale.
+    fixture.componentInstance.size.set({ width: 6000, height: 6000 }); fixture.detectChanges();
+    expect([zoom.panX(), zoom.panY()]).toEqual([50, 75]);
+  });
+
+  describe('when a crop of the picture and the whole of it take turns', () => {
+    const crop = { width: 6000, height: 3375 }, whole = { width: 6000, height: 4000 };
+    let zoom: ZoomPanDirective;
+    const show = (size: Size) => { fixture.componentInstance.size.set(size); fixture.detectChanges(); };
+    /** Image pixels from the middle of the picture to the middle of the panel. */
+    const middle = (size: Size) => -zoom.panX() / fitFactor(size, { width: 1400, height: 700 });
+
+    beforeEach(() => {
+      vi.stubGlobal('devicePixelRatio', 1);
+      zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+      // Wider than both, so Fit draws the crop larger than the whole.
+      sizePanel(1400, 700);
+      show(crop);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('keeps the middle of the view on the same part of it, at actual pixels', () => {
+      zoom.showActualPixels({ clientX: 1100, clientY: 350 } as MouseEvent); fixture.detectChanges();
+      const before = middle(crop);
+      expect(before).toBeGreaterThan(1000);
+      show(whole);
+      expect(zoom.atActualPixels()).toBe(true);
+      expect(middle(whole)).toBeCloseTo(before, 6);
+      show(crop);
+      expect(zoom.atActualPixels()).toBe(true);
+      expect(middle(crop)).toBeCloseTo(before, 6);
+    });
+
+    it('does so at a chosen zoom too, which stays', () => {
+      zoom.zoomStep(12); fixture.detectChanges();
+      pointer('pointerdown', 0, 0); pointer('pointermove', -400, 0); pointer('pointerup', -400, 0);
+      const before = middle(crop);
+      expect(before).toBeGreaterThan(400);
+      show(whole);
+      expect(zoom.scale()).toBe(4);
+      expect(middle(whole)).toBeCloseTo(before, 6);
+    });
+
+    it('lets a drag go on from there', () => {
+      zoom.zoomStep(12); fixture.detectChanges();
+      pointer('pointerdown', 0, 0); pointer('pointermove', -400, 0);
+      show(whole);
+      const pan = zoom.panX();
+      pointer('pointermove', -440, 0);
+      expect(zoom.panX()).toBeCloseTo(pan - 10, 9);
     });
   });
 

@@ -31,6 +31,15 @@ export abstract class PhotoPanelReader<T> {
     this.destroyRef.onDestroy(() => this.reset());
   }
 
+  /** Reads without a toggle, for a panel that is open by itself: on render and again after each reset (path, session,
+   *  navigation). It follows `expanded` too, so a read dropped for a rotated credential is made again with the new one. */
+  protected readEagerly(): void {
+    effect(() => {
+      const settled = !this.navigating && !!this.auth.session() && !!this.photo().path && !this.expanded();
+      untracked(() => { if (settled) this.setExpanded(true); });
+    });
+  }
+
   /** Follows the panel's own toggle; a read the page cannot make now closes the panel again. */
   protected setExpanded(open: boolean, panel?: { close(): void }): void {
     if (open === this.expanded()) return;

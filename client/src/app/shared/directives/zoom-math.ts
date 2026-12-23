@@ -25,6 +25,20 @@ export function maximumScale(image: Size | null, box: Size, devicePixelRatio: nu
   return Math.max(MIN_MAXIMUM_SCALE, MAX_PIXEL_RATIO * (actualPixelsScale(image, box, devicePixelRatio) ?? 0));
 }
 
+/**
+ * How many times larger Fit draws the picture in `to` than in `from`, two images of the same picture. Of two
+ * shapes, the one with fewer pixels is taken for a centred crop that keeps the full width or height of the
+ * other, as a camera set to 16:9 makes of its RAW. 1 while a size is unknown.
+ */
+export function contentRatio(from: Size | null, to: Size | null, box: Size): number {
+  const before = fitFactor(from, box);
+  const after = fitFactor(to, box);
+  if (!from || !to || !before || !after) return 1;
+  const across = (to.width * after) / (from.width * before);
+  const down = (to.height * after) / (from.height * before);
+  return to.width * to.height < from.width * from.height ? Math.max(across, down) : Math.min(across, down);
+}
+
 // On each axis an image point is drawn at `scale * (point + pan)` from the panel centre; `offset` is that distance.
 
 /** The image point drawn at `offset`. */

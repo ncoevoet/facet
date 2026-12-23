@@ -19,10 +19,12 @@ def clear_companion_cache():
     raw_processing._companion_raw_cache.clear()
 
 
-def test_companion_uses_the_existing_filename(tmp_path):
-    photo = tmp_path / 'shot.jpg'
+# Windows treats a stem of more than eight characters, no 8.3 name, differently.
+@pytest.mark.parametrize('stem', ['shot', 'long-photo_0001'])
+def test_companion_uses_the_existing_filename(tmp_path, stem):
+    photo = tmp_path / f'{stem}.jpg'
     photo.write_bytes(b'JPEG fixture')
-    raw = tmp_path / 'shot.CR2'
+    raw = tmp_path / f'{stem}.CR2'
     raw.write_bytes(b'RAW fixture')
 
     found = raw_processing.find_companion_raw(str(photo))
@@ -165,6 +167,53 @@ def test_raw_download_uses_the_companions_actual_filename(edition_client, seed_p
     assert response.content == b'RAW fixture'
     assert 'filename="shot.CR2"' in response.headers['content-disposition']
     assert raw.read_bytes() == b'RAW fixture'
+
+
+@pytest.mark.parametrize('stem, header', [
+    ('\u5199\u771f', "attachment; filename*=utf-8''%E5%86%99%E7%9C%9F{suffix}"),
+    ('say "cheese"', 'attachment; filename="say _cheese_{suffix}"'),
+    ('two\nlines', 'attachment; filename="two_lines{suffix}"'),
+])
+@pytest.mark.parametrize('kind, name, suffix', [('original', '{}.CR2', '.jpg'), ('darktable', '{}.jpg', '_soft.jpg')])
+def test_a_converted_download_has_a_safe_name(edition_client, seed_photos_prefix, tmp_path, monkeypatch,
+                                              kind, name, suffix, stem, header):
+    from api import config, raw_processing
+
+    if sys.platform == 'win32' and stem.isascii():
+        pytest.skip('Windows forbids these characters in a file name')
+    photo = tmp_path / name.format(stem)
+    photo.write_bytes(b'photo fixture')
+    (tmp_path / f'{stem}.CR2').write_bytes(b'RAW fixture')
+
+    async def darktable(*args):
+        return b'render'
+    monkeypatch.setattr(raw_processing, 'convert_raw_darktable_async', darktable)
+    monkeypatch.setattr(raw_processing, 'convert_raw_to_jpeg', lambda *args: b'render')
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
+    seed_photos_prefix(str(tmp_path) + os.sep, [{'path': str(photo), 'filename': photo.name}])
+    response = edition_client.get('/api/download', params={'path': str(photo), 'type': kind, 'profile': 'soft'})
+    assert response.status_code == 200 and response.content == b'render'
+    assert response.headers['content-disposition'] == header.format(suffix=suffix)
+
+
+@pytest.mark.parametrize('kind, expected', [('original', 'w.jpg'), ('darktable', 'w_soft.jpg')])
+def test_a_download_from_a_windows_library_names_no_folder(edition_client, seed_photos_prefix, tmp_path, monkeypatch,
+                                                           kind, expected):
+    from api import config, raw_processing
+
+    (tmp_path / 'w.CR2').write_bytes(b'RAW fixture')
+
+    async def darktable(*args):
+        return b'render'
+    monkeypatch.setattr(raw_processing, 'convert_raw_darktable_async', darktable)
+    monkeypatch.setattr(raw_processing, 'convert_raw_to_jpeg', lambda *args: b'render')
+    folder = 'C:\\Users\\x\\Photos'
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'path_mapping', {folder: str(tmp_path)})
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
+    seed_photos_prefix(folder + '\\', [{'path': folder + '\\w.CR2', 'filename': 'w.CR2'}])
+    response = edition_client.get('/api/download', params={'path': folder + '\\w.CR2', 'type': kind, 'profile': 'soft'})
+    assert response.status_code == 200, response.text
+    assert response.headers['content-disposition'] == f'attachment; filename="{expected}"'
 
 
 @NATIVE_SPELLING

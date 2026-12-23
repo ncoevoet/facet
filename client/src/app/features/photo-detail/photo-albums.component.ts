@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, effect, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import type { PhotoAlbum } from '../../core/api/types';
@@ -42,10 +42,6 @@ export class PhotoAlbumsComponent extends PhotoPanelReader<PhotoAlbum[]> {
 
   constructor() {
     super();
-    // The base resets on every path or session change (and while a navigation is pending); read again once it settles.
-    effect(() => {
-      const settled = !this.navigating && !!this.auth.session() && !!this.photo().path;
-      untracked(() => { if (settled && !this.expanded()) this.setExpanded(true); });
-    });
+    this.readEagerly();
   }
 }

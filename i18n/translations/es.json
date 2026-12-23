@@ -3424,6 +3424,7 @@
   },
   "photo_detail": {
     "actual_pixels": "Ampliar a píxeles reales (1:1)",
+    "file_shown": "Archivo mostrado",
     "retry_face_boxes": "Volver a cargar los recuadros de rostros",
     "retry_object_boxes": "Volver a cargar los recuadros de objetos",
     "copy_image": "Copiar imagen",

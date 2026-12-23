@@ -283,6 +283,29 @@ class TestDownload:
         out = Image.open(io.BytesIO(resp.content))
         assert out.width == out.height  # 1:1 crop of a 200x100 image -> 100x100
 
+    def test_a_name_outside_latin_1_is_percent_encoded(self, edition_client, tmp_path):
+        disk = _write_jpeg(tmp_path, "\u5199\u771f.jpg", size=(200, 100))
+        db = _seed(tmp_path, path=disk)
+        with mock.patch(f"{_MODULE}.get_db", _db_cm(db)):
+            resp = edition_client.get("/api/photo/social_crop",
+                                      params={"path": disk, "preset": "square"})
+        assert resp.status_code == 200
+        assert resp.headers["content-disposition"] == "attachment; filename*=utf-8''%E5%86%99%E7%9C%9F_square.jpg"
+
+    def test_a_windows_library_path_names_no_folder(self, edition_client, tmp_path, monkeypatch):
+        from api import config
+
+        _write_jpeg(tmp_path, "w.jpg", size=(200, 100))
+        folder = "C:\\Users\\x\\Photos"
+        monkeypatch.setitem(config.VIEWER_CONFIG, "path_mapping", {folder: str(tmp_path)})
+        monkeypatch.setitem(config.VIEWER_CONFIG, "scan_directories", [str(tmp_path)])
+        db = _seed(tmp_path, path=folder + "\\w.jpg")
+        with mock.patch(f"{_MODULE}.get_db", _db_cm(db)):
+            resp = edition_client.get("/api/photo/social_crop",
+                                      params={"path": folder + "\\w.jpg", "preset": "square"})
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-disposition"] == 'attachment; filename="w_square.jpg"'
+
     def test_faces_crop_returns_jpeg(self, edition_client, tmp_path):
         disk = _write_jpeg(tmp_path, "b.jpg", size=(200, 100))
         db = _seed(tmp_path, path=disk, subject_bbox=None,

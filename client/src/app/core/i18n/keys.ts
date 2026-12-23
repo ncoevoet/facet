@@ -3464,6 +3464,7 @@ export interface I18nKeys {
   };
   readonly photo_detail: {
     readonly actual_pixels: "photo_detail.actual_pixels";
+    readonly file_shown: "photo_detail.file_shown";
     readonly retry_face_boxes: "photo_detail.retry_face_boxes";
     readonly retry_object_boxes: "photo_detail.retry_object_boxes";
     readonly copy_image: "photo_detail.copy_image";
@@ -7608,6 +7609,7 @@ basemap_osm
 basemap_custom
 load_failed}
 photo_detail{actual_pixels
+file_shown
 retry_face_boxes
 retry_object_boxes
 copy_image

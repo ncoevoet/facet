@@ -3424,6 +3424,7 @@
   },
   "photo_detail": {
     "actual_pixels": "Zoomer aux pixels réels (1:1)",
+    "file_shown": "Fichier affiché",
     "retry_face_boxes": "Réessayer de charger les cadres de visages",
     "retry_object_boxes": "Réessayer de charger les cadres d’objets",
     "copy_image": "Copier l’image",

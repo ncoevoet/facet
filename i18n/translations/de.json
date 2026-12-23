@@ -3424,6 +3424,7 @@
   },
   "photo_detail": {
     "actual_pixels": "Auf tatsächliche Pixel zoomen (1:1)",
+    "file_shown": "Angezeigte Datei",
     "retry_face_boxes": "Gesichtsrahmen erneut laden",
     "retry_object_boxes": "Objektrahmen erneut laden",
     "copy_image": "Bild kopieren",

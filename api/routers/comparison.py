@@ -24,6 +24,7 @@ from api.config import (
     get_comparison_mode_settings,
     reload_config, invalidate_stats_cache, server_config_path, server_scoring_config,
 )
+from api.content_disposition import attachment_disposition, stored_stem
 from api.database import get_db
 from api.path_validation import resolve_photo_disk_path
 from api.db_helpers import (
@@ -327,7 +328,7 @@ async def api_download_single(
     db_path, real_disk, sequence_kind = await asyncio.to_thread(_validate_and_resolve, path, user)
 
     quality = VIEWER_CONFIG['display'].get('image_jpeg_quality', 96)
-    stem = os.path.splitext(os.path.basename(db_path))[0]
+    stem = stored_stem(db_path)
 
     # --- Darktable profile export ---
     if type == 'darktable':
@@ -350,7 +351,7 @@ async def api_download_single(
         return StreamingResponse(
             BytesIO(jpeg_bytes),
             media_type='image/jpeg',
-            headers={'Content-Disposition': f'attachment; filename="{download_name}"'},
+            headers={'Content-Disposition': attachment_disposition(download_name)},
         )
 
     # --- RAW file download ---
@@ -392,11 +393,11 @@ def _serve_original(real_disk: str, db_path: str, quality: int,
             logger.exception("Failed to convert RAW file for download: %s", real_disk)
             raise HTTPException(status_code=500, detail='Failed to convert RAW file')
 
-        download_name = os.path.splitext(os.path.basename(db_path))[0] + '.jpg'
+        download_name = stored_stem(db_path) + '.jpg'
         return StreamingResponse(
             BytesIO(jpeg_bytes),
             media_type='image/jpeg',
-            headers={'Content-Disposition': f'attachment; filename="{download_name}"'},
+            headers={'Content-Disposition': attachment_disposition(download_name)},
         )
 
     return FileResponse(

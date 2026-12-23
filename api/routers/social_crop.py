@@ -13,8 +13,6 @@ The response surfaces which source drove the crop.
 
 import io
 import logging
-import os
-import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -22,6 +20,7 @@ from fastapi.responses import StreamingResponse
 
 from api.auth import CurrentUser, require_edition
 from api.config import VIEWER_CONFIG, config_number
+from api.content_disposition import attachment_disposition, stored_stem
 from api.database import get_db
 from api.db_helpers import get_visibility_clause
 from api.models.media import MediaSocialCropPreviewResponse
@@ -37,19 +36,6 @@ router = APIRouter(tags=["social_crop"])
 SOURCE_SALIENCY = "saliency"
 SOURCE_FACES = "faces"
 SOURCE_CENTER = "center"
-
-_DISPOSITION_UNSAFE = re.compile(r'[\x00-\x1f\x7f"\\]')
-
-
-def _safe_disposition_stem(stem: str) -> str:
-    """Strip characters that would malform a quoted Content-Disposition filename.
-
-    Replaces double-quote, backslash and control characters with ``_`` so a
-    hostile DB basename cannot inject header syntax; normal filenames are
-    returned unchanged.
-    """
-    return _DISPOSITION_UNSAFE.sub("_", stem)
-
 
 def _require_social_export_enabled():
     if not VIEWER_CONFIG.get("features", {}).get("show_social_export", True):
@@ -188,10 +174,10 @@ def api_social_crop(
     cropped.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(cropped))
     buf.seek(0)
 
-    stem = _safe_disposition_stem(os.path.splitext(os.path.basename(row["path"]))[0])
+    stem = stored_stem(row["path"])
     download_name = f"{stem}_{preset}.jpg"
     return StreamingResponse(
         buf,
         media_type="image/jpeg",
-        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+        headers={"Content-Disposition": attachment_disposition(download_name)},
     )

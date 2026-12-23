@@ -1,6 +1,6 @@
 import { DestroyRef, Directive, ElementRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { measureBox, sameBox } from '../utils/canvas-box';
-import { Size, actualPixelsScale, fitFactor, maximumScale, panToPoint, pointAt } from './zoom-math';
+import { Size, actualPixelsScale, contentRatio, fitFactor, maximumScale, panToPoint, pointAt } from './zoom-math';
 
 const MIN_SCALE = 0.5;
 const WHEEL_FACTOR = 1.15;
@@ -21,8 +21,8 @@ interface Grip { x: number; y: number; pointX: number; pointY: number; scale: nu
  * The host is the panel, and the images inside bind `[style.transform]` to
  * `transform()` through the `zoomPan` export. A change of the optional
  * `appZoomPan` value resets the view, for a panel whose image is swapped
- * in place. `imageSize` is the image's pixel size: it sets how deep the zoom
- * goes and where actual pixels are.
+ * in place. `imageSize` is the pixel size of the image on screen: it sets how
+ * deep the zoom goes, where actual pixels are and how far the view can move.
  */
 @Directive({
   selector: '[appZoomPan]',
@@ -48,6 +48,7 @@ export class ZoomPanDirective {
 
   readonly resetKey = input<unknown>(undefined, { alias: 'appZoomPan' });
 
+  /** Pixel size of the image on screen, for a panel that stacks images of different shapes; without it, the first image gives the shape. */
   readonly imageSize = input<Size | null>(null);
 
   /** The panel as of the last gesture or `measure()`, which a host calls when the panel changes size. */
@@ -97,16 +98,24 @@ export class ZoomPanDirective {
       this.resetKey();
       untracked(() => this.reset());
     });
+    let shown: Size | null = null;
     effect(() => {
-      this.imageSize();
+      const size = this.imageSize();
       this.box();
       untracked(() => {
+        this.keepContentInView(shown, size);
+        shown = size;
         const actual = this.actualScale();
-        if (!this.followsActualPixels() || actual === null) return;
-        // The 2x stood in for an unknown size, and the image turns out to have no more pixels than Fit shows.
-        if (this.scale() === SMALL_IMAGE_SCALE && actual <= 1 + SAME_SCALE) this.followsActualPixels.set(false);
-        // Never below Fit: a panel that outgrew the image keeps the view as it is.
-        else if (actual > 1) this.zoomToActualPixels(actual);
+        if (this.followsActualPixels() && actual !== null) {
+          // The 2x stood in for an unknown size, and the image turns out to have no more pixels than Fit shows.
+          if (this.scale() === SMALL_IMAGE_SCALE && actual <= 1 + SAME_SCALE) this.followsActualPixels.set(false);
+          // Never below Fit: a panel that outgrew the image keeps the view as it is.
+          else if (actual > 1) { this.zoomToActualPixels(actual); return; }
+        }
+        if (this.scale() <= 1) return;
+        // Another shape has other edges: bring the view back inside them.
+        this.applyPan(this.panX(), this.panY());
+        this.carryDragOn();
       });
     });
   }
@@ -189,7 +198,20 @@ export class ZoomPanDirective {
       this.applyPan(panToPoint(pointX, x - centreX, clamped), panToPoint(pointY, y - centreY, clamped));
       this.grip = { x, y, pointX, pointY, scale: clamped, panX: this.panX(), panY: this.panY() };
     }
-    // A drag in progress carries on from the new view, not from where it started.
+    this.carryDragOn();
+  }
+
+  /** The panel centre stays on the same part of the picture when another image of it, cropped or not, takes over. */
+  private keepContentInView(from: Size | null, to: Size | null): void {
+    const ratio = contentRatio(from, to, this.box());
+    if (ratio === 1) return;
+    this.grip = null;
+    this.panX.update(x => x * ratio);
+    this.panY.update(y => y * ratio);
+  }
+
+  /** A drag in progress carries on from the new view, not from where it started. */
+  private carryDragOn(): void {
     const held = this.panPointerId === null ? undefined : this.pointers.get(this.panPointerId);
     if (held) this.anchorPan(this.panPointerId!, held.x, held.y);
   }
@@ -229,10 +251,11 @@ export class ZoomPanDirective {
     const image = el.querySelector('img');
     const natural = image?.naturalWidth && image.naturalHeight
       ? { width: image.naturalWidth, height: image.naturalHeight } : { width, height };
+    const shown = this.imageSize() ?? natural;
     // The image is object-contain, so letterboxing contributes no pannable pixels.
-    const fit = fitFactor(natural, { width, height });
-    const fittedWidth = natural.width * fit;
-    const fittedHeight = natural.height * fit;
+    const fit = fitFactor(shown, { width, height });
+    const fittedWidth = shown.width * fit;
+    const fittedHeight = shown.height * fit;
     const scale = this.scale();
     const limitX = Math.max(0, (fittedWidth * scale - width) / (2 * scale));
     const limitY = Math.max(0, (fittedHeight * scale - height) / (2 * scale));
