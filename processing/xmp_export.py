@@ -36,6 +36,13 @@ Field mapping (chosen to be read by Lightroom *and* darktable)
   ``exif:DateTimeOriginal`` carrying it.
 * ``facet:KeywordState`` = the names Facet itself wrote, so
   ``--reconcile-keywords`` can remove only those.
+* ``facet:ScoreRating`` = the stars Facet made from the score of a photo nobody
+  reviewed, so a later export can take back only those.
+
+``xmp:Rating``, ``xmp:Label`` and ``facet:ReviewDecision`` are written only for a
+photo that was reviewed in Facet. One that never was writes none of the three, so
+the values of the camera or another editor stay, except stars made from its score
+(``XmpRating.review_fields``, ``_review_args``).
 
 Clobber safety
 --------------
@@ -72,6 +79,7 @@ from xml.etree import ElementTree as ET
 
 from db.connection import select_in_chunks
 from db.manual_tags import enrich_effective_tags, load_manual_tags_map, merge_effective_tags
+from db.metadata_edits import reviewed_paths
 from db.keyword_hierarchy import HierarchyError, MAX_ASSIGNMENTS, load_hierarchy_map, parse_imported_path
 from processing.xmp_keywords import parse_keyword_state, reconcile_keywords as merge_keyword_state, serialize_keyword_state
 from utils.capture_dates import parse_capture_date
@@ -223,6 +231,9 @@ class XmpRating:
     person_names: list[str] = field(default_factory=list)
     regions: list[FaceRegion] = field(default_factory=list)
     aggregate: float | None = None
+    # False when the exporting account never gave this photo a review: the rating,
+    # label and decision already in the file are then somebody else's to keep.
+    reviewed: bool = True
 
     @classmethod
     def from_row(cls, row) -> "XmpRating":
@@ -232,7 +243,8 @@ class XmpRating:
         per-user-resolved values), ``tags`` (comma-separated string or list),
         ``caption``, ``category`` and ``person_names`` (comma-separated string
         or list), plus the optional ``aggregate`` Facet quality score used by
-        the score-to-stars mapping. Missing keys default to neutral values.
+        the score-to-stars mapping. Missing keys default to neutral values,
+        and a row that does not say ``reviewed`` counts as reviewed.
         """
         data = dict(row) if not isinstance(row, dict) else row
         agg = data.get("aggregate")
@@ -254,6 +266,7 @@ class XmpRating:
             category=(data.get("category") or "").strip(),
             person_names=_as_list(data.get("person_names")),
             aggregate=float(agg) if agg is not None else None,
+            reviewed=bool(data.get("reviewed", True)),
         )
 
     def review_decision(self) -> str:
@@ -327,6 +340,19 @@ class XmpRating:
             label = ""
         return rating, label
 
+    def review_fields(self) -> dict[str, str]:
+        """The review values to write, by field: ``Rating``, ``Label``, ``ReviewDecision``.
+
+        A reviewed photo writes all three, an empty label included: that is what
+        clears one. A photo without a review writes none of them, except stars
+        made from its score (``apply_score_mapping``), which ``ScoreRating`` marks
+        as Facet's.
+        """
+        rating, label = self.xmp_values()
+        if self.reviewed:
+            return {"Rating": str(rating), "Label": label, "ReviewDecision": self.review_decision()}
+        return {"Rating": str(rating), "ScoreRating": str(rating)} if rating > 0 else {}
+
 
 def _contained_sidecar(image_path: str, suffix: str) -> str:
     """Build a sidecar path for ``image_path`` and confirm it stays beside it.
@@ -393,7 +419,6 @@ def _apply_facet_nodes(desc, rating: XmpRating) -> None:
     path upserts into an existing sidecar / embeds in-file instead, so this never
     has to merge with foreign nodes.
     """
-    xmp_rating, label = rating.xmp_values()
     _, keyword_state = merge_keyword_state([], rating.all_keywords(), ai=rating.ai_tags,
                                           manual=[*rating.manual_tags, *rating.hierarchy_paths])
     desc.set(f"{{{NS_FACET}}}KeywordState", serialize_keyword_state(keyword_state))
@@ -401,11 +426,10 @@ def _apply_facet_nodes(desc, rating: XmpRating) -> None:
                                             ai=_generated_hierarchy_paths(rating), manual=rating.hierarchy_paths)
     desc.set(f"{{{NS_FACET}}}HierarchyState", serialize_keyword_state(hierarchy_state))
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    desc.set(f"{{{NS_XMP}}}Rating", str(xmp_rating))
-    if label:
-        desc.set(f"{{{NS_XMP}}}Label", label)
     desc.set(f"{{{NS_XMP}}}MetadataDate", now)
-    desc.set(f"{{{NS_FACET}}}ReviewDecision", rating.review_decision())
+    for review_tag, text in rating.review_fields().items():
+        if text:
+            desc.set(f"{{{NS_FACET if review_tag in _FACET_REVIEW_TAGS else NS_XMP}}}{review_tag}", text)
     manual_date = rating.manual_date()
     if manual_date is not None:
         desc.set(f"{{{NS_FACET}}}DateState", "set")
@@ -786,24 +810,42 @@ def _union(*lists: list[str]) -> list[str]:
     return merged
 
 
+_FACET_REVIEW_TAGS = ("ReviewDecision", "ScoreRating")
+
+
+def _review_args(rating: XmpRating, file_rating: str | None, score_rating: str | None) -> list[str]:
+    """The review arguments of one write, given the rating and the marker the file holds.
+
+    ``score_rating`` is what an earlier export left with stars made from the score.
+    When this export writes no such stars the marker goes, and the stars go with it
+    unless the photo's review or another program has replaced them since.
+    """
+    fields = rating.review_fields()
+    if score_rating is not None and "ScoreRating" not in fields:
+        fields["ScoreRating"] = ""
+        if "Rating" not in fields and file_rating == score_rating:
+            fields["Rating"] = ""
+    return [f"-XMP{'-facet' if name in _FACET_REVIEW_TAGS else ''}:{name}={value}" for name, value in fields.items()]
+
+
 def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
                        existing_hier: list[str], facet_dated: bool = False, *,
-                       keyword_state=None, hierarchy_state=None, reconcile=False) -> list[str]:
+                       keyword_state=None, hierarchy_state=None, reconcile=False,
+                       file_rating: str | None = None, score_rating: str | None = None) -> list[str]:
     """Build the exiftool ``-Tag=value`` args for ``rating`` (no exe, no target).
 
     Keyword lists are cleared then rewritten additively by default. Explicit
     reconciliation removes only stale Facet-owned flat keywords; foreign values
     in both flat and hierarchy fields remain preserved, and repeated exports do not
     accumulate duplicates. Face regions are merged separately using explicit
-    per-region ownership. ``xmp:Label`` is fully Facet-owned (favourite/reject only), so it is
-    always emitted like ``xmp:Rating`` -- an empty value clears the exiftool tag,
-    which is what un-favouriting must do. Caption is set only when present, so an
+    per-region ownership. ``xmp:Label`` belongs to Facet on a reviewed photo (favourite/reject
+    only), so it is emitted like ``xmp:Rating`` -- an empty value clears the exiftool tag,
+    which is what un-favouriting must do; see ``XmpRating.review_fields`` for a photo
+    nobody reviewed. Caption is set only when present, so an
     external value is not wiped when Facet has none. Only the default caption
     language is edited; all other language alternatives are preserved.
     """
-    xmp_rating, label = rating.xmp_values()
-    args = [f"-XMP:Rating={xmp_rating}", f"-XMP:Label={label}",
-            f"-XMP-facet:ReviewDecision={rating.review_decision()}"]
+    args = _review_args(rating, file_rating, score_rating)
     date = rating.manual_date()
     # The marker records that the sidecar's date is Facet's, so a reset to the
     # file date clears it -- never a capture time another tool wrote.
@@ -995,6 +1037,8 @@ class ExportState(NamedTuple):
     facet_dated: bool
     keyword_state: dict | None
     hierarchy_state: dict | None = None
+    rating: str | None = None
+    score_rating: str | None = None
 
 
 def _read_export_state(target: str, exe: str, *, timeout: int,
@@ -1017,7 +1061,8 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
             [exe, "-config", config, "-q", "-m", "-struct", "-json",
              "-XMP-mwg-rs:RegionInfo", "-XMP-dc:Subject", "-IPTC:Keywords",
              "-XMP-lr:HierarchicalSubject", "-XMP-facet:DateState",
-             "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState", target],
+             "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState",
+             "-XMP-xmp:Rating", "-XMP-facet:ScoreRating", target],
             timeout=timeout,
         )
         if result.returncode != 0:
@@ -1040,7 +1085,8 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
             flat, hier, facet_dated = [], [], False
         state = _keyword_state_from_record(record)
         hierarchy_state = _keyword_state_from_record(record, 'HierarchyState')
-        return ExportState(regions, flat, hier, facet_dated, state, hierarchy_state)
+        return ExportState(regions, flat, hier, facet_dated, state, hierarchy_state,
+                           record.get('Rating'), record.get('ScoreRating'))
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
         raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
 
@@ -1058,7 +1104,8 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
     existing_flat, existing_hier, facet_dated = state.flat, state.hier, state.facet_dated
     keyword_state, hierarchy_state = state.keyword_state, state.hierarchy_state
     tag_args = _exiftool_tag_args(rating, existing_flat, existing_hier, facet_dated,
-                                  keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile)
+                                  keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile,
+                                  file_rating=state.rating, score_rating=state.score_rating)
     version = _exiftool_version(exe)
     _refuse_defective_exiftool_version(version)
     if version is not None and version >= _JSON_REGION_MIN:
@@ -1283,12 +1330,15 @@ class RatingColumns(NamedTuple):
 
     ``columns`` is spliced into the SELECT list, ``join`` right after
     ``FROM photos``, and ``params`` bind the join — so they come BEFORE
-    :func:`build_root_filter`'s own params in the argument list.
+    :func:`build_root_filter`'s own params in the argument list. ``scope`` is the
+    account whose review the columns hold, ``''`` for the shared one: the edit
+    clocks to read with them.
     """
 
     columns: str
     join: str
     params: list
+    scope: str
 
 
 def rating_columns(user_id: str | None) -> RatingColumns:
@@ -1317,9 +1367,9 @@ def rating_columns(user_id: str | None) -> RatingColumns:
                 "COALESCE(up.is_rejected, 0) AS is_rejected, COALESCE(up.is_kept, 0) AS is_kept",
                 "LEFT JOIN user_preferences up "
                 "ON up.photo_path = photos.path AND up.user_id = ?",
-                [user_id],
+                [user_id], user_id,
             )
-    return RatingColumns("star_rating, is_favorite, is_rejected, is_kept", "", [])
+    return RatingColumns("star_rating, is_favorite, is_rejected, is_kept", "", [], "")
 
 
 def _cli_face_regions(conn, path: str, width, height) -> list[FaceRegion]:
@@ -1400,6 +1450,7 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
         sr["enabled"] = True
         cfg["score_to_rating"] = sr
     manual_map = load_manual_tags_map(conn, [r["path"] for r in rows])
+    reviewed = reviewed_paths(conn, rows, ratings.scope)
     on_disk = [r["path"] for r in rows if os.path.exists(r["path"])]
     dims = {r["path"]: (r["image_width"], r["image_height"]) for r in rows}
     region_failures: dict[str, Exception] = {}
@@ -1424,6 +1475,7 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
             assigned = hierarchy_map if hierarchy_map is not None else load_hierarchy_map(conn, [path])
             data = dict(row)
             data['hierarchy_paths'] = [item['exported_path'] for item in assigned.get(path, [])]
+            data['reviewed'] = path in reviewed
             rating = XmpRating.from_row(enrich_effective_tags(data, manual_map))
             rating.apply_score_mapping(cfg)
             rating.regions = regions_by_path.get(path, [])

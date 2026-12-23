@@ -7700,11 +7700,8 @@ export interface components {
              * @enum {string}
              */
             review_authority?: "file" | "logical";
-            /**
-             * Review Decision
-             * @enum {string}
-             */
-            review_decision: "kept" | "rejected" | "undecided";
+            /** Review Decision */
+            review_decision: ("kept" | "rejected" | "undecided") | null;
             /**
              * Review Scope
              * @enum {string}
@@ -7715,9 +7712,9 @@ export interface components {
             /** Tags */
             tags: string[];
             /** Xmp Label */
-            xmp_label: string;
+            xmp_label: string | null;
             /** Xmp Rating */
-            xmp_rating: number;
+            xmp_rating: number | null;
         };
         /** ExportPreviewItem */
         ExportPreviewItem: {

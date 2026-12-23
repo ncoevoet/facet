@@ -36,6 +36,7 @@ from api.auth import CurrentUser, require_edition
 from api.config import VIEWER_CONFIG, cull_allow_trash, get_all_scan_directories, invalidate_stats_cache
 from api.database import get_db
 from api.db_helpers import (
+    _label_scope,
     LIBRARY_BUSY_DETAIL,
     LIBRARY_BUSY_RETRY_AFTER_SECONDS,
     get_photos_from_clause,
@@ -263,7 +264,7 @@ def _fetch_rating_rows(conn, paths, user_id, *, include_metadata=True):
         rows = _fetch_file_rating_rows(conn, paths, user_id, include_metadata=include_metadata)
         if include_metadata:
             from api.logical_export import attach
-            attach(conn, rows, user_id)
+            attach(conn, rows, user_id, reviewed=True)
         return rows
 
 
@@ -302,7 +303,9 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
         return result
     from db.manual_tags import enrich_effective_tags, load_manual_tags_map
     from db.keyword_hierarchy import HierarchyError, load_hierarchy_map
+    from db.metadata_edits import reviewed_paths
     manual = load_manual_tags_map(conn, list(result))
+    reviewed = reviewed_paths(conn, rows, _label_scope(user_id))
     try:
         hierarchy = load_hierarchy_map(conn, list(result))
     except HierarchyError as exc:
@@ -310,6 +313,7 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
     for data in result.values():
         enrich_effective_tags(data, manual)
         data['hierarchy_paths'] = [item['exported_path'] for item in hierarchy.get(data['path'], [])]
+        data['reviewed'] = data['path'] in reviewed
     return result
 
 
@@ -1053,7 +1057,7 @@ def _reject_state_map(conn, paths, user_id):
     )
     from api import logical_export
     states = {row['path']: dict(row) for row in rows}
-    logical_export.attach(conn, states, user_id)
+    logical_export.attach(conn, states, user_id, reviewed=False)
     return {path: bool(row['is_rejected']) for path, row in states.items()}
 
 

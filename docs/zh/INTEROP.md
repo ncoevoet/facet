@@ -19,6 +19,7 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 | 标签 | 取值 | 用途 |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`、`rejected`、`undecided` | Facet 的审阅决定 |
+| `facet:ScoreRating` | 星级数 | Facet 为没有人审阅过的照片按分数换算出的星级 |
 | `facet:GPSState` | `set`、`cleared` | 位置是由 Facet 设置还是清除 |
 | `facet:DateState` | `set` | sidecar 中的拍摄日期来自 Facet |
 | `facet:KeywordState` | JSON（`version` 为 1；`owned`、`deleted`、`ai`、`manual` 列表） | Facet 写入了哪些关键字 |
@@ -30,7 +31,7 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 
 - 当标准审阅字段与决定一致或缺失时，应用该决定。
 - 如果标准淘汰状态与之不一致，说明其他编辑器更改了标准字段。Facet 忽略自己的私人决定，改用标准字段的“较新者优先”扫描时间检查。
-- 与标准审阅字段一同导出的决定同样采用“较新者优先”检查，因此较旧的导出无法撤销较新的决定。例外是尚无审阅状态的照片（无星级、收藏、保留或淘汰）：重新扫描的照片库仍能恢复其决定。
+- 与标准审阅字段一同导出的决定同样采用“较新者优先”检查，因此较旧的导出无法撤销较新的决定。例外是你从未在 Facet 中审阅过的照片（现在没有、重置之前也没有星级、收藏、保留或淘汰）：无论文件多旧，它都会采用 sidecar 中的星级、标签和决定。首次扫描之前评的星级会被导入，重新扫描的照片库也能恢复其决定。
 - 只包含决定的导入仍须明确执行（由你请求），应用时不做扫描时间检查。
 
 其他规则：
@@ -38,6 +39,7 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 - Facet 中已有的手动 GPS 默认保留，除非加上 `--overwrite-manual-gps`。无效或不完整的坐标会被忽略。
 - `--user alice` 将导入和导出限定在该用户可见的目录和私人决定内。GPS 仍为共享数据。不带 `--user` 时，CLI 使用全局状态。
 - 全局导入（不带 `--user`），包括 `--dry-run` 预览，无需查看器的登录密钥。
+- 导出只为你审阅过（或审阅后又重置）的照片写入星级、标签和决定。对于其他照片，文件中由相机或其他编辑器写入的内容保持不变；只有由分数换算的星级（`score_to_rating`）仍会写入。Facet 会把这些星级标记为自己写入的（`facet:ScoreRating`）：之后的导出在分数不再换算出星级或换算被关闭时会将其移除，除非其他程序在此期间改过星级；1.34.0 之前的版本写入的星级没有这个标记，会保留。没有 ExifTool 时，设置为覆盖现有 sidecar 的导出会替换整个文件，这些值也包括在内。
 - 使用 ExifTool 时，导出会合并进现有 sidecar。没有它时，导出会保留现有的编辑器 sidecar，并写入回退文件。
 - ExifTool 导出需要 Facet 随附的标签定义。如果缺失，导出会在修改任何内容之前停止；请重新安装 Facet。
 

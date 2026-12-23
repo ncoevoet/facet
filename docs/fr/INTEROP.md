@@ -19,6 +19,7 @@ L'espace de noms XMP propre à Facet, `https://github.com/ncoevoet/facet/ns/1.0/
 | Tag | Valeurs | Rôle |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | Décision de revue de Facet |
+| `facet:ScoreRating` | un nombre d'étoiles | Les étoiles que Facet a tirées du score d'une photo que personne n'a revue |
 | `facet:GPSState` | `set`, `cleared` | Indique si Facet a défini ou effacé la position |
 | `facet:DateState` | `set` | La date de prise de vue du sidecar provient de Facet |
 | `facet:KeywordState` | JSON (`version` 1 ; listes `owned`, `deleted`, `ai`, `manual`) | Quels mots-clés Facet a écrits |
@@ -30,7 +31,7 @@ Comment `--import-sidecars` applique une décision Facet :
 
 - Il applique une décision lorsque les champs de revue standard concordent avec elle ou sont absents.
 - Si l'état de rejet standard diffère, un autre éditeur a modifié les champs standard. Facet ignore sa décision privée et applique aux champs standard la vérification « le plus récent gagne » fondée sur la date du scan.
-- Une décision exportée avec les champs de revue standard suit aussi la règle du plus récent, si bien qu'un export plus ancien ne peut pas annuler une décision plus récente. L'exception est une photo sans état de revue (ni étoiles, ni favori, ni Garder, ni rejet) : une bibliothèque réanalysée retrouve ainsi ses décisions.
+- Une décision exportée avec les champs de revue standard suit aussi la règle du plus récent, si bien qu'un export plus ancien ne peut pas annuler une décision plus récente. L'exception est une photo que vous n'avez jamais revue dans Facet (ni étoiles, ni favori, ni Garder, ni rejet, maintenant ou avant une remise à zéro) : elle prend les étoiles, le libellé et la décision du sidecar, quel que soit l'âge du fichier. Les notes données avant le premier scan sont importées, et une bibliothèque réanalysée retrouve ses décisions.
 - Les imports contenant uniquement une décision restent explicites (vous les demandez) et sont appliqués sans la vérification de date du scan.
 
 Autres règles :
@@ -38,6 +39,7 @@ Autres règles :
 - Le GPS manuel déjà présent dans Facet est conservé, sauf si vous ajoutez `--overwrite-manual-gps`. Les coordonnées invalides ou incomplètes sont ignorées.
 - `--user alice` limite les imports et exports aux dossiers visibles de cet utilisateur et à ses décisions privées. Le GPS reste partagé. Sans `--user`, le CLI travaille sur l'état global.
 - Les imports globaux (sans `--user`), y compris les aperçus `--dry-run`, n'ont pas besoin du secret de connexion du visualiseur.
+- L'export n'écrit les étoiles, le libellé et la décision que pour une photo que vous avez revue, ou revue puis remise à zéro. Dans le fichier de toute autre photo, il laisse ceux de l'appareil ou d'un autre éditeur ; seules les étoiles tirées du score (`score_to_rating`) sont encore écrites. Facet marque ces étoiles comme les siennes (`facet:ScoreRating`) : un export ultérieur les retire dès que le score n'en donne plus ou que la conversion est désactivée, sauf si un autre programme a changé la note entre-temps ; les étoiles écrites par une version antérieure à la 1.34.0 n'ont pas cette marque et restent. Sans ExifTool, un export réglé pour écraser les sidecars existants remplace tout le fichier, ces valeurs comprises.
 - Avec ExifTool, l'export fusionne dans les sidecars existants. Sans lui, l'export laisse intact le sidecar d'un éditeur existant et écrit un fichier de repli.
 - Les exports ExifTool nécessitent les définitions de balises fournies avec Facet. Si elles sont absentes, l'export s'arrête avant de rien modifier ; réinstallez Facet.
 

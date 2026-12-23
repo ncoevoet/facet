@@ -110,10 +110,10 @@ export interface ExportEditorDialogData {
                   @if (metadata.review_authority === 'logical') { <p class="m-0 font-medium">{{ I18N.logical_assets.title | translate }}</p> }
                   <p class="m-0 font-medium">{{ I18N.export.preview.metadata | translate }} · {{ (metadata.review_scope === 'personal' ? I18N.metadata_sources.personal : I18N.metadata_sources.catalog) | translate }}</p>
                   <dl class="m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-2">
-                    <dt>{{ I18N.export.preview.rating | translate }}</dt><dd class="m-0 tabular-nums">{{ metadata.xmp_rating }}</dd>
+                    <dt>{{ I18N.export.preview.rating | translate }}</dt><dd class="m-0 tabular-nums">{{ metadata.xmp_rating ?? '—' }}</dd>
                     <dt>{{ I18N.export.preview.color_label | translate }}</dt><dd class="m-0">{{ metadata.xmp_label || '—' }}</dd>
                     <dt>{{ I18N.rating.favorite | translate }}</dt><dd class="m-0">{{ (metadata.is_favorite ? I18N.organization_history.yes : I18N.organization_history.no) | translate }}</dd>
-                    <dt>{{ I18N.export.preview.decision | translate }}</dt><dd class="m-0">{{ item.decisionLabel | translate }}</dd>
+                    <dt>{{ I18N.export.preview.decision | translate }}</dt><dd class="m-0">{{ item.decisionLabel ? (item.decisionLabel | translate) : '—' }}</dd>
                     <dt>{{ I18N.export.preview.keywords | translate }}</dt><dd class="m-0 break-words">{{ item.keywordsText || '—' }}</dd>
                     @if (item.hierarchyText) {
                       <dt>{{ I18N.export.preview.hierarchical_keywords | translate }}</dt><dd data-export-hierarchy class="m-0 whitespace-pre-line break-words">{{ item.hierarchyText }}</dd>
@@ -283,7 +283,7 @@ export class ExportEditorDialogComponent {
   readonly previewItems = computed(() => (this.preview()?.items ?? []).slice(this.previewPage() * 25, (this.previewPage() + 1) * 25).map(item => ({
     ...item, keywordsText: item.metadata?.keywords.join(', '),
     hierarchyText: item.metadata?.hierarchy_paths?.join('\n') ?? '',
-    decisionLabel: item.metadata ? ({ kept: I18N.review.kept, rejected: I18N.review.rejected, undecided: I18N.gallery.metadata.undecided })[item.metadata.review_decision] : '',
+    decisionLabel: item.metadata?.review_decision ? ({ kept: I18N.review.kept, rejected: I18N.review.rejected, undecided: I18N.gallery.metadata.undecided })[item.metadata.review_decision] : '',
     sources: (item.metadata?.provenance.review ?? []).map(source => ({ ...source,
       label: ({ star_rating: I18N.rating.stars, is_favorite: I18N.rating.favorite, is_kept: I18N.review.kept, is_rejected: I18N.review.rejected })[source.field],
       sourceLabel: ({ local: I18N.metadata_sources.local, xmp: I18N.metadata_sources.xmp, unrecorded: I18N.metadata_sources.unrecorded })[source.source],

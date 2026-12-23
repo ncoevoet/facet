@@ -208,8 +208,10 @@ def export_metadata(conn, row, rating, user_id, *, face_regions):
     """The one typed Facet write projection used by preview and execution."""
     metadata = asdict(rating)
     personal = bool(user_id and config.is_multi_user_enabled())
-    value, label = rating.xmp_values()
-    metadata.update({'xmp_rating': value, 'xmp_label': label, 'review_decision': rating.review_decision(),
+    del metadata['reviewed']
+    written = rating.review_fields()
+    metadata.update({'xmp_rating': int(written['Rating']) if 'Rating' in written else None,
+                     'xmp_label': written.get('Label'), 'review_decision': written.get('ReviewDecision'),
                      'manual_date': rating.manual_date(), 'gps_state': rating.gps_state(),
                      'review_scope': 'personal' if personal else 'catalog', 'keywords': rating.all_keywords(),
                      'face_regions_supported': face_regions,

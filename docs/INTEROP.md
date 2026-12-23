@@ -19,6 +19,7 @@ Facet's own XMP namespace, `https://github.com/ncoevoet/facet/ns/1.0/`, adds:
 | Tag | Values | Purpose |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | Facet's review decision |
+| `facet:ScoreRating` | a number of stars | The stars Facet made from the score of a photo nobody reviewed |
 | `facet:GPSState` | `set`, `cleared` | Whether Facet set or cleared the location |
 | `facet:DateState` | `set` | The sidecar capture date came from Facet |
 | `facet:KeywordState` | JSON (`version` 1; `owned`, `deleted`, `ai`, `manual` lists) | Which keywords Facet wrote |
@@ -30,7 +31,7 @@ How `--import-sidecars` applies a Facet decision:
 
 - It applies a decision when the standard review fields agree with it or are absent.
 - If the standard rejection state disagrees, another editor changed the standard fields. Facet ignores its private decision and uses the newest-wins scan-time check on the standard fields.
-- A decision exported alongside standard review fields also uses the newest-wins check, so an older export cannot undo a newer decision. The exception is a photo with no review state yet (no stars, favorite, Keep or reject): a rescanned library still gets its decisions back.
+- A decision exported alongside standard review fields also uses the newest-wins check, so an older export cannot undo a newer decision. The exception is a photo you never reviewed in Facet (no stars, favorite, Keep or reject, now or before a reset): it takes the sidecar's stars, label and decision however old the file is. Ratings made before the first scan are imported, and a rescanned library gets its decisions back.
 - Decision-only imports stay explicit (you ask for them) and are applied without the scan-time check.
 
 Other rules:
@@ -38,6 +39,7 @@ Other rules:
 - Manual GPS already in Facet is kept unless you add `--overwrite-manual-gps`. Invalid or incomplete coordinates are ignored.
 - `--user alice` limits imports and exports to that user's visible folders and private decisions. GPS stays shared. Without `--user`, the CLI works on global state.
 - Global imports (without `--user`), including `--dry-run` previews, do not need the viewer's login secret.
+- Export writes stars, label and decision only for a photo you reviewed, or reviewed and then reset. In any other photo's file it leaves the ones made by the camera or another editor; only stars made from the score (`score_to_rating`) are still written. Facet marks those stars as its own (`facet:ScoreRating`), so a later export removes them once the score earns none or the mapping is off, unless another program changed the rating since; stars written by a version before 1.34.0 carry no mark and stay. Without ExifTool, an export set to overwrite existing sidecars replaces the whole file, these values included.
 - With ExifTool, export merges into existing sidecars. Without it, export leaves an existing editor sidecar intact and writes a fallback file.
 - ExifTool exports need Facet's bundled tag definitions. If they are missing, export stops before changing anything; reinstall Facet.
 
