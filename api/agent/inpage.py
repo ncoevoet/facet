@@ -14,7 +14,7 @@ The in-page agent drives the user's own tab, so a few things are fixed server-si
 import asyncio
 import copy
 import json
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping
 
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
 
@@ -122,12 +122,12 @@ def _broadcast_to_other_tabs(registry: Any, collector: WriteCollector, tab_id: s
 
 
 async def call(server: Any, grant: tokens.SessionGrant, settings: dict, name: str,
-               arguments: dict, registry: Any = None, tab_id: Optional[str] = None) -> dict:
+               arguments: dict, registry: Any = None) -> dict:
     """Run tool ``name`` for ``grant`` and return its envelope (never an exception).
 
     Every photo-changing write the call makes is collected, not broadcast to the caller: the caller IS
     the tab, so the envelope carries ``changed_paths`` (present only when a write ran) and the page applies
-    it. The user's other tabs get the same writes as ``changed`` frames when ``tab_id`` names the caller.
+    it. The user's other tabs get the same writes as ``changed`` frames when the grant names the caller.
     """
     if excluded(name):
         return err("invalid_input", f"{name[:64]} is not available to an in-page agent")
@@ -153,6 +153,6 @@ async def call(server: Any, grant: tokens.SessionGrant, settings: dict, name: st
         envelope["changed_paths"] = collector.paths()
         if collector.has_show_paths:
             envelope["show_paths"] = collector.show_paths()
-        if registry is not None and tab_id is not None:
-            _broadcast_to_other_tabs(registry, collector, tab_id)
+        if registry is not None and grant.tab_id is not None:
+            _broadcast_to_other_tabs(registry, collector, grant.tab_id)
     return envelope

@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 # The route's own per-mode floor when the caller gives none (``_MODE_DEFAULT_MIN_SIM``); the
 # tab's own default ('70') differs, so the show always sends the value the route used.
 SIMILAR_DEFAULT_MIN = {"visual": 0.40, "color": 0.40, "person": 0.0}
+CALLER_UNKNOWN = "The call did not say which tab it came from"
 
 
 def not_shown(reason: str, **extra: Any) -> dict:
@@ -83,10 +84,15 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
     """Ask the user's tab to run ``tool``; the bridge's envelope, never a raise.
 
     The one tab relay every server-side tool shares (show, context, selection reads), with
-    the same level and ``max_level`` reach rules as a ``ui_*`` call.
+    the same level and ``max_level`` reach rules as a ``ui_*`` call. An in-page call reaches the tab
+    it came from and no other, whichever tab is focused; without that tab's id it reaches none.
     """
     if not settings["bridge"]:
         return err("no_tab", BRIDGE_DISABLED)
+    if resolved.inpage:
+        if resolved.caller_tab is None:
+            return err("no_tab", CALLER_UNKNOWN)
+        tab_id = resolved.caller_tab
     try:
         return await registry.call(
             resolved.principal, tool, payload, level=resolved.level, tab_id=tab_id,

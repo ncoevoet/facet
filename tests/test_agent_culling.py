@@ -985,6 +985,15 @@ class TestApplyRefusedWhenThePageReplanned:
         assert result["ok"], result
         assert len(self.applied(r)) == 1
 
+    def test_an_unshown_preview_is_checked_in_the_tab_it_read(self, rig, fake_tab):
+        r = rig
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        other = fake_tab(r.env, r.jwt, tab_id="tab-2")
+        r.state["pin"] = "f" * 64
+        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert other.calls == [] and self.applied(r) == []
+
     def test_an_unshown_preview_is_refused_once_the_pin_moved(self, rig):
         r = rig
         r.state["pin"] = "a" * 64

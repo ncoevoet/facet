@@ -395,23 +395,28 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
                 if result["ok"]:
                     digest = (result.get("data") or {}).get("plan_digest")
                     if digest and result.get("confirm"):
-                        if (result.get("shown_in_tab") or {}).get("applied"):
-                            pin = digest
+                        shown = result.get("shown_in_tab") or {}
+                        if shown.get("applied"):
+                            pin, shown_tab = digest, shown.get("tab_id") or tab_id
                         else:
-                            pin = await _tab_plan_digest(resolved, settings, tab_id, timeout)
-                        shown_tab = (result.get("shown_in_tab") or {}).get("tab_id") or tab_id
+                            pin, shown_tab = await _tab_plan(resolved, settings, tab_id, timeout)
                         _remember((owner, result["confirm"]),
                                   _Preview(digest, result["data"]["decision_state_digest"], limits.now() + nonce.TTL_SECONDS, knobs, pin, shown_tab))
                 return result
 
         return await run_tool(ctx, "auto_cull", handler, write=not dry_run)
 
-    async def _tab_plan_digest(resolved, settings, tab_id: Optional[str], timeout: float) -> Optional[str]:
-        """The digest of the plan the tab's /culling page has pinned now; None with no tab, no plan or a failed read."""
+    async def _tab_plan(resolved, settings, tab_id: Optional[str],
+                        timeout: float) -> tuple[Optional[str], Optional[str]]:
+        """``(digest, tab)``: the plan the tab's /culling page has pinned now and the id of the tab that was asked.
+
+        The digest is None with no tab, no plan or a failed read; the id is the one asked for when none answered.
+        """
         context = await relay.call_tab(registry, resolved, settings, "ui_get_context", {}, tab_id, timeout=timeout)
         culling = (context.get("data") or {}).get("culling") if context.get("ok") else None
         digest = culling.get("plan_digest") if isinstance(culling, dict) else None
-        return digest if isinstance(digest, str) and digest else None
+        asked = (context.get("tab") or {}).get("tab_id") or tab_id
+        return digest if isinstance(digest, str) and digest else None, asked
 
     async def _tab_knobs(grant, resolved, settings, tab_id: Optional[str], timeout: float) -> Optional[dict]:
         """The knobs the tab's /culling page would start at: the slider's stored strictness and the stored profile.
@@ -456,11 +461,11 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
         No dry run is re-run (it would hand the route a new digest and, for a plan the user's own edit
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
-        The tab the preview targeted (else the apply's own ``tab_id``) is read once: when its /culling page shows
+        The tab the preview showed the plan in or read (else the apply's own ``tab_id``) is read once: when its /culling page shows
         a plan that is neither the previewed one nor the one it showed at the preview, the user re-planned or
         replaced it, and the apply is refused. No tab or no plan on screen is not checked.
         """
-        now = await _tab_plan_digest(resolved, settings, memory.tab_id or tab_id, timeout)
+        now, _ = await _tab_plan(resolved, settings, memory.tab_id or tab_id, timeout)
         if now and now not in (memory.tab_pin, memory.digest):
             return err("confirmation_required",
                        "the plan on the user's /culling page is not the one you previewed: it was re-planned "

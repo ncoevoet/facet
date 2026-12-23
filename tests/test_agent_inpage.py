@@ -702,19 +702,69 @@ class TestChangedPaths:
 class TestAutoCullReadsNothingFromTheTab:
     """In-page: auto_cull reads no review state back from the caller tab, and the call body has no field to carry one."""
 
-    def test_an_in_page_auto_cull_makes_no_bridge_read(self, agent_app, fake_tab, seed_photos_prefix,
-                                                                    monkeypatch):
+    @pytest.fixture()
+    def rig(self, agent_app, fake_tab, seed_photos_prefix):
+        """The caller's tab on /culling with a plan that can change, and another tab that has the focus."""
         from tests import test_agent_culling as culling
         seed_photos_prefix(culling.PREFIX, culling.ROWS)
         nonce.reset()
         env = agent_app("legacy")
         headers = env.login(edition=True)
-        tab = fake_tab(env, headers["Authorization"].split(" ", 1)[1])
-        result = call(env, headers, "auto_cull", {"group_by": "burst", "strictness": 0, **culling.SCOPE})
+        jwt = headers["Authorization"].split(" ", 1)[1]
+        pins = {"tab-caller": None, "tab-other": None}
+
+        def page(tab_id):
+            return lambda call: {"ok": True, "data": {
+                "route": "/culling", "culling": {"plan_digest": pins[tab_id]} if pins[tab_id] else None}}
+        caller = fake_tab(env, jwt, "tab-caller", focused=False, reply=page("tab-caller"))
+        other = fake_tab(env, jwt, "tab-other", focused=True, reply=page("tab-other"))
+        args = {"group_by": "burst", "strictness": 0, **culling.SCOPE}
+        return type("Rig", (), {"env": env, "headers": headers, "pins": pins, "caller": caller, "other": other,
+                                "args": args})
+
+    @staticmethod
+    def apply(r, preview):
+        return post_json(r.env, r.headers, "auto_cull",
+                         {**r.args, "dry_run": False, "confirm": preview["confirm"]}, tab_id="tab-caller")
+
+    def test_an_in_page_auto_cull_makes_no_bridge_read(self, rig):
+        r = rig
+        result = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
         assert result["ok"], result
         # The one read is the plan digest the tab has pinned, kept so an apply can check the tab still shows
         # this plan; nothing it returns feeds the plan, and no review state is read back.
-        assert [c["tool"] for c in tab.calls] == ["ui_get_context"]
+        assert [c["tool"] for c in r.caller.calls] == ["ui_get_context"]
+        assert r.other.calls == []
+
+    def test_a_plan_replaced_in_the_calling_tab_refuses_the_apply_though_another_tab_has_the_focus(self, rig):
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
+        r.pins["tab-caller"] = "f" * 64
+        result = self.apply(r, preview)
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert "re-planned" in result["message"] and "changed_paths" not in result
+
+    def test_a_plan_in_another_focused_tab_does_not_refuse_the_apply(self, rig):
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-caller")
+        r.pins["tab-other"] = "f" * 64
+        result = self.apply(r, preview)
+        assert result["ok"], result
+        assert r.other.calls == []
+
+    def test_a_call_that_names_no_tab_reads_none(self, rig):
+        r = rig
+        result = post_json(r.env, r.headers, "auto_cull", r.args)
+        assert result["ok"], result
+        assert r.caller.calls == [] and r.other.calls == []
+
+    def test_the_knobs_come_from_the_calling_tab(self, rig):
+        r = rig
+        r.caller.reply = lambda call: {"ok": True, "data": {"culling_defaults": {"strictness": 7}}}
+        r.other.reply = lambda call: {"ok": True, "data": {"culling_defaults": {"strictness": 93}}}
+        args = {key: value for key, value in r.args.items() if key != "strictness"}
+        result = post_json(r.env, r.headers, "auto_cull", args, tab_id="tab-caller")
+        assert result["ok"] and result["data"]["knobs_from_tab"] == {"strictness": 7}, result
 
     def test_the_request_body_carries_only_the_call_and_the_selection(self):
         from pydantic import ValidationError
