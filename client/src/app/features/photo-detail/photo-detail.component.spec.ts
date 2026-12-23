@@ -154,7 +154,7 @@ describe('PhotoDetailComponent', () => {
       post: vi.fn(() => of({})),
       put: vi.fn(() => of({})),
       delete: vi.fn(() => of({})),
-      imageUrl: vi.fn((path: string) => `/image?path=${encodeURIComponent(path)}`),
+      imageUrl: vi.fn((path: string, _revision?: string | null, raw = false) => `/image?path=${encodeURIComponent(path)}${raw ? '&variant=raw' : ''}`),
       downloadUrl: vi.fn((path: string, type = 'original', profile?: string) => `/api/download?path=${encodeURIComponent(path)}&type=${type}${profile ? '&profile=' + profile : ''}`),
       getRaw: vi.fn(() => of(new Blob(['test'], { type: 'image/jpeg' }))),
     };
@@ -1436,6 +1436,66 @@ describe('PhotoDetailComponent', () => {
       page.settle(2, 'load');
       page.zoomIn();
       expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+    });
+
+    describe('with a RAW beside the photo', () => {
+      const raw = (path: string) => `${original(path)}&variant=raw`;
+      const switchTo = (page: ReturnType<typeof open>, label: string) => {
+        [...page.fixture.nativeElement.querySelectorAll('[data-raw-switch] button') as NodeListOf<HTMLButtonElement>]
+          .find(button => button.textContent === label)!.click();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      };
+      const offerRaw = (extension = 'cr2') => mockApi.get.mockImplementation((url: string, params?: { path: string }) =>
+        url === '/download/options'
+          ? of({ options: [{ type: 'original', label: 'original' }, ...(params?.path === '/a.jpg' ? [{ type: 'raw', label: 'raw', extension }] : [])] })
+          : of({}));
+      const openSettled = async () => {
+        const page = open();
+        await Promise.resolve(); await Promise.resolve();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return page;
+      };
+      const pressed = (page: ReturnType<typeof open>) =>
+        page.fixture.nativeElement.querySelector('[data-raw-switch] [aria-pressed="true"]')?.textContent;
+
+      it('switches between the photo and its RAW, without a darktable profile configured', async () => {
+        offerRaw();
+        const page = await openSettled();
+        expect(pressed(page)).toBe('JPG');
+        expect(page.component.downloadOptions().map((option: { type: string }) => option.type)).toEqual(['original', 'raw']);
+        switchTo(page, 'RAW');
+        expect(pressed(page)).toBe('RAW');
+        expect(page.requested()[1]).toBe(raw('/a.jpg'));
+        switchTo(page, 'JPG');
+        expect(page.requested()[1]).toBe(original('/a.jpg'));
+      });
+
+      it('opens the next photo on its own file, and offers no switch where there is no RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.show({ ...wide, path: '/b.jpg' });
+        expect(page.component.showingRaw()).toBe(false);
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('offers no switch for a photo that is itself a RAW', async () => {
+        offerRaw('jpg');
+        const page = await openSettled();
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('hides the face and object boxes over a RAW framed differently from the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        const hidden = () => page.fixture.nativeElement.querySelector('app-photo-face-layer').classList.contains('invisible');
+        switchTo(page, 'RAW');
+        expect(hidden()).toBe(false);
+        page.settle(3, 'load', 6000, 6000);
+        expect(hidden()).toBe(true);
+        switchTo(page, 'JPG');
+        expect(hidden()).toBe(false);
+      });
     });
 
     it.each([

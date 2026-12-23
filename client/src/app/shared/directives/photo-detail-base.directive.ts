@@ -1,6 +1,6 @@
 import { imageRetryUrl } from '../utils/image-retry-url';
 import { randomUuid } from '../utils/random-uuid';
-import { Directive, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Directive, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Photo, hasExifFields } from '../models/photo.model';
 import { ApiService } from '../../core/services/api.service';
@@ -40,12 +40,15 @@ export abstract class PhotoDetailBase {
     this.translatedCaption() ?? this.photo()?.caption ?? null,
   );
 
+  /** Whether the full image is the RAW beside the photo. Each photo opens on its own file. */
+  protected readonly showingRaw = linkedSignal({ source: () => this.photo()?.path, computation: () => false });
+
   protected readonly fullImageUrl = computed(() => {
     const p = this.photo();
     if (!p) return '';
     const scope = this.sharedAlbumMedia();
     const src = scope ? sharedAlbumMediaUrl(scope, 'image', p.path, undefined, p.preview_revision)
-      : this.api.imageUrl(p.path, p.preview_revision);
+      : this.showingRaw() ? this.api.imageUrl(p.path, p.preview_revision, true) : this.api.imageUrl(p.path, p.preview_revision);
     if (!this.imageAttempt()) return src;
     return imageRetryUrl(src, `${this.imageSession}-${this.imageAttempt()}`);
   });

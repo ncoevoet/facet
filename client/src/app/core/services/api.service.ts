@@ -72,8 +72,8 @@ export class ApiService {
   }
 
   /** Build full image URL */
-  imageUrl(path: string, revision?: string | null): string {
-    return imageUrl(path, false, revision);
+  imageUrl(path: string, revision?: string | null, raw = false): string {
+    return imageUrl(path, false, revision, null, raw);
   }
 
   /** Build a download URL with an optional rendition profile. */

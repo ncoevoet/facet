@@ -47,6 +47,7 @@ describe('manual stack browsing through rendered viewer, Router and HTTP', () =>
     http.match(request => request.url === '/api/photo/objects').forEach(request => request.flush({ objects: [] }));
     // The face layer loads alongside each stack member; keep other requests strict.
     http.match(request => request.url === '/api/photo/faces').forEach(request => request.flush({ faces: [] }));
+    http.match(request => request.url === '/api/download/options').forEach(request => request.flush({ options: [{ type: 'original', label: 'original' }] }));
   };
   const render = async () => {
     harness.detectChanges();

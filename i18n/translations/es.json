@@ -3423,6 +3423,7 @@
     "load_failed": "No se pudieron cargar las fotos del mapa. Desplázate o haz zoom para reintentar."
   },
   "photo_detail": {
+    "file_shown": "Archivo mostrado",
     "retry_face_boxes": "Volver a cargar los recuadros de rostros",
     "retry_object_boxes": "Volver a cargar los recuadros de objetos",
     "copy_image": "Copiar imagen",

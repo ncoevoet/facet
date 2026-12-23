@@ -3423,6 +3423,7 @@
     "load_failed": "Impossibile caricare le foto della mappa. Sposta o ingrandisci per riprovare."
   },
   "photo_detail": {
+    "file_shown": "File mostrato",
     "retry_face_boxes": "Riprova a caricare i riquadri dei volti",
     "retry_object_boxes": "Riprova a caricare i riquadri degli oggetti",
     "copy_image": "Copia immagine",

@@ -369,7 +369,7 @@ function inDetectedSet(photo: Photo): boolean {
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_right</mat-icon></button>
             </div>
           }
-          <app-photo-face-layer #faceOverlay
+          <app-photo-face-layer #faceOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
@@ -379,7 +379,7 @@ function inDetectedSet(photo: Photo): boolean {
             [focusPersonIds]="focusPersonIds()"
             (changed)="refreshPeople(p.path)" />
           <app-person-face-menu [path]="p.path" [canEdit]="auth.isEdition()" (changed)="onPersonMenuChanged(p.path)" />
-          <app-photo-object-layer #objectOverlay
+          <app-photo-object-layer #objectOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
@@ -404,6 +404,17 @@ function inDetectedSet(photo: Photo): boolean {
             </div>
           }
         </div>
+          @if (besideRaw(); as own) {
+            <div data-raw-switch role="group" [attr.aria-label]="I18N.photo_detail.file_shown | translate"
+              class="absolute right-2 top-2 z-20 flex overflow-hidden rounded-full bg-black/60 text-xs font-medium text-white"
+              (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
+              @for (choice of [{ label: own, raw: false }, { label: 'RAW', raw: true }]; track choice.raw) {
+                <button type="button" class="min-h-9 min-w-11 pointer-coarse:min-h-11 cursor-pointer px-3 hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+                  [class.!bg-white]="showingRaw() === choice.raw" [class.!text-black]="showingRaw() === choice.raw"
+                  [attr.aria-pressed]="showingRaw() === choice.raw" (click)="showRaw(choice.raw)">{{ choice.label }}</button>
+              }
+            </div>
+          }
           <div data-image-readout [class]="readoutPreferences.visible()
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-40 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
@@ -1044,18 +1055,37 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     writeFaceBoxMode(next);
   }
 
-  // Download options
+  // What the open photo can be downloaded as, which also says whether a RAW sits beside it
   private downloadOptionsEffect = effect(() => {
-    const p = this.photo();
-    if (!p) { this.downloadOptions.set([]); return; }
-    if (!this.auth.downloadProfiles().length) {
-      this.downloadOptions.set([{ type: 'original', label: 'original' }]);
-      return;
-    }
-    const requestedPath = p.path;
+    const requestedPath = this.photoPath();
+    // The previous photo's RAW is not this one's.
+    this.downloadOptions.set(requestedPath ? [{ type: 'original', label: 'original' }] : []);
+    if (!requestedPath) return;
     firstValueFrom(this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }))
-      .then(res => { if (this.photo()?.path === requestedPath) this.downloadOptions.set(res.options); })
-      .catch(() => { if (this.photo()?.path === requestedPath) this.downloadOptions.set([{ type: 'original', label: 'original' }]); });
+      .then(res => { if (this.photo()?.path === requestedPath && res?.options) this.downloadOptions.set(res.options); })
+      .catch(() => { /* the original stays on offer */ });
+  });
+
+  /** The photo's own format when a RAW sits beside it, the other choice of the JPEG | RAW switch; null without one. */
+  protected readonly besideRaw = computed(() => {
+    const own = this.photoPath()?.match(/\.([^.\\/]+)$/)?.[1].toLowerCase();
+    const raw = this.downloadOptions().find(option => option.type === 'raw');
+    // A photo that is itself a RAW offers its own file as the RAW download.
+    return own && raw && raw.extension !== own ? own.toUpperCase() : null;
+  });
+
+  protected showRaw(raw: boolean): void {
+    this.originalRequested.set(true);
+    this.showingRaw.set(raw);
+  }
+
+  /** Face and object boxes are placed on the photo; a RAW framed differently (an in-camera crop) would misplace them. */
+  protected readonly overlaysFit = computed(() => {
+    const photo = this.photo();
+    const { width, height } = this.sourceRendition();
+    if (!this.showingRaw() || !this.fullImageLoaded() || !width || !height || !photo?.image_width || !photo.image_height) return true;
+    const aspect = photo.image_width / photo.image_height;
+    return Math.abs(width / height - aspect) / aspect < 0.01;
   });
 
   // Social-export crop presets (from viewer config) + which signal frames the crop

@@ -15,7 +15,7 @@ from functools import lru_cache
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -523,6 +523,7 @@ def image(
     request: Request,
     path: str = Query(...),
     fallback: str = Query(""),
+    variant: Optional[Literal['raw']] = Query(None, description="'raw': the RAW beside a JPEG or HEIF, as Facet shows a RAW"),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
@@ -535,6 +536,9 @@ def image(
     convert. The loupe in Scenes/Culling uses this so it degrades to the embedded
     thumbnail rather than going blank.
 
+    ``variant=raw`` shows the RAW beside the photo instead, under the same rule
+    as its download: 404 when there is none or this account may not see it.
+
     ``sequence_kind`` rides along on the visibility query rather than costing a
     second round trip: it selects how a RAW renders (see
     ``utils.image_loading.renders_faithfully``).
@@ -545,7 +549,30 @@ def image(
             f"SELECT path, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
+    if variant == 'raw' and row:
+        return _companion_raw_response(request, row, user)
     return _image_response(request, path, fallback, row, camera_bytes=True)
+
+
+def _raw_response(request: Request, real_raw: str, row, camera_bytes: bool) -> Response:
+    """The camera's JPEG of a RAW, or a conversion (cached to avoid repeated conversion)."""
+    jpeg_bytes = _convert_raw_cached(real_raw, os.path.getmtime(real_raw), _get_image_jpeg_quality(),
+                                     row['sequence_kind'], row['preview_revision'], camera_bytes)
+    return _cached_image_response(jpeg_bytes, request)
+
+
+def _companion_raw_response(request: Request, row, user: Optional[CurrentUser]) -> Response:
+    """The RAW beside a JPEG or HEIF, shown the way a RAW in the library is."""
+    from api.routers.comparison import _authorized_download_raw
+
+    real_raw = _authorized_download_raw(row['path'], resolve_photo_disk_path(row['path']), user)
+    if not real_raw:
+        return Response(content="Not found", status_code=404)
+    try:
+        return _raw_response(request, real_raw, row, camera_bytes=True)
+    except (OSError, ValueError, RuntimeError):
+        logger.exception("Failed to convert RAW file: %s", real_raw)
+        return Response(content="Failed to convert RAW file", status_code=500)
 
 
 def _image_response(request: Request, path: str, fallback: str, row, *, camera_bytes: bool = False):
@@ -562,14 +589,9 @@ def _image_response(request: Request, path: str, fallback: str, row, *, camera_b
             return _stored_thumbnail_response(path, request, vary_accept=is_jxl)
         return Response(content="Not found", status_code=404)
 
-    # RAW: the camera's JPEG or a conversion (cached to avoid repeated conversion)
     if Path(real_disk).suffix.lower() in RAW_EXTENSIONS:
         try:
-            mtime = os.path.getmtime(real_disk)
-            quality = _get_image_jpeg_quality()
-            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'],
-                                             row['preview_revision'], camera_bytes)
-            return _cached_image_response(jpeg_bytes, request)
+            return _raw_response(request, real_disk, row, camera_bytes)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Failed to convert RAW file: %s", real_disk)
             if want_fallback:
