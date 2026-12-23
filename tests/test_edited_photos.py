@@ -22,6 +22,7 @@ import facet
 from config import ScoringConfig
 from db import get_connection
 from db.embedding_space import ARCFACE_MODEL, SFACE_MODEL
+from db.face_identity import face_identity_token
 from db.maintenance import downsized_jpeg
 from db.schema import FACES_UPSERT_SQL, face_upsert_row
 from db.thumbnails import save_thumbnails
@@ -250,7 +251,7 @@ def test_saving_the_new_scores_keeps_everything_set_by_hand(scored_db, tmp_path)
     _write(path, _picture(2))
     assert _changed(db, path) == {str(path)}
     scorer.save_photos_batch([{**test_rescan_preservation._base_result(str(path), 9.9),
-                               'file_size': path.stat().st_size}])
+                               'file_size': path.stat().st_size, 'thumbnail': generate_photo_thumbnail(_picture(2))}])
     assert _column(db, path, 'aggregate') == (9.9,)
     assert _column(db, path, *BY_HAND) == tuple(BY_HAND.values())
     with get_connection(db, row_factory=False) as conn:
@@ -274,14 +275,23 @@ def _save_face(conn, path, *face):
     conn.execute(FACES_UPSERT_SQL, face_upsert_row(str(path), _face(*face), ARCFACE_MODEL))
 
 
+def _named_on(db, path):
+    with get_connection(db, row_factory=False) as conn:
+        return {row[0] for row in conn.execute(
+            'SELECT person_id FROM faces JOIN persons ON persons.id = person_id '
+            'WHERE name IS NOT NULL AND is_manual = 0 AND photo_path = ?', (str(path),))}
+
+
 def _full_save(scorer, res, path):
+    named = _named_on(scorer.db_path, path)
     scorer.save_photos_batch([res])
-    assert scorer._pending_centroid_persons == {1}
+    assert scorer._pending_centroid_persons == named
 
 
 def _face_pass(scorer, res, path):
+    named = _named_on(scorer.db_path, path)
     scorer.save_photos_partial([(res, load_image_from_path(path)[0], ('face_count',))], True)
-    assert scorer._pending_centroid_persons == {1}
+    assert scorer._pending_centroid_persons == named
 
 
 def _forced_extraction(scorer, res, path):
@@ -388,6 +398,156 @@ def test_a_failed_face_pass_keeps_the_places_in_the_same_picture(scored_db, tmp_
                                 comment=b'rated ***') == [1]
 
 
+BOBS_PLACE, BESIDE_BOB = [0, 0, 90, 90], [20, 0, 110, 90]
+CROPPED, SAME = (_picture(1).crop((60, 45, 1200, 900)), {}), (_picture(1), {'comment': b'rated ***'})
+REFUSED = [('"eva"', 1, 'r1'), ('"max"', 1, 'r2')]
+
+
+def _token(conn, face_id):
+    path, index, *box, model, embedding = conn.execute(
+        'SELECT photo_path, face_index, bbox_x1, bbox_y1, bbox_x2, bbox_y2, embedding_model, embedding '
+        'FROM faces WHERE id = ?', (face_id,)).fetchone()
+    return face_identity_token(face_id, path, index, box, model, embedding)
+
+
+def _refuse_ann_for_bobs_face(conn, path):
+    """Two accounts did; a third one did before the face became what it is."""
+    bob, = conn.execute('SELECT id FROM faces WHERE face_index = 1').fetchone()
+    conn.executemany(
+        'INSERT INTO face_review_feedback (owner, face_id, person_id, identity_token, receipt_id) VALUES (?, ?, 1, ?, ?)',
+        [('"eva"', bob, _token(conn, bob), 'r1'), ('"max"', bob, _token(conn, bob), 'r2'), ('"tom"', bob, 'x', 'r3')])
+
+
+def _refused(db):
+    """``{face_index: [(owner, person, receipt)]}`` of the suggestions the review does not offer."""
+    refused = {}
+    with get_connection(db, row_factory=False) as conn:
+        for index, face_id, token, *who in conn.execute(
+                'SELECT f.face_index, f.id, r.identity_token, r.owner, r.person_id, r.receipt_id '
+                'FROM face_review_feedback r JOIN faces f ON f.id = r.face_id ORDER BY r.owner').fetchall():
+            if token == _token(conn, face_id):
+                refused.setdefault(index, []).append(tuple(who))
+    return refused
+
+
+@pytest.mark.parametrize('file, found, refused', [
+    (CROPPED, [(ANN, HERE), (BOB, ELSEWHERE)], {1: REFUSED}),
+    (SAME, [(ANN, HERE), (CARL, BOBS_PLACE)], {1: REFUSED}),
+    (CROPPED, [(ANN, BOBS_PLACE)], {}),
+    (SAME, [(ANN, HERE)], {}),
+], ids=['cropped', 'same picture', 'cropped, the other person in its place', 'not found any more'])
+@pytest.mark.parametrize('save', SAVES)
+def test_refused_suggestions_follow_their_face(scored_db, tmp_path, file, found, refused, save):
+    picture, options = file
+    _names_after_an_edit(scored_db, tmp_path, picture, found, _refuse_ann_for_bobs_face, save, **options)
+    assert _refused(scored_db[0]) == refused
+
+
+@pytest.mark.parametrize('file, beside, found', [
+    (CROPPED, (BOB + 0.5 * CARL, ELSEWHERE), (BOB, BOBS_PLACE)), (SAME, (CARL, BESIDE_BOB), (CARL, BESIDE_BOB)),
+], ids=['they look alike', 'they overlap'])
+def test_another_face_without_a_person_gets_no_refused_suggestions(scored_db, tmp_path, file, beside, found):
+    def change(conn, path):
+        _refuse_ann_for_bobs_face(conn, path)
+        _save_face(conn, path, *beside, 2)
+
+    picture, options = file
+    _names_after_an_edit(scored_db, tmp_path, picture, [(ANN, HERE), found], change, **options)
+    assert _refused(scored_db[0]) == {}
+
+
+def test_a_face_that_gets_a_name_gets_no_refused_suggestions_of_the_face_beside_it(scored_db, tmp_path):
+    def change(conn, path):
+        _refuse_ann_for_bobs_face(conn, path)
+        conn.execute('UPDATE faces SET bbox_x1 = ?, bbox_y1 = ?, bbox_x2 = ?, bbox_y2 = ? WHERE face_index = 0', BESIDE_BOB)
+
+    picture, options = SAME
+    assert _names_after_an_edit(scored_db, tmp_path, picture, [(ANN, BOBS_PLACE)], change, **options) == [1]
+    assert _refused(scored_db[0]) == {}
+
+
+@pytest.mark.parametrize('found, refused', [((CARL, BOBS_PLACE), {}), ((BOB, ELSEWHERE), {0: REFUSED})],
+                         ids=['another person', 'the same person'])
+@pytest.mark.parametrize('late', [False, True], ids=['refused before', 'refused after the check'])
+@pytest.mark.parametrize('save', SAVES)
+def test_a_photo_without_persons_is_compared_for_its_refused_suggestions(
+        scored_db, tmp_path, monkeypatch, found, refused, late, save):
+    def change(conn, path):
+        conn.execute('DELETE FROM faces WHERE face_index = 0')
+        conn.execute('UPDATE persons SET face_count = 0')
+        if not late:
+            _refuse_ann_for_bobs_face(conn, path)
+
+    def check(conn, *file):
+        edited = module.shows_another_picture(conn, *file)
+        if late:
+            _refuse_ann_for_bobs_face(conn, file[0])
+            conn.commit()
+        return edited
+
+    for caller in ('processing.scorer', 'faces.processor'):
+        monkeypatch.setattr(f'{caller}.shows_another_picture', check)
+    _names_after_an_edit(scored_db, tmp_path, CROPPED[0], [found], change, save)
+    assert _refused(scored_db[0]) == refused
+
+
+def test_refused_suggestions_outlast_a_failed_face_pass(scored_db, tmp_path):
+    def fail(scorer, res, path):
+        _failed_face_pass(scorer, res, path)
+        assert _refused(scored_db[0]) == {1: REFUSED}
+
+    _names_after_an_edit(scored_db, tmp_path, _picture(2), [(BOB, HERE), (ANN, ELSEWHERE)],
+                         _refuse_ann_for_bobs_face, before_save=fail)
+    assert _refused(scored_db[0]) == {0: REFUSED}
+
+
+def _choose_pictures(conn, path):
+    """The faces on the photo for Ann (1, named) and Bob's group (2), although b.jpg has a clearer one of each."""
+    other = str(path.with_name('b.jpg'))
+    insert_photo(conn, {'path': other, 'filename': 'b.jpg'})
+    _save_face(conn, other, ANN, HERE, 2)
+    _save_face(conn, other, BOB, ELSEWHERE, 3)
+    conn.execute('INSERT INTO persons (id) VALUES (2)')
+    conn.execute("UPDATE faces SET person_id = 1 + face_index % 2, confidence = face_index, face_thumbnail = "
+                 "CAST(CASE WHEN face_index > 1 THEN 'other' ELSE 'old' END AS BLOB)")
+    conn.execute("UPDATE persons SET face_thumbnail = CAST('old' AS BLOB), "
+                 "representative_face_id = (SELECT id FROM faces WHERE face_index = persons.id - 1)")
+
+
+def _pictures(db):
+    """``[(photo, face_index, thumbnail)]`` of the persons whose picture is a face of their own."""
+    with get_connection(db, row_factory=False) as conn:
+        return [(os.path.basename(path), *rest) for path, *rest in conn.execute(
+            'SELECT f.photo_path, f.face_index, persons.face_thumbnail FROM persons JOIN faces f '
+            'ON f.id = representative_face_id AND f.person_id = persons.id ORDER BY persons.id')]
+
+
+@pytest.mark.parametrize('file, found, pictures', [
+    (CROPPED, [(ANN, HERE), (BOB, ELSEWHERE)], [('a.jpg', 0, b'f'), ('a.jpg', 1, b'f')]),
+    (SAME, [(CARL, HERE), (CARL, BOBS_PLACE)], [('a.jpg', 0, b'f'), ('a.jpg', 1, b'f')]),
+    (CROPPED, [(CARL, HERE)], [('b.jpg', 2, b'other'), ('b.jpg', 3, b'other')]),
+    (SAME, [], [('b.jpg', 2, b'other'), ('b.jpg', 3, b'other')]),
+], ids=['cropped', 'same picture', 'cropped, another person', 'nobody found any more'])
+@pytest.mark.parametrize('save', SAVES)
+def test_the_picture_of_a_person_follows_its_face(scored_db, tmp_path, file, found, pictures, save):
+    picture, options = file
+    _names_after_an_edit(scored_db, tmp_path, picture, found, _choose_pictures, save, **options)
+    assert _pictures(scored_db[0]) == pictures
+
+
+@pytest.mark.parametrize('found, picture', [
+    ((CARL, BOBS_PLACE), ('b.jpg', 3, b'other')), ((BOB, ELSEWHERE), ('a.jpg', 0, b'f')),
+], ids=['another person', 'the same person'])
+@pytest.mark.parametrize('save', SAVES)
+def test_a_photo_without_names_is_compared_for_the_picture_of_its_group(scored_db, tmp_path, found, picture, save):
+    def change(conn, path):
+        conn.execute('DELETE FROM faces WHERE face_index = 0')
+        _choose_pictures(conn, path)
+
+    _names_after_an_edit(scored_db, tmp_path, CROPPED[0], [found], change, save)
+    assert _pictures(scored_db[0]) == [picture]
+
+
 @pytest.mark.parametrize('edited', [False, True])
 def test_a_forced_extraction_opens_no_connection_for_a_photo_of_the_stored_size(
         scored_db, tmp_path, monkeypatch, edited):
@@ -408,7 +568,7 @@ def test_a_forced_extraction_opens_no_connection_for_a_photo_of_the_stored_size(
     assert asked == [str(path)] * edited
 
 
-def test_a_photo_with_its_stored_size_or_without_named_faces_is_not_compared(scored_db, tmp_path):
+def test_a_photo_with_its_stored_size_is_not_compared(scored_db, tmp_path):
     db, _ = scored_db
     path = tmp_path / 'a.jpg'
     _write(path, _picture(1))
@@ -420,11 +580,6 @@ def test_a_photo_with_its_stored_size_or_without_named_faces_is_not_compared(sco
 
     small = generate_photo_thumbnail(_picture(2))
     with get_connection(db, row_factory=False) as conn:
-        _save_face(conn, path, ANN, HERE)
-        conn.execute('INSERT INTO persons (id, name) VALUES (1, NULL)')
-        conn.execute('UPDATE faces SET person_id = 1')
-        assert not ask(size + 1)
-        conn.execute("UPDATE persons SET name = 'Ann'")
         assert not ask(size)
         assert not ask(None)
         assert not seen

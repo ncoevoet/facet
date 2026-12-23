@@ -7,6 +7,8 @@ import pytest
 
 from api.routers import face_matches, persons
 from db.embedding_space import ARCFACE_MODEL, SFACE_MODEL
+from db.person_carry_over import replace_photo_faces
+from db.schema import FACES_UPSERT_SQL, face_upsert_row
 
 ROOT = '/test_global_review/'
 
@@ -286,6 +288,30 @@ def test_feedback_is_per_user_before_top_three_and_exact_undo(edition_client, re
     assert newer['receipt_id'] != receipt['receipt_id']
     assert edition_client.post('/api/faces/review/feedback/undo', json={**body, 'receipt_id': receipt['receipt_id']}).status_code == 409
     assert seed_people._conn.execute('SELECT receipt_id FROM face_review_feedback').fetchone()[0] == newer['receipt_id']
+
+
+def test_feedback_holds_for_its_account_after_a_scan_replaced_the_faces(edition_client, regular_client, seed_people):
+    path = seed_people.photo(ROOT, 'scanned-again.jpg')
+    alice, boxes = seed_people.person('Alice'), [(0, 0, 90, 90), (200, 0, 290, 90)]
+    for person, box in zip((alice, None), boxes, strict=True):
+        seed_people.face(path, person, embedding=vector(), bbox=box)
+
+    def suggested(client):
+        [face] = client.get('/api/faces/review').json()['faces']
+        return face, [item['person_id'] for item in face['suggestions']]
+
+    old, people = suggested(edition_client)
+    assert people == [alice]
+    assert edition_client.post('/api/faces/review/feedback', json={
+        'face_id': old['face_id'], 'person_id': alice, 'identity_token': old['identity_token'],
+        'expected_person_name': 'Alice'}).status_code == 200
+    replace_photo_faces(seed_people._conn, [path], [
+        face_upsert_row(path, {'index': index, 'embedding': vector(), 'bbox': [x1 + 2, y1 + 2, x2 + 2, y2 + 2]}, ARCFACE_MODEL)
+        for index, (x1, y1, x2, y2) in enumerate(boxes)], FACES_UPSERT_SQL)
+    seed_people._conn.commit()
+    new, people = suggested(edition_client)
+    assert new['face_id'] != old['face_id'] and people == []
+    assert suggested(regular_client)[1] == [alice]
 
 
 def test_feedback_refuses_changed_or_assigned_face_without_writing(edition_client, seed_people):

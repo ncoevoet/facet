@@ -3056,7 +3056,7 @@ class Facet:
             unknown_faces = {res['path'] for res in results if res.get('face_details', ()) is None}
             edited_paths = {res['path'] for res in results if shows_another_picture(
                 conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
-                functools.partial(res.get, 'thumbnail'), only_named=res['path'] not in unknown_faces)}
+                functools.partial(res.get, 'thumbnail'))}
             forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
             # Batch insert photos
@@ -3135,9 +3135,9 @@ class Facet:
             # that lost all its faces on re-scan — then batch-insert the fresh rows.
             # A photo whose face analysis failed (face_details is None) keeps its
             # stored faces: unknown is not "lost all its faces".
-            # Named persons keep their faces across the replacement: the new rows
-            # are re-attached by box overlap, or by embedding on an edited photo
-            # (db.person_carry_over).
+            # Named persons keep their faces across the replacement, and a face keeps
+            # what users decided about it: the new rows are matched by box overlap, or
+            # by embedding on an edited photo (db.person_carry_over).
             replace_photo_faces(
                 conn, [res['path'] for res in results if res['path'] not in unknown_faces],
                 face_records, FACES_UPSERT_SQL,

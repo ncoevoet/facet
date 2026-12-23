@@ -1359,7 +1359,7 @@ def refresh_thumbnails(db_path, config, workers):
                             "UPDATE photos SET render_version = ? WHERE path = ?",
                             (render_version_for(kind), path))
                         size_now = os.path.getsize(path) if os.path.exists(path) else None
-                        if shows_another_picture(conn, path, size_now, None, lambda blob=blob: blob, only_named=False):
+                        if shows_another_picture(conn, path, size_now, None, lambda blob=blob: blob):
                             # With the new thumbnail stored, no scan could see that the scores are of
                             # another picture.
                             conn.execute("UPDATE photos SET file_size = 0 WHERE path = ?", (path,))

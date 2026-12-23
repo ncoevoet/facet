@@ -7,7 +7,8 @@ file. So each file with a new size is decoded and compared with its stored thumb
 picture only gets its size stored; another one is scored again. A RAW file that lost more than
 ``RAW_SIZE_TOLERANCE`` but shows the same picture was probably cut short: it keeps its stored size
 and is checked again by each scan. Whatever scan or face pass then replaces the faces of an edited
-photo asks ``shows_another_picture`` how to give the names back.
+photo asks ``shows_another_picture`` how to give the names back, and what else users decided
+about a face.
 
 Not noticed: another picture of exactly the same size in bytes, and a photo whose stored size
 is NULL (a row from before Facet stored sizes, see ``--backfill-exif-meta``).
@@ -115,23 +116,20 @@ _OTHER_SIZE_SQL = (
     f"SELECT file_size, image_width, image_height, {thumbnail_sql()} AS thumbnail FROM photos "
     "WHERE path = ? AND file_size != ?"
 )
-_HAS_NAME_SQL = (
-    " AND EXISTS (SELECT 1 FROM faces JOIN persons ON persons.id = faces.person_id "
-    "WHERE faces.photo_path = photos.path AND faces.is_manual = 0 AND persons.name IS NOT NULL)"
-)
 
 
-def shows_another_picture(conn, path, file_size, dimensions, thumbnail: Callable[[], bytes], only_named=True):
+def shows_another_picture(conn, path, file_size, dimensions, thumbnail: Callable[[], bytes]):
     """Whether the stored row of ``path`` belongs to another picture than the file shows now.
 
     For whoever replaces the faces or the thumbnail of a photo, before the new size and thumbnail
     are stored. Costs one lookup, and no picture is compared, unless the file has another size than
-    the stored one and, with ``only_named``, a named person is on the photo. The other arguments
-    describe the file, as in ``same_picture``; ``thumbnail`` is called only then.
+    the stored one. A photo without any name or refused suggestion is compared too: a user can add
+    one until its faces are replaced. The other arguments describe the file, as in
+    ``same_picture``; ``thumbnail`` is called only then.
     """
     cursor = conn.cursor()
     cursor.row_factory = sqlite3.Row
-    row = cursor.execute(_OTHER_SIZE_SQL + _HAS_NAME_SQL * only_named, (path, file_size)).fetchone()
+    row = cursor.execute(_OTHER_SIZE_SQL, (path, file_size)).fetchone()
     return row is not None and not same_picture(row, path, file_size, dimensions, thumbnail())
 
 

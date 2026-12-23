@@ -23,7 +23,7 @@ from db.embedding_space import (
 from db.person_centroids import load_person_centroids, recompute_person_centroid
 from db.schema import FACES_UPSERT_SQL, face_upsert_row, init_database
 from db.person_carry_over import (
-    reattach_named_persons, replay_persisted_snapshot,
+    reattach_named_persons, replace_photo_faces, replay_persisted_snapshot,
     snapshot_named_person_faces,
 )
 from faces.clusterer import FaceClusterer
@@ -345,6 +345,44 @@ class TestPersonCarryOver:
             owners = dict(conn.execute("SELECT id, person_id FROM faces").fetchall())
         assert owners[both] == alice and owners[twin] is None
         assert stats['reattached'] == 1
+
+    @staticmethod
+    def _re_extract(conn, name, old_model, new_model):
+        """The new face of the photo that held the picture of a person: ``(person, face, its owner)``."""
+        person = _add_person(conn, name)
+        old = _add_face(conn, "g.jpg", 0, _vec(512, 0), old_model, person, (0, 0, 100, 100))
+        conn.execute("UPDATE persons SET face_count = 1, auto_clustered = 1, representative_face_id = ?, "
+                     "face_thumbnail = x'01' WHERE id = ?", (old, person))
+        face = {'index': 0, 'embedding': _vec(expected_dim(new_model), 0).tobytes(), 'bbox': [0, 0, 100, 100],
+                'thumbnail': b'new'}
+        replace_photo_faces(conn, ["g.jpg"], [face_upsert_row("g.jpg", face, new_model)], FACES_UPSERT_SQL)
+        return person, *conn.execute("SELECT id, person_id FROM faces").fetchone()
+
+    @pytest.mark.parametrize('name, old_model, new_model, kept', [
+        (None, ARCFACE_MODEL, ARCFACE_MODEL, True), (None, None, ARCFACE_MODEL, True),
+        (None, ARCFACE_MODEL, SFACE_MODEL, False), (None, None, SFACE_MODEL, False),
+        ("Alice", ARCFACE_MODEL, SFACE_MODEL, True),
+    ])
+    def test_only_a_named_person_keeps_its_picture_after_a_change_of_model(
+            self, tmp_path, name, old_model, new_model, kept):
+        with sqlite3.connect(_db(tmp_path)) as conn:
+            person, face, owner = self._re_extract(conn, name, old_model, new_model)
+            stored = conn.execute("SELECT face_count, representative_face_id, face_thumbnail FROM persons").fetchone()
+        assert (owner, *stored) == ((person, 1, face, b'new') if kept else (None, 0, None, None))
+
+    @pytest.mark.parametrize('named_only', [False, True])
+    def test_clustering_after_a_change_of_model_leaves_no_group_without_faces(self, tmp_path, named_only):
+        db = _db(tmp_path)
+        with sqlite3.connect(db) as conn:
+            _add_person(conn, "Alice")
+            _, face, _ = self._re_extract(conn, None, ARCFACE_MODEL, SFACE_MODEL)
+            conn.execute("UPDATE persons SET centroid = ?, centroid_model = ? WHERE name IS NULL",
+                         (_vec(512, 0).tobytes(), ARCFACE_MODEL))
+        clusterer = FaceClusterer(db, embedding_model=SFACE_MODEL)
+        ids, embeddings = clusterer.load_embeddings()
+        clusterer._update_database({face: -1}, embeddings, ids, preserve_named_only=named_only)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT name FROM persons").fetchall() == [("Alice",)]
 
 
 # ---------------------------------------------------------------------------

@@ -446,7 +446,8 @@ only what reading those two will NOT tell you.
   photo in a renumbered group. A new column derived from the
   picture that a rescan does not write belongs in `_FORGET_SQL`. Which photos a scan scores has no part in
   how names return to new faces: each caller of `replace_photo_faces` (full save, face pass, forced extraction) asks
-  `shows_another_picture` before the row is overwritten, and names go back by face embedding instead of by box if so.
+  `shows_another_picture` before the row is overwritten, and names, refused suggestions
+  and the chosen picture of a person go back by face embedding instead of by box if so.
   A full save whose face pass failed keeps the faces of the old picture beside the new size and thumbnail, so it clears
   their boxes (`forget_face_places`): a detected face without a box is always compared by embedding.
 - **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
