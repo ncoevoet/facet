@@ -122,7 +122,9 @@ class TestSetCaptureDates:
     def test_a_shift_moves_dated_photos_only(self, edition):
         preview, done = confirmed(edition.call, "set_capture_dates", paths=P[:3], offset_seconds=3600)
         assert (preview["would_change"], preview["skipped"]) == (2, 1)
-        assert preview["samples"][0] == {"path": P[0], "old_date": "2026:06:01 10:00:00", "new_date": "2026:06:01 11:00:00"}
+        assert preview["samples"][0] == {"path": P[0], "old_date": "2026:06:01 10:00:00", "new_date": "2026:06:01 11:00:00",
+                                         "camera_date": "2026:06:01 10:00:00", "time_correction": "+1h",
+                                         "time_correction_seconds": 3600, "already_corrected": False}
         assert done["data"]["affected"] == 2
         assert date(P[0]) == ("2026:06:01 11:00:00", 1) and date(P[1])[0] is None
 
