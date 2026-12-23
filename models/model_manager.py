@@ -822,13 +822,13 @@ class ModelManager:
             return model
         except Exception as e:
             licensing.reraise_if_refused()
-            note_error(e)
             logger.warning("Failed to restore %s from cache: %s", model_name, e)
             del model
             import gc
             gc.collect()
             from utils.device import clear_device_cache
             clear_device_cache(self.device)
+            note_error(e)
             return None
 
     @staticmethod
@@ -1083,7 +1083,10 @@ class ModelManager:
         try:
             analyzer = build_face_analyzer(self.config, self.device)
             self.models['insightface'] = analyzer
-            logger.info("InsightFace loaded")
+            if analyzer.available:
+                logger.info("InsightFace loaded")
+            else:  # it finds no faces: it must not stay for the next chunk, which loads it again
+                note_error(MemoryError("insightface did not load"))
             return analyzer
 
         except Exception as e:

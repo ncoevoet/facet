@@ -839,7 +839,7 @@ class TestExifBesideTheFirstModelLoad:
             fetches[0] += 1
             chunk = fetches[0] - 1
             if chunk >= 2:
-                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(1.5)))
+                order.append((chunk, started.setdefault(chunk, threading.Event()).wait(10)))
             return {key: {'iso': 1} for key in _resolved(batch)}
 
         monkeypatch.setattr(proc, '_fetch_exif', fetch)

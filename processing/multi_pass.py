@@ -35,10 +35,11 @@ from processing.routing import (
     TAGGING_MODELS, face_pass_name, resolve_selected_quality, route_models,
 )
 from processing.scorer import build_scoring_metrics
-from utils.device import clear_device_cache
+from utils.device import clear_device_cache, free_card_bytes
 from utils.image_bounds import bound_to_inference_size
 from utils.path_cache import cached_resolve
-from utils.prepare_ahead import AheadGate, note_error, wait_in_slices
+from utils.prepare_ahead import (
+    AheadGate, StoppedForRoom, note_error, out_of_memory_errors, stop_at_out_of_memory, wait_in_slices)
 from utils.image_loading import (
     bgr_to_gray, clear_decode_timeouts, consume_decode_timeout, pil_to_bgr)
 from utils.system_memory import BYTES_PER_GB, commit_headroom_bytes, effective_memory
@@ -338,6 +339,15 @@ class ChunkedMultiPassProcessor:
     # Whether a pass may prepare a batch ahead (see ``_make_ahead_gate``); None outside a scan.
     _ahead_gate: AheadGate | None = None
 
+    # Models of the last pass that may stay on the card between chunks (``keep_loaded`` of the
+    # profile), empty once that is off for the scan, and whether they stay by now: the first
+    # chunk only measures. A card under KEEP_MIN_CARD_GB (6 GB cards) keeps nothing. Every pass
+    # must leave a tenth of the card and at least KEEP_MIN_FREE_BYTES free.
+    KEEP_MIN_CARD_GB = 7.0
+    KEEP_MIN_FREE_BYTES = 1.5 * BYTES_PER_GB
+    _keep_loaded: frozenset = frozenset()
+    _keeping = False
+
     # Default pass configuration
     DEFAULT_PASSES = [
         ('clip', 'extract_embeddings'),
@@ -444,6 +454,10 @@ class ChunkedMultiPassProcessor:
             'save_time': 0.0,
             # Photos the chunk saves wrote (a scan that saves 0 of N > 0 is a failure).
             'photos_saved': 0,
+            # Chunks that began with models kept on the card, and the least card memory measured
+            # free during a pass beside them (None: not measured, or they had to go)
+            'kept_loaded_chunks': 0,
+            'least_free_card_bytes': None,
         }
 
         # Decode overlap (see _overlap_allowed) and RAM-cache trim state, per scan.
@@ -677,6 +691,13 @@ class ChunkedMultiPassProcessor:
 
         self._ahead_gate = self._make_ahead_gate()
 
+        self._keep_loaded = self._models_to_keep_loaded() if total > self.chunk_size else frozenset()
+        self._keeping = False
+        if self._keep_loaded:
+            self._largest_peak = 0  # of any pass, counting the kept models in every one
+            self._memory_errors_before = out_of_memory_errors()
+            torch.cuda.reset_peak_memory_stats()
+
         pbar = tqdm(total=total, desc="Multi-pass processing") if show_progress else None
 
         try:
@@ -724,6 +745,8 @@ class ChunkedMultiPassProcessor:
             # before the executor shuts down (which cancels it if still pending).
             self._ahead = None
             self._ahead_gate = None
+            self._keep_loaded = frozenset()
+            self._keeping = False
             self._pending_timeouts = {}
             self._ahead_failed = frozenset()
             self._next_paths = []
@@ -770,6 +793,7 @@ class ChunkedMultiPassProcessor:
 
         failed_stages: List[str] = []
         supplementary = self._supplementary_models()
+        self.metrics['kept_loaded_chunks'] += self._keeping
 
         # Load images into memory once. The first photos may already be decoded (the
         # previous chunk's _submit_decode_ahead); the others are decoded here. When
@@ -838,7 +862,7 @@ class ChunkedMultiPassProcessor:
                 model_start = time.perf_counter()
                 self._step('analyze', model_name)
                 try:
-                    self._run_model_pass(model_name, loaded_models[model_name], images, results)
+                    self._run_pass_with_room(group_idx, model_name, loaded_models[model_name], images, results)
                 except Exception as ex:
                     licensing.reraise_if_refused()
                     note_error(ex)
@@ -866,7 +890,7 @@ class ChunkedMultiPassProcessor:
 
             # Unload models from this pass
             unload_start = time.perf_counter()
-            self._unload_group(model_group, loaded_models)
+            self._end_pass(group_idx, loaded_models)
             self.metrics['model_unload_time'] += time.perf_counter() - unload_start
         self._next_group_pos = 0
 
@@ -922,12 +946,91 @@ class ChunkedMultiPassProcessor:
                 supplementary.discard('qrealign')
         return supplementary
 
-    def _unload_group(self, model_group: List[str], loaded_models: Dict[str, Any]):
-        """Drop the chunk's references to a pass group, unload it, reclaim once."""
+    def _unload_group(self, model_group: List[str], loaded_models: Dict[str, Any], stay=frozenset()):
+        """Drop the chunk's references to a pass group, unload it except ``stay``, reclaim once."""
         for model_name in model_group:
             loaded_models.pop(model_name, None)
-            self.model_manager.unload_model(model_name, reclaim=False)
+            if model_name not in stay:
+                self.model_manager.unload_model(model_name, reclaim=False)
         self._reclaim_freed_memory()
+
+    def _models_to_keep_loaded(self) -> frozenset:
+        """The profile's ``keep_loaded`` models that run in the last pass; none off CUDA or on a small card."""
+        if getattr(self.model_manager, 'device', None) != 'cuda' or self.available_vram < self.KEEP_MIN_CARD_GB:
+            return frozenset()
+        names = self.model_manager.get_active_profile().get('keep_loaded', ())
+        return frozenset(names) & frozenset(self.pass_groups[-1])
+
+    def _end_pass(self, group_idx: int, loaded_models: Dict[str, Any]):
+        """Unload a pass group, except the ``_keep_loaded`` models while the card has room for them.
+
+        The first chunk loads and unloads like any scan without ``keep_loaded`` and shows what each
+        pass takes. At its end the models stay if every pass would still leave the wanted room beside
+        them, plus a sixteenth of the card because later chunks may take a little more. Every later
+        pass is checked again. The last chunk unloads everything.
+        """
+        model_group = self.pass_groups[group_idx]
+        last = group_idx == len(self.pass_groups) - 1
+        if not self._keep_loaded or (last and not self._next_paths):
+            self._unload_group(model_group, loaded_models)
+            return
+        free = free_card_bytes()
+        reserved = torch.cuda.memory_reserved()
+        peak = torch.cuda.max_memory_reserved()
+        self._unload_group(model_group, loaded_models, self._keep_loaded if last else frozenset())
+        card = self.available_vram * BYTES_PER_GB
+        wanted = max(card / 10, self.KEEP_MIN_FREE_BYTES)
+        starting = last and not self._keeping
+        if starting:
+            self._largest_peak += torch.cuda.memory_reserved()  # the earlier passes ran without them
+            wanted += card / 16
+        self._largest_peak = max(self._largest_peak, peak)
+        if free is not None and self._keeping:
+            least = self.metrics['least_free_card_bytes']
+            now = free + reserved - peak
+            self.metrics['least_free_card_bytes'] = now if least is None else min(least, now)
+        if out_of_memory_errors() > self._memory_errors_before:
+            self._stop_keeping("a step ran out of memory or a model did not load")
+        elif free is None:
+            self._stop_keeping("nvidia-smi does not say how much card memory is free")
+        elif free + reserved - self._largest_peak < wanted:
+            self._stop_keeping("too little card memory is free")
+        elif starting:
+            self._keeping = True
+            logger.info("Stay loaded between chunks: %s", ", ".join(sorted(self._keep_loaded)))
+        torch.cuda.reset_peak_memory_stats()
+
+    def _run_pass_with_room(self, group_idx: int, model_name: str, model: Any, images: Dict, results: Dict):
+        """Run a model pass; one that runs out of memory beside kept models starts again without them.
+
+        The kept models belong to the last pass, which has them loaded either way. A stopped run
+        leaves neither results nor reported failures behind.
+        """
+        if self._keeping and group_idx < len(self.pass_groups) - 1:
+            before = {path: dict(result) for path, result in results.items()}
+            failures: List[tuple] = []
+            on_error, self.on_error = self.on_error, lambda *failure: failures.append(failure)
+            try:
+                with stop_at_out_of_memory():
+                    self._run_model_pass(model_name, model, images, results)
+                return
+            except StoppedForRoom:  # make room below: here it still holds the failed step's tensors
+                results.update(before)
+                failures.clear()
+            finally:
+                self.on_error = on_error
+                for failure in failures if on_error else ():
+                    on_error(*failure)
+            self._stop_keeping(f"{model_name} ran out of memory beside the kept models")
+        self._run_model_pass(model_name, model, images, results)
+
+    def _stop_keeping(self, reason: str):
+        """Unload the kept models; every chunk loads its models again for the rest of the scan."""
+        self._unload_group(sorted(self._keep_loaded), {})
+        self._keep_loaded = frozenset()
+        self._keeping = False
+        self.metrics['least_free_card_bytes'] = None
+        logger.info("No model stays loaded between chunks for the rest of the scan: %s", reason)
 
     # ------------------------------------------------------------------
     # Decode overlapped with the first pass group's model load (S4)
@@ -1209,14 +1312,16 @@ class ChunkedMultiPassProcessor:
 
         The models ``ModelManager.is_cacheable_model`` (the rule ``_can_cache_to_ram``
         applies first) lets the cache admit, each counted once at the size the
-        admission uses, and none it already holds (``ram_cache_claim_gb``). Zero when
+        admission uses, and none it already holds (``ram_cache_claim_gb``) or that stays
+        on the card (``keep_loaded``). Zero when
         every model is kept regardless (``keep_in_ram: "always"``).
         """
         mm = self.model_manager
         if getattr(mm, 'keep_in_ram', None) == 'always':
             return 0
+        staying = self._keep_loaded if self._keeping else frozenset()
         names = {name for group in self.pass_groups for name in group
-                 if mm.is_cacheable_model(name)}
+                 if name not in staying and mm.is_cacheable_model(name)}
         return int(mm.ram_cache_claim_gb(names) * BYTES_PER_GB)
 
     def _submit_decode_ahead(self, chunk_idx: int):
@@ -1500,6 +1605,9 @@ class ChunkedMultiPassProcessor:
             model_start = time.perf_counter()
             try:
                 model = self.model_manager.load_model_only(model_name)
+                if model is None and self._keeping and model_group is not self.pass_groups[-1]:
+                    self._stop_keeping(f"{model_name} did not load beside the kept models")
+                    model = self.model_manager.load_model_only(model_name)
             finally:
                 stage_timing.add_by_model(self.metrics, by_model_key, model_name,
                                           time.perf_counter() - model_start)
@@ -1980,9 +2088,10 @@ class ChunkedMultiPassProcessor:
                 tagger = False
             else:
                 tagger.model = None  # keep only the text matrix
-            if encoder is not model_dict:
-                del encoder  # or this reference would keep it alive past the unload
-                self.model_manager.unload_model(self.model_manager.text_encoder_name)
+            finally:  # note_error may leave this pass
+                if encoder is not model_dict:
+                    del encoder  # or this reference would keep it alive past the unload
+                    self.model_manager.unload_model(self.model_manager.text_encoder_name)
             self._clip_tagger = tagger
         return tagger or None
 
@@ -2616,6 +2725,13 @@ class ChunkedMultiPassProcessor:
             cache_total = hits + misses
             if cache_total > 0:
                 logger.info("  RAM cache: %d/%d hits (%.0f%%)", hits, cache_total, 100 * hits / cache_total)
+
+            if m['kept_loaded_chunks']:
+                logger.info("  Models kept on the card: in %d of %d chunks",
+                            m['kept_loaded_chunks'], m['chunks_processed'])
+            if m['least_free_card_bytes'] is not None:
+                logger.info("  Least free card memory measured beside them: %.1f GB",
+                            m['least_free_card_bytes'] / BYTES_PER_GB)
 
             logger.info("Time breakdown:")
             logger.info("  I/O wait (scan thread blocked on decode): %.1fs (%.0f%%)",

@@ -98,15 +98,6 @@ def device_moves(monkeypatch):
     return moves
 
 
-@pytest.fixture
-def ooms(monkeypatch):
-    """PyTorch's count of CUDA out-of-memory errors: append to raise it by one."""
-    errors = []
-    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
-    monkeypatch.setattr(torch.cuda, "memory_stats", lambda gpu: {"num_ooms": len(errors)})
-    return errors
-
-
 class _Batch(str):
     """A batch whose prepared size and photos the memory estimate can read."""
 
