@@ -201,16 +201,37 @@ class TestAlbums:
         assert edition.call("update_album", album_id=album, cover_path=PREFIX + "none.jpg")["error"] == "not_found"
         assert edition.call("update_album", album_id=999999999, name="x")["error"] == "not_found"
 
+    @pytest.mark.parametrize("tool, args", [
+        ("search_photos", {"show": False}), ("cull_report", {}),
+        ("batch_set_rating", {"rating": 4, "expected_count": 4})])
+    def test_a_filter_nobody_can_read_is_never_dropped(self, edition, tool, args):
+        """The gallery ignores such a value, so the call would reach every photo."""
+        for filters in ({"album_id": "My album"}, {"album_id": 2 ** 63}, {"min_rating": 6}, {"min_iso": "high"},
+                        {"quality_tier": "best"}, {"type": "no such type"}, {"date_to": "yesterday"},
+                        {"gps_lat": 1.0, "gps_lng": 2.0}, {"is_monochrome": False}, {"is_silhouette": "0"},
+                        {"no_gps": False}, {"no_capture_date": "false"}, {"faces_need_names": 0},
+                        {"manual_faces_need_review": False},
+                        {"gps_lat": "north", "gps_lng": 2.0, "gps_radius_km": 5},
+                        {"gps_lat": 1.0, "gps_lng": "east", "gps_radius_km": 5},
+                        {"gps_lat": 1.0, "gps_lng": 2.0, "gps_radius_km": "near"}):
+            assert edition.call(tool, filters=filters, **args)["error"] == "invalid_input", filters
+
+    def test_an_album_filter_finds_the_photos_of_the_album(self, edition, album):
+        for album_id in (album, str(album), float(album)):
+            found = edition.call("search_photos", filters={"album_id": album_id}, show=False)["data"]
+            assert found["total"] == 2, album_id
+
     def test_a_delete_shows_what_goes_with_the_album(self, edition, album):
         agent_db("UPDATE albums SET share_token = 'secret', scoring_context = 'sport' WHERE id = ?", album)
-        agent_db("INSERT INTO album_client_picks(album_id, photo_path, picked, comment) VALUES (?, ?, 1, NULL), "
-                 "(?, ?, 0, 'crop it'), (?, ?, 0, 'too dark')", album, P[0], album, P[1], album, P[2])
+        agent_db("INSERT INTO album_client_picks(album_id, photo_path, picked, comment) VALUES (?, ?, 1, 'keep'), "
+                 "(?, ?, 1, NULL), (?, ?, 0, 'crop it'), (?, ?, 0, 'too dark')",
+                 album, P[0], album, P[1], album, P[2], album, P[3])
         agent_db("INSERT INTO photo_scoring_overrides(photo_path, scoring_context, source) VALUES (?, 'sport', ?)",
                  P[0], f"album:{album}")
         preview = edition.call("delete_album", album_id=album)["data"]
         shown = preview["album"]
         assert (shown["is_shared"], shown["scoring_context"], shown["photo_count"]) == (True, "sport", 2)
-        assert (shown["client_picks"], shown["client_comments"]) == (1, 2), "a comment on a photo not picked goes too"
+        assert (shown["client_picks"], shown["client_comments"]) == (2, 3), "a pick and a comment are counted apart"
         assert "secret" not in str(preview)
         assert edition.call("delete_album", album_id=album, dry_run=False)["error"] == "confirmation_required"
         assert edition.call("delete_album", album_id=album, dry_run=False, confirm=preview["confirm"])["ok"]

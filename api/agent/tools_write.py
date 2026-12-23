@@ -30,7 +30,7 @@ from api.agent.runtime import run_tool
 from api.agent.requirements import destructive_allowed, scan_available
 from api.agent.tools_common import (
     ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, UNREPEATABLE_ANNOTATIONS, WRITE_ANNOTATIONS, OR_TAB_ID,
-    OPTIONAL_TAB_ID, Requirement, over_mcp, register_tool,
+    OPTIONAL_TAB_ID, Requirement, RowId, over_mcp, register_tool,
 )
 from api.agent.target import SELECTION_RULE, VIEW, VIEW_ROUTE, resolve_selection, resolve_view, with_target
 from api.agent.tools_read import SHOW_LIST_DESCRIPTION, SearchFilters, _hide_defaults, _list_result, show_list
@@ -81,6 +81,7 @@ NONCE_ACTIONS = ("move_rejects", "trash_rejects")
 LIST_KEYS = ("would_copy", "would_move", "would_trash")
 
 Paths = Annotated[list[str], Field(min_length=1)]
+FaceIds = Annotated[list[RowId], Field(min_length=1)]
 Target = Optional[Literal["selection"]]
 AlbumTarget = Optional[Literal["selection", "view"]]
 TabId = Annotated[Optional[str], Field(pattern=TAB_ID_PATTERN)]
@@ -484,12 +485,12 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
                                                   timeout=settings["call_timeout_s"]), meta)
         return await run_tool(ctx, name, handler, write=True)
 
-    async def album_add_photos(ctx: Context, album_id: Annotated[int, Field(ge=1)],
+    async def album_add_photos(ctx: Context, album_id: RowId,
                                paths: Optional[Paths] = None, target: Target = None,
                                tab_id: Optional[str] = None) -> CallToolResult:
         return await album_paths("album_add_photos", "album_add_photos", ctx, album_id, paths, target, tab_id)
 
-    async def album_remove_photos(ctx: Context, album_id: Annotated[int, Field(ge=1)],
+    async def album_remove_photos(ctx: Context, album_id: RowId,
                                   paths: Optional[Paths] = None, target: Target = None,
                                   tab_id: Optional[str] = None) -> CallToolResult:
         return await album_paths("album_remove_photos", "album_remove_photos", ctx, album_id, paths, target,
@@ -514,8 +515,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     # ---- faces -------------------------------------------------------------------------
 
     async def assign_faces(
-        ctx: Context, person_id: Annotated[int, Field(ge=1)],
-        face_ids: Annotated[list[int], Field(min_length=1)],
+        ctx: Context, person_id: RowId, face_ids: FaceIds,
         allow_reassign: bool = False,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):

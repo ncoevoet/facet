@@ -13,7 +13,7 @@ from api.agent.ui_tools import UiFilterPatch
 
 # Bytes of compact JSON. The largest tools are the ones that take the whole filter object.
 LIST_MAX = 230_000
-TOOL_MAX = 11_500
+TOOL_MAX = 12_000
 
 
 @pytest.fixture()
@@ -61,6 +61,18 @@ def test_every_reference_resolves_inside_its_own_tool(listed):
                 seen += 1
                 assert node["$ref"].removeprefix("#/$defs/") in defs, (tool["name"], node["$ref"])
     assert seen > 100
+
+
+def test_every_numeric_id_is_bounded(listed):
+    """An id SQLite cannot take must be the caller's error, not the server's.
+
+    Not covered: a ``ui_`` tool's id goes to the tab.
+    """
+    ids = [(tool["name"], name, "maximum" in node) for tool in listed if not tool["name"].startswith("ui_")
+           for owner in schema_nodes(tool["inputSchema"]) for name, schema in owner.get("properties", {}).items()
+           if name.endswith(("_id", "_ids")) for node in schema_nodes(schema) if node.get("type") == "integer"]
+    assert {("confirm_culling_groups", "group_id", True), ("search_photos", "album_id", True)} <= set(ids), "nested"
+    assert len(ids) > 12 and [where for *where, bounded in ids if not bounded] == []
 
 
 def test_an_argument_named_title_keeps_its_schema():

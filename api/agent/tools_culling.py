@@ -31,8 +31,9 @@ from api.agent.live_updates import WriteSink
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
 from api.agent.ui_tools import TAB_ID_PATTERN, UiShowCullingPlan
-from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, over_mcp, register_tool
+from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, RowId, over_mcp, register_tool
 from api.db_helpers import to_second_granularity
+from api.models.common import SQLITE_MAX_INT
 from api.models.culling import CullPlanRequest
 
 CULLING_ROUTES: dict[str, RouteSpec] = {
@@ -181,7 +182,7 @@ def _clip_row(data: dict, extra: dict, budget: int) -> None:
 class ConfirmGroup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: GroupType
-    group_id: int
+    group_id: Annotated[int, Field(ge=0, le=SQLITE_MAX_INT)]
     paths: Annotated[list[str], Field(min_length=1, max_length=1000)]
     keep_paths: Annotated[list[str], Field(max_length=1000)]
 
@@ -273,10 +274,10 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         sort: Literal["easiest", "redundant", "best", "recent", "needs_comparisons",
                       "chronological"] = "easiest",
         direction: Literal["", "asc", "desc"] = "",
-        exclude_rejected: bool = True,
-        album_id: Optional[int] = None,
+        album_id: Optional[RowId] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
+        exclude_rejected: bool = True,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
             since, until, bad = normalise_window(date_from, date_to)
@@ -312,7 +313,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         return await run_tool(ctx, "culling_profiles", handler)
 
     async def suggest_culling_profile(
-        ctx: Context, album_id: Optional[int] = None,
+        ctx: Context, album_id: Optional[RowId] = None,
         date_from: Optional[str] = None, date_to: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
@@ -340,7 +341,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
     async def auto_cull(
         ctx: Context,
         group_by: Literal["all", "burst", "similar", "scene"] = "all",
-        album_id: Optional[int] = None,
+        album_id: Optional[RowId] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
         strictness: Annotated[Optional[int], Field(ge=0, le=100)] = None,

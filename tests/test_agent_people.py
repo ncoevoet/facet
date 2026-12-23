@@ -74,6 +74,13 @@ class TestListFaces:
         assert edition("list_faces", path=PREFIX + "none.jpg")["error"] == "not_found"
         assert edition("list_faces", person_id=999999999)["error"] == "not_found"
 
+    def test_a_search_reads_a_persons_id_however_it_is_written(self, edition, people):
+        for given in (people.ann, float(people.ann), str(people.ann)):
+            found = edition("search_photos", filters={"person": given}, show=False)["data"]
+            assert found["total"] == 2, given
+        either = {"person": f"{people.bob},{people.ghost}", "person_match": "any"}
+        assert edition("search_photos", filters=either, show=False)["data"]["total"] == 2
+
     def test_a_user_reads_only_the_photos_of_their_directories(self, agent_app, people):
         env = agent_app("multi")
         assert env.call(env.token(env.login("alice")), "list_faces", {"path": people.paths[0]})["ok"]

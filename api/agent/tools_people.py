@@ -13,15 +13,12 @@ from pydantic import Field
 from api.agent.internal_client import InternalClient, err, ok
 from api.agent.requirements import destructive_allowed
 from api.agent.runtime import run_tool
-from api.agent.tools_common import ARG_REQUIRES
+from api.agent.tools_common import ARG_REQUIRES, RowId
 from api.agent.tools_write import (
-    FACES_CAP, GATED_NOTE, _too_large, add_write_tool, confirm_step, destructive_note,
+    FACES_CAP, GATED_NOTE, FaceIds, _too_large, add_write_tool, confirm_step, destructive_note,
 )
-from api.models.common import SQLITE_MAX_INT
 
 PERSON_NAME_MAX = 200
-PersonId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
-FaceIds = Annotated[list[Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]], Field(min_length=1)]
 
 
 def _shaped(person: dict) -> dict:
@@ -47,7 +44,7 @@ async def _person(client: InternalClient, grant: Any, person_id: int, timeout: f
 
 def register_people_tools(server: MCPServer, client: InternalClient) -> None:
     async def list_faces(ctx: Context, path: Annotated[Optional[str], Field(min_length=1, max_length=4096)] = None,
-                         person_id: Optional[PersonId] = None) -> CallToolResult:
+                         person_id: Optional[RowId] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             if (path is None) == (person_id is None):
                 return err("invalid_input", "Give exactly one of `path` or `person_id`")
@@ -72,7 +69,7 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
                                                           for f in (listed["data"] or {}).get("faces", [])]})
         return await run_tool(ctx, "list_faces", handler)
 
-    async def update_person(ctx: Context, person_id: PersonId,
+    async def update_person(ctx: Context, person_id: RowId,
                             name: Annotated[Optional[str], Field(max_length=PERSON_NAME_MAX)] = None,
                             hidden: Optional[bool] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
@@ -120,7 +117,7 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
         return await run_tool(ctx, "unassign_faces", handler, write=True,
                               args={"allow_delete_person": allow_delete_person})
 
-    async def merge_persons(ctx: Context, source_id: PersonId, target_id: PersonId, dry_run: bool = True,
+    async def merge_persons(ctx: Context, source_id: RowId, target_id: RowId, dry_run: bool = True,
                             confirm: Optional[str] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             if source_id == target_id:
@@ -154,7 +151,7 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
                        "face_count": (merged["data"] or {}).get("new_count"), "deleted_person": source})
         return await run_tool(ctx, "merge_persons", handler, write=True)
 
-    async def delete_person(ctx: Context, person_id: PersonId, dry_run: bool = True,
+    async def delete_person(ctx: Context, person_id: RowId, dry_run: bool = True,
                             confirm: Optional[str] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]

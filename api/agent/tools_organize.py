@@ -16,6 +16,7 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.requirements import destructive_allowed
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION_RULE, with_target
+from api.agent.tools_common import RowId
 from api.agent.tools_write import (
     BATCH_CAP, GATED_NOTE, Target, _too_large, add_write_tool, confirm_step, destructive_note, resolve_target,
 )
@@ -26,7 +27,6 @@ from db.organization_history import FIELDS, MAX_ENTRIES, MAX_PHOTOS, STACK_FIELD
 
 ALBUM_DESCRIPTION_MAX = 2000
 SAMPLE_PATHS = 3
-AlbumId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
 PhotoPath = Annotated[str, Field(min_length=1, max_length=4096)]
 HISTORY_FIELDS = {**FIELDS, "logical_review": FIELDS["review"], "stack": STACK_FIELDS}
 RESET_ROUTES = {"location": "reset_location", "capture_date": "reset_capture_date"}
@@ -149,7 +149,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         return await run_tool(ctx, "reset_from_file", handler, write=True)
 
     async def update_album(
-        ctx: Context, album_id: AlbumId, name: Optional[AlbumName] = None,
+        ctx: Context, album_id: RowId, name: Optional[AlbumName] = None,
         description: Annotated[Optional[str], Field(max_length=ALBUM_DESCRIPTION_MAX)] = None,
         cover_path: Optional[PhotoPath] = None,
     ) -> CallToolResult:
@@ -171,7 +171,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
             return ok({"album": _album(after["data"]), "previous": _album(before["data"])}) if after["ok"] else after
         return await run_tool(ctx, "update_album", handler, write=True)
 
-    async def delete_album(ctx: Context, album_id: AlbumId, dry_run: bool = True,
+    async def delete_album(ctx: Context, album_id: RowId, dry_run: bool = True,
                            confirm: Optional[str] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]

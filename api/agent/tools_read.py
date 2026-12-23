@@ -6,11 +6,11 @@ file names, paths and album/person names can all hold a prompt injection).
 """
 
 import operator
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, Union
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, create_model, model_validator
 
 from api.agent import actions
 from api.agent import show as relay
@@ -20,19 +20,60 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
-    MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterValue, SortColumn, OPTIONAL_TAB_ID, hidden_tools,
-    over_mcp, register_tool, unavailable_tools,
+    FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue,
+    RowId, SortColumn, OPTIONAL_TAB_ID, hidden_tools, over_mcp, register_tool, unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery, query_value
 from api.routers.face_matches import FACE_SCAN_TIMEOUT_S
+from api.routers.gallery import COLOR_TEMPS, EXIF_RANGE_COLUMNS, QUALITY_TIERS
+from api.types import TYPE_FILTERS
 from api.config import CORRELATION_X_AXES, CORRELATION_Y_METRICS, VIEWER_CONFIG
 from api.db_helpers import PHOTO_BASE_COLS, PHOTO_OPTIONAL_COLS, to_day_granularity
+from metric_columns import SCORE_RANGE_COLUMNS
 
 HIDE_DEFAULT_KEYS = ("hide_blinks", "hide_bursts", "hide_duplicates", "hide_brackets", "hide_panoramas",
                      "hide_rejected")
 
-_FILTER_FIELDS: dict[str, Any] = {key: (FilterValue, None) for key in MCP_FILTER_KEYS}
+# The gallery ignores a filter value it cannot read (an album's name as ``album_id``, 4.0 as ``min_rating``) and
+# then matches the whole library, so every key it parses is typed here by what it reads.
+_COUNT_KEYS = frozenset(key for _, low, high, is_float in (*SCORE_RANGE_COLUMNS, *EXIF_RANGE_COLUMNS)
+                        if not is_float for key in (low, high))
+_FLAG_KEYS = frozenset({*HIDE_DEFAULT_KEYS, "favorites_only", "blinks_only", "duplicates_only"})
+# The gallery has no opposite of these, though ``is_monochrome: false`` reads as "the colour photos".
+_TRUE_ONLY_KEYS = frozenset({
+    "no_capture_date", "no_gps", "is_monochrome", "is_silhouette", "manual_faces_need_review", "faces_need_names"})
+
+
+def _filter_type(key: str) -> Any:
+    if key in _COUNT_KEYS:
+        return FilterCount
+    if key in _FLAG_KEYS:
+        return FilterFlag
+    if key in _TRUE_ONLY_KEYS:
+        return FilterTrue
+    return FilterNumber if key.startswith(("min_", "max_")) else FilterValue
+
+
+def _known_type(value: str) -> str:
+    if value and value not in TYPE_FILTERS:
+        raise ValueError("not a configured category or photo type; see the facet://categories resource")
+    return value
+
+
+_FILTER_FIELDS: dict[str, Any] = {key: (_filter_type(key), None) for key in MCP_FILTER_KEYS}
+_FILTER_FIELDS["album_id"] = (Optional[RowId], None)
+# One id, or several separated by commas; the gallery itself refuses any other text.
+_FILTER_FIELDS["person"] = (Optional[Union[RowId, Annotated[str, Field(max_length=FILTER_STRING_MAX_LENGTH)]]], None)
+_FILTER_FIELDS["min_rating"] = (Optional[Annotated[int, Field(ge=0, le=5)]], None)
+_FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(_known_type)]], None)
+_FILTER_FIELDS["color_temp"] = (Optional[Literal[COLOR_TEMPS]], None)
+_FILTER_FIELDS["quality_tier"] = (Optional[Literal[QUALITY_TIERS]], None)
+_FILTER_FIELDS["date_from"] = _FILTER_FIELDS["date_to"] = (
+    Optional[Annotated[str, AfterValidator(to_day_granularity)]], None)
+_FILTER_FIELDS["gps_lat"] = (Optional[Annotated[float, Field(ge=-90, le=90)]], None)
+_FILTER_FIELDS["gps_lng"] = (Optional[Annotated[float, Field(ge=-180, le=180)]], None)
+_FILTER_FIELDS["gps_radius_km"] = (Optional[Annotated[float, Field(gt=0, allow_inf_nan=False)]], None)
 # Rejected-only is a boolean flag; reject unrelated values rather than silently
 # treating them as the normal listing. An explicit review status takes precedence.
 _FILTER_FIELDS["show_rejected"] = (Optional[bool], Field(
@@ -48,8 +89,21 @@ _FILTER_FIELDS['score_presence'] = (Optional[ScorePresence], Field(
     default=None, description='JSON map from min_metric keys to include_missing, missing_only or measured_only. Missing means NULL stored measurement, not zero.'))
 _FILTER_FIELDS['keyword_branch'] = (Optional[KeywordBranch], Field(
     default=None, description='Explicit hierarchy node UUID; matches assignments to it or descendants, never flat tag names.'))
+
+
+class _FilterRules(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _whole_gps_circle(self) -> "_FilterRules":
+        circle = [getattr(self, key) is None for key in ("gps_lat", "gps_lng", "gps_radius_km")]
+        if any(circle) and not all(circle):
+            raise ValueError("gps_lat, gps_lng and gps_radius_km only work together")
+        return self
+
+
 SearchFilters = create_model(
-    "SearchFilters", __config__=ConfigDict(extra="forbid"),
+    "SearchFilters", __base__=_FilterRules,
     __doc__="Gallery filters: each key means what it means in the viewer.", **_FILTER_FIELDS)
 
 # Every column the gallery routes serve is requestable, except the BLOBs (a guard: none is
@@ -382,7 +436,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
 
     async def possible_faces(
         ctx: Context,
-        person_id: Annotated[int, Field(ge=1)],
+        person_id: RowId,
         scope: Literal["unassigned", "unnamed", "other_persons", "all"] = "unassigned",
         min_similarity: Annotated[float, Field(ge=0.0, le=1.0)] = 0.30,
         limit: Annotated[int, Field(ge=1, le=100)] = 30,

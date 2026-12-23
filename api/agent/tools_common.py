@@ -4,10 +4,14 @@ from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import AfterValidator, Field
 from typing_extensions import TypeAliasType
 
+from api.models.common import SQLITE_MAX_INT
 from api.models.gallery import GalleryParams
+
+# The id of a person, face, album or snapshot. SQLite cannot take a larger one.
+RowId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
 
 UNTRUSTED_META = {"facet/untrusted_content": True}
 # On every tool, so one sentence: the server instructions carry the long form.
@@ -129,6 +133,20 @@ FILTER_STRING_MAX_LENGTH = 4096
 FilterValue = TypeAliasType("FilterValue", Union[
     Annotated[str, Field(max_length=FILTER_STRING_MAX_LENGTH)], int,
     Annotated[float, Field(allow_inf_nan=False)], bool, None])
+# The filters the gallery reads as a number or as on/off, named for the same reason.
+FilterNumber = TypeAliasType("FilterNumber", Union[int, Annotated[float, Field(allow_inf_nan=False)], None])
+FilterCount = TypeAliasType("FilterCount", Optional[Annotated[int, Field(ge=0, le=SQLITE_MAX_INT)]])
+FilterFlag = TypeAliasType("FilterFlag", Optional[bool])
+
+
+def _only_true(value: bool) -> bool:
+    if not value:
+        raise ValueError("only true filters here, and the opposite cannot be asked for; leave the key out")
+    return value
+
+
+FilterTrue = TypeAliasType("FilterTrue", Optional[Annotated[
+    bool, AfterValidator(_only_true), Field(json_schema_extra={"const": True})]])
 SortColumn = Literal[
     "aggregate", "aesthetic", "date_taken", "comp_score", "face_quality", "tech_sharpness",
     "exposure_score", "color_score", "contrast_score", "topiq_score", "quality_score",
