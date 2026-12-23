@@ -5,6 +5,8 @@ const MIN_SCALE = 0.5;
 const WHEEL_FACTOR = 1.15;
 /** Where double-click lands when the image has no more pixels than Fit already shows. */
 const SMALL_IMAGE_SCALE = 2;
+/** Scales closer than this share look the same. */
+const SAME_SCALE = 0.005;
 
 /**
  * Wheel / pinch zoom and drag-to-pan for an image panel; double-click switches
@@ -39,14 +41,22 @@ export class ZoomPanDirective {
 
   readonly imageSize = input<Size | null>(null);
 
-  /** The panel's size at the last zoom gesture, which is when the scale limits matter. */
-  private readonly box = signal<Size>({ width: 0, height: 0 },
-    { equal: (a, b) => a.width === b.width && a.height === b.height });
-  readonly maximumScale = computed(() => maximumScale(this.imageSize(), this.box()));
+  /** The panel as of the last gesture or `measure()`, which a host calls when the panel changes size. */
+  private readonly box = signal({ width: 0, height: 0, dpr: 1 },
+    { equal: (a, b) => a.width === b.width && a.height === b.height && a.dpr === b.dpr });
+  private readonly actualScale = computed(() => actualPixelsScale(this.imageSize(), this.box(), this.box().dpr));
+  readonly maximumScale = computed(() => maximumScale(this.imageSize(), this.box(), this.box().dpr));
+  /** The view was sent to actual pixels, and stays there when the image or panel size becomes known or changes. */
+  private readonly followsActualPixels = signal(false);
   readonly scale = signal(1);
   readonly panX = signal(0);
   readonly panY = signal(0);
   readonly isPanning = signal(false);
+  /** Whether one image pixel covers one screen pixel right now. */
+  readonly atActualPixels = computed(() => {
+    const actual = this.actualScale();
+    return actual !== null && Math.abs(this.scale() / actual - 1) < SAME_SCALE;
+  });
   readonly transform = computed(() => {
     const s = this.scale();
     const x = this.panX();
@@ -77,6 +87,15 @@ export class ZoomPanDirective {
       this.resetKey();
       untracked(() => this.reset());
     });
+    effect(() => {
+      this.imageSize();
+      this.box();
+      untracked(() => {
+        const actual = this.actualScale();
+        // Never below Fit: a panel that outgrew the image keeps the view as it is.
+        if (this.followsActualPixels() && actual && actual > 1) this.zoomToActualPixels(actual);
+      });
+    });
   }
 
   /** One press of a zoom button or key: 0.25 near Fit, larger the deeper the zoom already is. */
@@ -93,13 +112,18 @@ export class ZoomPanDirective {
   /** One image pixel per screen pixel, or 2x for an image Fit already shows in full. */
   showActualPixels(at?: MouseEvent): void {
     this.measure();
-    const actual = actualPixelsScale(this.imageSize(), this.box(), window.devicePixelRatio || 1);
-    this.applyZoom(actual && actual > 1.05 ? actual : SMALL_IMAGE_SCALE, at?.clientX, at?.clientY);
+    const actual = this.actualScale();
+    this.zoomToActualPixels(actual && actual > 1 + SAME_SCALE ? actual : SMALL_IMAGE_SCALE, at);
   }
 
-  private measure(): void {
+  private zoomToActualPixels(scale: number, at?: MouseEvent): void {
+    this.applyZoom(scale, at?.clientX, at?.clientY);
+    this.followsActualPixels.set(true);
+  }
+
+  measure(): void {
     const el = this.host.nativeElement;
-    this.box.set({ width: el.clientWidth, height: el.clientHeight });
+    this.box.set({ width: el.clientWidth, height: el.clientHeight, dpr: window.devicePixelRatio || 1 });
   }
 
   reset(): void {
@@ -107,6 +131,7 @@ export class ZoomPanDirective {
     this.panPointerId = null;
     this.pointers.clear();
     this.lastPinchDist = 0;
+    this.followsActualPixels.set(false);
     this.scale.set(1);
     this.panX.set(0);
     this.panY.set(0);
@@ -114,17 +139,25 @@ export class ZoomPanDirective {
 
   /** Zooms to `raw`, keeping the point at `clientX/Y` (the panel's centre by default) still. */
   private applyZoom(raw: number, clientX?: number, clientY?: number): void {
+    this.followsActualPixels.set(false);
     this.measure();
     const old = this.scale();
-    // Wheel steps multiply, so stepping back to Fit misses 1 by a rounding error.
-    const target = Math.abs(raw - 1) < 0.001 ? 1 : raw;
+    // A step that would jump over Fit stops there; multiplied steps can also miss it by a rounding error.
+    const target = (old - 1) * (raw - 1) < 0 || Math.abs(raw - 1) < 0.001 ? 1 : raw;
     const clamped = Math.min(this.maximumScale(), Math.max(MIN_SCALE, target));
     this.scale.set(clamped);
-    if (clamped <= 1) { this.panX.set(0); this.panY.set(0); return; }
-    const rect = this.host.nativeElement.getBoundingClientRect();
-    const offsetX = clientX === undefined ? 0 : clientX - rect.left - rect.width / 2;
-    const offsetY = clientY === undefined ? 0 : clientY - rect.top - rect.height / 2;
-    this.applyPan(panForAnchor(offsetX, old, this.panX(), clamped), panForAnchor(offsetY, old, this.panY(), clamped));
+    if (clamped <= 1) {
+      this.panX.set(0);
+      this.panY.set(0);
+    } else {
+      const rect = this.host.nativeElement.getBoundingClientRect();
+      const offsetX = clientX === undefined ? 0 : clientX - rect.left - rect.width / 2;
+      const offsetY = clientY === undefined ? 0 : clientY - rect.top - rect.height / 2;
+      this.applyPan(panForAnchor(offsetX, old, this.panX(), clamped), panForAnchor(offsetY, old, this.panY(), clamped));
+    }
+    // A drag in progress carries on from the new view, not from where it started.
+    const held = this.panPointerId === null ? undefined : this.pointers.get(this.panPointerId);
+    if (held) this.anchorPan(this.panPointerId!, held.x, held.y);
   }
 
   private onWheel(e: WheelEvent): void {

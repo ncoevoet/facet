@@ -410,7 +410,7 @@ function inDetectedSet(photo: Photo): boolean {
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-52 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
             @if (readoutPreferences.visible()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
@@ -876,6 +876,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(element);
     onCleanup(() => { window.removeEventListener('resize', measure); observer?.disconnect(); });
+  });
+
+  private readonly zoomMeasureEffect = effect(() => {
+    if (this.canvasBox()) this.zoomPan()?.measure();
   });
 
   private readonly pictureRequestEffect = effect(() => {

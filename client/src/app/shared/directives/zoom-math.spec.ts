@@ -5,10 +5,12 @@ describe('zoom math', () => {
   const box = { width: 1500, height: 1000 };
 
   it('allows 400% of the actual pixels, and never less than 5x', () => {
-    expect(maximumScale(large, box)).toBeCloseTo(24, 9);
-    expect(maximumScale({ width: 800, height: 600 }, box)).toBe(5);
-    expect(maximumScale(null, box)).toBe(5);
-    expect(maximumScale(large, { width: 0, height: 0 })).toBe(5);
+    expect(maximumScale(large, box, 1)).toBeCloseTo(24, 9);
+    expect(maximumScale(large, box, 2)).toBeCloseTo(12, 9);
+    expect(maximumScale(large, box, 2)).toBeCloseTo(4 * actualPixelsScale(large, box, 2)!, 9);
+    expect(maximumScale({ width: 800, height: 600 }, box, 1)).toBe(5);
+    expect(maximumScale(null, box, 1)).toBe(5);
+    expect(maximumScale(large, { width: 0, height: 0 }, 1)).toBe(5);
   });
 
   it('puts actual pixels where one image pixel covers one screen pixel', () => {

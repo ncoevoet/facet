@@ -14,16 +14,15 @@ function fitFactor(image: Size | null, box: Size): number {
   return Math.min(box.width / image.width, box.height / image.height);
 }
 
-/** Highest scale, relative to Fit: 400% of the image's actual pixels, never below 5. */
-export function maximumScale(image: Size | null, box: Size): number {
-  const fit = fitFactor(image, box);
-  return fit ? Math.max(MIN_MAXIMUM_SCALE, MAX_PIXEL_RATIO / fit) : MIN_MAXIMUM_SCALE;
-}
-
 /** Scale, relative to Fit, at which one image pixel covers one screen pixel; null while the size is unknown. */
 export function actualPixelsScale(image: Size | null, box: Size, devicePixelRatio: number): number | null {
   const fit = fitFactor(image, box);
   return fit ? 1 / (fit * devicePixelRatio) : null;
+}
+
+/** Highest scale, relative to Fit: 400% of the image's actual pixels, never below 5. */
+export function maximumScale(image: Size | null, box: Size, devicePixelRatio: number): number {
+  return Math.max(MIN_MAXIMUM_SCALE, MAX_PIXEL_RATIO * (actualPixelsScale(image, box, devicePixelRatio) ?? 0));
 }
 
 /**

@@ -1441,6 +1441,8 @@ describe('PhotoDetailComponent', () => {
 
     it('goes to actual pixels from the 1:1 button and Z, asking for the original, and Z fits the photo again', () => {
       const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector('[data-rendition-actual]')!;
+      expect(button.getAttribute('aria-pressed')).toBe('false');
       const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
       const pressZ = () => {
         const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
@@ -1451,8 +1453,10 @@ describe('PhotoDetailComponent', () => {
       page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
       expect(scale()).toBeGreaterThan(1);
       expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(button.getAttribute('aria-pressed')).toBe('true');
       expect(pressZ().defaultPrevented).toBe(true);
       expect(scale()).toBe(1);
+      expect(button.getAttribute('aria-pressed')).toBe('false');
       pressZ();
       expect(scale()).toBeGreaterThan(1);
       const keymap = TestBed.inject(KeyboardMappingService);
