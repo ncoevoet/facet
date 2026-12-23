@@ -6,11 +6,12 @@ and distortions encode prompts (text tower). In SigLIP 2 SO400M the text tower i
 the larger half (1.32 of 2.12 GiB in fp16), so each is loaded on its own.
 
 One place builds them so the scan's ModelManager, the single-pass scorer,
-``tag_existing.py`` and ``scripts/compute_aesthetic_clip.py`` produce identical
-embeddings. Not covered: ``api/routers/search.py`` loads fp32 on purpose. On CUDA
-the weights are materialised straight into fp16, avoiding the fp32 transient that
-``from_pretrained`` + ``.half()`` allocated on the card.
-CPU and MPS keep fp32 (and need no ``torch`` import here).
+``tag_existing.py``, ``scripts/compute_aesthetic_clip.py`` and the viewer's search
+(``api/routers/search.py``) run the same towers. On CUDA the weights are
+materialised straight into fp16, avoiding the fp32 transient that
+``from_pretrained`` + ``.half()`` allocated on the card. CPU and MPS keep the
+checkpoint's own dtype (and need no ``torch`` import here). Search asks for fp32
+on every device.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ _TEXT_TOWERS = {'siglip2': 'Siglip2TextModel', 'siglip': 'SiglipTextModel'}
 
 
 def _load_tower(model_name: str, device: str, towers: dict[str, str], feature_method: str,
-                other_tower_keys: str):
+                other_tower_keys: str, dtype=None):
     """Load one tower onto ``device`` in eval mode, callable through ``feature_method``.
 
     ``Siglip2Model.get_image_features`` / ``get_text_features`` only forward to their
@@ -37,9 +38,11 @@ def _load_tower(model_name: str, device: str, towers: dict[str, str], feature_me
     import transformers
 
     kwargs: dict[str, Any] = {'trust_remote_code': True}
-    if device == 'cuda':
+    if dtype is None and device == 'cuda':
         import torch
-        kwargs['dtype'] = torch.float16
+        dtype = torch.float16
+    if dtype is not None:
+        kwargs['dtype'] = dtype
     model_type = transformers.AutoConfig.from_pretrained(
         model_name, trust_remote_code=True).model_type
     if model_type in towers:
@@ -61,6 +64,10 @@ def load_siglip_image_encoder(model_name: str, device: str):
     return _load_tower(model_name, device, _IMAGE_TOWERS, 'get_image_features', r'^text_model\.')
 
 
-def load_siglip_text_encoder(model_name: str, device: str):
-    """The tower that encodes prompts (``get_text_features``), without the image tower."""
-    return _load_tower(model_name, device, _TEXT_TOWERS, 'get_text_features', r'^vision_model\.')
+def load_siglip_text_encoder(model_name: str, device: str, dtype=None):
+    """The tower that encodes prompts (``get_text_features``), without the image tower.
+
+    ``dtype`` overrides the default: fp16 on CUDA, the checkpoint's own elsewhere.
+    """
+    return _load_tower(model_name, device, _TEXT_TOWERS, 'get_text_features', r'^vision_model\.',
+                       dtype)
