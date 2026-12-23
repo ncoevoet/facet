@@ -6,9 +6,9 @@ import { NavigationStart, Router, RouterLink } from '@angular/router';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { firstValueFrom } from 'rxjs';
-import type { components } from '../../core/api/schema';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { type OrganizationEntry, type OrganizationHistory, type OrganizationRevert, REVERT_ERROR_BY_STATUS } from '../../core/services/organization-history';
 import { i18nKeys } from '../../core/i18n/keys';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
@@ -18,13 +18,8 @@ import { GalleryStore } from '../gallery/gallery.store';
 import { HistoryDiffPipe } from './organization-history-diff.pipe';
 import { TimestampPipe } from '../../shared/pipes/timestamp.pipe';
 
-type Entry = components['schemas']['OrganizationEntry'];
-type History = components['schemas']['OrganizationHistory'];
-type Revert = components['schemas']['OrganizationRevert'];
-
 /** Thumbnails shown per entry before the rest are counted as "+N". */
 const PHOTO_PREVIEWS = 6;
-const REVERT_ERROR_BY_STATUS: Record<number, 'conflict' | 'unavailable'> = { 409: 'conflict', 404: 'unavailable' };
 
 @Component({
   selector: 'app-organization-history-dialog',
@@ -119,11 +114,11 @@ export class OrganizationHistoryDialogComponent implements OnInit {
 
   whenSettled(): Promise<void> { return this.pendingRestore ?? Promise.resolve(); }
   readonly expanded = signal(new Set<number>());
-  readonly entries = signal<Entry[]>([]);
+  readonly entries = signal<OrganizationEntry[]>([]);
   readonly changed = signal<number | null>(null);
   readonly error = signal<'conflict' | 'unavailable' | 'error' | null>(null);
   readonly failedEntryId = signal<number | null>(null);
-  readonly restorePlan = signal<Entry | null>(null);
+  readonly restorePlan = signal<OrganizationEntry | null>(null);
   private loadGeneration = 0;
   readonly busy = signal(false);
   protected readonly previews = PHOTO_PREVIEWS;
@@ -171,13 +166,13 @@ export class OrganizationHistoryDialogComponent implements OnInit {
     this.restorePlan.set(null); this.failedEntryId.set(null);
     this.busy.set(true); this.error.set(null); this.entries.set([]);
     try {
-      const result = await firstValueFrom(this.api.get<History>('/organization_history'));
+      const result = await firstValueFrom(this.api.get<OrganizationHistory>('/organization_history'));
       if (this.current() && generation === this.loadGeneration) this.entries.set(result.entries);
     } catch { if (this.current() && generation === this.loadGeneration) this.error.set('error'); }
     finally { if (this.current() && generation === this.loadGeneration) this.busy.set(false); }
   }
 
-  previewRestore(entry: Entry): void {
+  previewRestore(entry: OrganizationEntry): void {
     if (this.current() && !this.busy() && !entry.reverted && !entry.superseded) this.restorePlan.set(structuredClone(entry));
   }
 
@@ -188,13 +183,13 @@ export class OrganizationHistoryDialogComponent implements OnInit {
     await this.revert(entry);
   }
 
-  async revert(entry: Entry): Promise<void> {
+  async revert(entry: OrganizationEntry): Promise<void> {
     if (!this.current() || this.busy() || entry.reverted || entry.superseded) return;
     this.pendingRestore = this.performRevert(entry);
     await this.pendingRestore;
   }
 
-  private async performRevert(entry: Entry): Promise<void> {
+  private async performRevert(entry: OrganizationEntry): Promise<void> {
     // Keep watching navigation until the write settles, even if the dialog is destroyed.
     const navigation = this.router.events.subscribe(event => {
       if (event instanceof NavigationStart) this.navigated = true;
@@ -203,7 +198,7 @@ export class OrganizationHistoryDialogComponent implements OnInit {
     this.busy.set(true); this.error.set(null); this.changed.set(null);
     this.failedEntryId.set(null);
     try {
-      const result = await firstValueFrom(this.api.post<Revert>(`/organization_history/${id}/revert`, {}));
+      const result = await firstValueFrom(this.api.post<OrganizationRevert>(`/organization_history/${id}/revert`, {}));
       if (!this.sessionCurrent()) return;
       this.wasRestored.set(true);
       void this.store.refreshPaths(null);

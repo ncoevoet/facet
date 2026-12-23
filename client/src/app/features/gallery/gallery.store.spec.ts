@@ -10,6 +10,7 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { Album, AlbumService } from '../../core/services/album.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { AssistantChangesService, AssistantChangeBatch } from '../../core/agent/assistant-changes.service';
 import { I18N } from '../../core/i18n/keys';
 import {
@@ -3899,6 +3900,47 @@ describe('GalleryStore optimistic mutations', () => {
       makePhoto({ path: '/a.jpg', is_favorite: false, is_rejected: false, star_rating: 3 }),
       makePhoto({ path: '/b.jpg', is_favorite: true, is_rejected: false, star_rating: null }),
     ]);
+  });
+
+  it.each<[string, (store: GalleryStore) => Promise<unknown>]>([
+    ['rating', s => s.setRating('/a.jpg', 5)],
+    ['favourite', s => s.toggleFavorite('/a.jpg')],
+    ['reject', s => s.toggleRejected('/a.jpg')],
+    ['batch', s => s.batchReject(['/a.jpg', '/b.jpg'])],
+  ])('makes Ctrl/Cmd+Z wait for a %s still on its way', async (_name, write) => {
+    const response = new Subject<unknown>();
+    apiPost.mockReturnValue(response);
+    (TestBed.inject(ApiService).get as Mock).mockReturnValue(of(makePhotosResponse()));
+    const writing = write(store);
+    let saved: boolean | null = null;
+    const settling = TestBed.inject(UndoService).settle().then(result => { saved = result; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect(saved).toBeNull();
+    response.next({ count: 2 });
+    response.complete();
+    await settling;
+    expect(saved).toBe(true);
+    await writing;
+  });
+
+  it('makes Ctrl/Cmd+Z wait for every request of a batch, not only the one on its way', async () => {
+    const responses = [new Subject<unknown>(), new Subject<unknown>()];
+    apiPost.mockReturnValueOnce(responses[0]).mockReturnValueOnce(responses[1]);
+    (TestBed.inject(ApiService).get as Mock).mockReturnValue(of(makePhotosResponse()));
+    const writing = store.batchReject(Array.from({ length: 1001 }, (_, i) => `/p${i}.jpg`));
+    let saved: boolean | null = null;
+    void TestBed.inject(UndoService).settle().then(result => { saved = result; });
+    for (const [index, response] of responses.entries()) {
+      await new Promise(resolve => setTimeout(resolve));
+      expect(apiPost).toHaveBeenCalledTimes(index + 1);
+      expect(saved).toBeNull();
+      response.next({ count: 1 });
+      response.complete();
+    }
+    await writing;
+    await new Promise(resolve => setTimeout(resolve));
+    expect(saved).toBe(true);
   });
 
   it('records a new person as recent only after creating it with assigned faces', async () => {

@@ -2,6 +2,7 @@ import { REDO_SHORTCUT_ROW, SHORTCUT_REGISTRY, shareScope, UNDO_SHORTCUT_ROW } f
 import { assignableKey, DEFAULT_KEYMAP } from './keyboard-mapping.service';
 import { galleryShortcutSection, photoShortcutSection } from '../../features/gallery/gallery-shortcuts';
 import { CULLING_SHORTCUT_SECTIONS, STACK_SHORTCUT_SECTIONS } from '../../features/gallery/culling-shortcuts';
+import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 
 describe('SHORTCUT_REGISTRY', () => {
   it('has unique ids, and every default is assignable', () => {
@@ -61,10 +62,11 @@ describe('SHORTCUT_REGISTRY', () => {
     }
   });
 
-  it('gives the fixed undo/redo chords a modifier, so no remappable key can collide with them', () => {
-    for (const row of [UNDO_SHORTCUT_ROW, REDO_SHORTCUT_ROW]) {
-      expect(row.keys[0]).toBe('⌘/Ctrl');
-      expect(assignableKey(row.keys.join('+'))).toBeNull();
-    }
+  it('gives the fixed undo/redo chords a modifier, so an action remapped to Z cannot collide with them', () => {
+    for (const row of [UNDO_SHORTCUT_ROW, REDO_SHORTCUT_ROW]) expect(row.keys[0]).toBe('⌘/Ctrl');
+    const blocked = (init: KeyboardEventInit) => isPageShortcutBlocked(new KeyboardEvent('keydown', { key: 'z', ...init }));
+    expect(blocked({})).toBe(false);
+    expect(blocked({ ctrlKey: true })).toBe(true);
+    expect(blocked({ metaKey: true })).toBe(true);
   });
 });

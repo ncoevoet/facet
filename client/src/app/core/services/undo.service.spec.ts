@@ -267,6 +267,82 @@ describe('UndoService', () => {
       await new Promise(resolve => setTimeout(resolve));
       expect(settled).toBe(true);
     });
+
+    it('settle() waits for tracked writes, including one started by another, and tells whether they were saved', async () => {
+      let finish!: () => void;
+      const batch = async () => {
+        await service.track(new Promise<void>(resolve => { finish = resolve; }));
+        await service.track(new Promise<void>(resolve => { finish = resolve; }));
+      };
+      void batch();
+      let saved: boolean | null = null;
+      void service.settle().then(result => { saved = result; });
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(saved).toBeNull();
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(saved).toBe(true);
+      const refused = service.track(Promise.reject(new Error('refused')));
+      expect(await service.settle()).toBe(false);
+      await expect(refused).rejects.toThrow('refused');
+      expect(await service.settle()).toBe(true);
+    });
+  });
+
+  describe('actions counting down', () => {
+    const press = (): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+    let step: ReturnType<typeof vi.fn<() => boolean>>;
+    beforeEach(() => { step = vi.fn(() => true); service.setHistoryStep(step); });
+
+    it('Ctrl+Z takes back the newest one, then the one before, and only then reaches the history', () => {
+      const taken: string[] = [];
+      for (const name of ['first', 'second']) {
+        const withdraw = service.offer(() => { taken.push(name); withdraw(); });
+      }
+      expect(service.isOffering()).toBe(true);
+      expect(press().defaultPrevented).toBe(true);
+      expect(taken).toEqual(['second']);
+      press();
+      expect(taken).toEqual(['second', 'first']);
+      expect(service.isOffering()).toBe(false);
+      expect(step).not.toHaveBeenCalled();
+      expect(snackOpen).toHaveBeenLastCalledWith('undo.restored', '', { duration: 2000 });
+      press();
+      expect(step).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes back whichever is newer of the snackbar and the countdown', async () => {
+      const reverse = vi.fn(() => Promise.resolve());
+      const cancel = vi.fn(() => { withdraw(); });
+      service.register({ labelKey: 'x', undo: reverse });
+      const withdraw = service.offer(cancel);
+      press();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(reverse).not.toHaveBeenCalled();
+      // The older bar keeps its Undo: no notice replaces it.
+      expect(snackOpen).toHaveBeenCalledTimes(1);
+      const later = service.offer(cancel);
+      service.register({ labelKey: 'y', undo: reverse });
+      press();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      later();
+      await Promise.resolve();
+    });
+
+    it('leaves the key to the history once the action is saved', () => {
+      const cancel = vi.fn();
+      service.offer(cancel)();
+      expect(service.isOffering()).toBe(false);
+      press();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(step).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows confirmation snackbar after successful undo', async () => {

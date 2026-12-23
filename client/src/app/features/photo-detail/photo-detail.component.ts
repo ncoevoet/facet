@@ -77,6 +77,7 @@ import { KeyboardMappingService } from '../../core/services/keyboard-mapping.ser
 import type { CategoryOverrideResult } from './category-override-dialog.component';
 import { StackNavigatorComponent } from './stack-navigator.component';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
+import { UndoService } from '../../core/services/undo.service';
 import { PhotoFaceLayerComponent } from './photo-face-layer.component';
 import { PersonFaceMenuComponent } from '../persons/person-face-menu.component';
 import {
@@ -775,6 +776,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private readonly photoActions = inject(PhotoActionsService);
   private readonly journal = inject(UserActivityJournal);
   private readonly keymap = inject(KeyboardMappingService);
+  /** Ctrl/Cmd+Z waits for the review writes tracked here before it reads the history. */
+  private readonly undo = inject(UndoService);
   private readonly stacks = inject(PhotoStackService);
   private readonly mapSource = inject(MapSourcePreferences);
   protected readonly readoutPreferences = inject(PhotoReadoutPreferences);
@@ -1636,7 +1639,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (p.logical_review) { await this.saveLogicalReview(p, { rating: newRating }); return; }
     const sameSession = captureSession(this.auth);
     try {
-      await firstValueFrom(this.api.post('/photo/set_rating', { photo_path: path, rating: newRating }));
+      await this.undo.track(firstValueFrom(this.api.post('/photo/set_rating', { photo_path: path, rating: newRating })));
       // A confirmed write still repairs the same session's gallery after navigation.
       if (!sameSession()) return;
       this.applyConfirmed(p, { star_rating: newRating });
@@ -1667,7 +1670,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       if (p.logical_review) {
         if (!await this.saveLogicalReview(p, decision)) return;
       } else {
-        await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [p.path], decision }));
+        await this.undo.track(firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [p.path], decision })));
         if (!sameSession()) return;
         this.applyConfirmed(p, { is_kept: decision === 'kept', is_rejected: false });
         this.journal.record('review', [p.path], decision);
@@ -1706,7 +1709,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (p.logical_review) { await this.saveLogicalReview(p, 'favorite'); return; }
     const sameSession = captureSession(this.auth);
     try {
-      const res = await firstValueFrom(this.api.post<{ is_favorite: boolean; is_rejected: boolean | null }>('/photo/toggle_favorite', { photo_path: path }));
+      const res = await this.undo.track(firstValueFrom(this.api.post<{ is_favorite: boolean; is_rejected: boolean | null }>('/photo/toggle_favorite', { photo_path: path })));
       if (!sameSession()) return;
       const confirmed: Partial<Photo> = { is_favorite: res.is_favorite };
       // null means "the server did not touch this one": leave both readers on
@@ -1733,7 +1736,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       return;
     }
     try {
-      const res = await firstValueFrom(this.api.post<{ is_rejected: boolean; is_favorite: boolean | null; star_rating: number | null }>('/photo/toggle_rejected', { photo_path: path }));
+      const res = await this.undo.track(firstValueFrom(this.api.post<{ is_rejected: boolean; is_favorite: boolean | null; star_rating: number | null }>('/photo/toggle_rejected', { photo_path: path })));
       const confirmed: Partial<Photo> = { is_rejected: res.is_rejected, is_kept: false };
       if (res.is_favorite !== null) confirmed.is_favorite = res.is_favorite;
       if (res.star_rating !== null) confirmed.star_rating = res.star_rating;

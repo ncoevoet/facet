@@ -4,11 +4,14 @@ A revert records the state it replaced as a new entry. Reverting an action
 records an 'undo'; reverting that 'undo' records a 'redo', which a further
 revert treats like an action again.
 """
+import json
 import sqlite3
 
 import pytest
 
 from api.database import get_db
+from db import logical_assets, logical_review
+from db.schema import init_database
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +42,7 @@ def test_revert_chain_records_undo_then_redo(edition_client, seed_photos_prefix)
     [action] = _entries(edition_client)
     assert (action['origin'], action['reverted']) == ('action', False)
 
-    assert edition_client.post(f"/api/organization_history/{action['id']}/revert").json() == {'changed': 1}
+    assert edition_client.post(f"/api/organization_history/{action['id']}/revert").json() == {'changed': 1, 'paths': [path]}
     assert _gps(path) == (1, 2, 0)
     undo, reverted_action = _entries(edition_client)
     assert reverted_action['id'] == action['id'] and reverted_action['reverted'] is True
@@ -48,7 +51,7 @@ def test_revert_chain_records_undo_then_redo(edition_client, seed_photos_prefix)
     # The undo entry holds the state the revert replaced, so reverting it is the redo.
     assert undo['changes'][0]['before'] == [3, 4, 1] and undo['changes'][0]['after'] == [1, 2, 0]
 
-    assert edition_client.post(f"/api/organization_history/{undo['id']}/revert").json() == {'changed': 1}
+    assert edition_client.post(f"/api/organization_history/{undo['id']}/revert").json() == {'changed': 1, 'paths': [path]}
     assert _gps(path) == (3, 4, 1)
     redo = _entries(edition_client)[0]
     assert (redo['origin'], redo['reverted']) == ('redo', False)
@@ -87,10 +90,11 @@ def test_review_revert_in_user_scope_records_undo(edition_client, seed_photos_pr
 
 def test_upgrade_adds_origin_and_reads_old_entries_as_actions(tmp_path):
     from db.organization_history import init_schema
-    conn = sqlite3.connect(tmp_path / 'old.db')
-    conn.execute('CREATE TABLE photos(path TEXT PRIMARY KEY,star_rating INTEGER,is_favorite INTEGER,is_rejected INTEGER,is_kept INTEGER,gps_latitude REAL,gps_longitude REAL,gps_manually_set INTEGER,date_taken TEXT,date_manually_set INTEGER)')
-    conn.execute('CREATE TABLE user_preferences(user_id TEXT,photo_path TEXT,star_rating INTEGER,is_favorite INTEGER,is_rejected INTEGER,is_kept INTEGER,PRIMARY KEY(user_id,photo_path))')
+    database = str(tmp_path / 'old.db')
+    init_database(database)
+    conn = sqlite3.connect(database)
     # The table as shipped before the origin column.
+    conn.execute('DROP TABLE organization_history')
     conn.execute("""CREATE TABLE organization_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, kind TEXT NOT NULL,
         scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -106,31 +110,27 @@ def test_upgrade_adds_origin_and_reads_old_entries_as_actions(tmp_path):
 
 
 def test_logical_restore_records_undo_then_redo(tmp_path):
-    from db import logical_assets as assets, logical_review as review, logical_history as history
-    from db.organization_history import init_schema
+    from db import logical_history as history
     labels = {'/a.jpg': dict(star_rating=5, is_favorite=0, is_rejected=0, is_kept=1),
               '/a.CR2': dict(star_rating=2, is_favorite=0, is_rejected=1, is_kept=0)}
-    conn = sqlite3.connect(tmp_path / 'logical.db')
-    conn.execute('CREATE TABLE photos(path TEXT PRIMARY KEY,star_rating INTEGER,is_favorite INTEGER,is_rejected INTEGER,is_kept INTEGER,gps_latitude REAL,gps_longitude REAL,gps_manually_set INTEGER,date_taken TEXT,date_manually_set INTEGER)')
-    conn.execute('CREATE TABLE user_preferences(user_id TEXT,photo_path TEXT,star_rating INTEGER,is_favorite INTEGER,is_rejected INTEGER,is_kept INTEGER,PRIMARY KEY(user_id,photo_path))')
-    assets.init_schema(conn)
-    review.init_schema(conn)
-    init_schema(conn)
+    database = str(tmp_path / 'logical.db')
+    init_database(database)
+    conn = sqlite3.connect(database)
     conn.executemany('INSERT INTO photos(path,star_rating,is_favorite,is_rejected,is_kept) VALUES (?,?,?,?,?)',
                      [(path, *values.values()) for path, values in labels.items()])
     conn.commit()
     conn.execute('BEGIN IMMEDIATE')
-    key = assets.create(conn, list(labels), '/a.jpg', visibility_sql='1=1')
-    review.seed(conn, key, '/a.jpg', 1, visibility_sql='1=1')
+    key = logical_assets.create(conn, list(labels), '/a.jpg', visibility_sql='1=1')
+    logical_review.seed(conn, key, '/a.jpg', 1, visibility_sql='1=1')
     before = history.capture(conn, key, 'alice', labels)
-    review.set_fields(conn, key, 'alice', before['group_revision'], before['revision'], {'star_rating': 4},
-                      origin='user', visibility_sql='1=1', file_labels=labels, input_token=before['input_token'])
+    logical_review.set_fields(conn, key, 'alice', before['group_revision'], before['revision'], {'star_rating': 4},
+                              origin='user', visibility_sql='1=1', file_labels=labels, input_token=before['input_token'])
     [entry] = history.record(conn, 'alice', 'alice', {key: before}, {key: history.capture(conn, key, 'alice', labels)})
     history.restore(conn, 'alice', 'alice', entry, labels, visibility_sql='1=1')
     undo = conn.execute('SELECT id,origin FROM organization_history ORDER BY id DESC LIMIT 1').fetchone()
     assert undo[1] == 'undo'
     history.restore(conn, 'alice', 'alice', undo[0], labels, visibility_sql='1=1')
-    assert review.read(conn, key, 'alice', labels)['values']['star_rating'] == 4
+    assert logical_review.read(conn, key, 'alice', labels)['values']['star_rating'] == 4
     assert conn.execute('SELECT origin,reverted,reverts FROM organization_history ORDER BY id').fetchall() == [
         ('action', 1, None), ('undo', 1, entry), ('redo', 0, undo[0])]
     conn.commit()
@@ -149,14 +149,14 @@ def _stars(path):
 
 
 def _undo(client):
-    """What Ctrl+Z does: revert the newest entry not yet reverted that is not an undo."""
-    target = next(e for e in _entries(client) if not e['reverted'] and e['origin'] != 'undo')
+    """What Ctrl+Z does: revert the newest entry still restorable that is not an undo."""
+    target = next(e for e in _entries(client) if not e['superseded'] and e['origin'] != 'undo')
     return client.post(f"/api/organization_history/{target['id']}/revert")
 
 
 def _redo(client):
-    """What Ctrl+Shift+Z does: revert the newest undo not yet reverted."""
-    target = next(e for e in _entries(client) if e['origin'] == 'undo' and not e['reverted'])
+    """What Ctrl+Shift+Z does: revert the newest undo still restorable."""
+    target = next(e for e in _entries(client) if e['origin'] == 'undo' and not e['superseded'])
     return client.post(f"/api/organization_history/{target['id']}/revert")
 
 
@@ -212,7 +212,9 @@ def test_an_external_write_between_the_two_actions_still_refuses(edition_client,
     _rate(edition_client, path, 4)
     assert _undo(edition_client).status_code == 200
     assert _stars(path) == 3
-    assert _undo(edition_client).status_code == 409
+    first = _entries(edition_client)[-1]
+    assert first['superseded'] is True, 'the second action did not start where the first one ended'
+    assert edition_client.post(f"/api/organization_history/{first['id']}/revert").status_code == 409
     assert _stars(path) == 3
 
 
@@ -228,21 +230,6 @@ def test_a_later_ordinary_change_back_is_not_crossed(edition_client, seed_photos
     assert _stars(path) == 3
 
 
-def test_entries_recorded_without_from_revision_keep_the_exact_check(edition_client, seed_photos_prefix):
-    import json
-    path = '/history-chain/f.jpg'
-    seed_photos_prefix('/history-chain/', [dict(path=path, filename='f.jpg', star_rating=0)])
-    _rate(edition_client, path, 3)
-    _rate(edition_client, path, 4)
-    with get_db() as conn, conn:
-        # As an entry recorded before from_revision existed.
-        for entry_id, payload in conn.execute('SELECT id,payload FROM organization_history').fetchall():
-            changes = [{k: v for k, v in c.items() if k != 'from_revision'} for c in json.loads(payload)]
-            conn.execute('UPDATE organization_history SET payload=? WHERE id=?', (json.dumps(changes), entry_id))
-    assert _undo(edition_client).status_code == 200
-    assert _undo(edition_client).status_code == 409
-
-
 def test_list_stops_calling_an_entry_superseded_once_later_ones_were_undone(edition_client, seed_photos_prefix):
     path = '/history-chain/g.jpg'
     seed_photos_prefix('/history-chain/', [dict(path=path, filename='g.jpg', star_rating=0)])
@@ -255,3 +242,121 @@ def test_list_stops_calling_an_entry_superseded_once_later_ones_were_undone(edit
         ('undo', False, False), ('action', True, True), ('action', False, False)]
     _rate(edition_client, path, 5)
     assert _entries(edition_client)[-1]['superseded'] is True
+
+
+# --- The list and the restore agree ---------------------------------------------
+
+@pytest.fixture
+def group_photos(seed_photos_prefix):
+    """Factory: make one grouped photo of a RAW and its JPEG."""
+    keys = []
+
+    def group(jpg, raw):
+        with get_db() as conn, conn:
+            conn.execute('BEGIN IMMEDIATE')
+            keys.append(logical_assets.create(conn, [jpg, raw], jpg, visibility_sql='1=1'))
+            logical_review.seed(conn, keys[-1], jpg, 1, visibility_sql='1=1')
+    yield group
+    with get_db() as conn, conn:
+        conn.executemany('DELETE FROM logical_assets WHERE id=?', [(key,) for key in keys])
+
+
+def _forget_from_revision(entry_ids):
+    """Leave these entries as a version before from_revision recorded them."""
+    with get_db() as conn, conn:
+        for entry_id in entry_ids:
+            payload = conn.execute('SELECT payload FROM organization_history WHERE id=?', (entry_id,)).fetchone()[0]
+            changes = [{k: v for k, v in c.items() if k != 'from_revision'} for c in json.loads(payload)]
+            conn.execute('UPDATE organization_history SET payload=? WHERE id=?', (json.dumps(changes), entry_id))
+
+
+# Each history: its steps, then what the list says of every entry, newest first, as
+# "origin" for a restorable entry and "-origin" for a superseded one. A step is a rating
+# as (photos, stars), 'undo', 'redo', a location as ('gps', latitude), 'upgrade' (all
+# entries so far were recorded by an older version) or 'edit' (a write that no entry
+# records). "a", "b" and "c" are plain photos, "G" is a grouped RAW and JPEG.
+HISTORIES = {
+    'one change': ([('a', 1)], 'action'),
+    'a later change': ([('a', 1), ('a', 2)], 'action -action'),
+    'the later change undone': ([('a', 1), ('a', 2), 'undo'], 'undo -action action'),
+    'undone, then redone': ([('a', 1), ('a', 2), 'undo', 'redo'], 'redo -undo -action -action'),
+    'undone, redone, undone': (
+        [('a', 1), ('a', 2), 'undo', 'redo', 'undo'], 'undo -redo -undo -action action'),
+    'both undone': ([('a', 1), ('a', 2), 'undo', 'undo'], 'undo -undo -action -action'),
+    'both undone, one redone': (
+        [('a', 1), ('a', 2), 'undo', 'undo', 'redo'], 'redo -undo undo -action -action'),
+    'a new change after an undo': ([('a', 1), ('a', 2), 'undo', ('a', 3)], 'action -undo -action -action'),
+    'a later batch sharing one photo': ([('ab', 1), ('bc', 2)], 'action -action'),
+    'the later batch undone': ([('ab', 1), ('bc', 2), 'undo'], 'undo -action action'),
+    'only one of two later changes undone': (
+        [('ab', 1), ('a', 2), ('b', 3), 'undo'], 'undo -action action -action'),
+    'unrelated photos and kinds': ([('a', 1), ('b', 2), ('gps', 3)], 'action action action'),
+    'locations undone, then redone': ([('gps', 1), ('gps', 2), 'undo', 'redo'], 'redo -undo -action -action'),
+    'an unrecorded write in between': ([('a', 1), 'edit', ('a', 2), 'undo'], 'undo -action -action'),
+    'old entries': ([('a', 1), ('a', 2), 'upgrade'], 'action -action'),
+    'an old later change undone': ([('a', 1), ('a', 2), 'upgrade', 'undo'], 'undo -action -action'),
+    'an old entry before a new change undone': ([('a', 1), 'upgrade', ('a', 2), 'undo'], 'undo -action action'),
+    'grouped photo': ([('G', 1), ('G', 2)], 'action -action'),
+    'grouped photo, the later change undone': ([('G', 1), ('G', 2), 'undo'], 'undo -action -action'),
+    'grouped photo, undone, then redone': ([('G', 1), 'undo', 'redo'], 'redo -undo -action'),
+    'a plain change, then a batch with a group': ([('a', 1), ('Ga', 2)], 'action -action'),
+    'a plain change, then that batch undone': ([('a', 1), ('Ga', 2), 'undo'], 'undo -action -action'),
+    'a batch with a group, then a plain change': ([('Ga', 1), ('a', 2)], 'action -action'),
+    'a batch with a group, the plain change undone': ([('Ga', 1), ('a', 2), 'undo'], 'undo -action -action'),
+}
+
+
+@pytest.mark.parametrize('steps,expected', HISTORIES.values(), ids=HISTORIES)
+def test_an_entry_is_restorable_exactly_when_the_list_does_not_call_it_superseded(
+        edition_client, seed_photos_prefix, group_photos, steps, expected):
+    def play(folder):
+        paths = {name: f'{folder}{name}.jpg' for name in 'abcG'}
+        seed_photos_prefix(folder, [dict(path=path, filename=path[len(folder):], star_rating=0)
+                                    for path in (*paths.values(), f'{folder}G.CR2')])
+        group_photos(paths['G'], f'{folder}G.CR2')
+        with get_db() as conn, conn:
+            conn.execute('DELETE FROM organization_history')
+        for step in steps:
+            if step == 'upgrade':
+                _forget_from_revision([e['id'] for e in _entries(edition_client)])
+            elif step == 'edit':
+                with get_db() as conn, conn:
+                    for stars in (5, 1):
+                        conn.execute('UPDATE photos SET star_rating=? WHERE path=?', (stars, paths['a']))
+            elif step in ('undo', 'redo'):
+                response = {'undo': _undo, 'redo': _redo}[step](edition_client)
+                assert response.status_code == 200, response.text
+            elif step[0] == 'gps':
+                assert edition_client.put('/api/photo/gps', json=dict(
+                    path=paths['a'], gps_latitude=step[1], gps_longitude=0)).status_code == 200
+            else:
+                assert edition_client.post('/api/photos/batch_rating', json=dict(
+                    photo_paths=[paths[name] for name in step[0]], rating=step[1])).status_code == 200
+        return _entries(edition_client)
+
+    # A restore changes the history, so each entry is tried on its own copy of it.
+    for index, label in enumerate(expected.split()):
+        entries = play(f'/history-agree/{index}/')
+        assert ' '.join('-' * e['superseded'] + e['origin'] for e in entries) == expected
+        response = edition_client.post(f"/api/organization_history/{entries[index]['id']}/revert")
+        assert response.status_code == (409 if label.startswith('-') else 200), (label, response.text)
+
+
+def test_restoring_a_batch_reads_the_later_entries_once_and_only_when_needed(edition_client, seed_photos_prefix):
+    from db.organization_history import can_restore, snapshot
+    paths = [f'/history-chain/{name}.jpg' for name in 'xyz']
+    seed_photos_prefix('/history-chain/', [dict(path=path, filename=path[-5:], star_rating=0) for path in paths])
+
+    def history_reads():
+        with get_db() as conn:
+            entry = conn.execute("SELECT * FROM organization_history WHERE origin='action' ORDER BY id LIMIT 1").fetchone()
+            statements = []
+            conn.set_trace_callback(statements.append)
+            assert can_restore(conn, entry, json.loads(entry['payload']), snapshot(conn, entry['kind'], entry['scope'], paths))
+            return sum('FROM organization_history' in statement for statement in statements)
+    for rating in (3, 4):
+        assert edition_client.post('/api/photos/batch_rating', json=dict(photo_paths=paths, rating=rating)).status_code == 200
+        if rating == 3:
+            assert history_reads() == 0
+    assert _undo(edition_client).status_code == 200
+    assert history_reads() == 1

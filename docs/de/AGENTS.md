@@ -337,7 +337,7 @@ Schreibwerkzeuge stehen in derselben `/mcp`-Liste wie die Lesewerkzeuge. Jedes l
 
 - `list_changes` listet Orte (`gps`), Aufnahmedaten (`date`), Bewertungen und Markierungen (`review`, `logical_review`) sowie Fotostapel (`stack`) auf, mit den Werten des ersten Fotos vorher und nachher. Es enthält auch die eigenen Änderungen des Benutzers. Ein Assistent sollte die Änderung daher benennen und nachfragen, bevor er `undo_change` aufruft.
 - Facet behält die letzten 50 Einträge je Konto. Eine Änderung an mehr als 1000 Fotos besteht aus mehreren `parts` mit je einem Eintrag: Machen Sie alle rückgängig.
-- Ein Rückgängigmachen stellt alle Fotos des Eintrags wieder her oder keines: Es antwortet `conflict`, wenn sich eines davon seither geändert hat. `undoable` ist nur ein Hinweis; beim Rückgängigmachen wird erneut geprüft. Es erzeugt selbst einen neuen Eintrag und lässt sich daher ebenfalls rückgängig machen.
+- Ein Rückgängigmachen stellt alle Fotos des Eintrags wieder her oder keines: Es antwortet `conflict`, wenn sich eines davon seither geändert hat und diese spätere Änderung noch gilt. `undoable` ist false, wenn der Eintrag schon rückgängig gemacht wurde oder eine solche Änderung folgt. Es ist nur ein Hinweis; beim Rückgängigmachen wird erneut geprüft. Es erzeugt selbst einen neuen Eintrag und lässt sich daher ebenfalls rückgängig machen.
 - Personen, Alben, Tags, Bildunterschriften, verschobene oder in den Papierkorb gelegte Dateien und Löschungen stehen nicht in dieser Liste; die Behalten- und Ablehnen-Markierungen einer Aussortierung schon, als `review`-Einträge.
 
 ### Destruktive Aktionen: Vorschau, dann Bestätigung

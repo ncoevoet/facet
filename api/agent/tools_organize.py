@@ -244,7 +244,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                    "(`date`), ratings and flags (`review`, `logical_review`) and photo stacks (`stack`), made by the "
                    f"user in Facet or by an assistant. Facet keeps {MAX_ENTRIES}. `before` and `after` are the first "
                    f"photo's values. A change of more than {MAX_PHOTOS} photos has several `parts`, one row each. "
-                   "`undoable` is false once undone or when a later change touched the same photos.", read_only=True)
+                   "`undoable` is false once undone or while a later change to the same photos still stands.", read_only=True)
     add_write_tool(server, undo_change, "undo_change",
                    "Undo one entry of list_changes, or the `undo.entry_id` a stack tool returned. It may be the "
                    "user's own change: name its kind and photo count and ask first. Every photo goes back or none: "

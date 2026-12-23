@@ -65,7 +65,7 @@ describe('GalleryStore read cancellation with HttpClient', () => {
       { provide: ScanService, useValue: { canLaunch: signal(false) } },
       { provide: MatDialog, useValue: {} }, { provide: MatBottomSheet, useValue: {} },
       { provide: LiveAnnouncer, useValue: { announce: vi.fn() } },
-      { provide: PhotoActionsService, useValue: {} }, { provide: UndoService, useValue: {} },
+      { provide: PhotoActionsService, useValue: {} }, { provide: UndoService, useValue: { track: <T>(work: Promise<T>) => work } },
       { provide: SequenceOverrideService, useValue: {} },
       { provide: PageHelpService, useValue: { setDescription: vi.fn() } },
       { provide: AlbumService, useValue: { update: vi.fn(() => of({})) } },

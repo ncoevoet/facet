@@ -33,7 +33,7 @@ export class StackActionsService {
    * when the caller or the account lapsed while the request was in flight.
    */
   async commit(request: Observable<StackMutation | StackRegroupMutation>, commit: StackCommit): Promise<boolean> {
-    const result = await firstValueFrom(request);
+    const result = await this.undo.track(firstValueFrom(request));
     if (!this.stacks.isLive(commit.live ?? commit.session)) return false;
     if ('changed' in result && !result.changed) return true;
     const paths = 'affected_paths' in result ? result.affected_paths : commit.paths;

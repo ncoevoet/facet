@@ -22,6 +22,7 @@ import { ApiService } from '../../core/services/api.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { I18N } from '../../core/i18n/keys';
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../core/services/keyboard-mapping.service';
 import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from '../../core/services/photo-readout-preferences.service';
@@ -2310,6 +2311,23 @@ describe('PhotoDetailComponent', () => {
       expect(store.photos().map(photo => photo.star_rating)).toEqual([4, 4]);
       expect(record).not.toHaveBeenCalled();
     });
+  });
+
+  it.each(['setRating', 'toggleFavorite', 'toggleRejected', 'reviewPhoto'] as const)('makes Ctrl/Cmd+Z wait for %s still on its way', async action => {
+    createComponent();
+    component.photo.set({ ...samplePhoto });
+    const response = new Subject<unknown>();
+    mockApi.post.mockReturnValue(response);
+    const writing = action === 'setRating' ? component.setRating(samplePhoto.path, 4)
+      : action === 'reviewPhoto' ? component.reviewPhoto('kept') : component[action](samplePhoto.path);
+    let settled = false;
+    const settling = TestBed.inject(UndoService).settle().then(() => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(response.observed).toBe(true);
+    expect(settled).toBe(false);
+    response.next({}); response.complete();
+    await settling;
+    await writing;
   });
 
   describe('setRating', () => {

@@ -3854,7 +3854,7 @@
     "key_reserved": "Diese Taste ist reserviert",
     "stack": "Ausgewählte Fotos stapeln (nur mit Bearbeitungsrechten)",
     "quick_stack": "Auswahl schnell stapeln (vorhandene Stapel öffnen den Editor)",
-    "undo": "Rückgängig (die Aktion der Rückgängig-Leiste, sonst die letzte Änderung im Verlauf)",
+    "undo": "Rückgängig (die Aktion der Rückgängig-Leiste oder eine Aussortier-Entscheidung im Countdown, sonst die letzte Änderung im Verlauf)",
     "redo": "Die zuletzt aus dem Verlauf rückgängig gemachte Änderung wiederherstellen",
     "unassigned": "Nicht zugewiesen",
     "stack_hint": "Fotos stapeln ({key})",

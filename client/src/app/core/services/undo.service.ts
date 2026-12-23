@@ -43,7 +43,12 @@ export class UndoService {
   private pendingCommit: (() => Promise<void>) | null = null;
   /** The Undo snackbar on screen, or null once it is dismissed or replaced. */
   private showing: MatSnackBarRef<TextOnlySnackBar> | null = null;
-  /** Deferred commits and Undo reversals whose requests have not settled yet. */
+  /** What Ctrl/Cmd+Z takes back without the history, oldest first: the snackbar
+   *  on screen and the actions counting down before they are saved. */
+  private readonly offers = new Set<() => void>();
+  private readonly pressSnackbar = () => { this.showing?.dismissWithAction(); };
+  /** Writes on their way to the server: deferred commits, Undo reversals and
+   *  whatever `track()` was given. */
   private readonly inFlight = new Set<Promise<unknown>>();
   private historyStep: HistoryStep | null = null;
 
@@ -57,30 +62,46 @@ export class UndoService {
     inject(DestroyRef).onDestroy(() => document.removeEventListener('keydown', onKey, true));
   }
 
-  /** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing, and otherwise
-   *  hands the key to the history step; Ctrl/Cmd+Shift+Z always goes to it. A text
-   *  field keeps its own undo, and an open dialog or bottom sheet keeps the keys;
-   *  the darkroom, a modal marked `data-undo-surface`, does not. */
+  /** Ctrl/Cmd+Z takes back the newest of the Undo snackbar on screen and the
+   *  actions counting down, and otherwise hands the key to the history step;
+   *  Ctrl/Cmd+Shift+Z always goes to it. A text field keeps its own undo, and an
+   *  open dialog or bottom sheet keeps the keys; the darkroom, a modal marked
+   *  `data-undo-surface`, does not. */
   private onUndoKey(event: KeyboardEvent): void {
     const undo = isUndoChord(event);
     if (!(undo || isRedoChord(event)) || isImeOrRepeat(event) || isUndoContextBlocked(event)) return;
-    if (undo && this.undoShowing()) { event.preventDefault(); return; }
+    const newest = undo ? [...this.offers].at(-1) : undefined;
+    if (newest) { event.preventDefault(); newest(); return; }
     if (this.historyStep?.(undo ? 'undo' : 'redo')) event.preventDefault();
   }
 
-  /** Installs the handler for the keys the snackbar does not take (HistoryUndoService). */
+  /** Installs the handler for the keys no offer takes (HistoryUndoService). */
   setHistoryStep(step: HistoryStep | null): void { this.historyStep = step; }
 
-  /** Whether an Undo snackbar is on screen: an action was just taken, and
-   *  its Undo (not the history's) is the one Ctrl/Cmd+Z presses. */
+  /** Whether an Undo snackbar is on screen. */
   isShowing(): boolean { return this.showing !== null; }
 
-  /** Presses Undo on the snackbar on screen. False when none is showing. */
-  undoShowing(): boolean {
-    const ref = this.showing;
-    if (!ref) return false;
-    ref.dismissWithAction();
-    return true;
+  /** Whether an action was just taken that Ctrl/Cmd+Z takes back itself, not
+   *  through the history: a snackbar on screen or an action counting down. */
+  isOffering(): boolean { return this.offers.size > 0; }
+
+  /** Makes `takeBack` what the next Ctrl/Cmd+Z runs, for an action that counts
+   *  down before it is saved. The returned function withdraws it; call it once
+   *  the action is saved or cancelled. */
+  offer(takeBack: () => void): () => void {
+    const run = () => {
+      takeBack();
+      // The countdown may be off screen (the darkroom has moved on), so say it is undone.
+      if (!this.showing) this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 });
+    };
+    this.offers.add(run);
+    return () => { this.offers.delete(run); };
+  }
+
+  private setShowing(ref: MatSnackBarRef<TextOnlySnackBar> | null): void {
+    this.showing = ref;
+    this.offers.delete(this.pressSnackbar);
+    if (ref) this.offers.add(this.pressSnackbar);
   }
 
   register(cmd: UndoableCommand): void {
@@ -98,13 +119,13 @@ export class UndoService {
       this.i18n.t(I18N.undo.action),
       { duration: cmd.durationMs ?? 7000 },
     );
-    this.showing = ref;
+    this.setShowing(ref);
 
     let undone = false;
     ref.onAction().subscribe(() => {
       undone = true;
       // The bar stays on screen through its exit animation: a second Ctrl+Z must not undo again.
-      if (this.showing === ref) this.showing = null;
+      if (this.showing === ref) this.setShowing(null);
       if (this.pendingCommit === cmd.commit) this.pendingCommit = null;
       this.track(cmd.undo())
         .then(() => this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 }))
@@ -112,7 +133,7 @@ export class UndoService {
     });
 
     ref.afterDismissed().subscribe(() => {
-      if (this.showing === ref) this.showing = null;
+      if (this.showing === ref) this.setShowing(null);
       if (!undone && cmd.commit && this.pendingCommit === cmd.commit) {
         this.pendingCommit = null;
         void this.track(cmd.commit()).catch(() => {
@@ -141,15 +162,23 @@ export class UndoService {
     }
   }
 
-  /** Commits any pending deferred command, then waits until every commit and
-   *  Undo reversal already sent has settled, so the server's history holds them.
-   *  A key press asked for it, so a commit that fails is reported. */
-  async settle(): Promise<void> {
-    await this.flushPending({ silent: false });
-    while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
+  /** Commits any pending deferred command, then waits until every write already
+   *  sent has settled, so the server's history holds them. Resolves false when
+   *  one of them failed. A key press asked for it, so a commit that fails is
+   *  reported. */
+  async settle(): Promise<boolean> {
+    void this.flushPending({ silent: false });
+    let saved = true;
+    while (this.inFlight.size) {
+      const results = await Promise.allSettled([...this.inFlight]);
+      if (results.some(result => result.status === 'rejected')) saved = false;
+    }
+    return saved;
   }
 
-  private track<T>(work: Promise<T>): Promise<T> {
+  /** Makes `settle()` wait for `work`, a write the history records. Returns
+   *  `work` itself, so the caller handles its result and its failure as before. */
+  track<T>(work: Promise<T>): Promise<T> {
     this.inFlight.add(work);
     const forget = () => { this.inFlight.delete(work); };
     work.then(forget, forget);

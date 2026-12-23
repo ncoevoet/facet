@@ -14,6 +14,7 @@ import { PersonAssignmentHistoryService } from '../../core/services/person-assig
 import { AuthService } from '../../core/services/auth.service';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { AssistantChangesService } from '../../core/agent/assistant-changes.service';
 import { UserActivityJournal, UserActivityKind, activityName } from '../../core/agent/user-activity-journal.service';
 import { Photo, KeeperHint, normalisePhotoFlags, normalisePhotoFlagsAll } from '../../shared/models/photo.model';
@@ -366,6 +367,8 @@ export class GalleryStore {
   private route = inject(ActivatedRoute);
   private snackBar = inject(MatSnackBar);
   private i18n = inject(I18nService);
+  /** Ctrl/Cmd+Z waits for the review writes tracked here before it reads the history. */
+  private readonly undo = inject(UndoService);
   private assistantChanges = inject(AssistantChangesService);
   private journal = inject(UserActivityJournal);
 
@@ -2459,7 +2462,7 @@ export class GalleryStore {
     this.patchPhoto(photoPath, { star_rating: rating || null });
     try {
       try {
-        await firstValueFrom(this.api.post('/photo/set_rating', { photo_path: photoPath, rating }));
+        await this.undo.track(firstValueFrom(this.api.post('/photo/set_rating', { photo_path: photoPath, rating })));
       } catch {
         if (sameOwner()) {
           if (isOrigin()) this.revertSnapshot(snap);
@@ -2513,9 +2516,9 @@ export class GalleryStore {
         is_rejected: next ? false : prev.is_rejected,
       });
       try {
-        const res = await firstValueFrom(
+        const res = await this.undo.track(firstValueFrom(
           this.api.post<{ is_favorite: boolean }>('/photo/toggle_favorite', { photo_path: photoPath }),
-        );
+        ));
         // The write landed: only another principal's view must not see it.
         if (!sameOwner()) return;
         this.patchPhoto(photoPath, {
@@ -2561,9 +2564,9 @@ export class GalleryStore {
         star_rating: next ? null : prev.star_rating,
       });
       try {
-        const res = await firstValueFrom(
+        const res = await this.undo.track(firstValueFrom(
           this.api.post<{ is_rejected: boolean; star_rating: number | null }>('/photo/toggle_rejected', { photo_path: photoPath }),
-        );
+        ));
         // The write landed: only another principal's view must not see it.
         if (!sameOwner()) return false;
         this.patchPhoto(photoPath, {
@@ -2681,9 +2684,9 @@ export class GalleryStore {
       }
       const chunk = body['photo_paths'] as string[] | undefined;
       try {
-        const res = await firstValueFrom(
+        const res = await this.undo.track(firstValueFrom(
           this.api.post<{ count?: number; logical_asset_ids?: string[]; logical_member_paths?: string[] }>(endpoint, { ...body, ...extraBody }),
-        );
+        ));
         logicalTouched ||= !!res?.logical_asset_ids?.length;
         for (const path of res?.logical_member_paths ?? []) {
           coveredMembers.add(path);

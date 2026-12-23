@@ -815,7 +815,8 @@ def test_logical_history_http_capture_list_and_revert_never_exposes_internal_sta
         {'star_rating': rating, 'is_favorite': 0, 'is_rejected': 0, 'is_kept': 1} for rating in (5, 4))
     assert 'input_token' not in response.text and 'override_before' not in response.text
     restored = edition_client.post(f"/api/organization_history/{entry['id']}/revert")
-    assert restored.status_code == 200 and restored.json()['changed'] == 1
+    # The path the list shows for the group, so a client can refresh it.
+    assert restored.status_code == 200 and restored.json() == {'changed': 1, 'paths': [change['path']]}
     current = edition_client.get('/api/logical_assets/review', params={'asset_id': key}).json()
     assert current['values']['star_rating'] == 5 and current['origins']['star_rating'] == 'file'
     assert edition_client.post(f"/api/organization_history/{entry['id']}/revert").status_code == 409
@@ -866,7 +867,7 @@ def test_mixed_batch_history_restores_both_authorities_or_neither(edition_client
     restored = edition_client.post(f"/api/organization_history/{entry['id']}/revert")
     assert restored.status_code == (409 if conflict else 200), restored.text
     if not conflict:
-        assert restored.json()['changed'] == 2
+        assert restored.json() == {'changed': 2, 'paths': [change['path'] for change in entry['changes']]}
     state = edition_client.get('/api/logical_assets/review', params={'asset_id': key}).json()
     assert state['values']['star_rating'] == (3 if conflict == 'logical' else 4 if conflict else 0 if multi_user else 5)
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:

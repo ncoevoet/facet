@@ -30,3 +30,4 @@ class OrganizationHistory(BaseModel):
 
 class OrganizationRevert(BaseModel):
     changed: int
+    paths: list[str] = Field(description='The restored photos; a visible member for each grouped photo.')

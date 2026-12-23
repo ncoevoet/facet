@@ -9392,6 +9392,11 @@ export interface components {
         OrganizationRevert: {
             /** Changed */
             changed: number;
+            /**
+             * Paths
+             * @description The restored photos; a visible member for each grouped photo.
+             */
+            paths: string[];
         };
         /** OverrideCategoryBody */
         OverrideCategoryBody: {

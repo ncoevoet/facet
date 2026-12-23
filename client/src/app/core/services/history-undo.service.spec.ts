@@ -5,20 +5,20 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { Subject } from 'rxjs';
-import type { components } from '../api/schema';
 import { HistoryUndoService, historyRedoTarget, historyUndoTarget } from './history-undo.service';
 import { UndoService } from './undo.service';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
+import type { OrganizationEntry, OrganizationRevert } from './organization-history';
 import { PhotoStackService } from './photo-stack.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
 
-type Entry = components['schemas']['OrganizationEntry'];
-
-const entry = (id: number, overrides: Partial<Entry> = {}): Entry => ({
+const entry = (id: number, overrides: Partial<OrganizationEntry> = {}): OrganizationEntry => ({
   id, kind: 'review', created_at: '2026-11-11T10:00:00Z', part: 1, parts: 1, reverted: false, superseded: false,
   origin: 'action', photos: 1, changes: [{ path: `/p/${id}.jpg`, before: [0, 0, 0, 0], after: [0, 0, 0, 1], revision: id }], ...overrides,
 });
+
+const restored = (...paths: string[]): OrganizationRevert => ({ changed: paths.length, paths });
 
 /** Lets every pending microtask (and the HTTP fake's handlers) run. */
 const settle = () => new Promise<void>(resolve => setTimeout(resolve));
@@ -44,6 +44,13 @@ describe('history undo/redo targets', () => {
     expect(historyRedoTarget([entry(7), entry(6, { origin: 'undo' }), entry(5, { reverted: true })])).toBeNull();
   });
 
+  it('passes over superseded entries, which the server always refuses', () => {
+    expect(historyUndoTarget([entry(3, { superseded: true }), entry(2)])?.id).toBe(2);
+    expect(historyRedoTarget([entry(6, { origin: 'undo', superseded: true }), entry(5, { origin: 'undo' })])?.id).toBe(5);
+    // A superseded action is still a newer action: it ends the redo chain.
+    expect(historyRedoTarget([entry(7, { superseded: true }), entry(6, { origin: 'undo' })])).toBeNull();
+  });
+
   it('finds nothing in an empty or fully reverted history', () => {
     expect(historyUndoTarget([])).toBeNull();
     expect(historyRedoTarget([])).toBeNull();
@@ -66,7 +73,7 @@ describe('HistoryUndoService', () => {
     target.dispatchEvent(event);
     return event;
   };
-  const expectList = () => http.expectOne(r => r.method === 'GET' && r.url === '/api/organization_history');
+  const expectList = () => http.expectOne(r => r.method === 'GET' && r.url === '/api/organization_history' && r.params.get('max_changes') === '1');
   const expectRevert = (id: number) => http.expectOne(r => r.method === 'POST' && r.url === `/api/organization_history/${id}/revert`);
 
   beforeEach(() => {
@@ -101,8 +108,7 @@ describe('HistoryUndoService', () => {
   });
 
   afterEach(() => {
-    http.verify();
-    TestBed.resetTestingModule();
+    try { http.verify(); } finally { TestBed.resetTestingModule(); }
   });
 
   it('Ctrl+Z with no snackbar reverts the newest action, then refreshes the gallery and open views', async () => {
@@ -111,17 +117,18 @@ describe('HistoryUndoService', () => {
     const event = press({ ctrlKey: true });
     expect(event.defaultPrevented).toBe(true);
     await settle();
-    const target = entry(8, { kind: 'gps', changes: [{ path: '/a.jpg', before: [1, 2, 0], after: [3, 4, 1], revision: 9 }] });
+    // The list carries one change of the batch; the count and the paths of the others come from elsewhere.
+    const target = entry(8, { kind: 'gps', photos: 2, changes: [{ path: '/a.jpg', before: [1, 2, 0], after: [3, 4, 1], revision: 9 }] });
     expectList().flush({ entries: [entry(9, { origin: 'undo' }), target, entry(7)] });
     await settle();
     const revert = expectRevert(8);
     expect(revert.request.body).toEqual({});
-    revert.flush({ changed: 1 });
+    revert.flush(restored('/a.jpg', '/b.jpg'));
     await settle();
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
     expect(store.notifyOrganizationRestored).toHaveBeenCalledTimes(1);
-    expect(paths).toEqual([['/a.jpg']]);
-    expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.gps","count":1}']);
+    expect(paths).toEqual([['/a.jpg', '/b.jpg']]);
+    expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.gps","count":2}']);
   });
 
   it('Ctrl+Shift+Z redoes the newest undo', async () => {
@@ -129,7 +136,7 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [entry(12, { origin: 'undo' }), entry(11, { reverted: true })] });
     await settle();
-    expectRevert(12).flush({ changed: 1 });
+    expectRevert(12).flush(restored('/a.jpg'));
     await settle();
     expect(messages).toEqual(['undo.history_redone {"kind":"organization_history.review","count":1}']);
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
@@ -149,8 +156,92 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [entry(3)] });
     await settle();
-    expectRevert(3).flush({ changed: 1 });
+    expectRevert(3).flush(restored('/a.jpg'));
     await settle();
+  });
+
+  it('waits for a review write still on its way before reading the history', async () => {
+    let finish!: () => void;
+    void undo.track(new Promise<void>(resolve => { finish = resolve; }));
+    press({ ctrlKey: true });
+    await settle();
+    http.expectNone(() => true);
+    finish();
+    await settle();
+    expectList().flush({ entries: [entry(4), entry(3)] });
+    await settle();
+    expectRevert(4).flush(restored('/a.jpg'));
+    await settle();
+  });
+
+  it('undoes no older change when the write it waited for failed', async () => {
+    let fail!: (error: Error) => void;
+    const write = undo.track(new Promise<void>((_, reject) => { fail = reject; }));
+    write.catch(() => undefined);
+    press({ ctrlKey: true });
+    await settle();
+    fail(new Error('refused'));
+    await settle();
+    http.expectNone(() => true);
+    // The writer reported its own failure; the next press reads the history again.
+    expect(messages).toEqual([]);
+    press({ ctrlKey: true });
+    await settle();
+    expectList().flush({ entries: [] });
+    await settle();
+  });
+
+  it('cancels an action counting down instead of reverting the history, and does not redo over it', async () => {
+    const cancel = vi.fn(() => { withdraw(); });
+    const withdraw = undo.offer(cancel);
+    expect(press({ ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(press({ ctrlKey: true }).defaultPrevented).toBe(true);
+    await settle();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    http.expectNone(() => true);
+    expect(messages).toEqual(['undo.restored']);
+  });
+
+  it.each([[409, 'conflict'], [404, 'unavailable']])('passes over an entry the server refused with %i on the next press', async (status, message) => {
+    for (const next of [5, 4]) {
+      press({ ctrlKey: true });
+      await settle();
+      // The change that got in the way is not in the history, so #5 is never listed as superseded.
+      expectList().flush({ entries: [entry(5), entry(4)] });
+      await settle();
+      const revert = expectRevert(next);
+      if (next === 5) revert.flush({ detail: 'refused' }, { status, statusText: 'Refused' });
+      else revert.flush(restored('/p/4.jpg'));
+      await settle();
+    }
+    expect(messages).toEqual([`organization_history.${message}`, 'undo.history_undone {"kind":"organization_history.review","count":1}']);
+  });
+
+  it('retries an entry whose revert failed for another reason', async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      press({ ctrlKey: true });
+      await settle();
+      expectList().flush({ entries: [entry(5), entry(4)] });
+      await settle();
+      expectRevert(5).flush({}, { status: 503, statusText: 'Unavailable' });
+      await settle();
+    }
+    expect(messages).toEqual(['organization_history.error', 'organization_history.error']);
+  });
+
+  it('does not replace an Undo bar opened while the revert was in flight', async () => {
+    const commit = vi.fn(() => Promise.resolve());
+    press({ ctrlKey: true });
+    await settle();
+    expectList().flush({ entries: [entry(2)] });
+    await settle();
+    undo.register({ labelKey: 'x', commit, undo: () => Promise.resolve() });
+    expectRevert(2).flush(restored('/p/2.jpg'));
+    await settle();
+    expect(store.refreshPaths).toHaveBeenCalledWith(null);
+    // Any other snackbar would close this one, which commits its action and takes its Undo away.
+    expect(messages).toEqual(['x']);
+    expect(commit).not.toHaveBeenCalled();
   });
 
   it('shows a 409 as "photos changed since", not as an error, and refreshes nothing', async () => {
@@ -205,7 +296,7 @@ describe('HistoryUndoService', () => {
     expect(redo.defaultPrevented).toBe(true);
     await settle();
     http.expectNone('/api/organization_history');
-    first.flush({ changed: 1 });
+    first.flush(restored('/a.jpg'));
     await settle();
     expect(messages).toHaveLength(1);
     // Once it settled, the next press works again.
@@ -213,7 +304,7 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [entry(13, { origin: 'undo' }), entry(2, { reverted: true }), entry(1)] });
     await settle();
-    expectRevert(1).flush({ changed: 1 });
+    expectRevert(1).flush(restored('/a.jpg'));
     await settle();
   });
 
@@ -311,7 +402,7 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [entry(20, { kind: 'stack' })] });
     await settle();
-    expectRevert(20).flush({ changed: 2 });
+    expectRevert(20).flush(restored('/a.jpg', '/b.jpg'));
     await settle();
     expect(stacks.revision()).toBe(before + 1);
   });
@@ -321,7 +412,7 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [entry(31, { part: 2, parts: 2 }), entry(30, { part: 1, parts: 2 })] });
     await settle();
-    expectRevert(31).flush({ changed: 1 });
+    expectRevert(31).flush(restored('/a.jpg'));
     await settle();
     expect(messages[0]).toContain('organization_history.part {"part":2,"parts":2,"count":1}');
   });
@@ -333,7 +424,7 @@ describe('HistoryUndoService', () => {
     await settle();
     const revert = expectRevert(2);
     identity.set('2|bob');
-    revert.flush({ changed: 1 });
+    revert.flush(restored('/a.jpg'));
     await settle();
     expect(store.refreshPaths).not.toHaveBeenCalled();
     expect(messages).toEqual([]);

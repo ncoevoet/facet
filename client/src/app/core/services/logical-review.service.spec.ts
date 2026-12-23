@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
+import { UndoService } from './undo.service';
 import { LogicalReviewService, LogicalReviewState, LogicalReviewWriteError } from './logical-review.service';
 
 const state: LogicalReviewState = {
@@ -32,6 +33,18 @@ describe('LogicalReviewService', () => {
       asset_id: 'asset', group_revision: 1, revision: 0, input_token: 'snapshot',
       patch: { is_rejected: 1, is_kept: 0, star_rating: 0, is_favorite: 0 },
     });
+  });
+
+  it('makes Ctrl/Cmd+Z wait for a review still on its way', async () => {
+    const pending = new Subject<LogicalReviewState>(); post.mockReturnValue(pending);
+    const save = service.save(state, 'kept', () => true);
+    let settled = false;
+    const settling = TestBed.inject(UndoService).settle().then(() => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(settled).toBe(false);
+    pending.next(state); pending.complete();
+    await settling;
+    await save;
   });
 
   it('shares an in-flight lock across actions and representations', async () => {

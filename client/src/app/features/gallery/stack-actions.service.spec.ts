@@ -19,6 +19,7 @@ describe('StackActionsService', () => {
   let record: ReturnType<typeof vi.fn>;
   let refresh: ReturnType<typeof vi.fn>;
   let register: ReturnType<typeof vi.fn>;
+  let track: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     live = signal(true);
@@ -31,13 +32,13 @@ describe('StackActionsService', () => {
       create: vi.fn(() => of({ stack: null, undo: { entry_id: 3 } })),
       revert: vi.fn(() => of({})),
     };
-    record = vi.fn(); refresh = vi.fn(async () => undefined); register = vi.fn();
+    record = vi.fn(); refresh = vi.fn(async () => undefined); register = vi.fn(); track = vi.fn(<T>(work: Promise<T>) => work);
     TestBed.configureTestingModule({
       providers: [provideRouter([]),
         { provide: PhotoStackService, useValue: stacks },
         { provide: UserActivityJournal, useValue: { record } },
         { provide: GalleryStore, useValue: { refreshPaths: refresh } },
-        { provide: UndoService, useValue: { register } },
+        { provide: UndoService, useValue: { register, track } },
         { provide: AuthService, useValue: { isEdition: () => edition() } },
       ],
     });
@@ -62,6 +63,12 @@ describe('StackActionsService', () => {
     live.set(false);
     await expect((register.mock.calls[0][0] as UndoableCommand).undo()).rejects.toThrow();
     expect(stacks.revert).not.toHaveBeenCalled();
+  });
+
+  it('makes Ctrl/Cmd+Z wait for the stack write', async () => {
+    const creating = TestBed.inject(StackActionsService).create(['/a', '/b'], '/b');
+    expect(track).toHaveBeenCalledTimes(1);
+    await creating;
   });
 
   it('offers no Undo when the server reports none', async () => {

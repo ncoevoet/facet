@@ -3854,7 +3854,7 @@
     "key_reserved": "Cette touche est réservée",
     "stack": "Empiler les photos sélectionnées (édition uniquement)",
     "quick_stack": "Empiler rapidement la sélection (les piles existantes ouvrent l’éditeur)",
-    "undo": "Annuler (l’action de la barre Annuler, sinon la dernière modification de l’historique)",
+    "undo": "Annuler (l’action de la barre Annuler ou une décision de tri dont le compte à rebours est en cours, sinon la dernière modification de l’historique)",
     "redo": "Rétablir la dernière modification annulée depuis l’historique",
     "unassigned": "Non attribué",
     "stack_hint": "Empiler les photos ({key})",

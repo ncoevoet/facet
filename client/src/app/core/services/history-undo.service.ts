@@ -1,44 +1,43 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, Observable, Subject } from 'rxjs';
-import type { components } from '../api/schema';
 import { I18N } from '../i18n/keys';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
+import { type OrganizationEntry, type OrganizationHistory, type OrganizationRevert, REVERT_ERROR_BY_STATUS } from './organization-history';
 import { PhotoStackService } from './photo-stack.service';
 import { UndoService } from './undo.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
 
-type Entry = components['schemas']['OrganizationEntry'];
-type History = components['schemas']['OrganizationHistory'];
-type Revert = components['schemas']['OrganizationRevert'];
 export type HistoryDirection = 'undo' | 'redo';
 
 /** The entry Ctrl/Cmd+Z reverts, from `GET /api/organization_history` (newest
  *  first): the newest one not yet reverted that is not itself an undo. A redo
- *  counts as an action, so undoing after a redo undoes it again. */
-export function historyUndoTarget(entries: readonly Entry[]): Entry | null {
-  return entries.find(entry => !entry.reverted && entry.origin !== 'undo') ?? null;
+ *  counts as an action, so undoing after a redo undoes it again. A superseded
+ *  entry is passed over: the server always refuses it, so it would hold every
+ *  later press. */
+export function historyUndoTarget(entries: readonly OrganizationEntry[]): OrganizationEntry | null {
+  return entries.find(entry => !entry.reverted && !entry.superseded && entry.origin !== 'undo') ?? null;
 }
 
-/** The entry Ctrl/Cmd+Shift+Z reverts: the newest undo not yet reverted. A
- *  revert records the state it replaced, so reverting an undo entry re-applies
- *  the change it undid. A new action ends the redo chain, as in any editor:
- *  an undo older than the newest action is never redone. */
-export function historyRedoTarget(entries: readonly Entry[]): Entry | null {
+/** The entry Ctrl/Cmd+Shift+Z reverts: the newest undo not yet reverted, nor
+ *  superseded. A revert records the state it replaced, so reverting an undo
+ *  entry re-applies the change it undid. A new action ends the redo chain, as in
+ *  any editor: an undo older than the newest action is never redone. */
+export function historyRedoTarget(entries: readonly OrganizationEntry[]): OrganizationEntry | null {
   for (const entry of entries) {
     if (entry.origin === 'action') return null;
-    if (entry.origin === 'undo' && !entry.reverted) return entry;
+    if (entry.origin === 'undo' && !entry.reverted && !entry.superseded) return entry;
   }
   return null;
 }
 
 /**
  * The history half of Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (#476). UndoService owns
- * the keys and their context guards, presses the snackbar's Undo while one is
- * showing, and hands every other press here. Reverting needs editing rights, so
- * in read-only mode the keys are left alone.
+ * the keys and their context guards, takes back what its snackbar or a countdown
+ * still offers, and hands every other press here. Reverting needs editing
+ * rights, so in read-only mode the keys are left alone.
  */
 @Injectable({ providedIn: 'root' })
 export class HistoryUndoService {
@@ -53,10 +52,13 @@ export class HistoryUndoService {
   /** The photo paths of each revert this service applied, for views that keep their own copy. */
   readonly reverted$: Observable<string[]> = this.revertedSubject.asObservable();
   private running: Promise<void> | null = null;
+  /** Entries the server refused this session. Something the history does not
+   *  record changed their photos, so the list never marks them as superseded. */
+  private readonly refused = new Set<number>();
   private readonly destroyRef = inject(DestroyRef);
   private connected = false;
 
-  /** Hands UndoService the keys its snackbar does not take. The app shell calls
+  /** Hands UndoService the keys it does not take itself. The app shell calls
    *  this once; views that only read `reverted$` inject the service without it. */
   connect(): void {
     if (this.connected) return;
@@ -67,9 +69,9 @@ export class HistoryUndoService {
 
   private onKey(direction: HistoryDirection): boolean {
     if (!this.auth.isEdition()) return false;
-    // An Undo snackbar means an action was just taken, which ends the redo chain.
+    // An Undo still offered means an action was just taken, which ends the redo chain.
     // Doing nothing here also leaves its deferred commit and its Undo alone.
-    if (direction === 'redo' && this.undo.isShowing()) return false;
+    if (direction === 'redo' && this.undo.isOffering()) return false;
     void this.step(direction);
     return true;
   }
@@ -85,34 +87,37 @@ export class HistoryUndoService {
     const owner = this.auth.identity();
     const current = () => this.auth.identity() === owner && this.auth.isEdition();
     if (!current()) return;
+    let target: OrganizationEntry | null = null;
     try {
-      // A deferred commit, or an Undo reversal still on the wire, must reach the history before it is read.
-      await this.undo.settle();
+      // A write still on its way must reach the history before it is read. One that failed has
+      // told the user so: there is nothing of it to undo, and an older change is not what was asked.
+      if (!await this.undo.settle() || !current()) return;
+      // Picking the entry needs none of its changes, and a batch lists up to 1000 of them.
+      const history = await firstValueFrom(this.api.get<OrganizationHistory>('/organization_history', { max_changes: 1 }));
       if (!current()) return;
-      const { entries } = await firstValueFrom(this.api.get<History>('/organization_history'));
-      if (!current()) return;
-      const target = direction === 'undo' ? historyUndoTarget(entries) : historyRedoTarget(entries);
+      const entries = history.entries.map(entry => this.refused.has(entry.id) ? { ...entry, superseded: true } : entry);
+      target = direction === 'undo' ? historyUndoTarget(entries) : historyRedoTarget(entries);
       if (!target) {
         this.say(this.i18n.t(direction === 'undo' ? I18N.undo.history_nothing_to_undo : I18N.undo.history_nothing_to_redo));
         return;
       }
       const path = `/organization_history/${target.id}/revert`;
       // A stack revert goes through PhotoStackService so open stack views reload.
-      await firstValueFrom(target.kind === 'stack' ? this.stacks.revert(target.id) : this.api.post<Revert>(path, {}));
+      const { paths } = await firstValueFrom(target.kind === 'stack' ? this.stacks.revert(target.id) : this.api.post<OrganizationRevert>(path, {}));
       if (!current()) return;
       void this.store.refreshPaths(null);
       this.store.notifyOrganizationRestored();
-      this.revertedSubject.next(target.changes.map(change => change.path));
-      const params = { kind: this.i18n.t(I18N.organization_history[target.kind]), count: target.changes.length };
+      this.revertedSubject.next(paths);
+      const params = { kind: this.i18n.t(I18N.organization_history[target.kind]), count: target.photos };
       const done = this.i18n.t(direction === 'undo' ? I18N.undo.history_undone : I18N.undo.history_redone, params);
       this.say(target.parts > 1
-        ? `${done} · ${this.i18n.t(I18N.organization_history.part, { part: target.part, parts: target.parts, count: target.changes.length })}`
+        ? `${done} · ${this.i18n.t(I18N.organization_history.part, { part: target.part, parts: target.parts, count: target.photos })}`
         : done);
     } catch (failure) {
       if (!current()) return;
-      const status = (failure as { status?: number }).status;
-      this.say(this.i18n.t(status === 409 ? I18N.organization_history.conflict
-        : status === 404 ? I18N.organization_history.unavailable : I18N.organization_history.error));
+      const refusal = REVERT_ERROR_BY_STATUS[(failure as { status?: number }).status ?? 0];
+      if (refusal && target) this.refused.add(target.id);
+      this.say(this.i18n.t(I18N.organization_history[refusal ?? 'error']));
     }
   }
 

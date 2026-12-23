@@ -29,11 +29,12 @@ export const SHORTCUT_REGISTRY = [
 
 export type ShortcutActionId = (typeof SHORTCUT_REGISTRY)[number]['id'];
 
-/** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing, and otherwise
- *  reverts the newest history entry that is not yet reverted (UndoService,
- *  HistoryUndoService). Fixed, not remappable: the keymap dialog maps only
- *  unmodified keys and every remappable handler stands down while Ctrl/Cmd is
- *  held, so neither chord can collide with a remapped key on any page. */
+/** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing, or cancels a
+ *  culling decision still counting down, and otherwise reverts the newest
+ *  history entry that is not yet reverted (UndoService, HistoryUndoService).
+ *  Fixed, not remappable: the keymap dialog maps only unmodified keys and every
+ *  remappable handler stands down while Ctrl/Cmd is held, so neither chord can
+ *  collide with a remapped key on any page. */
 export const UNDO_SHORTCUT_ROW = { keys: ['⌘/Ctrl', 'Z'], labelKey: I18N.shortcuts.undo };
 
 /** Ctrl/Cmd+Shift+Z re-applies the newest change undone from the history. Listed

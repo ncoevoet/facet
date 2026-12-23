@@ -13,7 +13,7 @@ from api.db_helpers import (
     after_commit, get_visibility_clause, is_locked_error, record_label_origin, retry_on_locked,
 )
 from api.models.organization_history import OrganizationHistory, OrganizationRevert
-from db.organization_history import FIELDS, record, revert_chain_holds, revert_origin, snapshot
+from db.organization_history import FIELDS, RestorableWalk, can_restore, record, revert_origin, snapshot
 from db import stacks
 from db.maintenance import evict_derived_stats_cache
 from api.routers.stacks import stack_owner
@@ -78,22 +78,11 @@ def list_history(
     with get_db() as conn, conn:
         conn.execute('BEGIN')
         entries = []
-        # Rows arrive newest first, so `newer` holds what later entries of the same
-        # kind and scope (the pair `_revert` snapshots by) already touched, with the
-        # entry each one restored (if a revert) and whether it was itself reverted.
-        newer: dict[tuple[str, str], list[tuple[set[str], Optional[int], bool]]] = {}
+        walk = RestorableWalk()
         for row in conn.execute("SELECT * FROM organization_history WHERE (owner=? AND kind!='stack') OR (owner=? AND kind='stack') ORDER BY id DESC LIMIT 50", (user.user_id or '', stack_owner(user.user_id))):
             changes = json.loads(row['payload'])
-            touched = {change.get('path') or f"asset:{change.get('asset_id')}" for change in changes}
-            seen = newer.setdefault((row['kind'], row['scope']), [])
-            # A later entry that was reverted, or a revert of an entry later than this
-            # one, cancels out: undoing B after A leaves A restorable (revert_chain_holds).
-            # Grouped-photo reviews keep the exact check, so any later entry supersedes them.
-            chained = row['kind'] != 'logical_review'
-            superseded = any(not paths.isdisjoint(touched)
-                             and not (chained and (reverted or (reverts is not None and reverts > row['id'])))
-                             for paths, reverts, reverted in seen)
-            seen.append((touched, row['reverts'], bool(row['reverted'])))
+            # Before the visibility checks below: a hidden entry supersedes older ones too.
+            superseded = not walk.restorable(row, changes)
             if row['kind'] == 'logical_review':
                 context = _logical_context(conn, user, row, changes)
                 if context is None:
@@ -107,7 +96,7 @@ def list_history(
 
 @router.post('/api/organization_history/{entry_id}/revert', response_model=OrganizationRevert)
 @retry_on_locked()
-def revert_history(entry_id: int, response: Response, user: CurrentUser = Depends(require_edition)) -> dict[str, int]:
+def revert_history(entry_id: int, response: Response, user: CurrentUser = Depends(require_edition)) -> dict[str, Any]:
     response.headers['Cache-Control'] = 'no-store'
     try:
         return _revert(entry_id, user)
@@ -118,7 +107,7 @@ def revert_history(entry_id: int, response: Response, user: CurrentUser = Depend
         raise HTTPException(500, 'Could not restore history', headers={'Cache-Control': 'no-store'}) from exc
 
 
-def _revert(entry_id: int, user: CurrentUser) -> dict[str, int]:
+def _revert(entry_id: int, user: CurrentUser) -> dict[str, Any]:
     headers = {'Cache-Control': 'no-store'}
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -143,14 +132,14 @@ def _revert(entry_id: int, user: CurrentUser) -> dict[str, int]:
             evict_derived_stats_cache(conn)
             conn.commit()
             after_commit()
-            return {'changed': changed}
+            return {'changed': changed, 'paths': [change['path'] for change in context.visible_changes]}
         if not _visible(conn, user, changes):
             if entry['kind'] == 'stack':
                 raise HTTPException(409, 'Stack unavailable', headers=headers)
             raise HTTPException(404, 'History entry not available', headers=headers)
         kind, scope = entry['kind'], entry['scope']
         current = snapshot(conn, kind, scope, [change['path'] for change in changes])
-        if entry['reverted'] or not all(revert_chain_holds(conn, entry, c, current[c['path']]) for c in changes):
+        if not can_restore(conn, entry, changes, current):
             raise HTTPException(409, 'Photos changed since this action; nothing was restored', headers=headers)
         if kind == 'stack':
             try:
@@ -174,4 +163,4 @@ def _revert(entry_id: int, user: CurrentUser) -> dict[str, int]:
             record_label_origin(conn, user.is_agent_request, user.user_id, list(current))
         evict_derived_stats_cache(conn)
     after_commit()
-    return {'changed': len(changes)}
+    return {'changed': len(changes), 'paths': [change['path'] for change in changes]}

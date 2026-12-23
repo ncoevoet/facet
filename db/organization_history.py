@@ -20,6 +20,7 @@ MAX_ENTRIES = 50
 # state it replaced as a new entry, so reverting an action records an 'undo' and
 # reverting an 'undo' records a 'redo' (which a later undo treats like an action).
 ORIGINS = ('action', 'undo', 'redo')
+_ORIGIN_COLUMN = f"origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN {ORIGINS})"
 MAX_PHOTOS = 1000
 MAX_BYTES = 1024 * 1024
 
@@ -55,17 +56,17 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if not conn.execute('SELECT 1 FROM organization_clock').fetchone():
         conn.execute('INSERT INTO organization_clock VALUES (1,0)')
     _init_revisions(conn)
-    conn.execute("""CREATE TABLE IF NOT EXISTS organization_history (
+    conn.execute(f"""CREATE TABLE IF NOT EXISTS organization_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, kind TEXT NOT NULL,
         scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 1048576),
         part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0,
-        origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo')),
+        {_ORIGIN_COLUMN},
         reverts INTEGER)""")
     columns = {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}
     if 'origin' not in columns:
         # Entries recorded before reverts were labelled read as actions.
-        conn.execute("ALTER TABLE organization_history ADD COLUMN origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN ('action','undo','redo'))")
+        conn.execute(f'ALTER TABLE organization_history ADD COLUMN {_ORIGIN_COLUMN}')
     if 'reverts' not in columns:
         # The id of the entry a revert restored; NULL for an action and for older reverts.
         conn.execute('ALTER TABLE organization_history ADD COLUMN reverts INTEGER')
@@ -158,7 +159,7 @@ def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
     # Whole-stack Undo must include unchanged retained members too. A stack
     # action cannot be split: each part would restore incomplete membership.
     # from_revision is the photo's revision before the edit: with revision (after it)
-    # it lets a revert chain prove nothing else wrote in between (revert_chain_holds).
+    # it lets a revert chain prove nothing else wrote in between (RestorableWalk).
     changes = [dict(path=path, before=old['values'], after=after[path]['values'], revision=after[path]['revision'],
                     from_revision=old['revision'])
                for path, old in present.items() if kind == 'stack' or old['values'] != after[path]['values']]
@@ -209,35 +210,59 @@ def store_parts(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
     return entries
 
 
-def revert_chain_holds(conn: sqlite3.Connection, entry: sqlite3.Row, change: dict[str, Any],
-                       current: dict[str, Any]) -> bool:
-    """Whether ``current`` (a photo's values and revision) is exactly the state ``change`` left,
-    once the later entries that were reverted are set aside.
+class RestorableWalk:
+    """Which history entries can still be restored, asked entry by entry, newest first.
 
     Undoing B after A writes A's after-state back, but under a new revision, so a
-    plain revision check refuses to undo A next. Walk back from the current state
-    instead: while it is the after-state of a later revert record L, step to the state
-    the entry L restored (S) started from: S's before values and its from_revision.
-    Every step matches values and revisions exactly, so any write that history did not
-    record, an external one included, breaks the chain and the revert is refused.
-    Only revert records are crossed: a later ordinary change ends the walk.
+    plain revision check would refuse to undo A next. The walk sets the undone change
+    aside instead: from the revert record it goes to the entry that was restored (B),
+    and from there to the state B started from, its before values and from_revision.
+    Values and revisions must match at every step, so a change that is still in force
+    (a redone one included) or a write that history did not record ends it.
     """
-    target = (change['after'], change['revision'])
-    token = (current['values'], current['revision'])
-    later = conn.execute(
-        'SELECT id,payload,reverts FROM organization_history WHERE owner=? AND kind=? AND scope=? AND id>? ORDER BY id DESC',
-        (entry['owner'], entry['kind'], entry['scope'], entry['id'])).fetchall()
-    changes = {row[0]: {c['path']: c for c in json.loads(row[1])} for row in later}
-    reverts = {row[0]: row[2] for row in later}
-    path = change['path']
-    for _ in range(len(later) + 1):
-        if token == target:
-            return True
-        restored = next((reverts[entry_id] for entry_id, by_path in changes.items()
-                         if reverts[entry_id] is not None and path in by_path
-                         and (by_path[path]['after'], by_path[path]['revision']) == token), None)
-        start = changes.get(restored, {}).get(path) if restored is not None else None
-        if start is None or 'from_revision' not in start:
-            return False
-        token = (start['before'], start['from_revision'])
-    return False
+
+    def __init__(self, current: dict[tuple[str, str, str], tuple[Any, Any]] | None = None) -> None:
+        # Per photo, the (values, revision) an older entry must have left to be restorable,
+        # or the id of the undone entry to reach first, or None once nothing older can be.
+        # A photo not seen yet counts as unchanged since its newest entry.
+        self._states: dict[tuple[str, str, str], Any] = dict(current or {})
+
+    def restorable(self, entry: sqlite3.Row, changes: list[dict[str, Any]]) -> bool:
+        grouped = entry['kind'] == 'logical_review'
+        holds = not entry['reverted']
+        for change in changes:
+            if grouped:
+                # Restored under an exact check: any later change refuses it, undone or not. The
+                # plain photos reviewed together with a group share their revision with 'review'.
+                key = (('logical_review', entry['scope'], change['asset_id']) if 'asset_id' in change
+                       else ('review', entry['scope'], change['path']))
+                holds = holds and key not in self._states
+                self._states[key] = None
+                continue
+            key = (entry['kind'], entry['scope'], change['path'])
+            left = (change['after'], change['revision'])
+            state = self._states.setdefault(key, left)
+            holds = holds and state == left
+            if state == left:
+                self._states[key] = entry['reverts']
+            elif state == entry['id']:
+                # Entries recorded before from_revision existed do not say where they started:
+                # None is no photo's revision, so nothing older matches.
+                self._states[key] = (change['before'], change.get('from_revision'))
+        return holds
+
+
+def can_restore(conn: sqlite3.Connection, entry: sqlite3.Row, changes: list[dict[str, Any]],
+                current: dict[str, dict[str, Any]]) -> bool:
+    """Whether ``current`` (each photo's values and revision) is what ``entry`` left,
+    once the later changes that were undone are set aside. Not for ``logical_review``."""
+    kind, scope = entry['kind'], entry['scope']
+    if entry['reverted']:
+        return False
+    if all((current[c['path']]['values'], current[c['path']]['revision']) == (c['after'], c['revision']) for c in changes):
+        return True
+    walk = RestorableWalk({(kind, scope, path): (state['values'], state['revision']) for path, state in current.items()})
+    for later in conn.execute('SELECT * FROM organization_history WHERE owner=? AND kind=? AND scope=? AND id>? ORDER BY id DESC',
+                              (entry['owner'], kind, scope, entry['id'])):
+        walk.restorable(later, json.loads(later['payload']))
+    return walk.restorable(entry, changes)

@@ -3854,7 +3854,7 @@
     "key_reserved": "Questo tasto è riservato",
     "stack": "Impila le foto selezionate (solo modifica)",
     "quick_stack": "Impila rapidamente la selezione (le pile esistenti aprono l’editor)",
-    "undo": "Annulla (l’azione della barra Annulla, altrimenti l’ultima modifica della cronologia)",
+    "undo": "Annulla (l’azione della barra Annulla o una decisione di selezione con il conto alla rovescia in corso, altrimenti l’ultima modifica della cronologia)",
     "redo": "Ripeti l’ultima modifica annullata dalla cronologia",
     "unassigned": "Non assegnato",
     "stack_hint": "Impila foto ({key})",

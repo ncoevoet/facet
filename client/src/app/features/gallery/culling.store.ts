@@ -745,7 +745,7 @@ export class CullingStore {
     () => new Set([...this.pendingCorrectionKeys(), ...this.droppedApplied()]).size);
 
   /** Active timers for passing groups (for cleanup) */
-  private readonly passTimers = new Map<string, { timeoutId: ReturnType<typeof setTimeout>; intervalId: ReturnType<typeof setInterval>; onElapsed: () => Promise<void> | void; commit: boolean; onCancel?: () => void }>();
+  private readonly passTimers = new Map<string, { timeoutId: ReturnType<typeof setTimeout>; intervalId: ReturnType<typeof setInterval>; onElapsed: () => Promise<void> | void; commit: boolean; onCancel?: () => void; withdrawUndo: () => void }>();
 
   /** Active preset id ('' = custom / none). Persisted; re-applied on open. */
   readonly selectedProfile = signal<string>(localSettings.getItem(CULL_PROFILE_KEY) ?? '');
@@ -1525,7 +1525,7 @@ export class CullingStore {
     addToSetSignal(this.touchedGroups, key);
     addToSetSignal(this.confirmedGroups, key);
     this.startCountdown(key, () => {
-      const commit = firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(group, keepPaths)))
+      const commit = this.undo.track(firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(group, keepPaths))))
         .then(() => {
           if (gen !== this.loadGenerationId) return;
           if (this.planActive()) this.plan.recordConfirm(key, keepPaths);
@@ -1558,8 +1558,8 @@ export class CullingStore {
   async confirmAllRemaining(visible: CullingGroup[]): Promise<void> {
     if (!this.cullWritesAllowed()) return;
     if (this.replanning()) return;
-    // Tracked like a single confirm's commit, so a re-plan started meanwhile waits for every batch.
-    await this.trackCommit(this.runConfirmAll(visible));
+    // Tracked like a single confirm's commit, so a re-plan or Ctrl/Cmd+Z started meanwhile waits for every batch.
+    await this.trackCommit(this.undo.track(this.runConfirmAll(visible)));
   }
 
   private trackCommit(commit: Promise<void>): Promise<void> {
@@ -1589,7 +1589,7 @@ export class CullingStore {
         const batch = toConfirm.slice(i, i + batchSize);
         await Promise.all(batch.map(g => {
           const kept = [...this.selectionsMap().get(this.groupKey(g))!];
-          return firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(g, kept)))
+          return this.undo.track(firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(g, kept))))
             .then(() => {
               if (gen === this.loadGenerationId && this.planActive()) this.plan.recordConfirm(this.groupKey(g), kept);
             });
@@ -1629,8 +1629,9 @@ export class CullingStore {
     });
   }
 
-  cancelPass(group: CullingGroup): void {
-    const key = this.groupKey(group);
+  cancelPass(group: CullingGroup): void { this.cancelCountdown(this.groupKey(group)); }
+
+  private cancelCountdown(key: string): void {
     const onCancel = this.passTimers.get(key)?.onCancel;
     this.clearPassTimer(key);
     this.unconfirmGroup(key);
@@ -1640,7 +1641,8 @@ export class CullingStore {
   /**
    * Shared 7s cooldown: a per-second countdown in passingGroups plus a one-shot
    * timer that runs onElapsed (hide for skip; commit + hide for confirm). Cancel
-   * via cancelPass before it fires fully reverts the action.
+   * via cancelPass, or Ctrl/Cmd+Z for the newest one, before it fires fully
+   * reverts the action.
    */
   private startCountdown(key: string, onElapsed: () => Promise<void> | void, commit = false, onCancel?: () => void): void {
     this.clearPassTimer(key);
@@ -1658,7 +1660,7 @@ export class CullingStore {
       this.clearPassTimer(key);
       void onElapsed();
     }, this.passCountdownSeconds * 1000);
-    this.passTimers.set(key, { timeoutId, intervalId, onElapsed, commit, onCancel });
+    this.passTimers.set(key, { timeoutId, intervalId, onElapsed, commit, onCancel, withdrawUndo: this.undo.offer(() => this.cancelCountdown(key)) });
   }
 
   private clearPassTimer(key: string): void {
@@ -1666,6 +1668,7 @@ export class CullingStore {
     if (timers) {
       clearTimeout(timers.timeoutId);
       clearInterval(timers.intervalId);
+      timers.withdrawUndo();
       this.passTimers.delete(key);
     }
     deleteMapKey(this.passingGroups, key);
@@ -1678,9 +1681,10 @@ export class CullingStore {
     // timers only hide a group, nothing to persist). Explicit cancelPass goes
     // through clearPassTimer and is unaffected — an abort still aborts.
     const pendingCommits: (() => Promise<void> | void)[] = [];
-    for (const { timeoutId, intervalId, onElapsed, commit } of this.passTimers.values()) {
+    for (const { timeoutId, intervalId, onElapsed, commit, withdrawUndo } of this.passTimers.values()) {
       clearTimeout(timeoutId);
       clearInterval(intervalId);
+      withdrawUndo();
       if (commit) pendingCommits.push(onElapsed);
     }
     this.passTimers.clear();
@@ -1696,9 +1700,10 @@ export class CullingStore {
    */
   private async flushPassTimers(): Promise<void> {
     const pending = [...this.passTimers.values()];
-    for (const { timeoutId, intervalId } of pending) {
+    for (const { timeoutId, intervalId, withdrawUndo } of pending) {
       clearTimeout(timeoutId);
       clearInterval(intervalId);
+      withdrawUndo();
     }
     this.passTimers.clear();
     this.passingGroups.set(new Map());
