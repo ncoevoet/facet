@@ -137,6 +137,14 @@ describe('photo annotations layer and panel', () => {
     expect(Number(text().getAttribute('x'))).toBeLessThan(990);
   });
 
+  // A real browser shows the flicker this prevents (the test DOM has no hit testing), so only the class is checked.
+  it('leaves the pointer to the marker, so a tooltip that moves cannot end its own hover', async () => {
+    const el: HTMLElement = (await render()).nativeElement;
+    const texts = [...el.querySelectorAll('[data-annotation] text')];
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.every((t) => t.classList.contains('pointer-events-none'))).toBe(true);
+  });
+
   it('does not check the items again when only the zoom changes', async () => {
     const fixture = await render();
     const drawn = fixture.componentInstance.state.views()[0].drawn[0];
@@ -436,6 +444,19 @@ describe('photo annotations layer and panel', () => {
         expect(labels(el)).toHaveLength(3);
         expect(document.activeElement).toBe(mark);
         expect(state.canRetry()).toBe(true);
+      } finally { el.remove(); }
+    });
+
+    it('forgets the hover and the tap of a marker the answer no longer has', async () => {
+      const { el, read, state } = await focused();
+      try {
+        state.hovered.set('sky-labels\nuranus');
+        state.tapped.set('sky-labels\nm45');
+        const done = state.retry();
+        read.next(answer([payload.items[1]]));
+        read.complete();
+        await done;
+        expect([state.hovered(), state.tapped()]).toEqual([null, 'sky-labels\nm45']);
       } finally { el.remove(); }
     });
 

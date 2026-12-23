@@ -169,6 +169,12 @@ export class PhotoAnnotationsState {
         .map((a) => ({ ...a, payload: { ...a.payload, items: a.payload.items.filter(isDrawableItem) } }));
       const settings: Record<string, AnnotationSettings> = {};
       for (const a of list) settings[a.source] = readAnnotationSettings(a.source, a.payload);
+      // A marker that is gone gets no pointerleave, and would open with its tooltip if stored again.
+      const keys = new Set(list.flatMap((a) => a.payload.items.map((item) => `${a.source}\n${item.id}`)));
+      for (const mark of [this.hovered, this.tapped]) {
+        const key = mark();
+        if (key && !keys.has(key)) mark.set(null);
+      }
       this.settings.set(settings);
       this.annotations.set(list);
     } catch {

@@ -101,6 +101,8 @@ def frame_for(tool: str, body: Any, response: Any) -> Optional[dict]:
         return None
     if isinstance(body, dict) and body.get("dry_run") is True:
         return None
+    if tool == "annotations.clear" and isinstance(response, dict) and response.get("removed") is False:
+        return None
     paths = None if _rejects_whole_burst(tool, body) else changed_paths(tool, body)
     count = len(paths) if paths is not None else _response_count(response)
     frame = {"type": "changed", "tool": tool, "paths": paths, "count": count}

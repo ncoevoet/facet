@@ -210,7 +210,7 @@ function placeText(item: AnnotationItem, marker: number, fontSize: number, width
   const [x] = anchorPoint(item);
   const lines = item.shape === 'lines';
   const gap = markerRadius(item, marker) + fontSize * 0.3;
-  const start = lines ? x - width / 2 : x + gap;
+  const start = lines ? Math.max(0, x - width / 2) : x + gap;
   const end = Math.min(frame, lines ? x + width / 2 : x - gap);
   const flip = start + width > frame && end > frame - start;
   return flip ? { x: end, end: true, left: end - width } : { x: start, end: false, left: start };
@@ -229,7 +229,8 @@ const overlaps = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 &
  * Turn the filtered items into drawable ones and place their labels: highest score
  * first, and a label that would overlap one already placed is skipped (its marker
  * still draws, and hovering or focusing it shows the tooltip). Larger discs come
- * first, so they are painted below and never take the pointer from a smaller one.
+ * first, so within one source they never take the pointer from a smaller one. Each
+ * source is its own SVG, so a later source can still cover an earlier one.
  */
 export function layoutAnnotations(
   items: AnnotationItem[], p: AnnotationPayload, s: AnnotationSettings, groupOrder: string[], scoreLabel: string,

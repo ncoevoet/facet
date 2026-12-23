@@ -44,7 +44,7 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
             @if (d.labelPlaced || state.active() === d.key) {
               <text [attr.x]="state.active() === d.key ? d.tooltipX : d.labelX" [attr.y]="d.labelY" [attr.font-size]="v.fontSize"
                 [attr.text-anchor]="(state.active() === d.key ? d.tooltipEnd : d.labelEnd) ? 'end' : null"
-                [attr.class]="d.fillClass + ' stroke-black/40 select-none' + (state.active() === d.key ? ' opacity-100' : ' opacity-75')"
+                [attr.class]="d.fillClass + ' pointer-events-none stroke-black/40 select-none' + (state.active() === d.key ? ' opacity-100' : ' opacity-75')"
                 [attr.stroke-width]="v.fontSize / 12" paint-order="stroke" stroke-linejoin="round"
                 font-family="sans-serif" font-weight="400" aria-hidden="true">{{ state.active() === d.key ? d.tooltip : d.text }}</text>
             }

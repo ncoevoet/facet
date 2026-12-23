@@ -125,6 +125,18 @@ describe('layoutAnnotations', () => {
     expect(drawn.map((d) => d.id)).toEqual(['big', 'nomag', 'inside', 'belt']);
   });
 
+  it('keeps the text of a line figure inside the frame at both edges', () => {
+    const at = (x: number) => {
+      const item: AnnotationItem = { ...belt, label: 'A long figure name', label_at: [x, 5] };
+      const p = payload([item]);
+      return layoutAnnotations([item], p, defaultAnnotationSettings(p), order, 'Score')[0];
+    };
+    const left = at(5);
+    expect([left.labelX, left.tooltipX, left.labelEnd, left.tooltipEnd]).toEqual([0, 0, false, false]);
+    const right = at(995);
+    expect([right.labelX, right.tooltipX, right.labelEnd, right.tooltipEnd]).toEqual([1000, 1000, true, true]);
+  });
+
   it('puts a text that would leave the frame on the left of its marker', () => {
     const at = (item: AnnotationItem) => {
       const p = payload([item]);
