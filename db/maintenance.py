@@ -809,7 +809,6 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
     if verbose:
         logger.info("Removing missing files from the database (cascading deletes will clean up faces, tags, etc.)...")
 
-    batch_size = 500
     result = delete_photo_rows(conn, targets)
     emptied_persons = result["emptied_persons"]
 
@@ -818,14 +817,11 @@ def cleanup_missing_photos(db_path='photo_scores_pro.db', dry_run=False, force=F
     # photos_vec (sqlite-vec) has no FK or trigger. Clean it best-effort after the
     # main delete commits — the vector index is derived and rebuildable.
     from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
-    from db.vec import _vec_table_exists
+    from db.vec import _vec_table_exists, delete_vec_rows
     load_sqlite_vec(conn)
     if HAS_SQLITE_VEC and _vec_table_exists(conn):
         try:
-            for i in range(0, len(targets), batch_size):
-                chunk = targets[i:i + batch_size]
-                placeholders = ','.join('?' * len(chunk))
-                cursor.execute(f"DELETE FROM photos_vec WHERE path IN ({placeholders})", chunk)
+            delete_vec_rows(conn, targets)
             conn.commit()
         except sqlite3.Error as ex:
             logger.warning("Could not clean photos_vec entries (rebuild with --populate-vec): %s", ex)
@@ -1431,14 +1427,11 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
     # the index still looked healthy. Mirror the photos delta into it: drop the
     # deleted paths, add the new ones from src (which keeps clip_embedding).
     from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
+    from db.vec import delete_vec_rows
     if HAS_SQLITE_VEC and 'photos_vec' in dest_tables:
         load_sqlite_vec(dest_conn)
         try:
-            for i in range(0, len(deleted_paths), batch_size):
-                chunk = deleted_paths[i:i + batch_size]
-                placeholders = ','.join('?' * len(chunk))
-                dest_conn.execute(
-                    f"DELETE FROM main.photos_vec WHERE path IN ({placeholders})", chunk)
+            delete_vec_rows(dest_conn, deleted_paths)
             for i in range(0, len(new_paths), batch_size):
                 chunk = new_paths[i:i + batch_size]
                 placeholders = ','.join('?' * len(chunk))
@@ -1450,8 +1443,7 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 if records:
                     # DELETE-then-INSERT (vec0 has no OR REPLACE/IGNORE); new
                     # paths are not yet in the index, so this is just an insert.
-                    dest_conn.execute(
-                        f"DELETE FROM main.photos_vec WHERE path IN ({placeholders})", chunk)
+                    delete_vec_rows(dest_conn, chunk)
                     dest_conn.executemany(
                         "INSERT INTO main.photos_vec (path, embedding) VALUES (?, ?)",
                         records)
