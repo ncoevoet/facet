@@ -67,6 +67,7 @@ const KEY_SCORES = [
         [style.position]="docked() ? 'static' : null"
         [style.pointer-events]="showInteractiveControls() ? 'auto' : null"
         [style.width]="docked() ? '100%' : null"
+        [style.max-width]="docked() ? null : 'min(640px, calc(100vw - 2rem))'"
         [style.padding]="docked() ? '16px' : null"
         [style.background]="docked() ? 'transparent' : 'var(--facet-tooltip-bg)'"
         [style.border]="docked() ? 'none' : '1px solid var(--facet-tooltip-border)'"
@@ -85,13 +86,15 @@ const KEY_SCORES = [
         >
           <!-- Image preview. Sized by its own aspect (max-w-full + w-auto) rather
                than stretched and letterboxed, so the box is the picture and the
-               rounded corners show on every orientation. In the docked rail it
+               rounded corners show on every orientation. Beside the numbers it gives
+               way, so a wide portrait never pushes them out. In the docked rail it
                takes the rail's width, so a portrait photo is as large as the column
                allows; only a very tall one is capped and contained. -->
           <img
             [src]="p.path | thumbnailUrl:640:p.preview_revision"
             [alt]="p.filename"
-            class="rounded-sm shrink-0 max-w-full h-auto"
+            class="rounded-sm min-w-0 max-w-full h-auto"
+            [class.shrink-0]="isLandscape() || docked()"
             [class.w-auto]="!docked()"
             [class.max-h-[40vh]]="!isLandscape() && !docked()"
             [class.max-h-[28vh]]="isLandscape() && !docked()"
@@ -153,8 +156,8 @@ const KEY_SCORES = [
               </div>
             }
 
-            <!-- Floating: a glance, not the full sheet -- four fixed scores and one
-                 EXIF line. Every other metric lives in the side
+            <!-- Floating: a glance, not the full sheet -- four fixed scores and the
+                 capture settings. Every other metric lives in the side
                  panel and photo detail, which the docked rail renders below. -->
             @if (!docked()) {
               <div data-floating-key-scores class="border-t border-[var(--facet-tooltip-divider)] pt-1.5 mt-1">
@@ -168,7 +171,7 @@ const KEY_SCORES = [
                 }
               </div>
               @if (hasExif()) {
-                <div class="mt-1.5 truncate text-[var(--facet-tooltip-text-secondary)] [&>span+span]:before:content-['_·_']">
+                <div data-capture-line class="w-0 min-w-full mt-1.5 text-[var(--facet-tooltip-text-secondary)] [&>span+span]:before:content-['_·_']">
                   @if (p.camera_model) {<span>{{ p.camera_model }}</span>}
                   @if (p.focal_length) {<span>{{ p.focal_length }}mm</span>}
                   @if (p.f_stop) {<span>f/{{ p.f_stop }}</span>}
@@ -243,9 +246,11 @@ const KEY_SCORES = [
           </div>
         }
 
-        <!-- Zone C: Tags (full width) -->
+        <!-- Zone C: Tags (full width). Floating, this row and the people row wrap
+             like the caption instead of widening the bubble. -->
         @if (navigationTags().length) {
-          <div class="flex gap-1 flex-wrap mt-2 pt-1.5 border-[var(--facet-tooltip-divider)]" [class.border-t]="!docked()">
+          <div data-tags-row class="flex gap-1 flex-wrap mt-2 pt-1.5 border-[var(--facet-tooltip-divider)]"
+            [class.border-t]="!docked()" [class.w-0]="!docked()" [class.min-w-full]="!docked()">
             @for (tag of navigationTags(); track tag) {
               @if (personLinks() && showInteractiveControls()) {
                 <button type="button" data-testid="tooltip-tag" class="min-h-9 px-1.5 py-0.5 bg-[var(--facet-accent-badge)] text-[var(--facet-accent-text)] rounded text-[10px] hover:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mat-sys-primary)]"
@@ -278,7 +283,8 @@ const KEY_SCORES = [
              surface where large avatars would cost width against the
              scoring grid, whether or not it happens to be click-pinned. -->
         @if (p.persons.length) {
-          <div class="flex items-center gap-1.5 flex-wrap mt-2 pt-1.5 border-[var(--facet-tooltip-divider)]" [class.border-t]="!docked()">
+          <div data-people-row class="flex items-center gap-1.5 flex-wrap mt-2 pt-1.5 border-[var(--facet-tooltip-divider)]"
+            [class.border-t]="!docked()" [class.w-0]="!docked()" [class.min-w-full]="!docked()">
             @for (person of p.persons; track person.id) {
               @if (personLinks() && showInteractiveControls()) {
                 <button type="button"

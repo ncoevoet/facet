@@ -729,6 +729,7 @@ describe('GalleryFilterSidebarComponent', () => {
         virtualScroll: signal(false),
         pinnedPaths: signal(null), slideshowActive: signal(false),
         setFilterDrawerOpen: vi.fn(), setUserSort: vi.fn(), resetDisplay: vi.fn(),
+        previewCardWidth: vi.fn(),
         setCardWidth: vi.fn(),
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
@@ -1236,6 +1237,19 @@ describe('GalleryFilterSidebarComponent', () => {
         expect(described(el.querySelector('[data-face-outline-toggle] input'))).toBe(I18N.gallery.display_tips.face_outlines);
       });
 
+      it('resizes the thumbnails while the size slider moves, not only on release', () => {
+        store['config'].set({ features: {}, display: { thumbnail_slider: { min_px: 120, max_px: 400, step_px: 10 } } });
+        fixture.componentInstance.selectTab('display');
+        settle();
+        const thumb = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[matSliderThumb]')!;
+        thumb.value = '300';
+        thumb.dispatchEvent(new Event('input'));
+        expect(store['previewCardWidth']).toHaveBeenCalledWith(300);
+        expect(store['setCardWidth']).not.toHaveBeenCalled();
+        thumb.dispatchEvent(new Event('change'));
+        expect(store['setCardWidth']).toHaveBeenCalledWith(300);
+      });
+
       it('keeps the filename search reachable with / from every tab', () => {
         for (const id of TAB_IDS) {
           fixture.componentInstance.selectTab(id);
@@ -1303,6 +1317,7 @@ describe('GalleryFilterSidebarComponent', () => {
         virtualScroll: signal(false),
         pinnedPaths: signal(null), slideshowActive: signal(false),
         setFilterDrawerOpen: vi.fn(), setUserSort: vi.fn(), resetDisplay: vi.fn(),
+        previewCardWidth: vi.fn(),
         setCardWidth: vi.fn(),
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
