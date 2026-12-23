@@ -603,7 +603,7 @@ uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 Ou utilisez le wrapper (1 worker par défaut ; `--workers N` pour davantage) :
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 Le pont d'onglet des agents exige `--workers 1` (voir

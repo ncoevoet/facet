@@ -603,7 +603,7 @@ uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 Oppure usa il wrapper (1 worker per impostazione predefinita; `--workers N` per averne di più):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 Il ponte delle schede degli agenti richiede `--workers 1` (vedi

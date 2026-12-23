@@ -401,10 +401,12 @@ Le miniature vengono generate al momento della scansione, quindi una libreria sc
 
 | Comando | Descrizione |
 |---------|-------------|
-| `python facet.py --doctor` | Esegue controlli diagnostici (Python, GPU, ONNX Runtime, dipendenze, configurazione, database) |
+| `python facet.py --doctor` | Esegue controlli diagnostici (Python, SQLite, GPU, ONNX Runtime, dipendenze, configurazione, database) |
 | `python facet.py --doctor --simulate-gpu "RTX 5070 Ti" --simulate-vram 16` | Simula l'hardware GPU per la diagnostica |
 
-`--doctor` riporta la versione di Python, la build PyTorch/CUDA, la GPU e il driver, la build e i provider di ONNX Runtime, il profilo VRAM consigliato, le dipendenze opzionali e lo stato di configurazione/database. Su CUDA prova anche a caricare ONNX Runtime sulla GPU. Quando PyTorch o ONNX Runtime è la build sbagliata, stampa il comando `pip install` che la corregge (vedi [ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti)).
+`--doctor` riporta le versioni di Python e SQLite, la build PyTorch/CUDA, la GPU e il driver, la build e i provider di ONNX Runtime, il profilo VRAM consigliato, le dipendenze opzionali e lo stato di configurazione/database. Su CUDA prova anche a caricare ONNX Runtime sulla GPU. Quando PyTorch o ONNX Runtime è la build sbagliata, stampa il comando `pip install` che la corregge (vedi [ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti)).
+
+SQLite da 3.7.0 a 3.51.2 ha un [difetto raro](https://www.sqlite.org/wal.html#walresetbug) che può danneggiare un database quando due programmi vi scrivono nello stesso istante. È corretto in 3.51.3, 3.50.7 e 3.44.6. Con una versione precedente, `--doctor` mostra un suggerimento con il modo per averne una più recente: conda, il Python 3.12 di uv o gli aggiornamenti della tua distribuzione Linux, che può correggerlo senza cambiare il numero. Con Homebrew, esegui `brew upgrade`. In Docker, SQLite arriva con l'immagine.
 
 `--simulate-gpu NAME` e `--simulate-vram GB` richiedono `--doctor`; `--simulate-vram` richiede anche `--simulate-gpu`.
 
@@ -597,8 +599,9 @@ Scegli un solo comando principale di `database.py` per invocazione; comandi in c
 | `python viewer.py` | Avvia il server su http://localhost:5000 (API + SPA Angular) |
 | `python viewer.py --port 5001` | Usa una porta diversa (o imposta la variabile d'ambiente `PORT`; predefinita 5000) |
 | `python viewer.py --host 127.0.0.1` | Associa un'interfaccia specifica (predefinita `0.0.0.0`) |
-| `python viewer.py --production` | Modalità produzione (worker uvicorn) |
-| `python viewer.py --production --workers 4` | Modalità produzione con N worker (predefinito 1) |
+| `python viewer.py --workers 4` | Serve da N processi (predefinito 1) |
+| `python viewer.py --reload` | Per sviluppatori: riavvia il server quando un file `.py` cambia. Controlla di continuo tutti i file `.py` nella cartella di Facet, il che può tenere occupato un core del processore. Non si combina con `--workers` |
+| `python viewer.py --production` | Uguale a `python viewer.py`; accettato per i file di servizio esistenti |
 
 ## Selezione da terminale
 

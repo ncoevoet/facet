@@ -41,10 +41,10 @@ python viewer.py
 
 This serves the API and the pre-built Angular app on one port.
 
-For higher throughput, run production mode (Uvicorn, no auto-reload). Add `--workers N` to scale (default 1):
+For higher throughput, add `--workers N` (default 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Development
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Run the API server and the Angular dev server separately:
 
 ```bash
-# Terminal 1: API server
-python viewer.py
+# Terminal 1: API server, restarted after every edit of a .py file
+python viewer.py --reload
 # API available at http://localhost:5000
 
 # Terminal 2: Angular dev server with hot reload

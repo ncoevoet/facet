@@ -41,10 +41,10 @@ python viewer.py
 
 它会在同一个端口上同时提供 API 和预编译好的 Angular 应用。
 
-若需要更高吞吐量，请以生产模式运行（Uvicorn，不自动重载）。添加 `--workers N` 可横向扩展（默认为 1）：
+若需要更高吞吐量，请添加 `--workers N`（默认为 1）：
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### 开发环境
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 分别启动 API 服务器和 Angular 开发服务器：
 
 ```bash
-# 终端 1：API 服务器
-python viewer.py
+# 终端 1：API 服务器，每次修改 .py 文件后自动重启
+python viewer.py --reload
 # API 位于 http://localhost:5000
 
 # 终端 2：带热重载的 Angular 开发服务器

@@ -602,7 +602,7 @@ uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 Or use the wrapper (1 worker by default; `--workers N` for more):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 The agent tab bridge needs `--workers 1` (see

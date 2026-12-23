@@ -401,10 +401,12 @@ Las miniaturas se generan en el momento del escaneo, así que una biblioteca esc
 
 | Comando | Descripción |
 |---------|-------------|
-| `python facet.py --doctor` | Ejecuta comprobaciones de diagnóstico (Python, GPU, ONNX Runtime, dependencias, configuración, base de datos) |
+| `python facet.py --doctor` | Ejecuta comprobaciones de diagnóstico (Python, SQLite, GPU, ONNX Runtime, dependencias, configuración, base de datos) |
 | `python facet.py --doctor --simulate-gpu "RTX 5070 Ti" --simulate-vram 16` | Simula hardware de GPU para el diagnóstico |
 
-`--doctor` informa de la versión de Python, la compilación de PyTorch/CUDA, la GPU y el controlador, la compilación y los proveedores de ONNX Runtime, el perfil de VRAM recomendado, las dependencias opcionales y el estado de la configuración y la base de datos. En CUDA también prueba la carga de ONNX Runtime en la GPU. Cuando PyTorch u ONNX Runtime son la compilación equivocada, imprime el comando `pip install` que lo corrige (ver [ONNX Runtime para la detección de rostros](INSTALLATION.md#onnx-runtime-para-la-detección-de-rostros)).
+`--doctor` informa de las versiones de Python y SQLite, la compilación de PyTorch/CUDA, la GPU y el controlador, la compilación y los proveedores de ONNX Runtime, el perfil de VRAM recomendado, las dependencias opcionales y el estado de la configuración y la base de datos. En CUDA también prueba la carga de ONNX Runtime en la GPU. Cuando PyTorch u ONNX Runtime son la compilación equivocada, imprime el comando `pip install` que lo corrige (ver [ONNX Runtime para la detección de rostros](INSTALLATION.md#onnx-runtime-para-la-detección-de-rostros)).
+
+SQLite 3.7.0 a 3.51.2 tiene un [fallo poco frecuente](https://www.sqlite.org/wal.html#walresetbug) que puede dañar una base de datos cuando dos programas escriben en ella en el mismo instante. Está corregido en 3.51.3, 3.50.7 y 3.44.6. Con una versión anterior, `--doctor` muestra un aviso con la forma de obtener una más nueva: conda, el Python 3.12 de uv o las actualizaciones de tu distribución de Linux, que puede corregirlo sin cambiar el número. Con Homebrew, ejecuta `brew upgrade`. En Docker, SQLite viene con la imagen.
 
 `--simulate-gpu NAME` y `--simulate-vram GB` requieren `--doctor`; `--simulate-vram` requiere además `--simulate-gpu`.
 
@@ -597,8 +599,9 @@ Elige un solo comando principal de `database.py` por invocación; los comandos e
 | `python viewer.py` | Inicia el servidor en http://localhost:5000 (API + SPA de Angular) |
 | `python viewer.py --port 5001` | Vincula a un puerto diferente (o define la variable de entorno `PORT`; por defecto 5000) |
 | `python viewer.py --host 127.0.0.1` | Vincula a una interfaz específica (por defecto `0.0.0.0`) |
-| `python viewer.py --production` | Modo de producción (workers de uvicorn) |
-| `python viewer.py --production --workers 4` | Modo de producción con N workers (por defecto 1) |
+| `python viewer.py --workers 4` | Sirve desde N procesos (por defecto 1) |
+| `python viewer.py --reload` | Para desarrolladores: reinicia el servidor cuando cambia un archivo `.py`. Comprueba sin parar todos los archivos `.py` de la carpeta de Facet, lo que puede ocupar un núcleo del procesador. No se combina con `--workers` |
+| `python viewer.py --production` | Lo mismo que `python viewer.py`; se acepta para los archivos de servicio existentes |
 
 ## Descarte desde la terminal
 

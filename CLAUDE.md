@@ -62,7 +62,7 @@ every session are repeated below.
 # Scan / score a directory (auto multi-pass, VRAM auto-detection)
 python facet.py /path/to/photos
 
-# Run the viewer (FastAPI + Angular on localhost:5000)
+# Run the viewer (FastAPI + Angular on localhost:5000); add --reload while you edit .py files
 python viewer.py
 
 # Recompute aggregates after a weight, category or scoring-context change

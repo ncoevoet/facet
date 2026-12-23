@@ -401,10 +401,12 @@ Thumbnails are made at scan time, so a library scanned before the display profil
 
 | Command | Description |
 |---------|-------------|
-| `python facet.py --doctor` | Run diagnostic checks (Python, GPU, ONNX Runtime, dependencies, config, database) |
+| `python facet.py --doctor` | Run diagnostic checks (Python, SQLite, GPU, ONNX Runtime, dependencies, config, database) |
 | `python facet.py --doctor --simulate-gpu "RTX 5070 Ti" --simulate-vram 16` | Simulate GPU hardware for diagnostics |
 
-`--doctor` reports the Python version, PyTorch/CUDA build, GPU and driver, ONNX Runtime build and providers, recommended VRAM profile, optional dependencies, and config/database status. On CUDA it also test-loads ONNX Runtime on the GPU. When PyTorch or ONNX Runtime is the wrong build, it prints the `pip install` command that fixes it (see [ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection)).
+`--doctor` reports the Python and SQLite versions, PyTorch/CUDA build, GPU and driver, ONNX Runtime build and providers, recommended VRAM profile, optional dependencies, and config/database status. On CUDA it also test-loads ONNX Runtime on the GPU. When PyTorch or ONNX Runtime is the wrong build, it prints the `pip install` command that fixes it (see [ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection)).
+
+SQLite 3.7.0 to 3.51.2 has a [rare fault](https://www.sqlite.org/wal.html#walresetbug) that can damage a database when two programs write to it at the same moment. It is fixed in 3.51.3, 3.50.7 and 3.44.6. For an older version, `--doctor` prints a hint with the way to a newer one: conda, the Python 3.12 from uv, or the updates of your Linux distribution, which may fix it without changing the number. With Homebrew, run `brew upgrade`. In Docker, SQLite comes with the image.
 
 `--simulate-gpu NAME` and `--simulate-vram GB` require `--doctor`; `--simulate-vram` also requires `--simulate-gpu`.
 
@@ -599,8 +601,9 @@ Backups treat `--db` as a literal filesystem path, including spaces, Unicode and
 | `python viewer.py` | Start server on http://localhost:5000 (API + Angular SPA) |
 | `python viewer.py --port 5001` | Bind a different port (or set the `PORT` env var; default 5000) |
 | `python viewer.py --host 127.0.0.1` | Bind a specific interface (default `0.0.0.0`) |
-| `python viewer.py --production` | Production mode (uvicorn workers) |
-| `python viewer.py --production --workers 4` | Production mode with N workers (default 1) |
+| `python viewer.py --workers 4` | Serve from N processes (default 1) |
+| `python viewer.py --reload` | For developers: restart the server when a `.py` file changes. It checks every `.py` file in the Facet folder all the time, which can keep a processor core busy. Not with `--workers` |
+| `python viewer.py --production` | The same as `python viewer.py`; accepted for existing service files |
 
 ## Culling
 

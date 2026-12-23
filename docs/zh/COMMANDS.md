@@ -401,10 +401,12 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 | 命令 | 说明 |
 |---------|-------------|
-| `python facet.py --doctor` | 运行诊断检查（Python、GPU、ONNX Runtime、依赖、配置、数据库） |
+| `python facet.py --doctor` | 运行诊断检查（Python、SQLite、GPU、ONNX Runtime、依赖、配置、数据库） |
 | `python facet.py --doctor --simulate-gpu "RTX 5070 Ti" --simulate-vram 16` | 为诊断模拟 GPU 硬件 |
 
-`--doctor` 会报告 Python 版本、PyTorch/CUDA 构建、GPU 与驱动、ONNX Runtime 构建与执行提供程序、建议的 VRAM 档位、可选依赖，以及配置/数据库状态。在 CUDA 上，它还会在 GPU 上试加载 ONNX Runtime。当 PyTorch 或 ONNX Runtime 的构建不对时，它会打印用于修复的 `pip install` 命令（参见[用于人脸检测的 ONNX Runtime](INSTALLATION.md#用于人脸检测的-onnx-runtime)）。
+`--doctor` 会报告 Python 和 SQLite 版本、PyTorch/CUDA 构建、GPU 与驱动、ONNX Runtime 构建与执行提供程序、建议的 VRAM 档位、可选依赖，以及配置/数据库状态。在 CUDA 上，它还会在 GPU 上试加载 ONNX Runtime。当 PyTorch 或 ONNX Runtime 的构建不对时，它会打印用于修复的 `pip install` 命令（参见[用于人脸检测的 ONNX Runtime](INSTALLATION.md#用于人脸检测的-onnx-runtime)）。
+
+SQLite 3.7.0 至 3.51.2 有一个[罕见的缺陷](https://www.sqlite.org/wal.html#walresetbug)：两个程序在同一瞬间写入数据库时，可能损坏数据库。该缺陷已在 3.51.3、3.50.7 和 3.44.6 中修复。对于更旧的版本，`--doctor` 会给出提示和获取新版本的方法：conda、uv 提供的 Python 3.12，或 Linux 发行版的更新（发行版可能修复了缺陷而不改变版本号）。使用 Homebrew 时，请运行 `brew upgrade`。在 Docker 中，SQLite 随镜像提供。
 
 `--simulate-gpu NAME` 与 `--simulate-vram GB` 需要配合 `--doctor`；`--simulate-vram` 还需要配合 `--simulate-gpu`。
 
@@ -597,8 +599,9 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python viewer.py` | 在 http://localhost:5000 启动服务器（API ＋ Angular SPA） |
 | `python viewer.py --port 5001` | 绑定其他端口（或设置 `PORT` 环境变量；默认 5000） |
 | `python viewer.py --host 127.0.0.1` | 绑定指定网络接口（默认 `0.0.0.0`） |
-| `python viewer.py --production` | 生产模式（uvicorn worker） |
-| `python viewer.py --production --workers 4` | 生产模式并使用 N 个 worker（默认 1） |
+| `python viewer.py --workers 4` | 用 N 个进程提供服务（默认 1） |
+| `python viewer.py --reload` | 供开发者使用：`.py` 文件变化时重启服务器。它会不停检查 Facet 文件夹中的每个 `.py` 文件，可能一直占用一个处理器核心。不能与 `--workers` 同时使用 |
+| `python viewer.py --production` | 与 `python viewer.py` 相同；为已有的服务文件保留 |
 
 ## 命令行选片
 

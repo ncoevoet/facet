@@ -41,10 +41,10 @@ python viewer.py
 
 Esto sirve la API y la aplicación Angular precompilada en un solo puerto.
 
-Para un mayor rendimiento, usa el modo de producción (Uvicorn, sin recarga automática). Añade `--workers N` para escalar (por defecto 1):
+Para un mayor rendimiento, añade `--workers N` (por defecto 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Desarrollo
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Ejecuta por separado el servidor de la API y el servidor de desarrollo de Angular:
 
 ```bash
-# Terminal 1: API server
-python viewer.py
+# Terminal 1: servidor de la API, se reinicia tras cada cambio en un archivo .py
+python viewer.py --reload
 # API available at http://localhost:5000
 
 # Terminal 2: Angular dev server with hot reload

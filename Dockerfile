@@ -290,4 +290,4 @@ EXPOSE 5000
 # Entrypoint fixes ownership of the writable bind mounts (created root-owned by
 # the Docker daemon) then drops to the unprivileged "facet" user.
 ENTRYPOINT ["docker-entrypoint.sh"]
-CMD ["python", "viewer.py", "--production"]
+CMD ["python", "viewer.py"]

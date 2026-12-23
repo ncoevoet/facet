@@ -401,10 +401,12 @@ Thumbnails entstehen beim Scan, sodass eine Bibliothek, die vor der Existenz des
 
 | Befehl | Beschreibung |
 |---------|-------------|
-| `python facet.py --doctor` | Diagnoseprüfungen ausführen (Python, GPU, ONNX Runtime, Abhängigkeiten, Konfiguration, Datenbank) |
+| `python facet.py --doctor` | Diagnoseprüfungen ausführen (Python, SQLite, GPU, ONNX Runtime, Abhängigkeiten, Konfiguration, Datenbank) |
 | `python facet.py --doctor --simulate-gpu "RTX 5070 Ti" --simulate-vram 16` | GPU-Hardware für die Diagnose simulieren |
 
-`--doctor` berichtet die Python-Version, den PyTorch/CUDA-Build, GPU und Treiber, den ONNX-Runtime-Build mit Providern, das empfohlene VRAM-Profil, optionale Abhängigkeiten und den Konfigurations-/Datenbankstatus. Auf CUDA lädt es ONNX Runtime zusätzlich testweise auf der GPU. Ist PyTorch oder ONNX Runtime der falsche Build, gibt es den `pip install`-Befehl zur Behebung aus (siehe [ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung)).
+`--doctor` berichtet die Python- und die SQLite-Version, den PyTorch/CUDA-Build, GPU und Treiber, den ONNX-Runtime-Build mit Providern, das empfohlene VRAM-Profil, optionale Abhängigkeiten und den Konfigurations-/Datenbankstatus. Auf CUDA lädt es ONNX Runtime zusätzlich testweise auf der GPU. Ist PyTorch oder ONNX Runtime der falsche Build, gibt es den `pip install`-Befehl zur Behebung aus (siehe [ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung)).
+
+SQLite 3.7.0 bis 3.51.2 hat einen [seltenen Fehler](https://www.sqlite.org/wal.html#walresetbug), der eine Datenbank beschädigen kann, wenn zwei Programme im selben Moment hineinschreiben. Behoben ist er in 3.51.3, 3.50.7 und 3.44.6. Bei einer älteren Version gibt `--doctor` einen Hinweis aus und nennt den Weg zu einer neueren: conda, das Python 3.12 von uv oder die Updates Ihrer Linux-Distribution, die den Fehler auch ohne neue Versionsnummer beheben kann. Mit Homebrew führen Sie `brew upgrade` aus. In Docker kommt SQLite mit dem Image.
 
 `--simulate-gpu NAME` und `--simulate-vram GB` erfordern `--doctor`; `--simulate-vram` erfordert außerdem `--simulate-gpu`.
 
@@ -597,8 +599,9 @@ Wählen Sie je Aufruf genau einen primären `database.py`-Befehl; widersprüchli
 | `python viewer.py` | Server unter http://localhost:5000 starten (API + Angular SPA) |
 | `python viewer.py --port 5001` | An einen anderen Port binden (oder die Umgebungsvariable `PORT` setzen; Standard 5000) |
 | `python viewer.py --host 127.0.0.1` | An eine bestimmte Schnittstelle binden (Standard `0.0.0.0`) |
-| `python viewer.py --production` | Produktionsmodus (uvicorn-Worker) |
-| `python viewer.py --production --workers 4` | Produktionsmodus mit N Workern (Standard 1) |
+| `python viewer.py --workers 4` | Mit N Prozessen ausliefern (Standard 1) |
+| `python viewer.py --reload` | Für Entwickler: den Server neu starten, wenn sich eine `.py`-Datei ändert. Prüft ständig jede `.py`-Datei im Facet-Ordner, was einen Prozessorkern auslasten kann. Nicht zusammen mit `--workers` |
+| `python viewer.py --production` | Dasselbe wie `python viewer.py`; wird für bestehende Dienstdateien akzeptiert |
 
 ## Culling
 

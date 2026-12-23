@@ -594,7 +594,7 @@ uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 或者用封装脚本（默认 1 个 worker；要更多请传 `--workers N`）：
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 智能体标签页桥接需要 `--workers 1`（参见

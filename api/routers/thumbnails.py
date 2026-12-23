@@ -97,6 +97,8 @@ def _get_image_jpeg_quality() -> int:
     return VIEWER_CONFIG['display'].get('image_jpeg_quality', 96)
 
 
+# Full-size JPEGs kept in memory by each cache below. The browser asks for a picture again while it is in view: a
+# slideshow loads the up to three photos of a slide before it shows them, a comparison holds four.
 _FULL_IMAGE_CACHE_SIZE = 5
 
 
@@ -151,9 +153,9 @@ def _encode_nonraw_jpeg(file_path: str, quality: int) -> bytes:
     return buf.getvalue()
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
 def _convert_nonraw_cached(file_path: str, mtime: float, quality: int = 96, revision: Optional[str] = None) -> bytes:
-    """Keep the existing HEIF/TIFF full-image cache and admission behavior."""
+    """Full-size HEIF/TIFF conversions; unlike JPEG XL they wait for no render slot."""
     return _encode_nonraw_jpeg(file_path, quality)
 
 

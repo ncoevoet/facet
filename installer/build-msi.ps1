@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo  = Split-Path $PSScriptRoot -Parent
 $out   = Join-Path $PSScriptRoot 'out'
-# Stage outside the repo: a dev viewer (`python viewer.py`, auto-reload) watches the repo
+# Stage outside the repo: a dev viewer (`python viewer.py --reload`) watches the repo
 # for .py changes and dies when a staged copy appears and is deleted under it.
 $work  = Join-Path $env:TEMP 'facet-msi-build'
 $stage = Join-Path $work 'stage'
