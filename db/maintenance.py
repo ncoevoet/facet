@@ -1407,6 +1407,12 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             "WHERE (SELECT date_taken FROM main.photos WHERE path = excluded.photo_path) "
             "IS (SELECT date_taken FROM src.photos WHERE path = excluded.photo_path)"
         )
+    if 'photo_date_corrections' in dest_tables and 'photo_date_corrections' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_date_corrections (photo_path, corrected_date) "
+            "SELECT s.photo_path, s.corrected_date FROM src.photo_date_corrections s "
+            "JOIN main.photos m ON m.path = s.photo_path"
+        )
 
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that

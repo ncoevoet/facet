@@ -1112,12 +1112,20 @@ PHOTO_SCORING_OVERRIDES_COLUMNS = [
 # The camera's own capture time of a photo whose ``photos.date_taken`` was corrected by
 # hand (``date_manually_set``). A correction overwrites ``date_taken``, so the camera's
 # value is copied here first and never overwritten by a later correction; "use file
-# date" refreshes it from the file. The offset is derived (corrected - camera), never
-# stored. See db/camera_dates.py.
+# date" refreshes it from the file, unless the file holds a correction. The offset is
+# derived (corrected - camera), never stored. See db/camera_dates.py.
 PHOTO_CAMERA_DATES_COLUMNS = [
     ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE'),
     ('camera_date', 'TEXT'),
     ('recorded_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
+# Hand corrections a photo had and no longer has: replaced by another one, reset or undone.
+# A file can still hold one ("Write metadata to file" puts it there), so a date read from
+# the file that is listed here is never taken for the camera's.
+PHOTO_DATE_CORRECTIONS_COLUMNS = [
+    ('photo_path', 'TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE'),
+    ('corrected_date', 'TEXT NOT NULL'),
 ]
 
 # What became of a photo's file after Facet trashed or moved it, or after the
@@ -1325,6 +1333,7 @@ _MIGRATED_TABLES = [
     ('photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS),
     ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
     ('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS),
+    ('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1699,6 +1708,26 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_camera_dates_photo_move
             AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
             UPDATE photo_camera_dates SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
+
+        # Create photo_date_corrections (hand corrections a photo no longer has). A trigger
+        # fills it, so a new correction, "use file date" and a history undo are all covered.
+        conn.execute(_build_create_table_sql('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS,
+                                             ['PRIMARY KEY (photo_path, corrected_date)']))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_left
+            AFTER UPDATE OF date_taken, date_manually_set ON photos
+            WHEN OLD.date_manually_set=1 AND OLD.date_taken IS NOT NULL
+                AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
+            INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
+            VALUES (NEW.path, OLD.date_taken);
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_date_corrections WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_date_corrections SET photo_path=NEW.path WHERE photo_path=OLD.path;
             END""")
 
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)

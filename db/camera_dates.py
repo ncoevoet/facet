@@ -6,7 +6,14 @@ A correction overwrites it, so the camera's value is copied into the
 ``photo_camera_dates`` side table first. The side table is never rewritten by a
 correction; only "use file date" (``DELETE /api/photo/capture_date``) refreshes it from
 the file, and a rescan fills it (never replaces it) for a corrected photo that has no
-row yet. Readers resolve the pair with :func:`capture_times`:
+row yet.
+
+The file's date is not always the camera's: "Write metadata to file" may have put a
+correction there. ``photo_date_corrections`` lists the corrections a photo had (a trigger
+on ``photos`` fills it), and no date in that list is ever recorded as a camera time.
+Corrections made before that table existed are unknown, except the one a photo still had.
+
+Readers resolve the pair with :func:`capture_times`:
 
 * not corrected: camera time = ``date_taken``, no correction;
 * corrected: camera time = the side-table value (``None`` when the photo was corrected
@@ -24,16 +31,20 @@ from utils.capture_dates import format_time_correction, time_correction_seconds
 
 _IN_CHUNK = 500
 
-UPSERT_SQL = ("INSERT INTO photo_camera_dates (photo_path, camera_date) VALUES (?, ?) "
+_NOT_A_CORRECTION = ("NOT EXISTS (SELECT 1 FROM photo_date_corrections "
+                     "WHERE photo_path = :path AND corrected_date = :date)")
+
+UPSERT_SQL = ("INSERT INTO photo_camera_dates (photo_path, camera_date) "
+              f"SELECT :path, :date WHERE {_NOT_A_CORRECTION} "
               "ON CONFLICT(photo_path) DO UPDATE SET camera_date = excluded.camera_date, "
               "recorded_at = datetime('now')")
 
 # Fill-only: a corrected photo with no recorded camera time gets the scanned one; an
 # existing row (the first recorded value) is never replaced. A file date equal to the
-# correction is not the camera's: "Write metadata to file" put the correction there.
+# present or an earlier correction is not the camera's: "Write metadata to file" put it there.
 FILL_SQL = ("INSERT INTO photo_camera_dates (photo_path, camera_date) "
-            "SELECT path, ? FROM photos WHERE path = ? AND date_manually_set = 1 "
-            "AND date_taken IS NOT ? "
+            "SELECT path, :date FROM photos WHERE path = :path AND date_manually_set = 1 "
+            f"AND date_taken IS NOT :date AND {_NOT_A_CORRECTION} "
             "ON CONFLICT(photo_path) DO NOTHING")
 
 EMPTY = {'date_taken_camera': None, 'time_correction': None, 'time_correction_seconds': None}
@@ -51,13 +62,31 @@ def record_camera_dates(conn: sqlite3.Connection, rows: Iterable[Mapping[str, An
     correction. Only an uncorrected row's ``date_taken`` is the camera's value, so only
     those are recorded (a re-correction keeps the first recorded value).
     """
-    conn.executemany(UPSERT_SQL, [(row['path'], row['date_taken']) for row in rows
+    conn.executemany(UPSERT_SQL, [{'path': row['path'], 'date': row['date_taken']} for row in rows
                                   if not row['date_manually_set']])
 
 
 def set_camera_date(conn: sqlite3.Connection, path: str, camera_date: str | None) -> None:
-    """Record ``camera_date`` as the file's own time (after a re-read of the file)."""
-    conn.execute(UPSERT_SQL, (path, camera_date))
+    """Record ``camera_date`` as the file's own time (after a re-read of the file), unless it is a past correction."""
+    conn.execute(UPSERT_SQL, {'path': path, 'date': camera_date})
+
+
+def past_corrections(conn: sqlite3.Connection, path: str) -> set[str]:
+    """The hand corrections ``path`` had before its present date."""
+    return {row[0] for row in conn.execute(
+        'SELECT corrected_date FROM photo_date_corrections WHERE photo_path = ?', (path,))}
+
+
+def date_after_reset(conn: sqlite3.Connection, path: str, file_date: str | None) -> str | None:
+    """The capture time a photo gets when its correction is dropped (call it once ``photos`` no longer has it).
+
+    The file's own date, unless that is a correction the photo had: the camera time recorded
+    before the first correction is the better answer then.
+    """
+    recorded = camera_dates(conn, [path])
+    if path in recorded and file_date in past_corrections(conn, path):
+        return recorded[path]
+    return file_date
 
 
 def fill_camera_dates(conn: sqlite3.Connection, scanned: Iterable[tuple[str, str | None]]) -> None:
@@ -67,7 +96,7 @@ def fill_camera_dates(conn: sqlite3.Connection, scanned: Iterable[tuple[str, str
     file's own time, so it is recorded. Rows already recorded are left alone, and an
     uncorrected photo gets none (its ``date_taken`` is the camera time).
     """
-    conn.executemany(FILL_SQL, [(date, path, date) for path, date in scanned if date is not None])
+    conn.executemany(FILL_SQL, [{'path': path, 'date': date} for path, date in scanned if date is not None])
 
 
 def capture_times(date_taken: str | None, manually_set: Any, recorded: str | None) -> dict[str, Any]:
