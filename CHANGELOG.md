@@ -76,6 +76,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **The photo page shows Related files only when there are some.** The section was always there and listed the photo itself, so for most photos it opened on nothing new. It now lists only the RAW, JPEG and XMP files beside the photo, and the photo itself only when its own file is missing, a link or unreadable.
 - **Thumbnails resize while you move the size slider.** They used to change only when you let go of it.
 - **The hover bubble keeps the width of its photo.** With many tags or people it stretched across the whole window; they now wrap inside the bubble, and so do long capture settings.
 - **A long filter chip no longer runs off a phone screen.** The value is shortened, and the button that removes the chip stays in reach.

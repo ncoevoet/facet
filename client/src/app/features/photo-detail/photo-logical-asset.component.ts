@@ -1,5 +1,5 @@
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, output, signal } from '@angular/core';
 import { I18N } from '../../core/i18n/keys';
 import type { components } from '../../core/api/schema';
 import { PhotoPanelReader } from './photo-panel-reader';
@@ -115,25 +115,25 @@ export class PhotoLogicalAssetComponent extends PhotoPanelReader<Context> {
 
   constructor() {
     super();
-    // Shown inline in the open Related files panel, so it reads whenever it can: on render and after each reset.
-    effect(() => {
-      if (this.expanded() || this.navigating || !this.auth.session()) return;
-      untracked(() => { this.expanded.set(true); this.load(); });
-    });
+    // Shown inline in the open Related files panel, so there is no toggle to wait for.
+    this.readEagerly();
   }
 
   protected override load(message = ''): void {
     if (!this.expanded() || this.navigating || !this.auth.session()) return;
-    this.request?.unsubscribe(); this.revision++;
-    const current = this.scope();
+    this.request?.unsubscribe();
+    const revision = ++this.revision, current = this.scope();
     this.loadedScope = current; this.context.set(null); this.clearPreview(); this.busy.set(true); this.error.set(message);
     this.request = this.api.get<Context>(this.endpoint, { path: this.photo().path }).subscribe({
       next: state => {
-        if (!current()) return;
+        if (!current()) { if (revision === this.revision) this.reset(); return; }
         this.context.set(state); this.selected.set(new Set(state.asset?.members.map(row => row.path) ?? [this.photo().path]));
         this.primary.set(state.asset?.primary_path ?? ''); this.busy.set(false);
       },
-      error: () => { if (current()) { this.busy.set(false); this.error.set(I18N.logical_assets.load_error); } },
+      error: () => {
+        if (current()) { this.busy.set(false); this.error.set(I18N.logical_assets.load_error); }
+        else if (revision === this.revision) this.reset();
+      },
     });
   }
   protected clearPreview(): void { this.preview.set(null); this.change = null; this.acknowledged.set(false); }
