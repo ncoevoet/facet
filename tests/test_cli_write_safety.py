@@ -6,6 +6,7 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -180,8 +181,7 @@ def test_native_previews_refuse_a_released_schema_and_leave_it_unchanged(release
     ('facet.py', ('--auto-cull',)),
     ('database.py', ('--cleanup-missing-photos', '--dry-run')),
     ('database.py', ('--shrink-face-thumbnails', '--dry-run')),
-    ('tag_existing.py', ('--dry-run',)),
-], ids=['auto-cull', 'cleanup-missing', 'shrink-faces', 'tag-existing'])
+], ids=['auto-cull', 'cleanup-missing', 'shrink-faces'])
 def test_other_previews_work_on_a_released_schema_and_leave_it_unchanged(released_library, script, args):
     before = snapshot(released_library)
     proc = run_cli(released_library, script, *args)
@@ -189,6 +189,19 @@ def test_other_previews_work_on_a_released_schema_and_leave_it_unchanged(release
     after = snapshot(released_library)
     after.pop('.facet_secret', None)  # reading the viewer's configuration creates its key
     assert after == before
+
+
+def test_the_tagging_preview_works_on_a_released_schema_and_leaves_it_unchanged(released_library, monkeypatch, caplog):
+    import tag_existing
+    db, config, _ = released_library
+    monkeypatch.setattr(tag_existing, 'build_clip_tagger', lambda config: SimpleNamespace(tag_vocabulary={}))
+    monkeypatch.setattr('utils.cli_logging.configure_cli_logging', lambda: None)
+    monkeypatch.setattr(sys, 'argv', ['tag_existing.py', '--db', str(db), '--config', str(config), '--dry-run'])
+    before = snapshot(released_library)
+    with caplog.at_level('INFO'):
+        tag_existing.main()
+    assert 'Would tag up to 0 photos' in caplog.text
+    assert snapshot(released_library) == before
 
 
 @pytest.mark.skipif(shutil.which('exiftool') is None, reason='requires ExifTool')
