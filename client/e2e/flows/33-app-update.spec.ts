@@ -78,17 +78,36 @@ test('a new app build is applied without a click, and never under a page in use'
       await expect(search).toHaveValue('IMG');
     });
 
-    await test.step('4. Going to another page through the menu applies it', async () => {
+    const content = page.locator('app-gallery mat-sidenav-content').first();
+    const scrollTop = () => content.evaluate((el) => el.scrollTop);
+
+    await test.step('4. A gallery left scrolled down keeps its place: the menu does not reload', async () => {
       // The snackbar goes by itself; it holds the reload back while it is on screen.
       await expect(page.locator('mat-snack-bar-container')).toHaveCount(0, { timeout: 25_000 });
       await expect(reloadButton).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 420 });
+      await content.hover();
+      await page.mouse.wheel(0, 300);
+      await expect.poll(scrollTop).toBeGreaterThan(100);
+      await menu.getByRole('link', { name: 'Albums' }).click();
+      await expect(page).toHaveURL(/\/albums/);
+      await page.waitForTimeout(3_000);
+      expect(await shownBuild(page)).toBe('2');
+      await menu.getByRole('link', { name: 'Gallery' }).click();
+      await expect.poll(scrollTop).toBeGreaterThan(100);
+    });
+
+    await test.step('5. From the top of the gallery, going to another page applies it', async () => {
+      await content.hover();
+      await page.mouse.wheel(0, -2_000);
+      await expect.poll(scrollTop).toBe(0);
       await menu.getByRole('link', { name: 'Albums' }).click();
       await expect.poll(() => shownBuild(page), { timeout: 20_000 }).toBe('3');
       await expect(page).toHaveURL(/\/albums/);
       await expect(reloadButton).toHaveCount(0);
     });
 
-    await test.step('5. The header button applies build 4 at once', async () => {
+    await test.step('6. The header button applies build 4 at once', async () => {
       await page.locator('main').click({ position: { x: 5, y: 5 } });
       serveBuild(4, index, manifest);
       await showTab(page);
