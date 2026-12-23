@@ -6,7 +6,7 @@ import { I18N } from '../../core/i18n/keys';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { EditionDialogComponent } from '../../shared/components/edition-dialog/edition-dialog.component';
-import { FirstScanHintComponent } from './first-scan-hint.component';
+import { FirstScanHintComponent, FOCUS_AFTER_UNLOCK } from './first-scan-hint.component';
 
 describe('FirstScanHintComponent', () => {
   interface Session { scanButton: boolean; multiUser: boolean; passwordSet: boolean; edition: boolean }
@@ -43,7 +43,8 @@ describe('FirstScanHintComponent', () => {
     const button = element.querySelector('button');
     expect(button?.textContent).toContain(I18N.gallery.first_scan.unlock);
     button?.click();
-    expect(open).toHaveBeenCalledExactlyOnceWith(EditionDialogComponent, expect.anything());
+    expect(open).toHaveBeenCalledExactlyOnceWith(EditionDialogComponent, expect.objectContaining({ restoreFocus: FOCUS_AFTER_UNLOCK }));
+    expect(element.querySelector(FOCUS_AFTER_UNLOCK)).toBe(button);
   });
 
   it.each<[string, Partial<Session>]>([

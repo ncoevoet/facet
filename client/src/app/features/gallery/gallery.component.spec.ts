@@ -37,6 +37,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AlbumService } from '../../core/services/album.service';
 import { NOTICE_DISMISSALS_KEY } from './notice-dismiss.util';
 import { ComparisonSessionService } from './comparison-session.service';
+import { FOCUS_AFTER_UNLOCK } from './first-scan-hint.component';
 import { GalleryComponent } from './gallery.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { SlideshowComponent } from './slideshow.component';
@@ -5759,7 +5760,10 @@ describe('GalleryComponent', () => {
       });
 
       it('gives way to the get-started button when scanning is allowed', () => {
-        expect(hint(render(true, []).f)).toBeNull();
+        const { f } = render(true, []);
+        expect(hint(f)).toBeNull();
+        // Focus lands here when the unlock window that removed the hint closes.
+        expect(f.nativeElement.querySelector(FOCUS_AFTER_UNLOCK)).toBe(getStarted(f)[0]);
       });
 
       it.each<[string, () => void]>([

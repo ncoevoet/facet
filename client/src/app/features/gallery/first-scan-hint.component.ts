@@ -7,6 +7,9 @@ import { AuthService } from '../../core/services/auth.service';
 import { openEditionDialog } from '../../shared/components/edition-dialog/edition-dialog.component';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 
+/** Where focus goes when the unlock window closes: the scan button that replaced the hint, else the unlock button. */
+export const FOCUS_AFTER_UNLOCK = '#gallery-scan, #gallery-unlock';
+
 /** An empty library this page cannot scan itself: the commands that score the first photos. */
 @Component({
   selector: 'app-first-scan-hint',
@@ -25,7 +28,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
     </dl>
     <div class="flex flex-wrap items-center justify-center gap-2">
       @if (canUnlock()) {
-        <button mat-flat-button type="button" (click)="unlock()">
+        <button mat-flat-button type="button" id="gallery-unlock" (click)="unlock()">
           <mat-icon>lock_open</mat-icon>
           {{ I18N.gallery.first_scan.unlock | translate }}
         </button>
@@ -51,6 +54,6 @@ export class FirstScanHintComponent {
     && !this.auth.isMultiUser() && this.auth.editionPasswordRequired() && !this.auth.isEdition());
 
   protected unlock(): void {
-    openEditionDialog(this.dialog);
+    openEditionDialog(this.dialog, FOCUS_AFTER_UNLOCK);
   }
 }

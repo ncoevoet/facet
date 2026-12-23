@@ -677,7 +677,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                 {{ I18N.gallery.reset_filters | translate }}
               </button>
             } @else if (scan.canLaunch()) {
-              <button mat-flat-button color="primary" (click)="openScanLauncher()">
+              <button mat-flat-button color="primary" id="gallery-scan" (click)="openScanLauncher()">
                 <mat-icon>add_photo_alternate</mat-icon>
                 {{ I18N.scan.get_started | translate }}
               </button>

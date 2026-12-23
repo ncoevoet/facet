@@ -56,6 +56,6 @@ describe('EditionDialogComponent', () => {
   it('opens through the shared helper', () => {
     const open = vi.fn();
     openEditionDialog({ open } as unknown as MatDialog);
-    expect(open).toHaveBeenCalledExactlyOnceWith(EditionDialogComponent, { width: '95vw', maxWidth: '360px' });
+    expect(open).toHaveBeenCalledExactlyOnceWith(EditionDialogComponent, { width: '95vw', maxWidth: '360px', restoreFocus: true });
   });
 });

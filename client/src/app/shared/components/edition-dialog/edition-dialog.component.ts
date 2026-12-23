@@ -63,7 +63,8 @@ export class EditionDialogComponent {
   }
 }
 
-/** The same password prompt from every place that offers to unlock editing; closes with `true` once unlocked. */
-export function openEditionDialog(dialog: MatDialog): MatDialogRef<EditionDialogComponent, boolean> {
-  return dialog.open<EditionDialogComponent, unknown, boolean>(EditionDialogComponent, { width: '95vw', maxWidth: '360px' });
+/** The same password prompt from every place that offers to unlock editing; closes with `true` once unlocked.
+ *  `restoreFocus` is a selector for a caller whose own button goes away with the lock. */
+export function openEditionDialog(dialog: MatDialog, restoreFocus: string | boolean = true): MatDialogRef<EditionDialogComponent, boolean> {
+  return dialog.open<EditionDialogComponent, unknown, boolean>(EditionDialogComponent, { width: '95vw', maxWidth: '360px', restoreFocus });
 }
