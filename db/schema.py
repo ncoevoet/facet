@@ -35,6 +35,12 @@ PHOTOS_COLUMNS = [
     ('shutter_speed', 'TEXT'),
     ('focal_length', 'REAL'),
     ('focal_length_35mm', 'REAL'),
+    # The file name of a same-stem RAW beside a JPEG/HEIF row (the scan scores
+    # the JPEG/HEIF and skips that RAW). Derived from disk, rewritten by every
+    # scan of the folder and by --backfill-raw-companions: NULL = unknown (never
+    # checked, folder unreachable, or not a JPEG/HEIF row), '' = checked, none.
+    # See utils/file_types.py.
+    ('raw_companion', 'TEXT'),
     ('image_width', 'INTEGER'),
     ('image_height', 'INTEGER'),
     # Display aspect (width / height) for a row whose recorded pixel dimensions
@@ -484,6 +490,8 @@ INDEXES = [
     # Color facet filters (hue bucket + warm/cool/neutral classification)
     ('idx_dominant_hue', 'photos', 'dominant_hue'),
     ('idx_color_temp', 'photos', 'color_temp'),
+    # Has-RAW-companion gallery filter (yes = non-empty, no = '').
+    ('idx_raw_companion', 'photos', 'raw_companion'),
     # Narrative-moment confidence sort. Without this the "Moment Confidence" sort
     # full-sorts 126k+ rows (~1.5s/page). Standalone (not a (is_burst_lead, …)
     # composite) so the planner scans it in sort order and residual-filters the

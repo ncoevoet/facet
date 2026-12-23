@@ -22,6 +22,10 @@ export class AlbumRuleValuePipe implements PipeTransform {
         persons.find(person => String(person.id) === id)?.name || this.i18n.t(I18N.albums.rules.person_fallback, { id })).join(', ');
     }
     if (key === 'date_from' || key === 'date_to') return formatCaptureDate(value, this.i18n.locale());
+    if (key === 'file_type') {
+      // `file_type` is a comma-separated list of formats; each reads as its own label.
+      return value.split(',').map(raw => raw.trim()).filter(Boolean).map(type => this.i18n.t(`gallery.file_types.${type}`)).join(', ');
+    }
     const enumKeys: Record<string, string> = {
       sort: `sort_options.${value}`, sort_direction: value === 'ASC' ? I18N.gallery.sort_asc : value === 'DESC' ? I18N.gallery.sort_desc : '',
       review_status: `gallery.sidebar.review.values.${value}`,
@@ -29,6 +33,7 @@ export class AlbumRuleValuePipe implements PipeTransform {
       person_match: `gallery.people_match.${value}`, composition_pattern: `composition_patterns.${value}`,
       sequence_override: `gallery.sequence_override.${value}`, color_temp: `gallery.color_temps.${value}`,
       hue_bucket: `gallery.hue_buckets.${value}`, quality_tier: `gallery.quality_tiers.${value}`,
+      raw_companion: `gallery.raw_companions.${value}`,
     };
     const translationKey = enumKeys[key];
     if (!translationKey) return value;

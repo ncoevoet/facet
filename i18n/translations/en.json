@@ -265,7 +265,8 @@
     "folder": "Folder",
     "copy_folder": "Copy folder path",
     "artist": "Artist",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Write metadata to file",
@@ -1545,7 +1546,9 @@
         "star_rating_range": "Your star rating (0–5).",
         "quality_tier": "Quality grade derived from the aggregate score: excellent, good, fair or poor.",
         "color_temp": "Overall colour cast of the photo: warm, cool or neutral.",
-        "hue_bucket": "Dominant hue of the photo, grouped into eight colour families."
+        "hue_bucket": "Dominant hue of the photo, grouped into eight colour families.",
+        "file_type": "The photo's file format, read from its extension. Pick several to show any of them.",
+        "raw_companion": "JPEG and HEIF photos with a RAW of the same name in the same folder (the scan scores only the JPEG/HEIF and skips that RAW). Photos not yet checked match neither choice until their folder is scanned again or --backfill-raw-companions runs."
       },
       "pins": {
         "title": "Pinned controls",
@@ -1625,6 +1628,18 @@
       "warm": "Warm",
       "cool": "Cool",
       "neutral": "Neutral"
+    },
+    "file_type": "File type",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Other"
+    },
+    "raw_companion": "Has RAW companion",
+    "raw_companions": {
+      "yes": "Yes",
+      "no": "No"
     },
     "hue": "Hue",
     "hue_buckets": {

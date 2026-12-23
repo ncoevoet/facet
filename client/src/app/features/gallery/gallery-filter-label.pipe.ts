@@ -30,6 +30,7 @@ export function galleryFilterLabel(key: string, translate: (key: string) => stri
     is_monochrome: I18N.gallery.monochrome_only, manual_faces_need_review: I18N.gallery.manual_faces_need_review,
     faces_need_names: I18N.gallery.faces_need_names, search: I18N.gallery.search_chip,
     color_temp: I18N.gallery.color_temp, hue_bucket: I18N.gallery.hue, quality_tier: I18N.gallery.quality_tier,
+    file_type: I18N.gallery.file_type, raw_companion: I18N.gallery.raw_companion,
     album_id: I18N.albums.title,
     sequence_group_id: I18N.gallery.sidebar.review.sets, sequence_kind: I18N.ui.filters.type,
     burst_group_id: I18N.culling.burst_groups, duplicate_group_id: I18N.gallery.sidebar.review.duplicates,

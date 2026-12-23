@@ -207,7 +207,7 @@ class TestAlbums:
     def test_a_filter_nobody_can_read_is_never_dropped(self, edition, tool, args):
         """The gallery ignores such a value, so the call would reach every photo."""
         for filters in ({"album_id": "My album"}, {"album_id": 2 ** 63}, {"min_rating": 6}, {"min_iso": "high"},
-                        {"quality_tier": "best"}, {"type": "no such type"}, {"date_to": "yesterday"},
+                        {"quality_tier": "best"}, {"file_type": "jpeg,bogus"}, {"raw_companion": "maybe"}, {"type": "no such type"}, {"date_to": "yesterday"},
                         {"gps_lat": 1.0, "gps_lng": 2.0}, {"is_monochrome": False}, {"is_silhouette": "0"},
                         {"no_gps": False}, {"no_capture_date": "false"}, {"faces_need_names": 0},
                         {"manual_faces_need_review": False},

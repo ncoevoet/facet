@@ -9759,6 +9759,8 @@ export interface components {
             qrealign_score?: number | null;
             /** Quality Score */
             quality_score?: number | null;
+            /** Raw Companion */
+            raw_companion?: string | null;
             /** Sequence Ev Offset */
             sequence_ev_offset?: number | null;
             /** Sequence Group Id */
@@ -11272,6 +11274,8 @@ export interface components {
             qrealign_score?: number | null;
             /** Quality Score */
             quality_score?: number | null;
+            /** Raw Companion */
+            raw_companion?: string | null;
             /** Sequence Ev Offset */
             sequence_ev_offset?: number | null;
             /** Sequence Group Id */

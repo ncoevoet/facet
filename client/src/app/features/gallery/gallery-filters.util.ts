@@ -228,7 +228,17 @@ export interface GalleryFilters {
   hue_bucket: string;   // red | orange | yellow | green | cyan | blue | purple | magenta
   // Quality tier (on the fly from aggregate thresholds)
   quality_tier: string; // excellent | good | fair | poor
+  /** Comma-separated file types (`FILE_TYPES`): '' = any. */
+  file_type: string;
+  /** Same-stem RAW beside a JPEG/HEIF: '' | 'yes' | 'no'. Unknown (never checked) rows match neither. */
+  raw_companion: string;
 }
+
+/** The gallery's file-type filter values, in display order (server `utils/file_types.py` FILE_TYPES). */
+export const FILE_TYPES = ['jpeg', 'raw', 'heif', 'other'] as const;
+
+/** Has-RAW-companion filter values (server `RAW_COMPANION_VALUES`). */
+export const RAW_COMPANION_VALUES = ['yes', 'no'] as const;
 
 /** Sort that ranks a semantic query's matches by similarity; meaningful only while a query is set. */
 export const RELEVANCE_SORT = 'relevance';
@@ -398,6 +408,7 @@ export function setScopePatch(
 export const RANGE_AND_SELECT_KEYS: (keyof GalleryFilters)[] = [
   'type', 'camera', 'lens', 'tag', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
   'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status', 'file_state',
+  'file_type', 'raw_companion',
   'min_score', 'max_score', 'min_aesthetic', 'max_aesthetic',
   'min_quality_score', 'max_quality_score', 'min_topiq', 'max_topiq',
   'min_face_quality', 'max_face_quality', 'min_composition', 'max_composition',
@@ -563,6 +574,8 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   color_temp: '',
   hue_bucket: '',
   quality_tier: '',
+  file_type: '',
+  raw_companion: '',
 };
 
 export type DisplayOptions = Pick<GalleryFilters,

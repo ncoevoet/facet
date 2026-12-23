@@ -28,6 +28,7 @@ import {
   DISPLAY_OPTIONS_KEY,
   TOOLTIP_MODES,
   PANEL_ACTIVATIONS,
+  FILE_TYPES,
 } from './gallery-filters.util';
 
 function filters(overrides: Partial<GalleryFilters> = {}): GalleryFilters {
@@ -490,6 +491,46 @@ describe('per-channel clipping filters', () => {
   it('is absent from the defaults, so it never filters until asked for', () => {
     expect(DEFAULT_FILTERS.min_channel_clip_highlight).toBe('');
     expect(buildApiParams(DEFAULT_FILTERS, false, undefined)['min_channel_clip_highlight']).toBeUndefined();
+  });
+});
+
+describe('file type and RAW companion filters', () => {
+  const FT = { file_type: 'jpeg,raw', raw_companion: 'yes' };
+
+  it('lists the four server file types', () => {
+    expect([...FILE_TYPES]).toEqual(['jpeg', 'raw', 'heif', 'other']);
+  });
+
+  it('reaches the API as the comma list and yes/no', () => {
+    const p = buildApiParams(filters(FT), false, undefined);
+    expect(p['file_type']).toBe('jpeg,raw');
+    expect(p['raw_companion']).toBe('yes');
+  });
+
+  it('round-trips through the URL', () => {
+    const synced = buildSyncParams(filters(FT), undefined);
+    expect(synced['file_type']).toBe('jpeg,raw');
+    const restored = applyQueryParams(DEFAULT_FILTERS, synced);
+    expect(restored.file_type).toBe('jpeg,raw');
+    expect(restored.raw_companion).toBe('yes');
+  });
+
+  it('is saved in a smart album and restored from it', () => {
+    const json = smartAlbumFilterJson(filters({ ...FT, tag: 'plate-solved' }));
+    expect(JSON.parse(json)).toMatchObject({ file_type: 'jpeg,raw', raw_companion: 'yes', tag: 'plate-solved' });
+    const reopened = applySavedAlbumFilters(DEFAULT_FILTERS, json, '7');
+    expect(reopened.file_type).toBe('jpeg,raw');
+    expect(reopened.raw_companion).toBe('yes');
+  });
+
+  it('counts each control once on the badge and is off by default', () => {
+    expect(countActiveFilters(filters(FT))).toBe(2);
+    expect(buildApiParams(DEFAULT_FILTERS, false, undefined)['file_type']).toBeUndefined();
+  });
+
+  it('is a key the server accepts', () => {
+    expect(serverFilterKeys).toContain('file_type');
+    expect(serverFilterKeys).toContain('raw_companion');
   });
 });
 

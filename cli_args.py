@@ -215,6 +215,12 @@ Configuration:
                         help='Derive per-channel clipping percentages from stored histograms. '
                              'Database-only (no image decode) and resumable; photos whose '
                              'histogram predates the RGB format stay unknown')
+    db_group.add_argument('--backfill-raw-companions', nargs='?', const=True, default=None,
+                        metavar='PATH_PREFIX', dest='backfill_raw_companions',
+                        help='Record which JPEG/HEIF photos have a same-stem RAW beside them '
+                             '(the "Has RAW companion" gallery filter). Lists each folder once; '
+                             'no image decode. Optionally limited to paths starting with '
+                             'PATH_PREFIX. A scan records it for the folders it walks')
     db_group.add_argument('--recompute-silhouette', action='store_true',
                         help='Re-derive is_silhouette with the face-aware rule (the largest face '
                              'is a dark patch against a brighter surround) from the stored '

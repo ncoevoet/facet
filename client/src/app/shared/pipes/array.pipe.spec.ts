@@ -1,4 +1,4 @@
-import { IncludesPipe, IndexOfPipe } from './array.pipe';
+import { IncludesPipe, IndexOfPipe, SplitCsvPipe } from './array.pipe';
 
 describe('IncludesPipe', () => {
   let pipe: IncludesPipe;
@@ -50,5 +50,20 @@ describe('IndexOfPipe', () => {
 
   it('works with empty array', () => {
     expect(pipe.transform([], 'a')).toBe(-1);
+  });
+});
+
+describe('SplitCsvPipe', () => {
+  const pipe = new SplitCsvPipe();
+
+  it('splits a comma list and drops empty tokens', () => {
+    expect(pipe.transform('jpeg,raw')).toEqual(['jpeg', 'raw']);
+    expect(pipe.transform('jpeg,,')).toEqual(['jpeg']);
+  });
+
+  it('answers [] for an empty or missing value', () => {
+    expect(pipe.transform('')).toEqual([]);
+    expect(pipe.transform(null)).toEqual([]);
+    expect(pipe.transform(undefined)).toEqual([]);
   });
 });

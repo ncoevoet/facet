@@ -80,6 +80,9 @@ import { MetricScoreRowComponent } from '../metric-score-row/metric-score-row.co
             @if (has().copyright) {
               <div class="flex justify-between items-center gap-2 py-1.5"><span class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-[var(--mat-sys-on-surface-variant)]"><mat-icon aria-hidden="true" class="!h-4 !w-4 !text-base">copyright</mat-icon>{{ I18N.tooltip.copyright | translate }}</span><span class="min-w-0 truncate text-[var(--mat-sys-primary)] font-medium" [title]="p.copyright">{{ p.copyright }}</span></div>
             }
+            @if (p.raw_companion) {
+              <div class="flex justify-between items-center gap-2 py-1.5" data-test="raw-companion"><span class="inline-flex items-center gap-2 text-[var(--mat-sys-on-surface-variant)]"><mat-icon aria-hidden="true" class="!h-4 !w-4 !text-base">raw_on</mat-icon>{{ 'tooltip.raw_companion' | translate }}</span><span class="val truncate">{{ p.raw_companion }}</span></div>
+            }
           </div>
         </div>
         }

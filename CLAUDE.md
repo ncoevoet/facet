@@ -270,6 +270,12 @@ than a copy. The semantics you cannot read off a column name:
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
   luminance bands 0–30/225–255 and feed `exposure_score`.
+- **`raw_companion`** is the file name of a same-stem RAW beside a JPEG/HEIF row (the scan scored the
+  JPEG/HEIF and skipped that RAW): `''` = checked, none; `NULL` = unknown (never checked, folder
+  unreachable) or not a JPEG/HEIF row, matching neither side of the gallery filter. Derived from
+  disk, so it lives on `photos`: every scan of the folder rewrites it (`_record_scan_raw_companions`
+  updates existing rows, the upsert writes new ones), and `--backfill-raw-companions` fills an
+  existing library. A folder that cannot be listed never writes `''`. See `utils/file_types.py`.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`

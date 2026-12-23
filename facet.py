@@ -427,6 +427,32 @@ def _maybe_detect_duplicates(scorer):
         logger.warning("Duplicate detection failed (non-fatal)", exc_info=True)
 
 
+def _record_scan_raw_companions(all_files, resolved, args):
+    """Record each scanned JPEG/HEIF's same-stem RAW companion (``photos.raw_companion``).
+
+    Taken here, beside the RAW+JPEG pairing decision, from a listing of each
+    folder (``utils.file_types.find_raw_companions``) rather than from
+    ``all_files``: a single-file or ``--retry-failed`` scan does not hold the
+    folder's RAWs. Rows that already exist are updated now -- a RAW added or
+    deleted since their scan is picked up even when nothing new is scored --
+    and the values are returned for the scorer, so a new row is inserted with its
+    value. ``--dry-run`` saves nothing, so it records nothing either.
+    """
+    if args.dry_run:
+        return {}
+    from utils.file_types import find_raw_companions, record_raw_companions
+    companions = find_raw_companions(path for path in map(resolved, all_files) if _has_utf8_form(path))
+    if not companions:
+        return {}
+    with get_connection(args.db, row_factory=False) as conn:
+        changed = record_raw_companions(conn, companions)
+        conn.commit()
+    with_raw = sum(1 for v in companions.values() if v)
+    logger.info("RAW companions: %d of %d JPEG/HEIF files have a RAW beside them (%d rows updated).",
+                with_raw, len(companions), changed)
+    return companions
+
+
 def _photos_saved(processor):
     """How many photos the scan's processor saved (``metrics['photos_saved']``)."""
     return processor.metrics['photos_saved']
@@ -1110,6 +1136,7 @@ LIBRARY_JOB_ARGS = (
     'backfill_exif_meta',
     'backfill_composition',
     'backfill_focal_35mm',
+    'backfill_raw_companions',
     'cluster_faces_force',
     'cluster_faces_incremental',
     'cluster_faces_incremental_named',
@@ -2351,6 +2378,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 raw_paired_already_rowed,
             )
 
+    raw_companions = _record_scan_raw_companions(all_files, _resolved, args)
+
     logger.info("Found %d total, processing %d new or edited files.", len(all_files), len(todo_list))
 
     # Every root gone is not "nothing new": the library was never seen. A
@@ -2381,6 +2410,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         return True
 
     scorer = build_scorer()
+    scorer.raw_companion_hints = raw_companions
 
     # Dry-run mode - score sample photos without saving to database
     if args.dry_run:
@@ -3544,6 +3574,15 @@ def main():
         from db.maintenance import backfill_channel_clipping
         init_database(args.db)
         backfill_channel_clipping(args.db)
+        exit()
+
+    # Record same-stem RAW companions of JPEG/HEIF rows (folder listings only)
+    # (bare flag = the whole library, True; with a value = that path prefix)
+    if args.backfill_raw_companions:
+        from utils.file_types import backfill_raw_companions
+        init_database(args.db)
+        prefix = '' if args.backfill_raw_companions is True else args.backfill_raw_companions
+        backfill_raw_companions(args.db, path_prefix=prefix)
         exit()
 
     # Re-derive the face-aware silhouette flag from stored thumbnails + face boxes

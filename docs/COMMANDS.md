@@ -236,6 +236,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --backfill-exif-meta` | Re-read file size, exposure compensation, flash, white balance, metering mode, artist and copyright with exiftool for photos whose file size is still empty, without rescoring. Requires exiftool; resumable (commits every 500 photos); files exiftool cannot read stay empty and are counted (see `python database.py --cleanup-missing-photos`) |
 | `python facet.py --backfill-focal-35mm` | Backfill 35mm-equivalent focal length from EXIF where missing |
 | `python facet.py --backfill-clipping` | Derive per-channel clipping percentages from stored histograms (resumable) |
+| `python facet.py --backfill-raw-companions [PATH_PREFIX]` | Record which JPEG/HEIF photos have a same-stem RAW beside them (the gallery's *Has RAW companion* filter); lists each folder once, no image decode, optionally only under PATH_PREFIX |
 | `python facet.py --recompute-silhouette` | Re-derive `is_silhouette` with the face-aware rule (see note) |
 | `python facet.py --repair-int-columns` | Round fractional values that an external EXIF writer stored in integer columns (such as ISO) |
 | `python facet.py --repair-neutral-iqa` | Clear the fake neutral 5.0 IQA scores stored before 1.20 (see note) |

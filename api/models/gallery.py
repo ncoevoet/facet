@@ -135,6 +135,8 @@ class PhotoMetadata(BaseModel):
     gps_manually_set: CoercedInt = None
     dominant_hue: Optional[float] = None
     color_temp: Optional[str] = None
+    # Same-stem RAW beside a JPEG/HEIF: its file name, '' = none, NULL = unknown.
+    raw_companion: Optional[str] = None
     form_symmetry: Optional[float] = None
     form_balance: Optional[float] = None
     form_edge_entropy: Optional[float] = None
@@ -373,6 +375,10 @@ class GalleryParams(BaseModel):
     # Color facet (opt-in extraction, always-on filter)
     color_temp: str = ''        # warm | cool | neutral
     hue_bucket: str = ''        # red | orange | yellow | green | cyan | blue | purple | magenta
+    # File type from the path's extension: comma-separated jpeg | raw | heif | other.
+    file_type: str = ''
+    # Same-stem RAW beside a JPEG/HEIF: yes | no. NULL (unknown) matches neither.
+    raw_companion: str = ''
     # Quality tier (on-the-fly, derived from aggregate thresholds; no schema column)
     quality_tier: str = ''      # excellent | good | fair | poor
     min_aggregate: str = ''

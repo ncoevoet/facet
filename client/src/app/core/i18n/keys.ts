@@ -281,6 +281,7 @@ export interface I18nKeys {
     readonly copy_folder: "tooltip.copy_folder";
     readonly artist: "tooltip.artist";
     readonly copyright: "tooltip.copyright";
+    readonly raw_companion: "tooltip.raw_companion";
   };
   readonly photoCard: {
     readonly embed_to_file: "photoCard.embed_to_file";
@@ -1561,6 +1562,8 @@ export interface I18nKeys {
         readonly quality_tier: "gallery.sidebar.metric_help.quality_tier";
         readonly color_temp: "gallery.sidebar.metric_help.color_temp";
         readonly hue_bucket: "gallery.sidebar.metric_help.hue_bucket";
+        readonly file_type: "gallery.sidebar.metric_help.file_type";
+        readonly raw_companion: "gallery.sidebar.metric_help.raw_companion";
       };
       readonly pins: {
         readonly title: "gallery.sidebar.pins.title";
@@ -1640,6 +1643,18 @@ export interface I18nKeys {
       readonly warm: "gallery.color_temps.warm";
       readonly cool: "gallery.color_temps.cool";
       readonly neutral: "gallery.color_temps.neutral";
+    };
+    readonly file_type: "gallery.file_type";
+    readonly file_types: {
+      readonly jpeg: "gallery.file_types.jpeg";
+      readonly raw: "gallery.file_types.raw";
+      readonly heif: "gallery.file_types.heif";
+      readonly other: "gallery.file_types.other";
+    };
+    readonly raw_companion: "gallery.raw_companion";
+    readonly raw_companions: {
+      readonly yes: "gallery.raw_companions.yes";
+      readonly no: "gallery.raw_companions.no";
     };
     readonly hue: "gallery.hue";
     readonly hue_buckets: {
@@ -4790,7 +4805,8 @@ file_size
 folder
 copy_folder
 artist
-copyright}
+copyright
+raw_companion}
 photoCard{embed_to_file
 duplicate_set
 burst_set
@@ -5650,6 +5666,8 @@ use_this_folder
 loading_photos
 quality_tier
 color_temp
+file_type
+raw_companion
 hue
 moment_confidence_range
 channel_clip_highlight_range
@@ -5972,7 +5990,9 @@ focal_range
 star_rating_range
 quality_tier
 color_temp
-hue_bucket}
+hue_bucket
+file_type
+raw_companion}
 pins{title
 hint
 add
@@ -5990,6 +6010,12 @@ poor}
 color_temps{warm
 cool
 neutral}
+file_types{jpeg
+raw
+heif
+other}
+raw_companions{yes
+no}
 hue_buckets{red
 orange
 yellow

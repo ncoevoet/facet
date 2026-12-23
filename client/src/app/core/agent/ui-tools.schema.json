@@ -881,6 +881,16 @@
                   "null"
                 ]
               },
+              "file_type": {
+                "maxLength": 4096,
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
               "gps_lat": {
                 "maxLength": 4096,
                 "type": [
@@ -1658,6 +1668,16 @@
                   "null"
                 ]
               },
+              "raw_companion": {
+                "maxLength": 4096,
+                "type": [
+                  "string",
+                  "integer",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
               "review_status": {
                 "description": "Review decision: undecided, kept, or rejected; null clears the filter.",
                 "enum": [
@@ -2313,5 +2333,5 @@
       "name": "ui_show_comparison"
     }
   ],
-  "version": "bb20479c3f88065e"
+  "version": "965ee0720ec321ff"
 }

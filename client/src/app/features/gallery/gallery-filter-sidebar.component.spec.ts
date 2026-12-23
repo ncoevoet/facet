@@ -334,6 +334,12 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(component.sectionActiveCounts()['equipment']).toBe(2);
     });
 
+    it('counts the file-type and Has RAW companion filters as equipment-section units', () => {
+      const mockStore = (component as any).store;
+      mockStore.filters.set({ ...mockStore.filters(), file_type: 'jpeg,raw', raw_companion: 'yes' });
+      expect(component.sectionActiveCounts()['equipment']).toBe(2);
+    });
+
     it('counts an active path_prefix for the folder section', () => {
       const mockStore = (component as any).store;
       expect(component.sectionActiveCounts()['folder']).toBe(0);
@@ -748,6 +754,17 @@ describe('GalleryFilterSidebarComponent', () => {
       store['filters'].set({ ...store['filters'](), ...patch });
       settle();
     };
+
+    it('shows the file-type and Has RAW companion controls in Equipment even with no cameras or lenses', () => {
+      store['cameras'] = signal([]); store['lenses'] = signal([]);
+      fixture = TestBed.createComponent(GalleryFilterSidebarComponent); settle();
+      fixture.componentInstance.selectTab('source'); fixture.componentInstance.onSectionToggle('equipment', true); settle();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-test="file-type-filter"] mat-select[multiple]')).toBeTruthy();
+      expect(root.querySelector('[data-test="raw-companion-filter"] mat-select')).toBeTruthy();
+      expect(root.querySelector('#metric-help-file_type')).toBeTruthy();
+      expect(root.querySelector('#metric-help-raw_companion')).toBeTruthy();
+    });
 
     it('explains the counts from a help icon button on the header row, in a popover', () => {
       const help = fixture.nativeElement.querySelector('app-context-help[data-count-help]') as HTMLElement;

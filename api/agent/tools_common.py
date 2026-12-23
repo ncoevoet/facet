@@ -113,7 +113,7 @@ _PLAIN_KEYS = (
     "hide_brackets", "hide_panoramas", "is_monochrome", "manual_faces_need_review", "faces_need_names", "is_silhouette", "favorites_only",
     "hide_rejected", "show_rejected", "blinks_only", "duplicates_only", "review_status", "min_rating",
     "require_tags", "exclude_tags", "score_presence",
-    "color_temp", "quality_tier",
+    "color_temp", "quality_tier", "file_type", "raw_companion",
 )
 # min_/max_ for every stem GalleryParams knows; a stem it does not know is dropped
 # here and caught by the subset test, not silently ignored by the route.

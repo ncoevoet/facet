@@ -668,7 +668,7 @@ PHOTO_OPTIONAL_COLS = [
     'duplicate_group_id', 'is_duplicate_lead',
     'burst_group_id',
     'caption', 'caption_translated', 'gps_latitude', 'gps_longitude', 'gps_manually_set', 'date_manually_set',
-    'dominant_hue', 'color_temp',
+    'dominant_hue', 'color_temp', 'raw_companion',
     'form_symmetry', 'form_balance', 'form_edge_entropy', 'form_fractal', 'color_harmony',
     'narrative_moment', 'narrative_moment_confidence',
     'junk_kind',
