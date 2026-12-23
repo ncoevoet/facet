@@ -14,6 +14,7 @@ import { BehaviorSubject, finalize, Observable, of, Subject, throwError } from '
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { ApplicationRef, Component, computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
+import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
@@ -1436,6 +1437,31 @@ describe('PhotoDetailComponent', () => {
       page.settle(2, 'load');
       page.zoomIn();
       expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
+    });
+
+    it('goes to actual pixels from the 1:1 button and Z, asking for the original, and Z fits the photo again', () => {
+      const page = open();
+      const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
+      const pressZ = () => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
+        document.dispatchEvent(event); page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return event;
+      };
+      (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!.click();
+      page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      expect(scale()).toBeGreaterThan(1);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(pressZ().defaultPrevented).toBe(true);
+      expect(scale()).toBe(1);
+      pressZ();
+      expect(scale()).toBeGreaterThan(1);
+      const keymap = TestBed.inject(KeyboardMappingService);
+      keymap.setKey('favourite', 'z');
+      try {
+        const zoomed = scale();
+        pressZ();
+        expect(scale()).toBe(zoomed);
+      } finally { keymap.resetAll(); }
     });
 
     it.each([

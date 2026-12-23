@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import type { Size } from './zoom-math';
 import { ZoomPanDirective } from './zoom-pan.directive';
 
 @Component({
@@ -7,13 +8,14 @@ import { ZoomPanDirective } from './zoom-pan.directive';
   imports: [ZoomPanDirective],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div [appZoomPan]="key()" #zoom="zoomPan">
+    <div [appZoomPan]="key()" [imageSize]="size()" #zoom="zoomPan">
       <img alt="" [style.transform]="zoom.transform()" />
     </div>
   `,
 })
 class ZoomHostComponent {
   readonly key = signal('a');
+  readonly size = signal<Size | null>(null);
 }
 
 describe('ZoomPanDirective', () => {
@@ -21,8 +23,8 @@ describe('ZoomPanDirective', () => {
   let panel: HTMLElement;
   let img: HTMLImageElement;
 
-  const wheel = (deltaY: number) => {
-    const event = new WheelEvent('wheel', { deltaY, cancelable: true });
+  const wheel = (deltaY: number, at: MouseEventInit = {}) => {
+    const event = new WheelEvent('wheel', { deltaY, cancelable: true, ...at });
     panel.dispatchEvent(event);
     fixture.detectChanges();
     return event;
@@ -61,7 +63,7 @@ describe('ZoomPanDirective', () => {
     pointer('pointerup', 50, 0);
     expect(img.style.transform).toBe('');
     let scale = 1;
-    for (let i = 0; i < 7; i++) { wheel(-1); scale += 0.15; }
+    for (let i = 0; i < 7; i++) { wheel(-1); scale *= 1.15; }
     pointer('pointerdown', 0, 0);
     expect(panel.classList).toContain('cursor-grabbing');
     pointer('pointermove', 10000, 0);
@@ -158,7 +160,8 @@ describe('ZoomPanDirective', () => {
     expect(panel.classList).toContain('touch-none');
     pointer('pointerdown', 0, 0); pointer('pointermove', -10000, -10000); pointer('pointerup', -10000, -10000);
     expect(zoom.panX()).toBe(-160); expect(zoom.panY()).toBe(-70);
-    zoom.zoomStep(-15); fixture.detectChanges();
+    while (zoom.scale() > 1.25) zoom.zoomStep(-1);
+    fixture.detectChanges();
     expect(zoom.scale()).toBe(1.25);
     expect(zoom.panX()).toBe(-40); expect(zoom.panY()).toBe(0);
     zoom.reset(); fixture.detectChanges();
@@ -174,7 +177,70 @@ describe('ZoomPanDirective', () => {
     expect(img.style.transform).toBe('');
   });
 
-  it('resets on double-click and when the bound value changes', () => {
+  describe('actual pixels', () => {
+    let zoom: ZoomPanDirective;
+    const doubleClick = (clientX: number, clientY: number) => {
+      panel.dispatchEvent(new MouseEvent('dblclick', { clientX, clientY })); fixture.detectChanges();
+    };
+
+    beforeEach(() => {
+      zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+      Object.defineProperty(panel, 'clientWidth', { value: 400 });
+      Object.defineProperty(panel, 'clientHeight', { value: 300 });
+      panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+      vi.stubGlobal('devicePixelRatio', 1);
+      fixture.componentInstance.size.set({ width: 4000, height: 3000 }); fixture.detectChanges();
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** The image point under a panel position, in fitted-image pixels from its centre. */
+    const under = (x: number, y: number) =>
+      [(x - 200) / zoom.scale() - zoom.panX(), (y - 150) / zoom.scale() - zoom.panY()];
+
+    it('a double-click shows them where it was made, and the next one fits the image', () => {
+      const point = under(300, 100);
+      doubleClick(300, 100);
+      expect(zoom.scale()).toBe(10);
+      expect(under(300, 100)[0]).toBeCloseTo(point[0], 9);
+      expect(under(300, 100)[1]).toBeCloseTo(point[1], 9);
+      doubleClick(10, 10);
+      expect(img.style.transform).toBe('');
+    });
+
+    it('count screen pixels, not CSS pixels', () => {
+      vi.stubGlobal('devicePixelRatio', 2);
+      zoom.showActualPixels();
+      expect(zoom.scale()).toBe(5);
+    });
+
+    it('fall back to 2x when Fit already shows the whole image at full size, or its size is unknown', () => {
+      for (const size of [{ width: 200, height: 150 }, null]) {
+        zoom.reset(); fixture.componentInstance.size.set(size); fixture.detectChanges();
+        zoom.toggleActualPixels();
+        expect(zoom.scale()).toBe(2);
+      }
+    });
+
+    it('are not the limit: the wheel goes on to 400%', () => {
+      for (let i = 0; i < 60; i++) wheel(-1);
+      expect(zoom.scale()).toBe(40);
+      expect(zoom.maximumScale()).toBe(40);
+    });
+  });
+
+  it('keeps the point under the cursor still while the wheel zooms, and returns to an exact Fit', () => {
+    const zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+    Object.defineProperty(panel, 'clientWidth', { value: 400 });
+    Object.defineProperty(panel, 'clientHeight', { value: 300 });
+    panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    for (let i = 0; i < 6; i++) wheel(-1, { clientX: 300, clientY: 150 });
+    expect(100 / zoom.scale() - zoom.panX()).toBeCloseTo(100, 9);
+    for (let i = 0; i < 6; i++) wheel(1);
+    expect(zoom.scale()).toBe(1);
+    expect(img.style.transform).toBe('');
+  });
+
+  it('resets on a double-click while zoomed and when the bound value changes', () => {
     wheel(-1);
     panel.dispatchEvent(new MouseEvent('dblclick'));
     fixture.detectChanges();

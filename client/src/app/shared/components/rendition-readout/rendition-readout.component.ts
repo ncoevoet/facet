@@ -32,6 +32,9 @@ import { MatIconModule } from '@angular/material/icon';
           <button type="button" class="min-h-9 min-w-9 max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded hover:bg-white/15 disabled:opacity-40" [disabled]="scale <= minimumScale()" [attr.aria-label]="I18N.gallery.compare.rendition.zoom_out | translate" (click)="zoomStep.emit(-1)">−</button>
           <button type="button" data-rendition-fit class="min-h-9 min-w-9 max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded px-1 hover:bg-white/15" [attr.aria-label]="(I18N.gallery.compare.rendition.fit | translate) + (scale === 1 ? '' : ' (' + (scale | fixed:1) + '×)')" (click)="fit.emit()">@if (scale === 1) { <span class="inline-flex items-center justify-center"><mat-icon aria-hidden="true" class="!m-0 !h-5 !w-5 !text-xl @[240px]/rendition:!hidden">fit_screen</mat-icon><span class="hidden @[240px]/rendition:inline">{{ I18N.gallery.compare.rendition.fit_short | translate }}</span></span> } @else { {{ scale | fixed:1 }}× }</button>
           <button type="button" class="min-h-9 min-w-9 max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded hover:bg-white/15 disabled:opacity-40" [disabled]="scale >= maximumScale()" [attr.aria-label]="I18N.gallery.compare.rendition.zoom_in | translate" (click)="zoomStep.emit(1)">+</button>
+          @if (showActualPixels()) {
+            <button type="button" data-rendition-actual class="min-h-9 min-w-9 max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded px-1 hover:bg-white/15" [attr.aria-label]="I18N.photo_detail.actual_pixels | translate" (click)="actualPixels.emit()">1:1</button>
+          }
         </div>
       }
     </div>
@@ -63,4 +66,7 @@ export class RenditionReadoutComponent {
   readonly retry = output<void>();
   readonly zoomStep = output<number>();
   readonly fit = output<void>();
+  /** Offers a 1:1 button, for a view that can zoom to actual pixels. */
+  readonly showActualPixels = input(false);
+  readonly actualPixels = output<void>();
 }

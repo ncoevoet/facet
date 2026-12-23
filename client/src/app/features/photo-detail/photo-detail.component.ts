@@ -34,6 +34,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory } from '../../core/services/staleness-guard.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { PhotoDetailBase } from '../../shared/directives/photo-detail-base.directive';
+import type { Size } from '../../shared/directives/zoom-math';
 import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
 import { CanvasBox, PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
 import { RENDERED_THUMBNAIL_EDGE, STORED_THUMBNAIL_EDGE, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
@@ -74,6 +75,7 @@ import { I18N, i18nKeys } from '../../core/i18n/keys';
 import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
+import { photoZoomKeyFree } from '../../core/services/shortcut-registry';
 import type { CategoryOverrideResult } from './category-override-dialog.component';
 import { StackNavigatorComponent } from './stack-navigator.component';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
@@ -320,7 +322,7 @@ function inDetectedSet(photo: Photo): boolean {
         }
         <!-- Image panel -->
         <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="zoomImageSize()" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
@@ -363,7 +365,7 @@ function inDetectedSet(photo: Photo): boolean {
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(-1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_left</mat-icon></button>
               <span data-collection-position [attr.title]="I18N.photo_detail.collection.title | translate"
                 class="absolute bottom-2 whitespace-nowrap rounded-full bg-black/60 px-3 py-1 text-xs tabular-nums text-white"
-                [class]="readoutPreferences.visible() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_11rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
+                [class]="readoutPreferences.visible() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_14rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
               <button type="button" data-photo-next class="pointer-events-auto inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white disabled:invisible"
                 [disabled]="!collectionNavigation().next || store.loading()" [attr.aria-label]="I18N.photo_detail.collection.next | translate"
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_right</mat-icon></button>
@@ -406,9 +408,9 @@ function inDetectedSet(photo: Photo): boolean {
         </div>
           <div data-image-readout [class]="readoutPreferences.visible()
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
-            : 'absolute bottom-2 right-2 z-10 w-40 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
+            : 'absolute bottom-2 right-2 z-10 w-52 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
             @if (readoutPreferences.visible()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
@@ -825,6 +827,13 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   // At fit the picture is the server's 1920 px render; the original is asked for only when it can be seen.
   private readonly photoCanvas = viewChild('canvas', { read: ElementRef<HTMLElement> });
   private readonly zoomPan = viewChild<ZoomPanDirective>('zoom');
+  /** The size zooming works from: the decoded original's once it is there, else the recorded one. */
+  protected readonly zoomImageSize = computed<Size | null>(() => {
+    const photo = this.photo();
+    const source = this.sourceRendition();
+    if (this.fullImageLoaded() && source.width && source.height) return { width: source.width, height: source.height };
+    return photo?.image_width && photo.image_height ? { width: photo.image_width, height: photo.image_height } : null;
+  });
   private readonly canvasBox = signal<CanvasBox | null>(null, {
     equal: (a, b) => a?.width === b?.width && a?.height === b?.height && a?.dpr === b?.dpr,
   });
@@ -1404,6 +1413,16 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       event.preventDefault();
       void this.toggleRejected(p.path);
     }
+  }
+
+  /** Z switches between Fit and actual pixels, unless the user gave Z to a review action. */
+  @HostListener('document:keydown.z', ['$event'])
+  protected onZoomKey(event: Event): void {
+    const key = event as KeyboardEvent;
+    if (this.shortcutBlocked(key) || key.repeat || this.dialog.openDialogs.length
+      || !photoZoomKeyFree(this.keymap.keymap())) return;
+    key.preventDefault();
+    this.zoomPan()?.toggleActualPixels();
   }
 
   private async navigateAdjacentPhoto(delta: number, withinCollection = false): Promise<void> {

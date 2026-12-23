@@ -1,0 +1,25 @@
+import { actualPixelsScale, maximumScale, panForAnchor } from './zoom-math';
+
+describe('zoom math', () => {
+  const large = { width: 9000, height: 6000 };
+  const box = { width: 1500, height: 1000 };
+
+  it('allows 400% of the actual pixels, and never less than 5x', () => {
+    expect(maximumScale(large, box)).toBeCloseTo(24, 9);
+    expect(maximumScale({ width: 800, height: 600 }, box)).toBe(5);
+    expect(maximumScale(null, box)).toBe(5);
+    expect(maximumScale(large, { width: 0, height: 0 })).toBe(5);
+  });
+
+  it('puts actual pixels where one image pixel covers one screen pixel', () => {
+    expect(actualPixelsScale(large, box, 1)).toBeCloseTo(6, 9);
+    expect(actualPixelsScale(large, box, 1.5)).toBeCloseTo(4, 9);
+    expect(actualPixelsScale({ width: 1000, height: 4000 }, box, 1)).toBeCloseTo(4, 9);
+    expect(actualPixelsScale(null, box, 1)).toBeNull();
+  });
+
+  it('keeps the image point under the cursor still', () => {
+    const pan = panForAnchor(200, 1.5, -20, 6);
+    expect(200 / 6 - pan).toBeCloseTo(200 / 1.5 + 20, 9);
+  });
+});

@@ -1,15 +1,20 @@
 import { DestroyRef, Directive, ElementRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Size, actualPixelsScale, maximumScale, panForAnchor } from './zoom-math';
 
 const MIN_SCALE = 0.5;
-const MAX_SCALE = 5;
-const WHEEL_STEP = 0.15;
+const WHEEL_FACTOR = 1.15;
+/** Where double-click lands when the image has no more pixels than Fit already shows. */
+const SMALL_IMAGE_SCALE = 2;
 
 /**
- * Wheel / pinch zoom and drag-to-pan for an image panel; double-click resets.
+ * Wheel / pinch zoom and drag-to-pan for an image panel; double-click switches
+ * between Fit and actual pixels. The wheel, a pinch and a double-click keep the
+ * point under the cursor still.
  * The host is the panel, and the images inside bind `[style.transform]` to
  * `transform()` through the `zoomPan` export. A change of the optional
  * `appZoomPan` value resets the view, for a panel whose image is swapped
- * in place.
+ * in place. `imageSize` is the image's pixel size: it sets how deep the zoom
+ * goes and where actual pixels are.
  */
 @Directive({
   selector: '[appZoomPan]',
@@ -17,7 +22,7 @@ const WHEEL_STEP = 0.15;
   host: {
     '[class.cursor-grabbing]': 'isPanning()',
     '[class.touch-none]': 'scale() > 1',
-    '(dblclick)': 'reset()',
+    '(dblclick)': 'toggleActualPixels($event)',
     '(keydown)': 'onKeydown($event)',
     '(pointerdown)': 'onPanStart($event)',
     '(pointermove)': 'onPanMove($event)',
@@ -32,7 +37,12 @@ export class ZoomPanDirective {
 
   readonly resetKey = input<unknown>(undefined, { alias: 'appZoomPan' });
 
-  readonly maximumScale = MAX_SCALE;
+  readonly imageSize = input<Size | null>(null);
+
+  /** The panel's size at the last zoom gesture, which is when the scale limits matter. */
+  private readonly box = signal<Size>({ width: 0, height: 0 },
+    { equal: (a, b) => a.width === b.width && a.height === b.height });
+  readonly maximumScale = computed(() => maximumScale(this.imageSize(), this.box()));
   readonly scale = signal(1);
   readonly panX = signal(0);
   readonly panY = signal(0);
@@ -69,8 +79,27 @@ export class ZoomPanDirective {
     });
   }
 
+  /** One press of a zoom button or key: 0.25 near Fit, larger the deeper the zoom already is. */
   zoomStep(direction: number): void {
-    this.applyZoom(this.scale() + direction * 0.25);
+    this.applyZoom(this.scale() + direction * 0.25 * Math.max(1, Math.floor(this.scale())));
+  }
+
+  /** Actual pixels at the cursor, or back to Fit when the view is zoomed already. */
+  toggleActualPixels(at?: MouseEvent): void {
+    if (this.scale() === 1) this.showActualPixels(at);
+    else this.reset();
+  }
+
+  /** One image pixel per screen pixel, or 2x for an image Fit already shows in full. */
+  showActualPixels(at?: MouseEvent): void {
+    this.measure();
+    const actual = actualPixelsScale(this.imageSize(), this.box(), window.devicePixelRatio || 1);
+    this.applyZoom(actual && actual > 1.05 ? actual : SMALL_IMAGE_SCALE, at?.clientX, at?.clientY);
+  }
+
+  private measure(): void {
+    const el = this.host.nativeElement;
+    this.box.set({ width: el.clientWidth, height: el.clientHeight });
   }
 
   reset(): void {
@@ -83,16 +112,24 @@ export class ZoomPanDirective {
     this.panY.set(0);
   }
 
-  private applyZoom(raw: number): void {
-    const clamped = Math.min(MAX_SCALE, Math.max(MIN_SCALE, raw));
-    if (clamped <= 1) { this.panX.set(0); this.panY.set(0); }
+  /** Zooms to `raw`, keeping the point at `clientX/Y` (the panel's centre by default) still. */
+  private applyZoom(raw: number, clientX?: number, clientY?: number): void {
+    this.measure();
+    const old = this.scale();
+    // Wheel steps multiply, so stepping back to Fit misses 1 by a rounding error.
+    const target = Math.abs(raw - 1) < 0.001 ? 1 : raw;
+    const clamped = Math.min(this.maximumScale(), Math.max(MIN_SCALE, target));
     this.scale.set(clamped);
-    if (clamped > 1) this.applyPan(this.panX(), this.panY());
+    if (clamped <= 1) { this.panX.set(0); this.panY.set(0); return; }
+    const rect = this.host.nativeElement.getBoundingClientRect();
+    const offsetX = clientX === undefined ? 0 : clientX - rect.left - rect.width / 2;
+    const offsetY = clientY === undefined ? 0 : clientY - rect.top - rect.height / 2;
+    this.applyPan(panForAnchor(offsetX, old, this.panX(), clamped), panForAnchor(offsetY, old, this.panY(), clamped));
   }
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
-    this.applyZoom(this.scale() + (e.deltaY > 0 ? -WHEEL_STEP : WHEEL_STEP));
+    this.applyZoom(this.scale() * (e.deltaY > 0 ? 1 / WHEEL_FACTOR : WHEEL_FACTOR), e.clientX, e.clientY);
   }
 
   /** Only the focused canvas owns these keys; nested navigation buttons keep theirs. */
@@ -199,7 +236,8 @@ export class ZoomPanDirective {
         e.touches[0].clientY - e.touches[1].clientY,
       );
       if (this.lastPinchDist > 0) {
-        this.applyZoom(this.scale() * (dist / this.lastPinchDist));
+        this.applyZoom(this.scale() * (dist / this.lastPinchDist),
+          (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
       }
       this.lastPinchDist = dist;
     }
