@@ -124,7 +124,9 @@ def reset_date(path: str = Query(...), user: CurrentUser = Depends(require_editi
         metadata = get_exif_batch([disk_path])
         if disk_path not in metadata:
             raise HTTPException(404, 'File not readable')
+        # ExifTool's JSON gives a date that is only a year as a number.
         raw = metadata[disk_path].get('date_taken')
+        raw = None if raw is None else str(raw)
         date = parse_capture_date(raw)
         file_date = format_capture_date(date) if date else raw
         with get_db() as conn, conn:
