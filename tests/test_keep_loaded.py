@@ -90,7 +90,7 @@ class _Card(_Manager):
             self.events.append(("unload", name))
 
 
-def _scan(monkeypatch, card, chunks=3, during=None, groups=GROUPS):
+def _scan(monkeypatch, card, chunks=3, during=None, groups=GROUPS, unreadable=()):
     """Scan ``chunks`` chunks; ``during(chunk, model)`` runs while that model works on that chunk."""
     def reading(value):
         def read():
@@ -103,7 +103,9 @@ def _scan(monkeypatch, card, chunks=3, during=None, groups=GROUPS):
                         ("reset_peak_memory_stats", card.reset_peak)):
         monkeypatch.setattr(torch.cuda, name, reading(value))
     proc = _processor(card, groups, monkeypatch, chunk=1, on_error=card.on_error)
-    monkeypatch.setattr(proc, "_load_images", _stub_decode(proc))
+    decode = _stub_decode(proc)
+    monkeypatch.setattr(proc, "_load_images", lambda paths, **kwargs: {
+        path: data for path, data in decode(paths, **kwargs).items() if path not in unreadable})
 
     def run_pass(name, model, images, results):
         chunk = proc.metrics["chunks_processed"]
@@ -175,6 +177,12 @@ class TestKept:
         card = _Card(keep=("clip", "samp_net"))
         _scan(monkeypatch, card)
         assert _loads(card, "clip") == 3 and _loads(card, "samp_net") == 1 and _loads(card, "insightface") == 3
+
+    def test_a_chunk_without_a_readable_photo_leaves_them_loaded_when_the_plan_is_one_pass(self, monkeypatch):
+        card = _Card()
+        _scan(monkeypatch, card, chunks=5, groups=[["clip", *BOTH]], unreadable={"/p/2.jpg"})
+        assert ("run", "clip", 2) not in card.events
+        assert [_loads(card, name) for name in ("clip", *BOTH)] == [5, 1, 1]
 
     def test_the_decode_ahead_does_not_reserve_ram_for_a_model_that_stays(self, monkeypatch):
         card = _Card()

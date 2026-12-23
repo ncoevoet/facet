@@ -336,11 +336,8 @@ def face_upsert_row(photo_path, face, embedding_model):
     )
 
 
-# Named-person faces remembered across a forced re-extraction. The extraction deletes
-# every face row long before it finishes (hours on a large library), so the memory
-# has to live in the database, written in the same transaction as the delete: a crash
-# or Ctrl-C must not leave named persons with nothing pointing at them. Replayed by
-# the extraction itself (and the next run if this one died) and cleared when done.
+# Boxes of named-person faces that are not in ``faces``, waiting for their photo to be
+# extracted: face extraction gives each back to its person and clears the row.
 FACE_REEXTRACT_SNAPSHOT_COLUMNS = [
     ('photo_path', 'TEXT NOT NULL'),
     ('bbox_x1', 'REAL'),

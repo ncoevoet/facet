@@ -296,7 +296,7 @@ class BatchProcessor:
                     break
         self.resource_monitor.stop()
         self._stop_exif_prefetch()
-        flush_centroids_safely(self.scorer)
+        flush_centroids_safely(self.scorer.flush_person_centroids)
 
     def _worker_thread(self, photo_paths):
         """Worker thread that loads images and puts them in the queue."""

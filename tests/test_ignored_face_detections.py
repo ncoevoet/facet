@@ -1,4 +1,5 @@
 """False face detections disappear everywhere; corrections survive extraction."""
+from collections import Counter
 from unittest import mock
 import sqlite3
 
@@ -179,7 +180,9 @@ def test_undo_refuses_new_overlapping_face_even_at_a_different_index(edition_cli
     assert _rows(detected_photo) == before
 
 
-def test_processor_holds_writer_lock_from_correction_read_through_insert(edition_client, detected_photo, seed_people, monkeypatch):
+@pytest.mark.parametrize('replace', [False, True])
+def test_processor_holds_writer_lock_from_correction_read_through_insert(
+        edition_client, detected_photo, seed_people, monkeypatch, replace):
     import os
     from db import ignored_faces
     from faces.processor import FaceProcessor
@@ -197,6 +200,7 @@ def test_processor_holds_writer_lock_from_correction_read_through_insert(edition
     monkeypatch.setattr(ignored_faces, 'filter_detected_faces', filter_while_locked)
     processor = object.__new__(FaceProcessor)
     processor.db_path = os.environ['DB_PATH']
+    processor.replace, processor._stale_centroids, processor.carried_over = replace, set(), Counter()
     processor._write_batch([{'type': 'extract', 'photo_path': detected_photo,
                              'face_details': [{'index': 0, 'bbox': [10, 10, 60, 60], 'embedding': b'face'}]}])
     assert observed == [True]

@@ -143,6 +143,20 @@ class ScanRun:
                     "UPDATE scan_runs SET status = ?, finished_at = datetime('now') WHERE id = ?",
                     (status, self.run_id),
                 )
+                if persisted:
+                    # A photo saved in full since its failure, by this run or by one that was
+                    # killed before this point, is no longer failed. A `--pass` run leaves a new photo without its
+                    # total score, and a failed subject detection leaves it without a prominence (a photo
+                    # without a subject has 0.0): both still count as failed. A run never clears its own rows.
+                    conn.execute(
+                        "DELETE FROM scan_failures WHERE EXISTS ("
+                        "SELECT 1 FROM photos WHERE photos.path = scan_failures.path "
+                        "AND photos.scanned_at > (SELECT MIN(started_at) FROM scan_runs "
+                        "WHERE id > scan_failures.scan_run_id AND (id = :run OR finished_at IS NULL)) "
+                        "AND photos.aggregate IS NOT NULL "
+                        "AND (scan_failures.stage IS NOT 'saliency' OR photos.subject_prominence IS NOT NULL))",
+                        {'run': self.run_id},
+                    )
                 conn.commit()
         except Exception as e:
             logger.warning("Could not close scan run #%d: %s", self.run_id, e)

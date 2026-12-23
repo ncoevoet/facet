@@ -236,7 +236,7 @@ Utilisez `subject_sharpness_percent` et `bg_separation_percent` pour le portrait
 
 - Les filtres de plage de la galerie ignorent un NULL (`min_subject_sharpness=0` ne renvoie pas une photo sans sujet). Les statistiques l'excluent des moyennes, et l'interface l'affiche comme absent.
 - Les entrées de saillance NULL suivent la règle des valeurs manquantes ci-dessus ; les poids livrés restent inchangés.
-- Les versions précédentes stockaient un 5.0 neutre. Les lignes existantes le gardent jusqu'à ce que `--recompute-saliency` et `--recompute-composition-cpu` les réécrivent.
+- Les versions précédentes stockaient un 5.0 neutre. Les lignes existantes le gardent jusqu'à ce que `--recompute-saliency` le réécrive ; pour `power_point_score`, `--backfill-composition` l'efface, sauf pour une photo mise à jour depuis par un `--pass` : elle le garde jusqu'à un rescan complet.
 
 **Quand la saillance échoue**, rien n'est écrit ; Facet ne stocke jamais un nombre neutre pour un résultat en échec. Une photo jamais notée garde NULL dans les cinq colonnes de saillance (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), comme une photo scannée avant l'existence de la saillance. Règles de reprise et de taille de lot : [Saillance du sujet](COMMANDS.md#saillance-du-sujet).
 

@@ -158,12 +158,17 @@ class TestPrepareAhead:
     def test_take_waits_in_slices(self, monkeypatch):
         """Ctrl-C reaches the calling thread on Windows only between two waits."""
         slices, prepare = [], _Prepare(block="b")
+
+        def observed_wait(futures, timeout=None):
+            slices.append(timeout)
+            if len(slices) == 2:
+                prepare.release.set()
+            return wait(futures, timeout)
+
         monkeypatch.setattr("utils.prepare_ahead.WAIT_SLICE_SECONDS", 0.005)
-        monkeypatch.setattr("utils.prepare_ahead.wait",
-                            lambda futures, timeout=None: slices.append(timeout) or wait(futures, timeout))
+        monkeypatch.setattr("utils.prepare_ahead.wait", observed_wait)
         with PrepareAhead(_batches("ab"), prepare, device=GPU, gate=_gate()) as ahead:
             ahead.take(0)
-            threading.Timer(0.05, prepare.release.set).start()
             assert ahead.take(1) == "ready b"
         assert len(slices) > 1 and set(slices) == {0.005}
 

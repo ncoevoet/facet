@@ -1,4 +1,4 @@
-"""The text vectors of the tag, moment and junk prompts are kept on disk and reused only when still valid."""
+"""The text vectors of the tag, moment, junk and distortion prompts are kept on disk and reused only when still valid."""
 
 import logging
 import os
@@ -11,6 +11,8 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from models import tagger  # noqa: E402
+from models.distortion_classifier import (  # noqa: E402
+    BUILTIN_ATTRIBUTES, DistortionClassifier, NEGATIVE_TEMPLATE, POSITIVE_TEMPLATE)
 from models.prompt_scorer import build_prompt_matrix  # noqa: E402
 
 TEXTS = ("a photo of sea", "a photo of hills")
@@ -208,6 +210,22 @@ def test_changed_prompts_are_encoded_again(cache_dir, change, vocabulary, templa
     matrix, _ = _matrix(model, vocabulary, template)
     assert model.calls == 2
     assert matrix.tobytes() == _label_by_label(vocabulary, template, seed).tobytes()
+
+
+def test_distortion_prompts_are_encoded_once_with_the_same_vectors(cache_dir):
+    phrases = list(BUILTIN_ATTRIBUTES.values())
+    expected = _fresh(_BatchEncoder(), [template.format(a=phrase) for template in (POSITIVE_TEMPLATE, NEGATIVE_TEMPLATE)
+                                        for phrase in phrases]).numpy()
+    photo = np.array([0.3, -0.2, 0.9, 0.1], dtype=np.float32).tobytes()
+    labels = []
+    for model, calls in ((_BatchEncoder(), 1), (_BatchEncoder(), 0), (_BatchEncoder(seed=1), 1)):
+        found = DistortionClassifier(model, "cpu", types.SimpleNamespace(config={}), "ViT-L-14", "open_clip", 4)
+        assert model.calls == calls
+        same = np.concatenate([found.pos_matrix, found.neg_matrix]).tobytes() == expected.tobytes()
+        labels.append((same, found.classify(photo)))
+    assert labels[0] == labels[1] and labels[0][0] and labels[0][1]
+    assert not labels[2][0]   # another model
+    assert [p.name for p in cache_dir.iterdir()] == ["distortion_vectors_open_clip_ViT_L_14.pt"]
 
 
 def test_no_prompts_give_an_empty_matrix(cache_dir):

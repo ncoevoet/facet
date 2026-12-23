@@ -24,7 +24,7 @@ python facet.py /path/to/photos
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # 仅处理新照片
-python facet.py --extract-faces-gpu-force        # 处理全部照片（删除已有结果）
+python facet.py --extract-faces-gpu-force        # 处理全部照片（逐张替换人脸）
 ```
 
 ### 第 2 步：聚类人脸
@@ -349,7 +349,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-这两条命令都使用并行处理以提高速度。人脸提取和缩略图重新生成都会分批保存结果。数据库写入出错时，任务会停止并回滚失败的那一批，此前已提交的批次仍保留在库中。如需继续，提取任务请重新运行 `--extract-faces-gpu-incremental`，缺失的缩略图请重新运行 `--refill-face-thumbnails-incremental`。`--refill-face-thumbnails-force` 会从头开始；照片无法读取的人脸保留现有缩略图。RAW 文件如果明显比扫描时小（例如只复制了一半），也视为无法读取。
+这两条命令都使用并行处理以提高速度。人脸提取和缩略图重新生成都会分批保存结果。数据库写入出错时，任务会停止并回滚失败的那一批，此前已提交的批次仍保留在库中。如需继续，提取任务请重新运行原来的命令，缺失的缩略图请重新运行 `--refill-face-thumbnails-incremental`。`--refill-face-thumbnails-force` 会从头开始；照片无法读取的人脸保留现有缩略图。RAW 文件如果明显比扫描时小（例如只复制了一半），也视为无法读取。
+
+`--extract-faces-gpu-force` 只有在某张照片的新检测成功后（即使没有检测到人脸），才会在同一个事务中替换该照片的人脸。因此中途停止后，每张照片保留的要么是旧人脸，要么是新人脸；再次运行会从第一张照片开始。无法读取或分析的照片（磁盘离线、文件损坏、上述被截断的 RAW 文件、解码结果全黑）保留原有人脸，并在运行结束时计数并列出。被 Facet 移入回收站或移走的照片，以及标记为缺失的照片，不参与处理，保留原有人脸。
 
 ## 数据库结构
 
@@ -476,7 +478,7 @@ AdaFace（对模糊或抓拍人脸的聚类效果更好）**尚未实现**。采
   - `--cluster-faces-force` 会清除所有人脸的归属并删除所有人物，包括已命名的，不论其模型。
   - 要把库迁移到当前模型，请运行 `--extract-faces-gpu-force`（商业模式下使用宽松许可的提取器；已命名人物会保留），然后运行 `--cluster-faces-incremental`。
 - **警告。**扫描时若存储的人脸属于非当前模型，会记录一条警告，`--doctor` 也会报告。在商业模式下，`--doctor` 会列出扫描实际会加载的组件（YuNet、SFace、Q-ReAlign，以及已安装 `python-ofiq` 时的 OFIQ）。在 CUDA 上，若 InsightFace 运行在 CPU 上，扫描会记录一次警告；见 `--doctor` 的 ONNX Runtime 一节和[安装 › 用于人脸检测的 ONNX Runtime](INSTALLATION.md#用于人脸检测的-onnx-runtime)。
-- **已命名人物在重新提取后保留。**`--extract-faces-gpu-force` 会把每张重新检测到的人脸还给旧人脸框与其重叠的已命名人物（IoU >= 0.5，一对一）。未匹配的人脸等待下次聚类。被中断的运行会由下一次提取接续。重新扫描照片时，已命名人物同样会被保留。
+- **已命名人物在重新提取后保留。**`--extract-faces-gpu-force` 会把每张重新检测到的人脸还给旧人脸框与其重叠的已命名人物（IoU >= 0.5，一对一）。未匹配的人脸等待下次聚类。人物归属与人脸在同一事务中转移，因此中途停止不会丢失任何归属。重新扫描照片时，已命名人物同样会被保留。
 - **未知不等于零。**没有 MediaPipe 时，宽松分析器无法测量眼睛、微笑或眨眼，这些值存为 NULL；眨眼过滤和扣分把 NULL 视为“不是眨眼”。如果某张照片的人脸处理失败，其 `face_count`、`face_ratio` 和 `is_group_portrait` 为 NULL，并保留其已存储的人脸；在重新扫描之前，它按没有人脸计分。
 
 ## 故障排查

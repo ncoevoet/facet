@@ -747,6 +747,42 @@ def _manager_with_text_encoder(config, model_manager):
     return model_manager, clip
 
 
+# Photos looked at on each side of a run of new ones for labelled neighbours. With the default
+# transitions, no label measured depended on a photo more than 16 places away.
+MOMENT_CONTEXT_PHOTOS = 24
+
+
+def _labelled_neighbours(conn, timeline):
+    """``{path: date_taken}`` of the labelled photos next to or between the new ones of ``timeline``.
+
+    New photos that the smoothing would keep in one segment are one run. Its neighbours
+    are found in the index on (date_taken, path), so a scan does not read the library, and
+    only a photo that is not new is looked up for its label. Photos without a readable date
+    have no neighbours and are none.
+    """
+    from models.moment_smoothing import segment_ranges
+    from utils.date_utils import parse_date
+
+    new = {row['path'] for row in timeline}
+    dated = [(taken, (row['date_taken'], row['path'])) for row in timeline
+             if (taken := parse_date(row['date_taken'])) is not None]
+    if not dated:
+        return {}
+    found = {}
+    for start, end in segment_ranges([taken for taken, _ in dated]):
+        first, last = dated[start][1], dated[end - 1][1]
+        for where, values in (
+            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?", (*first, MOMENT_CONTEXT_PHOTOS)),
+            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last)),
+            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?", (*last, MOMENT_CONTEXT_PHOTOS)),
+        ):
+            for row in conn.execute(f"SELECT path, date_taken FROM photos WHERE {where}", values):
+                if row['path'] not in new and parse_date(row['date_taken']) is not None:
+                    found[row['path']] = row['date_taken']
+    return {row['path']: found[row['path']] for row in select_in_chunks(
+        conn, "SELECT path FROM photos WHERE path IN ({placeholders}) AND narrative_moment IS NOT NULL", found)}
+
+
 def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
                          dry_run=False, verbose_count=0, limit=None):
     """Label photos with their narrative moment (zero-shot CLIP + L2 smoothing).
@@ -759,7 +795,8 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     cheap incrementally; the one-time full backfill is a manual ``--detect-moments``
     (GPU recommended on large libraries). Reuses ``model_manager`` (and the text
     encoder it holds) when given; otherwise loads its own. Loads nothing when no photo
-    needs a label. Returns a summary dict.
+    needs a label. With ``only_missing``, the labelled neighbours of the new photos
+    take part in the smoothing and keep their own label. Returns a summary dict.
     """
     from collections import Counter
     from models.moment_classifier import MomentClassifier, OTHER
@@ -778,13 +815,14 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     # The whole timeline without its vectors, which are read in blocks below. No index
     # holds clip_embedding, so this reads rows: the first page for path and date_taken,
     # and for a caption without a vector also the pages of clip_embedding and
-    # histogram_data, which are stored before it. Equal dates come in the order of the
-    # query plan and the smoothing depends on it, so WHERE and ORDER BY must stay as they are.
+    # histogram_data, which are stored before it. The smoothing depends on the order, so
+    # photos with the same date, or without one, are ordered by path.
     with get_connection(db_path, read_only=dry_run) as conn:
         timeline = conn.execute(
             f"SELECT path, date_taken, CASE WHEN caption_embedding IS NULL THEN caption END AS new_caption "
-            f"FROM photos WHERE {where} ORDER BY date_taken ASC{limit_sql}"
+            f"FROM photos WHERE {where} ORDER BY date_taken, path{limit_sql}"
         ).fetchall()
+        neighbours = _labelled_neighbours(conn, timeline) if only_missing else {}
 
     if not timeline:
         return {'labeled': 0, 'spread': {}}
@@ -827,11 +865,14 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     # else its image embedding (signal='image') — each signal has its own gate.
     prob_vectors, raw_labels, timestamps, paths = [], [], [], []
     verbose_left = verbose_count
-    dates = {r['path']: r['date_taken'] for r in timeline}
+    dates = neighbours | {r['path']: r['date_taken'] for r in timeline}
+    taken = {path: parse_date(date) for path, date in dates.items()}
+    # Photos without a readable date come first, by path: anywhere else one would part a dated run.
+    order = sorted(dates, key=lambda path: (taken[path] is not None, dates[path] if taken[path] else '', path))
     rows = _read_in_blocks(
         db_path, "clip_embedding, caption, caption_embedding, face_count, face_ratio, is_group_portrait, tags",
-        list(dates), read_only=dry_run)
-    for row in tqdm(rows, total=len(dates), desc="Moments (score)"):
+        order, read_only=dry_run)
+    for row in tqdm(rows, total=len(order), desc="Moments (score)"):
         photo_data = {
             'face_count': row['face_count'], 'face_ratio': row['face_ratio'],
             'is_group_portrait': row['is_group_portrait'], 'tags': row['tags'],
@@ -843,10 +884,10 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
             emb_bytes, signal = row['clip_embedding'], 'image'
         probs, raw_label = classifier.classify_with_probs(emb_bytes, photo_data, signal=signal)
         prob_vectors.append(probs)
-        raw_labels.append(raw_label)
-        timestamps.append(parse_date(dates[row['path']]))
+        raw_labels.append(None if row['path'] in neighbours else raw_label)   # None: not stored
+        timestamps.append(taken[row['path']])
         paths.append(row['path'])
-        if verbose_left > 0:
+        if verbose_left > 0 and row['path'] not in neighbours:
             scores = classifier.scores(emb_bytes)
             if scores:
                 top3 = sorted(scores.items(), key=lambda kv: -kv[1])[:3]
@@ -1034,6 +1075,7 @@ LIBRARY_JOB_ARGS = (
     'apply_recommendations',
     'backfill_clipping',
     'backfill_exif_meta',
+    'backfill_composition',
     'backfill_focal_35mm',
     'cluster_faces_force',
     'cluster_faces_incremental',
@@ -2217,7 +2259,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             _resolved_cache[f] = str(f.resolve())
     # The pipelines resolve each path again (EXIF lookup, chunk lookups, override
     # lookup, result dict); hand them the answers the walk above already paid for.
-    from utils.path_cache import seed_resolved
+    from utils.path_cache import cached_resolve, seed_resolved
     todo_paths = [str(f) for f in todo_list]
     seed_resolved({p: _resolved(f) for p, f in zip(todo_paths, todo_list)})
     raw_paired_files = [f for f in all_files if _raw_paired_with_jpeg(f)]
@@ -2365,6 +2407,10 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     lifecycle.attach(scan_run)
     _scan_t0 = time.time()
 
+    def _on_photo_error(path, stage, error):
+        # Under the path the photo is saved with: a linked folder is walked under another one.
+        scan_run.record_failure(cached_resolve(path), stage, error)
+
     def _on_scan_progress(processed, total):
         scan_run.update_progress(processed)
         elapsed = time.time() - _scan_t0
@@ -2435,7 +2481,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 batch_size=current_settings['batch_size'],
                 num_workers=current_settings['num_workers'],
                 config=scorer.config.config,
-                on_error=scan_run.record_failure,
+                on_error=_on_photo_error,
                 on_progress=_on_scan_progress,
             )
 
@@ -2478,7 +2524,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     num_workers=current_settings['num_workers'],
                     prefetch_multiplier=current_settings.get('prefetch_queue_multiplier', 2),
                     config=scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 processor.process_stream(
@@ -2501,7 +2547,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             if route == 'multi':
                 processor = ChunkedMultiPassProcessor(
                     scorer, model_manager, scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 # The moment and junk steps below encode text prompts. Hand them this
@@ -2522,7 +2568,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     batch_size=proc_settings.get('gpu_batch_size', 16),
                     num_workers=proc_settings.get('num_workers', 4),
                     config=scorer.config.config,
-                    on_error=scan_run.record_failure,
+                    on_error=_on_photo_error,
                     on_progress=_on_scan_progress,
                 )
                 processor.process_files(todo_paths)
@@ -2545,7 +2591,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         gpu_died = bool(calibration_unprocessed) or bool(metrics.get('gpu_thread_died'))
         if gpu_died:
             for path in unprocessed:
-                scan_run.record_failure(path, 'gpu_thread', 'GPU thread exited before this photo was scored')
+                _on_photo_error(path, 'gpu_thread', 'GPU thread exited before this photo was scored')
         recorded = scan_run.finish('failed' if (saved_nothing or gpu_died) else 'completed')
         if not recorded:
             scorer.commit()
@@ -2556,8 +2602,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             logger.error("Scan failed: saved 0 of %d photos (see the model load and pass "
                          "errors above, or `--retry-failed` after fixing them).", len(todo_list))
         elif retry_plan is not None:
-            # Clear only this confirmed source run's old records. Preserve
-            # failures in every other run, including the newly recorded retry.
+            # Clear only this confirmed source run's old records. finish() has cleared
+            # those of the photos saved now; a photo that failed again keeps its others.
             retried = {_resolved(f) for f in todo_list}
             with get_connection(scorer.db_path) as conn:
                 conn.executemany(
@@ -3676,7 +3722,7 @@ def main():
             ("--detect-duplicates", "Duplicate detection (pHash)"),
             iqa_step,
             ("--recompute-saliency", "Subject saliency (BiRefNet)"),
-            ("--recompute-composition-cpu", "Rule-based composition"),
+            ("--backfill-composition", "Missing composition values"),
             ("--recompute-burst", "Burst detection grouping"),
             ("--detect-sequences", "Exposure-bracket sets from stored EXIF"),
             ("--recompute-blinks", "Blink detection from landmarks"),
@@ -3716,10 +3762,10 @@ def main():
         logger.info("Face extraction complete.")
         exit()
 
-    # Recompute composition scores using rule-based analysis (CPU only)
-    if args.recompute_composition_cpu:
+    # Rule-based composition (CPU only): rewrite every photo, or fill the gaps only
+    if args.recompute_composition_cpu or args.backfill_composition:
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
-        scorer.recompute_composition_scores()
+        scorer.recompute_composition_scores(missing_only=not args.recompute_composition_cpu)
         exit()
 
     # Recompute composition with SAMP-Net (requires GPU)
