@@ -279,14 +279,13 @@ class TestAggregateLogic:
         # color_score is overridden to 5.0 for both, so the aggregates match.
         assert score_low == pytest.approx(score_high)
 
-    def test_iso_above_800_compensates_sharpness(self, scorer):
-        """High-ISO photos get a sharpness compensation bonus."""
+    def test_a_high_iso_adds_no_sharpness_by_default(self, scorer):
+        """Noise already raises the measured sharpness; the addition for it is off."""
         low_iso = self._merge(iso=100, tech_sharpness=4.0)
         high_iso = self._merge(iso=3200, tech_sharpness=4.0)
         low_score, _ = scorer.calculate_aggregate_logic(low_iso)
         high_score, _ = scorer.calculate_aggregate_logic(high_iso)
-        # Same raw sharpness; high-ISO compensation boosts adjusted_sharpness.
-        assert high_score >= low_score
+        assert high_score == low_score
 
     def test_wide_aperture_boosts_isolation(self, scorer):
         """f/1.4 should yield higher isolation than f/8."""
@@ -584,6 +583,7 @@ class TestScorePhotoFromPilHonorsOverride:
             'face_count': 0, 'face_area': 0, 'face_quality': 0, 'eye_sharpness': 0,
             'face_sharpness': 0, 'bbox': None, 'is_blink': 0, 'face_details': [],
             'max_face_confidence': 0, 'is_group_portrait': 0, 'raw_eye_sharpness': 0,
+            'eyes_open_score': 3.5,
         }
 
         scorer = Facet.__new__(Facet)
@@ -619,6 +619,7 @@ class TestScorePhotoFromPilHonorsOverride:
         assert recorded_metrics['scoring_context'] == 'action_stage'
         assert recorded_metrics['category_override'] == 'sports'
         assert res['category'] == 'sports'
+        assert res['eyes_open_score'] == 3.5
 
 
 class TestAestheticHeadWeights:

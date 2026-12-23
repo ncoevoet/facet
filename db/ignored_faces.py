@@ -100,6 +100,7 @@ def without_ignored_detections(conn, path, records, path_mapping=None):
     The portable pixel identity prevents a reused filename from suppressing a
     new image. Overlap and model identity prevent an index being reused for a
     different face. Missing/offline originals conservatively disable suppression.
+    A record without a box (``db.person_carry_over.forget_face_places``) overlaps nothing.
     """
     ignored = conn.execute(
         'SELECT source,bbox_x1,bbox_y1,bbox_x2,bbox_y2,embedding_model '
@@ -111,7 +112,7 @@ def without_ignored_detections(conn, path, records, path_mapping=None):
     boxes = [(tuple(row)[1:5], row[5]) for row in ignored if current[row[0]]]
     if not boxes:
         return list(records)
-    return [record for record in records if not any(
+    return [record for record in records if None in record[3:7] or not any(
         tag_matches(record[12], model or ARCFACE_MODEL) and box_iou(record[3:7], box) >= 0.5 for box, model in boxes)]
 
 

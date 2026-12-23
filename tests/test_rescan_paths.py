@@ -415,7 +415,7 @@ def test_a_name_that_is_not_text_does_not_stop_a_forced_scan(scan, photos, not_t
 
 def test_a_single_file_whose_name_is_not_text(photos, not_text):
     roots = sorted(not_text)
-    files, dead_roots, doubtful = facet._gather_scan_files([*roots, str(photos / 'b.jpg')], {})
+    files, dead_roots, doubtful, _ = facet._gather_scan_files([*roots, str(photos / 'b.jpg')], {})
     assert [str(f) for f in files] == [*roots, str(photos / 'b.jpg')]
     assert dead_roots == []
     assert doubtful == not_text
@@ -561,8 +561,8 @@ def test_a_photo_that_disappears_after_the_listing(scan, photos, monkeypatch):
     expected = _reference([photos])
     gather = facet._gather_scan_files
 
-    def gather_then_lose(*args):
-        found = gather(*args)
+    def gather_then_lose(*args, **options):
+        found = gather(*args, **options)
         (photos / 'b.jpg').unlink(missing_ok=True)
         return found
 
@@ -619,9 +619,9 @@ def test_the_walk_lists_what_os_walk_lists_in_the_same_order(photos, tmp_path, m
     expected_errors, errors = [], []
     expected = [(folder, names) for folder, _, names in os.walk(photos, onerror=expected_errors.append)]
     walked = list(facet._walk_scan_folders(photos, False, [], errors.append))
-    assert [(folder, [name for name, _ in files]) for folder, files in walked] == expected
+    assert [(folder, [entry.name for entry, _ in files]) for folder, files in walked] == expected
     assert [e.filename for e in errors] == [e.filename for e in expected_errors] == [str(photos / 'locked')]
-    doubtful = {os.path.relpath(os.path.join(folder, name), photos).replace(os.sep, '/')
-                for folder, files in walked for name, doubt in files if doubt}
+    doubtful = {os.path.relpath(os.path.join(folder, entry.name), photos).replace(os.sep, '/')
+                for folder, files in walked for entry, doubt in files if doubt}
     assert doubtful == {'Z/loop.jpg'} | ({'Z/junction/z.png', 'Z/junction/IMG 1.jpg'} if sys.platform == 'win32'
                                          else {'Z/file_link.jpg', 'Z/broken.jpg'})

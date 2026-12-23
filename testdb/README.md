@@ -398,8 +398,9 @@ means past tolerance).
 
 `scripts/model_candidates_ab.py` runs each tier's current models and the wave-1 candidates of
 [#394](https://github.com/ncoevoet/facet/issues/394) on this set, through the production code. It needs an NVIDIA
-GPU, a built set (above), exiftool on PATH and the weights in the local cache. The two new checkpoints are loaded only at
-`Qwen/Qwen3.5-0.8B` revision `2fc06364` and `ZhengPeng7/BiRefNet_HR` revision `076862d2`. Workers run offline:
+GPU, a built set (above), exiftool on PATH and the weights in the local cache. The candidate checkpoints Facet does not
+ship are loaded only at the revisions `PINNED_REVISIONS` names; the BiRefNet ones run Python code from their repository,
+so read it at a new revision before changing a pin. Q-ReAlign and Qwen3.5-4B load as in production. Workers run offline:
 a unit whose weights are missing is reported as `not-preflighted`, and `--dry-run` lists those units.
 
 ```bash
@@ -410,14 +411,42 @@ python scripts/model_candidates_ab.py --set-dir <set_dir> --out <run_dir> --timi
 python scripts/model_candidates_ab.py --set-dir <set_dir> --out <run_dir> --timing-repeats 3 --resume
 ```
 
-An `--out` with files in it is only taken by `--resume` of the run that made it, and nothing there is deleted.
+MiniCPM-V 4.7-1B runs at one image slice and at its default of nine, with the production tag prompt; on the CPU tier it
+is only timed, on 8 photos, and gets no verdict. It and the current 2B also caption the first 4 photos they score. The
+saliency candidates report how far each `subject_*` score and `bg_separation` moves from the current model's. There is
+no 24 GB tier: that profile runs the same saliency model as 16 GB.
 
-The GPU tiers score every scored photo, the CPU tier one photo per filled case. `report.md` holds no photos and
+On a GPU each saliency model runs in the precision its model card recommends: `birefnet_lite` in float16, the two V2
+models in bfloat16, today's model in its float16 checkpoint; on the CPU all run in float32. The harness casts the
+model after `SaliencyScorer.load()`, which keeps float32 for those three, so Facet would need the same cast there
+before it could ship one. The saliency scorer decides how many photos go through one forward pass, as in a scan; the
+cost table's `batch` column is that forward pass.
+
+An `--out` with files in it is only taken by `--resume` of the run that made it. A resumed unit keeps its results only
+when everything that shapes them is unchanged: its photos, the tier and its cap, the checkpoint revision, the default
+config, the harness and the `models/`, `utils/` and `config/` code, the library versions, the precision and the batch
+size. Otherwise it is scored again and its earlier rows are replaced, so `--cap-gib` on a resume re-runs the 12 GB tier
+and any edit to that code re-runs everything. A run directory scored
+with another torch or transformers version is refused: use a new `--out`. Only other versions of the remaining libraries
+lead to a re-score. A candidate and a current model that were not scored with the same
+reference set, tier, config, code and libraries (for example after `--resume --only`) are not compared: the candidate is
+`SKIPPED` with `other-settings`. A finished unit whose weights have since been removed keeps its results. One run
+directory holds one photo list: use a separate `--out` for a different `--limit`.
+
+A limited run is marked `REDUCED SET`, with how much wider its intervals are, or `SMOKE RUN` when a tier scored under
+40 photos.
+
+Without `--limit` the GPU tiers score every scored photo, the CPU tier one photo per filled case. RAF photos, whose
+decode is not repeatable, count for failures but not for agreement or the verdict. `report.md` holds no photos and
 can be shared; `review_<tier>.html` and the `img/`, `overlays/` and `masks/` folders stay local. A verdict means
-"no large regression found, fits, cost OK" against the current model, not "better". Timings taken while another
-program was busy are not trusted and decide nothing (the timing repeats that ran quiet are used instead), and CPU
-timings only compare as ratios on one machine. No verdict is given when the current models scored under 96% of
-the photos.
+"no large regression found, fits, cost OK" against the current model, not "better". A model with an unclear licence is
+never proposed as the replacement. The load of the machine is read just before and just after each unit and each timing
+repeat, and the processor use of other programs also during it, over each 5 s and the shorter stretch the unit ends in (from 1 s); a timing with another program busy at any
+of those readings is not trusted and decides nothing. Repeats decide only when both sides have a quiet one, else the main
+run's timings of both do; a repeat that was stopped part-way or measured with other settings does not count. A time ratio
+is taken over the photos both sides timed. `s/photo` leaves out decoding, model load and warm-up; CLIP rows include the
+image encoder pass a scan makes anyway and also give the time without it. CPU timings only compare as ratios on one
+machine. No verdict is given when the current models scored under 96% of the photos.
 
 ### Add a case or a photo
 

@@ -201,7 +201,7 @@ def test_processor_holds_writer_lock_from_correction_read_through_insert(
     processor = object.__new__(FaceProcessor)
     processor.db_path = os.environ['DB_PATH']
     processor.replace, processor._stale_centroids, processor.carried_over = replace, set(), Counter()
-    processor._write_batch([{'type': 'extract', 'photo_path': detected_photo,
+    processor._write_batch([{'type': 'extract', 'photo_path': detected_photo, 'edited': False,
                              'face_details': [{'index': 0, 'bbox': [10, 10, 60, 60], 'embedding': b'face'}]}])
     assert observed == [True]
     face = _rows(detected_photo)[0]['id']
