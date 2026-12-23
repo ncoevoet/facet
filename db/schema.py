@@ -783,7 +783,7 @@ SCAN_RUNS_COLUMNS = [
     ('started_at', "TEXT DEFAULT (datetime('now'))"),
     ('finished_at', 'TEXT'),
     ('status', "TEXT NOT NULL DEFAULT 'running'"),  # running|completed|interrupted|failed
-    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>
+    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>|post-scan
     ('args_json', 'TEXT'),     # directories + relevant flags for --resume
     ('total_files', 'INTEGER'),
     ('processed_files', 'INTEGER DEFAULT 0'),

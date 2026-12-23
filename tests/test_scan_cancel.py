@@ -3,7 +3,12 @@
 from collections import deque
 import asyncio
 import json
+import os
+import sqlite3
+import subprocess
+import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -14,6 +19,8 @@ import pytest
 from api import create_app
 from api.auth import CurrentUser, create_access_token, decode_access_token, require_authenticated, require_scan_access
 from api.routers import scan
+from db.schema import init_database
+from processing.scan_state import POST_SCAN_MODE, ScanRun
 
 JOB = '1' * 32
 
@@ -164,3 +171,115 @@ async def test_sse_emits_a_stop_request_before_exit_even_without_new_output(owne
         assert snapshot['running'] is True
     finally:
         await response.body_iterator.aclose()
+
+
+# --- What a requested Stop leaves in scan_runs. ---
+
+@pytest.fixture
+def recorded(owned_scan, tmp_path, monkeypatch):
+    """The owned scan on a database of its own; ``rows()`` lists (id, job_status, job_finished_at)."""
+    client, state, proc = owned_scan
+    db = str(tmp_path / 'stop.db')
+    init_database(db)
+    monkeypatch.setattr('db.connection.DEFAULT_DB_PATH', db)
+    state['started_at'] = time.time()
+
+    def rows():
+        with sqlite3.connect(db) as conn:
+            return conn.execute('SELECT id, job_status, job_finished_at FROM scan_runs ORDER BY id').fetchall()
+
+    def stop():
+        assert client.post('/api/scan/cancel', json={'job_id': JOB, 'confirm': True}).status_code == 200
+    return SimpleNamespace(db=db, state=state, proc=proc, rows=rows, stop=stop)
+
+
+# A scan reduced to its records: the row it leaves open when it dies in this phase.
+CHILD_SCAN = """
+import sys, time
+from processing.scan_state import POST_SCAN_MODE, ScanRun
+db, job_id, phase = sys.argv[1:]
+own = ScanRun.start(db, 'multi-pass', {}, 1, job_id=job_id)
+if phase != 'scoring':
+    own.finish_job('failed')
+    ScanRun.start(db, POST_SCAN_MODE, {}, 0).job_phase(phase)
+print('ready', flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize('phase, statuses', [('scoring', ['interrupted']), ('bursts', ['failed', 'interrupted'])])
+def test_a_scan_that_dies_on_stop_is_recorded_as_interrupted(recorded, phase, statuses):
+    """A real process, ended without a chance to write: always so on Windows, here on every system."""
+    others = ((POST_SCAN_MODE, '-1 hour', None), ('multi-pass', '+1 second', None), ('multi-pass', '+1 second', 'e' * 32))
+    for mode, age, job_id in others:  # None of them is this scan's.
+        other = ScanRun.start(recorded.db, mode, {}, 1, job_id=job_id).run_id
+        with sqlite3.connect(recorded.db) as conn:
+            conn.execute("UPDATE scan_runs SET started_at = datetime('now', ?) WHERE id = ?", (age, other))
+    child = subprocess.Popen([sys.executable, '-c', CHILD_SCAN, recorded.db, JOB, phase], stdout=subprocess.PIPE,
+                             encoding='utf-8', cwd=os.path.dirname(scan.FACET_SCRIPT))
+    try:
+        assert child.stdout.readline() == 'ready\n'
+        recorded.state['process'] = child
+        recorded.stop()
+        scan._read_scan_output(child)
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+    assert recorded.state['running'] is False and recorded.state['exit_code'] == child.returncode != 0
+    assert [status for _, status, _ in recorded.rows()] == ['running'] * len(others) + statuses
+    assert recorded.rows()[-1][2] is not None
+
+
+@pytest.mark.parametrize('outcome', ['interrupted', 'completed', 'failed'])
+def test_a_scan_that_recorded_its_own_end_keeps_it_after_a_stop(recorded, outcome):
+    """``interrupted`` is the POSIX way, SIGTERM as Ctrl+C; the others ended before the signal arrived."""
+    run = ScanRun.start(recorded.db, 'multi-pass', {}, 1, job_id=JOB)
+
+    def end():
+        run.finish_job(outcome)
+        with sqlite3.connect(recorded.db) as conn:
+            conn.execute("UPDATE scan_runs SET job_finished_at = '2001-01-01 00:00:00'")
+    recorded.proc.terminate.side_effect = end
+    recorded.stop()
+    scan._read_scan_output(recorded.proc)
+    assert recorded.rows() == [(run.run_id, outcome, '2001-01-01 00:00:00')]
+
+
+def test_a_scan_that_died_without_a_stop_stays_open(recorded):
+    ScanRun.start(recorded.db, 'multi-pass', {}, 1, job_id=JOB)
+    scan._read_scan_output(recorded.proc)
+    assert recorded.state['running'] is False
+    assert [status for _, status, _ in recorded.rows()] == ['running']
+
+
+def test_a_stop_that_cannot_be_recorded_does_not_disturb_the_reader(recorded, monkeypatch, caplog):
+    called, seen = [], []
+
+    def refuse(*args):
+        seen.append((args, recorded.state['running']))  # A new scan can start once this is False.
+        raise sqlite3.OperationalError('locked')
+    monkeypatch.setattr('processing.scan_state.interrupt_stopped_job', refuse)
+    recorded.stop()
+    recorded.proc.poll.return_value = 0
+    scan._read_scan_output(recorded.proc, cleanup=lambda: called.append('cleanup'), on_exit=lambda proc: called.append('exit'))
+    assert 'Could not record that the scan was stopped' in caplog.text
+    assert recorded.state['running'] is False and recorded.state['exit_code'] == 0
+    assert called == ['exit', 'cleanup']
+    assert seen == [((recorded.db, JOB, recorded.state['started_at']), True)]
+
+
+def test_the_start_time_is_taken_before_the_scan_can_write_a_record(owned_scan, monkeypatch):
+    _, state, proc = owned_scan
+    proc.pid = 4321
+    monkeypatch.setattr(scan, '_read_scan_output', lambda *args: None)
+    ticks = iter(range(1000, 2000))
+    monkeypatch.setattr(scan, 'time', SimpleNamespace(time=lambda: next(ticks)))
+    spawned = []
+
+    def popen(*args, **kwargs):
+        spawned.append(next(ticks))
+        return proc
+    monkeypatch.setattr(scan.subprocess, 'Popen', popen)
+    scan._spawn_scan([sys.executable, scan.FACET_SCRIPT], [])
+    assert state['started_at'] < spawned[0]
