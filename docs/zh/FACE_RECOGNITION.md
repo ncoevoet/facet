@@ -39,9 +39,9 @@ python facet.py --cluster-faces-incremental  # 保留已有人物
 
 | 命令 | 行为 |
 |---------|----------|
-| `--cluster-faces-incremental` | 保留全部人物，把新人脸匹配到已有人物 |
-| `--cluster-faces-incremental-named` | 仅保留已命名的人物 |
-| `--cluster-faces-force` | 删除全部人物，完全重新聚类 |
+| `--cluster-faces-incremental` | 保留已有人物，重新聚类所有人脸，并把各组匹配到这些人物 |
+| `--cluster-faces-incremental-named` | 仅保留已命名的人物和拥有手动添加人脸的人物 |
+| `--cluster-faces-force` | 删除全部人物（拥有手动添加人脸的除外），完全重新聚类 |
 
 ### 第 3 步：审核与合并
 
@@ -130,21 +130,19 @@ python facet.py --suggest-person-merges --merge-threshold 0.7  # 更严格
 
 ## 聚类算法
 
-进行 CPU 聚类时，请根据数据集规模选择算法：
+`clustering_algorithm` 决定 CPU 如何对人脸分组。请保留默认值 `best`：
 
-| 算法 | 复杂度 | 适用场景 |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | 高维数据（推荐用于 5 万张以上人脸） |
-| `boruvka_kdtree` | O(n log n) | 低维数据 |
-| `prims_balltree` | O(n²) | 小数据集、内存受限 |
-| `prims_kdtree` | O(n²) | 小数据集 |
-| `best` | 自动 | 交给 HDBSCAN 决定 |
+| 算法 | 人物 | 工作方式 |
+|---|---|---|
+| `best` | 精确 | 一次比较大量人脸，使用全部 CPU 核心 |
+| `prims_kdtree`, `prims_balltree` | 与 `best` 相同 | 逐对比较人脸，只用一个核心：慢得多 |
+| `boruvka_balltree`, `boruvka_kdtree` | 可能与 `best` 不同 | 近似搜索 |
 
-**性能提示：**对于大数据集，请使用 `boruvka_balltree`。在 8 万张人脸的规模下它可在 2-5 分钟内完成，而精确算法可能会一直卡住。
+**耗时：**在 6 核桌面处理器（Ryzen 5 7600X）上，`best` 对一个真实图库的 145,791 张人脸分组约需 8 分钟，对其中 2 万张约需 15 秒。人脸数量翻倍，耗时最多为四倍。`prims_kdtree` 处理同样的 2 万张约需 3.5 分钟，处理 145,791 张则需要数小时。如果 `best` 失败（例如内存不足），会记录一条警告，并改用 `prims_kdtree` 较慢的方法。
 
 ## GPU 聚类（cuML）
 
-对于大型数据集（8 万张以上人脸），通过 RAPIDS cuML 进行 GPU 聚类比 CPU 更快。
+Facet 在处理器上对人脸分组，其 Docker 镜像也是如此，镜像中不包含 cuML。如果你自行安装 RAPIDS cuML（NVIDIA GPU、conda），Facet 会在这一步使用它。它是否比处理器更快，尚未测量。
 
 ### 安装
 
@@ -176,7 +174,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### GPU 与 CPU 得到的聚类并不相同
 
-在相同的人脸和参数下，cuML 得到的聚类略多也略小（约为 CPU 聚类的 1.1–1.2 倍）。谁和谁被归为一组大致不变，但 GPU 运行与 CPU 运行得到的聚类*数量*并不一致。
+在相同的人脸和参数下，cuML 得到的聚类略多也略小（约为 CPU 聚类的 1.1–1.2 倍）。谁和谁被归为一组大致不变，但 GPU 运行与 CPU 运行得到的聚类*数量*并不一致。因此，首次在处理器上运行会改变 cuML 得到的部分分组。若要保留已有的人物，请使用 `--cluster-faces-incremental`；`--cluster-faces-incremental-named` 会删除未命名的人物，`--cluster-faces-force` 会删除全部人物。两者都会保留拥有手动添加人脸的人物。
 
 **cuML 也不具备确定性。**在同样的人脸上运行两次 GPU 聚类，聚类数量几乎相同，但标签不同。
 
@@ -187,7 +185,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### 重新聚类与已整理的人物
 
-除 `--cluster-faces-force` 之外的所有模式都会保留已有的人物记录，但所有模式都会重新计算每一张人脸所属的人物。
+`--cluster-faces-incremental` 保留已有的人物记录，但不再有任何人脸的未命名人物除外；`--cluster-faces-incremental-named` 只保留已命名的；`--cluster-faces-force` 全部不保留。任何模式都会保留拥有手动添加人脸的人物。三种模式都会重新计算每一张人脸所属的人物，手动添加的人脸除外。
 
 - **中断是安全的。**更改在最后一步一次性写入；在此之前被中断的运行不会改变任何内容。
 - **运行期间在查看器中的修改。**在运行写入结果时（最后几秒）重新指派的人脸会保留你的选择，运行会记录它跳过了多少张。此时发出的保存请求会等待运行完成；等待超过 5 秒的请求会被以“library busy”拒绝，需要重新操作。更早的时候、人脸仍在聚类期间所做的修改会被覆盖。
@@ -387,8 +385,8 @@ python facet.py --refill-face-thumbnails-force
 
 ### 增量聚类
 
-- 保留全部已有人物（已命名的和自动聚类的）
-- 只对新的、未分配的人脸进行聚类
+- 保留已有人物，但没有任何人脸的未命名人物除外
+- 重新聚类所有人脸，手动添加的除外
 - 通过质心相似度把新聚类匹配到已有人物
 - 合并后更新质心
 
@@ -396,16 +394,16 @@ python facet.py --refill-face-thumbnails-force
 
 ### 强制聚类
 
-- 删除全部人物，包括已命名的
+- 删除所有人物，包括已命名的，但含有手动添加人脸的人物除外
 - 从零开始完全重新聚类
 
 **适用场景：**重新开始，或算法发生重大变化
 
 ### 增量命名聚类
 
-- 仅保留已命名的人物
-- 删除自动聚类的人物
-- 对所有未命名的人脸重新聚类
+- 仅保留已命名或含有手动添加人脸的人物
+- 删除其他人物
+- 重新聚类所有人脸，手动添加的除外
 
 **适用场景：**在刷新自动识别出的聚类的同时保留已整理好的姓名
 
@@ -475,7 +473,7 @@ AdaFace（对模糊或抓拍人脸的聚类效果更好）**尚未实现**。采
 
 - **混合库。**同一个库可以同时包含 ArcFace（512 维）和 SFace（128 维）人脸。聚类、合并建议、相似人物搜索和质心每次都只使用一个模型（`persons.centroid_model` 记录它）。
   - 增量聚类与仅保留已命名人物的模式不会改动另一个模型的人脸和人物。
-  - `--cluster-faces-force` 会清除所有人脸的归属并删除所有人物，包括已命名的，不论其模型。
+  - `--cluster-faces-force` 会清除所有人脸的归属并删除所有人物，包括已命名的，不论其模型。只有手动添加的人脸及其人物会保留。
   - 要把库迁移到当前模型，请运行 `--extract-faces-gpu-force`（商业模式下使用宽松许可的提取器；已命名人物会保留），然后运行 `--cluster-faces-incremental`。
 - **警告。**扫描时若存储的人脸属于非当前模型，会记录一条警告，`--doctor` 也会报告。在商业模式下，`--doctor` 会列出扫描实际会加载的组件（YuNet、SFace、Q-ReAlign，以及已安装 `python-ofiq` 时的 OFIQ）。在 CUDA 上，若 InsightFace 运行在 CPU 上，扫描会记录一次警告；见 `--doctor` 的 ONNX Runtime 一节和[安装 › 用于人脸检测的 ONNX Runtime](INSTALLATION.md#用于人脸检测的-onnx-runtime)。
 - **已命名人物在重新提取后保留。**`--extract-faces-gpu-force` 会把每张重新检测到的人脸还给旧人脸框与其重叠的已命名人物（IoU >= 0.5，一对一）。未匹配的人脸等待下次聚类。人物归属与人脸在同一事务中转移，因此中途停止不会丢失任何归属。重新扫描照片时，已命名人物同样会被保留。如果照片的画面本身被编辑或替换（文件大小与存储的不同，且显示的内容不同），两者都会比较人脸本身而不是其位置，没有明确匹配的人脸会等待下次聚类。
@@ -485,7 +483,7 @@ AdaFace（对模糊或抓拍人脸的聚类效果更好）**尚未实现**。采
 
 | 问题 | 解决办法 |
 |-------|----------|
-| 聚类一直卡住 | 使用 `boruvka_balltree` 算法 |
+| 聚类需要数小时 | 将 `clustering_algorithm` 设为 `best`（默认值） |
 | 小聚类过多 | 调高 `min_faces_per_person` |
 | 人脸没有被归到一起 | 调低 `merge_threshold` |
 | GPU 聚类失败 | 检查 cuML 安装，用 `"never"` 强制使用 CPU |

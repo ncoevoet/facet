@@ -359,9 +359,9 @@ Les embeddings alimentent l'étiquetage, la détection de doublons, la recherche
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Extrait les visages des nouvelles photos (GPU, parallèle) |
 | `python facet.py --extract-faces-gpu-force` | Réextrait les visages de toutes les photos ; ceux d'une photo ne sont remplacés qu'une fois sa nouvelle détection réussie (GPU ; les personnes nommées sont conservées ; extracteur permissif en mode commercial) |
-| `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserve toutes les personnes (CPU) |
-| `python facet.py --cluster-faces-incremental-named` | Clustering, conserve uniquement les personnes nommées (CPU) |
-| `python facet.py --cluster-faces-force` | Re-clustering complet, supprime toutes les personnes (CPU) |
+| `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserve les personnes existantes (CPU) |
+| `python facet.py --cluster-faces-incremental-named` | Clustering, conserve uniquement les personnes nommées et celles qui ont un visage ajouté manuellement (CPU) |
+| `python facet.py --cluster-faces-force` | Re-clustering complet, supprime toutes les personnes sauf celles qui ont un visage ajouté manuellement (CPU) |
 | `python facet.py --suggest-person-merges` | Suggère des fusions de personnes possibles |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Utilise un seuil plus strict |
 | `python facet.py --refill-face-thumbnails-incremental` | Génère les miniatures de visages manquantes (CPU, parallèle) |

@@ -22,11 +22,14 @@ from utils import (
     DEFAULT_FACE_THUMBNAIL_QUALITY, bytes_to_embedding, crop_face_with_padding,
     load_image_for_face_crop,
 )
+from faces.blocked_hdbscan import cluster_labels
 from faces.processor import FaceProcessor, log_reattached
 
 import logging
 
 logger = logging.getLogger("facet.face_cluster")
+
+NORMALIZE_ROWS = 4096
 
 try:
     from tqdm import tqdm
@@ -46,8 +49,7 @@ def _check_cuml_available():
     try:
         from cuml.cluster import HDBSCAN as cumlHDBSCAN  # noqa: F401
         import cupy as cp
-        # cuML/cupy can import on a host with no usable GPU — e.g. the CPU-only
-        # "legacy" profile running the same (GPU-capable) image. Require an actual
+        # cuML/cupy can import on a host with no usable GPU. Require an actual
         # CUDA device so clustering falls back to CPU HDBSCAN instead of crashing
         # at the first GPU op (the GPU path has no other guard).
         if cp.cuda.runtime.getDeviceCount() < 1:
@@ -75,9 +77,10 @@ class FaceClusterer:
             min_samples: Core point density parameter - lower values create more clusters with fewer
                         noise points. Defaults to min(min_faces, 2) if not specified.
             auto_merge_distance: Merge clusters within this cosine distance (0 = disabled)
-            algorithm: HDBSCAN algorithm - 'boruvka_balltree' (recommended for 512-dim embeddings),
-                      'boruvka_kdtree', 'prims_balltree', 'prims_kdtree', or 'best'
-            leaf_size: Leaf size for tree algorithms (20-100 typical, default 40)
+            algorithm: 'best' (exact, computed in blocks, see faces.blocked_hdbscan) or an algorithm
+                      of the hdbscan package: 'prims_kdtree' and 'prims_balltree' (same persons,
+                      much slower), 'boruvka_balltree' and 'boruvka_kdtree' (can differ slightly)
+            leaf_size: Leaf size for the package's tree algorithms (20-100 typical, default 40)
             use_gpu: GPU clustering mode - 'auto' (use if available), 'always', or 'never'
             use_db_thumbnails: If True, use cached thumbnails from database instead of loading
                               original images when generating fallback thumbnails (faster for RAW/NFS)
@@ -136,10 +139,15 @@ class FaceClusterer:
         space) and loudly warn if faces from other spaces are excluded.
         """
         face_ids = []
-        embeddings = []
 
         with get_connection(self.db_path, row_factory=False) as conn:
             match_sql, match_params = model_filter_sql(self.embedding_model)
+            # One matrix, filled in place: the vectors are never held twice. Its size
+            # comes from an index and may be too large, but not too small, because
+            # both reads see the same snapshot.
+            conn.execute("BEGIN")
+            most = conn.execute("SELECT COUNT(*) FROM faces").fetchone()[0]
+            embeddings = np.empty((most, self.embedding_dim), dtype=np.float32)
             # ORDER BY id: cluster discovery order -- and with it the ids of newly
             # created persons and the float summation order of their centroids --
             # follows load order. The rowid scan is already in id order (no sort),
@@ -151,14 +159,11 @@ class FaceClusterer:
                 ORDER BY id
             """, match_params)
 
-            for row in cursor.fetchall():
-                face_id, embedding_bytes = row
-                if embedding_bytes:
-                    # Convert bytes to numpy array using shared utility
-                    embedding = bytes_to_embedding(embedding_bytes, dim=self.embedding_dim)
-                    if embedding is not None:
-                        face_ids.append(face_id)
-                        embeddings.append(embedding)
+            for face_id, embedding_bytes in cursor:
+                embedding = bytes_to_embedding(embedding_bytes, dim=self.embedding_dim)
+                if embedding is not None:
+                    embeddings[len(face_ids)] = embedding
+                    face_ids.append(face_id)
 
             # Guard: warn if faces from a different (incompatible) embedding
             # space exist — they were excluded to avoid mixing vector spaces.
@@ -179,25 +184,25 @@ class FaceClusterer:
                     excluded, spaces, self.embedding_model,
                 )
 
-        return face_ids, np.array(embeddings) if embeddings else np.array([])
+        return face_ids, embeddings[:len(face_ids)]
 
     def cluster_faces(self, force=False, preserve_named_only=False):
         """
         Run HDBSCAN clustering on face embeddings and update database.
 
         Args:
-            force: If True, delete all persons including named ones.
-                   If False (default), preserve all existing persons and match new faces to them.
-            preserve_named_only: If True, only preserve named persons, delete unnamed ones.
+            force: If True, delete every person without a manually added face, named ones included.
+                   If False (default), keep the existing persons and match the clusters to them.
+            preserve_named_only: If True, only preserve named persons and those with a manually added face.
         """
         import hdbscan  # Use standalone library, not sklearn (sklearn has epsilon bug)
 
         if force:
-            logger.info("Force mode: will delete all persons including named ones")
+            logger.info("Force mode: will delete every person without a manually added face, named ones included")
         elif preserve_named_only:
-            logger.info("Named-only mode: will preserve only named persons, re-cluster unnamed faces")
+            logger.info("Named-only mode: will preserve only named persons and those with a manually added face")
         else:
-            logger.info("Incremental mode: will preserve all existing persons")
+            logger.info("Incremental mode: will keep the existing persons")
 
         logger.info("Step 1/4: Loading embeddings from database...")
         t0 = time.time()
@@ -210,9 +215,10 @@ class FaceClusterer:
             return
 
         logger.info("Step 2/4: Normalizing embeddings...")
-        # Normalize embeddings for cosine distance
-        norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
-        embeddings_normalized = embeddings / (norms + 1e-10)
+        # Normalize embeddings for cosine distance, in place and a few at a time
+        for start in range(0, len(embeddings), NORMALIZE_ROWS):
+            part = embeddings[start:start + NORMALIZE_ROWS]
+            part /= np.linalg.norm(part, axis=1, keepdims=True) + 1e-10
         t2 = time.time()
         logger.info("Step 2/4: Done (%.1fs)", t2-t1)
 
@@ -230,7 +236,7 @@ class FaceClusterer:
                 import cupy as cp
 
                 logger.info("Step 3/4: Computing clusters on GPU (cuML HDBSCAN, min_cluster_size=%s, min_samples=%s)...", self.min_faces, self.min_samples)
-                embeddings_gpu = cp.asarray(embeddings_normalized)
+                embeddings_gpu = cp.asarray(embeddings)
                 clusterer = cumlHDBSCAN(
                     min_cluster_size=self.min_faces,
                     min_samples=self.min_samples,
@@ -242,11 +248,15 @@ class FaceClusterer:
                 logger.warning("GPU clustering failed (%s); falling back to CPU HDBSCAN", e)
                 labels = None
         if labels is None:
-            # Use CPU clustering (standalone hdbscan library)
             logger.info("Step 3/4: Computing clusters on CPU (algorithm=%s, leaf_size=%s, min_cluster_size=%s, min_samples=%s)...", self.algorithm, self.leaf_size, self.min_faces, self.min_samples)
-            # Run HDBSCAN with cluster_selection_epsilon (works in standalone hdbscan library)
-            # core_dist_n_jobs=-1 enables parallel distance computation using all CPU cores
-            # algorithm='boruvka_balltree' is O(n log n) vs O(n²) for exact methods - critical for large datasets
+            if self.algorithm == 'best':
+                try:
+                    labels = cluster_labels(embeddings, self.min_faces, self.min_samples, euclidean_epsilon)
+                except Exception as e:
+                    logger.warning("Clustering in blocks failed (%s); using the hdbscan package's own "
+                                   "method, which gives the same persons but is much slower", e)
+        if labels is None:
+            # core_dist_n_jobs=-1 lets the boruvka algorithms use all CPU cores for the core distances
             clusterer = hdbscan.HDBSCAN(
                 min_cluster_size=self.min_faces,
                 min_samples=self.min_samples,
@@ -256,7 +266,7 @@ class FaceClusterer:
                 algorithm=self.algorithm,
                 leaf_size=self.leaf_size,
             )
-            labels = clusterer.fit_predict(embeddings_normalized)
+            labels = clusterer.fit_predict(embeddings)
         t3 = time.time()
         logger.info("Step 3/4: Done (%.1fs)", t3-t2)
 
@@ -265,7 +275,7 @@ class FaceClusterer:
 
         logger.info("Step 4/4: Updating database with cluster assignments...")
         # Update database
-        self._update_database(face_to_cluster, embeddings_normalized, face_ids,
+        self._update_database(face_to_cluster, embeddings, face_ids,
                              force=force, preserve_named_only=preserve_named_only)
         t4 = time.time()
         logger.info("Step 4/4: Done (%.1fs)", t4-t3)
@@ -321,7 +331,7 @@ class FaceClusterer:
 
         Args:
             conn: SQLite connection
-            force: If True, returns empty dict (all persons will be deleted)
+            force: If True, returns empty dict (nothing to match against)
             preserve_named_only: If True, only loads named persons
 
         Returns:
@@ -471,8 +481,8 @@ class FaceClusterer:
             face_to_cluster: Dict mapping face_id to cluster label
             embeddings: Normalized embeddings array
             face_ids: List of face IDs corresponding to embeddings
-            force: If True, delete all persons. If False, preserve all existing persons.
-            preserve_named_only: If True, only preserve named persons, delete unnamed ones.
+            force: If True, delete every person without a manually added face. If False, keep them.
+            preserve_named_only: If True, only preserve named persons and those with a manually added face.
         """
         # Threshold for matching new cluster to existing person (cosine similarity)
         merge_threshold = self.merge_threshold
@@ -509,11 +519,11 @@ class FaceClusterer:
             new_owner = {}
 
             if force:
-                # Full reset - delete everything
+                # Full reset; a person with a manually added face stays, in every mode
                 conn.execute("DELETE FROM persons WHERE id NOT IN "
                              "(SELECT person_id FROM faces WHERE is_manual=1 AND person_id IS NOT NULL)")
             elif preserve_named_only:
-                # Delete unnamed persons; their faces are re-matched below
+                # Delete unnamed persons without a manually added face; their faces are re-matched below
                 deleted = conn.execute(
                     f"DELETE FROM persons WHERE name IS NULL AND {person_match_sql} AND id NOT IN "
                     "(SELECT person_id FROM faces WHERE is_manual=1 AND person_id IS NOT NULL)",
@@ -909,10 +919,10 @@ def run_face_clustering(db_path, config, force=False, preserve_named_only=False)
     Args:
         db_path: Path to SQLite database
         config: ScoringConfig instance
-        force: If True, delete all persons including named ones.
-               If False (default), preserve all existing persons and match new faces to them.
-        preserve_named_only: If True, only preserve named persons (name IS NOT NULL),
-                            delete auto-clustered unnamed persons and re-cluster.
+        force: If True, delete every person without a manually added face, named ones included.
+               If False (default), keep the existing persons and match the clusters to them.
+        preserve_named_only: If True, only preserve named persons (name IS NOT NULL) and those with
+                            a manually added face; delete the other auto-clustered ones and re-cluster.
 
     Returns:
         True if clustering ran, False if disabled

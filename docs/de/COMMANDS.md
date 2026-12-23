@@ -359,9 +359,9 @@ Embeddings treiben Verschlagwortung, Duplikaterkennung, Ähnliche-Fotos-Suche un
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Gesichter für neue Fotos extrahieren (GPU, parallel) |
 | `python facet.py --extract-faces-gpu-force` | Gesichter aller Fotos neu extrahieren; die Gesichter eines Fotos werden erst ersetzt, wenn seine neue Erkennung gelungen ist (GPU; benannte Personen bleiben erhalten; im kommerziellen Modus permissiver Extraktor) |
-| `python facet.py --cluster-faces-incremental` | HDBSCAN-Clustering, behält alle Personen bei (CPU) |
-| `python facet.py --cluster-faces-incremental-named` | Clustering, behält nur benannte Personen bei (CPU) |
-| `python facet.py --cluster-faces-force` | Vollständiges Re-Clustering, löscht alle Personen (CPU) |
+| `python facet.py --cluster-faces-incremental` | HDBSCAN-Clustering, behält die vorhandenen Personen bei (CPU) |
+| `python facet.py --cluster-faces-incremental-named` | Clustering, behält nur benannte Personen und solche mit einem manuell hinzugefügten Gesicht bei (CPU) |
+| `python facet.py --cluster-faces-force` | Vollständiges Re-Clustering, löscht alle Personen außer denen mit einem manuell hinzugefügten Gesicht (CPU) |
 | `python facet.py --suggest-person-merges` | Mögliche Personenzusammenführungen vorschlagen |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Strengeren Schwellenwert verwenden |
 | `python facet.py --refill-face-thumbnails-incremental` | Fehlende Gesichts-Thumbnails erzeugen (CPU, parallel) |

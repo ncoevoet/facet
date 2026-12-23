@@ -1345,8 +1345,8 @@ HDBSCAN-Clustering für die Gesichtserkennung.
 | `enabled` | `true` | Gesichts-Clustering aktivieren |
 | `min_faces_per_person` | `2` | Mindestanzahl an Fotos pro Person |
 | `min_samples` | `2` | HDBSCAN-Parameter min_samples |
-| `clustering_algorithm` | `"best"` | HDBSCAN-Algorithmus |
-| `leaf_size` | `40` | Blattgröße des Baums (nur CPU) |
+| `clustering_algorithm` | `"best"` | Wie die CPU die Gesichter gruppiert, siehe unten |
+| `leaf_size` | `40` | Blattgröße des Baums der Algorithmen `prims_*` und `boruvka_*` |
 | `use_gpu` | `"auto"` | GPU-Modus: `auto`, `always`, `never` |
 | `thresholds_by_model` | siehe JSON | Pro Erkennungsmodell: `auto_merge_distance_percent` und `merge_threshold`. Standard: ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1354,20 +1354,20 @@ HDBSCAN-Clustering für die Gesichtserkennung.
 
 **Hinweise zum GPU-Clustering (`use_gpu`):**
 
-- Erfordert die optionalen Pakete `cuml` + `cupy`. Das Docker-GPU-Image enthält cuML.
+- Erfordert die optionalen Pakete `cuml` + `cupy`, die Sie selbst installieren. Ohne sie, wie in den Docker-Images, werden Gesichter auf dem Prozessor gruppiert.
 - Das Profil `legacy` clustert unabhängig von `use_gpu` immer auf der CPU.
 - Ohne nutzbares CUDA-Gerät fällt das Clustering auf CPU-HDBSCAN zurück.
 - `always` warnt und nutzt die CPU, wenn cuML fehlt; ein GPU-Fehler beim Clustering fällt ebenfalls auf die CPU zurück.
 
 **Clustering-Algorithmen:**
 
-| Algorithmus | Komplexität | Am besten für |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Hochdimensionale Daten (empfohlen) |
-| `boruvka_kdtree` | O(n log n) | Niedrigdimensionale Daten |
-| `prims_balltree` | O(n²) | Speicherbeschränkt, hochdimensional |
-| `prims_kdtree` | O(n²) | Speicherbeschränkt, niedrigdimensional |
-| `best` | Auto | HDBSCAN entscheiden lassen |
+| Algorithmus | Personen | Arbeitsweise |
+|---|---|---|
+| `best` | Exakt | Vergleicht viele Gesichter auf einmal, auf allen CPU-Kernen |
+| `prims_kdtree`, `prims_balltree` | Dieselben wie bei `best` | Ein Gesichterpaar nach dem anderen, auf einem Kern: viel langsamer |
+| `boruvka_balltree`, `boruvka_kdtree` | Können von `best` abweichen | Eine Näherungssuche |
+
+Dauer: [Gesichtserkennung](FACE_RECOGNITION.md#clustering-algorithmen).
 
 ---
 

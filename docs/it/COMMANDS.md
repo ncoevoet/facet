@@ -359,9 +359,9 @@ Gli embedding alimentano il tagging, il rilevamento dei duplicati, la ricerca di
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Estrae i volti per le nuove foto (GPU, parallelo) |
 | `python facet.py --extract-faces-gpu-force` | Riestrae i volti di tutte le foto; quelli di una foto vengono sostituiti solo quando il suo nuovo rilevamento è riuscito (GPU; le persone con nome vengono conservate; estrattore permissivo in modalità commerciale) |
-| `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserva tutte le persone (CPU) |
-| `python facet.py --cluster-faces-incremental-named` | Clustering, conserva solo le persone con nome (CPU) |
-| `python facet.py --cluster-faces-force` | Riclustering completo, elimina tutte le persone (CPU) |
+| `python facet.py --cluster-faces-incremental` | Clustering HDBSCAN, conserva le persone esistenti (CPU) |
+| `python facet.py --cluster-faces-incremental-named` | Clustering, conserva solo le persone con nome e quelle con un volto aggiunto manualmente (CPU) |
+| `python facet.py --cluster-faces-force` | Riclustering completo, elimina tutte le persone tranne quelle con un volto aggiunto manualmente (CPU) |
 | `python facet.py --suggest-person-merges` | Suggerisce possibili unioni di persone |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Usa una soglia più rigorosa |
 | `python facet.py --refill-face-thumbnails-incremental` | Genera le miniature dei volti mancanti (CPU, parallelo) |
