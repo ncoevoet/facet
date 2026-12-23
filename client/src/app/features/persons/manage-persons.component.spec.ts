@@ -103,7 +103,7 @@ describe('ManagePersonsComponent', () => {
       expect(router.navigate).not.toHaveBeenCalled();
     });
 
-    it('shows the hidden people when the query asks for them, with or without a search', () => {
+    it('shows the hidden people when the query asks for them', () => {
       const router = TestBed.inject(Router) as unknown as { navigate: Mock };
       navigated('/persons?search=anna&include_hidden=true');
       expect(filters().search()).toBe('anna');
@@ -111,6 +111,11 @@ describe('ManagePersonsComponent', () => {
       expect(router.navigate).toHaveBeenCalledWith(['/persons'], {
         queryParams: { search: null, include_hidden: null }, queryParamsHandling: 'merge', replaceUrl: true,
       });
+    });
+
+    it('takes a query that only says whether to show hidden people as no search', () => {
+      filters().search.set('old');
+      filters().showHidden.set(true);
       navigated('/persons?include_hidden=false');
       expect(filters().search()).toBe('');
       expect(filters().showHidden()).toBe(false);
@@ -1451,6 +1456,25 @@ describe('ManagePersonsComponent', () => {
       fixture.detectChanges();
       expect(order()).toEqual([7, 8, 9]);
       toolbar.destroy();
+    });
+
+    it('lets a read-only user switch hidden people off again from the page-actions bar', async () => {
+      mockAuth.isEdition.mockReturnValue(false);
+      withTab(null);
+      const fixture = await render();
+      const filters = TestBed.inject(PersonsFiltersService);
+      const toolbar = TestBed.inject(HeaderSlotService).template()!.createEmbeddedView(null);
+      const button = () => {
+        toolbar.detectChanges();
+        return toolbar.rootNodes.find((n: Node): n is HTMLElement => n instanceof HTMLElement && n.getAttribute('aria-label') === 'persons.show_hidden');
+      };
+      expect(button()).toBeUndefined();
+      filters.showHidden.set(true);
+      button()!.click();
+      expect(filters.showHidden()).toBe(false);
+      expect(button()).toBeUndefined();
+      toolbar.destroy();
+      fixture.destroy();
     });
 
     describe('Update faces placement', () => {
