@@ -46,7 +46,7 @@ describe('manual stack browsing through rendered viewer, Router and HTTP', () =>
     // The object layer asks for each photo's marked objects.
     http.match(request => request.url === '/api/photo/objects').forEach(request => request.flush({ objects: [] }));
     // The annotation overlay asks for each photo's plugin annotations.
-    http.match(request => request.url === '/api/photo/annotations').forEach(request => request.flush({ annotations: [] }));
+    http.match(request => request.url === '/api/photo/annotations').filter(request => !request.cancelled).forEach(request => request.flush({ annotations: [] }));
     // The face layer loads alongside each stack member; keep other requests strict.
     http.match(request => request.url === '/api/photo/faces').forEach(request => request.flush({ faces: [] }));
   };
