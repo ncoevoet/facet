@@ -3116,7 +3116,8 @@ export class GalleryStore {
     }
   }
 
-  private galleryQueryParams(): Record<string, unknown> {
+  /** The address of the current view: the filters as they are saved, and the review queue. */
+  galleryQueryParams(): Record<string, string> {
     return {
       ...buildSyncParams(this.savedFilters(), this.config()?.defaults, this.config()?.search_threshold_default, this.currentAlbum()?.smart_filter_json),
       ...(this.transientReviewStatus() ? { review_queue: '1' } : {}),

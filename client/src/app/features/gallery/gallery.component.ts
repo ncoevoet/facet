@@ -5,7 +5,6 @@ import { GallerySelectionActions, refreshBlockedReason } from './gallery-selecti
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
 import { TagNavigation } from '../../shared/models/tag-navigation';
 import { refineTagQuery } from './tag-query.util';
-import { buildSyncParams } from './gallery-filters.util';
 import { MovableToolbarDirective, TOOLBAR_POSITION_EVENT } from '../../shared/directives/movable-toolbar.directive';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
 import { GalleryViewControlsComponent } from './gallery-view-controls.component';
@@ -1149,9 +1148,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       const owner = this.auth.identity();
       // Make the departing visit explicit before a new visit overwrites the
       // session-query slot. Back to a bare root must not restore the new tag.
-      const params = { ...buildSyncParams(this.store.filters(), this.store.config()?.defaults, this.store.config()?.search_threshold_default, this.store.currentAlbum()?.smart_filter_json),
-        ...(this.store.temporaryReviewQueue() ? { review_queue: '1' } : {}) };
-      const captured = await this.router.navigate([], { relativeTo: this.route, queryParams: params, replaceUrl: true, onSameUrlNavigation: 'reload' });
+      const captured = await this.router.navigate([], { relativeTo: this.route, queryParams: this.store.galleryQueryParams(), replaceUrl: true, onSameUrlNavigation: 'reload' });
       if (!captured || this.auth.identity() !== owner || this.destroyRef.destroyed) return;
       await this.router.navigate(['/'], { queryParams: { tag_groups: query }, info: GALLERY_REVISIT, onSameUrlNavigation: 'reload' });
       return;

@@ -3384,6 +3384,17 @@ describe('PhotoDetailComponent', () => {
       }) });
     });
 
+    it('keeps the saved hide option when refining from a photo of an opened set', () => {
+      history.replaceState({ photo: samplePhoto }, '', location.href);
+      createComponent(store => {
+        store.filters.update(f => ({ ...f, hide_bursts: true }));
+        void store.scopeToSet(makePhoto({ path: samplePhoto.path, burst_group_id: 4 }), 'burst');
+        expect(store.filters().hide_bursts).toBe(false);
+      });
+      component.navigateTag('birds', 'collection');
+      expect(mockRouter.navigate).toHaveBeenLastCalledWith(['/'], { info: GALLERY_REVISIT, queryParams: expect.objectContaining({ hide_bursts: 'true' }) });
+    });
+
     it('refines the originating album and date constraints using a literal tag', () => {
       history.replaceState({ photo: samplePhoto }, '', location.href);
       createComponent(store => store.filters.update(f => ({ ...f, album_id: '7', date_from: '2026-10-01', tag_groups: '{"none":["private"]}' })));

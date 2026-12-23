@@ -147,6 +147,7 @@ describe('GalleryComponent', () => {
         { id: 'landscape', label: 'Landscape', count: 200 },
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
+      galleryQueryParams: () => buildSyncParams(mockStore.filters(), undefined),
       filtersFromUrl: (params: Record<string, string>) => applyQueryParams(mockStore.filters(), params),
       photos: signal([]),
       focusedPath: signal<string | null>(null),
@@ -6961,6 +6962,15 @@ describe('GalleryComponent', () => {
       expect(restored.searchParams.get('date_from')).toBe('2026-10-01');
       expect(restored.searchParams.has('tag_groups')).toBe(true);
       expect(mockStore.loadConfig.mock.calls.length).toBe(before + 2);
+    });
+
+    it('leaves the saved hide option in the address when a tag is searched from an opened set', async () => {
+      mockStore.filters.update((f: GalleryFilters) => ({ ...f, hide_bursts: false }));
+      mockStore.galleryQueryParams = () => buildSyncParams({ ...mockStore.filters(), hide_bursts: true }, undefined);
+      await (gallery as unknown as { navigateTag(choice: { tag: string; scope: 'library' }): Promise<void> }).navigateTag({ tag: 'coast', scope: 'library' });
+      const backDone = firstValueFrom(TestBed.inject(Router).events.pipe(filter(e => e instanceof NavigationEnd)));
+      TestBed.inject(Location).back(); await backDone;
+      expect(new URL(TestBed.inject(Router).url, 'http://fixture').searchParams.get('hide_bursts')).toBe('true');
     });
 
     it('closes child-owned tooltip menus when the gallery parks', async () => {
