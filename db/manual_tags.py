@@ -14,6 +14,7 @@ helpers the exporters share.
 """
 
 import re
+import sqlite3
 import unicodedata
 
 MAX_TAG_LENGTH = 64
@@ -99,6 +100,34 @@ def load_manual_tags_map(conn, photo_paths):
     for tags in result.values():
         tags.sort()
     return result
+
+
+def load_album_tag_set(conn):
+    """The tags marked as album tags (``album_tags``); empty when the table is absent."""
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'album_tags'"
+    ).fetchone() is None:
+        return frozenset()
+    return frozenset(row[0] for row in conn.execute("SELECT tag FROM album_tags"))
+
+
+# Appended to a WHERE over ``photo_manual_tags m`` where the ``album_tags`` table exists.
+CONTENT_MANUAL_TAG_SQL = " AND m.tag NOT IN (SELECT tag FROM album_tags)"
+
+
+def is_ai_tag_name(conn, tag):
+    """True when any photo of the library carries ``tag`` (normalized) as an AI tag.
+
+    Reads the ``photo_tags`` lookup, or ``photos.tags`` while that table is still empty.
+    """
+    try:
+        if conn.execute("SELECT 1 FROM photo_tags LIMIT 1").fetchone():
+            return conn.execute(
+                "SELECT 1 FROM photo_tags WHERE tag = ? COLLATE NOCASE LIMIT 1", (tag,)).fetchone() is not None
+    except sqlite3.OperationalError:
+        pass
+    absent, params = ai_tag_absent_sql(tag)
+    return conn.execute(f"SELECT 1 FROM photos WHERE NOT ({absent}) LIMIT 1", params).fetchone() is not None
 
 
 def split_tag_string(tags):

@@ -156,6 +156,7 @@ class PhotoMetadata(BaseModel):
     date_formatted: Optional[str] = None
     tags_list: list[str] = []
     manual_tags: list[str] = []
+    album_tags: list[str] = []
     persons: list[PhotoPerson] = []
     unassigned_faces: CoercedInt = None
     top_picks_score: Optional[float] = None
@@ -378,6 +379,7 @@ class GalleryParams(BaseModel):
     min_aggregate: str = ''
     is_silhouette: str = ''
     require_tags: str = ''
+    album_tags: str = ''        # comma list; a photo must carry every one (album pull-downs: set, photographer)
     exclude_tags: str = ''
     exclude_art: str = ''
     top_picks_filter: str = ''

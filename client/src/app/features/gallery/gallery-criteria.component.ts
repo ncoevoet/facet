@@ -2,6 +2,7 @@ import { AlbumRuleValuePipe } from './album-rule-value.pipe';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
 import { parseTagQuery, TAG_QUERY_GROUPS } from './tag-query.util';
 import { parseScorePresence } from './score-presence.util';
+import { albumTagLabel } from './album-tag-groups.util';
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, signal, TemplateRef, viewChild, viewChildren } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
@@ -402,7 +403,12 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     }
 
     // Simple string/select filters
-    if (f.tag) chips.push({ id: 'tag', labelKey: 'gallery.tag', value: f.tag, clearKeys: ['tag'] });
+    if (f.tag) {
+      const isAlbumTag = this.store.albumTags().some(t => t.value === f.tag);
+      chips.push({ id: 'tag', labelKey: isAlbumTag ? I18N.album_tags.label : I18N.gallery.tag, value: f.tag, clearKeys: ['tag'] });
+    }
+    if (f.album_set) chips.push({ id: 'album_set', labelKey: I18N.album_tags.set_label, value: albumTagLabel(f.album_set), clearKeys: ['album_set'] });
+    if (f.photographer) chips.push({ id: 'photographer', labelKey: I18N.album_tags.photographer_label, value: albumTagLabel(f.photographer), clearKeys: ['photographer'] });
     if (f.keyword_branch) chips.push({ id: 'keyword_branch', labelKey: I18N.keyword_hierarchy.title,
       value: f.keyword_branch, clearKeys: ['keyword_branch'] });
     if (f.tag_groups) {

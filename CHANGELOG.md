@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Added
 
+- **Album tags: tags that organise albums, kept apart from what a photo shows** ([Album tags](docs/VIEWER.md#album-tags)). Mark a manual tag such as `club/fair/opening` or `photographer[lee]` as an album tag in **Edit tags**. It then leaves the photo page, has its own group in the tag filter, and gives the album two filters, **Set** and **Photographer**, which combine. Search, sidecars and exports treat it as before.
 - **A model-candidate comparison harness** ([#394](https://github.com/ncoevoet/facet/issues/394)). `scripts/model_candidates_ab.py` scores the current models and the candidates of each VRAM tier on the [reference photo set](testdb/README.md#compare-model-candidates) and reports agreement, speed, memory and size, per case. It changes no profile, threshold or database.
 - **The comparison harness also measures MiniCPM-V 4.7-1B tagging and the BiRefNet_lite, BiRefNet-V2 and 512 px subject masks**, with how far each subject score moves. Facet's own models are unchanged.
 - **Docker passes `HF_TOKEN` to the container** ([#611](https://github.com/ncoevoet/facet/issues/611), thanks @barbergeek). Set it in `.env` to stop the "unauthenticated requests" notice on model downloads and to get Hugging Face's higher rate limits. Unset, downloads stay anonymous.

@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from api import signed_tokens
 from api.db_helpers import get_visibility_clause
-from db.manual_tags import ManualTagError, escape_like, is_ai_tag, normalize_manual_tag
+from db.manual_tags import ManualTagError, escape_like, is_ai_tag, is_ai_tag_name, load_album_tag_set, normalize_manual_tag
 
 _DOMAIN = b'facet-keyword-assignment-preview-v1\0'
 _MAX_PHOTOS = 10000
@@ -99,10 +99,21 @@ def apply_keyword_change(conn, owner, body, *, created_by):
     if not hmac.compare_digest(claims.get('digest', ''), digest):
         raise HTTPException(409, 'Keyword assignments changed; preview again')
     source, target = snapshot['source'], snapshot['target']
+    # An album tag stays one under a new name only. A name some photo already carries, by hand or as
+    # an AI tag, keeps its own kind: a merge must not turn a content tag into an album tag.
+    carry_mark = target is not None and source in load_album_tag_set(conn) and not is_ai_tag_name(conn, target) \
+        and conn.execute('SELECT 1 FROM photo_manual_tags WHERE tag=? LIMIT 1', (target,)).fetchone() is None
     for row in snapshot['rows']:
         if target is None or row['destination'] or is_ai_tag(row['tags'], target):
             conn.execute('DELETE FROM photo_manual_tags WHERE photo_path=? AND tag=?', (row['photo_path'], source))
         else:
             conn.execute('UPDATE photo_manual_tags SET tag=?,source=\'user\',created_by=?,created_at=datetime(\'now\') '
                          'WHERE photo_path=? AND tag=?', (target, created_by, row['photo_path'], source))
+    if carry_mark:
+        conn.execute('INSERT OR IGNORE INTO album_tags (tag, created_by, created_at) '
+                     'SELECT ?, created_by, created_at FROM album_tags WHERE tag=?', (target, source))
+    if target is not None and source in load_album_tag_set(conn):
+        # The old mark goes only once no photo carries the old name: another account's hidden photos may.
+        conn.execute('DELETE FROM album_tags WHERE tag=? AND NOT EXISTS '
+                     '(SELECT 1 FROM photo_manual_tags WHERE tag=?)', (source, source))
     return {'source': source, 'target': target, 'changed': len(snapshot['rows'])}

@@ -1,3 +1,4 @@
+import type { AlbumTagCount } from './album-tag-groups.util';
 import { localSettings } from '../../shared/utils/local-settings';
 import { DEFAULT_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
@@ -301,17 +302,22 @@ interface FolderLists {
   cameras?: FilterOption[];
   lenses?: FilterOption[];
   tags?: FilterOption[];
+  albumTags?: FilterOption[];
   persons?: PersonOption[];
   patterns?: FilterOption[];
   colorTemps?: FilterOption[];
   hueBuckets?: FilterOption[];
 }
 
-const FOLDER_FAMILIES = ['types', 'cameras', 'lenses', 'tags', 'persons', 'patterns', 'colors'] as const;
+const FOLDER_FAMILIES = ['types', 'cameras', 'lenses', 'tags', 'albumTags', 'persons', 'patterns', 'colors'] as const;
 type FolderFamily = typeof FOLDER_FAMILIES[number];
 
 function toOptions(rows: [string, number][] | undefined): FilterOption[] {
   return (rows ?? []).map(([value, count]) => ({ value, count }));
+}
+
+function toAlbumTagOptions(rows: AlbumTagCount[] | undefined): FilterOption[] {
+  return (rows ?? []).map(({ tag, count }) => ({ value: tag, count }));
 }
 
 function toPersons(rows: [number, string | null, number][] | undefined): PersonOption[] {
@@ -338,6 +344,7 @@ export class GalleryStore {
   private filterOptionsSeq = 0;
   private typeOptionsSeq = 0;
   private personOptionsSeq = 0;
+  private tagOptionsSeq = 0;
   private readonly folderSeqs = new Map<FolderFamily, number>();
   /** The path prefix the folder lists were last asked for. */
   private folderPrefix = '';
@@ -952,6 +959,10 @@ export class GalleryStore {
   readonly cameras = signal<FilterOption[]>([]);
   readonly lenses = signal<FilterOption[]>([]);
   readonly tags = signal<FilterOption[]>([]);
+  /** Album (organisation) tags, library-wide: the tag picker's own group. */
+  readonly albumTags = signal<FilterOption[]>([]);
+  /** Bumped after a tag write, so the album's Set and Photographer options are read again. */
+  readonly tagsRevision = signal(0);
   readonly persons = signal<PersonOption[]>([]);
   readonly patterns = signal<FilterOption[]>([]);
   readonly colorTemps = signal<FilterOption[]>([]);
@@ -968,6 +979,7 @@ export class GalleryStore {
   readonly shownCameras = computed(() => this.activeFolderLists()?.cameras ?? this.cameras());
   readonly shownLenses = computed(() => this.activeFolderLists()?.lenses ?? this.lenses());
   readonly shownTags = computed(() => this.activeFolderLists()?.tags ?? this.tags());
+  readonly shownAlbumTags = computed(() => (this.activeFolderLists()?.albumTags ?? this.albumTags()).filter(tag => tag.count > 0));
   readonly shownPersons = computed(() => this.activeFolderLists()?.persons ?? this.persons());
   readonly shownPatterns = computed(() => this.activeFolderLists()?.patterns ?? this.patterns());
   readonly shownColorTemps = computed(() => this.activeFolderLists()?.colorTemps ?? this.colorTemps());
@@ -2164,6 +2176,10 @@ export class GalleryStore {
         const res = await this.fetchFilterOption<{types: TypeCount[]}>('/type_counts', { ...this.viewFilterParams(), ...params });
         return { types: toTypes(res.types) };
       }
+      case 'albumTags': {
+        const res = await this.fetchFilterOption<{tags: AlbumTagCount[]}>('/album_tags/facets', params);
+        return { albumTags: toAlbumTagOptions(res.tags) };
+      }
       case 'persons': {
         const ids = this.filters().person_id;
         const res = await this.fetchFilterOption<{persons: [number, string | null, number][]}>(
@@ -2182,15 +2198,31 @@ export class GalleryStore {
     }
   }
 
+  /** Read the tag lists again after a tag write, without the other filter options. */
+  async reloadTagOptions(): Promise<void> {
+    this.tagsRevision.update(revision => revision + 1);
+    this.syncFilterReadScope();
+    const scope = this.filterReadScope, seq = ++this.tagOptionsSeq;
+    const [tagsRes, albumTagsRes] = await Promise.all([
+      this.fetchFilterOption<{tags: [string, number][]}>('/filter_options/tags').catch(() => null),
+      this.fetchFilterOption<{tags: AlbumTagCount[]}>('/album_tags').catch(() => null),
+      this.reloadFolderFamily('tags'),
+      this.reloadFolderFamily('albumTags'),
+    ]);
+    if (!this.currentFilterRead(scope) || seq !== this.tagOptionsSeq) return;
+    if (tagsRes) this.tags.set(toOptions(tagsRes.tags));
+    if (albumTagsRes) this.albumTags.set(toAlbumTagOptions(albumTagsRes.tags));
+  }
+
   /** Load all filter dropdown options in parallel */
   async loadFilterOptions(): Promise<void> {
     this.syncFilterReadScope();
-    const scope = this.filterReadScope, seq = ++this.filterOptionsSeq, personSeq = ++this.personOptionsSeq;
+    const scope = this.filterReadScope, seq = ++this.filterOptionsSeq, personSeq = ++this.personOptionsSeq, tagSeq = ++this.tagOptionsSeq;
     this.filterFamilyScopes.set('options', scope);
     this.filterFamilyScopes.set('persons', scope);
     // loadTypeCounts reloads the types of a folder already shown.
     const folder = this.loadFolderLists(this.folderListsShown() ? FOLDER_FAMILIES.filter(family => family !== 'types') : FOLDER_FAMILIES);
-    const [camerasRes, lensesRes, tagsRes, personsRes, patternsRes, colorsRes] = await Promise.all([
+    const [camerasRes, lensesRes, tagsRes, personsRes, patternsRes, colorsRes, albumTagsRes] = await Promise.all([
       this.fetchFilterOption<{cameras: [string, number][]}>('/filter_options/cameras').catch(() => ({cameras: []})),
       this.fetchFilterOption<{lenses: [string, number][]}>('/filter_options/lenses').catch(() => ({lenses: []})),
       this.fetchFilterOption<{tags: [string, number][]}>('/filter_options/tags').catch(() => ({tags: []})),
@@ -2199,12 +2231,16 @@ export class GalleryStore {
       this.fetchFilterOption<{patterns: [string, number][]}>('/filter_options/patterns').catch(() => ({patterns: []})),
       this.fetchFilterOption<{temps: [string, number][]; hue_buckets: [string, number][]}>('/filter_options/colors')
         .catch(() => ({temps: [], hue_buckets: []})),
+      this.fetchFilterOption<{tags: AlbumTagCount[]}>('/album_tags').catch(() => ({tags: []})),
       this.loadMetricRanges(),
     ]);
     if (!this.currentFilterRead(scope) || seq !== this.filterOptionsSeq) return;
     this.cameras.set(toOptions(camerasRes.cameras));
     this.lenses.set(toOptions(lensesRes.lenses));
-    this.tags.set(toOptions(tagsRes.tags));
+    if (tagSeq === this.tagOptionsSeq) {
+      this.tags.set(toOptions(tagsRes.tags));
+      this.albumTags.set(toAlbumTagOptions(albumTagsRes.tags));
+    }
     if (personSeq === this.personOptionsSeq) this.persons.set(toPersons(personsRes.persons));
     this.patterns.set(toOptions(patternsRes.patterns));
     this.colorTemps.set(toOptions(colorsRes.temps));
@@ -3135,7 +3171,8 @@ export class GalleryStore {
   }
 
   /**
-   * The last gallery query the session synced, minus `album_id` — an album
+   * The last gallery query the session synced, minus `album_id` and the two
+   * filters that only exist inside an album (Set, Photographer) — an album
    * scope travels the route param, and re-applying a stale one over a fresh
    * nav visit would resurrect an album the user navigated away from. Null
    * when the session has none (first visit, or a reset was the last action).
@@ -3145,7 +3182,7 @@ export class GalleryStore {
       const raw = sessionStorage.getItem(GALLERY_SESSION_QUERY_KEY);
       if (!raw) return null;
       const saved = JSON.parse(raw) as Record<string, string>;
-      delete saved['album_id'];
+      for (const key of ['album_id', 'album_set', 'photographer']) delete saved[key];
       return Object.keys(saved).length ? saved : null;
     } catch {
       return null;

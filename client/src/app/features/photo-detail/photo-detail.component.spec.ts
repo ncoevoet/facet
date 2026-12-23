@@ -3465,6 +3465,17 @@ describe('PhotoDetailComponent', () => {
       expect(stored().manual_tags).toEqual(['alpha', 'trip']);
     });
 
+    it('addManualTag says where an album tag went instead of listing it', async () => {
+      mockApi.put.mockReturnValue(of({ success: true, tag: 'club/fair', skipped_existing: false, album_tag: true }));
+      seed();
+      const open = vi.spyOn(component.snackBar, 'open');
+
+      await component.addManualTag(base, 'club/fair');
+
+      expect(component.photo().manual_tags).toEqual(['trip']);
+      expect(open).toHaveBeenCalledWith('album_tags.added', '', { duration: 4000 });
+    });
+
     it('addManualTag adds no chip when the server reports the tag already present as a manual tag', async () => {
       mockApi.put.mockReturnValue(of({ success: true, tag: 'trip', skipped_existing: true }));
       seed();

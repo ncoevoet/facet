@@ -114,6 +114,29 @@ describe('countActiveFilters', () => {
   });
 });
 
+describe('album Set and Photographer pull-downs', () => {
+  it('send both as one album_tags list, never as their own keys', () => {
+    const p = buildApiParams(filters({ album_set: 'club/fair/opening', photographer: 'photographer[lee]' }), false, undefined);
+    expect(p['album_tags']).toBe('club/fair/opening,photographer[lee]');
+    expect(p).not.toHaveProperty('album_set');
+    expect(p).not.toHaveProperty('photographer');
+    expect(buildApiParams(filters({ photographer: 'photographer[kim]' }), false, undefined)['album_tags']).toBe('photographer[kim]');
+    expect(buildApiParams(filters(), false, undefined)).not.toHaveProperty('album_tags');
+  });
+  it('are never saved into an album, and opening an album clears them', () => {
+    const json = JSON.parse(smartAlbumFilterJson(filters({ album_set: 'club/fair/opening', photographer: 'photographer[lee]', camera: 'Canon' })));
+    expect(json).toMatchObject({ camera: 'Canon' });
+    expect(json).not.toHaveProperty('album_set');
+    expect(json).not.toHaveProperty('photographer');
+    const opened = applySavedAlbumFilters(filters({ album_set: 'a/b', photographer: 'photographer[x]' }), '{}', '7');
+    expect([opened.album_set, opened.photographer, opened.album_id]).toEqual(['', '', '7']);
+  });
+  it('ride in the URL', () => {
+    const f = applyQueryParams(DEFAULT_FILTERS, { album_set: 'club/fair/stalls', photographer: 'photographer[lee]' });
+    expect([f.album_set, f.photographer]).toEqual(['club/fair/stalls', 'photographer[lee]']);
+  });
+});
+
 describe('buildApiParams', () => {
   it('always includes pagination + sort', () => {
     expect(buildApiParams(DEFAULT_FILTERS, false, undefined)).toMatchObject({

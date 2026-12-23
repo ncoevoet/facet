@@ -13,6 +13,7 @@ logger = logging.getLogger("facet.stats_cache")
 
 from db.connection import DEFAULT_DB_PATH, get_connection
 from db.file_state import on_disk_sql, path_on_disk_sql
+from db.manual_tags import CONTENT_MANUAL_TAG_SQL
 from db.render_version import count_pending_render
 from db.schema import _build_create_table_sql, STATS_CACHE_COLUMNS, table_exists
 
@@ -196,13 +197,17 @@ def refresh_stats_cache(db_path='photo_scores_pro.db', verbose=True):
         # 8. Tag counts: AI tags (photo_tags) UNION the user's manual tags.
         # UNION on (photo, tag) pairs so a manual tag equal to an AI tag counts
         # that photo once. Either table being non-empty is enough to build it,
-        # otherwise a manual-only library would never cache.
+        # otherwise a manual-only library would never cache. Manual rows of an
+        # album tag are left out: the dropdown lists what photos show.
         try:
             sources = []
+            has_album_tags = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'album_tags'").fetchone() is not None
             for table in ('photo_tags', 'photo_manual_tags'):
                 try:
                     if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
-                        sources.append(f"SELECT photo_path, tag FROM {table} WHERE {on_disk(f'{table}.photo_path')}")
+                        content = CONTENT_MANUAL_TAG_SQL if table == 'photo_manual_tags' and has_album_tags else ''
+                        sources.append(f"SELECT m.photo_path, m.tag FROM {table} m WHERE {on_disk('m.photo_path')}{content}")
                 except sqlite3.OperationalError:
                     continue
             if sources:

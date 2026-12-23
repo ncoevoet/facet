@@ -20,6 +20,8 @@ describe('GallerySelectionActions', () => {
   const selected = signal(new Set<string>());
   const dialog = { open: vi.fn() };
   const snackBar = { open: vi.fn() };
+  const refreshPaths = vi.fn(async () => undefined);
+  const reloadTagOptions = vi.fn(async () => undefined);
   let albumId: string | null;
   let actions: GallerySelectionActions;
 
@@ -27,6 +29,8 @@ describe('GallerySelectionActions', () => {
     selected.set(new Set());
     dialog.open.mockReset();
     snackBar.open.mockReset();
+    refreshPaths.mockClear();
+    reloadTagOptions.mockClear();
     albumId = null;
     const store = {
       selectedPaths: selected,
@@ -38,7 +42,9 @@ describe('GallerySelectionActions', () => {
       filterPayload: () => ({}),
       pinnedPaths: () => null,
       currentAlbum: () => null,
-      refreshPaths: vi.fn(async () => undefined),
+      albumTags: () => [{ value: 'club/fair', count: 1 }],
+      reloadTagOptions,
+      refreshPaths,
     };
     TestBed.configureTestingModule({
       providers: [
@@ -76,9 +82,9 @@ describe('GallerySelectionActions', () => {
   });
 
   describe('openManualTagsDialog', () => {
-    const run = async (confirmedCount: number, uncertain = false) => {
+    const run = async (confirmedCount: number, uncertain = false, albumTagChanged = false) => {
       selected.set(new Set(['/a.jpg']));
-      dialog.open.mockReturnValue({ afterClosed: () => of({ confirmedCount, tag: 't', action: 'add', incomplete: false, uncertain }) });
+      dialog.open.mockReturnValue({ afterClosed: () => of({ confirmedCount, tag: 't', action: 'add', incomplete: false, uncertain, albumTagChanged }) });
       await actions.openManualTagsDialog();
     };
 
@@ -93,6 +99,14 @@ describe('GallerySelectionActions', () => {
     it('picks the plural key when more than one photo changed', async () => {
       await run(3);
       expect(snackBar.open.mock.calls[0][0]).toContain('manual_tags.batch.applied_plural');
+    });
+
+    it('refreshes the whole view and the tag lists when only the album mark changed', async () => {
+      await run(0, false, true);
+      expect(dialog.open.mock.calls.at(-1)![1].data.albumTags).toEqual(['club/fair']);
+      expect(refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
+      expect(reloadTagOptions).toHaveBeenCalledOnce();
+      expect(snackBar.open).not.toHaveBeenCalled();
     });
 
     it('stays silent when nothing was confirmed', async () => {

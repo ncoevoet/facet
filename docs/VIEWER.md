@@ -524,6 +524,18 @@ Manual tags are tags you type yourself, kept next to the AI tags. They are store
 - **Imported tags.** `--import-sidecars` stores unknown sidecar keywords (not AI tags, not person names) as manual tags with source `xmp`.
 - **Tied to the file path.** Moving or renaming a file loses its manual tags.
 
+#### Album tags
+
+A manual tag can say **what the photo shows** (`boat`, `sunset`) or **how your photos are organised**: the event, a part of it, who took it (`club/fair/opening`, `photographer[lee]`). Mark the second kind as an **album tag**, and Facet offers it where you look for photos instead of listing it with the photo's content.
+
+- **Marking.** Select photos, open **Edit tags**, type the tag, tick **Album tag** and choose **Add**; the preview says what will change. **Change only the mark** marks or unmarks a tag without adding it to the selected photos: to undo a mark, type the tag, clear the box and choose it. The mark belongs to the tag, not to the photo: it applies to the whole library, for every user. A name that is also an AI tag cannot be marked. The tag filter, search, sidecars and exports treat an album tag like any manual tag.
+- **Photo page.** The photo's tag list, the gallery cards and the hover card leave album tags out. **Edit tags** still lists and removes them.
+- **Set and Photographer.** Inside an album, the sidebar's **Content** panel offers two more lists, built from the album tags its photos carry. **Set** has the last level of each tag, for example *opening (100)*, *stalls (400)*, *concert (500)*. **Photographer** has the names written as `photographer[<name>]`. The two combine: *opening* and *lee* shows the photos lee took of the opening. The counts follow the other filters. A list with a single entry is not shown, unless it is filtering.
+- **Not saved.** Set and Photographer are a view inside the album. They are not saved in a smart album's rules, and opening an album starts without them.
+- **Tag list.** The **Tag** filter shows album tags in a group of their own, so they do not take places from the other tags.
+- **Naming.** `/` separates levels (`group/event/part`). A tag that has deeper levels in the album, such as the event itself, is not offered as a set, nor is a level under a photographer (`photographer[kim]/phone`).
+- **Renaming.** An album tag renamed in the keyword manager stays an album tag. Merged into a name that already exists, it takes that name's kind.
+
 ## Panoramas and exposure brackets
 
 A panorama's frames are meant to be stitched and a bracket's to be merged; they are not competing takes. Burst detection alone would group them and hide all but one, so Facet detects these sets separately.

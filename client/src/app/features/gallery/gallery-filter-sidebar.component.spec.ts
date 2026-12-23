@@ -70,6 +70,8 @@ describe('GalleryFilterSidebarComponent', () => {
       cameras: signal([]),
       lenses: signal([]),
       tags: signal([]),
+      albumTags: signal<{ value: string; count: number }[]>([]),
+      tagsRevision: signal(0),
       persons: signal([]),
       types: signal([]), patterns: signal([]), colorTemps: signal([]), hueBuckets: signal([]),
       compositionPatterns: signal([]),
