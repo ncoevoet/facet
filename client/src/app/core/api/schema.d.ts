@@ -2176,6 +2176,11 @@ export interface paths {
          *     `ids` is a comma list of person IDs (deduplicated, at most
          *     ``PERSON_FILTER_LIMIT`` of them); anything else is a 422. `query` narrows the
          *     ranked list to names containing it — forced ids stay forced, whatever their name.
+         *
+         *     With ``path_prefix`` the number is the person's photo count in that folder. The
+         *     folder never changes who qualifies: ``min_photos_for_person`` still reads the
+         *     count over everything this account may see, and a forced id seen there is
+         *     returned even with 0 photos in the folder.
          */
         get: operations["persons_api_filter_options_persons_get"];
         put?: never;
@@ -5875,7 +5880,7 @@ export interface paths {
         };
         /**
          * Api Type Counts
-         * @description Get photo type counts for sidebar.
+         * @description Get photo type counts for sidebar, of one folder when ``path_prefix`` is set.
          */
         get: operations["api_type_counts_api_type_counts_get"];
         put?: never;
@@ -15046,6 +15051,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15106,7 +15112,9 @@ export interface operations {
     };
     colors_api_filter_options_colors_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15120,6 +15128,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -15168,6 +15185,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15282,6 +15300,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15314,6 +15333,7 @@ export interface operations {
             query?: {
                 ids?: string;
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -15345,6 +15365,7 @@ export interface operations {
         parameters: {
             query?: {
                 query?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21193,6 +21214,7 @@ export interface operations {
     api_type_counts_api_type_counts_get: {
         parameters: {
             query?: {
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

@@ -25,9 +25,10 @@ import { toIsoDateString } from '../../shared/utils/date-format';
 import { MatAutocompleteModule, MatAutocompleteSelectedEvent } from '@angular/material/autocomplete';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
-import { GalleryStore } from './gallery.store';
+import { FilterOption, GalleryStore } from './gallery.store';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FilterDisplayPipe } from '../../shared/pipes/filter-display.pipe';
+import { CountSuffixPipe } from '../../shared/pipes/count-suffix.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
 import { SectionOpenPipe } from '../../shared/pipes/section-open.pipe';
@@ -274,6 +275,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     MatDialogModule,
     TranslatePipe,
     FilterDisplayPipe,
+    CountSuffixPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
     ScorePresenceComponent,
     PersonThumbnailUrlPipe, FaceFallbackDirective,
@@ -581,24 +583,24 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-2 pb-2">
-            @if (store.types().length) {
+            @if (typeOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.ui.filters.type | translate }}</mat-label>
                 <mat-select panelWidth="auto" panelClass="nowrap-panel !max-h-[70vh]" [value]="store.filters().type" (selectionChange)="store.updateFilter('type', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all_photos | translate }}</mat-option>
-                  @for (t of store.types(); track t.id) {
-                    <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }} ({{ t.count }})</mat-option>
+                  @for (t of typeOptions(); track t.value) {
+                    <mat-option [value]="t.value">{{ (t.value === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.value) | translate }} {{ t.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
             }
-            @if (store.tags().length) {
+            @if (tagOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.tag | translate }}</mat-label>
                 <mat-select [value]="store.filters().tag" (selectionChange)="store.updateFilter('tag', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (t of store.tags(); track t.value) {
-                    <mat-option [value]="t.value">{{ t.value }} ({{ t.count }})</mat-option>
+                  @for (t of tagOptions(); track t.value) {
+                    <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -744,7 +746,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
           }
           @case ('equipment') {
       <!-- Equipment -->
-      @if (store.cameras().length || store.lenses().length) {
+      @if (cameraOptions().length || lensOptions().length) {
         @let openEquipment = sectionStates() | sectionOpen:'equipment':true:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openEquipment"
                              (opened)="onSectionToggle('equipment', true)"
@@ -760,24 +762,24 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-2 pb-2">
-            @if (store.cameras().length) {
+            @if (cameraOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.camera | translate }}</mat-label>
                 <mat-select [value]="store.filters().camera" (selectionChange)="store.updateFilter('camera', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (c of store.cameras(); track c.value) {
-                    <mat-option [value]="c.value">{{ c.value }} ({{ c.count }})</mat-option>
+                  @for (c of cameraOptions(); track c.value) {
+                    <mat-option [value]="c.value">{{ c.value }} {{ c.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
             }
-            @if (store.lenses().length) {
+            @if (lensOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.lens | translate }}</mat-label>
                 <mat-select [value]="store.filters().lens" (selectionChange)="store.updateFilter('lens', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (l of store.lenses(); track l.value) {
-                    <mat-option [value]="l.value">{{ l.value }} ({{ l.count }})</mat-option>
+                  @for (l of lensOptions(); track l.value) {
+                    <mat-option [value]="l.value">{{ l.value }} {{ l.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -791,7 +793,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
           @case ('gallery.sidebar.ratings') {}
           @case ('color_quality') {
       <!-- Color & Quality tier -->
-      @if (store.colorTemps().length || store.hueBuckets().length || qualityTiers.length) {
+      @if (colorTempOptions().length || hueOptions().length || qualityTiers.length) {
         @let openColorQuality = sectionStates() | sectionOpen:'color_quality':false:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openColorQuality"
                              (opened)="onSectionToggle('color_quality', true)"
@@ -819,30 +821,30 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-form-field>
             <span class="sr-only" id="metric-help-quality_tier">{{ I18N.gallery.sidebar.metric_help.quality_tier | translate }}</span>
             <!-- Color temperature -->
-            @if (store.colorTemps().length) {
+            @if (colorTempOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.color_temp | translate">{{ I18N.gallery.color_temp | translate }}</mat-label>
                 <mat-select [value]="store.filters().color_temp" aria-describedby="metric-help-color_temp" (selectionChange)="store.updateFilter('color_temp', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (c of store.colorTemps(); track c.value) {
-                    <mat-option [value]="c.value">{{ ('gallery.color_temps.' + c.value) | translate }} ({{ c.count }})</mat-option>
+                  @for (c of colorTempOptions(); track c.value) {
+                    <mat-option [value]="c.value">{{ ('gallery.color_temps.' + c.value) | translate }} {{ c.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
               <span class="sr-only" id="metric-help-color_temp">{{ I18N.gallery.sidebar.metric_help.color_temp | translate }}</span>
             }
             <!-- Hue buckets as colour chips -->
-            @if (store.hueBuckets().length) {
+            @if (hueOptions().length) {
               <span class="text-xs text-[var(--mat-sys-on-surface-variant)] px-1" [appHelpTip]="I18N.gallery.sidebar.metric_help.hue_bucket | translate">{{ I18N.gallery.hue | translate }}</span>
               <span class="sr-only" id="metric-help-hue_bucket">{{ I18N.gallery.sidebar.metric_help.hue_bucket | translate }}</span>
               <div class="flex flex-wrap gap-1.5" role="group" [attr.aria-label]="I18N.gallery.hue | translate" aria-describedby="metric-help-hue_bucket">
-                @for (h of store.hueBuckets(); track h.value) {
+                @for (h of hueOptions(); track h.value) {
                   <button type="button"
                     class="flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border border-[var(--mat-sys-outline-variant)] cursor-pointer"
                     [class.!border-[var(--mat-sys-primary)]]="store.filters().hue_bucket === h.value"
                     [class.bg-[var(--mat-sys-primary-container)]]="store.filters().hue_bucket === h.value"
                     [attr.aria-pressed]="store.filters().hue_bucket === h.value"
-                    [matTooltip]="('gallery.hue_buckets.' + h.value | translate) + ' (' + h.count + ')'"
+                    [matTooltip]="('gallery.hue_buckets.' + h.value | translate) + (h.count | countSuffix)"
                     (click)="toggleHueBucket(h.value)">
                     <span class="w-3.5 h-3.5 rounded-full shrink-0 border border-black/10" [style.background-color]="hueSwatches[h.value]"></span>
                     {{ ('gallery.hue_buckets.' + h.value) | translate }}
@@ -898,13 +900,13 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             </mat-panel-title>
           </mat-expansion-panel-header>
           <div class="flex flex-col gap-1 pb-1">
-            @if (group.sectionKey === compositionSection && store.patterns().length) {
+            @if (group.sectionKey === compositionSection && patternOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
                 <mat-label>{{ I18N.gallery.composition_pattern | translate }}</mat-label>
                 <mat-select [value]="store.filters().composition_pattern" (selectionChange)="store.updateFilter('composition_pattern', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (p of store.patterns(); track p.value) {
-                    <mat-option [value]="p.value">{{ ('composition_patterns.' + p.value) | translate }} ({{ p.count }})</mat-option>
+                  @for (p of patternOptions(); track p.value) {
+                    <mat-option [value]="p.value">{{ ('composition_patterns.' + p.value) | translate }} {{ p.count | countSuffix }}</mat-option>
                   }
                 </mat-select>
               </mat-form-field>
@@ -1230,6 +1232,21 @@ export class GalleryFilterSidebarComponent {
   readonly sidebarPersonQuery = signal('');
   private readonly sidebarPersonInput = viewChild<ElementRef<HTMLInputElement>>('sidebarPersonInput');
 
+  readonly typeOptions = computed(() => this.withSelected(
+    this.store.shownTypes().map(({ id, count }) => ({ value: id, count })), this.store.filters().type));
+  readonly tagOptions = computed(() => this.withSelected(this.store.shownTags(), this.store.filters().tag));
+  readonly cameraOptions = computed(() => this.withSelected(this.store.shownCameras(), this.store.filters().camera));
+  readonly lensOptions = computed(() => this.withSelected(this.store.shownLenses(), this.store.filters().lens));
+  readonly patternOptions = computed(() => this.withSelected(this.store.shownPatterns(), this.store.filters().composition_pattern));
+  readonly colorTempOptions = computed(() => this.withSelected(this.store.shownColorTemps(), this.store.filters().color_temp));
+  readonly hueOptions = computed(() => this.withSelected(this.store.shownHueBuckets(), this.store.filters().hue_bucket));
+
+  /** A folder list is cut and may miss the selected value: keep it, without a count it cannot vouch for. */
+  private withSelected(options: FilterOption[], value: string): { value: string; count: number | null }[] {
+    if (!this.store.filters().path_prefix || !value || options.some(o => o.value === value)) return options;
+    return [...options, { value, count: null }];
+  }
+
   readonly selectedPersonIds = computed(() => {
     const raw = this.store.filters().person_id;
     return raw ? raw.split(',') : [];
@@ -1238,13 +1255,13 @@ export class GalleryFilterSidebarComponent {
   readonly selectedPersons = computed(() => {
     const ids = new Set(this.selectedPersonIds());
     if (!ids.size) return [];
-    return this.store.persons().filter(p => ids.has(String(p.id)));
+    return this.store.knownPersons().filter(p => ids.has(String(p.id)));
   });
 
   readonly filteredPersons = computed(() => {
     const query = this.sidebarPersonQuery().toLowerCase().trim();
     const selected = new Set(this.selectedPersonIds());
-    const all = this.store.persons().filter(p => !selected.has(String(p.id)));
+    const all = this.store.shownPersons().filter(p => !selected.has(String(p.id)));
     if (!query) return all;
     return all.filter(p => p.name?.toLowerCase().includes(query));
   });
@@ -1352,7 +1369,7 @@ export class GalleryFilterSidebarComponent {
   protected readonly compositionSection = COMPOSITION_SECTION;
   /** Composition also holds the pattern select, so it stays when every composition score is hidden. */
   readonly compositionPanel = computed((): FilterGroup | null =>
-    this.metricGroupsByKey()[COMPOSITION_SECTION] ?? (this.store.patterns().length ? { sectionKey: COMPOSITION_SECTION, filters: [] } : null));
+    this.metricGroupsByKey()[COMPOSITION_SECTION] ?? (this.patternOptions().length ? { sectionKey: COMPOSITION_SECTION, filters: [] } : null));
   readonly zeroStars = computed(() => hasZeroStarFilter(this.store.filters()));
   protected readonly ratingOptions: { id: RatingOption; key: string; vars: Record<string, number> }[] = [
     { id: 'any', key: I18N.gallery.sidebar.review.rating_any, vars: {} },

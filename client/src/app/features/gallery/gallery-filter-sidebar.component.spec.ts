@@ -22,6 +22,14 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { AlbumService } from '../../core/services/album.service';
 
+/** Without a folder the shown lists are the library ones: the same signals. */
+function showLibraryLists(store: object): void {
+  const lists = store as Record<string, unknown>;
+  for (const [shown, library] of [['shownTypes', 'types'], ['shownCameras', 'cameras'], ['shownLenses', 'lenses'],
+    ['shownTags', 'tags'], ['shownPersons', 'persons'], ['knownPersons', 'persons'], ['shownPatterns', 'patterns'],
+    ['shownColorTemps', 'colorTemps'], ['shownHueBuckets', 'hueBuckets']]) lists[shown] = lists[library];
+}
+
 describe('GalleryFilterSidebarComponent', () => {
   let component: GalleryFilterSidebarComponent;
   let mockStore: Record<string, unknown>;
@@ -70,6 +78,7 @@ describe('GalleryFilterSidebarComponent', () => {
       lenses: signal([]),
       tags: signal([]),
       persons: signal([]),
+      types: signal([]), patterns: signal([]), colorTemps: signal([]), hueBuckets: signal([]),
       compositionPatterns: signal([]),
       metricRanges: signal({}),
       config: signal(null),
@@ -80,6 +89,7 @@ describe('GalleryFilterSidebarComponent', () => {
       resetFilters: vi.fn(),
       setFilterDrawerOpen: vi.fn(),
     };
+    showLibraryLists(mockStore);
 
     TestBed.configureTestingModule({
       providers: [
@@ -97,6 +107,44 @@ describe('GalleryFilterSidebarComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  describe('folder lists', () => {
+    const select = (patch: Record<string, string>) => {
+      const store = (component as any).store;
+      store.filters.set({ ...store.filters(), ...patch });
+    };
+
+    it('keeps a selected value that the folder list does not hold, without a count', () => {
+      const store = (component as any).store;
+      store.shownTags.set([{ value: 'beach', count: 3 }]);
+      store.shownCameras.set([{ value: 'R5', count: 2 }]);
+      select({ path_prefix: '/trip/', tag: 'snow', camera: 'R5', lens: 'RF 50', type: 'portrait',
+        composition_pattern: 'cross', color_temp: 'warm', hue_bucket: 'red' });
+
+      expect(component.tagOptions()).toEqual([{ value: 'beach', count: 3 }, { value: 'snow', count: null }]);
+      expect(component.cameraOptions()).toEqual([{ value: 'R5', count: 2 }]);
+      expect(component.lensOptions()).toEqual([{ value: 'RF 50', count: null }]);
+      expect(component.typeOptions()).toEqual([{ value: 'portrait', count: null }]);
+      expect(component.patternOptions()).toEqual([{ value: 'cross', count: null }]);
+      expect(component.colorTempOptions()).toEqual([{ value: 'warm', count: null }]);
+      expect(component.hueOptions()).toEqual([{ value: 'red', count: null }]);
+    });
+
+    it('adds nothing to the lists without a folder', () => {
+      select({ tag: 'snow' });
+      expect(component.tagOptions()).toEqual([]);
+    });
+
+    it('offers the folder persons and names a picked one from every known person', () => {
+      const store = (component as any).store;
+      store.shownPersons.set([{ id: 2, name: 'Bea', face_count: 1 }]);
+      store.knownPersons = signal([{ id: 7, name: 'Al', face_count: 4 }, { id: 2, name: 'Bea', face_count: 1 }]);
+      select({ person_id: '7' });
+
+      expect(component.filteredPersons().map(p => p.id)).toEqual([2]);
+      expect(component.selectedPersons().map(p => p.name)).toEqual(['Al']);
+    });
   });
 
   it('counts measurement availability in the Quality tab even with no measured range', () => {
@@ -686,6 +734,7 @@ describe('GalleryFilterSidebarComponent', () => {
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
       };
+      showLibraryLists(store);
       TestBed.configureTestingModule({
         providers: [
         provideRouter([]),
@@ -1230,6 +1279,7 @@ describe('GalleryFilterSidebarComponent', () => {
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
       };
+      showLibraryLists(renderedStore);
 
       TestBed.configureTestingModule({
         providers: [

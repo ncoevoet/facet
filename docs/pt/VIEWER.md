@@ -908,7 +908,7 @@ Navegue por diretório em `/folders`.
 
 A seção **Pasta** da barra lateral de filtros tem **Escolher pasta…**, um seletor que percorre a árvore. Aplicá-lo restringe a galeria a essa pasta **e às suas subpastas**. Aparece como chip, combina com outros filtros, sobrevive a um recarregamento (parâmetro de URL `path_prefix`) e é salvo em álbuns inteligentes.
 
-Ele restringe apenas a grade de fotos. As listas suspensas da barra lateral, as contagens por tipo, as estatísticas, a linha do tempo, o mapa e a busca continuam em toda a biblioteca.
+Ele restringe a grade de fotos, as contagens por tipo e as listas de câmeras, lentes, tags, pessoas, padrões de composição e cores da barra lateral, que passam a mostrar o que a pasta contém. Os números das listas contam todas as fotos da pasta, antes das opções de ocultar, como os da biblioteca; as contagens por tipo seguem as opções de ocultar. Uma pessoa é oferecida quando você pode ver fotos suficientes dela em toda a biblioteca (`min_photos_for_person`) e pelo menos uma está na pasta. As estatísticas, a linha do tempo, o mapa, a busca e os controles deslizantes continuam em toda a biblioteca.
 
 ## Diálogo de Filtro por GPS
 

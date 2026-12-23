@@ -40,7 +40,7 @@ from api.db_helpers import (
     hide_toggle_params,
     split_photo_tags, attach_person_data_async, sanitize_float_values,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
-    build_photo_select_columns, album_filter_clause,
+    build_photo_select_columns, album_filter_clause, folder_filter_clause,
     format_date, to_exif_date, paginate, person_unnamed_clause,
 )
 from api.routers.search import semantic_candidates
@@ -766,11 +766,10 @@ def _apply_date_album_geo_filters(where_clauses, sql_params, params, *, logical=
         except (ValueError, TypeError):
             pass
 
-    if params.get('path_prefix'):
-        norm_prefix = params['path_prefix'].replace('\\', '/').rstrip('/') + '/'
-        escaped = norm_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-        where_clauses.append("REPLACE(photos.path, '\\', '/') LIKE ? ESCAPE '\\'")
-        sql_params.append(escaped + '%')
+    folder_sql, folder_params = folder_filter_clause(params.get('path_prefix'))
+    if folder_sql:
+        where_clauses.append(folder_sql)
+        sql_params.extend(folder_params)
 
 
 def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *, stack_owner=None, include_stacks=True, hierarchy_available=None, logical=False, single_photo=False):
@@ -1139,9 +1138,10 @@ async def api_photo_set(
 @router.get("/api/type_counts", response_model=PhotoTypeCountsResponse, response_model_exclude_unset=True)
 def api_type_counts(
     hide_toggles: dict = Depends(hide_toggle_params),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Get photo type counts for sidebar."""
+    """Get photo type counts for sidebar, of one folder when ``path_prefix`` is set."""
     user_id = user.user_id if user else None
     types = get_photo_types(
         hide_toggles['hide_blinks'] in ('1', 'true'),
@@ -1149,7 +1149,8 @@ def api_type_counts(
         hide_toggles['hide_duplicates'] in ('1', 'true'),
         hide_toggles['hide_brackets'] in ('1', 'true'),
         hide_toggles['hide_panoramas'] in ('1', 'true'),
-        user_id=user_id
+        user_id=user_id,
+        path_prefix=path_prefix,
     )
     return {'types': types}
 

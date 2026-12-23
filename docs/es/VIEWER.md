@@ -911,7 +911,7 @@ Explora por directorio en `/folders`.
 
 La sección **Carpeta** de la barra lateral de filtros tiene **Elegir carpeta…**, un selector que recorre el árbol. Al aplicarlo, la galería se restringe a esa carpeta **y sus subcarpetas**. Se muestra como chip, se combina con otros filtros, sobrevive a una recarga (parámetro de URL `path_prefix`) y se guarda en los álbumes inteligentes.
 
-Solo acota la cuadrícula de fotos. Los desplegables de la barra lateral, los recuentos por tipo, las estadísticas, la línea de tiempo, el mapa y la búsqueda siguen abarcando toda la biblioteca.
+Acota la cuadrícula de fotos, los recuentos por tipo y las listas de cámaras, objetivos, etiquetas, personas, patrones de composición y colores de la barra lateral, que muestran entonces lo que contiene la carpeta. Los números de las listas cuentan todas las fotos de la carpeta, antes de las opciones de ocultar, igual que los de la biblioteca; los recuentos por tipo siguen las opciones de ocultar. Una persona se ofrece cuando puede ver suficientes fotos suyas en toda la biblioteca (`min_photos_for_person`) y al menos una está en la carpeta. Las estadísticas, la línea de tiempo, el mapa, la búsqueda y los controles deslizantes siguen abarcando toda la biblioteca.
 
 ## Diálogo de filtro GPS
 

@@ -910,7 +910,7 @@ Sfoglia per directory su `/folders`.
 
 La sezione **Cartella** della barra laterale dei filtri ha **Scegli cartella…**, un selettore che percorre l'albero. Applicarlo limita la galleria a quella cartella **e alle sue sottocartelle**. Compare come chip, si combina con altri filtri, sopravvive a un ricaricamento (parametro URL `path_prefix`) e si salva negli album intelligenti.
 
-Restringe solo la griglia delle foto. I menu a tendina della barra laterale, i conteggi per tipo, le statistiche, la cronologia, la mappa e la ricerca restano su tutta la libreria.
+Restringe la griglia delle foto, i conteggi per tipo e gli elenchi di fotocamere, obiettivi, tag, persone, schemi di composizione e colori della barra laterale, che mostrano quindi il contenuto della cartella. I numeri degli elenchi contano tutte le foto della cartella, prima delle opzioni per nascondere, come quelli della libreria; i conteggi per tipo seguono le opzioni per nascondere. Una persona viene proposta quando puoi vedere abbastanza sue foto in tutta la libreria (`min_photos_for_person`) e almeno una è nella cartella. Le statistiche, la cronologia, la mappa, la ricerca e i cursori restano su tutta la libreria.
 
 ## Finestra filtro GPS
 

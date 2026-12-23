@@ -910,7 +910,7 @@ Parcourez par répertoire sur `/folders`.
 
 La section **Dossier** de la barre latérale de filtres a **Choisir un dossier…**, un sélecteur qui parcourt l'arborescence. L'appliquer restreint la galerie à ce dossier **et à ses sous-dossiers**. Il s'affiche comme une puce, se combine avec les autres filtres, survit à un rechargement (paramètre d'URL `path_prefix`) et s'enregistre dans les albums intelligents.
 
-Il ne réduit que la grille de photos. Les listes déroulantes de la barre latérale, les compteurs de types, les statistiques, la chronologie, la carte et la recherche restent sur toute la bibliothèque.
+Il réduit la grille de photos, les compteurs de types et les listes d'appareils, d'objectifs, d'étiquettes, de personnes, de motifs de composition et de couleurs de la barre latérale, qui montrent alors le contenu du dossier. Les nombres des listes comptent toutes les photos du dossier, avant les options de masquage, comme ceux de la bibliothèque ; les compteurs de types suivent les options de masquage. Une personne est proposée quand vous pouvez voir assez de ses photos dans toute la bibliothèque (`min_photos_for_person`) et qu'au moins une est dans le dossier. Les statistiques, la chronologie, la carte, la recherche et les curseurs restent sur toute la bibliothèque.
 
 ## Boîte de dialogue Filtre GPS
 

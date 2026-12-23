@@ -912,7 +912,7 @@ Browse by directory at `/folders`.
 
 The filter sidebar's **Folder** section has **Choose folder…**, a picker that walks the tree. Applying it restricts the gallery to that folder **and its subfolders**. It shows as a chip, combines with other filters, survives a reload (`path_prefix` URL parameter) and saves into smart albums.
 
-It narrows the photo grid only. Sidebar dropdowns, type counts, statistics, timeline, map and search stay library-wide.
+It narrows the photo grid, the type counts and the camera, lens, tag, person, composition pattern and colour lists of the sidebar, which then show what the folder holds. List numbers count all photos of the folder, before the hide toggles, as the library numbers do; type counts follow the hide toggles. A person is offered when you can see enough of their photos in the whole library (`min_photos_for_person`) and at least one is in the folder. Statistics, timeline, map, search and sliders stay library-wide.
 
 ## GPS Filter Dialog
 

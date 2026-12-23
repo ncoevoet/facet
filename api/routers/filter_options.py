@@ -16,7 +16,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG, is_multi_user_enabled
 from api.database import get_async_db, get_db
-from api.db_helpers import on_disk_vis_where, on_disk_where, is_manual_tags_available, is_photo_tags_available, get_visibility_clause
+from api.db_helpers import (
+    folder_filter_clause, get_visibility_clause, is_manual_tags_available, is_photo_tags_available,
+    on_disk_vis_where, on_disk_where,
+)
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER, JUNK_NOT_JUNK
 from api.models.gallery import PERSON_FILTER_LIMIT, person_filter_ids
 from api.models.media import (
@@ -89,7 +92,7 @@ def _trim_dropdown_probe(rows: list, cap: int, response: Response) -> list:
     return rows
 
 
-def _vis_where(user: Optional[CurrentUser]):
+def _vis_where(user: Optional[CurrentUser], path_prefix: Optional[str] = None):
     """Return (where_fragment, params) for visibility filtering.
 
     Photos whose file is gone are always left out, so a fully open install
@@ -97,8 +100,15 @@ def _vis_where(user: Optional[CurrentUser]):
     (multi-user, or a single-user viewer password) an unauthenticated request
     resolves to (' AND 0=1 ...', []) so it sees nothing; ``get_visibility_clause``
     owns that carve-out, so this must never short-circuit before calling it.
+
+    ``path_prefix`` narrows the fragment to one folder, on top of visibility, so
+    a folder request never matches the whole-library caches.
     """
-    return on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
+    vis, params = on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
+    folder_sql, folder_params = folder_filter_clause(path_prefix)
+    if folder_sql:
+        return f'{vis} AND {folder_sql}', params + folder_params
+    return vis, params
 
 
 async def _cached_filter_query(cache_key, result_key, query_fn, vis):
@@ -141,10 +151,11 @@ async def cameras(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load camera options with counts. `query` narrows to camera models containing it."""
-    vis, vp = _vis_where(user)
+    vis, vp = _vis_where(user, path_prefix)
     needle = _like_needle(query)
     cap = VIEWER_CONFIG['dropdowns']['max_cameras']
     limit = _dropdown_query_limit(cap, request, needle)
@@ -174,10 +185,11 @@ async def lenses(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load lens options with counts. `query` narrows to lens models containing it."""
-    vis, vp = _vis_where(user)
+    vis, vp = _vis_where(user, path_prefix)
     needle = _like_needle(query)
     cap = VIEWER_CONFIG['dropdowns']['max_lenses']
     limit = _dropdown_query_limit(cap, request, needle)
@@ -213,6 +225,7 @@ async def tags(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load tag options with counts. `query` narrows to tags containing it.
@@ -227,7 +240,7 @@ async def tags(
     from db import get_cached_stat, DEFAULT_DB_PATH
 
     max_tags = VIEWER_CONFIG['dropdowns']['max_tags']
-    vis, vp = _vis_where(user)
+    vis, vp = _vis_where(user, path_prefix)
     needle = _like_needle(query)
     limit = _dropdown_query_limit(max_tags, request, needle)
 
@@ -246,7 +259,30 @@ async def tags(
 
         if photo_tags_ready:
             try:
-                if vis != on_disk_where():
+                if path_prefix:
+                    # Start from the folder's photos (CROSS JOIN keeps them the outer
+                    # table): the pair-level UNION below reads every pair of the library.
+                    manual_half = (
+                        f""" UNION ALL SELECT m.tag FROM photo_manual_tags m
+                        CROSS JOIN photos ON photos.path = m.photo_path
+                        WHERE NOT EXISTS (SELECT 1 FROM photo_tags t
+                        WHERE t.photo_path = m.photo_path AND t.tag = m.tag){vis}"""
+                        if manual_ready else ""
+                    )
+                    rows = await _fetch_all(
+                        conn,
+                        f"""
+                        SELECT tag, COUNT(*) as cnt
+                        FROM (SELECT t.tag FROM photos CROSS JOIN photo_tags t ON t.photo_path = photos.path
+                              WHERE 1=1{vis}{manual_half})
+                        {f"WHERE{_like_suffix('tag', needle)}" if needle else ""}
+                        GROUP BY tag
+                        ORDER BY cnt DESC, tag ASC
+                        LIMIT ?
+                        """,
+                        vp + (vp if manual_ready else []) + ([needle] if needle else []) + [limit],
+                    )
+                elif vis != on_disk_where():
                     # The visibility filter needs the (photo, tag) pair rows, so this
                     # branch keeps the pair-level UNION. UNION (not UNION ALL) de-dupes
                     # (photo, tag): a manual tag equal to an AI tag counts that photo once.
@@ -354,6 +390,7 @@ async def persons(
     response: Response,
     ids: str = Query("", max_length=4096),
     query: str = Query("", max_length=100),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load person options with photo counts. `ids` forces specific persons to be included.
@@ -361,8 +398,20 @@ async def persons(
     `ids` is a comma list of person IDs (deduplicated, at most
     ``PERSON_FILTER_LIMIT`` of them); anything else is a 422. `query` narrows the
     ranked list to names containing it — forced ids stay forced, whatever their name.
+
+    With ``path_prefix`` the number is the person's photo count in that folder. The
+    folder never changes who qualifies: ``min_photos_for_person`` still reads the
+    count over everything this account may see, and a forced id seen there is
+    returned even with 0 photos in the folder.
     """
+    # No folder in ``vis``: eligibility reads everything this account may see.
     vis, vp = _vis_where(user)
+    in_folder, folder_params = folder_filter_clause(path_prefix, 'f.photo_path')
+    counted = (f'COUNT(DISTINCT CASE WHEN {in_folder} THEN f.photo_path END)'
+               if in_folder else 'COUNT(DISTINCT f.photo_path)')
+    # The ranked list offers only persons present in the folder.
+    enough = ('COUNT(DISTINCT f.photo_path) >= ? AND photo_count > 0'
+              if in_folder else 'photo_count >= ?')
     forced_ids = _parse_forced_ids(ids)
     needle = _like_needle(query)
     cap = VIEWER_CONFIG['dropdowns']['max_persons']
@@ -381,14 +430,14 @@ async def persons(
             rows = await _fetch_all(
                 conn,
                 f"""
-                SELECT p.id, p.name, COUNT(DISTINCT f.photo_path) as photo_count
+                SELECT p.id, p.name, {counted} as photo_count
                 FROM persons p
                 JOIN faces f ON f.person_id = p.id
                 WHERE {person_not_hidden_clause('p')}{vis_join}{f" AND{_like_suffix('p.name', needle)}" if needle else ""}
-                GROUP BY p.id HAVING photo_count >= ?
+                GROUP BY p.id HAVING {enough}
                 ORDER BY photo_count DESC, p.id DESC LIMIT ?
                 """,
-                vp + ([needle] if needle else []) + [min_photos, limit],
+                folder_params + vp + ([needle] if needle else []) + [min_photos, limit],
             )
             result = [(r[0], r[1], r[2]) for r in _trim_dropdown_probe(rows, cap, response)]
             if forced_ids:
@@ -399,13 +448,13 @@ async def persons(
                     extra = await _fetch_all(
                         conn,
                         f"""
-                        SELECT p.id, p.name, COUNT(DISTINCT f.photo_path) as photo_count
+                        SELECT p.id, p.name, {counted} as photo_count
                         FROM persons p
                         JOIN faces f ON f.person_id = p.id
                         WHERE p.id IN ({placeholders}){vis_join}
                         GROUP BY p.id
                         """,
-                        missing + vp,
+                        folder_params + missing + vp,
                     )
                     result = [(r[0], r[1], r[2]) for r in extra] + result
             return result
@@ -413,7 +462,7 @@ async def persons(
             logger.exception("Failed to query persons")
             return []
 
-    if forced_ids or needle:
+    if forced_ids or needle or in_folder:
         async with get_async_db() as conn:
             data = await read(conn)
         return {'persons': data, 'cached': False}
@@ -423,10 +472,11 @@ async def persons(
 @router.get("/patterns")
 async def patterns(
     query: str = Query("", max_length=100),
+    path_prefix: Optional[str] = Query(None, max_length=4096),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load composition pattern options with counts. `query` narrows to patterns containing it."""
-    vis, vp = _vis_where(user)
+    vis, vp = _vis_where(user, path_prefix)
     needle = _like_needle(query)
 
     async def read(conn):
@@ -528,7 +578,10 @@ async def _store_color_cache(temps, hue_buckets):
 
 
 @router.get("/colors")
-async def colors(user: Optional[CurrentUser] = Depends(get_optional_user)):
+async def colors(
+    path_prefix: Optional[str] = Query(None, max_length=4096),
+    user: Optional[CurrentUser] = Depends(get_optional_user),
+):
     """Lazy-load colour facets: warm/cool/neutral temps and hue buckets with counts.
 
     Returns ``{'temps': [(temp, count)], 'hue_buckets': [(bucket, count)]}``.
@@ -543,7 +596,7 @@ async def colors(user: Optional[CurrentUser] = Depends(get_optional_user)):
     """
     from api.routers.gallery import HUE_BUCKETS, bucket_for_hue
     from db import get_cached_stat, DEFAULT_DB_PATH
-    vis, vp = _vis_where(user)
+    vis, vp = _vis_where(user, path_prefix)
     use_cache = vis == on_disk_where() and not is_multi_user_enabled()
 
     if use_cache:

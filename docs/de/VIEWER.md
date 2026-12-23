@@ -911,7 +911,7 @@ Durchsuchen Sie nach Verzeichnis unter `/folders`.
 
 Der Abschnitt **Ordner** der Filter-Seitenleiste hat **Ordner wählen…**, eine Auswahl, die den Baum durchläuft. Das Anwenden beschränkt die Galerie auf diesen Ordner **und seine Unterordner**. Er erscheint als Chip, lässt sich mit anderen Filtern kombinieren, übersteht ein Neuladen (URL-Parameter `path_prefix`) und wird in intelligenten Alben gespeichert.
 
-Er grenzt nur das Fotoraster ein. Auswahllisten der Seitenleiste, Typzähler, Statistiken, Zeitleiste, Karte und Suche bleiben bibliotheksweit.
+Er grenzt das Fotoraster, die Typzähler und die Listen für Kameras, Objektive, Tags, Personen, Kompositionsmuster und Farben in der Seitenleiste ein, die dann den Inhalt des Ordners zeigen. Die Zahlen in den Listen zählen alle Fotos des Ordners, vor den Ausblendoptionen, wie die Bibliothekszahlen; die Typzähler folgen den Ausblendoptionen. Eine Person wird angeboten, wenn Sie in der gesamten Bibliothek genug ihrer Fotos sehen können (`min_photos_for_person`) und mindestens eines im Ordner liegt. Statistiken, Zeitleiste, Karte, Suche und Schieberegler bleiben bibliotheksweit.
 
 ## GPS-Filterdialog
 

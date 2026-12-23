@@ -24,7 +24,7 @@ from pydantic import BaseModel
 from starlette.responses import StreamingResponse
 
 from api.auth import EDITION_PASSWORD_KEY, CurrentUser, _is_open_install, _match_password_generations, _trusted_local_editing_enabled, create_access_token, decode_access_token, require_edition, require_scan_access, scan_access_refusal, scan_feature_enabled, trusted_local_for
-from api.config import VIEWER_CONFIG, FACET_SCRIPT, _CONFIG_PATH, get_all_scan_directories, get_user_directories, invalidate_stats_cache, is_multi_user_enabled, server_scoring_config, _photo_types_cache
+from api.config import VIEWER_CONFIG, FACET_SCRIPT, _CONFIG_PATH, get_all_scan_directories, get_user_directories, invalidate_stats_cache, is_multi_user_enabled, server_scoring_config, _photo_types_cache, _photo_types_lock
 from api.models.scan import (
     ScanRunHistoryResponse,
     ScanJobRecordResponse,
@@ -175,7 +175,8 @@ def _read_scan_output(proc, cleanup=None, on_exit=None):
                 return
             _scan_state['exit_code'] = proc.returncode
             _scan_state['running'] = False
-        _photo_types_cache['expires'] = 0
+        with _photo_types_lock:
+            _photo_types_cache['data'].clear()
         invalidate_stats_cache()
     finally:
         try:
