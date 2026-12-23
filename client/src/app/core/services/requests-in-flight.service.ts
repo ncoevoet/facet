@@ -26,6 +26,6 @@ export class RequestsInFlight {
 export const inFlightInterceptor: HttpInterceptorFn = (req, next) => {
   if (req.method === 'GET' && req.responseType !== 'blob') return next(req);
   const inFlight = inject(RequestsInFlight);
-  // Per subscription: the retry interceptor subscribes again after a failure.
+  // The retry interceptor comes after this one, so one count spans every attempt and the pauses between them.
   return defer(() => next(req).pipe(finalize(inFlight.begin())));
 };

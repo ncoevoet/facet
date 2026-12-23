@@ -5,7 +5,15 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { NavigationEnd, Router } from '@angular/router';
 import { SwUpdate } from '@angular/service-worker';
 import { Subject } from 'rxjs';
+import { AlbumsFiltersService } from '../../features/albums/albums-filters.service';
+import { CapsuleFiltersService } from '../../features/capsules/capsule-filters.service';
+import { CompareFiltersService } from '../../features/comparison/compare-filters.service';
+import { ComparisonSessionService } from '../../features/gallery/comparison-session.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
+import { MapFiltersService } from '../../features/map/map-filters.service';
+import { PersonsFiltersService } from '../../features/persons/persons-filters.service';
+import { StatsFiltersService } from '../../features/stats/stats-filters.service';
+import { TimelineFiltersService } from '../../features/timeline/timeline-filters.service';
 import { AssistantCullPlanService } from '../agent/assistant-cull-plan.service';
 import { I18N } from '../i18n/keys';
 import { AppUpdateService, MENU_NAVIGATION, PAGE_RELOAD, UPDATE_CHECK_INTERVAL_MS } from './app-update.service';
@@ -20,7 +28,7 @@ const NO_SET = { burst_group_id: '', duplicate_group_id: '', sequence_group_id: 
 describe('AppUpdateService', () => {
   let versionUpdates: Subject<unknown>;
   let unrecoverable: Subject<unknown>;
-  let sw: { isEnabled: boolean; checkForUpdate: ReturnType<typeof vi.fn>; activateUpdate: ReturnType<typeof vi.fn> };
+  let sw: { isEnabled: boolean; checkForUpdate: ReturnType<typeof vi.fn> };
   let reload: ReturnType<typeof vi.fn>;
   let open: ReturnType<typeof vi.fn>;
   let onAction: Subject<void>;
@@ -33,13 +41,14 @@ describe('AppUpdateService', () => {
   const filters = signal(NO_SET);
   const viewSnapshot = signal<{ scrollTop: number } | null>(null);
   const pin = signal<unknown>(null);
+  let compared: unknown[];
 
   /** A tab whose page has just loaded; sessionStorage is what an earlier load left there. */
   function setup(isEnabled = true) {
     TestBed.resetTestingModule();
     versionUpdates = new Subject();
     unrecoverable = new Subject();
-    sw = { isEnabled, checkForUpdate: vi.fn(() => Promise.resolve(false)), activateUpdate: vi.fn(() => Promise.resolve(true)) };
+    sw = { isEnabled, checkForUpdate: vi.fn(() => Promise.resolve(false)) };
     reload = vi.fn();
     onAction = new Subject<void>();
     open = vi.fn(() => ({ onAction: () => onAction }));
@@ -51,6 +60,7 @@ describe('AppUpdateService', () => {
     viewSnapshot.set(null);
     pin.set(null);
     dialogs = [];
+    compared = [];
     TestBed.configureTestingModule({
       providers: [
         { provide: SwUpdate, useValue: { ...sw, versionUpdates, unrecoverable } },
@@ -58,8 +68,9 @@ describe('AppUpdateService', () => {
         { provide: MatSnackBar, useValue: snackBar },
         { provide: MatDialog, useValue: { get openDialogs() { return dialogs; } } },
         { provide: Router, useValue: router },
-        { provide: GalleryStore, useValue: { selectionCount, pinnedPaths, filters, viewSnapshot } },
+        { provide: GalleryStore, useValue: { selectionCount, pinnedPaths, filters, viewSnapshot, types: () => [{ id: 'art' }, { id: 'wildlife' }] } },
         { provide: AssistantCullPlanService, useValue: { pin } },
+        { provide: ComparisonSessionService, useValue: { snapshot: () => ({ photos: compared }) } },
         { provide: I18nService, useValue: { t: (k: string) => k } },
       ],
     });
@@ -103,24 +114,30 @@ describe('AppUpdateService', () => {
     expect(sw.checkForUpdate).toHaveBeenCalledTimes(3);
   });
 
-  it('activates the build and reloads at once while nobody has touched the page', async () => {
+  it('reloads while nobody has touched the page, with no moment in between for a touch or a request', () => {
     setup();
     versionUpdates.next(ready('a'));
-    await flush();
-    expect(sw.activateUpdate).toHaveBeenCalledTimes(1);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('reloads even when the activation fails', async () => {
+  it('takes only a build that is ready', () => {
     setup();
-    sw.activateUpdate.mockRejectedValue(new Error('no'));
-    versionUpdates.next(ready('a'));
-    await flush();
-    expect(reload).toHaveBeenCalledTimes(1);
+    versionUpdates.next({ type: 'VERSION_DETECTED', version: { hash: 'a' } });
+    expect(service.waiting()).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
   });
 
-  it.each(['pointerdown', 'mousedown', 'touchstart', 'wheel', 'keydown', 'input'])(
+  it('offers a build once, however often the worker announces it', () => {
+    setup();
+    touch();
+    versionUpdates.next(ready('a'));
+    versionUpdates.next(ready('a'));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['pointerdown', 'mousedown', 'touchstart', 'wheel', 'keydown', 'input', 'click', 'drop'])(
     'never reloads the page the user is on after a %s, whatever it holds (a shared link\'s selection, typed text)', async (type) => {
       setup();
       touch(type);
@@ -128,7 +145,6 @@ describe('AppUpdateService', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       await vi.advanceTimersByTimeAsync(3 * UPDATE_CHECK_INTERVAL_MS);
       expect(reload).not.toHaveBeenCalled();
-      expect(sw.activateUpdate).not.toHaveBeenCalled();
       expect(open).toHaveBeenCalledTimes(1);
     });
 
@@ -141,7 +157,6 @@ describe('AppUpdateService', () => {
 
     it('reloads after a change of page through the main menu', async () => {
       await navigate('/albums');
-      expect(sw.activateUpdate).toHaveBeenCalledTimes(1);
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
@@ -160,6 +175,19 @@ describe('AppUpdateService', () => {
       ['an opened bracket', () => filters.set({ ...NO_SET, sequence_group_id: '4' }), () => filters.set(NO_SET)],
       ['a scrolled gallery', () => viewSnapshot.set({ scrollTop: 900 }), () => viewSnapshot.set({ scrollTop: 0 })],
       ['a culling plan', () => pin.set({}), () => pin.set(null)],
+      ['the map\'s dates', () => TestBed.inject(MapFiltersService).dateFrom.set('2025-01-01'), () => TestBed.inject(MapFiltersService).dateFrom.set('')],
+      ['the statistics\' category', () => TestBed.inject(StatsFiltersService).filterCategory.set('portrait'), () => TestBed.inject(StatsFiltersService).filterCategory.set('')],
+      ['the statistics\' dates', () => TestBed.inject(StatsFiltersService).dateTo.set('2025-01-01'), () => TestBed.inject(StatsFiltersService).dateTo.set('')],
+      ['the timeline\'s order', () => TestBed.inject(TimelineFiltersService).sortDirection.set('newer'), () => TestBed.inject(TimelineFiltersService).sortDirection.set('older')],
+      ['the capsules\' dates', () => TestBed.inject(CapsuleFiltersService).dateTo.set('2025-01-01'), () => TestBed.inject(CapsuleFiltersService).dateTo.set('')],
+      ['a search among the albums', () => TestBed.inject(AlbumsFiltersService).search.set('wedding'), () => TestBed.inject(AlbumsFiltersService).search.set('')],
+      ['one kind of album', () => TestBed.inject(AlbumsFiltersService).typeFilter.set('smart'), () => TestBed.inject(AlbumsFiltersService).typeFilter.set('')],
+      ['the albums\' order', () => TestBed.inject(AlbumsFiltersService).sort.set('name'), () => TestBed.inject(AlbumsFiltersService).sort.set('updated_at')],
+      ['a search among the people', () => TestBed.inject(PersonsFiltersService).search.set('ann'), () => TestBed.inject(PersonsFiltersService).search.set('')],
+      ['the people\'s order', () => TestBed.inject(PersonsFiltersService).sort.set('name'), () => TestBed.inject(PersonsFiltersService).sort.set('count')],
+      ['the people\'s direction', () => TestBed.inject(PersonsFiltersService).sortDirection.set('asc'), () => TestBed.inject(PersonsFiltersService).sortDirection.set('desc')],
+      ['hidden people shown', () => TestBed.inject(PersonsFiltersService).showHidden.set(true), () => TestBed.inject(PersonsFiltersService).showHidden.set(false)],
+      ['the compared category', () => TestBed.inject(CompareFiltersService).selectedCategory.set('wildlife'), () => TestBed.inject(CompareFiltersService).selectedCategory.set('art')],
       ['an open dialog', () => dialogs.push({}), () => dialogs.pop()],
       ['a snackbar, such as an Undo', () => (snackBar._openedSnackBarRef = {}), () => (snackBar._openedSnackBarRef = null)],
     ])('waits for %s, then takes the next change of page', async (_name, hold, release) => {
@@ -168,6 +196,15 @@ describe('AppUpdateService', () => {
       expect(reload).not.toHaveBeenCalled();
       expect(service.waiting()).not.toBeNull();
       release();
+      await navigate('/map');
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while Back still reaches the photos being compared, not for the rest of the session', async () => {
+      compared.push({});
+      await navigate('/photo-compare', null);
+      await navigate('/albums');
+      expect(reload).not.toHaveBeenCalled();
       await navigate('/map');
       expect(reload).toHaveBeenCalledTimes(1);
     });
@@ -260,7 +297,6 @@ describe('AppUpdateService', () => {
       unrecoverable.next({});
       await flush();
       expect(reload).toHaveBeenCalledTimes(1);
-      expect(sw.activateUpdate).not.toHaveBeenCalled();
       setup();
       unrecoverable.next({});
       await flush();

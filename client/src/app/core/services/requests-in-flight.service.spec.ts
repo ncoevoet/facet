@@ -11,7 +11,7 @@ describe('RequestsInFlight', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr(), withInterceptors([retryInterceptor, inFlightInterceptor])), provideHttpClientTesting()],
+      providers: [provideHttpClient(withXhr(), withInterceptors([inFlightInterceptor, retryInterceptor])), provideHttpClientTesting()],
     });
     http = TestBed.inject(HttpClient);
     server = TestBed.inject(HttpTestingController);
@@ -34,9 +34,10 @@ describe('RequestsInFlight', () => {
     expect(inFlight.any()).toBe(false);
   });
 
-  it('counts a download again when it is retried after a failure', async () => {
+  it('counts a download through the pause before it is retried', async () => {
     http.get('/api/download', { responseType: 'blob' }).subscribe();
     server.expectOne('/api/download').error(new ProgressEvent('error'));
+    expect(inFlight.any()).toBe(true);
     const retried = await vi.waitFor(() => server.expectOne('/api/download'), { timeout: 2000 });
     expect(inFlight.any()).toBe(true);
     retried.flush(new Blob(['x']));

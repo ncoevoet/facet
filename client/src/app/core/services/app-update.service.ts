@@ -4,9 +4,18 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { NavigationEnd, Router } from '@angular/router';
 import { SwUpdate, VersionReadyEvent } from '@angular/service-worker';
 import { filter } from 'rxjs';
+import { AlbumsFiltersService } from '../../features/albums/albums-filters.service';
+import { CapsuleFiltersService } from '../../features/capsules/capsule-filters.service';
+import { CompareFiltersService } from '../../features/comparison/compare-filters.service';
+import { ComparisonSessionService } from '../../features/gallery/comparison-session.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
+import { MapFiltersService } from '../../features/map/map-filters.service';
+import { PersonsFiltersService } from '../../features/persons/persons-filters.service';
+import { StatsFiltersService } from '../../features/stats/stats-filters.service';
+import { TimelineFiltersService } from '../../features/timeline/timeline-filters.service';
 import { pathOf } from '../../shared/utils/url-path';
 import { AssistantCullPlanService } from '../agent/assistant-cull-plan.service';
+import { PHOTO_COMPARE_PATH } from '../gallery-reuse.strategy';
 import { I18N } from '../i18n/keys';
 import { I18nService } from './i18n.service';
 import { RequestsInFlight } from './requests-in-flight.service';
@@ -45,8 +54,9 @@ const USER_INPUT = ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'keydown'
  * It never reloads by itself twice for the same build in one tab, so servers that disagree about
  * the build cannot make it loop.
  *
- * The build is activated only just before the reload: activating it under the running page would
- * serve that page's lazy chunks from the new build, whose file names it does not know.
+ * The build is never activated under the running page: that would serve the page's lazy chunks from
+ * the new build, whose file names it does not know. The worker gives a page that loads the newest
+ * build by itself, so the reload follows the check that the page is free with nothing in between.
  */
 @Injectable({ providedIn: 'root' })
 export class AppUpdateService {
@@ -58,6 +68,14 @@ export class AppUpdateService {
   private readonly router = inject(Router);
   private readonly gallery = inject(GalleryStore);
   private readonly cullPlan = inject(AssistantCullPlanService);
+  private readonly comparison = inject(ComparisonSessionService);
+  private readonly mapFilters = inject(MapFiltersService);
+  private readonly statsFilters = inject(StatsFiltersService);
+  private readonly timelineFilters = inject(TimelineFiltersService);
+  private readonly capsuleFilters = inject(CapsuleFiltersService);
+  private readonly albumsFilters = inject(AlbumsFiltersService);
+  private readonly personsFilters = inject(PersonsFiltersService);
+  private readonly compareFilters = inject(CompareFiltersService);
   private readonly inFlight = inject(RequestsInFlight);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -97,7 +115,7 @@ export class AppUpdateService {
       this.router.events.pipe(filter(e => e instanceof NavigationEnd)).subscribe(e => {
         const previous = path;
         path = pathOf(e.urlAfterRedirects);
-        if (path !== previous && this.router.currentNavigation()?.extras.info === MENU_NAVIGATION) this.reloadIfFree();
+        if (path !== previous && this.router.currentNavigation()?.extras.info === MENU_NAVIGATION) this.reloadIfFree(previous);
       }),
     ];
     this.destroyRef.onDestroy(() => {
@@ -111,12 +129,9 @@ export class AppUpdateService {
   }
 
   /** Reload onto the waiting build now, because the user asked for it. */
-  async reload(): Promise<void> {
-    const update = this.pending();
-    if (!update || this.reloading) return;
+  reload(): void {
+    if (!this.pending() || this.reloading) return;
     this.reloading = true;
-    // A failed activation still leaves the reload as the best move.
-    if (update.build !== UNRECOVERABLE) await this.swUpdate?.activateUpdate().catch(() => undefined);
     this.reloadPage();
   }
 
@@ -134,24 +149,42 @@ export class AppUpdateService {
   /**
    * What a change of page keeps in memory and a reload would lose: a file or a change on its way, a
    * snackbar (an Undo, a download's progress) or dialog, the gallery's selection, its opened photo
-   * set, its place when scrolled or the assistant's photo list, and the assistant's culling plan with
-   * the user's choices in it.
+   * set, its place when scrolled or the assistant's photo list, the assistant's culling plan with
+   * the user's choices in it, the comparison just left, which Back still reaches, and the filters
+   * of the other pages. A page nobody has touched took those filters from its address, which
+   * survives. The two unsaved switches of the culling page are not here: its store loads with it.
    */
-  private keepsWork(): boolean {
+  private keepsWork(left: string | null): boolean {
     const { burst_group_id, duplicate_group_id, sequence_group_id } = this.gallery.filters();
     return this.inFlight.any()
       || !!this.snackBar._openedSnackBarRef || this.dialog.openDialogs.length > 0
       || this.gallery.selectionCount() > 0 || this.gallery.pinnedPaths() !== null
       || (this.gallery.viewSnapshot()?.scrollTop ?? 0) > 0
       || !!(burst_group_id || duplicate_group_id || sequence_group_id)
-      || this.cullPlan.pin() !== null;
+      || this.cullPlan.pin() !== null
+      || (left === `/${PHOTO_COMPARE_PATH}` && this.comparison.snapshot().photos.length > 0)
+      || (this.touched && this.pageFiltersSet());
   }
 
-  /** Reload without asking, unless that would lose something or was tried before. */
-  private reloadIfFree(): boolean {
+  /** The other pages' filters outlive them in memory only; the gallery's are in sessionStorage. */
+  private pageFiltersSet(): boolean {
+    const { mapFilters: map, statsFilters: stats, timelineFilters: timeline } = this;
+    const { capsuleFilters: capsules, albumsFilters: albums, personsFilters: persons } = this;
+    // The compare page selects the first category by itself.
+    const category = this.compareFilters.selectedCategory();
+    return [map, stats, timeline, capsules].some(page => page.dateFrom() || page.dateTo())
+      || !!stats.filterCategory() || timeline.sortDirection() !== 'older'
+      || !!albums.search() || !!albums.typeFilter() || albums.sort() !== 'updated_at'
+      || !!persons.search() || persons.showHidden() || persons.sort() !== 'count' || persons.sortDirection() !== 'desc'
+      || (!!category && category !== this.gallery.types()[0]?.id);
+  }
+
+  /** Reload without asking, unless that would lose something or was tried before. `left` is the page
+   *  a menu link has just led away from. */
+  private reloadIfFree(left: string | null = null): boolean {
     const update = this.pending();
-    if (!update || this.keepsWork() || !this.markReloaded(update)) return false;
-    void this.reload();
+    if (!update || this.keepsWork(left) || !this.markReloaded(update)) return false;
+    this.reload();
     return true;
   }
 
@@ -167,7 +200,7 @@ export class AppUpdateService {
       return;
     }
     this.snackBar.open(this.i18n.t(I18N.pwa.update_available), this.i18n.t(I18N.pwa.reload), { duration: OFFER_MS })
-      .onAction().subscribe(() => void this.reload());
+      .onAction().subscribe(() => this.reload());
   }
 
   /** Note both builds as done with, so that going back to the older one is not automatic either.
