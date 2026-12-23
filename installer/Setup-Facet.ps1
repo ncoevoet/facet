@@ -57,6 +57,7 @@ if ($smi -and -not $Cpu) {
 $torchSpec = if ($legacy) { @('torch==2.6.0', 'torchvision==0.21.0') } else { @('torch==2.11.0', 'torchvision==0.26.0') }
 $locks = if ($legacy) { @('requirements.legacy.lock.txt', 'requirements.legacy.restricted.lock.txt') } `
     else { @('requirements.lock.txt', 'requirements.restricted.lock.txt') }
+if ($variant -eq 'cpu') { $locks += 'requirements.cpu.txt' }   # OpenVINO, for the subject detection
 Step "PyTorch ($variant, $($torchSpec[0]))"
 & $FacetUv pip install --python $FacetPython @torchSpec --index-url "https://download.pytorch.org/whl/$variant"
 if ($LASTEXITCODE) { throw 'torch install failed' }
@@ -69,8 +70,7 @@ $constraint = Join-Path $env:TEMP 'facet-torch-constraint.txt'
 Set-Content $constraint $held -Encoding ascii
 
 Step "Facet dependencies ($($locks -join ' + '))"
-& $FacetUv pip install --python $FacetPython -c $constraint `
-    -r (Join-Path $FacetApp $locks[0]) -r (Join-Path $FacetApp $locks[1])
+& $FacetUv pip install --python $FacetPython -c $constraint @($locks | ForEach-Object { '-r'; Join-Path $FacetApp $_ })
 if ($LASTEXITCODE) { throw 'dependency install failed' }
 
 if ($variant -ne 'cpu' -and $ortGpu) {

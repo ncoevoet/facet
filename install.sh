@@ -293,6 +293,10 @@ else
         "${INSTALLER[@]}" absl-py flatbuffers matplotlib
     fi
 fi
+if [[ "$TORCH_INDEX" == */cpu ]]; then
+    info "Installing the packages for scanning without a graphics card..."
+    "${INSTALLER[@]}" -r requirements.cpu.txt
+fi
 ok "Dependencies installed"
 
 # --- Step 7: Install transformers + accelerate (needed for 8gb+ profiles) ---

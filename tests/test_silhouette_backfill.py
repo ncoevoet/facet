@@ -23,6 +23,7 @@ from PIL import Image
 
 from db.schema import init_database
 from processing import silhouette_backfill as backfill
+from tests.conftest import insert_photo
 
 THUMB_W, THUMB_H = 640, 426
 TRUE_BOX = (250, 150, 350, 250)         # the face, in the thumbnail's own grid
@@ -61,10 +62,10 @@ def _face_ratio(bboxes, width, height):
 
 def _add_photo(conn, name, *, width, height, face_count, face_ratio, flag, thumbnail, faces=()):
     path = f'/silhouette/{name}.jpg'
-    conn.execute(
-        "INSERT INTO photos (path, filename, image_width, image_height, face_count, face_ratio, "
-        "is_silhouette, thumbnail, aggregate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 5.0)",
-        (path, f'{name}.jpg', width, height, face_count, face_ratio, flag, thumbnail))
+    insert_photo(conn, {
+        'path': path, 'filename': f'{name}.jpg', 'image_width': width, 'image_height': height,
+        'face_count': face_count, 'face_ratio': face_ratio, 'is_silhouette': flag,
+        'thumbnail': thumbnail, 'aggregate': 5.0})
     for index, (bbox, face_thumbnail) in enumerate(faces):
         conn.execute(
             "INSERT INTO faces (photo_path, face_index, embedding, bbox_x1, bbox_y1, bbox_x2, bbox_y2, "

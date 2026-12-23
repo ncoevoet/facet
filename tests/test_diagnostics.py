@@ -381,6 +381,23 @@ class TestDoctorTorchCompileStatus:
         assert "TORCH_COMPILE_DISABLE" in out
 
 
+class TestDoctorOpenVINO:
+    """--doctor says what finds the subject where the processor does it."""
+
+    @pytest.mark.parametrize("device, reported", [("cpu", True), ("cuda", False)])
+    def test_reported_on_a_processor_only(self, capsys, tmp_path, monkeypatch, device, reported):
+        monkeypatch.setenv("FACET_DEVICE", device)
+        report = mock.Mock(side_effect=RuntimeError("injected"))
+        monkeypatch.setattr("diagnostics._report_openvino", report)
+        with mock.patch.dict("sys.modules", {"torch": _make_cuda_torch()}):
+            run_doctor(config_path=str(tmp_path / "no.json"), db_path=str(tmp_path / "no.db"))
+        out = capsys.readouterr().out
+        assert f"Facet runtime device: {device}" in out
+        assert report.called == reported
+        assert ("OpenVINO: check failed unexpectedly: injected" in out) == reported
+        assert "exiftool" in out, "the doctor goes on"
+
+
 class TestGpuTroubleshooting:
     """Test GPU troubleshooting branch when torch exists but CUDA unavailable."""
 

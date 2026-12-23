@@ -682,6 +682,22 @@ def test_seeded_time_capsules_carry_the_iso_month(library):
         assert capsule["title_params"] == {"date": "March 2024", "date_month": "2024-03"}
 
 
+@pytest.mark.parametrize("place,key,params", [
+    ("Paris, France", "capsules.seeded_location_place_title", {"place": "Paris, France"}),
+    ("", "capsules.seeded_location_title", {}),
+])
+def test_seeded_location_title_names_the_place_when_there_is_one(library, monkeypatch, place, key, params):
+    monkeypatch.setattr(cg, "geocode_grid", lambda *a, **k: place)
+    # Weeks apart, so only the place links them.
+    _add_photos(library, "geo", [f"2024:{month:02d}:01" for month in range(1, 13)], 48.85, 2.35)
+
+    capsules = cg._generate_seeded(library, {}, 6.0, ("1=1", []), None)
+
+    assert capsules
+    for capsule in capsules:
+        assert (capsule["title_key"], capsule["title_params"]) == (key, params)
+
+
 def test_the_client_knows_every_english_label_the_generator_sends():
     source = (Path(__file__).parents[1] / "client/src/app/features/capsules/capsule-title.ts").read_text("utf-8")
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.S)

@@ -6,6 +6,7 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -151,11 +152,9 @@ def test_unsupported_preview_does_not_create_database(library, flag):
     assert snapshot(library) == before
 
 
-@pytest.mark.parametrize('flag', [
-    '--detect-moments', '--recompute-moments', '--detect-junk', '--recompute-junk',
-    '--recompute-silhouette',
-])
-def test_native_previews_leave_released_schema_unchanged(library, flag):
+@pytest.fixture
+def released_library(library):
+    """``library`` as a release that kept its thumbnails in ``photos`` left it."""
     db, _, photo = library
     db.unlink()
     released = ROOT / 'tests/fixtures/photo_stacks_v1_23_1_schema.sql'
@@ -163,10 +162,46 @@ def test_native_previews_leave_released_schema_unchanged(library, flag):
         conn.executescript(released.read_text(encoding='utf-8'))
         conn.execute('INSERT INTO photos(path,filename,face_count,is_silhouette) VALUES (?,?,0,1)',
                      (str(photo), photo.name))
-    before = snapshot(library)
-    proc = run_cli(library, 'facet.py', flag, '--dry-run')
+    return library
+
+
+@pytest.mark.parametrize('flags', [
+    ('--detect-moments',), ('--recompute-moments',), ('--detect-junk',), ('--recompute-junk',),
+    ('--recompute-silhouette',), ('--import-sidecars',),
+], ids=lambda flags: flags[0])
+def test_native_previews_refuse_a_released_schema_and_leave_it_unchanged(released_library, flags):
+    before = snapshot(released_library)
+    proc = run_cli(released_library, 'facet.py', *flags, '--dry-run')
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert 'needs a one-time upgrade first' in proc.stdout + proc.stderr
+    assert snapshot(released_library) == before
+
+
+@pytest.mark.parametrize('script, args', [
+    ('facet.py', ('--auto-cull',)),
+    ('database.py', ('--cleanup-missing-photos', '--dry-run')),
+    ('database.py', ('--shrink-face-thumbnails', '--dry-run')),
+], ids=['auto-cull', 'cleanup-missing', 'shrink-faces'])
+def test_other_previews_work_on_a_released_schema_and_leave_it_unchanged(released_library, script, args):
+    before = snapshot(released_library)
+    proc = run_cli(released_library, script, *args)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert snapshot(library) == before
+    after = snapshot(released_library)
+    after.pop('.facet_secret', None)  # reading the viewer's configuration creates its key
+    assert after == before
+
+
+def test_the_tagging_preview_works_on_a_released_schema_and_leaves_it_unchanged(released_library, monkeypatch, caplog):
+    import tag_existing
+    db, config, _ = released_library
+    monkeypatch.setattr(tag_existing, 'build_clip_tagger', lambda config: SimpleNamespace(tag_vocabulary={}))
+    monkeypatch.setattr('utils.cli_logging.configure_cli_logging', lambda: None)
+    monkeypatch.setattr(sys, 'argv', ['tag_existing.py', '--db', str(db), '--config', str(config), '--dry-run'])
+    before = snapshot(released_library)
+    with caplog.at_level('INFO'):
+        tag_existing.main()
+    assert 'Would tag up to 0 photos' in caplog.text
+    assert snapshot(released_library) == before
 
 
 @pytest.mark.skipif(shutil.which('exiftool') is None, reason='requires ExifTool')

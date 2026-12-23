@@ -172,7 +172,7 @@ def test_invalid_threshold_rejected(db, threshold):
 def test_index_backed_pass_reads_hashes_from_the_covering_index(db):
     """With ``idx_post_scan`` present the pHash read never touches the table rows.
 
-    ``phash`` is stored after the inline thumbnail BLOB; reading it from the
+    ``phash`` is stored after the inline embedding; reading it from the
     table walks each row's overflow chain, which is what made this endpoint slow.
     """
     has_index = db.execute(

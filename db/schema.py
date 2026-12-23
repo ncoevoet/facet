@@ -123,7 +123,10 @@ PHOTOS_COLUMNS = [
     ('face_confidence', 'REAL'),
 
     # Output columns
+    # Always NULL: the thumbnails live in photo_thumbnails (db/thumbnails.py). The column
+    # stays because removing it rewrites every row of the table in one transaction.
     ('thumbnail', 'BLOB'),
+    ('thumbnail_bytes', 'INTEGER'),  # size of the stored thumbnail, NULL without one; kept by triggers
     ('phash', 'TEXT'),
     ('config_version', 'TEXT'),
     ('tags', 'TEXT'),
@@ -191,7 +194,7 @@ PHOTOS_COLUMNS = [
     # When the row was first inserted (ISO UTC, `...Z`); never updated afterwards, so it
     # survives a forced rescan that rewrites scanned_at. NULL for a row that predates
     # the column until a scan rewrites it (it then inherits the old scanned_at): an
-    # upgrade-time backfill would rewrite every row, thumbnail and all.
+    # upgrade-time backfill would rewrite every row, embeddings and all.
     ('date_added', 'TEXT'),
 
     # Narrative moment (opt-in --detect-moments; NULL until that pass runs)
@@ -430,7 +433,7 @@ INDEXES = [
     ('idx_camera_lens', 'photos', 'camera_model, lens_model'),
     # Duplicate detection indexes
     # Covers the burst feed's count and the similar feed's lone-frame pass
-    # (both group every burst frame): these flags are stored after the thumbnail.
+    # (both group every burst frame): these flags are stored after the embedding.
     ('idx_burst_members', 'photos', 'burst_group_id, burst_reviewed, is_rejected, sequence_kind'),
     ('idx_burst_reviewed', 'photos', 'burst_reviewed, burst_group_id'),
     ('idx_similarity_reviewed', 'photos', 'similarity_reviewed'),
@@ -518,15 +521,16 @@ INDEXES = [
     # narrative_moment): leading columns match the GROUP BY exactly, with
     # face_count and date_taken (read by the conditional SUMs) appended so the
     # whole aggregate is answered from the index alone — no table page, and no
-    # inline thumbnail BLOB, is ever read. Without it the query walked the full
+    # inline embedding, is ever read. Without it the query walked the full
     # photos B-tree (22.9s cold on a 126k-photo library).
     ('idx_shoot_type_evidence', 'photos', 'category, narrative_moment, face_count, date_taken'),
     # Gallery covering indexes. Every gallery statement (the count, the hidden
     # summary and the page) reads the same nine visibility columns in its hide
     # clauses, and without an index that holds them each statement walks the
-    # whole 16 GB table (half a gigabyte of pages per request on a 130k library).
-    # `path` follows the sort column because the gallery's ORDER BY always ends
-    # in `path ASC` (a bare `aggregate DESC` index forced a temp B-tree). Built
+    # whole table (a gigabyte and more on a 130k library).
+    # `path` follows the sort column because the gallery breaks ties of these
+    # sorts by `path ASC` (`api.page_query.page_order_by`; a bare `aggregate
+    # DESC` index forced a temp B-tree). Built
     # from the two tuples above so this list cannot drift from the hide clauses
     # (tests/test_gallery_indexes.py reads both). `junk_kind` rides along so the
     # `junk_kind=any` predicate is answered from the index entry, unrewritten.
@@ -552,14 +556,13 @@ INDEXES = [
     #     phash, shadow_clipped, highlight_clipped (ordered by date_taken, path,
     #     which the index order satisfies with no temp B-tree);
     #   * utils.panorama._load_candidates: focal_length, scanned_at;
-    #   * the panorama run signature: scanned_at, render_version and
-    #     length(thumbnail) (the expression, so the thumbnail BLOB is never read).
+    #   * the panorama run signature: scanned_at, render_version and thumbnail_bytes.
     # `date_taken` leads so `date_taken IS NOT NULL` is a seekable `date_taken > ?`.
     # junk_kind rides in the cover tuple on purpose (see GALLERY_COVER_COLUMNS).
     ('idx_date_asc_cover', 'photos',
      f'date_taken ASC, path, {_GALLERY_COVER_SQL}, camera_model, focal_length, f_stop, '
      'shutter_speed, iso, phash, shadow_clipped, highlight_clipped, scanned_at, '
-     'render_version, length(thumbnail)'),
+     'render_version, thumbnail_bytes'),
     # Covering index for the post-scan phases that read the whole library by
     # perceptual hash: process_bursts (phash, date_taken, aggregate, face_count,
     # eyes_open_score, expression_score, tech_sharpness, is_burst_lead,
@@ -783,7 +786,7 @@ SCAN_RUNS_COLUMNS = [
     ('started_at', "TEXT DEFAULT (datetime('now'))"),
     ('finished_at', 'TEXT'),
     ('status', "TEXT NOT NULL DEFAULT 'running'"),  # running|completed|interrupted|failed
-    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>
+    ('mode', 'TEXT'),          # multi-pass|single-pass|pass:<name>|post-scan
     ('args_json', 'TEXT'),     # directories + relevant flags for --resume
     ('total_files', 'INTEGER'),
     ('processed_files', 'INTEGER DEFAULT 0'),
@@ -836,10 +839,16 @@ IQA_DECLINED_COLUMNS = [
     ('scan_fingerprint', 'TEXT'),
 ]
 
-# What identifies "this scan of this photo" for IQA_DECLINED_COLUMNS. length() of a
-# BLOB reads the record header, not the BLOB. Qualified with ``photos.`` so it works
-# both in a correlated subquery and in an INSERT ... SELECT FROM photos.
-IQA_SCAN_FINGERPRINT_SQL = "photos.scanned_at || '|' || length(photos.thumbnail)"
+# What identifies "this scan of this photo" for IQA_DECLINED_COLUMNS. Qualified with
+# ``photos.`` so it works both in a correlated subquery and in an INSERT ... SELECT FROM photos.
+IQA_SCAN_FINGERPRINT_SQL = "photos.scanned_at || '|' || photos.thumbnail_bytes"
+
+# The stored thumbnails, apart from the photos rows they would make 46 KB longer
+# (see db/thumbnails.py).
+PHOTO_THUMBNAILS_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE ON UPDATE CASCADE'),
+    ('thumbnail', 'BLOB NOT NULL'),
+]
 
 # Stats cache table for precomputed aggregations (performance optimization)
 STATS_CACHE_COLUMNS = [
@@ -1277,6 +1286,7 @@ _MIGRATED_TABLES = [
     ('face_update_jobs', FACE_UPDATE_JOBS_COLUMNS),
     ('face_update_items', FACE_UPDATE_ITEMS_COLUMNS),
     ('person_centroid_dirty', PERSON_CENTROID_DIRTY_COLUMNS),
+    ('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS),
     ('photo_tags', PHOTO_TAGS_COLUMNS),
     ('photo_manual_tags', PHOTO_MANUAL_TAGS_COLUMNS),
     ('photo_objects', PHOTO_OBJECTS_COLUMNS),
@@ -1530,6 +1540,8 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             receipt_id TEXT NOT NULL,
             PRIMARY KEY(owner, face_id, person_id))''')
 
+        conn.execute(_build_create_table_sql('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS))
+
         # Create photo_tags lookup table for fast tag queries
         conn.execute(_build_create_table_sql(
             'photo_tags',
@@ -1700,9 +1712,10 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         for table_name, columns in _MIGRATED_TABLES:
             _migrate_add_missing_columns(conn, table_name, columns)
 
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS photos_preview_revision
-            AFTER UPDATE OF thumbnail ON photos WHEN OLD.thumbnail IS NOT NEW.thumbnail
-            BEGIN UPDATE photos SET preview_revision=lower(hex(randomblob(16))) WHERE path=NEW.path; END""")
+        # Only a database without thumbnails is completed here: moving them takes minutes
+        # and needs the library lock (db.thumbnails.upgrade_library).
+        from db.thumbnails import finish_if_nothing_to_move
+        finish_if_nothing_to_move(conn)
 
         if migrate_manual_review:
             _bootstrap_manual_review(conn)
@@ -1718,6 +1731,16 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute("""CREATE TRIGGER IF NOT EXISTS persons_assign_key AFTER INSERT ON persons
             WHEN NEW.person_key IS NULL BEGIN
               UPDATE persons SET person_key=lower(hex(randomblob(16))) WHERE id=NEW.id;
+            END""")
+
+        # The vector of a caption goes with its text, whoever changes it: moments are labelled from
+        # it and only a missing one is encoded, so an old vector would stand for the old text for good.
+        # After the sweep: SQLite checks every trigger on a table rename, and an old library has no such column yet.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photos_caption_vector
+            AFTER UPDATE OF caption ON photos
+            WHEN NEW.caption IS NOT OLD.caption AND OLD.caption_embedding IS NOT NULL
+                AND NEW.caption_embedding IS OLD.caption_embedding BEGIN
+            UPDATE photos SET caption_embedding=NULL WHERE path=NEW.path;
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace
