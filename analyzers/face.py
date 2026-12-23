@@ -20,7 +20,7 @@ from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
 from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
-from analyzers.main_faces import face_details_eyes_open
+from analyzers.main_faces import face_details_eyes_open, no_faces_result
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
 # fresh FaceAnalyzer per chunk on CUDA (insightface is not RAM-cached there), so
@@ -169,13 +169,7 @@ class FaceAnalyzer:
         Filters faces by confidence threshold and minimum size.
         """
         if not self.available or img_cv is None:
-            return {
-                'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-                'is_blink': 0, 'eyes_open_score': None, 'face_area': 0, 'bbox': None,
-                'face_sharpness': 0, 'raw_eye_sharpness': 0,
-                'is_group_portrait': 0, 'max_face_confidence': 0,
-                'face_details': []
-            }
+            return no_faces_result()
 
         all_faces = self.face_app.get(img_cv)
 
@@ -200,13 +194,7 @@ class FaceAnalyzer:
             faces.append(face)
 
         if not faces:
-            return {
-                'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-                'is_blink': 0, 'eyes_open_score': None, 'face_area': 0, 'bbox': None,
-                'face_sharpness': 0, 'raw_eye_sharpness': 0,
-                'is_group_portrait': 0, 'max_face_confidence': max_confidence,
-                'face_details': []
-            }
+            return no_faces_result(max_confidence)
 
         h, w = img_cv.shape[:2]
         is_group = len(faces) >= self.min_faces_for_group

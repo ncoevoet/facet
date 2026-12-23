@@ -22,7 +22,7 @@ import numpy as np
 
 from analyzers.face_blendshapes import CROP_PADDING, crop_face_region, get_blendshape_scorer
 from analyzers.face_quality_ofiq import get_ofiq_scorer
-from analyzers.main_faces import face_details_eyes_open
+from analyzers.main_faces import face_details_eyes_open, no_faces_result
 from models.weights import (
     SFACE_WEIGHTS_FILENAME,
     SFACE_WEIGHTS_SHA256,
@@ -80,13 +80,7 @@ DEFAULT_MIN_FACE_SIZE = 30
 
 
 def _zero_result(max_confidence=0):
-    return {
-        'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-        'is_blink': 0, 'eyes_open_score': None, 'face_area': 0, 'bbox': None,
-        'face_sharpness': 0, 'raw_eye_sharpness': 0,
-        'is_group_portrait': 0, 'max_face_confidence': max_confidence,
-        'face_details': [], 'face_quality_iqa': None,
-    }
+    return {**no_faces_result(max_confidence), 'face_quality_iqa': None}
 
 
 def _unknown_result():
