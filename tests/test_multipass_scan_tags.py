@@ -47,10 +47,10 @@ class _OneHotClip:
 
     def __init__(self, dim, axis_for_image):
         self.dim = dim
-        self.axis_for_image = axis_for_image  # id(PIL image) -> axis
+        self.axis_for_image = axis_for_image  # RGB bytes -> axis
 
     def preprocess(self, img):
-        return torch.tensor([float(self.axis_for_image[id(img)])])
+        return torch.tensor([float(self.axis_for_image[img.tobytes()])])
 
     def encode_image(self, inputs):
         out = torch.zeros((inputs.shape[0], self.dim))
@@ -125,7 +125,7 @@ def _load(proc, paths):
 
 def _clip_model_dict(cfg, images, tags=CATEGORY_TAGS):
     encode, axis, dim = _text_matrix_for(cfg)
-    model = _OneHotClip(dim, {id(images[p]['pil']): axis[t] for p, t in zip(sorted(images), tags)})
+    model = _OneHotClip(dim, {images[p]['pixels'].rgb.tobytes(): axis[t] for p, t in zip(sorted(images), tags)})
     return {'model': model, 'preprocess': model.preprocess, 'backend': 'open_clip'}, encode
 
 

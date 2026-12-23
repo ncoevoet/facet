@@ -725,7 +725,7 @@ class _StubQRealign:
 
 
 def _images(*paths):
-    return {p: {'pil': object()} for p in paths}
+    return {p: {'pixels': object()} for p in paths}
 
 
 class TestQRealignRouting:
@@ -773,9 +773,10 @@ class TestQRealignRouting:
 # ---------------------------------------------------------------------------
 
 def _face_image():
-    """One retained photo as the face pass reads it: the PIL image and its dimensions."""
-    from PIL import Image
-    return {'pil': Image.new('RGB', (16, 12), (40, 80, 120)), 'width': 16, 'height': 12}
+    """One retained photo as the face pass reads it: the pixels and their dimensions."""
+    import numpy as np
+    from utils.photo_pixels import PhotoPixels
+    return {'pixels': PhotoPixels(np.full((12, 16, 3), 80, np.uint8)), 'width': 16, 'height': 12}
 
 
 class TestNullHonestFaces:
@@ -1032,7 +1033,7 @@ class TestQRealignPerImageFailure:
             return super().score_tasks(pil, tasks)
 
     def _images(self):
-        return {'/a': {'pil': 'ok'}, '/b': {'pil': 'bad'}, '/c': {'pil': 'ok'}}
+        return {'/a': {'pixels': 'ok'}, '/b': {'pixels': 'bad'}, '/c': {'pixels': 'ok'}}
 
     def test_failed_image_is_recorded_and_the_rest_are_scored(self, commercial):
         from processing.multi_pass import SCAN_FAILED_KEY
@@ -1366,7 +1367,7 @@ class TestMultiPassSuccessPathGoldens:
         pytest.importorskip('imagehash')
         pytest.importorskip('cv2')
         import numpy as np
-        from PIL import Image
+        from utils.photo_pixels import PhotoPixels
         from config.scoring_config import ScoringConfig
         from config_resolve import defaults_path
         from db.schema import init_database
@@ -1387,7 +1388,7 @@ class TestMultiPassSuccessPathGoldens:
         arr = np.full((64, 64, 3), 120, dtype=np.uint8)
         path = str(tmp_path / 'a.jpg')
         images = {path: {
-            'pil': Image.fromarray(arr), 'width': 64, 'height': 64,
+            'pixels': PhotoPixels(arr), 'width': 64, 'height': 64,
             'sharpness': {'normalized': 6.0, 'raw_variance': 100.0},
             'color': {'normalized': 5.5, 'raw_entropy': 3.0},
             'histogram': {'exposure_score': 7.0, 'spread': 40.0, 'bimodality': 1.0,

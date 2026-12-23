@@ -15,8 +15,8 @@ SELECTOR  'first:N'      first N files by name (the profile's chunk 0 is first:3
 --out     output directory (default D:\\facet-scratch\\perf2\\retained)
 
 Output (stdout and OUT/out_<LABEL>.json): n, mp_total, retained_wset_mb, bytes_per_px_retained_wset (working-set
-delta over the pixels loaded), buckets_bytes_per_px (per bucket of the returned dict: 'cv:ndarray',
-'cache.gray:ndarray', 'pil:PIL(RGB)', ...), peak/transient figures, after-release figures.
+delta over the pixels loaded), buckets_bytes_per_px (per bucket of the returned dict: 'pixels.rgb:ndarray',
+'bounded:PIL(RGB)', ...), peak/transient figures, after-release figures.
 
 Gates (exit 1 on failure, reason on stderr): --expect LO-HI (bytes_per_px_retained_wset), --has-bucket NAME and
 --no-bucket NAME (substring of a bucket key, repeatable), --max-live K (live-masks mode). A photo that
@@ -32,6 +32,7 @@ that shape updates this mode in the same change.
 Exit 0 on success, 2 on a usage error, 3 when PERF_REPO is not a checkout or the module imported is not
 under it.
 """
+import collections
 import gc
 import json
 import os
@@ -156,7 +157,7 @@ def sizeof(o):
 
     def rec(name, x):
         if isinstance(x, Image.Image):
-            add(name + ':PIL(%s)' % x.mode, x.width * x.height * len(x.getbands()))
+            add(name + ':PIL(%s)' % x.mode, x.width * x.height * (4 if x.mode == 'RGB' else len(x.getbands())))
         elif isinstance(x, np.ndarray):
             add(name + ':ndarray', x.nbytes)
         elif isinstance(x, (bytes, bytearray)):
@@ -169,6 +170,8 @@ def sizeof(o):
                 rec(name, vv)
         elif hasattr(x, '__slots__'):
             for s in x.__slots__:
+                if s.startswith('_'):
+                    continue   # PhotoPixels._memory: the bytes of .rgb again
                 rec(name + '.' + s, getattr(x, s, None))
         else:
             add(name + ':py', sys.getsizeof(x))
@@ -191,6 +194,8 @@ def measure(label, workers, selector, opts):
     p.scorer = _Scorer(real_config())
     p.load_workers = workers
     p.restricted = False
+    p._exif_prefetcher = p._decode_stop = None
+    p.metrics = collections.defaultdict(float)
     p.pass_groups = None   # the default plan: every consumer of the shared bounded image counts
     errors = []
     p.on_error = lambda *a: errors.append(a) or print('ON_ERROR', a)
@@ -314,8 +319,8 @@ def _tracked_mask(h, w):
 
 def live_masks(label, n, opts):
     mp = import_checked()
-    from PIL import Image
     from models.saliency_scorer import SaliencyScorer
+    from utils.photo_pixels import PhotoPixels
     sub_batch = 8
     scorer = SaliencyScorer(device='cpu')
     scorer._loaded = True
@@ -325,9 +330,8 @@ def live_masks(label, n, opts):
     rng = np.random.default_rng(0)
     for i in range(n):
         arr = rng.integers(0, 256, (240, 320, 3), dtype=np.uint8)
-        pil = Image.fromarray(arr, 'RGB')
         path = 'synthetic_%03d.jpg' % i
-        images[path] = {'pil': pil, 'path': path}
+        images[path] = {'pixels': PhotoPixels(arr), 'path': path}
         results[path] = {}
     p = mp.ChunkedMultiPassProcessor.__new__(mp.ChunkedMultiPassProcessor)
     p.metrics = {'rebuild_time': 0.0}   # _pass_saliency accounts its gray-plane rebuilds

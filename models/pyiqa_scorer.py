@@ -13,6 +13,7 @@ from typing import Any, Optional, TypedDict
 
 import licensing
 from utils.image_bounds import bound_to_inference_size
+from utils.photo_pixels import PhotoPixels, as_pil
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.pyiqa")
@@ -290,15 +291,16 @@ class PyIQAScorer:
     # independent of chunk size.
     MAX_FORWARD_BATCH = 4
 
-    def _preprocess_image(self, image: Image.Image) -> torch.Tensor:
-        """Convert PIL image to tensor for pyiqa.
+    def _preprocess_image(self, image: PhotoPixels | Image.Image) -> torch.Tensor:
+        """Convert a photo to the tensor pyiqa takes.
 
         Args:
-            image: PIL Image (RGB)
+            image: ``PhotoPixels`` or PIL image
 
         Returns:
             Tensor of shape (1, 3, H, W), normalized to [0, 1]
         """
+        image = as_pil(image)
         # Convert to RGB if needed
         if image.mode != 'RGB':
             image = image.convert('RGB')
@@ -351,11 +353,11 @@ class PyIQAScorer:
         # Clamp final result to valid range
         return max(0.0, min(10.0, result))
 
-    def score_image(self, image: Image.Image) -> float:
+    def score_image(self, image: PhotoPixels | Image.Image) -> float:
         """Score a single image.
 
         Args:
-            image: PIL Image
+            image: ``PhotoPixels`` or PIL image
 
         Returns:
             Quality score normalized to 0-10 as Python float
@@ -409,7 +411,7 @@ class PyIQAScorer:
             return [float(x.item()) if hasattr(x, 'item') else float(x) for x in out]
         raise ValueError(f"unbatchable output type: {type(out)}")
 
-    def _score_one(self, image: Image.Image, skipped: dict, declined: set,
+    def _score_one(self, image: PhotoPixels | Image.Image, skipped: dict, declined: set,
                    position: int) -> Optional[float]:
         """Score one image, or ``None`` when it fails (counted into ``skipped``).
 
@@ -430,12 +432,12 @@ class PyIQAScorer:
         skipped[msg] = skipped.get(msg, 0) + 1
         return None
 
-    def _score_batch_serial(self, images: list[Image.Image], skipped: dict,
+    def _score_batch_serial(self, images: list[PhotoPixels | Image.Image], skipped: dict,
                             declined: set) -> list[Optional[float]]:
         """Per-image scoring; an image that fails yields ``None`` in its slot."""
         return [self._score_one(image, skipped, declined, i) for i, image in enumerate(images)]
 
-    def score_batch(self, images: list[Image.Image]) -> list[Optional[float]]:
+    def score_batch(self, images: list[PhotoPixels | Image.Image]) -> list[Optional[float]]:
         """Score a batch of images, normalized to 0-10.
 
         For batchable models, same-size preprocessed images are stacked into a

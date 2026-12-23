@@ -21,7 +21,7 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from pathlib import Path
-from typing import List, Dict, Any, Set
+from typing import List, Dict, Any, Callable, Set
 
 from tqdm import tqdm
 
@@ -36,11 +36,11 @@ from processing.routing import (
 )
 from processing.scorer import build_scoring_metrics
 from utils.device import clear_device_cache
-from utils.image_bounds import bound_to_inference_size
+from utils.image_bounds import bound_to_inference_size, shrink_for_composition
 from utils.path_cache import cached_resolve
+from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image
 from utils.prepare_ahead import AheadGate, note_error, wait_in_slices
-from utils.image_loading import (
-    bgr_to_gray, clear_decode_timeouts, consume_decode_timeout, pil_to_bgr)
+from utils.image_loading import clear_decode_timeouts, consume_decode_timeout
 from utils.system_memory import BYTES_PER_GB, commit_headroom_bytes, effective_memory
 
 logger = logging.getLogger("facet.multi_pass")
@@ -285,15 +285,15 @@ class ChunkedMultiPassProcessor:
     """
 
     # Process working-set bytes per source pixel a decoded chunk holds while its passes run.
-    # The objects are the PIL image (Pillow stores RGB at 4 B/px) plus the shared bounded
-    # image (~0.15 B/px of a 20 MP photo) and small metric dicts, about 4.15 B/px; the BGR
-    # array and the gray plane are NOT retained, the passes that need them rebuild them from
-    # the PIL image (``pil_to_bgr``, ``bgr_to_gray``). The constant is the MEASURED
-    # ``bytes_per_px_retained_wset`` of ``scripts/perf/retained_bytes.py`` (4.32 on
-    # ``first:32``, 4.44-4.59 on ``mp:20-21:4``) rounded up to the next 0.25, so it includes
+    # The objects are the RGB array (3 B/px) plus the shared bounded image (~0.15 B/px of a
+    # 20 MP photo), SAMP-Net's 224 px input and small metric dicts, about 3.15 B/px; the BGR
+    # array, the gray plane and a Pillow image are NOT retained, the passes that need them
+    # build them from the RGB array (``PhotoPixels``). The constant is the MEASURED
+    # ``bytes_per_px_retained_wset`` of ``scripts/perf/retained_bytes.py`` (3.30-3.35 on
+    # ``first:32``, 3.49-3.54 on ``mp:20-21:4``) rounded up to the next 0.25, so it includes
     # the allocator slack of the decode workers. A memory budget multiplies it by the chunk's
     # pixel count.
-    RETAINED_BYTES_PER_PX = 4.75
+    RETAINED_BYTES_PER_PX = 3.75
 
     # Mean source pixels per photo assumed before any chunk has been decoded. It is a
     # mid-range guess, not a ceiling: it covers the 12-40 MP parity set on average, but is
@@ -426,8 +426,7 @@ class ChunkedMultiPassProcessor:
             'decode_ahead_photos': 0,
             'decode_ahead_chunks': 0,
             'decode_ahead_redecoded': 0,
-            # BGR / gray planes rebuilt from the retained PIL image by the face and
-            # saliency passes (they are no longer kept for the whole chunk)
+            # BGR / gray planes the face and saliency passes build from the kept RGB array
             'rebuild_time': 0.0,
             'exif_batch_time': 0.0,
             'exif_wait_time': 0.0,
@@ -1261,10 +1260,9 @@ class ChunkedMultiPassProcessor:
 
     @staticmethod
     def _entry_bytes(data: Dict) -> int:
-        """Bytes a decoded photo's arrays hold: its image(s) plus the stored thumbnail."""
+        """Bytes a decoded photo holds: its pixels, the shrunk copies and the stored thumbnail."""
         total = 0
-        pil = data.get('pil')
-        for image in (pil, data.get('bounded') if data.get('bounded') is not pil else None):
+        for image in (data.get('pixels'), data.get('bounded'), data.get('composition_input')):
             if image is None:
                 continue
             nbytes = getattr(image, 'nbytes', None)
@@ -1556,10 +1554,11 @@ class ChunkedMultiPassProcessor:
         - Perceptual hash computation
         - The shared LANCZOS-1024 image (``'bounded'``) the pyiqa models and Q-ReAlign
           preprocess to anyway, when the pass plan contains one of them
+        - SAMP-Net's 224 px input (``'composition_input'``), when the plan contains it
 
-        The returned entries keep the PIL image but neither the BGR array nor the gray
-        plane (``RETAINED_BYTES_PER_PX``): the face and saliency passes rebuild them from
-        ``'pil'`` with ``pil_to_bgr`` / ``bgr_to_gray``, so no pass may mutate ``'pil'``.
+        The returned entries keep the photo as one RGB array (``'pixels'``, a
+        ``PhotoPixels``; ``RETAINED_BYTES_PER_PX``). A pass that needs the BGR array, the
+        gray plane or a Pillow image builds it from there for one photo at a time.
 
         A composition error fails that one photo (``on_error(path, 'composition', exc)``)
         and the chunk carries on.
@@ -1599,6 +1598,7 @@ class ChunkedMultiPassProcessor:
         exposure_settings = self.scorer.config.get_exposure_settings()
         mono_settings = self.scorer.config.get_monochrome_settings()
         need_bounded = self._needs_bounded_image()
+        need_composition_input = self._needs_composition_input()
         need_composition = not self.restricted
         # A restricted (--pass) run saves through save_photos_partial, which makes a
         # thumbnail only for a file that is new to the database: it must not pay for one.
@@ -1703,22 +1703,18 @@ class ChunkedMultiPassProcessor:
                 except Exception as e:
                     raise _CompositionError(e) from e
 
-            # Composition was the last reader of the gray plane. Nothing keeps the BGR
-            # array or the gray plane for the chunk: the passes that need them rebuild
-            # them from ``pil`` (a pure function of it), the cache keeps only the
+            # Composition was the last reader of the gray plane. The cache keeps only the
             # Laplacian variance the face pass reads.
             cache.gray = None
 
             # The image the pyiqa models and Q-ReAlign would each resize to themselves.
-            # A degenerate aspect (20000x1) cannot be resized; each consumer then gets
-            # the full image and fails or succeeds exactly as before.
-            bounded = None
-            if need_bounded:
-                try:
-                    bounded = bound_to_inference_size(pil_img)
-                except Exception as e:
-                    note_error(e)
-                    logger.debug("Could not bound %s to the inference size: %s", path, e)
+            # A photo within the bound comes back as it is: the entry then holds none, and
+            # its consumers read the kept pixels.
+            bounded = self._shrunk(bound_to_inference_size, pil_img, path) if need_bounded else None
+            if bounded is pil_img:
+                bounded = None
+            composition_input = (
+                self._shrunk(shrink_for_composition, pil_img, path) if need_composition_input else None)
 
             # Form facet + Matsuda color harmony (CPU, fixed 512px working size)
             form_data = compute_form_metrics(pil_img)
@@ -1726,14 +1722,16 @@ class ChunkedMultiPassProcessor:
             # Compute perceptual hash
             phash = str(imagehash.phash(pil_img))
 
+            info, pil_img = pil_img.info, None  # the Pillow image goes before its replacement comes
             entry = {
-                'pil': pil_img,
+                'pixels': PhotoPixels.from_bgr(img_cv, info),
                 'thumbnail': thumbnail,
                 'path': path,
                 'width': img_w,
                 'height': img_h,
                 'cache': cache,
                 'bounded': bounded,
+                'composition_input': composition_input,
                 'composition': composition,
                 # EXIF data
                 'exif': exif_data,
@@ -1851,11 +1849,28 @@ class ChunkedMultiPassProcessor:
                     return True
         return False
 
+    def _needs_composition_input(self) -> bool:
+        """Whether SAMP-Net is in the plan (None plan: yes)."""
+        return self.pass_groups is None or any('samp_net' in group for group in self.pass_groups)
+
+    @staticmethod
+    def _shrunk(shrink: Callable[[Any], Any], pil_img: Any, path: str) -> Any:
+        """``shrink(pil_img)``, or None when it fails: the pass then takes the full photo.
+
+        A degenerate aspect (20000x1) cannot be bounded.
+        """
+        try:
+            return shrink(pil_img)
+        except Exception as e:
+            note_error(e)
+            logger.debug("Could not shrink %s: %s", path, e)
+            return None
+
     @staticmethod
     def _bounded_or_full(img_data: Dict) -> Any:
-        """The shared bounded image, or the full-resolution one when none was stored."""
+        """The shared bounded image, or the kept pixels when none was stored."""
         bounded = img_data.get('bounded')
-        return bounded if bounded is not None else img_data['pil']
+        return bounded if bounded is not None else img_data['pixels']
 
     def _run_model_pass(self, model_name: str, model: Any,
                         images: Dict[str, Dict], results: Dict[str, Dict]):
@@ -1892,18 +1907,22 @@ class ChunkedMultiPassProcessor:
         backend = model_dict.get('backend', 'open_clip')
         device = self.model_manager.device
 
-        pil_imgs = [img['pil'] for img in images.values()]
+        photos = [img['pixels'] for img in images.values()]
         paths = list(images.keys())
 
         with torch.no_grad():
             if backend == 'transformers':
-                inputs = preprocess(images=pil_imgs, return_tensors="pt", padding=True)
-                inputs = {k: v.to(device) for k, v in inputs.items()}
+                # One photo per call, so that only one full-size Pillow image (made for a transparent
+                # colour) exists at a time. SigLIP 2's processor works photo by photo anyway.
+                rows = [preprocess(images=[as_processor_image(photo)], return_tensors="pt", padding=True)
+                        for photo in photos]
+                inputs = {k: torch.cat([row[k] for row in rows]).to(device) for k in rows[0]}
+                del rows
                 features = clip_model.get_image_features(**inputs)
                 if not isinstance(features, torch.Tensor):
                     features = features.pooler_output
             else:
-                inputs = torch.stack([preprocess(img) for img in pil_imgs]).to(device)
+                inputs = torch.stack([preprocess(as_pil(photo)) for photo in photos]).to(device)
                 if device == 'cuda' and next(clip_model.parameters()).dtype == torch.float16:
                     inputs = inputs.half()
                 features = clip_model.encode_image(inputs)
@@ -1992,9 +2011,8 @@ class ChunkedMultiPassProcessor:
 
         for path in paths:
             try:
-                # SAMP-Net's preprocess takes the PIL image and builds the tensor the BGR
-                # route gave (torch.equal, tests/test_scan_retained_bytes.py).
-                result = scorer.score(images[path]['pil'])
+                small = images[path].get('composition_input')
+                result = scorer.score(small if small is not None else as_pil(images[path]['pixels']))
                 results[path]['comp_score'] = result.get('comp_score', 5.0)
                 results[path]['composition_pattern'] = result.get('pattern', 'unknown')
             except Exception as e:
@@ -2011,11 +2029,10 @@ class ChunkedMultiPassProcessor:
         """
         for path, img_data in images.items():
             try:
-                # One BGR array at a time (6 B/px transient for ONE photo), dropped below
-                # before the next is built; a rebuild failure is a face failure like an
-                # analyzer failure.
+                # One BGR array at a time, dropped below before the next is built; a rebuild
+                # failure is a face failure like an analyzer failure.
                 rebuild_start = time.perf_counter()
-                img_cv = pil_to_bgr(img_data['pil'])
+                img_cv = img_data['pixels'].bgr()
                 self.metrics['rebuild_time'] += time.perf_counter() - rebuild_start
                 face_res = face_analyzer.analyze_faces(img_cv)
 
@@ -2079,12 +2096,12 @@ class ChunkedMultiPassProcessor:
         from utils import get_tag_params, tags_to_string
 
         _, max_tags = get_tag_params(self.scorer.config)
-        pil_imgs = [img['pil'] for img in images.values()]
+        photos = [img['pixels'] for img in images.values()]
         paths = list(images.keys())
         tagger.ahead_gate = self._ahead_gate
 
         try:
-            tags_list = tagger.tag_batch(pil_imgs, max_tags=max_tags)
+            tags_list = tagger.tag_batch(photos, max_tags=max_tags)
             for i, path in enumerate(paths):
                 results[path]['tags'] = tags_to_string(tags_list[i])
             return
@@ -2098,9 +2115,9 @@ class ChunkedMultiPassProcessor:
         # save, instead of being scored on an empty tag feature space -- and the
         # rest of the chunk is not lost with it, on every --retry-failed again.
         failures = {}
-        for pil, path in zip(pil_imgs, paths):
+        for photo, path in zip(photos, paths):
             try:
-                results[path]['tags'] = tags_to_string(tagger.tag_batch([pil], max_tags=max_tags)[0])
+                results[path]['tags'] = tags_to_string(tagger.tag_batch([photo], max_tags=max_tags)[0])
             except Exception as e:
                 licensing.reraise_if_refused()
                 note_error(e)
@@ -2118,15 +2135,15 @@ class ChunkedMultiPassProcessor:
 
     def _pass_saliency(self, scorer: Any, images: Dict, results: Dict):
         """BiRefNet saliency pass: subject saliency detection and derived metrics."""
-        pil_imgs = [img['pil'] for img in images.values()]
+        photos = [img['pixels'] for img in images.values()]
         # Zero-argument rebuilders, not arrays: the scorer calls one just before it scores
         # that photo and drops the gray plane right after, so no chunk-wide plane exists.
-        rebuilders = [functools.partial(self._rebuild_gray, pil) for pil in pil_imgs]
+        rebuilders = [functools.partial(self._rebuild_gray, photo) for photo in photos]
         paths = list(images.keys())
         scorer.ahead_gate = self._ahead_gate
 
         try:
-            scores = scorer.score_batch(pil_imgs, rebuilders)
+            scores = scorer.score_batch(photos, rebuilders)
 
             for i, path in enumerate(paths):
                 if all(scores[i].get(key) is None for key in SALIENCY_PASS_COLUMNS - {'subject_bbox'}):
@@ -2148,14 +2165,10 @@ class ChunkedMultiPassProcessor:
                 if self.on_error:
                     self.on_error(path, 'saliency', e)
 
-    def _rebuild_gray(self, pil_img):
-        """The gray plane ``ImageCache`` used to hold, rebuilt from the retained PIL image.
-
-        ``bgr_to_gray(pil_to_bgr(pil))`` is the exact chain the load path ran; a direct
-        RGB2GRAY would round some pixels differently.
-        """
+    def _rebuild_gray(self, photo: PhotoPixels):
+        """The gray plane of a kept photo, timed."""
         start = time.perf_counter()
-        gray = bgr_to_gray(pil_to_bgr(pil_img))
+        gray = photo.gray()
         self.metrics['rebuild_time'] += time.perf_counter() - start
         return gray
 
@@ -2186,12 +2199,13 @@ class ChunkedMultiPassProcessor:
         tasks = ('aesthetic', 'quality') if primary else ('aesthetic',)
 
         for path in paths:
-            pil = self._bounded_or_full(images[path])
             try:
+                # as_pil in the call: a variable would keep this copy while the next one is built
+                photo = self._bounded_or_full(images[path])
                 if quality_only:
-                    results[path]['quality_score'] = scorer.score(pil, 'quality')
+                    results[path]['quality_score'] = scorer.score(as_pil(photo), 'quality')
                     continue
-                scored = scorer.score_tasks(pil, tasks)
+                scored = scorer.score_tasks(as_pil(photo), tasks)
                 results[path]['qrealign_score'] = scored['aesthetic']
                 if primary:
                     results[path]['aesthetic'] = scored['aesthetic']
@@ -2222,14 +2236,14 @@ class ChunkedMultiPassProcessor:
         re-raised for a primary one so ``_process_chunk`` marks the chunk retryable.
         """
         if model_name in self.FULL_RES_IQA_MODELS:
-            pil_imgs = [img['pil'] for img in images.values()]
+            photos = [img['pixels'] for img in images.values()]
         else:
-            pil_imgs = [self._bounded_or_full(img) for img in images.values()]
+            photos = [self._bounded_or_full(img) for img in images.values()]
         paths = list(images.keys())
         supplementary = model_name in self.PYIQA_COLUMN_MAP
 
         try:
-            scores = scorer.score_batch(pil_imgs)
+            scores = scorer.score_batch(photos)
 
             for i, path in enumerate(paths):
                 score = scores[i]
@@ -2317,7 +2331,7 @@ class ChunkedMultiPassProcessor:
             # passes, so it is rebuilt only for a photo that has a face to judge.
             face_details = data.get('face_details')
             is_silhouette = detect_silhouette(
-                self._rebuild_gray(img_data['pil']) if face_details else None, face_details
+                self._rebuild_gray(img_data['pixels']) if face_details else None, face_details
             )
             data['is_silhouette'] = is_silhouette
 
@@ -2566,7 +2580,7 @@ class ChunkedMultiPassProcessor:
                 'face_details': face_details,
             }
             res.update(computed)
-            batch.append((res, img_data['pil'], tuple(sorted(computed.keys()))))
+            batch.append((res, img_data['pixels'], tuple(sorted(computed.keys()))))
 
         if batch:
             self.scorer.save_photos_partial(batch, refresh_faces)

@@ -14,6 +14,9 @@ MAX_INFERENCE_SIZE = 1024
 # ("Short side is less than 224", pyiqa/archs/liqe_arch.py).
 LIQE_MIN_SHORT_SIDE = 224
 
+# (height, width) of SAMP-Net's input.
+COMPOSITION_INPUT_SIZE = (224, 224)
+
 
 def bounded_size(w, h, max_side):
     """Target (w, h) after the long-edge bound; unchanged if within it."""
@@ -53,3 +56,14 @@ def bound_to_inference_size(img):
     if (w, h) == img.size:
         return img
     return img.resize((w, h), Image.Resampling.LANCZOS)
+
+
+def shrink_for_composition(img):
+    """The photo at SAMP-Net's input size, as the scorer's own transform makes it.
+
+    That transform only copies an image that already has this size, so the scorer gets the same
+    tensor from the small image as from the full one.
+    """
+    from PIL import Image
+    height, width = COMPOSITION_INPUT_SIZE
+    return img.resize((width, height), Image.Resampling.BILINEAR)

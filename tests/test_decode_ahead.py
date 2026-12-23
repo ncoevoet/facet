@@ -45,7 +45,7 @@ def _paths(n):
 
 
 def _entry(path):
-    return _Img(pil=None, width=1000, height=500, path=path, thumbnail=path.encode())
+    return _Img(pixels=None, width=1000, height=500, path=path, thumbnail=path.encode())
 
 
 class _Run:
@@ -72,7 +72,7 @@ class _Run:
         self.fail_error = 'failed to load image'   # what the loader reports for a failed photo
         self.raise_in_ahead = None
         self.raw_decode = None    # path -> runs the real RAW timeout path for a failing photo
-        self.size_of = None       # path -> (w, h): the photo then carries a real PIL image
+        self.size_of = None       # path -> (w, h): the photo then carries real pixels
         self._seen = set()
         self.live = weakref.WeakSet()
         self.max_live = 0
@@ -121,9 +121,12 @@ class _Run:
             out[path] = _entry(path)
             out[path]['exif'] = None if defer_exif else {}
             if self.size_of is not None:
-                from PIL import Image
+                import numpy as np
+
+                from utils.photo_pixels import PhotoPixels
                 width, height = self.size_of(path)
-                out[path].update(pil=Image.new('RGB', (width, height)), width=width, height=height)
+                out[path].update(pixels=PhotoPixels(np.zeros((height, width, 3), np.uint8)),
+                                 width=width, height=height)
             self.live.add(out[path])
             if on_decoded is not None:
                 on_decoded(out[path])
@@ -591,7 +594,7 @@ class TestAutoTuneUnchanged:
                     high=85):
         """A scan whose host reading is base + the bytes of every live photo, as a host's is.
 
-        The photos carry real PIL images of ``size_of(path)``; ``high`` is the shrink limit
+        The photos carry real pixels of ``size_of(path)``; ``high`` is the shrink limit
         (``low`` is high - 20). Every pass reads the monitor once, the ahead decode finished.
         """
         run = _Run(monkeypatch, chunk=chunk, ahead=ahead, tuning=True, workers=1)
@@ -607,7 +610,7 @@ class TestAutoTuneUnchanged:
         def reading():
             gc.collect()
             used = int(base_pct / 100 * total) + sum(
-                e['width'] * e['height'] * 4 + len(e['thumbnail']) for e in list(run.live))
+                e['width'] * e['height'] * 3 + len(e['thumbnail']) for e in list(run.live))
             return EffectiveMemory(total, used, total - used, 100.0 * used / total)
 
         monkeypatch.setattr('processing.resource_monitor.effective_memory', reading)
@@ -631,7 +634,7 @@ class TestAutoTuneUnchanged:
         def scan(ahead):
             return self._tuned_scan(
                 monkeypatch, ahead, size_of=lambda p: (100, 100) if int(p[3:-4]) < 150 else (400, 300),
-                total=120 * 360_000, base_pct=56.0, n=600, chunk=16, max_chunk=200)
+                total=120 * 270_000, base_pct=56.0, n=600, chunk=16, max_chunk=200)
 
         off, sizes_off, adj_off = scan(False)
         on, sizes_on, adj_on = scan(True)
@@ -644,7 +647,7 @@ class TestAutoTuneUnchanged:
         def scan(ahead):
             return self._tuned_scan(
                 monkeypatch, ahead, size_of=lambda p: (100, 100) if int(p[3:-4]) < 32 else (400, 300),
-                total=55 * 480_000, base_pct=15.0, n=64, chunk=16, max_chunk=16, high=45)
+                total=55 * 360_000, base_pct=15.0, n=64, chunk=16, max_chunk=16, high=45)
 
         off, sizes_off, adj_off = scan(False)
         on, sizes_on, adj_on = scan(True)
@@ -990,12 +993,17 @@ class TestReview3:
         assert run.proc.metrics['decode_ahead_submitted'] == len(run.submits[0]) < 3
         run.proc._wait_ahead(run.proc._ahead['future'])
 
-    def test_entry_bytes_count_a_pillow_rgb_pixel_as_four_bytes_and_a_shared_image_once(self):
+    def test_entry_bytes_count_three_bytes_per_kept_pixel_and_four_per_pillow_rgb_pixel(self):
+        import numpy as np
         from PIL import Image
-        img = Image.new('RGB', (100, 50))
+        from utils.photo_pixels import PhotoPixels
+        pixels = PhotoPixels(np.zeros((50, 100, 3), np.uint8))
+        small = Image.new('RGB', (10, 10))
         entry = ChunkedMultiPassProcessor._entry_bytes
-        assert entry({'pil': img, 'bounded': img, 'thumbnail': b'xy'}) == 100 * 50 * 4 + 2
-        assert entry({'pil': img, 'bounded': Image.new('L', (10, 10))}) == 100 * 50 * 4 + 100
+        assert entry({'pixels': pixels, 'bounded': None, 'thumbnail': b'xy'}) == 100 * 50 * 3 + 2
+        assert entry({'pixels': pixels, 'bounded': small}) == 100 * 50 * 3 + 400
+        assert entry({'pixels': pixels, 'composition_input': small}) == 100 * 50 * 3 + 400
+        assert entry({'pixels': None, 'bounded': Image.new('L', (10, 10))}) == 100
 
     def test_chunks_tool_keeps_the_scan_threads_events_inside_an_ahead_span(self, tmp_path):
         import importlib.util

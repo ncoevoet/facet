@@ -57,7 +57,7 @@ class _RaisingScorer:
 def _run_pass(model_name, scores):
     # _pass_pyiqa only needs the class-level PYIQA_COLUMN_MAP, so bypass __init__.
     proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
-    images = {f"p{i}.jpg": {"pil": object()} for i in range(len(scores))}
+    images = {f"p{i}.jpg": {"pixels": object()} for i in range(len(scores))}
     results = {path: {} for path in images}
     proc._pass_pyiqa(_StubScorer(scores), model_name, images, results)
     return results
@@ -69,7 +69,7 @@ def _run_with_errors(model_name, scores, with_callback=True):
     calls = []
     if with_callback:
         proc.on_error = lambda path, stage, msg: calls.append((path, stage, msg))
-    images = {f"p{i}.jpg": {"pil": object()} for i in range(len(scores))}
+    images = {f"p{i}.jpg": {"pixels": object()} for i in range(len(scores))}
     results = {path: {} for path in images}
     proc._pass_pyiqa(_StubScorer(scores), model_name, images, results)
     return results, calls
@@ -159,7 +159,7 @@ class TestScoreBatchExceptions:
     @staticmethod
     def _run(model_name):
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
-        images = {"p0.jpg": {"pil": object()}}
+        images = {"p0.jpg": {"pixels": object()}}
         results = {"p0.jpg": {}}
         proc._pass_pyiqa(_RaisingScorer(), model_name, images, results)
         return results

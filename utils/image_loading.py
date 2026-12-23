@@ -1622,11 +1622,10 @@ def thumbnail_source(photo_path, decoded_img):
 
 
 def pil_to_bgr(pil_img):
-    """RGB PIL image -> OpenCV BGR array.
+    """RGB PIL image -> OpenCV BGR array, as ``load_image_from_path`` returns it.
 
-    The one expression that builds the BGR plane: ``load_image_from_path`` calls it
-    at decode time and every later rebuild from a retained PIL image must call it
-    too, so the two cannot drift apart.
+    A scan rebuilds this plane from the pixels it kept with ``PhotoPixels.bgr`` instead;
+    ``tests/test_photo_pixels.py`` checks that both give the same array.
     """
     cv2 = _ensure_cv2()
     return cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)

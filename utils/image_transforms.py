@@ -86,7 +86,7 @@ def generate_photo_thumbnail(pil_img, size=640, quality=80):
     # the full-resolution copy: `thumbnail()` mutates in place, so it cannot run on
     # the original, but the final size it computes can be reproduced and `resize()`
     # (which is what `thumbnail()` calls, with the same `reducing_gap`) returns a new
-    # image. `pil_img` itself is never modified (the scan retains it for later passes).
+    # image. `pil_img` itself is never modified (the scan still computes metrics from it).
     final = _fitted_size(pil_img.width, pil_img.height, size)
     if final is None or final == pil_img.size:
         thumb = pil_img

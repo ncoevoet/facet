@@ -42,7 +42,7 @@ def _saliency_row(db, path):
 
 def _run_pass(proc, path, scores):
     results = {path: {}}
-    proc._pass_saliency(_Scorer(scores), {path: {'pil': Image.new('RGB', (8, 8))}}, results)
+    proc._pass_saliency(_Scorer(scores), {path: {'pixels': Image.new('RGB', (8, 8))}}, results)
     return results
 
 

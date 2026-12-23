@@ -166,7 +166,7 @@ def test_pass_pyiqa_writes_dedicated_extended_column():
         def score_batch(self, imgs):
             return [7.5 for _ in imgs]
 
-    images = {"/p.jpg": {"pil": object()}}
+    images = {"/p.jpg": {"pixels": object()}}
     results = {"/p.jpg": {}}
     proc._pass_pyiqa(_Scorer(), "deqa", images, results)
     assert results["/p.jpg"]["deqa_score"] == 7.5

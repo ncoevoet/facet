@@ -1290,7 +1290,7 @@ def test_clip_features_match_the_production_pass_clip():
                                      _scan_clip_tagger=lambda md, dev: None)
         paths = [f"p{k}" for k in range(3)]
         results = {p: {} for p in paths}
-        ChunkedMultiPassProcessor._pass_clip(stub, model_dict, {p: {"pil": im} for p, im in zip(paths, imgs)}, results)
+        ChunkedMultiPassProcessor._pass_clip(stub, model_dict, {p: {"pixels": im} for p, im in zip(paths, imgs)}, results)
         want = np.stack([np.frombuffer(results[p]["clip_embedding"], dtype=np.float32) for p in paths])
         runner = mc.ClipRunner(mc.TIERS["cpu"], "clip_mlp", "cpu")
         runner.clip = model_dict

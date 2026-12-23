@@ -10,7 +10,6 @@ them from the save.
 
 import numpy as np
 import pytest
-from PIL import Image
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("cv2")
@@ -20,6 +19,7 @@ from config_resolve import defaults_path  # noqa: E402
 from db.schema import init_database  # noqa: E402
 from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
 from processing.scan_state import ScanRun, get_failed_paths  # noqa: E402
+from utils.photo_pixels import PhotoPixels  # noqa: E402
 
 
 class _StubModelManager:
@@ -56,7 +56,7 @@ class _StubScorer:
 def _img_data():
     arr = np.zeros((64, 64, 3), dtype=np.uint8)
     return {
-        "pil": Image.fromarray(arr), "height": 64, "width": 64,
+        "pixels": PhotoPixels(arr), "height": 64, "width": 64,
         "phash": "0" * 16, "exif": {}, "sharpness": {}, "color": {},
         "histogram": {}, "mono": {}, "dynamic_range": {}, "noise": {},
         "contrast": {}, "form": {}, "cache": None, "thumbnail": b"thumb",
@@ -277,14 +277,14 @@ def test_vlm_tagger_one_bad_photo_fails_only_that_photo(tmp_path, monkeypatch):
 
     paths = [str(tmp_path / n) for n in ("a.jpg", "bad.jpg", "c.jpg")]
     images = {x: _img_data() for x in paths}
-    bad_pil = images[paths[1]]["pil"]
+    bad_photo = images[paths[1]]["pixels"]
     monkeypatch.setattr(proc, "_load_images", lambda p: images)
 
     class _Tagger:
-        def tag_batch(self, pil_imgs, max_tags=None):
-            if any(img is bad_pil for img in pil_imgs):
+        def tag_batch(self, photos, max_tags=None):
+            if any(photo is bad_photo for photo in photos):
                 raise ValueError("image rejected by the processor")
-            return [["dog"] for _ in pil_imgs]
+            return [["dog"] for _ in photos]
 
     def fake_pass(model_name, model, imgs, results):
         if model_name == "vlm_tagger":

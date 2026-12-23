@@ -312,11 +312,12 @@ class TestMultiPassSite:
 
     @staticmethod
     def _images(path, dark_face):
-        pil = Image.fromarray(_site_image(dark_face))
+        from utils.photo_pixels import PhotoPixels
+        pixels = PhotoPixels(_site_image(dark_face))
         return {path: {'height': SITE_SIZE, 'width': SITE_SIZE, 'sharpness': {}, 'color': {},
                        'histogram': {}, 'mono': {}, 'noise': {}, 'contrast': {}, 'form': {}, 'exif': {},
-                       'pil': pil, 'composition': {'score': 5.0, 'power_point_score': 5.0,
-                                                   'leading_lines_score': 0}}}
+                       'pixels': pixels, 'composition': {'score': 5.0, 'power_point_score': 5.0,
+                                                         'leading_lines_score': 0}}}
 
     def test_a_failed_face_pass_leaves_face_details_none_and_the_flag_zero(self, processor, tmp_path):
         path = str((tmp_path / 'a.jpg').resolve())

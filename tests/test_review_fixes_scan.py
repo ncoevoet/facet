@@ -95,12 +95,12 @@ class TestFaceWeightsLoadFailure:
             assert res[key] is None, key
 
     def test_multi_pass_face_pass_stores_null_for_unknown_faces(self):
-        from PIL import Image
+        from utils.photo_pixels import PhotoPixels
         analyzer = PermissiveFaceAnalyzer()
         analyzer.available = False
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
         proc.metrics = {'rebuild_time': 0.0, 'photos_saved': 0}
-        images = {'p.jpg': {'pil': Image.fromarray(np.full((8, 8, 3), 9, dtype=np.uint8)),
+        images = {'p.jpg': {'pixels': PhotoPixels(np.full((8, 8, 3), 9, dtype=np.uint8)),
                             'height': 8, 'width': 8, 'cache': None}}
         results = {'p.jpg': {}}
         proc._run_model_pass('faces_permissive', analyzer, images, results)
@@ -239,7 +239,7 @@ class TestQualityPrimacy:
         scorer = SimpleNamespace(
             score_tasks=lambda pil, tasks: {'aesthetic': 6.5, 'quality': 7.5},
             score=lambda pil, task: 7.5)
-        images = {'a.jpg': {'pil': object()}}
+        images = {'a.jpg': {'pixels': object()}}
         results = {'a.jpg': {}}
         proc._pass_qrealign(scorer, 'qrealign', images, results)
         assert results['a.jpg']['aesthetic'] == 6.5

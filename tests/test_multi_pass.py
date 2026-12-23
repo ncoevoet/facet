@@ -557,23 +557,19 @@ class TestInsightFacePassUsesTheModelItIsGiven:
 
     def test_the_passed_analyzer_is_the_one_that_runs(self):
         import numpy as np
-        from PIL import Image
-        from utils.image_loading import pil_to_bgr
+        from utils.photo_pixels import PhotoPixels
 
         proc = self._processor()
         analyzer = _RecordingAnalyzer('from-the-manager')
-        # The pass rebuilds the BGR array from the retained PIL image (no 'cv' is kept),
-        # so the analyzer is shown an array, not a stored object: it must equal the one
-        # the loader used to retain.
-        pil = Image.fromarray(np.arange(100 * 100 * 3, dtype=np.uint8).reshape(100, 100, 3))
-        images = {'/p.jpg': {'pil': pil, 'height': 100, 'width': 100, 'cache': None}}
+        # The pass builds the BGR array from the kept RGB one (no 'cv' is kept).
+        rgb = np.arange(100 * 100 * 3, dtype=np.uint8).reshape(100, 100, 3)
+        images = {'/p.jpg': {'pixels': PhotoPixels(rgb), 'height': 100, 'width': 100, 'cache': None}}
         results = {'/p.jpg': {}}
 
         proc._pass_insightface(analyzer, images, results)
 
         assert len(analyzer.seen) == 1
-        assert np.array_equal(analyzer.seen[0], pil_to_bgr(pil))
-        assert np.array_equal(analyzer.seen[0], np.array(pil)[:, :, ::-1])
+        assert np.array_equal(analyzer.seen[0], rgb[:, :, ::-1])
         assert results['/p.jpg']['face_details'] == [{'analyzer': 'from-the-manager'}]
         assert results['/p.jpg']['face_count'] == 1
 
@@ -728,7 +724,7 @@ class TestLoadImagesFreesHsv:
         assert len(images) == 1  # a silent per-photo load failure must not pass
         for entry in images.values():
             assert entry['cache'].hsv is None and entry['cache'].hue_sat_histogram is None
-            # Neither plane is retained for the chunk (the passes rebuild them from 'pil').
+            # Neither plane is retained for the chunk (the passes build them from 'pixels').
             assert entry['cache'].gray is None
             assert 'cv' not in entry
 

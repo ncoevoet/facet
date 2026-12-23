@@ -104,7 +104,7 @@ def _processor(facet, pass_groups, restricted=True):
 
 
 def _images(path):
-    return {path: {'pil': _IMG, 'width': 64, 'height': 64, 'exif': {}, 'phash': 'seedhash',
+    return {path: {'pixels': _IMG, 'width': 64, 'height': 64, 'exif': {}, 'phash': 'seedhash',
                   'thumbnail': b'thumb'}}
 
 

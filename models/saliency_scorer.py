@@ -15,6 +15,7 @@ import threading
 import numpy as np
 from typing import Optional
 
+from utils.photo_pixels import as_pil
 from utils.prepare_ahead import PrepareAhead, note_error
 from utils.system_memory import BYTES_PER_GB
 
@@ -356,7 +357,7 @@ class SaliencyScorer:
 
     def _prepare_chunk(self, chunk):
         """The model input of ``chunk``, on the CPU; may run on the preparation worker."""
-        return torch.stack([self.transform(img) for img in chunk])
+        return torch.stack([self.transform(as_pil(img)) for img in chunk])
 
     def _forward(self, take):
         """One forward pass over the batch ``take()`` gives: a 0..1 subject map per image, at the model's resolution.
@@ -662,12 +663,12 @@ class SaliencyScorer:
         """Score a list of images, one forward sub-batch at a time.
 
         Args:
-            pil_images: List of PIL Images
+            pil_images: List of ``PhotoPixels`` or PIL images
             cv_images: One entry per image: an OpenCV BGR array, a 2-D gray plane, or a
                 zero-argument callable returning either. A callable is invoked only when
                 that image has a mask, immediately before it is scored, and its result is
-                dropped right after, so a caller that rebuilds the plane from the retained
-                PIL image never holds more than one at a time.
+                dropped right after, so a caller that rebuilds the plane from the kept
+                pixels never holds more than one at a time.
 
         Masks are scored as each sub-batch arrives and released before the next forward
         pass, so at most one sub-batch of masks is alive.

@@ -162,6 +162,7 @@ from utils import (
     load_image_from_path, thumbnail_source,
 )
 from utils.image_transforms import generate_photo_thumbnail
+from utils.photo_pixels import as_pil
 
 # Lazy imports for image processing modules
 cv2: Any = None
@@ -3141,7 +3142,8 @@ class Facet:
     def save_photos_partial(self, batch, refresh_faces):
         """Persist a restricted single-pass chunk, updating only its own columns.
 
-        ``batch`` is a list of ``(res, pil_img, computed_columns)`` where
+        ``batch`` is a list of ``(res, photo, computed_columns)`` (``photo`` a
+        ``PhotoPixels`` or a Pillow image) where
         ``computed_columns`` names the DB columns the executed pass produced.
         Only those columns are written on an existing row. A thumbnail is
         generated only for a genuinely new file. ``refresh_faces`` gates the
@@ -3153,10 +3155,10 @@ class Facet:
 
         new_paths = self.filter_unscanned_paths([res['path'] for res, _, _ in batch])
         new_thumbnails = []
-        for res, pil_img, _ in batch:
+        for res, photo, _ in batch:
             if res['path'] in new_paths:
                 new_thumbnails.append((res['path'], generate_photo_thumbnail(
-                    thumbnail_source(res['path'], pil_img))))
+                    as_pil(thumbnail_source(res['path'], photo)))))
 
         face_records = []
         if refresh_faces:

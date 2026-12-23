@@ -28,6 +28,7 @@ from models.weights import (
     download_weights,
     resolve_models_path,
 )
+from utils.image_bounds import COMPOSITION_INPUT_SIZE
 
 logger = logging.getLogger("facet.samp_net")
 
@@ -878,7 +879,7 @@ class SAMPNetScorer:
 
         # Image preprocessing (224x224 for SAMP-Net)
         self.transform = transforms.Compose([
-            transforms.Resize((224, 224)),
+            transforms.Resize(COMPOSITION_INPUT_SIZE),
             transforms.ToTensor(),
             transforms.Normalize(
                 mean=[0.485, 0.456, 0.406],
