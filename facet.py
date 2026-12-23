@@ -1875,6 +1875,39 @@ def _clear_found_file_state(db_path, found_paths, dry_run):
             conn.commit()
 
 
+def _recorded_root(path):
+    """The real path of a scan root, or the path as given when a dead share cannot be read."""
+    try:
+        return os.path.realpath(str(path))
+    except OSError:
+        return str(path)
+
+
+def _interrupted_message(args):
+    """The line for Ctrl+C during scoring: what is left, and which command does it.
+
+    Every sentence has to be true for the command that was stopped, so it follows
+    how ``_run_scan_pipeline`` builds the next worklist from the same options.
+    """
+    kept = "Interrupted: photos already saved are kept."
+    if args.ai_edit or args.retry_plan:
+        return kept
+    if args.retry_failed:
+        again = "Scan again with --retry-failed all: it tries every recorded failure again"
+    elif args.single_pass_name and (args.force or args.force_since):
+        again = "Scan again with the same options: the pass starts from the beginning"
+    elif args.force_since:
+        again = "Scan again with the same --force-since: it scores the photos that are left"
+    elif args.force and args.resume:
+        again = "Scan again with --force --resume: it skips only the photos scored by this run, not those scored before it"
+    elif args.force:
+        again = "Scan again with --force --resume: it scores the photos that are left"
+    else:
+        again = "Scan again: it scores the photos that are left"
+    return (f"{kept} The library-wide steps (bursts, sequences, tags, moments, junk, vectors) did not run. "
+            f"{again}, then runs these steps.")
+
+
 def _run_scan_pipeline(args, resumed_run, lifecycle):
     """Enumerate, score and post-process a scan, under the library lock.
 
@@ -1883,7 +1916,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     junk, the vec population) -- sits inside one held ``LibraryLock``.
     ``scan_run.finish('completed')`` fires before that tail, so a lock
     scoped to the scoring loop alone would leave those whole-library
-    writers racing a ``--recompute-average``.
+    writers racing a ``--recompute-average``. A scan that saves nothing runs
+    the tail alone when an earlier scan stopped before the end of it.
 
     ``main`` takes the lock before calling this, ahead of any directory
     enumeration, so a conflict costs nothing on a large library -- except for
@@ -1899,6 +1933,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # otherwise shows no phase at all for the several seconds they take.
     from processing.progress import emit_progress
     emit_progress('gather', force=True)
+
+    def report_progress(phase, *values, **options):
+        lifecycle.progress(phase)
+        emit_progress(phase, *values, **options)
+
     # The lock is already held here. Revalidate BEFORE constructing Facet:
     # its constructor initializes the schema and may load heavy models.
     retry_plan = None
@@ -1912,7 +1951,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             logger.error('%s', exc)
             raise SystemExit(USAGE_EXIT_CODE) from exc
 
-    from processing.scorer import Facet, process_bursts, process_single_photo
+    from processing.scorer import Facet, process_single_photo
     from processing.stage_timing import PhaseLedger
     from config import ScoringConfig
 
@@ -2065,20 +2104,31 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     logger.info("Found %d total, processing %d new files.", len(all_files), len(todo_list))
 
+    # Every root gone is not "nothing new": the library was never seen. A
+    # non-zero exit is what cron, wrapper scripts and --watch need to tell
+    # a dead mount from a clean, empty run.
+    # --retry-failed still walks the roots, but its worklist comes from
+    # scan_failures, so dead roots must not turn it into a failure.
+    if not todo_list and dead_roots and len(dead_roots) == len(args.photo_paths) and not args.retry_failed:
+        logger.error(
+            "Scan did not run: all %d scan root(s) are missing or unreadable: %s. "
+            "If these live on a network mount, check that it is mounted.",
+            len(dead_roots), ', '.join(str(r) for r in dead_roots))
+        raise SystemExit(SCAN_DID_NOT_RUN_EXIT_CODE)
+
+    from processing.scan_state import ScanRun, scan_in_progress
+    recorded_args = {
+        'directories': [_recorded_root(p) for p in args.photo_paths], 'force': args.force,
+    }
+    if retry_plan is not None:
+        recorded_args.update(retry_of=retry_plan['run_id'], finalization=retry_plan['finalization'])
+    elif args.ai_edit:
+        recorded_args['finalization'] = 'skip_library_passes'
+
     if not todo_list:
-        # Every root gone is not "nothing new": the library was never seen. A
-        # non-zero exit is what cron, wrapper scripts and --watch need to tell
-        # a dead mount from a clean, empty run.
-        # --retry-failed still walks the roots, but its worklist comes from
-        # scan_failures, so dead roots must not turn it into a failure.
-        if dead_roots and len(dead_roots) == len(args.photo_paths) and not args.retry_failed:
-            logger.error(
-                "Scan did not run: all %d scan root(s) are missing or unreadable: %s. "
-                "If these live on a network mount, check that it is mounted.",
-                len(dead_roots), ', '.join(str(r) for r in dead_roots))
-            raise SystemExit(SCAN_DID_NOT_RUN_EXIT_CODE)
         logger.info("No new files to process.")
-        emit_progress('done', extra={'saved': 0}, force=True)
+        if not _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+            emit_progress('done', extra={'saved': 0}, force=True)
         return True
 
     # Dry-run mode - score sample photos without saving to database
@@ -2140,12 +2190,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         configure_raw_decoding,
         configure_hdr_pq_tonemap_profile,
     )
-    from processing.scan_state import ScanRun, scan_in_progress
-    from processing.progress import emit_progress
-
-    def report_progress(phase, *values, **options):
-        lifecycle.progress(phase)
-        emit_progress(phase, *values, **options)
     _proc = scorer.config.get_processing_settings()
     configure_raw_decoding(
         concurrency=_proc.get('raw_decode_concurrency', 0),
@@ -2166,11 +2210,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         logger.warning("A scan appears to be running concurrently; starting a separate run.")
 
     route, scan_mode = _scan_route(args, single_pass)
-    recorded_args = {
-        'directories': [os.path.realpath(str(p)) for p in args.photo_paths], 'force': args.force,
-    }
-    if retry_plan is not None:
-        recorded_args.update(retry_of=retry_plan['run_id'], finalization=retry_plan['finalization'])
     scan_run = ScanRun.start(
         args.db, scan_mode,
         recorded_args,
@@ -2343,7 +2382,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 processor.process_files(todo_paths)
 
     except KeyboardInterrupt:
-        logger.info("Interrupted; skipping post-processing. Re-run to finalize.")
+        logger.info(_interrupted_message(args))
         scorer.commit()
         scan_run.finish('interrupted')
         return False
@@ -2370,8 +2409,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         if saved_nothing and not gpu_died:
             logger.error("Scan failed: saved 0 of %d photos (see the model load and pass "
                          "errors above, or `--retry-failed` after fixing them).", len(todo_list))
-            exit(SAVED_NOTHING_EXIT_CODE)
-        if retry_plan is not None:
+        elif retry_plan is not None:
             # Clear only this confirmed source run's old records. Preserve
             # failures in every other run, including the newly recorded retry.
             retried = {_resolved(f) for f in todo_list}
@@ -2402,6 +2440,14 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         fast_load.prefer_local_hub = False
         ledger.end('scoring')
 
+    if saved_nothing:
+        # A photo that fails every time is new to every scan: without this, the
+        # library-wide steps an earlier scan left undone would never run.
+        if _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+            lifecycle.finish('completed')
+            lifecycle.attach(None)  # The exit code below is this scan's, not the outcome of the steps.
+        exit(SAVED_NOTHING_EXIT_CODE)
+
     # 3. Finalization
     ledger.begin('finalize')
     scorer.commit()
@@ -2416,6 +2462,50 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                     'moment, junk and vector finalization were not run.')
         return True
 
+    return _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, report_progress, done_extra)
+
+
+def _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+    """Run the library-wide steps an earlier scan left undone; True when they ran.
+
+    For a scan that has nothing of its own to finish: no new files, or none it could save.
+    The steps get their own ``post-scan`` row, which ``lifecycle`` then follows.
+    """
+    from processing.scan_state import POST_SCAN_MODE, ScanRun, unfinished_post_scan_run, viewer_job_id
+    if args.dry_run or 'finalization' in recorded_args:
+        return False
+    current = lifecycle.run  # The scan that saved nothing; None without new files.
+    unfinished = unfinished_post_scan_run(args.db, current and current.run_id)
+    if not unfinished:
+        return False
+    if (unfinished['mode'] == POST_SCAN_MODE and unfinished['job_status'] != 'interrupted'
+            and not args.resume):
+        # One automatic attempt per unfinished scan: a step that fails every time
+        # must not fail every rescan (--watch gives up after three in a row).
+        logger.warning(
+            "The library-wide steps of an earlier scan are still not finished: run #%d tried again "
+            "and stopped in '%s'. Fix the cause shown in its log, then run this once: "
+            "facet.py <folders> --resume. A scan that saves new photos also runs them.",
+            unfinished['id'], unfinished['job_phase'])
+        return False
+    logger.info("Scan run #%d stopped in '%s' before its library-wide steps were done; running them now.",
+                unfinished['id'], unfinished['job_phase'])
+    if current:
+        lifecycle.finish('failed')
+    # The viewer looks a job up by its id, so only one row may carry it.
+    scan_run = ScanRun.start(args.db, POST_SCAN_MODE, recorded_args, 0, job_id=None if current else viewer_job_id())
+    lifecycle.attach(scan_run)
+    scan_run.finish('completed')
+    return _run_library_steps(args, scorer, [], 0, ledger, report_progress, None if current else {'saved': 0})
+
+
+def _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, report_progress, done_extra):
+    """The steps after scoring, over the whole library; ``todo_list`` is what this run scored.
+
+    It is empty when the run only finishes the steps an earlier scan left undone.
+    """
+    from processing.scorer import process_bursts
+
     # 3b. Caption newly scanned AI edits: the original's caption plus "AI: <note>".
     from db.ai_edits import apply_ai_edit_captions, join_ai_edits_to_original_sets
     with sqlite3.connect(scorer.db_path) as conn:
@@ -2427,7 +2517,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     if args.ai_edit:
         # The scanned files, resolved the way the scan stored them: a relative argument or a
         # folder would otherwise match no edit_path and place nothing.
-        scanned = [_resolved(f) for f in todo_list]
+        from utils.path_cache import cached_resolve
+        scanned = [cached_resolve(f) for f in todo_list]
         with sqlite3.connect(scorer.db_path) as conn:
             placed = join_ai_edits_to_original_sets(conn, scanned)
             conn.commit()

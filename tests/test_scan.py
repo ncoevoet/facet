@@ -2016,7 +2016,8 @@ class TestScanHoldsTheLibraryLock:
 
         wrapper_source = inspect.getsource(facet._run_scan)
         assert '_run_scan_pipeline(args, resumed_run, lifecycle)' in wrapper_source
-        scan_source = inspect.getsource(facet._run_scan_pipeline)
+        assert '_run_library_steps(' in inspect.getsource(facet._run_scan_pipeline)
+        scan_source = inspect.getsource(facet._run_library_steps)
         for tail_call in (
             "process_bursts(",
             "run_tagging(",
