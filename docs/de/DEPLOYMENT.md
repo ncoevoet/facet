@@ -185,7 +185,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Abhängigkeiten installieren (nur Viewer)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Leichtgewichtige Datenbank exportieren
@@ -240,10 +240,12 @@ Erstellen Sie zuerst den Angular-Client ([Erstellen des Angular-Clients](#erstel
 und synchronisieren Sie dann auf das NAS:
 
 ```bash
-rsync -avz \
-  viewer.py config_resolve.py database.py tagger.py \
-  photo_scores_viewer.db \
-  api/ client/dist/ config/ db/ i18n/ \
+rsync -avzR \
+  viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py \
+  library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py \
+  pyproject.toml photo_scores_viewer.db \
+  analyzers/ api/ client/dist/ comparison/ config/ db/ exiftool/ faces/ i18n/ models/ \
+  optimization/ plugins/ processing/ sync/ utils/ \
   admin@your-synology-ip:/volume1/facet/
 ```
 
@@ -361,20 +363,37 @@ veröffentlicht `latest` / `latest-cuda` / `latest-cuda-legacy` ausgehend von `m
 `REQUIREMENTS_LOCK` (`requirements.legacy.restricted.lock.txt` für das Legacy-Lock). Siehe
 [Installation](INSTALLATION.md#kommerzielle-installation-und-die-eingeschränkten-pakete).
 
-Für ein kleines Image nur mit Viewer (kein CUDA) bauen Sie ein schlankes. Jede `COPY`-Quelle muss von
-Git verfolgt werden, weshalb `scoring_config.json` nicht kopiert wird; ohne sie läuft der Container
-auf den Standardwerten in `config/`.
+Für ein kleines Image nur mit Viewer (kein CUDA) bauen Sie ein schlankes. `.dockerignore` hält
+`client/dist/` und `scoring_config.json` aus dem Build heraus: Die erste Stufe baut den Client,
+und der Container läuft auf den Standardwerten in `config/`.
 
 ```dockerfile
+FROM node:24.24.0-alpine AS client-build
+WORKDIR /app/client
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY client/ ./
+RUN npx ng build
+
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
-COPY viewer.py config_resolve.py database.py tagger.py ./
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
+COPY analyzers/ analyzers/
 COPY api/ api/
+COPY comparison/ comparison/
 COPY config/ config/
-COPY client/dist/ client/dist/
+COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser
 COPY db/ db/
+COPY exiftool/ exiftool/
+COPY faces/ faces/
 COPY i18n/ i18n/
+COPY models/ models/
+COPY optimization/ optimization/
+COPY plugins/ plugins/
+COPY processing/ processing/
+COPY sync/ sync/
+COPY utils/ utils/
 EXPOSE 5000
 CMD ["uvicorn", "api:create_app", "--factory", "--host", "0.0.0.0", "--port", "5000", "--workers", "4"]
 ```
@@ -580,7 +599,7 @@ Größen sind noch nicht gemessen.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 

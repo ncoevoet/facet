@@ -298,7 +298,7 @@ Configuration:
     face_group.add_argument('--refill-face-thumbnails-incremental', action='store_true',
                         help='Generate thumbnails only for faces missing them')
     face_group.add_argument('--refill-face-thumbnails-force', action='store_true',
-                        help='Clear and regenerate ALL face thumbnails from original images')
+                        help='Regenerate ALL face thumbnails from original images')
     face_group.add_argument('--recompute-blinks', action='store_true',
                         help='Recompute blink detection using stored landmarks (CPU only, fast)')
     face_group.add_argument('--recompute-eyes-expression', action='store_true',

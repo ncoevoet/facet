@@ -75,11 +75,11 @@ describe('FaceFallbackDirective', () => {
   it('does not write src again when the icon itself errors', async () => {
     await dispatch('error');
     const write = vi.spyOn(HTMLImageElement.prototype, 'src', 'set');
+    onTestFinished(() => { write.mockRestore(); });
 
     await dispatch('error');
 
     expect(write).not.toHaveBeenCalled();
-    write.mockRestore();
   });
 
   it('runs the template no extra time for pictures that load', async () => {

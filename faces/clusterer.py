@@ -17,7 +17,9 @@ from db.person_carry_over import (
     persist_named_snapshot, repair_preserved_representatives, replay_persisted_snapshot,
 )
 from db.person_centroids import recompute_person_centroid
-from utils import bytes_to_embedding, load_image_for_face_crop, crop_face_with_padding
+from utils import (
+    DEFAULT_FACE_THUMBNAIL_QUALITY, bytes_to_embedding, crop_face_with_padding, load_image_for_face_crop,
+)
 from faces.processor import FaceProcessor
 
 import logging
@@ -60,7 +62,7 @@ class FaceClusterer:
                  algorithm='boruvka_balltree', leaf_size=40, use_gpu='auto',
                  merge_threshold=0.6,
                  use_db_thumbnails=True,
-                 face_thumbnail_size=128, face_thumbnail_quality=80,
+                 face_thumbnail_size=128, face_thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY,
                  embedding_model=None):
         """
         Initialize the face clusterer.
@@ -78,7 +80,7 @@ class FaceClusterer:
             use_db_thumbnails: If True, use cached thumbnails from database instead of loading
                               original images when generating fallback thumbnails (faster for RAW/NFS)
             face_thumbnail_size: Size for face thumbnails (default 128)
-            face_thumbnail_quality: JPEG quality for face thumbnails (default 85)
+            face_thumbnail_quality: JPEG quality for face thumbnails (default 80)
             embedding_model: Recognition model whose embeddings are clustered
                             (default: the active model). Faces of any other model
                             are never loaded, compared or reassigned.
@@ -855,31 +857,24 @@ def refill_face_thumbnails(db_path, config, force=False):
     Args:
         db_path: Path to SQLite database
         config: ScoringConfig instance
-        force: If True, clear all thumbnails and regenerate all.
+        force: If True, regenerate all. A face whose photo cannot be read keeps its thumbnail.
                If False (default), only generate for faces missing thumbnails.
     """
     face_processing = config.get_face_processing_settings()
     thumbnail_size = face_processing.get('face_thumbnail_size', 128)
-    thumbnail_quality = face_processing.get('face_thumbnail_quality', 80)
+    thumbnail_quality = face_processing.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY)
     crop_padding = face_processing.get('crop_padding', 0.3)
     num_workers = face_processing.get('refill_workers', 4)
     batch_size = face_processing.get('refill_batch_size', 100)
 
     with get_connection(db_path, row_factory=False) as conn:
-        if force:
-            # Clear all existing thumbnails
-            cleared = conn.execute("UPDATE faces SET face_thumbnail = NULL").rowcount
-            conn.commit()
-            if cleared > 0:
-                logger.info("Cleared %s existing face thumbnails.", cleared)
-
         # Get faces with bbox data (all if force, only missing thumbnails otherwise)
         # Only ArcFace rows are expected to carry landmarks; an SFace row has none
         # by design and must not be re-queued on every refill because of it.
         arcface_sql, arcface_params = model_filter_sql(ARCFACE_MODEL)
         cursor = conn.execute("""
-            SELECT id, photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2
-            FROM faces
+            SELECT faces.id, faces.photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, photos.file_size
+            FROM faces LEFT JOIN photos ON photos.path = faces.photo_path
             WHERE bbox_x1 IS NOT NULL
             {}
         """.format("" if force else
@@ -951,7 +946,7 @@ def run_face_clustering(db_path, config, force=False, preserve_named_only=False)
         merge_threshold=cluster_settings['merge_threshold'],
         use_db_thumbnails=face_processing.get('use_db_thumbnails', True),
         face_thumbnail_size=face_processing.get('face_thumbnail_size', 128),
-        face_thumbnail_quality=face_processing.get('face_thumbnail_quality', 80)
+        face_thumbnail_quality=face_processing.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY)
     )
     clusterer.cluster_faces(force=force, preserve_named_only=preserve_named_only)
     return True

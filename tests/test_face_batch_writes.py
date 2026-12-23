@@ -1,10 +1,12 @@
 """Face jobs stop on a failed database batch and bound the work ahead of it."""
 
+import os
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -13,6 +15,7 @@ from db.embedding_space import SFACE_MODEL
 from faces.clusterer import refill_face_thumbnails
 from faces.processor import FaceProcessor
 from licensing import LicenceError
+from utils import load_image_for_face_crop
 
 
 def _refill_job(tmp_path, count, batch_size):
@@ -28,7 +31,7 @@ def _refill_job(tmp_path, count, batch_size):
                 "INSERT INTO faces (photo_path, face_index, embedding, embedding_model, "
                 "bbox_x1, bbox_y1, bbox_x2, bbox_y2) VALUES (?, ?, ?, ?, 8, 8, 60, 60)",
                 (photo, index, b"face", SFACE_MODEL))
-            items.append((face.lastrowid, photo, 8, 8, 60, 60))
+            items.append((face.lastrowid, photo, 8, 8, 60, 60, None))
         conn.commit()
     job = FaceProcessor(db, {"auto_tuning": {"enabled": False}},
                         num_workers=2, batch_size=batch_size, mode="refill")
@@ -117,6 +120,77 @@ def test_refill_counts_only_faces_still_in_the_library(tmp_path):
     with get_connection(job.db_path) as conn:
         stored_bytes = conn.execute("SELECT length(face_thumbnail) FROM faces").fetchone()[0]
     assert job.metrics["total_bytes"] == stored_bytes > 0
+
+
+# Each fake RAW file has 3 bytes; the sizes are the ones stored by the scan. 8192 bytes may be missing.
+SCANNED_SIZES = {"cut.ARW": 3 + 8193, "trimmed.arw": 3 + 8192, "same.arw": 3, "grown.arw": 2,
+                 "missing.arw": 3, "smaller.jpg": 10**6}
+REFUSED = {"black.jpg": "all-black", "cut.ARW": "smaller"}
+
+
+@pytest.mark.parametrize("photos", [
+    ("missing.jpg", "missing.jpg"),
+    ("photo.jpg", "photo.jpg"),
+    ("missing.jpg", "photo.jpg"),
+    ("black.jpg", "photo.jpg"),  # a cut RW2 can decode to such a frame
+    ("dark_face.jpg", "photo.jpg"),
+    ("cut.ARW", "cut.ARW"),
+    ("trimmed.arw", "cut.ARW"),
+    ("same.arw", "grown.arw"),
+    ("unsized.arw", "smaller.jpg"),
+    ("missing.arw", "no_row.jpg"),
+], ids="-".join)
+def test_forced_refill_replaces_only_the_thumbnails_it_can_make_again(tmp_path, monkeypatch, caplog, photos):
+    job, items = _refill_job(tmp_path, 3, batch_size=2)
+    Image.new("RGB", (160, 80)).save(tmp_path / "black.jpg")
+    lit = Image.new("RGB", (160, 80))
+    lit.paste("white", (112, 0, 160, 80))  # beyond the crop around the face
+    lit.save(tmp_path / "dark_face.jpg")
+    for name in ("smaller.jpg", "no_row.jpg"):
+        Image.new("RGB", (80, 80), "navy").save(tmp_path / name)
+    for name in ("cut.ARW", "trimmed.arw", "same.arw", "grown.arw", "unsized.arw"):
+        (tmp_path / name).write_bytes(b"raw")
+    decoded = set()
+
+    def decode(path):
+        decoded.add(os.path.basename(path))
+        if path.lower().endswith(".arw") and os.path.exists(path):  # stands in for the RAW decoder
+            return np.full((80, 80, 3), 128, np.uint8)
+        return load_image_for_face_crop(path)
+
+    monkeypatch.setattr("faces.processor.load_image_for_face_crop", decode)
+    with get_connection(job.db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = OFF")  # for the face without a photos row
+        conn.execute("UPDATE faces SET face_thumbnail = CAST('old' AS BLOB)")
+        for name, item in zip(photos, items):
+            path = str(tmp_path / name)
+            if name != "no_row.jpg":
+                conn.execute("INSERT OR IGNORE INTO photos (path, filename, file_size) VALUES (?, ?, ?)",
+                             (path, name, SCANNED_SIZES.get(name)))
+            conn.execute("UPDATE faces SET photo_path = ? WHERE id = ?", (path, item[0]))
+        conn.execute("UPDATE faces SET bbox_x1 = NULL WHERE id = ?", (items[2][0],))
+        conn.commit()
+    runs = []
+    monkeypatch.setattr("faces.clusterer.FaceProcessor",
+                        lambda *args, **kwargs: runs.append(FaceProcessor(*args, **kwargs)) or runs[-1])
+
+    refill_face_thumbnails(job.db_path, Mock(get_face_processing_settings=lambda: job.config), force=True)
+
+    with get_connection(job.db_path) as conn:
+        stored = [row[0] for row in conn.execute("SELECT face_thumbnail FROM faces ORDER BY id")]
+    unreadable = {index for index, name in enumerate(photos) if name.startswith("missing") or name in REFUSED}
+    kept = unreadable | {2}  # the last face has no box to cut from
+    assert {index for index, thumbnail in enumerate(stored) if thumbnail == b"old"} == kept
+    assert all(stored[index].startswith(b"\xff\xd8") for index in {0, 1, 2} - kept)
+    assert (runs[0].metrics["processed"], runs[0].metrics["errors"]) == (2 - len(unreadable), len(unreadable))
+    assert decoded == set(photos) - {"cut.ARW"}
+    # Each refused photo is named once, with the reason; the image loader names the missing ones.
+    lines = [record.getMessage() for record in caplog.records if record.name == "facet.face_processor"
+             and record.levelname == "ERROR"]
+    refused = REFUSED.keys() & set(photos)
+    assert len(lines) == len(refused)
+    assert all(str(tmp_path / name) in lines[0] and REFUSED[name] in lines[0] for name in refused)
+    assert all(str(tmp_path / photos[index]) in caplog.text for index in unreadable)
 
 
 def test_extract_saves_detections_and_counts_unreadable_photos(tmp_path):

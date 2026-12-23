@@ -357,7 +357,7 @@ Os embeddings alimentam a marcação, a detecção de duplicatas, a busca de fot
 | `python facet.py --suggest-person-merges` | Sugere possíveis mesclagens de pessoas |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Usa um limiar mais rigoroso |
 | `python facet.py --refill-face-thumbnails-incremental` | Gera as miniaturas de rostos que faltam (CPU, paralelo) |
-| `python facet.py --refill-face-thumbnails-force` | Regenera TODAS as miniaturas de rostos (CPU, paralelo) |
+| `python facet.py --refill-face-thumbnails-force` | Regenera TODAS as miniaturas de rostos (CPU, paralelo); um rosto cuja foto não pode ser lida mantém a atual |
 
 ## Thumbnail Management
 
@@ -561,6 +561,8 @@ Tanto os reparos interativos quanto o `--auto-fix` pegam o bloqueio da bibliotec
 | `python database.py --add-user alice --role admin` | Adiciona um usuário (pede a senha) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Adiciona um usuário com um nome de exibição |
 | `python database.py --migrate-user-preferences --user alice` | Copia as avaliações das fotos para user_preferences (termina com 1 quando a tabela `user_preferences` está ausente) |
+
+Escolha um único comando principal do `database.py` por execução; comandos conflitantes e modificadores órfãos saem com código 2 antes da inicialização ou das verificações de bloqueio. `--dry-run` pertence a `--cleanup-missing-photos` e `--shrink-face-thumbnails`, `--force` e `--purge` a `--cleanup-missing-photos`, `--force-export` a `--export-viewer-db`, `--role` / `--display-name` a `--add-user`, `--user` a `--migrate-user-preferences` e `--keep` a `--backup`. Escreva os nomes das opções por extenso. Sem comando principal, a inicialização normal do esquema continua sendo executada.
 
 **`python database.py`** também cria os índices da galeria que faltam (veja [VIEWER.md](VIEWER.md#índices-da-galeria-e-cache-de-contagem)). Em uma biblioteca grande, execute-o uma vez antes de iniciar o visualizador; pode levar cerca de um minuto. Caso contrário, o visualizador os cria em segundo plano e recusa gravações nesse meio-tempo.
 

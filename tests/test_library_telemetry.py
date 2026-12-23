@@ -143,6 +143,7 @@ def test_every_session_creator_calls_the_switch_first():
         assert "    disable_onnxruntime_telemetry()\n" in source[:position], name
 
 
+@pytest.mark.cross_file
 def test_angular_cli_analytics_is_off():
     config = json.loads((REPO / "client" / "angular.json").read_text(encoding="utf-8"))
 

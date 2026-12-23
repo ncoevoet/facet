@@ -51,6 +51,7 @@ def test_requirements_txt_and_pyproject_carry_the_limit():
         assert f'"{limit}",' in dependencies
 
 
+@pytest.mark.cross_file
 @pytest.mark.parametrize("path", DOCS, ids=lambda path: path.parent.name)
 def test_every_documented_torch_install_keeps_the_limit(path):
     commands = _install_commands(path)
