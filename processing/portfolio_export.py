@@ -29,6 +29,7 @@ from io import BytesIO
 from PIL import Image
 
 from utils.image_loading import load_image_from_path
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger("facet.portfolio_export")
 
@@ -111,6 +112,7 @@ def export_portfolio(photos, output_dir, options):
             _contained(assets_dir, asset_name),
             format="JPEG",
             quality=options.jpeg_quality,
+            icc_profile=rgb_profile(image),
         )
         entries.append(
             _RenderedEntry(

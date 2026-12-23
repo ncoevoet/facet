@@ -21,7 +21,7 @@ from io import BytesIO
 from unittest import mock
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
 from db.schema import init_database
 from processing.portfolio_export import PortfolioOptions, export_portfolio
@@ -118,6 +118,16 @@ class TestGenerator:
         assert result["from_original"] == 1
         assert result["from_thumbnail"] == 0
         assert _read_manifest(out)["photos"][0]["source"] == "original"
+
+    def test_picture_keeps_the_colour_profile_of_the_original(self, tmp_path):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        original = tmp_path / "wide.jpg"
+        Image.new("RGB", (800, 600), (120, 80, 200)).save(original, "JPEG", icc_profile=profile)
+        out = str(tmp_path / "out")
+        export_portfolio([{"path": str(original), "caption": "c", "date": "d"}], out, PortfolioOptions(max_edge=400))
+
+        with Image.open(os.path.join(out, _read_manifest(out)["photos"][0]["file"])) as picture:
+            assert picture.info.get("icc_profile") == profile
 
     def test_thumbnail_fallback_recorded(self, tmp_path):
         photos = [{

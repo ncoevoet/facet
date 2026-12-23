@@ -68,7 +68,17 @@ def _fitted_size(width, height, size):
     return x, y
 
 
-def generate_photo_thumbnail(pil_img, size=640, quality=80):
+def rgb_profile(pil_img):
+    """The colour profile the image carries, or None when it does not describe RGB pixels.
+
+    A CMYK or gray profile stays on an image after its conversion to RGB. A damaged TIFF
+    can hold a number where the profile belongs.
+    """
+    profile = pil_img.info.get('icc_profile')
+    return profile if isinstance(profile, bytes) and profile[16:20] == b'RGB ' else None
+
+
+def generate_photo_thumbnail(pil_img, size=640, quality=80, keep_profile=False):
     """
     Generate JPEG thumbnail from PIL image.
 
@@ -76,6 +86,7 @@ def generate_photo_thumbnail(pil_img, size=640, quality=80):
         pil_img: PIL Image to create thumbnail from
         size: Maximum dimension for thumbnail (default: 640)
         quality: JPEG quality 1-100 (default: 80)
+        keep_profile: Embed the source's RGB colour profile (default: False)
 
     Returns:
         bytes: JPEG thumbnail as bytes
@@ -93,7 +104,8 @@ def generate_photo_thumbnail(pil_img, size=640, quality=80):
     else:
         thumb = pil_img.resize(final, Image.Resampling.LANCZOS, reducing_gap=2.0)
     buf = BytesIO()
-    thumb.save(buf, format="JPEG", quality=quality)
+    thumb.save(buf, format="JPEG", quality=quality,
+               icc_profile=rgb_profile(pil_img) if keep_profile else None)
     return buf.getvalue()
 
 
