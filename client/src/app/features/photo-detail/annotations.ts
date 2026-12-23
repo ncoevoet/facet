@@ -105,12 +105,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
-/** The payload's own defaults: declared group defaults (an undeclared group is on), slider defaults, labels plain. */
+/** The payload's own defaults: declared group defaults (an undeclared group is on), slider defaults (a slider without one
+ * starts where it lets everything through), labels plain. */
 export function defaultAnnotationSettings(p: AnnotationPayload): AnnotationSettings {
   const groups: Record<string, boolean> = {};
   for (const g of p.groups ?? []) groups[g.id] = g.default !== false;
   const metrics: Record<string, number> = {};
-  for (const m of p.metrics ?? []) metrics[m.key] = finite(m.default) ? m.default : m.max;
+  for (const m of p.metrics ?? []) metrics[m.key] = finite(m.default) ? m.default : m.direction === 'min' ? m.min : m.max;
   return {
     groups,
     score: p.score ? (finite(p.score.default) ? p.score.default : p.score.min) : null,
@@ -248,6 +249,23 @@ export function layoutAnnotations(
   });
 }
 
+/** An item with the geometry its shape needs; the server checks this too, but one bad item must not break the page. */
+export function isDrawableItem(item: AnnotationItem): boolean {
+  if (item?.shape === 'lines') {
+    return Array.isArray(item.segments) && item.segments.length > 0
+      && item.segments.every((s) => s?.length === 2 && s.every((point) => point?.length === 2 && point.every(finite)));
+  }
+  return finite(item?.x) && finite(item.y) && (item.shape === 'circle' ? finite(item.r) : item.shape === 'point');
+}
+
+/** How far the payload's frame may differ from the photo's aspect ratio: a RAW and its preview are cropped a little differently. */
+const ASPECT_TOLERANCE = 0.02;
+
+/** Whether the payload was made for a picture of this width / height; true while the photo's size is unknown. */
+export function fitsPhoto(p: AnnotationPayload, photoRatio: number | null): boolean {
+  return !photoRatio || Math.abs(p.image.width / p.image.height / photoRatio - 1) <= ASPECT_TOLERANCE;
+}
+
 /** A payload the layer can draw: version 1, a positive image frame and an item list. */
 export function isDrawablePayload(p: unknown): p is AnnotationPayload {
   const v = p as AnnotationPayload | null;
@@ -273,11 +291,40 @@ export function readAnnotationSettings(source: string, p: AnnotationPayload, sto
   }
 }
 
-export function writeAnnotationSettings(source: string, s: AnnotationSettings, store: Storage | null = storage()): void {
+/** The stored settings object, or an empty one when nothing readable is stored. */
+function storedObject(raw: string | null | undefined): Partial<AnnotationSettings> {
   try {
-    store?.setItem(ANNOTATION_SETTINGS_KEY + source, JSON.stringify(s));
+    const value: unknown = JSON.parse(raw || '{}');
+    return value && typeof value === 'object' ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Merge one change into what this browser stored for ``source``. Only the changed values are
+ * written: the open photo may lack a group or metric another photo of that plugin has, and
+ * the choice made there must survive.
+ */
+export function writeAnnotationSettings(source: string, change: Partial<AnnotationSettings>, store: Storage | null = storage()): void {
+  try {
+    const key = ANNOTATION_SETTINGS_KEY + source;
+    const stored = storedObject(store?.getItem(key));
+    const next: Partial<AnnotationSettings> = { ...stored, ...change };
+    if (change.groups) next.groups = { ...stored.groups, ...change.groups };
+    if (change.metrics) next.metrics = { ...stored.metrics, ...change.metrics };
+    store?.setItem(key, JSON.stringify(next));
   } catch {
     // private window or blocked storage: the settings last for this page only
+  }
+}
+
+/** Forget this browser's choices for ``source``. */
+export function clearAnnotationSettings(source: string, store: Storage | null = storage()): void {
+  try {
+    store?.removeItem(ANNOTATION_SETTINGS_KEY + source);
+  } catch {
+    // as above
   }
 }
 

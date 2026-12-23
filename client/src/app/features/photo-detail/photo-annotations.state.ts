@@ -3,7 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import type { components } from '../../core/api/schema';
 import {
-  ANNOTATION_LABEL_SCALE, AnnotationPayload, AnnotationSettings, DrawnAnnotation, defaultAnnotationSettings, filterAnnotationItems,
+  ANNOTATION_LABEL_SCALE, AnnotationPayload, clearAnnotationSettings, fitsPhoto, isDrawableItem, AnnotationSettings, DrawnAnnotation, defaultAnnotationSettings, filterAnnotationItems,
   isDrawablePayload, layoutAnnotations, readAnnotationSettings, readAnnotationsEnabled, writeAnnotationSettings,
   writeAnnotationsEnabled,
 } from './annotations';
@@ -42,9 +42,13 @@ export interface AnnotationSourceView {
   source: string;
   title: string;
   legend: string;
+  width: number;
+  height: number;
   viewBox: string;
   fontSize: number;
   drawn: DrawnAnnotationView[];
+  /** False when the payload was made for a picture of another shape: its marks would land in the wrong place. */
+  fits: boolean;
   shown: number;
   total: number;
   groups: { id: string; label: string; on: boolean; swatch: string }[];
@@ -77,21 +81,26 @@ export class PhotoAnnotationsState {
   readonly annotations = signal<{ source: string; payload: AnnotationPayload }[]>([]);
   readonly enabled = signal(readAnnotationsEnabled());
   readonly settings = signal<Record<string, AnnotationSettings>>({});
+  /** The open photo's width / height; null while unknown. */
+  readonly photoRatio = signal<number | null>(null);
   /** ``source + '\n' + item id`` under the pointer or keyboard focus. */
   readonly hovered = signal<string | null>(null);
   /** The last read failed while the overlay is on: the page offers a retry instead of drawing nothing. */
   readonly canRetry = computed(() => this.enabled() && this.failed());
   readonly available = computed(() => this.annotations().length > 0);
+  /** Something to switch: annotations, or an overlay that is on and could not be read. */
+  readonly switchable = computed(() => this.available() || this.canRetry());
 
   readonly views = computed<AnnotationSourceView[]>(() => {
-    const settings = this.settings();
+    const settings = this.settings(), photoRatio = this.photoRatio();
     return this.annotations().map(({ source, payload }) => {
       const s = settings[source] ?? defaultAnnotationSettings(payload);
       const groups = payload.groups ?? [];
       const order = groups.map((g) => g.id);
       for (const item of payload.items) if (!order.includes(item.group)) order.push(item.group);
       const color = (i: number) => ANNOTATION_PALETTE[i % ANNOTATION_PALETTE.length];
-      const items = filterAnnotationItems(payload, s);
+      const fits = fitsPhoto(payload, photoRatio);
+      const items = fits ? filterAnnotationItems(payload, s) : [];
       const drawn = layoutAnnotations(items, payload, s, order).map((d) => ({
         ...d, key: `${source}\n${d.id}`, strokeClass: color(d.color).stroke, fillClass: color(d.color).fill,
       }));
@@ -100,9 +109,12 @@ export class PhotoAnnotationsState {
         source,
         title: payload.title || source,
         legend: payload.legend ?? '',
+        width,
+        height,
         viewBox: `0 0 ${width} ${height}`,
         fontSize: Math.max(width, height) * ANNOTATION_LABEL_SCALE,
         drawn,
+        fits,
         shown: drawn.length,
         total: payload.items.length,
         groups: groups.map((g) => ({
@@ -114,7 +126,7 @@ export class PhotoAnnotationsState {
         } : null,
         metrics: (payload.metrics ?? []).map((m) => ({
           key: m.key, label: m.label || m.key, min: m.min, max: m.max,
-          step: sliderStep(m.min, m.max, m.step), value: s.metrics[m.key] ?? m.max,
+          step: sliderStep(m.min, m.max, m.step), value: s.metrics[m.key],
           sign: m.direction === 'min' ? '≥' as const : '≤' as const,
         })),
         showScores: s.showScores,
@@ -137,7 +149,8 @@ export class PhotoAnnotationsState {
       if (request !== this.request) return;
       const list = (res?.annotations ?? [])
         .filter((a) => isDrawablePayload(a.payload))
-        .map((a) => ({ source: a.source, payload: a.payload as unknown as AnnotationPayload }));
+        .map((a) => ({ source: a.source, payload: a.payload as unknown as AnnotationPayload }))
+        .map((a) => ({ ...a, payload: { ...a.payload, items: a.payload.items.filter(isDrawableItem) } }));
       const settings: Record<string, AnnotationSettings> = {};
       for (const a of list) settings[a.source] = readAnnotationSettings(a.source, a.payload);
       this.settings.set(settings);
@@ -157,38 +170,43 @@ export class PhotoAnnotationsState {
     writeAnnotationsEnabled(on);
   }
 
-  private patch(source: string, change: (s: AnnotationSettings) => AnnotationSettings): void {
+  private patch(source: string, change: Partial<AnnotationSettings>): void {
     const entry = this.annotations().find((a) => a.source === source);
     if (!entry) return;
     const current = this.settings()[source] ?? defaultAnnotationSettings(entry.payload);
-    const next = change(current);
+    const next = {
+      ...current, ...change,
+      groups: { ...current.groups, ...change.groups }, metrics: { ...current.metrics, ...change.metrics },
+    };
     this.settings.update((all) => ({ ...all, [source]: next }));
-    writeAnnotationSettings(source, next);
+    writeAnnotationSettings(source, change);
   }
 
   setGroup(source: string, id: string, on: boolean): void {
-    this.patch(source, (s) => ({ ...s, groups: { ...s.groups, [id]: on } }));
+    this.patch(source, { groups: { [id]: on } });
   }
 
   setScore(source: string, value: number): void {
-    if (Number.isFinite(value)) this.patch(source, (s) => ({ ...s, score: value }));
+    if (Number.isFinite(value)) this.patch(source, { score: value });
   }
 
   setMetric(source: string, key: string, value: number): void {
-    if (Number.isFinite(value)) this.patch(source, (s) => ({ ...s, metrics: { ...s.metrics, [key]: value } }));
+    if (Number.isFinite(value)) this.patch(source, { metrics: { [key]: value } });
   }
 
   setShowScores(source: string, on: boolean): void {
-    this.patch(source, (s) => ({ ...s, showScores: on }));
+    this.patch(source, { showScores: on });
   }
 
   setShowMembers(source: string, on: boolean): void {
-    this.patch(source, (s) => ({ ...s, showMembers: on }));
+    this.patch(source, { showMembers: on });
   }
 
   /** Back to the payload's own defaults (and forget what this browser stored). */
   reset(source: string): void {
     const entry = this.annotations().find((a) => a.source === source);
-    if (entry) this.patch(source, () => defaultAnnotationSettings(entry.payload));
+    if (!entry) return;
+    this.settings.update((all) => ({ ...all, [source]: defaultAnnotationSettings(entry.payload) }));
+    clearAnnotationSettings(source);
   }
 }

@@ -203,7 +203,7 @@ function inDetectedSet(photo: Photo): boolean {
           <mat-icon>{{ faceBoxModeIcon() }}</mat-icon>
         </button>
 
-        @if (annotations.available()) {
+        @if (annotations.switchable()) {
           <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="annotations.toggle()"
             data-annotations-toggle [attr.aria-pressed]="annotations.enabled()"
             [matTooltip]="I18N.photo_annotations.title | translate" [attr.aria-label]="I18N.photo_annotations.title | translate">
@@ -300,7 +300,7 @@ function inDetectedSet(photo: Photo): boolean {
           </button>
           <mat-menu #moreActionsMenu="matMenu">
             <button mat-menu-item data-photo-face-menu (click)="cycleFaceBoxMode()"><mat-icon>{{ faceBoxModeIcon() }}</mat-icon>{{ faceBoxModeLabel() | translate }}</button>
-            @if (annotations.available()) {
+            @if (annotations.switchable()) {
               <button mat-menu-item data-annotations-menu (click)="annotations.toggle()"><mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>{{ (annotations.enabled() ? I18N.photo_annotations.hide : I18N.photo_annotations.show) | translate }}</button>
             }
             @if (auth.isEdition()) {
@@ -1211,6 +1211,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     super();
     // Keyed on the path, so a rating or tag change on the same photo does not read them again.
     effect(() => { const path = this.photoPath(); untracked(() => void this.annotations.load(path)); });
+    effect(() => {
+      const photo = this.photo();
+      this.annotations.photoRatio.set(photo?.image_width && photo.image_height ? photo.image_width / photo.image_height : null);
+    });
     let trigger: 'imperative' | 'popstate' | 'hashchange' = 'imperative';
     this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
       if (event instanceof NavigationStart) { this.logicalChangeRevision++; trigger = event.navigationTrigger ?? 'imperative'; }

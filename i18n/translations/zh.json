@@ -4540,6 +4540,7 @@
     "show": "显示标注",
     "hide": "隐藏标注",
     "retry": "重试加载标注",
+    "other_shape": "这些标注是为其他宽高比的图片制作的，因此不会绘制在此照片上。",
     "shown_count": "显示 {shown} / {total}",
     "show_scores": "显示分数",
     "show_members": "显示成员",

@@ -4540,6 +4540,7 @@
     "show": "Anmerkungen anzeigen",
     "hide": "Anmerkungen ausblenden",
     "retry": "Anmerkungen erneut laden",
+    "other_shape": "Für ein Bild mit anderem Seitenverhältnis erstellt, daher werden sie auf diesem Foto nicht gezeichnet.",
     "shown_count": "{shown} von {total} angezeigt",
     "show_scores": "Werte anzeigen",
     "show_members": "Mitglieder anzeigen",

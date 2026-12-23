@@ -107,7 +107,7 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
         server, set_annotations, "set_annotations",
         "Store one plugin's overlay for one photo (payload v1: image size, items of point/circle/lines, optional "
         f"groups, metrics and score range; at most {MAX_PAYLOAD_BYTES // 1024} KB). Replaces that source's earlier "
-        "overlay. `source` is the plugin id and is required. The viewer does not display stored overlays yet.",
+        "overlay. `source` is the plugin id and is required. The photo page can draw it over the photo.",
         WRITE_ANNOTATIONS, WRITE_TOOL_LEVELS["set_annotations"])
 
     async def clear_annotations(ctx: Context, path: Path, source: Source = None) -> CallToolResult:

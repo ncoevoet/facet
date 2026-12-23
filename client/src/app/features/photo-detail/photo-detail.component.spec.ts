@@ -395,6 +395,7 @@ describe('PhotoDetailComponent', () => {
   });
 
   it('offers the annotations button only on an annotated photo, and draws and filters once it is pressed', async () => {
+    let failing = false;
     const annotated = {
       version: 1, title: 'Sky', image: { width: 1000, height: 500 },
       items: [{ id: 'vega', label: 'Vega', group: 'star', shape: 'point', x: 100, y: 100 }],
@@ -404,6 +405,7 @@ describe('PhotoDetailComponent', () => {
       if (url === '/photo/objects') return of({ objects: [] });
       if (url === '/photo') return of({ ...samplePhoto, path: params?.path });
       if (url === '/photo/annotations') {
+        if (failing) return throwError(() => new Error('offline'));
         return of({ annotations: params?.path === samplePhoto.path ? [{ source: 'sky-labels', payload: annotated }] : [] });
       }
       return of({});
@@ -431,11 +433,32 @@ describe('PhotoDetailComponent', () => {
       expect(element.querySelector('[data-photo-canvas] [data-annotation-layer] text')?.textContent).toBe('Vega');
       expect(element.querySelector('[data-photo-inspector] [data-annotation-panel]')).not.toBeNull();
 
+      // The arrow keys belong to the marker while it has the focus, not to the page.
+      const step = vi.spyOn(view.componentInstance as unknown as { navigateAdjacentPhoto: () => Promise<void> }, 'navigateAdjacentPhoto')
+        .mockResolvedValue(undefined);
+      document.body.appendChild(element);
+      const arrow = () => new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      const mark = element.querySelector<SVGGElement>('[data-annotation]')!;
+      mark.focus();
+      mark.dispatchEvent(arrow());
+      expect(step).not.toHaveBeenCalled();
+      element.querySelector('[data-photo-canvas]')!.dispatchEvent(arrow());
+      expect(step).toHaveBeenCalledOnce();
+
       mockApi.get.mockClear();
       view.componentInstance.photo.update(photo => photo && { ...photo, star_rating: 3 });
       await settle();
       expect(mockApi.get).not.toHaveBeenCalledWith('/photo/annotations', expect.anything());
+
+      // A failed read while the overlay is on keeps the button, so it can still be switched off.
+      failing = true;
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg', image_width: 1000, image_height: 500 }));
+      await settle();
+      element.querySelector<HTMLButtonElement>('[data-annotations-toggle]')!.click();
+      await settle();
+      expect(element.querySelector('[data-annotations-toggle]')).toBeNull();
     } finally {
+      element.remove();
       localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
     }
   });

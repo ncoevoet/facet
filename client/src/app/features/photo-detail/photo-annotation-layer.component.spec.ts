@@ -122,6 +122,72 @@ describe('photo annotations layer and panel', () => {
     expect(labels(again.nativeElement)).toContain('Weak');
   });
 
+  it('keeps a group choice after a photo whose annotations lack that group', async () => {
+    const fixture = await render();
+    const state = fixture.componentInstance.state;
+    state.setGroup('sky-labels', 'star', true);
+    api.get.mockReturnValueOnce(of({ annotations: [{ source: 'sky-labels', payload: { ...payload, groups: [{ id: 'planet' }], metrics: [] } }] }));
+    await state.load('/no-stars.jpg');
+    state.setGroup('sky-labels', 'planet', false);
+    await state.load('/sky.jpg');
+    fixture.detectChanges();
+    expect(labels(fixture.nativeElement)).toEqual(['Vega']);
+  });
+
+  it('has one tab stop, and the arrow keys reach every marker without leaving the layer', async () => {
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+    document.body.appendChild(el);
+    const outside = vi.fn();
+    document.addEventListener('keydown', outside);
+    const stops = () => [...el.querySelectorAll('[data-annotation][tabindex="0"]')].map((g) => g.getAttribute('aria-label')!.split(' · ')[0]);
+    const press = (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+      return stops();
+    };
+    try {
+      expect(stops()).toEqual(['Uranus']);
+      el.querySelector<SVGGElement>('[data-annotation][tabindex="0"]')!.focus();
+      expect(press('ArrowRight')).toEqual(['M45']);
+      expect(press('ArrowRight')).toEqual(['Orion']);
+      expect(press('ArrowRight')).toEqual(['Orion']);
+      expect(document.activeElement!.getAttribute('aria-label')).toContain('Orion');
+      expect(press('ArrowDown')).toEqual(['Uranus']);
+      expect(press('End')).toEqual(['Orion']);
+      expect(press('Home')).toEqual(['Uranus']);
+      expect(outside).not.toHaveBeenCalled();
+      press('Escape');
+      expect(outside).toHaveBeenCalledOnce();
+    } finally {
+      document.removeEventListener('keydown', outside);
+      el.remove();
+    }
+  });
+
+  it('gives every marker, lines included, a focus ring', async () => {
+    const el: HTMLElement = (await render()).nativeElement;
+    for (const mark of el.querySelectorAll('[data-annotation]')) {
+      expect(mark.querySelectorAll('[class*="group-focus-visible/mark:opacity-100"]')).toHaveLength(2);
+    }
+  });
+
+  it('skips an item without its geometry and draws the rest', async () => {
+    const broken = { ...payload, items: [{ id: 'bad', label: 'Bad', group: 'planet', shape: 'lines' }, ...payload.items] };
+    const fixture = await render({ annotations: [{ source: 'sky-labels', payload: broken }] });
+    expect(labels(fixture.nativeElement)).toEqual(['Uranus', 'M45', 'Orion']);
+  });
+
+  it('draws nothing over a photo of another shape and says so', async () => {
+    const fixture = await render();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-annotation-mismatch]')).toBeNull();
+    fixture.componentInstance.state.photoRatio.set(0.5);
+    fixture.detectChanges();
+    expect(el.querySelectorAll('[data-annotation]')).toHaveLength(0);
+    expect(el.querySelector('[data-annotation-mismatch]')!.textContent).toContain('photo_annotations.other_shape');
+  });
+
   it('draws nothing while the overlay is off', async () => {
     localStorage.setItem(ANNOTATIONS_ENABLED_KEY, '0');
     const fixture = await render();
@@ -155,8 +221,10 @@ describe('photo annotations layer and panel', () => {
     await state.load('/other.jpg');
     expect(state.available()).toBe(false);
     expect(state.canRetry()).toBe(true);
+    expect(state.switchable()).toBe(true);
     state.enabled.set(false);
     expect(state.canRetry()).toBe(false);
+    expect(state.switchable()).toBe(false);
     state.enabled.set(true);
     await state.retry();
     expect(api.get).toHaveBeenLastCalledWith('/photo/annotations', { path: '/other.jpg' });

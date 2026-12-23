@@ -36,6 +36,10 @@ import { PhotoAnnotationsState } from './photo-annotations.state';
           </button>
         </div>
 
+        @if (!v.fits) {
+          <p class="m-0 text-xs" role="status" data-annotation-mismatch>{{ I18N.photo_annotations.other_shape | translate }}</p>
+        }
+
         @if (v.groups.length) {
           <div class="flex flex-wrap gap-x-3">
             @for (g of v.groups; track g.id) {

@@ -1,6 +1,6 @@
 import {
   ANNOTATION_LABEL_SCALE, ANNOTATION_SETTINGS_KEY, AnnotationItem, AnnotationPayload, annotationTooltip,
-  defaultAnnotationSettings, filterAnnotationItems, isDrawablePayload, layoutAnnotations, mergeAnnotationSettings,
+  clearAnnotationSettings, defaultAnnotationSettings, filterAnnotationItems, fitsPhoto, isDrawableItem, isDrawablePayload, layoutAnnotations, mergeAnnotationSettings,
   readAnnotationSettings, readAnnotationsEnabled, writeAnnotationSettings, writeAnnotationsEnabled,
 } from './annotations';
 
@@ -41,6 +41,12 @@ describe('annotation settings', () => {
     const p = payload([], { metrics: [{ key: 'm', min: 0, max: 3 }], score: undefined });
     expect(defaultAnnotationSettings(p).metrics).toEqual({ m: 3 });
     expect(defaultAnnotationSettings(p).score).toBeNull();
+  });
+
+  it('a min-direction metric without a default starts at its min, where nothing is hidden', () => {
+    const p = payload([uranus, faint], { metrics: [{ key: 'mag', min: 0, max: 10, direction: 'min' }] });
+    expect(defaultAnnotationSettings(p).metrics).toEqual({ mag: 0 });
+    expect(filterAnnotationItems(p, defaultAnnotationSettings(p))).toHaveLength(2);
   });
 
   it('merge keeps valid stored values, clamps ranges and ignores junk', () => {
@@ -145,6 +151,25 @@ describe('isDrawablePayload', () => {
   });
 });
 
+describe('isDrawableItem', () => {
+  it('needs the geometry of its shape', () => {
+    expect([uranus, nomag, belt].every(isDrawableItem)).toBe(true);
+    expect(isDrawableItem({ ...belt, segments: undefined })).toBe(false);
+    expect(isDrawableItem({ ...belt, segments: [] })).toBe(false);
+    expect(isDrawableItem({ ...nomag, r: undefined })).toBe(false);
+    expect(isDrawableItem({ ...uranus, x: undefined })).toBe(false);
+    expect(isDrawableItem(null as unknown as AnnotationItem)).toBe(false);
+  });
+});
+
+describe('fitsPhoto', () => {
+  it('allows a slightly different crop, not another shape, and never blocks an unknown size', () => {
+    const p = payload([]);
+    expect([2, 2.03, null].map((ratio) => fitsPhoto(p, ratio))).toEqual([true, true, true]);
+    expect([0.5, 1.5].map((ratio) => fitsPhoto(p, ratio))).toEqual([false, false]);
+  });
+});
+
 describe('annotation storage', () => {
   function memory(): Storage {
     const m = new Map<string, string>();
@@ -161,6 +186,24 @@ describe('annotation storage', () => {
     expect(store.getItem(ANNOTATION_SETTINGS_KEY + 'sky-labels')).toContain('"score":10');
     expect(readAnnotationSettings('sky-labels', p, store).score).toBe(10);
     expect(readAnnotationSettings('other', p, store).score).toBe(65);
+  });
+
+  it('keeps the choices for groups and metrics another photo lacks', () => {
+    const store = memory();
+    writeAnnotationSettings('sky-labels', { groups: { star: true }, metrics: { mag: 3 } }, store);
+    writeAnnotationSettings('sky-labels', { groups: { comet: false } }, store);
+    writeAnnotationSettings('sky-labels', { metrics: { size: 9 } }, store);
+    const s = readAnnotationSettings('sky-labels', payload([]), store);
+    expect([s.groups['star'], s.metrics['mag']]).toEqual([true, 3]);
+    clearAnnotationSettings('sky-labels', store);
+    expect(readAnnotationSettings('sky-labels', payload([]), store)).toEqual(defaultAnnotationSettings(payload([])));
+  });
+
+  it('writes over stored text it cannot read', () => {
+    const store = memory();
+    store.setItem(ANNOTATION_SETTINGS_KEY + 'sky-labels', '{oops');
+    writeAnnotationSettings('sky-labels', { score: 10 }, store);
+    expect(readAnnotationSettings('sky-labels', payload([]), store).score).toBe(10);
   });
 
   it('survives storage that throws', () => {

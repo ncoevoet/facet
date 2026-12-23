@@ -4540,6 +4540,7 @@
     "show": "Show annotations",
     "hide": "Hide annotations",
     "retry": "Retry loading annotations",
+    "other_shape": "Made for a picture of another shape, so they are not drawn on this photo.",
     "shown_count": "{shown} of {total} shown",
     "show_scores": "Show scores",
     "show_members": "Show members",

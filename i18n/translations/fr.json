@@ -4540,6 +4540,7 @@
     "show": "Afficher les annotations",
     "hide": "Masquer les annotations",
     "retry": "Réessayer de charger les annotations",
+    "other_shape": "Créées pour une image d'un autre format : elles ne sont pas dessinées sur cette photo.",
     "shown_count": "{shown} sur {total} affichées",
     "show_scores": "Afficher les scores",
     "show_members": "Afficher les membres",

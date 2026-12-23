@@ -4555,6 +4555,7 @@ export interface I18nKeys {
     readonly show: "photo_annotations.show";
     readonly hide: "photo_annotations.hide";
     readonly retry: "photo_annotations.retry";
+    readonly other_shape: "photo_annotations.other_shape";
     readonly shown_count: "photo_annotations.shown_count";
     readonly show_scores: "photo_annotations.show_scores";
     readonly show_members: "photo_annotations.show_members";
@@ -8571,6 +8572,7 @@ photo_annotations{title
 show
 hide
 retry
+other_shape
 shown_count
 show_scores
 show_members
