@@ -19,10 +19,12 @@ def clear_companion_cache():
     raw_processing._companion_raw_cache.clear()
 
 
-def test_companion_uses_the_existing_filename(tmp_path):
-    photo = tmp_path / 'shot.jpg'
+# Windows treats a stem of more than eight characters, no 8.3 name, differently.
+@pytest.mark.parametrize('stem', ['shot', 'long-photo_0001'])
+def test_companion_uses_the_existing_filename(tmp_path, stem):
+    photo = tmp_path / f'{stem}.jpg'
     photo.write_bytes(b'JPEG fixture')
-    raw = tmp_path / 'shot.CR2'
+    raw = tmp_path / f'{stem}.CR2'
     raw.write_bytes(b'RAW fixture')
 
     found = raw_processing.find_companion_raw(str(photo))

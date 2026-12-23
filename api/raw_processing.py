@@ -204,22 +204,21 @@ def windows_entry_path(candidate: str | os.PathLike) -> str:
     import ctypes
     from ctypes import wintypes
 
-    get_long_path_name = ctypes.WinDLL('kernel32', use_last_error=True).GetLongPathNameW
-    get_long_path_name.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
-    get_long_path_name.restype = wintypes.DWORD
-    size = 1024
-    for _ in range(2):
-        buffer = ctypes.create_unicode_buffer(size)
-        length = get_long_path_name(path, buffer, size)
-        if length == 0:
-            error = ctypes.get_last_error()
-            if error in (2, 3):  # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
-                raise FileNotFoundError(error, 'companion entry not found', path)
-            return path
-        if length < size:
-            return str(Path(path).with_name(os.path.basename(buffer.value)))
-        size = length + 1  # too small: the result is `length` characters long, including the NUL
-    return path
+    # Not GetLongPathNameW: it returns a name that cannot be an 8.3 one (more than
+    # eight characters before the dot) as given, without looking at the entry.
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.FindFirstFileW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(wintypes.WIN32_FIND_DATAW))
+    kernel32.FindFirstFileW.restype = wintypes.HANDLE
+    kernel32.FindClose.argtypes = (wintypes.HANDLE,)
+    entry = wintypes.WIN32_FIND_DATAW()
+    handle = kernel32.FindFirstFileW(path, ctypes.byref(entry))
+    if handle == wintypes.HANDLE(-1).value:
+        error = ctypes.get_last_error()
+        if error in (2, 3):  # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+            raise FileNotFoundError(error, 'companion entry not found', path)
+        return path
+    kernel32.FindClose(handle)
+    return str(Path(path).with_name(entry.cFileName))
 
 
 def _companion_entry_path(candidate: Path) -> str:
