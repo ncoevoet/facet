@@ -67,7 +67,7 @@ class TestGetThumbnail:
         mock_row = {"thumbnail": jpeg_bytes}
         mock_conn.execute.return_value.fetchone.return_value = mock_row
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)):
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)):
             resp = client.get("/thumbnail", params={"path": "/photo.jpg"})
 
         assert resp.status_code == 200
@@ -78,7 +78,7 @@ class TestGetThumbnail:
         mock_conn = mock.MagicMock()
         mock_conn.execute.return_value.fetchone.return_value = None
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)):
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)):
             resp = client.get("/thumbnail", params={"path": "/missing.jpg"})
 
         assert resp.status_code == 404
@@ -96,7 +96,7 @@ class TestGetThumbnail:
         mock_row = {"thumbnail": large_jpeg}
         mock_conn.execute.return_value.fetchone.return_value = mock_row
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)):
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)):
             resp = client.get("/thumbnail", params={"path": "/photo.jpg", "size": 200})
 
         assert resp.status_code == 200
@@ -668,7 +668,7 @@ class TestFaceThumbnail:
         mock_conn = mock.MagicMock()
         mock_conn.execute.return_value.fetchone.return_value = None
 
-        with mock.patch("api.routers.thumbnails.get_db_connection", return_value=mock_conn):
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)):
             resp = client.get("/face_thumbnail/99999")
 
         assert resp.status_code == 404
@@ -686,7 +686,7 @@ class TestImage:
         mock_conn = mock.MagicMock()
         mock_conn.execute.return_value.fetchone.return_value = None
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)):
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)):
             resp = client.get("/image", params={"path": "/etc/passwd"})
 
         assert resp.status_code == 404
@@ -698,13 +698,13 @@ class TestImage:
 
         mock_conn = mock.MagicMock()
         photo_row = {"path": "/library/photo.cr2", "sequence_kind": None, "preview_revision": None}
-        thumbnail_row = {"thumbnail": jpeg_bytes}
+        thumbnail_row = (jpeg_bytes,)
         mock_conn.execute.side_effect = [
             mock.Mock(fetchone=mock.Mock(return_value=photo_row)),
             mock.Mock(fetchone=mock.Mock(return_value=thumbnail_row)),
         ]
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)), \
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)), \
              mock.patch("api.routers.thumbnails.resolve_photo_disk_path", return_value=str(raw_file)), \
              mock.patch(
                  "api.routers.thumbnails._convert_raw_cached",
@@ -728,7 +728,7 @@ class TestImage:
         photo_row = {"path": "/library/photo.cr2", "sequence_kind": None, "preview_revision": None}
         mock_conn.execute.return_value.fetchone.return_value = photo_row
 
-        with mock.patch("api.routers.thumbnails.get_db", _cm(mock_conn)), \
+        with mock.patch("api.routers.thumbnails.get_read_db", _cm(mock_conn)), \
              mock.patch("api.routers.thumbnails.resolve_photo_disk_path", return_value=str(raw_file)), \
              mock.patch(
                  "api.routers.thumbnails._convert_raw_cached",

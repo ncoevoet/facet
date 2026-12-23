@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 
 from db import get_connection
+from db.thumbnails import get_thumbnail
 
 logger = logging.getLogger("facet.storage")
 
@@ -40,8 +41,8 @@ class DatabaseStorage(StorageBackend):
     """Read-only/migrate view over thumbnails and embeddings in SQLite BLOB columns.
 
     Database mode is the default, but writes do NOT flow through this backend: the
-    scorer writes ``photos.thumbnail`` / ``photos.clip_embedding`` directly in its
-    ``INSERT OR REPLACE`` path, and rows (and their BLOBs) are removed by cascade
+    scorer writes ``photo_thumbnails`` / ``photos.clip_embedding`` directly when it
+    saves a photo, and rows (and their BLOBs) are removed by cascade
     when a photo is deleted. This class therefore only exposes the read side
     (``get_thumbnail`` / ``get_embedding``) plus the migrate tool's source reads.
     The write methods raise to keep that contract explicit rather than silently
@@ -61,10 +62,7 @@ class DatabaseStorage(StorageBackend):
 
     def get_thumbnail(self, photo_path: str, size: int = 640) -> bytes | None:
         with get_connection(self.db_path) as conn:
-            row = conn.execute(
-                "SELECT thumbnail FROM photos WHERE path = ?", (photo_path,)
-            ).fetchone()
-            return row[0] if row and row[0] else None
+            return get_thumbnail(conn, photo_path)
 
     def store_embedding(self, photo_path: str, data: bytes) -> None:
         raise NotImplementedError(self._WRITE_UNSUPPORTED)

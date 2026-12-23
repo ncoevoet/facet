@@ -56,6 +56,7 @@ import numpy as np
 
 from db.connection import apply_pragmas, get_connection, read_only_uri
 from db.sequence_overrides import get_sequence_overrides
+from db.thumbnails import get_thumbnail
 from utils.date_utils import parse_date
 from utils.sequence import BRACKET, exposure_value
 
@@ -176,10 +177,10 @@ def _features(conn, path, sift, cache):
     import cv2
     if path in cache:
         return cache[path]
-    row = conn.execute("SELECT thumbnail FROM photos WHERE path = ?", (path,)).fetchone()
+    thumbnail = get_thumbnail(conn, path)
     result = None
-    if row is not None and row[0]:
-        image = cv2.imdecode(np.frombuffer(row[0], np.uint8), cv2.IMREAD_GRAYSCALE)
+    if thumbnail:
+        image = cv2.imdecode(np.frombuffer(thumbnail, np.uint8), cv2.IMREAD_GRAYSCALE)
         if image is not None:
             keypoints, descriptors = sift.detectAndCompute(image, None)
             if descriptors is not None and len(descriptors) >= 10:
@@ -330,16 +331,15 @@ def find_segments(paths, steps, settings):
 
 
 # The candidate read. Every column it names is in `idx_date_asc_cover`
-# (db/schema.py), including the `length(thumbnail)` expression, so the 16 GB
-# table -- and the thumbnail BLOB inline in each row -- is never touched. That
-# index's column list IS the contract: a column added here without being added
-# there turns this back into a multi-minute table scan. `render_version` and the
+# (db/schema.py), so the table is never touched. That index's column list IS the
+# contract: a column added here without being added there turns this back into a
+# table scan. `render_version` and the
 # thumbnail's byte length are not read for their own sake but as the two staleness
 # witnesses of `run_signature`. Order on parsed time, exactly as the Python
 # sort did: ISO and EXIF date strings can both occur in one sweep.
 _LOAD_CANDIDATES_SQL = (
     "SELECT path, date_taken, camera_model, focal_length, f_stop, shutter_speed, iso, "
-    "scanned_at, render_version, length(thumbnail) AS thumbnail_bytes, "
+    "scanned_at, render_version, thumbnail_bytes, "
     "capture_second(date_taken) AS captured_at "
     "FROM photos WHERE date_taken IS NOT NULL AND focal_length IS NOT NULL "
     "ORDER BY COALESCE(camera_model, ''), captured_at, path")

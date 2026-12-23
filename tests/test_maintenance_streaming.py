@@ -11,6 +11,8 @@ from PIL import Image
 
 from db import get_connection
 from db.schema import init_database
+from db.thumbnails import thumbnail_sql
+from tests.conftest import insert_photo
 from processing import scorer
 
 
@@ -48,11 +50,9 @@ def test_samp_skips_bad_first_thumbnail_and_keeps_inference_batches_across_pages
     pytest.importorskip('cv2')
     db, reads = library
     with get_connection(db) as conn:
-        conn.executemany(
-            'INSERT INTO photos(rowid, path, filename, thumbnail, comp_score) VALUES (?, ?, ?, ?, 0)',
-            [(i, str(i), 'a.jpg', blob) for i, blob in [
-                (-3, b''), (-1, _jpeg(40)), (0, _jpeg(50)), (1, None),
-                (3, b'bad jpeg'), (10, _jpeg(60)), (12, _jpeg(70))]])
+        for i, blob in [(-3, b''), (-1, _jpeg(40)), (0, _jpeg(50)), (1, None),
+                        (3, b'bad jpeg'), (10, _jpeg(60)), (12, _jpeg(70))]:
+            insert_photo(conn, {'rowid': i, 'path': str(i), 'filename': 'a.jpg', 'thumbnail': blob, 'comp_score': 0})
         conn.commit()
 
     batches = []
@@ -79,9 +79,8 @@ def test_cpu_composition_keeps_its_single_transaction_across_pages(library, monk
     pytest.importorskip('cv2')
     db, reads = library
     with get_connection(db) as conn:
-        conn.executemany(
-            'INSERT INTO photos(path, filename, thumbnail, comp_score) VALUES (?, ?, ?, 0)',
-            [(str(i), 'a.jpg', _jpeg(40 + i)) for i in range(5)])
+        for i in range(5):
+            insert_photo(conn, {'path': str(i), 'filename': 'a.jpg', 'thumbnail': _jpeg(40 + i), 'comp_score': 0})
         conn.commit()
 
     seen = []
@@ -115,8 +114,8 @@ def test_rotation_interrupt_saves_progress_without_loading_the_rest(library, tmp
     for path in photos:
         path.touch()
     with get_connection(db) as conn:
-        conn.executemany('INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)',
-                         [(str(p), p.name, _jpeg(40 + i)) for i, p in enumerate(photos)])
+        for i, p in enumerate(photos):
+            insert_photo(conn, {'path': str(p), 'filename': p.name, 'thumbnail': _jpeg(40 + i)})
         conn.commit()
 
     def orientation(path):
@@ -129,7 +128,7 @@ def test_rotation_interrupt_saves_progress_without_loading_the_rest(library, tmp
     assert len(reads) == 4
     with get_connection(db) as conn:
         sizes = [Image.open(BytesIO(blob)).size for blob, in
-                 conn.execute('SELECT thumbnail FROM photos ORDER BY rowid')]
+                 conn.execute(f'SELECT {thumbnail_sql()} FROM photos ORDER BY rowid')]
     assert sizes == [(30, 40), (30, 41), (42, 30), (43, 30), (44, 30)]
 
 

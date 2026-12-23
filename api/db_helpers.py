@@ -499,7 +499,7 @@ KEEP_WHOLE_SET_KINDS_SQL = ", ".join(f"'{kind}'" for kind in KEEP_WHOLE_SET_KIND
 NOT_IN_KEEP_WHOLE_SET_SQL = (
     f"(sequence_kind IS NULL OR sequence_kind NOT IN ({KEEP_WHOLE_SET_KINDS_SQL}))")
 # The same test for a query over the photos table itself. sequence_kind is
-# stored after the inline thumbnail, so reading its text walks the row's
+# stored after the inline embeddings, so reading its text walks the row's
 # overflow pages; the set frames' rowids come from idx_sequence_kind instead,
 # once per query. A logical view has no rowid and keeps the column test above.
 PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL = (
@@ -2143,11 +2143,10 @@ def normalized_face_box(x1, y1, x2, y2, width, height):
     return box
 
 
-# Clearing two integers still rewrites the whole photo record, thumbnail BLOB
-# and embeddings included, so the repair commits in batches. A library where
-# tens of thousands of rows were backfilled would otherwise hold gigabytes of
-# rewritten rows in one transaction, and the WAL cannot be checkpointed until it
-# commits.
+# Clearing two integers still rewrites the whole photo record, embeddings
+# included, so the repair commits in batches. A library where tens of thousands
+# of rows were backfilled would otherwise hold hundreds of megabytes of rewritten
+# rows in one transaction, and the WAL cannot be checkpointed until it commits.
 REPAIR_BATCH_SIZE = 500
 
 # One-shot marker: the repair is a correction of a past backfill, not a
@@ -2206,8 +2205,8 @@ def repair_thumbnail_dimensions():
             logger.debug("Thumbnail-dimension repair already applied to this library")
             return 0
 
-        # Only `path` is selected: `photos` carries the thumbnail, embedding and
-        # histogram BLOBs inline, and a bulk scan that names them would drag the
+        # Only `path` is selected: `photos` carries the embedding and histogram
+        # BLOBs inline, and a bulk scan that names them would drag the
         # whole library through memory.
         fabricated = [row[0] for row in conn.execute(
             "SELECT path FROM photos "

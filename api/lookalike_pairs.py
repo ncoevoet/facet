@@ -76,8 +76,8 @@ def pair_signals(visual, a, b):
             'seconds_apart': seconds_apart, 'same_camera': same_camera}
 
 
-# Columns read per paired photo, not in the candidate scan: each is stored after the ~46 KB
-# thumbnail BLOB (phash by the schema, the others wherever a migration appended them), so the scan
+# Columns read per paired photo, not in the candidate scan: each is stored after the
+# embeddings (phash by the schema, the others wherever a migration appended them), so the scan
 # walked every candidate row's overflow pages. idx_date_asc_cover carries all of them plus rowid.
 _PAIR_COLUMNS = ('phash', 'burst_group_id', 'sequence_kind')
 # Reviewed flags, read as rowid sets from their own single-column indexes.

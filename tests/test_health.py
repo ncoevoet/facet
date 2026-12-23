@@ -22,6 +22,7 @@ class TestHealthEndpoint:
         assert resp.json() == {
             "status": "ok",
             "gallery_indexes": {"state": "ready", "done": 0, "total": 0},
+            "library_upgrade": {"state": "ready", "progress": None},
         }
 
     def test_liveness_reports_a_running_gallery_index_build(self, client, monkeypatch):

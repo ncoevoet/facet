@@ -37,6 +37,7 @@ from db.person_centroids import recompute_person_centroid
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
 from db.tags import sync_photo_tags
+from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean_exif_text
 from processing.progress import emit_progress
@@ -99,15 +100,14 @@ def _photos_upsert(insert_sql):
 
 
 # Identity/EXIF columns inserted for a genuinely new file but never updated on
-# conflict, so a restricted pass on an existing row leaves them (and scanned_at,
-# thumbnail) alone.
+# conflict, so a restricted pass on an existing row leaves them (and scanned_at) alone.
 _PARTIAL_CORE_COLUMNS = (
     'path', 'filename', 'image_width', 'image_height', 'date_taken',
     'camera_model', 'lens_model', 'iso', 'f_stop', 'shutter_speed',
     'focal_length', 'focal_length_35mm', 'gps_latitude', 'gps_longitude',
     'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
     'artist', 'copyright',
-    'phash', 'config_version', 'thumbnail',
+    'phash', 'config_version',
 )
 
 
@@ -116,11 +116,10 @@ def _photos_partial_upsert(computed_columns):
     """Build a partial UPSERT that writes ONLY the columns a restricted pass computed.
 
     A ``--pass X`` / ``--recompute-*`` backfill runs one model, so only its
-    columns should change. New identity/EXIF, ``thumbnail``, ``scanned_at`` and
+    columns should change. New identity/EXIF, ``scanned_at`` and
     ``render_version`` are inserted for a genuinely new file but excluded from the
     conflict update, so an existing row keeps everything the pass did not touch —
-    no reset of ``scanned_at`` (``--force-since`` reads it), no thumbnail
-    re-encode, no NULLing of another pass's data, and no stamp claiming a
+    no reset of ``scanned_at`` (``--force-since`` reads it), no NULLing of another pass's data, and no stamp claiming a
     thumbnail this pass never rebuilt. ``date_added`` is only ever filled, never
     replaced (``DATE_ADDED_KEEP_SET``).
     """
@@ -400,7 +399,8 @@ def _maintenance_rows(
 
 
 def _thumbnail_rows(conn: sqlite3.Connection, desc: str) -> Iterable[sqlite3.Row]:
-    total, rows = _maintenance_rows(conn, "path, thumbnail", "photos", "thumbnail IS NOT NULL")
+    total, rows = _maintenance_rows(
+        conn, f"path, {thumbnail_sql()} AS thumbnail", "photos", "thumbnail_bytes IS NOT NULL")
     logger.info("Found %s photos with thumbnails", total)
     return tqdm(rows, total=total, desc=desc)
 
@@ -460,10 +460,7 @@ def fix_thumbnail_rotation(db_path):
                         # Save rotated thumbnail back to DB
                         buf = BytesIO()
                         rotated.save(buf, format='JPEG', quality=80)
-                        conn.execute(
-                            "UPDATE photos SET thumbnail = ? WHERE path = ?",
-                            (buf.getvalue(), photo_path)
-                        )
+                        save_thumbnails(conn, [(photo_path, buf.getvalue())])
                         # A rotated thumbnail is a different image, but this writer
                         # leaves scanned_at alone: a decline of the old one would
                         # still match its fingerprint, so drop it explicitly.
@@ -636,7 +633,7 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
                            (HEIF_DOUBLE_TRANSPOSE_WATERMARK_KEY,)).fetchone()
         watermark = row[0] if row and row[0] else None
         where = ("(lower(path) LIKE '%.hif' OR lower(path) LIKE '%.heic' OR lower(path) LIKE '%.heif')"
-                 " AND thumbnail IS NOT NULL AND image_width > image_height")
+                 " AND thumbnail_bytes IS NOT NULL AND image_width > image_height")
         params = []
         if watermark:
             where += " AND scanned_at > ?"
@@ -663,21 +660,20 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
             if transpose is None:
                 continue  # upright in file terms, or unreadable: leave it alone
             try:
-                blob = conn.execute("SELECT thumbnail FROM photos WHERE path = ?",
-                                    (entry['path'],)).fetchone()[0]
                 buf = BytesIO()
-                PILImage.open(BytesIO(blob)).transpose(
+                PILImage.open(BytesIO(get_thumbnail(conn, entry['path']))).transpose(
                     getattr(PILImage.Transpose, transpose)).save(buf, format='JPEG', quality=95)
             except Exception as e:
                 blocked = True
                 logger.error("Could not re-upright %s: %s", entry['path'], e)
                 continue
             conn.execute(
-                "UPDATE photos SET thumbnail = ?, image_width = ?, image_height = ?, "
+                "UPDATE photos SET image_width = ?, image_height = ?, "
                 "subject_sharpness = NULL, subject_prominence = NULL, "
                 "subject_placement = NULL, bg_separation = NULL, subject_bbox = NULL "
                 "WHERE path = ?",
-                (buf.getvalue(), entry['image_height'], entry['image_width'], entry['path']))
+                (entry['image_height'], entry['image_width'], entry['path']))
+            save_thumbnails(conn, [(entry['path'], buf.getvalue())])
             _upright_faces(conn, entry['path'], entry['image_width'], entry['image_height'], transpose)
             conn.execute("DELETE FROM iqa_declined WHERE photo_path = ?", (entry['path'],))
             fixed += 1
@@ -2622,13 +2618,13 @@ class Facet:
             for model_name, column in self._IQA_MODELS:
                 count = conn.execute(
                     f"SELECT COUNT(*) FROM photos WHERE {self._iqa_needs_score_sql(column)} "
-                    "AND thumbnail IS NOT NULL"
+                    "AND thumbnail_bytes IS NOT NULL"
                 ).fetchone()[0]
                 logger.info("  %s -> %s: %s NULL", model_name, column, count)
 
             where_any_null = " OR ".join(self._iqa_needs_score_sql(c) for c in columns)
             total = conn.execute(
-                f"SELECT COUNT(*) FROM photos WHERE ({where_any_null}) AND thumbnail IS NOT NULL"
+                f"SELECT COUNT(*) FROM photos WHERE ({where_any_null}) AND thumbnail_bytes IS NOT NULL"
             ).fetchone()[0]
 
         if total == 0:
@@ -2754,7 +2750,7 @@ class Facet:
                 rowids = array.array('q', (
                     r[0] for r in conn.execute(
                         f"SELECT rowid FROM photos WHERE ({where_null}) "
-                        "AND thumbnail IS NOT NULL ORDER BY rowid").fetchall()))
+                        "AND thumbnail_bytes IS NOT NULL ORDER BY rowid").fetchall()))
                 if not rowids:
                     return
 
@@ -2797,8 +2793,8 @@ class Facet:
                         part = chunk[start:start + _IQA_FETCH_CHUNK]
                         marks = ",".join("?" * len(part))
                         fetched.extend(conn.execute(
-                            f"SELECT path, thumbnail, {need_flags} FROM photos "
-                            f"WHERE rowid IN ({marks}) AND thumbnail IS NOT NULL ORDER BY rowid",
+                            f"SELECT path, {thumbnail_sql()} AS thumbnail, {need_flags} FROM photos "
+                            f"WHERE rowid IN ({marks}) AND thumbnail_bytes IS NOT NULL ORDER BY rowid",
                             part).fetchall())
                     jobs = []
                     for row in fetched:
@@ -3042,7 +3038,7 @@ class Facet:
                         date_taken, camera_model, lens_model, iso, f_stop,
                         shutter_speed, focal_length, focal_length_35mm, aesthetic, face_count, face_quality,
                         eye_sharpness, face_sharpness, face_ratio, tech_sharpness, color_score,
-                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate, thumbnail,
+                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate,
                         clip_embedding, raw_sharpness_variance, histogram_data, histogram_spread,
                         mean_luminance, histogram_bimodality, power_point_score, raw_color_entropy,
                         raw_eye_sharpness, config_version,
@@ -3065,7 +3061,7 @@ class Facet:
                         :date_taken, :camera_model, :lens_model, :iso, :f_stop,
                         :shutter_speed, :focal_length, :focal_length_35mm, :aesthetic, :face_count, :face_quality,
                         :eye_sharpness, :face_sharpness, :face_ratio, :tech_sharpness, :color_score,
-                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate, :thumbnail,
+                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate,
                         :clip_embedding, :raw_sharpness_variance, :histogram_data, :histogram_spread,
                         :mean_luminance, :histogram_bimodality, :power_point_score, :raw_color_entropy,
                         :raw_eye_sharpness, :config_version,
@@ -3088,6 +3084,7 @@ class Facet:
                 # in the same timestamp second with equal thumbnail lengths.
                 # Do not let the old intentional decline survive that collision.
                 conn.execute('DELETE FROM iqa_declined WHERE photo_path=?', (res['path'],))
+            save_thumbnails(conn, [(res['path'], res['thumbnail']) for res in results])
 
             # Refresh faces for every photo we just wrote (the UPSERT no longer
             # cascade-deletes them) — this also clears stale faces on a photo
@@ -3153,12 +3150,11 @@ class Facet:
             return
 
         new_paths = self.filter_unscanned_paths([res['path'] for res, _, _ in batch])
+        new_thumbnails = []
         for res, pil_img, _ in batch:
             if res['path'] in new_paths:
-                res['thumbnail'] = generate_photo_thumbnail(
-                    thumbnail_source(res['path'], pil_img))
-            else:
-                res['thumbnail'] = None
+                new_thumbnails.append((res['path'], generate_photo_thumbnail(
+                    thumbnail_source(res['path'], pil_img))))
 
         face_records = []
         if refresh_faces:
@@ -3175,6 +3171,7 @@ class Facet:
                 # A caller that never read the file metadata binds NULL for it.
                 conn.execute(_photos_partial_upsert(computed_columns),
                              {**dict.fromkeys(EXIF_META_COLUMNS), **res})
+            save_thumbnails(conn, new_thumbnails)
 
             if refresh_faces:
                 replace_photo_faces(

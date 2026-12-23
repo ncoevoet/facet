@@ -31,6 +31,7 @@ import aiosqlite
 import pytest
 
 import api.config as api_config
+import api.routers.gallery as gallery_router
 from api.types import TYPE_FILTERS
 import db.schema as schema
 from api.db_helpers import (
@@ -55,7 +56,7 @@ EXPECTED_REGISTRY = {
     # post-scan reads' columns ride after the cover tuple); see test_post_scan_indexes.py.
     'idx_date_asc_cover':
         f"date_taken ASC, path, {_C}, camera_model, focal_length, f_stop, shutter_speed, iso, "
-        "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, length(thumbnail)",
+        "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, thumbnail_bytes",
     'idx_gallery_category': f"category, aggregate DESC, path, {_C}",
     'idx_gallery_camera': f"camera_model, aggregate DESC, path, {_C}, lens_model",
     'idx_star_rating_path': "star_rating DESC, path",
@@ -386,6 +387,38 @@ def _bare_scan(plan_lines):
 
 def _temp_sort(plan_lines):
     return any("TEMP B-TREE" in line and "ORDER BY" in line for line in plan_lines)
+
+
+@pytest.mark.parametrize("filters,where,sort,tie,plan", [
+    ("min_score=9.5", "aggregate >= 9.5", "star_rating", "path", [
+        "SEARCH photos USING INDEX idx_aggregate (aggregate>?)", "USE TEMP B-TREE FOR ORDER BY"]),
+    ("min_score=1", "aggregate >= 1", "star_rating", "path", ["SCAN photos USING INDEX idx_star_rating_path"]),
+    ("min_score=1", "aggregate >= 1", "comp_score", "rowid DESC", [
+        "SEARCH photos USING COVERING INDEX idx_gallery_aggregate (aggregate>?)", "USE TEMP B-TREE FOR ORDER BY"]),
+    ("min_score=1", "aggregate >= 1", "aggregate", "path", [
+        "SEARCH photos USING COVERING INDEX idx_gallery_aggregate (aggregate>?)"]),
+    ("hide_blinks=1", "COALESCE(is_blink, 0) = 0", "comp_score", "rowid DESC", [
+        "SCAN photos USING COVERING INDEX idx_gallery_aggregate", "USE TEMP B-TREE FOR ORDER BY"]),
+    ("camera=Canon EOS R6", "camera_model = 'Canon EOS R6'", "comp_score", "rowid DESC", [
+        "SEARCH photos USING INDEX idx_camera_model (camera_model=?)", "USE TEMP B-TREE FOR ORDER BY"]),
+], ids=["few matches", "most of the library", "covering index", "ordered covering index", "whole covering index",
+        "one common camera"])
+def test_keep_top_percent_reads_the_index_that_costs_least(
+        gallery, traced, sparse_db, filters, where, sort, tie, plan):
+    """The selection holds the end of the ranking, so walking the sort index reads the library."""
+    client = gallery(sparse_db)
+    traced.clear()
+    resp = client.get("/api/photos/select_bottom_percent", params={
+        "keep_percent": "50", "sort": sort, "sort_direction": "DESC",
+        **dict(pair.split("=") for pair in f"{NO_HIDES}&{filters}".split("&"))})
+    assert resp.status_code == 200, resp.text
+    steps = _plan(sparse_db, _split(traced)["page"])
+    assert [step for step in steps if " photos " in step or "ORDER BY" in step] == plan
+    with sqlite3.connect(sparse_db) as conn:
+        ranked = [row[0] for row in conn.execute(f"SELECT path FROM photos WHERE {where} ORDER BY +{sort} DESC, {tie}")]
+    answer = resp.json()
+    assert answer["total"] == len(ranked)
+    assert answer["paths"] == ranked[-min(len(ranked) // 2, gallery_router._SELECT_BOTTOM_MAX):]
 
 
 def test_default_gallery_statements_use_the_covering_indexes(gallery, traced, sparse_db):
@@ -725,11 +758,13 @@ def test_junk_any_plans_come_from_the_covering_indexes(gallery, traced, sparse_d
     assert _gallery_cover_read(plans["summary"]), plans["summary"]
     assert not _bare_scan(plans["count"]) and not _bare_scan(plans["summary"])
     assert not any(_bare_scan([line]) for line in plans["page"])
-    assert not _temp_sort(plans["page"]), plans["page"]
-    assert _uses(plans["page"], "idx_gallery_aggregate"), plans["page"]
+    # 24 matches do not fill a page: reading them all beats walking the library in score order.
+    assert _temp_sort(plans["page"]) is (distribution == "sparse"), plans["page"]
+    assert _uses(plans["page"], "idx_gallery_aggregate" if distribution == "dense" else "idx_junk_kind"), plans["page"]
 
     by_date = _capture(client, traced, f"{HIDES}&junk_kind=any&sort=date_taken&dir=DESC")
-    assert _uses(_plan(db_path, by_date["page"]), "idx_gallery_date_desc")
+    assert _uses(_plan(db_path, by_date["page"]),
+                 "idx_gallery_date_desc" if distribution == "dense" else "idx_junk_kind")
 
 
 def test_junk_covering_control_the_sparse_count_flips_without_junk_kind(gallery, traced, sparse_db):

@@ -742,8 +742,8 @@ def _metric_bounds(conn, column):
     Each aggregate is its own statement so SQLite applies the MIN/MAX
     optimization over that column's covering index. Asking for all 38 metrics in
     a single aggregate leaves the planner one index to pick, so it scans
-    ``photos`` instead — and with thumbnails stored inline that drags every BLOB
-    overflow page through the cache (55+ minutes on a 120k-photo library).
+    ``photos`` instead — and with the embeddings stored inline that drags every BLOB
+    overflow page through the cache.
     """
     v_min = conn.execute(f"SELECT MIN({column}) FROM photos").fetchone()[0]
     v_max = conn.execute(f"SELECT MAX({column}) FROM photos").fetchone()[0]
@@ -766,7 +766,7 @@ def _metric_buckets(conn, column, v_min, v_max):
     """Value histogram for one metric column, bucketed by SQL over its index.
 
     Counting in SQL keeps the scan on the covering index; materializing the
-    values in Python instead pulls whole ``photos`` rows, thumbnail BLOB
+    values in Python instead pulls whole ``photos`` rows, embeddings
     included. Bucket edges are approximate by design — the sparkline is a UI
     hint, while the bounds above stay exact. Values outside ``[v_min, v_max]``
     (a stored infinity) clamp onto the end buckets instead of being dropped.

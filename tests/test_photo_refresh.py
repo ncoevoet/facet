@@ -7,6 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from api.database import get_db
+from db.thumbnails import get_thumbnail
 
 
 def _source(tmp_path, color='red', **tags):
@@ -23,7 +24,8 @@ def _source(tmp_path, color='red', **tags):
 
 def _row(path):
     with get_db() as conn:
-        return dict(conn.execute('SELECT * FROM photos WHERE path=?', (path,)).fetchone())
+        return {**dict(conn.execute('SELECT * FROM photos WHERE path=?', (path,)).fetchone()),
+                'thumbnail': get_thumbnail(conn, path)}
 
 
 def _seed(seed_photos_prefix, path, **extra):

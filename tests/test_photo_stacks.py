@@ -179,7 +179,9 @@ def test_viewer_export_accepts_actual_released_pre_history_schema(tmp_path):
     assert Path(source).read_bytes() == before
     with sqlite3.connect(dest) as connection:
         assert connection.execute('SELECT path,star_rating FROM photos').fetchall() == [('released.jpg', 4)]
-        assert connection.execute("SELECT name FROM sqlite_master WHERE name IN ('photo_stacks','photo_stack_members','organization_revisions')").fetchall() == []
+        assert connection.execute("SELECT name FROM sqlite_master WHERE name IN ('photo_stacks','photo_stack_members')").fetchall() == []
+        # The copy is upgraded, so it has the change counters of any viewer database.
+        assert connection.execute("SELECT * FROM organization_revisions WHERE kind = 'stack'").fetchall() == []
 
 
 def test_full_viewer_export_omits_private_stack_albums_but_incremental_keeps_viewer_albums(tmp_path):

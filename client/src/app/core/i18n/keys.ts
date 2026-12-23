@@ -4520,6 +4520,13 @@ export interface I18nKeys {
       readonly viewer_busy: "macos_app.update.viewer_busy";
     };
   };
+  readonly library_upgrade: {
+    readonly intro: "library_upgrade.intro";
+    readonly running: "library_upgrade.running";
+    readonly waiting: "library_upgrade.waiting";
+    readonly no_space: "library_upgrade.no_space";
+    readonly failed: "library_upgrade.failed";
+  };
 }
 
 const TREE = `
@@ -8500,7 +8507,12 @@ bad_checksum
 bad_app
 scan_running
 scan_status_unavailable
-viewer_busy}}`;
+viewer_busy}}
+library_upgrade{intro
+running
+waiting
+no_space
+failed}`;
 
 function expand(tree: string): I18nKeys {
   const root: Record<string, unknown> = {};

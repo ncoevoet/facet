@@ -4504,5 +4504,12 @@
       "scan_status_unavailable": "Facet non ha potuto verificare se è in corso una scansione. Attendi la fine di tutte le scansioni, chiudi Facet e installa l'aggiornamento manualmente.",
       "viewer_busy": "Facet sta avviando o arrestando il suo viewer. Riprova tra un momento."
     }
+  },
+  "library_upgrade": {
+    "intro": "Facet sta aggiornando la tua libreria. Succede una sola volta e richiede qualche minuto per una libreria grande. Al termine questa pagina aprirà la galleria.",
+    "running": "Spostamento delle miniature. Non si perde nulla se chiudi Facet: riprenderà da qui al prossimo avvio.",
+    "waiting": "Un’altra attività di Facet sta usando la libreria. L’aggiornamento inizierà quando sarà terminata.",
+    "no_space": "Non c’è abbastanza spazio libero su disco accanto al database. Libera spazio: Facet riprova ogni 30 secondi. Il log indica quanto ne serve.",
+    "failed": "L’aggiornamento non è riuscito. Facet riprova ogni 30 secondi. Il log indica la causa."
   }
 }

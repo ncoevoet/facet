@@ -220,6 +220,15 @@ class ModelManager:
                 f"models.ram_cache_reserve_gb must be a number of GB >= 0, got {value!r:.40}")
         return reserve
 
+    @staticmethod
+    def _model_key(model_name: str) -> str:
+        """The name ``models`` and the RAM cache hold ``model_name`` under.
+
+        Q-ReAlign's two tasks run on one model: under a key each, a scan loaded
+        it twice, counted it twice, or unloaded it under the other name.
+        """
+        return 'qrealign' if model_name == 'qrealign_quality' else model_name
+
     def _available_bytes(self) -> int:
         """Memory the host can hand out right now, in bytes.
 
@@ -239,7 +248,8 @@ class ModelManager:
         weights from disk (a cached model is moved back, not rebuilt). Reads
         only: neither the hit counters nor the cache change.
         """
-        return model_name in self.models or model_name in self._cpu_cache
+        key = ModelManager._model_key(model_name)
+        return key in self.models or key in self._cpu_cache
 
 
     def get_active_profile(self) -> Dict[str, str]:
@@ -501,6 +511,7 @@ class ModelManager:
             reclaim: Collect, clear the device cache and trim the heap before
                      returning. False leaves all three to the caller.
         """
+        model_name = ModelManager._model_key(model_name)
         if model_name not in self.models:
             return
 
@@ -574,7 +585,7 @@ class ModelManager:
         return max(
             sum(self.get_model_ram(name) for name in group)
             + sum(self.get_model_ram(name) for name in cached if name not in group)
-            for group in self._cpu_plan
+            for group in ({ModelManager._model_key(n) for n in names} for names in self._cpu_plan)
         )
 
     def _fits_cpu_cache_budget(self, model_name: str) -> bool:
@@ -675,8 +686,8 @@ class ModelManager:
         A model already parked needs none: its RAM is missing from
         ``_available_bytes``, and loading it gives back what unloading it takes.
         """
-        return sum(self.ram_cache_gb(name) for name in model_names
-                   if name not in self._cpu_cache)
+        keys = {ModelManager._model_key(name) for name in model_names}
+        return sum(self.ram_cache_gb(key) for key in keys if key not in self._cpu_cache)
 
     def _weights_gb(self, model, model_name: str) -> float:
         """Size (GB) of the tensors ``_move_to_cpu`` would copy to RAM for ``model``."""
@@ -850,7 +861,7 @@ class ModelManager:
             return list(names)
         rank: Dict[str, int] = {}
         for position, name in enumerate(next_use):
-            rank.setdefault(name, position)
+            rank.setdefault(ModelManager._model_key(name), position)
         return sorted(names, key=lambda name: -rank.get(name, math.inf))
 
     def evict_cpu_cache(self, needed_available_bytes=None, next_use=None) -> List[str]:
@@ -942,6 +953,7 @@ class ModelManager:
         Returns:
             The loaded model object, or None if loading failed
         """
+        model_name = ModelManager._model_key(model_name)
         if model_name in self.models:
             return self.models[model_name]
 
@@ -959,8 +971,7 @@ class ModelManager:
             'samp_net': self._load_samp_net,
             'insightface': self._load_insightface,
             'faces_permissive': self._load_faces_permissive,
-            'qrealign': lambda: self._load_qrealign_native('qrealign'),
-            'qrealign_quality': lambda: self._load_qrealign_native('qrealign_quality'),
+            'qrealign': self._load_qrealign_native,
             'vlm_tagger': lambda: self._load_vlm_tagger('qwen2_5_vl_7b'),
             'qwen3_vl_tagger': lambda: self._load_vlm_tagger('qwen3_vl_2b'),
             'qwen3_5_tagger': lambda: self._load_vlm_tagger('qwen3_5_2b'),
@@ -1105,28 +1116,22 @@ class ModelManager:
             logger.error("Failed to load the permissive face analyzer: %s", e)
             return None
 
-    def _load_qrealign_native(self, name: str = 'qrealign'):
-        """Load the native Q-ReAlign scorer for ``qrealign`` (aesthetic task) or
-        ``qrealign_quality`` (quality task).
+    def _load_qrealign_native(self):
+        """Load the native Q-ReAlign scorer, for both its aesthetic and quality tasks.
 
-        Both names share one scorer instance, so a pass that queues both holds one
-        copy of the model. No pyiqa is involved in either mode.
+        No pyiqa is involved in either mode.
         """
         licensing.require('qrealign_native')
-        if name in self.models:
-            return self.models[name]
-        sibling = 'qrealign_quality' if name == 'qrealign' else 'qrealign'
-        if sibling in self.models:
-            self.models[name] = self.models[sibling]
-            return self.models[name]
+        if 'qrealign' in self.models:
+            return self.models['qrealign']
 
-        logger.info("Loading native Q-ReAlign (%s)...", name)
+        logger.info("Loading native Q-ReAlign...")
         try:
             from models.qrealign_native import QReAlignNativeScorer
 
-            self.models[name] = QReAlignNativeScorer(
+            self.models['qrealign'] = QReAlignNativeScorer(
                 size=self.config.get_qrealign_size(), device=self.device).load()
-            return self.models[name]
+            return self.models['qrealign']
         except Exception as e:
             licensing.reraise_if_refused()
             logger.error("Failed to load native Q-ReAlign: %s", e)
@@ -1297,6 +1302,7 @@ class ModelManager:
         removing these same keys while this runs, and a ``del`` on the key it
         already took would raise on the way out of a scan.
         """
+        keep_cached = {self._model_key(name) for name in keep_cached}
         for name in keep_cached:
             if name in self.models:
                 self.unload_model(name, reclaim=False)

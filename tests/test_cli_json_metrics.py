@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from db.schema import init_database
+from tests.conftest import insert_photo
 from metric_columns import JSON_SCORE_COLUMNS, SCORE_RANGE_COLUMNS
 from tests.conftest import symlink_or_skip
 from tests.test_cli import _sanitized_env
@@ -57,6 +58,8 @@ def database(path, *, extended=False, empty=False):
                 if extended:
                     values.update(aesthetic_v25=None, deqa_score='retained text',
                                   composition_pattern='rule_of_thirds')
+                    insert_photo(conn, values)
+                    continue
                 columns = list(values)
                 conn.execute('INSERT INTO photos (' + ','.join(columns) + ') VALUES ('
                              + ','.join('?' for _ in columns) + ')', list(values.values()))

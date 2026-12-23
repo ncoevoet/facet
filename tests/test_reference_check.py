@@ -18,6 +18,7 @@ if str(TESTDB) not in sys.path:
 import check_reference as cr  # noqa: E402
 import reference_common as rc  # noqa: E402
 from db.schema import PHOTOS_COLUMNS, init_database  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 
 N = 13
 RAF_ID = "p12"   # the one non-deterministic-format photo, outside every set, pair and label
@@ -125,9 +126,7 @@ def build_db(tmp_path, name, set_dir, edit=None, brackets=None, sidecar=True):
         edit(rows, faces)
     conn = sqlite3.connect(db)
     for row in rows:
-        keys = list(row)
-        conn.execute(f"INSERT INTO photos ({','.join(keys)}) VALUES ({','.join('?' * len(keys))})",
-                     [row[k] for k in keys])
+        insert_photo(conn, row)
     for pid, boxes in faces.items():
         path = rows[int(pid[1:])]["path"]
         for index, box in enumerate(boxes):

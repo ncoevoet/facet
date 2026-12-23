@@ -20,6 +20,7 @@ import cv2  # noqa: E402
 from db import get_connection  # noqa: E402
 from db.schema import init_database  # noqa: E402
 from processing.scorer import Facet, _load_image_modules  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 
 
 def _jpeg_blob():
@@ -49,10 +50,8 @@ def test_samp_recompute_commits_per_batch(tmp_path, monkeypatch):
     paths = [f"/photos/img_{i}.jpg" for i in range(5)]
     with get_connection(db_path, row_factory=False) as conn:
         for p in paths:
-            conn.execute(
-                "INSERT INTO photos (path, filename, thumbnail, comp_score) VALUES (?, ?, ?, ?)",
-                (p, p.rsplit("/", 1)[-1], blob, 0.0),
-            )
+            insert_photo(conn, {"path": p, "filename": p.rsplit("/", 1)[-1], "thumbnail": blob,
+                                "comp_score": 0.0})
         conn.commit()
 
     monkeypatch.setattr("models.samp_net.SAMPNetScorer", _RaisingSampScorer)

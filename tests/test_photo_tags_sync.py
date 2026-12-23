@@ -23,6 +23,7 @@ pytest.importorskip("cv2")
 from db import get_connection, init_database  # noqa: E402
 import db.tags as db_tags  # noqa: E402
 from db.tags import migrate_tags_to_lookup  # noqa: E402
+from db.thumbnails import save_thumbnails  # noqa: E402
 from processing.scorer import Facet, _load_image_modules  # noqa: E402
 
 _load_image_modules()
@@ -227,8 +228,8 @@ def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expect
     _populate(lib)
     lib.facet.save_photos_batch([_result(lib.b, 'old')])
     with get_connection(lib.db, row_factory=False) as conn:
-        conn.execute("UPDATE photos SET clip_embedding = ?, thumbnail = ?",
-                     (b'\x00' * 16, generate_photo_thumbnail(_IMG)))
+        conn.execute("UPDATE photos SET clip_embedding = ?", (b'\x00' * 16,))
+        save_thumbnails(conn, [(path, generate_photo_thumbnail(_IMG)) for path in (lib.a, lib.b)])
         conn.commit()
 
     monkeypatch.setattr("processing.scorer.Facet", _FakeClipFacet)

@@ -259,7 +259,6 @@ ln -sf photo_scores_viewer.db photo_scores_pro.db
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -681,6 +680,28 @@ photos.yourdomain.com {
 > 警告，但无法阻止这种情况：请一次只从一台机器上运行库任务。Linux 客户端之间的
 > NFS 不受影响。
 
+### 从 1.33 或更早版本升级
+
+缩略图现在有了自己的表。第一次用新版本打开旧数据库时（启动查看器、扫描或运行
+`python database.py`），缩略图会被移动过去，只需一次。12.7 万张照片（15 GB）在 SSD 上
+用了 2 分 15 秒；机械硬盘或网络驱动器需要更长时间。
+
+1. 在每台机器上**停止所有使用该数据库的查看器和扫描**。
+2. **复制数据库。** 旧版 Facet 无法再扫描升级后的图库，显示时也没有缩略图，
+   因此要退回旧版本就需要这份副本。
+3. 运行 `python database.py`，或启动新的查看器。
+
+- **磁盘空间：** 数据库旁边每张照片需要 30 KB 的可用空间，另加 256 MB。空间不足时
+  不会移动任何缩略图，日志会说明需要多少。
+- **升级期间**，查看器只显示进度页面，不响应其他请求。`/health` 报告
+  `library_upgrade`（`state`：`waiting`、`running`、`no_space`、`failed` 或 `ready`；
+  `progress` 为百分比）。
+- **中断了？** 下一次启动会从中断处继续。
+- **预览**（`--dry-run`）从不移动缩略图。针对数据库中已有照片的任务，例如 `--detect-junk` 或 `--import-sidecars`，
+  其预览遇到较旧的数据库会停止，并要求先完成此升级。扫描的预览仍会添加缺少的列、表和索引，请先复制数据库。
+- **导出的查看器数据库**以同样的方式升级：由它自己的查看器，或运行
+  `python database.py --db <文件>`。在此之前，增量 `--export-viewer-db` 会拒绝它们。
+
 ### 查看器启动与图库索引
 
 从 1.20 升级后的第一次启动会构建缺失的图库索引
@@ -706,8 +727,7 @@ photos.yourdomain.com {
 - 使用 `--workers N` 时，一个 worker 负责构建，其余的提供服务。
 - 在 Docker 中，健康检查 30 秒的 `start_period` 无需改动：构建期间 `/health` 仍会应答。
 
-在低于 3.48.0 的 SQLite 上（CPU 镜像自带 3.46.1），全景检测无法仅从新索引读取；
-那里的速度没有测量过。在 3.51 以外的 SQLite 上，
+在 3.51 以外的 SQLite 上，
 升级后的第一次连拍遍次中，时间戳完全相同的照片可能被分到不同的组
 （参见 CHANGELOG）。
 
