@@ -2455,7 +2455,7 @@ Formato de `priors.rules`:
 
 El desempate con VLM se ejecuta durante `--detect-moments` / `--recompute-moments`.
 
-Cada escaneo etiqueta solo sus fotos nuevas. El suavizado mira también hasta 24 fotos antes y después de ellas, y las que quedan en medio, y usa las que ya tienen etiqueta; así, las fotos nuevas de un evento importado en dos escaneos reciben las etiquetas que les daría uno solo. Las etiquetas de las fotos anteriores, también las contiguas a las nuevas, solo cambian con `--recompute-moments`. Las fotos sin fecha legible se suavizan solo entre ellas, dentro de una misma ejecución.
+Cada escaneo etiqueta solo sus fotos nuevas. El suavizado mira también hasta 24 fotos antes y después de ellas, y las que quedan en medio, y usa las que ya tienen etiqueta; así, las fotos nuevas de un evento importado en dos escaneos reciben normalmente las etiquetas que les daría uno solo. Las etiquetas de las fotos anteriores, también las contiguas a las nuevas, solo cambian con `--recompute-moments`. Las fotos sin fecha legible se suavizan solo entre ellas, dentro de una misma ejecución.
 
 > **Coste del relleno retroactivo de leyendas.** Los embeddings de leyenda se calculan una vez y se almacenan. Un escaneo codifica solo sus leyendas nuevas, pero el primer pase sobre una biblioteca existente codifica todas las leyendas: rápido en GPU, horas en CPU. Ejecuta `python facet.py --detect-moments` una vez (GPU recomendada); añade `--limit N` para probar primero con una muestra.
 

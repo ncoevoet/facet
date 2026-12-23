@@ -2453,7 +2453,7 @@ Format de `priors.rules` :
 
 Le départage par VLM s'exécute pendant `--detect-moments` / `--recompute-moments`.
 
-Chaque scan n'étiquette que ses nouvelles photos. Le lissage regarde aussi jusqu'à 24 photos avant et après elles, ainsi que celles qui sont entre elles, et utilise celles qui ont déjà une étiquette : les nouvelles photos d'un événement importé en deux scans reçoivent ainsi les étiquettes qu'un seul scan leur donnerait. Les étiquettes des photos précédentes, même voisines des nouvelles, ne changent qu'avec `--recompute-moments`. Les photos sans date lisible ne sont lissées qu'entre elles, au sein d'une même exécution.
+Chaque scan n'étiquette que ses nouvelles photos. Le lissage regarde aussi jusqu'à 24 photos avant et après elles, ainsi que celles qui sont entre elles, et utilise celles qui ont déjà une étiquette : les nouvelles photos d'un événement importé en deux scans reçoivent ainsi normalement les étiquettes qu'un seul scan leur donnerait. Les étiquettes des photos précédentes, même voisines des nouvelles, ne changent qu'avec `--recompute-moments`. Les photos sans date lisible ne sont lissées qu'entre elles, au sein d'une même exécution.
 
 > **Coût du remplissage des légendes.** Les embeddings de légendes sont calculés une fois et stockés. Un scan n'encode que ses nouvelles légendes, mais la première passe sur une bibliothèque existante encode chaque légende : rapide sur GPU, des heures sur CPU. Lancez `python facet.py --detect-moments` une fois (GPU recommandé) ; ajoutez `--limit N` pour essayer d'abord un échantillon.
 

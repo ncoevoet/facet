@@ -2445,7 +2445,7 @@ Formato de `priors.rules`:
 
 O desempate por VLM é executado durante `--detect-moments` / `--recompute-moments`.
 
-Cada scan rotula só as suas fotos novas. A suavização olha também para até 24 fotos antes e depois delas, e para as que ficam no meio, e usa as que já têm rótulo; assim, as fotos novas de um evento importado em dois scans recebem os rótulos que um só lhes daria. Os rótulos das fotos anteriores, mesmo das vizinhas das novas, só mudam com `--recompute-moments`. As fotos sem data legível são suavizadas apenas entre si, dentro de uma mesma execução.
+Cada scan rotula só as suas fotos novas. A suavização olha também para até 24 fotos antes e depois delas, e para as que ficam no meio, e usa as que já têm rótulo; assim, as fotos novas de um evento importado em dois scans recebem normalmente os rótulos que um só lhes daria. Os rótulos das fotos anteriores, mesmo das vizinhas das novas, só mudam com `--recompute-moments`. As fotos sem data legível são suavizadas apenas entre si, dentro de uma mesma execução.
 
 > **Custo do backfill de legendas.** Os embeddings de legenda são computados uma vez e armazenados. Um escaneamento codifica apenas suas novas legendas, mas a primeira passagem sobre uma biblioteca existente codifica todas: rápida na GPU, horas na CPU. Execute `python facet.py --detect-moments` uma vez (GPU recomendada); adicione `--limit N` para verificar primeiro em uma amostra.
 

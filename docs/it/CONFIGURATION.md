@@ -2457,7 +2457,7 @@ Formato di `priors.rules`:
 
 Il confronto VLM per gli spareggi viene eseguito durante `--detect-moments` / `--recompute-moments`.
 
-Ogni scansione etichetta solo le sue foto nuove. La levigatura guarda anche fino a 24 foto prima e dopo di esse, e quelle in mezzo, e usa quelle che hanno già un'etichetta: le foto nuove di un evento importato in due scansioni ricevono così le etichette che darebbe loro una sola. Le etichette delle foto precedenti, anche di quelle vicine alle nuove, cambiano solo con `--recompute-moments`. Le foto senza una data leggibile vengono levigate solo tra loro, all'interno di una stessa esecuzione.
+Ogni scansione etichetta solo le sue foto nuove. La levigatura guarda anche fino a 24 foto prima e dopo di esse, e quelle in mezzo, e usa quelle che hanno già un'etichetta: le foto nuove di un evento importato in due scansioni ricevono così di norma le etichette che darebbe loro una sola. Le etichette delle foto precedenti, anche di quelle vicine alle nuove, cambiano solo con `--recompute-moments`. Le foto senza una data leggibile vengono levigate solo tra loro, all'interno di una stessa esecuzione.
 
 > **Costo del backfill delle didascalie.** Gli embedding delle didascalie vengono calcolati una sola volta e memorizzati. Una scansione codifica solo le sue nuove didascalie, ma il primo passaggio su una libreria esistente le codifica tutte: veloce su GPU, ore su CPU. Esegui `python facet.py --detect-moments` una volta (GPU consigliata); aggiungi `--limit N` per provare prima su un campione.
 

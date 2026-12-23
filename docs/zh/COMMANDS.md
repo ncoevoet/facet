@@ -259,7 +259,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--detect-sequences`** 先根据 EXIF 找出包围曝光，再根据缩略图几何关系找出全景，并把每个连拍分组的代表帧移到其基准曝光帧上。它也会在 `--upgrade-db` 中运行。在它运行之前，查看器的**包围曝光**／**全景**／**HDR 全景**选片视图以及 `hide_brackets` / `hide_panoramas` 开关都不起作用。每次运行都会重新标注整个照片库，因此在你剔除旧的代表帧之后，重新运行它（或 `--detect-panoramas`）会选出新的代表帧。
 
-**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
 **`--recompute-silhouette`** 只读取数据库，按批提交，并遵循 `--dry-run`。
 

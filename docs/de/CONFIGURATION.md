@@ -2468,7 +2468,7 @@ Format von `priors.rules`:
 
 Der VLM-Tie-Break läuft während `--detect-moments` / `--recompute-moments`.
 
-Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
+Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so in der Regel die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
 
 > **Kosten des Caption-Backfills.** Bildunterschrift-Embeddings werden einmal berechnet und gespeichert. Ein Scan kodiert nur seine neuen Bildunterschriften, aber der erste Durchlauf über eine bestehende Bibliothek kodiert jede: schnell auf der GPU, Stunden auf der CPU. Führen Sie `python facet.py --detect-moments` einmal aus (GPU empfohlen); fügen Sie `--limit N` hinzu, um es zuerst an einer Stichprobe zu prüfen.
 

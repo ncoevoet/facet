@@ -2453,7 +2453,7 @@ Facet compares each photo's AI caption, encoded once and stored (`caption_embedd
 
 The VLM tie-break runs during `--detect-moments` / `--recompute-moments`.
 
-Each scan labels only its new photos. The smoothing also looks at up to 24 photos before and after them, and at those in between, and uses the ones that already have a label, so the new photos of an event imported in two scans get the labels that one scan would give them. The labels of earlier photos, also of those next to the new ones, change only with `--recompute-moments`. Photos without a readable date are smoothed only among themselves, within one run.
+Each scan labels only its new photos. The smoothing also looks at up to 24 photos before and after them, and at those in between, and uses the ones that already have a label, so the new photos of an event imported in two scans normally get the labels that one scan would give them. The labels of earlier photos, also of those next to the new ones, change only with `--recompute-moments`. Photos without a readable date are smoothed only among themselves, within one run.
 
 > **Caption backfill cost.** Caption embeddings are computed once and stored. A scan encodes only its new captions, but the first pass over an existing library encodes every caption: fast on GPU, hours on CPU. Run `python facet.py --detect-moments` once (GPU recommended); add `--limit N` to try a sample first.
 
