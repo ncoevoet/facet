@@ -244,6 +244,8 @@ pip install python-ofiq
 
 Jedes Gesicht speichert zwei 0–10-Werte, die vom Gesichts-Panel der Auswahl und von den Werten auf Fotoebene verwendet werden: `eyes_open_score` (10 = weit geöffnet, 0 = vollständig geschlossen) und `smile_score` (5 = neutral, 10 = breites Lächeln, 0 = missmutiger Ausdruck).
 
+Der Augen-offen-Score eines Fotos ist der niedrigste Wert seiner Hauptgesichter, also derjenigen, die mindestens 80 % der Höhe des größten Gesichts haben. Ein Scan speichert ihn, und die Wahl des besten Serienbilds nutzt ihn. Für früher gescannte Fotos `python facet.py --recompute-eyes-expression` und danach `python facet.py --recompute-burst` ausführen. Wer die Duplikaterkennung schon einmal ausgeführt hat, führt auch `python facet.py --detect-duplicates` erneut aus, das sein bestes Bild ebenso wählt. Wurden sie ohne MediaPipe gescannt, zuerst `python facet.py --recompute-face-signals --force` ausführen: Das berechnet die Werte jedes Gesichts aus den gespeicherten Landmarken neu und ersetzt auch MediaPipe-Werte.
+
 Zwei Backends erzeugen sie auf derselben Skala:
 
 1. **Geometrie (immer verfügbar).** Berechnet aus den gespeicherten
@@ -331,6 +333,8 @@ und verwendet die Geometrie.
 `--recompute-face-signals` verwendet ausschließlich gespeicherte Landmarken: Es ist
 **rein geometrisch** und führt MediaPipe nicht aus. Um die MediaPipe-Scores zu
 aktualisieren, extrahieren Sie die Gesichter mit `--extract-faces-gpu-force` erneut.
+Beide ändern nur die Gesichter: Führen Sie danach `--recompute-eyes-expression` für die
+Augen-offen-Scores der Fotos selbst aus.
 
 ## Gesichts-Miniaturansichten
 

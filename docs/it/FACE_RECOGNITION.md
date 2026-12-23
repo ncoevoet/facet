@@ -244,6 +244,8 @@ pip install python-ofiq
 
 Ogni volto memorizza due punteggi 0-10, usati dal pannello volti della selezione e dai punteggi a livello di foto: `eyes_open_score` (10 = completamente aperti, 0 = completamente chiusi) e `smile_score` (5 = neutro, 10 = sorriso ampio, 0 = espressione accigliata).
 
+Il punteggio occhi aperti di una foto è il più basso dei suoi volti principali, quelli alti almeno l'80% del volto più alto. Una scansione lo memorizza e la scelta della foto migliore di una raffica lo usa. Per le foto scansionate in precedenza, esegui `python facet.py --recompute-eyes-expression`, poi `python facet.py --recompute-burst`. Se hai già eseguito il rilevamento dei duplicati, esegui di nuovo anche `python facet.py --detect-duplicates`, che sceglie la foto migliore allo stesso modo. Se sono state scansionate senza MediaPipe, esegui prima `python facet.py --recompute-face-signals --force`: ricalcola i punteggi di ogni volto dai punti di riferimento memorizzati e sostituisce anche quelli di MediaPipe.
+
 Due motori li producono sulla stessa scala:
 
 1. **Geometria (sempre disponibile).** Derivata dai 106 punti di riferimento InsightFace
@@ -324,7 +326,8 @@ e posizionalo lì. Se il download non riesce, Facet avvisa una sola volta e usa 
 
 `--recompute-face-signals` usa solo i punti di riferimento memorizzati: è **solo geometria** e
 non esegue MediaPipe. Per aggiornare i punteggi MediaPipe, ri-estrai i volti con
-`--extract-faces-gpu-force`.
+`--extract-faces-gpu-force`. Entrambi cambiano solo i volti: esegui poi
+`--recompute-eyes-expression` per il punteggio occhi aperti delle foto stesse.
 
 ## Miniature dei volti
 

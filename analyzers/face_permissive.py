@@ -22,6 +22,7 @@ import numpy as np
 
 from analyzers.face_blendshapes import CROP_PADDING, crop_face_region, get_blendshape_scorer
 from analyzers.face_quality_ofiq import get_ofiq_scorer
+from analyzers.main_faces import face_details_eyes_open
 from models.weights import (
     SFACE_WEIGHTS_FILENAME,
     SFACE_WEIGHTS_SHA256,
@@ -81,7 +82,7 @@ DEFAULT_MIN_FACE_SIZE = 30
 def _zero_result(max_confidence=0):
     return {
         'face_count': 0, 'face_quality': 0, 'eye_sharpness': 0,
-        'is_blink': 0, 'face_area': 0, 'bbox': None,
+        'is_blink': 0, 'eyes_open_score': None, 'face_area': 0, 'bbox': None,
         'face_sharpness': 0, 'raw_eye_sharpness': 0,
         'is_group_portrait': 0, 'max_face_confidence': max_confidence,
         'face_details': [], 'face_quality_iqa': None,
@@ -437,6 +438,7 @@ class PermissiveFaceAnalyzer:
             # None (unknown) when some face had no mesh, e.g. mediapipe is not
             # installed. "Not measured" must not read as "eyes open".
             'is_blink': 1 if any_blink else (0 if blink_known else None),
+            'eyes_open_score': face_details_eyes_open(face_details),
             'face_area': total_area,
             'bbox': np.array([min_x, min_y, max_x, max_y]),
             'is_group_portrait': 1 if len(faces) >= self.min_faces_for_group else 0,

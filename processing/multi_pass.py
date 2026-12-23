@@ -76,7 +76,7 @@ SALIENCY_PASS_COLUMNS = frozenset({
 })
 # Every column the face pass produces for the photo row (not the ``faces`` table).
 FACE_PASS_COLUMNS = frozenset({
-    'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness', 'face_ratio', 'is_blink',
+    'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness', 'face_ratio', 'is_blink', 'eyes_open_score',
     'is_group_portrait', 'face_confidence', 'raw_eye_sharpness', 'isolation_bonus',
     'face_quality_iqa',
 })
@@ -2162,6 +2162,7 @@ class ChunkedMultiPassProcessor:
                 results[path]['eye_sharpness'] = face_res['eye_sharpness']
                 results[path]['face_sharpness'] = face_res['face_sharpness']
                 results[path]['is_blink'] = face_res['is_blink']
+                results[path]['eyes_open_score'] = face_res.get('eyes_open_score')
                 results[path]['is_group_portrait'] = face_res['is_group_portrait']
                 results[path]['face_confidence'] = face_res.get('max_face_confidence', 0)
                 results[path]['raw_eye_sharpness'] = face_res.get('raw_eye_sharpness', 0)
@@ -2203,6 +2204,7 @@ class ChunkedMultiPassProcessor:
                 results[path]['face_sharpness'] = None
                 results[path]['face_ratio'] = None
                 results[path]['is_blink'] = None
+                results[path]['eyes_open_score'] = None
                 results[path]['is_group_portrait'] = None
                 results[path]['face_confidence'] = None
                 results[path]['raw_eye_sharpness'] = None
@@ -2585,6 +2587,7 @@ class ChunkedMultiPassProcessor:
                 'face_confidence': data.get('face_confidence'),
                 'isolation_bonus': data.get('isolation_bonus', 1.0),
                 'is_blink': data.get('is_blink'),
+                'eyes_open_score': data.get('eyes_open_score'),
                 'is_group_portrait': data.get('is_group_portrait'),
                 'raw_eye_sharpness': data.get('raw_eye_sharpness'),
                 # None = faces unknown: save_photos_batch leaves stored faces alone.

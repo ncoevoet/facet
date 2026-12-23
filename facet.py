@@ -3717,7 +3717,7 @@ def main():
         scorer.recompute_blink_detection()
         exit()
 
-    # Recompute eyes-open + expression scores using stored landmarks (CPU only, fast)
+    # Recompute eyes-open + expression scores from the stored faces (CPU only, fast)
     if args.recompute_eyes_expression:
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
         scorer.recompute_eyes_expression()
@@ -3770,16 +3770,16 @@ def main():
                         "--recompute-saliency will rescore them", repaired)
         steps = [step for step in (
             ("--extract-gps", "GPS coordinates from EXIF"),
-            ("--detect-duplicates", "Duplicate detection (pHash)"),
             iqa_step,
             ("--recompute-saliency", "Subject saliency (BiRefNet)"),
             ("--backfill-composition", "Missing composition values"),
+            ("--recompute-face-signals", "Per-face eyes/smile signals from landmarks"),
+            ("--recompute-blinks", "Blink detection from landmarks"),
+            ("--recompute-eyes-expression", "Eyes-open + expression from stored faces"),
             ("--recompute-burst", "Burst detection grouping"),
             ("--detect-sequences", "Exposure-bracket sets from stored EXIF"),
-            ("--recompute-blinks", "Blink detection from landmarks"),
-            ("--recompute-eyes-expression", "Eyes-open + expression from landmarks"),
-            ("--recompute-face-signals", "Per-face eyes/smile signals from landmarks"),
             ("--recompute-average", "Aggregate scores"),
+            ("--detect-duplicates", "Duplicate detection (pHash)"),  # picks its leads by the total score
         ) if step is not None]
         cmd_base = [sys.executable, os.path.abspath(__file__)]
         if args.db:

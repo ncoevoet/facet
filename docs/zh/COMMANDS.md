@@ -220,7 +220,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --recompute-distortions` | 标注可能的失真（运动模糊、偏色……），并与 `liqe_score` / `noise_sigma` 做相关性分析（仅供参考） |
 | `python facet.py --upgrade-db` | 迁移 schema 并运行完整的回填链（见说明） |
 | `python facet.py --recompute-blinks` | 从已存储的关键点重新计算闭眼检测（CPU，快速） |
-| `python facet.py --recompute-eyes-expression` | 从已存储的关键点重新计算睁眼与表情评分（CPU，快速） |
+| `python facet.py --recompute-eyes-expression` | 根据已存储的人脸重新计算照片级的睁眼评分（主要人脸）与表情评分（CPU，快速；只写入有变化的照片） |
 | `python facet.py --recompute-face-signals` | 从已存储的关键点回填每张人脸的睁眼与微笑评分（CPU，快速） |
 | `python facet.py --recompute-burst` | 重新计算连拍分组（记录 `Burst state: N rows changed`） |
 | `python facet.py --detect-sequences` | 检测包围曝光和全景照片组（每次扫描后运行；见说明） |
@@ -262,7 +262,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--detect-sequences`** 先根据 EXIF 找出包围曝光，再根据缩略图几何关系找出全景，并把每个连拍分组的代表帧移到其基准曝光帧上。它也会在 `--upgrade-db` 中运行。在它运行之前，查看器的**包围曝光**／**全景**／**HDR 全景**选片视图以及 `hide_brackets` / `hide_panoramas` 开关都不起作用。每次运行都会重新标注整个照片库，因此在你剔除旧的代表帧之后，重新运行它（或 `--detect-panoramas`）会选出新的代表帧。
 
-**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+**`--upgrade-db`** 迁移 schema 并运行：extract-gps、recompute-iqa、saliency、backfill-composition、face-signals、blinks、eyes-expression、burst、detect-sequences、average、detect-duplicates。它保留人脸已有的睁眼评分：对于旧版本在没有 MediaPipe 的情况下扫描的照片，请先运行 `--recompute-face-signals --force`；它会重新计算每张人脸，同时也会覆盖 MediaPipe 的评分。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
 **`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。
 

@@ -220,7 +220,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --recompute-distortions` | Label likely distortions (motion blur, color cast, …) and correlate them with `liqe_score` / `noise_sigma` (advisory) |
 | `python facet.py --upgrade-db` | Migrate the schema and run the full backfill chain (see note) |
 | `python facet.py --recompute-blinks` | Recompute blink detection from stored landmarks (CPU, fast) |
-| `python facet.py --recompute-eyes-expression` | Recompute eyes-open + expression scores from stored landmarks (CPU, fast) |
+| `python facet.py --recompute-eyes-expression` | Recompute the photo-level eyes-open score (main faces) and expression score from the stored faces (CPU, fast; writes only the photos that change) |
 | `python facet.py --recompute-face-signals` | Backfill per-face eyes-open + smile scores from stored landmarks (CPU, fast) |
 | `python facet.py --recompute-burst` | Recompute burst groups (logs `Burst state: N rows changed`) |
 | `python facet.py --detect-sequences` | Detect exposure brackets and panoramas (runs after every scan; see note) |
@@ -262,7 +262,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--detect-sequences`** finds exposure brackets from EXIF, then panoramas from thumbnail geometry, and moves each burst's lead onto its base exposure. It also runs in `--upgrade-db`. The viewer's **Exposure brackets** / **Panoramas** / **HDR panoramas** culling views and the `hide_brackets` / `hide_panoramas` toggles do nothing until it has run. Each run relabels the whole library, so re-running it (or `--detect-panoramas`) picks a new representative frame after you cull the old one.
 
-**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces, and sets their composition scores again with simple rules (`--recompute-composition-gpu` brings SAMP-Net's back); original files are never written. HEIF files it cannot read are retried on the next run.
+**`--upgrade-db`** migrates the schema and runs: extract-gps, recompute-iqa, saliency, backfill-composition, face-signals, blinks, eyes-expression, burst, detect-sequences, average, detect-duplicates. It keeps the eyes-open score a face already has: for photos an older version scanned without MediaPipe, run `--recompute-face-signals --force` first; it recalculates every face and also replaces MediaPipe scores. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces, and sets their composition scores again with simple rules (`--recompute-composition-gpu` brings SAMP-Net's back); original files are never written. HEIF files it cannot read are retried on the next run.
 
 **`--recompute-composition-cpu`** replaces SAMP-Net's scores by simple rules that follow people's ratings less well. On a library scored with SAMP-Net, use `--recompute-composition-gpu`.
 

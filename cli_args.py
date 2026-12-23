@@ -255,9 +255,10 @@ Configuration:
                              '(cheek CIELAB vs skin locus, CIEDE2000; CPU, no model)')
     db_group.add_argument('--upgrade-db', action='store_true',
                         help='Migrate schema + run the full backfill chain '
-                             '(extract-gps, detect-duplicates, recompute-iqa, '
-                             'recompute-saliency, backfill-composition, '
-                             'recompute-burst, recompute-blinks, recompute-average). '
+                             '(extract-gps, recompute-iqa, recompute-saliency, '
+                             'backfill-composition, recompute-face-signals, recompute-blinks, '
+                             'recompute-eyes-expression, recompute-burst, detect-sequences, '
+                             'recompute-average, detect-duplicates). '
                              'Idempotent — re-runs are safe. '
                              'Does NOT run heavy steps like --generate-captions.')
     db_group.add_argument('--compute-recommendations', action='store_true',
@@ -310,7 +311,8 @@ Configuration:
     face_group.add_argument('--recompute-blinks', action='store_true',
                         help='Recompute blink detection using stored landmarks (CPU only, fast)')
     face_group.add_argument('--recompute-eyes-expression', action='store_true',
-                        help='Recompute eyes-open and expression scores from stored landmarks (CPU only, fast)')
+                        help='Recompute the photo-level eyes-open score (main faces) and expression score '
+                             'from the stored faces (CPU only, fast)')
     face_group.add_argument('--recompute-face-signals', action='store_true',
                         help='Backfill per-face eyes-open and smile scores from stored landmarks for '
                              'faces still missing them (CPU only, fast); add --force to rewrite every '

@@ -583,6 +583,7 @@ class TestScorePhotoFromPilHonorsOverride:
             'face_count': 0, 'face_area': 0, 'face_quality': 0, 'eye_sharpness': 0,
             'face_sharpness': 0, 'bbox': None, 'is_blink': 0, 'face_details': [],
             'max_face_confidence': 0, 'is_group_portrait': 0, 'raw_eye_sharpness': 0,
+            'eyes_open_score': 3.5,
         }
 
         scorer = Facet.__new__(Facet)
@@ -618,6 +619,7 @@ class TestScorePhotoFromPilHonorsOverride:
         assert recorded_metrics['scoring_context'] == 'action_stage'
         assert recorded_metrics['category_override'] == 'sports'
         assert res['category'] == 'sports'
+        assert res['eyes_open_score'] == 3.5
 
 
 class TestAestheticHeadWeights:

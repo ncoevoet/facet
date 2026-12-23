@@ -184,7 +184,7 @@ class _FaceAnalyzer:
             raise ValueError("simulated face failure")
         return {
             "face_count": 0, "face_quality": None, "eye_sharpness": None,
-            "face_sharpness": None, "is_blink": None, "is_group_portrait": 0,
+            "face_sharpness": None, "is_blink": None, "eyes_open_score": 7.0, "is_group_portrait": 0,
             "face_details": [], "face_area": 0,
         }
 
@@ -234,7 +234,7 @@ def test_restricted_save_leaves_the_face_columns_out_after_a_failed_face_pass(tm
     scorer = _run_face_chunk(tmp_path, monkeypatch, fail=True, restricted=True)
     res, _pil, columns = scorer.partial[0]
     for key in ("face_count", "face_ratio", "is_group_portrait", "face_quality", "is_blink",
-                "isolation_bonus"):
+                "isolation_bonus", "eyes_open_score"):
         assert key not in columns
         assert key not in res
     assert "_face_failed" not in columns
@@ -245,6 +245,14 @@ def test_restricted_save_writes_the_face_columns_when_the_pass_succeeds(tmp_path
     scorer = _run_face_chunk(tmp_path, monkeypatch, fail=False, restricted=True)
     _res, _pil, columns = scorer.partial[0]
     assert "face_count" in columns and "face_ratio" in columns
+    assert "eyes_open_score" in columns
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("fail, eyes", [(False, 7.0), (True, None)])
+def test_the_face_pass_hands_over_the_eyes_open_value(tmp_path, monkeypatch, fail, eyes):
+    scorer = _run_face_chunk(tmp_path, monkeypatch, fail=fail)
+    assert scorer.saved[0]["eyes_open_score"] == eyes
 
 
 @pytest.mark.timeout(30)
