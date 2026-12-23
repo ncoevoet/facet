@@ -27,6 +27,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
+import { AssistantChangeBatch, AssistantChangesService } from '../../core/agent/assistant-changes.service';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
 import { buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
 import { ApiService } from '../../core/services/api.service';
@@ -102,11 +103,79 @@ describe('GalleryComponent', () => {
   };
   let routeMock: { snapshot: { paramMap: { get: Mock }; queryParams: Record<string, string> } };
   let outletMock: { attachEvents: Subject<unknown>; detachEvents: Subject<unknown> };
+  let assistantBatches: Subject<AssistantChangeBatch>;
 
   it('clears its slideshow state when the gallery is destroyed', () => {
     mockStore.slideshowActive.set(true);
     component.ngOnDestroy();
     expect(mockStore.slideshowActive()).toBe(false);
+  });
+
+  describe('an album the assistant deleted', () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve));
+    let navigate: Mock;
+    let get: Mock;
+
+    beforeEach(() => {
+      navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true) as unknown as Mock;
+      get = TestBed.inject(AlbumService).get as unknown as Mock;
+      get.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+      mockStore.currentAlbum.set({ id: 8, name: 'Trip' });
+    });
+
+    it('leaves its page for the album list', async () => {
+      assistantBatches.next({ paths: null });
+      await flush();
+      expect(get).toHaveBeenCalledWith(8);
+      expect(navigate).toHaveBeenCalledWith(['/albums'], { replaceUrl: true });
+    });
+
+    it.each([
+      ['the album still exists', () => get.mockReturnValue(of({ id: 8 })), null],
+      ['the server is busy', () => get.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 503 }))), null],
+      ['no album is open', () => mockStore.currentAlbum.set(null), null],
+      ['the change names its photos', () => undefined, ['/a.jpg']],
+    ])('stays when %s', async (_name, arrange, paths) => {
+      arrange();
+      assistantBatches.next({ paths });
+      await flush();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('leaves on return when the change came while another page was open', async () => {
+      outletMock.detachEvents.next(component);
+      assistantBatches.next({ paths: null });
+      await flush();
+      expect(navigate).not.toHaveBeenCalled();
+      outletMock.attachEvents.next(component);
+      await flush();
+      expect(navigate).toHaveBeenCalledWith(['/albums'], { replaceUrl: true });
+    });
+
+    describe('and the answer comes late', () => {
+      const answerAfter = async (change: () => void) => {
+        const answer = new Subject<never>();
+        get.mockReturnValueOnce(answer);
+        assistantBatches.next({ paths: null });
+        change();
+        answer.error(new HttpErrorResponse({ status: 404 }));
+        await flush();
+      };
+
+      it('stays when the user opened another album meanwhile', async () => {
+        await answerAfter(() => mockStore.currentAlbum.set({ id: 9, name: 'Other' }));
+        expect(navigate).not.toHaveBeenCalled();
+      });
+
+      it('waits for the return when the user opened another page meanwhile', async () => {
+        await answerAfter(() => outletMock.detachEvents.next(component));
+        expect(navigate).not.toHaveBeenCalled();
+        outletMock.attachEvents.next(component);
+        await flush();
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(navigate).toHaveBeenCalledExactlyOnceWith(['/albums'], { replaceUrl: true });
+      });
+    });
   });
 
   it('releases a stale side-drawer inset for mobile or a closed desktop drawer', () => {
@@ -283,6 +352,7 @@ describe('GalleryComponent', () => {
 
     routeMock = { snapshot: { paramMap: { get: vi.fn(() => null) }, queryParams: {} } };
     outletMock = { attachEvents: new Subject(), detachEvents: new Subject() };
+    assistantBatches = new Subject();
 
     await TestBed.configureTestingModule({
       imports: [GalleryComponent],
@@ -302,6 +372,7 @@ describe('GalleryComponent', () => {
             addPhotos: vi.fn(() => of({ added: 0 })),
           },
         },
+        { provide: AssistantChangesService, useValue: { batch$: assistantBatches } },
         { provide: ActivatedRoute, useValue: routeMock },
         { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn(() => Promise.resolve(false)),
           isRunning: vi.fn(() => Promise.resolve(false)) } },

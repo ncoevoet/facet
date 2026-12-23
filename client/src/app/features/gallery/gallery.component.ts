@@ -11,6 +11,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
 import { GalleryViewControlsComponent } from './gallery-view-controls.component';
 import { GalleryCriteriaComponent } from './gallery-criteria.component';
 import { StackActionsService } from './stack-actions.service';
+import { AssistantChangesService } from '../../core/agent/assistant-changes.service';
 import { STACK_EDITOR_HISTORY } from './stack-editor-history';
 import {
   Component,
@@ -1121,6 +1122,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly ngZone = inject(NgZone);
   private parked = false;
+  /** An assistant change arrived while parked: check the album on return. */
+  private albumCheckDue = false;
   // Initial config/album setup cannot resume a previous visit's loaded pages.
   private awaitingInitialScope = false;
   private resumeInitialization: (() => void) | null = null;
@@ -2059,9 +2062,12 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.filterSidebar()?.closeOverlays();
       this.setGalleryChrome(false);
     });
+    inject(AssistantChangesService).batch$.pipe(filter(batch => batch.paths === null), takeUntilDestroyed())
+      .subscribe(() => void this.leaveDeletedAlbum());
     this.outlet?.attachEvents.pipe(takeUntilDestroyed()).subscribe(component => {
       if (component !== this) return;
       this.parked = false;
+      if (this.albumCheckDue) void this.leaveDeletedAlbum();
       this.resumeInitialization?.();
       if (!this.awaitingInitialScope) void this.store.resumeListingReads();
       // Returning from a photo restarts the notice countdown: the reviewer is
@@ -2925,6 +2931,20 @@ export class GalleryComponent implements OnInit, OnDestroy {
     }
   }
 
+
+  /** Go to the album list when the open album is gone: a refresh keeps the old photos, a smart album's does not even fail. */
+  private async leaveDeletedAlbum(): Promise<void> {
+    this.albumCheckDue = this.parked;
+    const album = this.store.currentAlbum();
+    if (this.parked || !album) return;
+    try {
+      await firstValueFrom(this.albumService.get(album.id).pipe(takeUntilDestroyed(this.destroyRef)));
+    } catch (error) {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 404 || this.store.currentAlbum() !== album) return;
+      this.albumCheckDue = this.parked;
+      if (!this.parked) void this.router.navigate(['/albums'], { replaceUrl: true });
+    }
+  }
 
   protected openAlbumScoped(path: string, albumId: number): void {
     void this.router.navigate([path], { queryParams: { album: albumId } });

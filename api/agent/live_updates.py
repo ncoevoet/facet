@@ -33,11 +33,11 @@ PHOTO_EFFECT_TOOLS = frozenset({
     "rename_person", "hide_person", "unhide_person", "create_person", "unassign_faces", "merge_persons", "delete_person",
     "set_location", "set_capture_dates", "reset_location", "reset_capture_date",
     "set_rating", "toggle_favorite", "toggle_rejected", "batch_favorite", "batch_reject", "batch_rating",
-    "batch_manual_tags", "clear_junk", "set_caption", "album_add_photos", "album_remove_photos",
+    "batch_manual_tags", "clear_junk", "set_caption", "album_add_photos", "album_remove_photos", "delete_album",
     "cull_apply", "delete_photos", "override_sequence", "clear_sequence_override", "override_category",
     "clear_category_override", "assign_faces", "culling.auto", "culling.confirm",
 })
-NO_PHOTO_EFFECT_TOOLS = frozenset({"create_album", "update_album", "delete_album", "export_metadata", "scan_start", "update_weights", "restore_weights",
+NO_PHOTO_EFFECT_TOOLS = frozenset({"create_album", "update_album", "export_metadata", "scan_start", "update_weights", "restore_weights",
                                    "recompute_start",
                                    # A new file plus a scan of it, like scan_start: no existing row changes.
                                    "import_ai_edit"})

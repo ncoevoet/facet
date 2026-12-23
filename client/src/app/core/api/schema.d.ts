@@ -38,6 +38,10 @@ export interface paths {
         /**
          * Get Album
          * @description Get album details with photo count.
+         *
+         *     ``include_digest`` adds ``digest``, which changes with the album, its members or its
+         *     clients' picks: give it back as ``expected_digest`` to delete exactly the album that
+         *     was read. It reads every member, so ask for it only then.
          */
         get: operations["get_album_api_albums__album_id__get"];
         /**
@@ -54,6 +58,9 @@ export interface paths {
          *     album alone would leave every member permanently stamped with its
          *     scoring context. Clear only the overrides this album set (``source =
          *     'album:<id>'``) before dropping the album's own rows.
+         *
+         *     With ``expected_digest`` (see ``GET /api/albums/{album_id}``) an album that changed
+         *     since it was read answers 409 and stays.
          */
         delete: operations["delete_album_api_albums__album_id__delete"];
         options?: never;
@@ -3059,6 +3066,8 @@ export interface paths {
         /**
          * Merge Persons Json
          * @description Merge source person into target person (JSON body).
+         *
+         *     ``expected_source`` / ``expected_target``: 409, and nothing merged, when that person changed since.
          */
         post: operations["merge_persons_json_api_persons_merge_post"];
         delete?: never;
@@ -3186,6 +3195,8 @@ export interface paths {
         /**
          * Delete Person
          * @description Delete a person and unassign all their faces.
+         *
+         *     ``expected``: 409, and nothing deleted, when the person changed since.
          */
         post: operations["delete_person_api_persons__person_id__delete_post"];
         delete?: never;
@@ -7533,6 +7544,10 @@ export interface components {
             /** Person Ids */
             person_ids: number[];
         };
+        /** DeletePersonRequest */
+        DeletePersonRequest: {
+            expected?: components["schemas"]["ExpectedPerson"] | null;
+        };
         /** DeletePlaceResponse */
         DeletePlaceResponse: {
             /** Success */
@@ -7569,6 +7584,18 @@ export interface components {
         EmbedMetadataRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * ExpectedPerson
+         * @description A person as the caller last read them; when they changed since, the write answers 409.
+         */
+        ExpectedPerson: {
+            /** Faces Digest */
+            faces_digest: string;
+            /** Is Hidden */
+            is_hidden: boolean;
+            /** Name */
+            name: string | null;
         };
         /** ExportApplyRequest */
         ExportApplyRequest: {
@@ -9274,6 +9301,15 @@ export interface components {
         MergeBatchRequest: {
             /** Merges */
             merges: components["schemas"]["MergeRequest"][];
+        };
+        /** MergeOneRequest */
+        MergeOneRequest: {
+            expected_source?: components["schemas"]["ExpectedPerson"] | null;
+            expected_target?: components["schemas"]["ExpectedPerson"] | null;
+            /** Source Id */
+            source_id: number;
+            /** Target Id */
+            target_id: number;
         };
         /** MergeRequest */
         MergeRequest: {
@@ -12417,7 +12453,9 @@ export interface operations {
     };
     get_album_api_albums__album_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_digest?: boolean;
+            };
             header?: never;
             path: {
                 album_id: number;
@@ -12483,7 +12521,9 @@ export interface operations {
     };
     delete_album_api_albums__album_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                expected_digest?: string | null;
+            };
             header?: never;
             path: {
                 album_id: number;
@@ -17012,7 +17052,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MergeRequest"];
+                "application/json": components["schemas"]["MergeOneRequest"];
             };
         };
         responses: {
@@ -17209,7 +17249,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeletePersonRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

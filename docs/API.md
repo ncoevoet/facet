@@ -15,6 +15,7 @@ Developers: `cd client && npm run gen:api` regenerates the client types in `clie
 - **`hide_*` toggles** (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`): an omitted toggle falls back to `viewer.defaults`, not "off". Send `hide_bursts=0` etc. explicitly to count everything.
 - **Batch target contract** (used by `batch_favorite` and the endpoints that reference it): the body holds exactly one of `{photo_paths}` (max 1000) or `{filters}` (same query params as `GET /api/photos`, as strings, no cap). Optional `exclude` (max 1000) only narrows the target. Neither or both: `422`. A `filters` set naming an album: `404` if the album does not exist, `403` if it belongs to another user on an access-controlled install. Response `{success, count}`, `count` = rows actually written.
 - **Date parameters** `date_from` / `date_to` accept an ISO date (`2026-06-01`), an ISO datetime or the EXIF form; an unparseable value is `400`.
+- **Whole numbers** (IDs, pages, filters) beyond the signed 64-bit range answer `422`.
 
 ## Gallery
 
@@ -106,11 +107,11 @@ All endpoints here use the [batch target contract](#conventions).
 | `POST /api/persons/{id}/split` | Split some faces into a new person (edition-gated). Body `{face_ids, name}` |
 | `POST /api/persons/{id}/hide` | Hide a person from the list, filters and merge suggestions |
 | `POST /api/persons/{id}/unhide` | Unhide a hidden person |
-| `POST /api/persons/merge` | Merge two persons (JSON body) |
+| `POST /api/persons/merge` | Merge two persons. Body `{source_id, target_id, expected_source?, expected_target?}`. With an expected person (`{name, is_hidden, faces_digest}`, as `GET /api/persons?person_id=` returned it) it answers `409` and merges nothing if that person changed since |
 | `POST /api/persons/merge/{source_id}/{target_id}` | Merge source person into target |
 | `POST /api/persons/merge_batch` | Merge multiple persons at once |
 | `POST /api/persons/merge_suggestions/reject` | Dismiss a merge suggestion permanently |
-| `POST /api/persons/{id}/delete` | Delete a person |
+| `POST /api/persons/{id}/delete` | Delete a person. Optional body `{expected}`, like `expected_source` of the merge: `409` and nothing deleted if the person changed since |
 | `POST /api/persons/delete_batch` | Delete multiple persons at once |
 
 ## Albums
@@ -119,9 +120,9 @@ All endpoints here use the [batch target contract](#conventions).
 |----------|-------------|
 | `GET /api/albums` | List all albums |
 | `POST /api/albums` | Create album. `name` is trimmed and must be 1–200 characters |
-| `GET /api/albums/{id}` | Get album details |
+| `GET /api/albums/{id}` | Get album details. `include_digest=true` adds `digest`, which changes with the album, its members and its client picks |
 | `PUT /api/albums/{id}` | Update album |
-| `DELETE /api/albums/{id}` | Delete album |
+| `DELETE /api/albums/{id}` | Delete album. With `expected_digest` (the `digest` above) it answers `409` and deletes nothing if the album changed since |
 | `GET /api/albums/{id}/photos` | List photos in album (paginated) |
 | `POST /api/albums/{id}/photos` | Add photos to album |
 | `DELETE /api/albums/{id}/photos` | Remove photos from a manual album. If the removed photos include its cover, use the first remaining member as the cover, or clear it when the album is empty. No-op on smart albums |
@@ -370,8 +371,8 @@ Regrouping bounds both the result and the complete affected preview to 1000 phot
 | `POST /api/photo/export_xmp` | `[Edition]` Write one XMP sidecar |
 | `POST /api/export/sidecars` | `[Edition]` Write sidecars for explicit paths or a filter set. Body `{paths?, filters?, exclude?, overwrite}`; one photo's failure does not stop the others (details in the server log). Limits/errors: see [path-or-filter target](#path-or-filter-target) |
 | `POST /api/export/sidecar_jobs` | `[Edition]` Start a bounded background sidecar export (paths or filters, exclude, overwrite); returns a private progress receipt (`202`). Errors: `503 library_busy` with `Retry-After: 5` when the library lock is held; `503` without retry hint when lock or receipt storage is unusable (check logs and library cache permissions); `409` when retrying a still-running export |
-| `GET /api/export/sidecar_jobs` | `[Edition]` Up to 20 recent receipts of the caller |
-| `GET /api/export/sidecar_jobs/{id}` | `[Edition]` One caller-owned progress receipt |
+| `GET /api/export/sidecar_jobs` | `[Edition]` Up to 20 recent receipts of the caller. One that another program holds open is left out |
+| `GET /api/export/sidecar_jobs/{id}` | `[Edition]` One caller-owned progress receipt. `503 library_busy` with `Retry-After` while another program holds it open |
 | `POST /api/export/sidecar_jobs/{id}/cancel` | `[Edition]` Request stop between files; completed writes remain |
 | `POST /api/export/sidecar_jobs/{id}/retry` | `[Edition]` New job for failed/skipped/unfinished files with current metadata and visibility (`202`) |
 | `POST /api/photo/embed_metadata` | `[Edition]` Embed metadata into the original (JPEG/HEIC/TIFF/PNG/DNG; RAW never modified) and write the sidecar |

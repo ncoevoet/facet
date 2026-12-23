@@ -13,7 +13,7 @@ import sys
 import time
 import warnings
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Optional, cast
 
 # Ensure the project root is in Python path for local imports
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -256,13 +256,19 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
     )})
 
 
-def _locked_error_in_chain(exc):
-    """The SQLite busy/locked error ``exc`` is or was raised from, else None."""
+def _database_error_response(request: Request, exc: Optional[BaseException]) -> Optional[JSONResponse]:
+    """The answer for a database error that ``exc`` is or was raised from, else None.
+
+    503 when the library is busy or locked, 422 for a number that no SQLite INTEGER can hold.
+    """
     from api.db_helpers import is_locked_error
     seen = set()
     while exc is not None and id(exc) not in seen:
         if is_locked_error(exc):
-            return exc
+            return _library_busy_response(request, exc)
+        if isinstance(exc, OverflowError) and "SQLite INTEGER" in str(exc):
+            logger.warning("422 %s %s: %s", request.method, request.url.path, exc)
+            return JSONResponse(status_code=422, content={"detail": "A number in the request is out of range"})
         seen.add(id(exc))
         exc = exc.__cause__ or exc.__context__
     return None
@@ -273,6 +279,7 @@ def _library_busy_response(request: Request, exc) -> JSONResponse:
 
     This logs one WARNING line and no traceback: the lock is held by another writer
     (most often the gallery index build after an upgrade, or a scan), not a fault.
+    A busy export receipt, which another program holds open, gets the same answer.
     A route that logged the error itself before raising its HTTPException(500)
     has already logged it, traceback included; only the response changes.
     """
@@ -281,39 +288,33 @@ def _library_busy_response(request: Request, exc) -> JSONResponse:
                    request.url.path, exc)
     return JSONResponse(
         status_code=503, content={"detail": LIBRARY_BUSY_DETAIL},
-        headers={"Retry-After": str(LIBRARY_BUSY_RETRY_AFTER_SECONDS)},
+        headers={"Retry-After": str(LIBRARY_BUSY_RETRY_AFTER_SECONDS), "Cache-Control": "no-store"},
     )
 
 
-async def sqlite_operational_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    """A busy/locked database escaping any route is a 503 ``library_busy``.
+async def database_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A busy/locked database escaping any route is a 503 ``library_busy``, a number too large for it a 422.
 
-    SQLite reports it once the connection's ``busy_timeout`` has run out while
-    another connection held the write lock. Registered for
-    ``sqlite3.OperationalError`` rather than handled in the catch-all below,
-    because Starlette re-raises whatever reaches the catch-all, which logs an
-    "Exception in ASGI application" traceback for every refused write. Any other
-    OperationalError is still a 500, logged like the catch-all logs it.
+    SQLite reports the first once the connection's ``busy_timeout`` has run out while
+    another connection held the write lock. Registered for ``sqlite3.OperationalError``
+    and ``OverflowError`` rather than handled in the catch-all below, because Starlette
+    re-raises whatever reaches the catch-all, which logs an "Exception in ASGI
+    application" traceback for every refused request. Any other error of these two
+    classes is still a 500, logged like the catch-all logs it.
     """
-    if _locked_error_in_chain(exc) is not None:
-        return _library_busy_response(request, exc)
-    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    return _database_error_response(request, exc) or await unhandled_exception_handler(request, exc)
 
 
 async def http_error_handler(request: Request, exc: Exception) -> Response:
-    """FastAPI's HTTPException handler, except that a 5xx raised from a busy/locked
-    database is answered 503 ``library_busy``.
+    """FastAPI's HTTPException handler, except that a 5xx raised from a database error
+    that has its own answer gets that answer.
 
-    Many write handlers catch ``sqlite3.Error`` and raise ``HTTPException(500)``;
-    the lock error they caught is still on the exception's chain.
+    Many handlers catch ``sqlite3.Error`` or every error and raise ``HTTPException(500)``;
+    the error they caught is still on the exception's chain.
     """
     http_exc = cast(StarletteHTTPException, exc)  # registered for that class only
-    if http_exc.status_code >= 500:
-        locked = _locked_error_in_chain(http_exc)
-        if locked is not None:
-            return _library_busy_response(request, locked)
-    return await http_exception_handler(request, http_exc)
+    answer = _database_error_response(request, http_exc) if http_exc.status_code >= 500 else None
+    return answer or await http_exception_handler(request, http_exc)
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -659,9 +660,12 @@ def create_app() -> FastAPI:
     )
 
     # Exception handlers — uniform JSON error responses + server-side logging.
+    from api.sidecar_jobs import ReceiptBusy
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_error_handler)
-    app.add_exception_handler(sqlite3.OperationalError, sqlite_operational_error_handler)
+    app.add_exception_handler(sqlite3.OperationalError, database_error_handler)
+    app.add_exception_handler(OverflowError, database_error_handler)
+    app.add_exception_handler(ReceiptBusy, _library_busy_response)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     # Register routers

@@ -606,6 +606,15 @@ def _stored_photo_count(conn, album: dict) -> Optional[int]:
     return row[0] if row else 0
 
 
+def _album_digest(conn, album) -> str:
+    """Changes with anything a delete destroys: the album's row, its members, its clients' picks."""
+    state = [list(album)] + [[list(row) for row in conn.execute(sql, (album['id'],))] for sql in (
+        "SELECT photo_path, position FROM album_photos WHERE album_id = ? ORDER BY photo_path",
+        "SELECT photo_path, picked, comment, client_name FROM album_client_picks WHERE album_id = ? ORDER BY photo_path",
+    )]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
 @router.post("/api/albums")
 def create_album(
     body: CreateAlbumRequest,
@@ -631,13 +640,21 @@ def create_album(
 def get_album(
     album_id: int,
     user: Optional[CurrentUser] = Depends(get_optional_user),
+    include_digest: bool = False,
 ):
-    """Get album details with photo count."""
+    """Get album details with photo count.
+
+    ``include_digest`` adds ``digest``, which changes with the album, its members or its
+    clients' picks: give it back as ``expected_digest`` to delete exactly the album that
+    was read. It reads every member, so ask for it only then.
+    """
     with get_db() as conn:
         user_id = _get_user_id(user)
         album = _check_album_access(conn, album_id, user_id)
         result = _album_to_dict(album)
         result['photo_count'] = _stored_photo_count(conn, result)
+        if include_digest:
+            result['digest'] = _album_digest(conn, album)
         return result
 
 
@@ -686,6 +703,7 @@ def update_album(
 def delete_album(
     album_id: int,
     user: CurrentUser = Depends(require_edition),
+    expected_digest: Optional[str] = None,
 ):
     """Delete an album and its photo associations.
 
@@ -693,10 +711,17 @@ def delete_album(
     album alone would leave every member permanently stamped with its
     scoring context. Clear only the overrides this album set (``source =
     'album:<id>'``) before dropping the album's own rows.
+
+    With ``expected_digest`` (see ``GET /api/albums/{album_id}``) an album that changed
+    since it was read answers 409 and stays.
     """
     with get_db() as conn:
         user_id = _get_user_id(user)
-        _check_album_access(conn, album_id, user_id)
+        # The write lock first: nothing may change between these checks and the delete.
+        conn.execute('BEGIN IMMEDIATE')
+        album = _check_album_access(conn, album_id, user_id)
+        if expected_digest is not None and expected_digest != _album_digest(conn, album):
+            raise HTTPException(status_code=409, detail="The album changed since it was read; nothing was deleted")
         _clear_album_context_overrides(conn, album_id)
         conn.execute("DELETE FROM album_photos WHERE album_id = ?", (album_id,))
         conn.execute("DELETE FROM albums WHERE id = ?", (album_id,))

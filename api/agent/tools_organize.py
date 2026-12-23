@@ -18,7 +18,8 @@ from api.agent.runtime import run_tool
 from api.agent.target import SELECTION_RULE, with_target
 from api.agent.tools_common import RowId
 from api.agent.tools_write import (
-    BATCH_CAP, GATED_NOTE, Target, _too_large, add_write_tool, confirm_step, destructive_note, resolve_target,
+    BATCH_CAP, GATED_NOTE, Target, _too_large, add_write_tool, confirm_step, confirmed_write, destructive_note,
+    resolve_target,
 )
 from api.models.albums import AlbumName
 from api.models.common import SQLITE_MAX_INT
@@ -175,7 +176,8 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                            confirm: Optional[str] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]
-            found = await client.call(grant, "get_album", path_args={"album_id": album_id}, timeout=timeout)
+            found = await client.call(grant, "get_album", path_args={"album_id": album_id},
+                                      query={"include_digest": True}, timeout=timeout)
             if not found["ok"]:
                 return found
             picks = await client.call(grant, "album_picks", path_args={"album_id": album_id}, timeout=timeout)
@@ -186,13 +188,13 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                      "client_picks": (picks["data"] or {}).get("count", 0),
                      "client_comments": sum(1 for pick in chosen if pick["comment"])}
             # What the user is shown does not tell one photo from another, or one filter from another.
-            bound = {**album, "updated_at": stored["updated_at"], "smart_filter_json": stored["smart_filter_json"],
-                     "picks": chosen}
-            answer = confirm_step(grant, "delete_album", {"album": album}, [album_id], bound, dry_run=dry_run,
-                                  confirm=confirm, unchanged="the album")
+            answer = confirm_step(grant, "delete_album", {"album": album}, [album_id], {"digest": stored["digest"]},
+                                  dry_run=dry_run, confirm=confirm, unchanged="the album")
             if answer is not None:
                 return answer
-            gone = await client.call(grant, "delete_album", path_args={"album_id": album_id}, timeout=timeout)
+            gone = confirmed_write(await client.call(
+                grant, "delete_album", path_args={"album_id": album_id}, query={"expected_digest": stored["digest"]},
+                timeout=timeout), "delete_album", "the album")
             return ok({"deleted_album": album}) if gone["ok"] else gone
         return await run_tool(ctx, "delete_album", handler, write=True)
 

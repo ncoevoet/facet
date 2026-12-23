@@ -86,6 +86,10 @@ class TestFrameFor:
     def test_unrelated_writes_emit_nothing(self, tool):
         assert frame_for(tool, {"name": "x"}, {}) is None
 
+    def test_a_deleted_album_reloads_the_open_view(self):
+        assert frame_for("delete_album", None, {"ok": True}) == {
+            "type": "changed", "tool": "delete_album", "paths": None, "count": None}
+
     def test_unknown_tool_emits_nothing(self):
         assert frame_for("search_photos", {"photo_path": "/a"}, {}) is None
 

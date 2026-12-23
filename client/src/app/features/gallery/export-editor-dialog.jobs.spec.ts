@@ -487,6 +487,21 @@ describe('Export editor background jobs with HttpClient', () => {
     http.expectNone(r => r.method === 'POST');
   });
 
+  it('says in words that the library is busy, for the list and for the progress', async () => {
+    vi.useFakeTimers();
+    const busy = [{ detail: 'library_busy' }, { status: 503, statusText: 'Unavailable' }] as const;
+    build({ paths: ['/a.jpg'] }, false);
+    http.expectOne('/api/export/sidecar_jobs').flush(...busy);
+    await flushMicrotasks();
+    expect(component.errorDetail()).toBe('errors.library_busy {}');
+    await start();
+    expect(component.errorDetail()).toBeNull();
+    vi.advanceTimersByTime(1000);
+    http.expectOne('/api/export/sidecar_jobs/job').flush(...busy);
+    await flushMicrotasks();
+    expect(component.errorDetail()).toBe('errors.library_busy {}');
+  });
+
   it('stops polling on close without sending a server cancellation', async () => {
     vi.useFakeTimers(); build(); await start();
     vi.advanceTimersByTime(1000);

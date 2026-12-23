@@ -259,6 +259,15 @@ def confirm_step(grant: Any, tool: str, shown: dict, subject: list, bound: dict,
         return ok(_with_confirm({"dry_run": True, "affected": 0, **shown}, grant, tool, ids, bound))
     if _confirmed(grant, tool, confirm, ids, bound):
         return None
+    return _dry_run_again(tool, unchanged)
+
+
+def confirmed_write(answer: dict, tool: str, unchanged: str) -> dict:
+    """``answer`` of a confirmed write; a ``conflict`` means a change since the read, which voids the ``confirm``."""
+    return _dry_run_again(tool, unchanged) if answer.get("error") == "conflict" else answer
+
+
+def _dry_run_again(tool: str, unchanged: str) -> dict:
     return _confirmation_required(
         f"{tool} needs the `confirm` value from a dry run of the SAME request, and {unchanged} may not have changed "
         "since. Dry-run again, show the user the result, and retry.")

@@ -551,8 +551,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
 
     if params.get('min_aggregate'):
         try:
-            where_clauses.append("aggregate >= ?")
             sql_params.append(float(params['min_aggregate']))
+            where_clauses.append("aggregate >= ?")
         except ValueError:
             pass
 

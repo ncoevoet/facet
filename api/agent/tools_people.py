@@ -15,7 +15,7 @@ from api.agent.requirements import destructive_allowed
 from api.agent.runtime import run_tool
 from api.agent.tools_common import ARG_REQUIRES, RowId
 from api.agent.tools_write import (
-    FACES_CAP, GATED_NOTE, FaceIds, _too_large, add_write_tool, confirm_step, destructive_note,
+    FACES_CAP, GATED_NOTE, FaceIds, _too_large, add_write_tool, confirm_step, confirmed_write, destructive_note,
 )
 
 PERSON_NAME_MAX = 200
@@ -29,7 +29,7 @@ def _shaped(person: dict) -> dict:
 async def _person(client: InternalClient, grant: Any, person_id: int, timeout: float) -> dict:
     """``ok`` with one person, hidden ones included, or ``not_found``: the write routes check that in multi-user mode only.
 
-    ``bound`` is what a confirm holds for: the person as shown, and which faces they have.
+    ``expected`` is what a confirm holds for, and what the merge and delete routes compare again as they write.
     """
     listed = await client.call(grant, "list_persons", timeout=timeout, query={
         "person_id": person_id, "include_hidden": True})
@@ -39,7 +39,8 @@ async def _person(client: InternalClient, grant: Any, person_id: int, timeout: f
     if not rows:
         return err("not_found", f"No person {person_id}")
     person = _shaped(rows[0])
-    return {**ok(person), "bound": {**person, "faces": rows[0]["faces_digest"]}}
+    return {**ok(person), "expected": {"name": person["name"], "is_hidden": person["hidden"],
+                                       "faces_digest": rows[0]["faces_digest"]}}
 
 
 def register_people_tools(server: MCPServer, client: InternalClient) -> None:
@@ -123,12 +124,12 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
             if source_id == target_id:
                 return err("invalid_input", "`source_id` and `target_id` are the same person")
             timeout = settings["call_timeout_s"]
-            people, bound = {}, {}
+            people, expected = {}, {}
             for role, person_id in (("source", source_id), ("target", target_id)):
                 found = await _person(client, grant, person_id, timeout)
                 if not found["ok"]:
                     return found
-                people[role], bound[role] = found["data"], found["bound"]
+                people[role], expected[role] = found["data"], found["expected"]
             source, kept = people["source"], people["target"]
             shown = {**people, "faces_after": source["face_count"] + kept["face_count"]}
             warnings = []
@@ -139,12 +140,15 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
                 warnings.append("The target is hidden, so the merged person will be hidden.")
             if warnings:
                 shown["warning"] = " ".join(warnings)
-            answer = confirm_step(grant, "merge_persons", shown, [source_id, target_id], bound, dry_run=dry_run,
+            answer = confirm_step(grant, "merge_persons", shown, [source_id, target_id],
+                                  {"source_id": source_id, **expected}, dry_run=dry_run,
                                   confirm=confirm, unchanged="the two people")
             if answer is not None:
                 return answer
-            merged = await client.call(grant, "merge_persons", timeout=timeout,
-                                       json={"source_id": source_id, "target_id": target_id})
+            merged = confirmed_write(await client.call(grant, "merge_persons", timeout=timeout, json={
+                "source_id": source_id, "target_id": target_id,
+                "expected_source": expected["source"], "expected_target": expected["target"]}),
+                "merge_persons", "the two people")
             if not merged["ok"]:
                 return merged
             return ok({"affected": source["face_count"], "person_id": target_id, "name": kept["name"],
@@ -159,11 +163,13 @@ def register_people_tools(server: MCPServer, client: InternalClient) -> None:
             if not found["ok"]:
                 return found
             person = found["data"]
-            answer = confirm_step(grant, "delete_person", {"person": person}, [person_id], found["bound"],
+            answer = confirm_step(grant, "delete_person", {"person": person}, [person_id], found["expected"],
                                   dry_run=dry_run, confirm=confirm, unchanged="the person")
             if answer is not None:
                 return answer
-            gone = await client.call(grant, "delete_person", path_args={"person_id": person_id}, timeout=timeout)
+            gone = confirmed_write(await client.call(
+                grant, "delete_person", path_args={"person_id": person_id}, json={"expected": found["expected"]},
+                timeout=timeout), "delete_person", "the person")
             return ok({"affected": person["face_count"], "deleted_person": person}) if gone["ok"] else gone
         return await run_tool(ctx, "delete_person", handler, write=True)
 

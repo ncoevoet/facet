@@ -732,6 +732,23 @@ def intercept_internal_call(monkeypatch, handler):
     monkeypatch.setattr(InternalClient, "call", call)
 
 
+def second_writer_answers(monkeypatch, module, check):
+    """Wrap ``module.check``: at each call another connection asks for the write lock; its answers are in the list."""
+    original, answers = getattr(module, check), []
+
+    def checked(*args):
+        with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name, timeout=0)) as other:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                answers.append("free")
+            except sqlite3.OperationalError as ex:
+                answers.append(str(ex))
+        return original(*args)
+
+    monkeypatch.setattr(module, check, checked)
+    return answers
+
+
 @contextlib.contextmanager
 def serve_app(app, **config):
     """Run ``app`` under a live uvicorn on a free local port; yield the port, stop the server on exit."""

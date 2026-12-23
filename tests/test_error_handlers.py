@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from api import (
     RequestLoggingMiddleware,
+    database_error_handler,
     unhandled_exception_handler,
     validation_exception_handler,
 )
@@ -122,6 +123,41 @@ class TestExceptionHandlers:
         assert resp.status_code == 500
         assert resp.json() == {"detail": "Internal server error"}
         assert [r for r in caplog.records if r.levelno == logging.ERROR]
+
+
+class TestNumberOutOfRange:
+    @pytest.mark.parametrize("method, route", [
+        ("GET", "/api/albums?page={n}"),
+        ("GET", "/api/albums/{n}"),
+        ("POST", "/api/albums/{n}/export"),
+        ("GET", "/api/comparison/history?offset={n}"),  # a route that raises HTTPException(500) itself
+        ("GET", "/api/shared/album/{n}?token=x"),
+        ("GET", "/api/shared/album/{n}/photo?asset_id=x&token=x"),
+        ("GET", "/api/shared/album/{n}/media/thumbnail?asset_id=x&token=x"),
+        ("GET", "/api/shared/album/{n}/media/image?asset_id=x&token=x"),
+        ("GET", "/api/shared/album/{n}/media/download?asset_id=x&token=x"),
+        *(("GET", f"/api/photos?{name}={{n}}") for name in (
+            "album_id", "min_iso", "max_iso", "min_face_count", "max_face_count", "min_star_rating")),
+    ])
+    def test_a_number_sqlite_cannot_store_is_a_422(self, edition_client, caplog, method, route):
+        body = {"target_dir": "/x"} if method == "POST" else None
+        with caplog.at_level(logging.WARNING, logger="api"):
+            resp = edition_client.request(method, route.format(n=2**63), json=body)
+        assert (resp.status_code, resp.json()) == (422, {"detail": "A number in the request is out of range"})
+        assert [(r.levelno, r.exc_info) for r in caplog.records if r.name == "api"] == [(logging.WARNING, None)]
+
+    def test_another_overflow_is_still_a_500(self, caplog):
+        app = _make_app()
+        app.add_exception_handler(OverflowError, database_error_handler)
+
+        @app.get("/float")
+        def too_large_for_a_float():
+            return float(10**400)
+
+        with caplog.at_level(logging.ERROR, logger="api"):
+            resp = TestClient(app).get("/float")
+        assert (resp.status_code, resp.json()) == (500, {"detail": "Internal server error"})
+        assert [r.exc_info[0] for r in caplog.records if r.exc_info] == [OverflowError]
 
 
 class TestLibraryBusy:
@@ -264,9 +300,9 @@ class TestLibraryBusy:
         import sqlite3
         from fastapi import HTTPException
         from starlette.exceptions import HTTPException as StarletteHTTPException
-        from api import http_error_handler, sqlite_operational_error_handler
+        from api import http_error_handler
         app = _make_app()
-        app.add_exception_handler(sqlite3.OperationalError, sqlite_operational_error_handler)
+        app.add_exception_handler(sqlite3.OperationalError, database_error_handler)
         app.add_exception_handler(StarletteHTTPException, http_error_handler)
 
         @app.get("/raw")
@@ -286,9 +322,8 @@ class TestLibraryBusy:
 
     def test_a_non_lock_operational_error_is_still_a_500(self, caplog):
         import sqlite3
-        from api import sqlite_operational_error_handler
         app = _make_app()
-        app.add_exception_handler(sqlite3.OperationalError, sqlite_operational_error_handler)
+        app.add_exception_handler(sqlite3.OperationalError, database_error_handler)
 
         @app.get("/schema-fault")
         def schema_fault():

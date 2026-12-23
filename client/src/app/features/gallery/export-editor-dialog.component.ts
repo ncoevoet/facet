@@ -21,7 +21,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { pathOf } from '../../shared/utils/url-path';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
-import { extractErrorDetail } from '../../core/utils/http-error.util';
+import { extractErrorDetail, isLibraryBusyError } from '../../core/utils/http-error.util';
 import { downloadBlob } from '../../shared/utils/download';
 import { isDefinitiveRejection } from '../../shared/utils/write-rejection';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -359,6 +359,15 @@ export class ExportEditorDialogComponent {
       && this.auth.isEdition() && seq === this.watching;
   }
 
+  /** A busy answer carries a code; the user gets the sentence. */
+  private errorText(error: unknown): string | undefined {
+    return isLibraryBusyError(error) ? this.i18n.t(I18N.errors.library_busy) : extractErrorDetail(error);
+  }
+
+  private showError(seq: number, error: unknown, fallback: string): void {
+    if (this.current(seq)) this.errorDetail.set(this.errorText(error) ?? this.i18n.t(fallback));
+  }
+
   private stopReads(): number {
     this.watching++;
     this.readsStopped.next();
@@ -391,7 +400,8 @@ export class ExportEditorDialogComponent {
       const jobs = await firstValueFrom(this.exportService.recentSidecarJobs().pipe(takeUntil(this.readsStopped)));
       if (this.current(seq)) { this.readError.set(false); this.errorDetail.set(null); this.recentJobs.set(jobs); }
     } catch (error) {
-      if (this.current(seq)) { this.readError.set(true); this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed)); }
+      if (this.current(seq)) this.readError.set(true);
+      this.showError(seq, error, I18N.export.jobs.read_failed);
     } finally {
       if (this.current()) this.recentLoading.set(false);
     }
@@ -422,9 +432,9 @@ export class ExportEditorDialogComponent {
       const job = await firstValueFrom(this.exportService.sidecarJob(id).pipe(takeUntil(this.readsStopped)));
       if (this.current(seq)) { this.readError.set(false); this.errorDetail.set(null); this.acceptJob(job); }
     } catch (error) {
+      this.showError(seq, error, I18N.export.jobs.read_failed);
       if (this.current(seq)) {
         this.readError.set(true);
-        this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed));
         // Retry only this read after a quiet interval. Mutation retries remain explicit.
         if (error instanceof HttpErrorResponse && (error.status === 0 || error.status === 429 || error.status >= 500)) {
           this.schedulePoll(id, 5000);
@@ -452,7 +462,7 @@ export class ExportEditorDialogComponent {
       const status = await firstValueFrom(this.exportService.cancelSidecarJob(job.id));
       if (this.current(seq)) this.acceptJob(status);
     } catch (error) {
-      if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
+      this.showError(seq, error, I18N.export.failed);
     } finally {
       if (this.current(seq)) this.submitting.set(false);
     }
@@ -475,7 +485,7 @@ export class ExportEditorDialogComponent {
         this.closeOnSuccess = false;
       }
     } catch (error) {
-      if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
+      this.showError(seq, error, I18N.export.failed);
     } finally {
       if (this.current(seq)) this.submitting.set(false);
     }
@@ -508,7 +518,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.errorDetail.set(extractErrorDetail(error) ?? null);
+      this.errorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.failed), '', { duration: 2500 });
     } finally {
       if (this.current(seq)) this.submitting.set(false);
@@ -540,7 +550,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.errorDetail.set(extractErrorDetail(error) ?? null);
+      this.errorDetail.set(this.errorText(error) ?? null);
       if (!retryConfirmation && isDefinitiveRejection(error)) {
         this.uncertainReceipt.set(null); this.discardPreview();
       } else this.uncertainReceipt.set(preview.receipt_id);
@@ -557,7 +567,7 @@ export class ExportEditorDialogComponent {
         this.uncertainReceipt.set(null); this.discardPreview(); this.errorDetail.set(null);
         this.closeOnSuccess = false; this.acceptJob(status);
       }
-    } catch (error) { if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed)); }
+    } catch (error) { this.showError(seq, error, I18N.export.jobs.read_failed); }
     finally { if (this.current(seq)) this.readingStatus.set(false); }
   }
 
@@ -602,7 +612,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.lightroomErrorDetail.set(extractErrorDetail(error) ?? null);
+      this.lightroomErrorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.lightroom.download_failed), '', { duration: 2500 });
     } finally {
       this.lightroomManifestRunning.set(false);
@@ -645,7 +655,7 @@ export class ExportEditorDialogComponent {
       );
     } catch (error) {
       if (!this.current(seq)) return;
-      this.lightroomErrorDetail.set(extractErrorDetail(error) ?? null);
+      this.lightroomErrorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.lightroom.import_failed), '', { duration: 2500 });
     } finally {
       this.lightroomImportRunning.set(false);
