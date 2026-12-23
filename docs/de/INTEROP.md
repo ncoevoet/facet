@@ -11,7 +11,7 @@ Originale werden nie verändert, es sei denn, Sie verlangen das Einbetten: `--em
 Manuelle Orte und Bewertungsentscheidungen werden nur übertragen, wenn Sie Metadaten im Viewer exportieren oder `--export-sidecars` ausführen.
 
 - **GPS** verwendet `exif:GPSLatitude` / `exif:GPSLongitude`. Es werden nur manuell gesetzte Orte exportiert, sodass gescanntes GPS nie das GPS der Datei ersetzt. `--embed-originals` schreibt außerdem EXIF-GPS in unterstützte Originale. Das Löschen eines Orts exportiert ein ausdrückliches Löschen; ein fehlendes Feld löscht beim Import nie einen Ort.
-- **Aufnahmedatum.** Ein korrigiertes Datum wird als `exif:DateTimeOriginal` exportiert (mit `--embed-originals` auch als EXIF-`DateTimeOriginal`). Nach **Dateidatum verwenden** entfernt der nächste Export es aus dem Sidecar, lässt aber ein von einem anderen Editor geschriebenes Datum unangetastet.
+- **Aufnahmedatum.** Ein korrigiertes Datum wird als `exif:DateTimeOriginal` exportiert (mit `--embed-originals` nur im XMP des Originals; das EXIF-`DateTimeOriginal` behält die Zeit der Kamera). Nach **Dateidatum verwenden** entfernt der nächste Export es aus dem Sidecar, lässt aber ein von einem anderen Editor geschriebenes Datum unangetastet.
 - **Behalten und Ablehnen.** Behalten ist unabhängig von Sternen und Favoriten. Ablehnen löscht Behalten, Sterne und Favorit.
 
 Facets eigener XMP-Namensraum `https://github.com/ncoevoet/facet/ns/1.0/` ergänzt:

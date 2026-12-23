@@ -411,8 +411,10 @@ def parse_exif_data(raw_data):
         number = _safe_numeric(val)
         return storable_int(number) if number is not None and number > 0 else None
 
+    date_taken = _file_date(raw_data)
     return {
-        'date_taken': _file_date(raw_data),
+        # ExifTool's JSON gives a year alone as a number; the date is compared with stored text.
+        'date_taken': str(date_taken) if date_taken else None,
         'camera_model': raw_data.get('Model'),
         'lens_model': raw_data.get('LensModel') or raw_data.get('LensID'),
         'iso': _safe_int(raw_data.get('ISO')),

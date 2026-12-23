@@ -11,7 +11,7 @@ Os originais nunca são modificados, a menos que você peça a incorporação: `
 As localizações manuais e as decisões de revisão só são transferidas quando você exporta os metadados no visualizador ou executa `--export-sidecars`.
 
 - **GPS** usa `exif:GPSLatitude` / `exif:GPSLongitude`. Apenas as localizações definidas manualmente são exportadas, de modo que o GPS da varredura nunca substitui o GPS do arquivo. `--embed-originals` também grava o GPS EXIF nos originais compatíveis. Apagar uma localização exporta uma limpeza explícita; um campo ausente nunca apaga uma localização na importação.
-- **Data de captura.** Uma data corrigida é exportada como `exif:DateTimeOriginal` (e como EXIF `DateTimeOriginal` com `--embed-originals`). Depois de **Usar data do ficheiro**, a exportação seguinte a remove do sidecar, mas não toca em uma data escrita por outro editor.
+- **Data de captura.** Uma data corrigida é exportada como `exif:DateTimeOriginal` (com `--embed-originals`, só no XMP do original; o EXIF `DateTimeOriginal` mantém a hora da câmera). Depois de **Usar data do ficheiro**, a exportação seguinte a remove do sidecar, mas não toca em uma data escrita por outro editor.
 - **Manter e rejeitar.** Manter é independente de estrelas e favoritos. Rejeitar apaga Manter, estrelas e favorito.
 
 O namespace XMP próprio do Facet, `https://github.com/ncoevoet/facet/ns/1.0/`, acrescenta:

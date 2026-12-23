@@ -136,7 +136,9 @@ class PhotoMetadata(BaseModel):
     # (``+3m``, ``-9h41m``) and in seconds (db/camera_dates.py). Not corrected:
     # date_taken_camera = date_taken and both corrections are null. Corrected: date_taken is
     # the corrected time; date_taken_camera is null when the camera time was never recorded
-    # (a correction older than the record). All local walltimes, zone unknown.
+    # (a correction older than the record). A photo with date_manually_set 0 counts as
+    # corrected when its date_taken is an earlier correction that was read back from the file.
+    # All local walltimes, zone unknown.
     date_taken_camera: Optional[str] = None
     time_correction: Optional[str] = None
     time_correction_seconds: Optional[int] = None

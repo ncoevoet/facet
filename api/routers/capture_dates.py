@@ -16,7 +16,8 @@ from api.db_helpers import after_commit, is_locked_error, retry_on_locked
 from api.models.capture_dates import CaptureDateApplyRequest, CaptureDatePreview, CaptureDateRequest, CaptureDateReset
 from api.routers.faces import _batch_scope_sql, _require_writable_photo, _writable_photo_paths
 from api.routers.map import resolve_photo_disk_path
-from db.camera_dates import camera_dates, capture_times, date_after_reset, record_camera_dates, set_camera_date
+from db.camera_dates import (camera_dates, capture_records, capture_times, date_after_reset, record_camera_dates,
+                             row_capture_times, set_camera_date)
 from db.maintenance import evict_derived_stats_cache
 from exiftool.exiftool_batch import get_exif_batch
 from utils.capture_dates import format_capture_date, parse_capture_date
@@ -26,7 +27,7 @@ router = APIRouter(tags=['capture_dates'])
 
 
 def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
-             user: CurrentUser) -> tuple[dict[str, Any], list[dict[str, Any]], list[sqlite3.Row]]:
+             user: CurrentUser) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     if body.filters is not None:
         source, where, params = _batch_scope_sql(conn, body, user)
         rows = conn.execute(f'SELECT DISTINCT photos.path, photos.date_taken, photos.date_manually_set FROM {source}{where} ORDER BY photos.path LIMIT 1001', params).fetchall()
@@ -36,16 +37,16 @@ def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
         rows = conn.execute(f"SELECT path, date_taken, date_manually_set FROM photos WHERE path IN ({','.join('?' * len(paths))}) ORDER BY path", paths).fetchall() if paths else []
     if len(rows) > 1000:
         raise HTTPException(422, 'Select at most 1000 photos')
+    rows = [dict(row) for row in rows]
     changes = []
-    recorded = camera_dates(conn, [row['path'] for row in rows if row['date_manually_set']])
+    records = capture_records(conn, rows)
 
-    def change(row, new_date: str) -> dict[str, Any]:
-        # The camera's time is the stored date while uncorrected, else the recorded one.
-        camera = capture_times(row['date_taken'], row['date_manually_set'], recorded.get(row['path']))['date_taken_camera']
+    def change(row: dict[str, Any], new_date: str) -> dict[str, Any]:
+        camera = row_capture_times(row, records)['date_taken_camera']
         after = capture_times(new_date, 1, camera)
         return dict(path=row['path'], old_date=row['date_taken'], new_date=new_date, camera_date=camera,
                     time_correction=after['time_correction'], time_correction_seconds=after['time_correction_seconds'],
-                    already_corrected=bool(row['date_manually_set']))
+                    already_corrected=records.corrected(row))
     set_date = parse_capture_date(body.set_date) if body.set_date is not None else None
     absolute = format_capture_date(set_date) if set_date is not None else None
     for row in rows:
@@ -64,7 +65,7 @@ def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
             continue
         changes.append(change(row, format_capture_date(shifted)))
     mode = body.offset_seconds if absolute is None else ['set', absolute]
-    token = hashlib.sha256(json.dumps([mode, [tuple(row) for row in rows]], ensure_ascii=True).encode()).hexdigest()
+    token = hashlib.sha256(json.dumps([mode, [list(row.values()) for row in rows]], ensure_ascii=True).encode()).hexdigest()
     # A shift adds to the time a photo has now, so on an already-corrected photo it adds to
     # the earlier correction; the count lets the dialog say so before Apply.
     # A set date only fills an undated photo, which adds to nothing.
@@ -96,7 +97,7 @@ def apply_dates(body: CaptureDateApplyRequest, user: CurrentUser = Depends(requi
         history_before = organization_capture.begin(conn, user.user_id, 'date', [change['path'] for change in changes])
         # Keep each photo's camera time before its first correction overwrites date_taken.
         changed = {change['path'] for change in changes}
-        record_camera_dates(conn, [dict(row) for row in rows if row['path'] in changed])
+        record_camera_dates(conn, [row for row in rows if row['path'] in changed])
         conn.executemany('UPDATE photos SET date_taken=?, date_manually_set=1 WHERE path=?', [(change['new_date'], change['path']) for change in changes])
         organization_capture.finish(conn, user.user_id, 'date', history_before)
         _invalidate(conn)
@@ -124,9 +125,7 @@ def reset_date(path: str = Query(...), user: CurrentUser = Depends(require_editi
         metadata = get_exif_batch([disk_path])
         if disk_path not in metadata:
             raise HTTPException(404, 'File not readable')
-        # ExifTool's JSON gives a date that is only a year as a number.
         raw = metadata[disk_path].get('date_taken')
-        raw = None if raw is None else str(raw)
         date = parse_capture_date(raw)
         file_date = format_capture_date(date) if date else raw
         with get_db() as conn, conn:
@@ -144,15 +143,18 @@ def reset_date(path: str = Query(...), user: CurrentUser = Depends(require_editi
             restored = date_after_reset(conn, path, file_date)
             if restored != file_date:
                 conn.execute('UPDATE photos SET date_taken=? WHERE path=?', (restored, path))
-            if before[1]:
+            if before[1] and restored is not None:
                 # Only a corrected photo has a camera record to refresh; an uncorrected one
-                # reads its camera time from date_taken, so no row is written for it.
+                # reads its camera time from date_taken, so no row is written for it. A file
+                # without a date says nothing about the camera time: undo needs the record.
                 # A date known to be a correction is not recorded.
                 set_camera_date(conn, path, restored)
+            answer = dict(path=path, date_taken=restored, date_manually_set=0)
+            times = row_capture_times(answer, capture_records(conn, [answer]))
             organization_capture.finish(conn, user.user_id, 'date', history_before)
             _invalidate(conn)
         after_commit()
-        return dict(date_taken=restored, date_manually_set=0, **capture_times(restored, 0, None))
+        return dict(date_taken=restored, date_manually_set=0, **times)
     except sqlite3.Error as exc:
         if is_locked_error(exc):
             raise

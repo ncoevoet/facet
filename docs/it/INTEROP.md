@@ -11,7 +11,7 @@ Gli originali non vengono mai modificati a meno che tu non chieda l'incorporamen
 Le posizioni manuali e le decisioni di revisione vengono trasferite solo quando esporti i metadati nel visualizzatore o esegui `--export-sidecars`.
 
 - **GPS** usa `exif:GPSLatitude` / `exif:GPSLongitude`. Vengono esportate solo le posizioni impostate a mano, così il GPS rilevato dalla scansione non sostituisce mai quello del file. `--embed-originals` scrive anche il GPS EXIF negli originali supportati. Cancellare una posizione esporta una cancellazione esplicita; un campo mancante non cancella mai una posizione in importazione.
-- **Data di scatto.** Una data corretta viene esportata come `exif:DateTimeOriginal` (e come EXIF `DateTimeOriginal` con `--embed-originals`). Dopo **Usa data del file**, l'esportazione successiva la rimuove dal sidecar, ma lascia intatta una data scritta da un altro editor.
+- **Data di scatto.** Una data corretta viene esportata come `exif:DateTimeOriginal` (con `--embed-originals` solo nell'XMP dell'originale; l'EXIF `DateTimeOriginal` conserva l'ora della fotocamera). Dopo **Usa data del file**, l'esportazione successiva la rimuove dal sidecar, ma lascia intatta una data scritta da un altro editor.
 - **Conserva e rifiuta.** Conserva è indipendente da stelle e preferiti. Rifiutare cancella Conserva, stelle e preferito.
 
 Il namespace XMP di Facet, `https://github.com/ncoevoet/facet/ns/1.0/`, aggiunge:

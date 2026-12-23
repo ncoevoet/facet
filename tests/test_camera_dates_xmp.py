@@ -365,6 +365,7 @@ def test_api_export_rows_carry_camera_time(edition_client, seed_photos_prefix):
     ([], None),                                                          # undated: the user's date is not the camera's
     (['-XMP-exif:DateTimeOriginal=2024:12:20 21:00:10', '-EXIF:CreateDate=2026:01:01 09:00:00'], '2024:12:20 21:00:10'),
     (['-XMP-exif:DateTimeOriginal=2024:12:20 21:00:10'], '2024:12:20 21:00:10'),
+    (['-XMP-exif:DateTimeOriginal=1987'], '1987'),                       # a number in ExifTool's JSON
     (['-EXIF:DateTimeOriginal=2024:12:20 21:00:10', '-EXIF:CreateDate=2026:01:01 09:00:00'], '2024:12:20 21:00:10'),
 ])
 def test_use_file_date_after_an_embed_is_never_the_correction(edition_client, seed_photos_prefix, tmp_path, exiftool,
@@ -381,7 +382,7 @@ def test_use_file_date_after_an_embed_is_never_the_correction(edition_client, se
     assert get_exif_batch([image])[image]['date_taken'] == file_date
     seed_photos_prefix(str(tmp_path), [dict(path=image, filename='embedded.jpg', date_taken=file_date)])
     apply(edition_client, photo_paths=[image],
-          **(dict(offset_seconds=180) if file_date else dict(set_date='2024:12:20 21:03:10')))
+          **(dict(offset_seconds=180) if file_date and len(file_date) == 19 else dict(set_date='2024:12:20 21:03:10')))
     row = edition_client.get('/api/photo', params={'path': image}).json()
     write_metadata(image, XmpRating.from_row(row), embed_original=True)
     assert _read(exiftool, image)['XMP-exif:DateTimeOriginal'] == '2024:12:20 21:03:10'
@@ -400,11 +401,68 @@ def test_use_file_date_after_an_embed_is_never_the_correction(edition_client, se
         write_metadata(image, XmpRating.from_row(_fetch_file_rating_rows(conn, [image], None)[image]), embed_original=True)
     after = _read(exiftool, image)
     own_xmp = next((tag.split('=')[1] for tag in tags if tag.startswith('-XMP-exif')), None)
-    assert (after.get('XMP-exif:DateTimeOriginal'), after.get('ExifIFD:DateTimeOriginal')) == (own_xmp, original)
+    left = after.get('XMP-exif:DateTimeOriginal')
+    assert (left and str(left), after.get('ExifIFD:DateTimeOriginal')) == (own_xmp, original)
     assert not [name for name in after if 'Replaced' in name or name == 'XMP-facet:DateState']
     assert get_exif_batch([image])[image]['date_taken'] == file_date
     assert get_exif_single(image)['date_taken'] == file_date
     assert Facet.get_exif_data(None, image)['date_taken'] == file_date
+
+
+def test_a_correction_read_back_from_exif_is_removed_from_the_xmp_and_named_as_one(edition_client, seed_photos_prefix, tmp_path,
+                                                                                  exiftool):
+    """An earlier version embedded it in EXIF too, and a scan read it back: the photo is uncorrected and shows it.
+
+    The export takes Facet's own dates out, writes no correction, and keeps the camera time in the file:
+    the photo's date is not that time.
+    """
+    from api.routers.export import _fetch_file_rating_rows
+    from processing.xmp_export import XmpRating, write_metadata
+    camera, corrected = '2024:12:20 21:00:10', '2024:12:20 21:03:10'
+    image = _image(tmp_path, 'back.jpg')
+    seed_photos_prefix(str(tmp_path), [dict(path=image, filename='back.jpg', date_taken=camera)])
+    apply(edition_client, photo_paths=[image], offset_seconds=180)
+
+    def export():
+        with get_db() as conn:
+            row = _fetch_file_rating_rows(conn, [image], None)[image]
+        write_metadata(image, XmpRating.from_row(row), embed_original=True)
+        return row
+    export()
+    _exiftool_set(exiftool, image, f'-EXIF:DateTimeOriginal={corrected}')
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET date_manually_set=0 WHERE path=?', (image,))
+    row = export()
+    assert (row['date_taken_camera'], row['time_correction'], row['past_corrections']) == (camera, '+3m', [corrected])
+    after = _read(exiftool, image)
+    assert after['ExifIFD:DateTimeOriginal'] == corrected
+    assert after['XMP-facet:CameraDateTimeOriginal'] == '2024-12-20T21:00:10'
+    assert not {'XMP-exif:DateTimeOriginal', 'XMP-photoshop:DateCreated', 'XMP-facet:DateState', 'XMP-facet:TimeCorrection'} & set(after)
+
+
+@pytest.mark.parametrize('embed', [False, True], ids=['sidecar', 'embedded'])
+def test_a_file_that_lost_its_date_keeps_the_camera_time(edition_client, seed_photos_prefix, tmp_path, exiftool, embed):
+    """"Use file date" on a file without a date leaves the photo undated; the record and the exported camera time stay."""
+    from api.routers.export import _fetch_file_rating_rows
+    from processing.xmp_export import XmpRating, write_metadata
+    camera = '2024:12:20 21:00:10'
+    image = _image(tmp_path, 'lost.jpg')
+    seed_photos_prefix(str(tmp_path), [dict(path=image, filename='lost.jpg', date_taken=camera)])
+    apply(edition_client, photo_paths=[image], offset_seconds=180)
+
+    def export():
+        with get_db() as conn:
+            row = _fetch_file_rating_rows(conn, [image], None)[image]
+        return write_metadata(image, XmpRating.from_row(row), embed_original=embed)['sidecar']
+    sidecar = export()
+    answer = edition_client.delete('/api/photo/capture_date', params={'path': image})
+    assert answer.status_code == 200, answer.text
+    # An embedded packet carries the camera time, so there the file still has it.
+    assert stored([image]) == [((camera if embed else None, 0), camera)]
+    export()
+    after = _read(exiftool, sidecar)
+    assert 'XMP-exif:DateTimeOriginal' not in after and 'XMP-facet:DateState' not in after
+    assert after.get('XMP-facet:CameraDateTimeOriginal') == (None if embed else '2024-12-20T21:00:10')
 
 
 def test_use_file_date_finds_the_replaced_date_of_a_hand_set_photo(tmp_path, exiftool):

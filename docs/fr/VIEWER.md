@@ -1600,10 +1600,14 @@ Corrigez une horloge d'appareil erronée. En mode édition, choisissez **Corrige
 **Ce qui change.**
 
 - L'heure de l'appareil est décalée telle quelle : aucune logique de fuseau horaire ni d'heure d'été.
+- L'heure d'origine de l'appareil est conservée. Avant la première correction d'une photo, Facet la copie à part ; une correction ultérieure ne l'écrase jamais. Sur sa propre page, une photo corrigée affiche **Heure corrigée** avec la correction, par exemple **(+3m)**, et en dessous **Heure de l’appareil** (**non enregistrée** pour une photo corrigée avant que Facet ne la conserve, jusqu'à ce qu'un rescan la remplisse depuis le fichier). Si une telle photo a été corrigée deux fois avant la mise à niveau, et que **Écrire les métadonnées dans le fichier** a été lancé entre les deux, son fichier contient la première correction et le rescan l'enregistre comme heure de l'appareil : Facet ne peut pas distinguer les deux. Le tableau d'aperçu donne l'heure de l'appareil de chaque photo.
+- Le tri, les filtres, la chronologie, les scènes et les rafales utilisent l'heure corrigée.
 - Seules les dates complètes `YYYY:MM:DD HH:MM:SS` ou `YYYY-MM-DD[T ou espace]HH:MM:SS` sont prises en charge. Un décalage ignore les dates inconnues, sans heure, avec fuseau/sous-seconde et invalides ; une heure exacte définie sans référence ne complète que celles-ci et ignore toute photo datée.
 - Les dates corrigées survivent aux rescans et aux exports incrémentaux de la base de données de la visionneuse.
-- **Utiliser la date du fichier** retire la correction et relit le fichier. Pas de date de fichier signifie une date de prise de vue inconnue.
-- Appliquer une correction n'écrit jamais l'original et ne change pas son horodatage de fichier. L'export XMP écrit `exif:DateTimeOriginal` ; **Écrire les métadonnées dans le fichier** met aussi à jour l'EXIF `DateTimeOriginal` dans les formats pris en charge.
+- **Utiliser la date du fichier** retire la correction et relit le fichier. Pas de date de fichier signifie une date de prise de vue inconnue. Quand le fichier contient l'une des corrections de la photo, parce que **Écrire les métadonnées dans le fichier** l'y a inscrite, la photo reçoit à la place l'heure de l'appareil enregistrée.
+- Un décalage s'ajoute à l'heure que la photo a actuellement. Quand certaines photos sélectionnées portent déjà une correction, l'aperçu indique combien, car le décalage s'ajoute à leur correction précédente. Une heure exacte saisie pour une seule photo remplace son heure, il n'affiche donc pas cette remarque.
+- Appliquer une correction n'écrit jamais l'original et ne change pas son horodatage de fichier. L'export XMP écrit `exif:DateTimeOriginal` ; **Écrire les métadonnées dans le fichier** l'écrit dans le XMP du fichier et ne touche pas à son EXIF `DateTimeOriginal`, l'heure de l'appareil.
+- Toutes les heures de prise de vue sont des heures locales, au fuseau inconnu.
 - Les groupes de rafales et de séries ne sont pas recalculés ; relancez la détection si vous avez besoin d'un nouveau regroupement.
 
 Points d'accès : `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — voir [API.md](../API.md).

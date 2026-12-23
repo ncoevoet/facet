@@ -11,7 +11,7 @@
 手动位置和审阅决定只有在你于查看器中导出元数据或运行 `--export-sidecars` 时才会流转。
 
 - **GPS** 使用 `exif:GPSLatitude` / `exif:GPSLongitude`。只导出手动设置的位置，因此扫描得到的 GPS 不会取代文件中的 GPS。`--embed-originals` 还会将 EXIF GPS 写入支持的原始文件。清除位置会导出明确的清除标记；导入时缺失字段绝不会清除位置。
-- **拍摄日期。** 更正后的日期会导出为 `exif:DateTimeOriginal`（使用 `--embed-originals` 时还会作为 EXIF `DateTimeOriginal` 写入）。点击**使用文件日期**后，下一次导出会将其从 sidecar 中移除，但不会触碰其他编辑器写入的日期。
+- **拍摄日期。** 更正后的日期会导出为 `exif:DateTimeOriginal`（使用 `--embed-originals` 时只写入原图的 XMP；EXIF `DateTimeOriginal` 保留相机时间）。点击**使用文件日期**后，下一次导出会将其从 sidecar 中移除，但不会触碰其他编辑器写入的日期。
 - **保留与淘汰。** 保留独立于星级和收藏。淘汰会清除保留、星级和收藏。
 
 Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增加了：

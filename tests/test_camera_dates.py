@@ -6,6 +6,7 @@ import pytest
 
 from api.database import get_db
 from db.camera_dates import capture_times
+from exiftool.exiftool_batch import parse_exif_data
 from utils.capture_dates import format_time_correction, time_correction_seconds
 
 PREFIX = '/camtime/'
@@ -111,6 +112,49 @@ def test_schema_table_and_triggers(tmp_path):
         conn.execute("DELETE FROM photos WHERE path='/c.jpg'")
         assert conn.execute('SELECT COUNT(*) FROM photo_camera_dates').fetchone() == (0,)
         init_database(db)  # idempotent upgrade
+    finally:
+        conn.close()
+
+
+def test_a_library_without_the_manual_flag_gets_the_correction_trigger(tmp_path):
+    """Its upgrade renames a table before the column is added, and SQLite checks every trigger on a rename."""
+    from db.schema import COMPARISONS_COLUMNS, _build_create_table_sql, init_database
+    db = str(tmp_path / 'old.db')
+    init_database(db)
+    conn = sqlite3.connect(db)
+    try:
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND sql LIKE '%date_manually_set%'").fetchall():
+            conn.execute(f'DROP TRIGGER {trigger}')
+        conn.execute('ALTER TABLE photos DROP COLUMN date_manually_set')
+        conn.execute('DROP TABLE comparisons')
+        conn.execute(_build_create_table_sql('comparisons', COMPARISONS_COLUMNS, constraints=['UNIQUE(photo_a_path, photo_b_path)']))
+        conn.commit()
+        for _ in range(2):
+            init_database(db)
+        conn.execute("INSERT INTO photos(path, filename, date_taken, date_manually_set) VALUES ('/a.jpg', 'a.jpg', '2024:01:01 00:01:00', 1)")
+        conn.execute("UPDATE photos SET date_taken='2024:01:01 00:00:00', date_manually_set=0")
+        assert conn.execute('SELECT * FROM photo_date_corrections').fetchall() == [('/a.jpg', '2024:01:01 00:01:00')]
+    finally:
+        conn.close()
+
+
+def test_a_page_costs_one_indexed_read_of_the_past_corrections(tmp_path):
+    from db.camera_dates import capture_records, dates_after_reset
+    from db.schema import init_database
+    db = str(tmp_path / 'page.db')
+    init_database(db)
+    conn = sqlite3.connect(db)
+    try:
+        page = [dict(path=f'/{i}.jpg', date_taken='2024:01:01 00:00:00', date_manually_set=0) for i in range(100)]
+        statements = []
+        conn.set_trace_callback(statements.append)
+        assert capture_records(conn, page) == ({}, set())
+        assert dates_after_reset(conn, {row['path']: row['date_taken'] for row in page}) == {}
+        conn.set_trace_callback(None)
+        assert len(statements) == 2
+        for statement in statements:
+            plan = [row[3] for row in conn.execute('EXPLAIN QUERY PLAN ' + statement)]
+            assert not [step for step in plan if step.startswith('SCAN')], plan
     finally:
         conn.close()
 
@@ -225,6 +269,40 @@ def test_rescan_fills_the_camera_time_of_a_legacy_correction(tmp_path):
     assert dates[legacy] == dates[recorded] == '2026:01:01 00:05:00'
 
 
+def test_a_forced_rescan_never_brings_an_embedded_correction_back(tmp_path):
+    """Each file holds 2026:01:01 00:00:00. For ``reset`` and ``undated`` that is a correction the photo no longer has."""
+    pytest.importorskip('imagehash')
+    pytest.importorskip('cv2')
+    from types import SimpleNamespace
+    from db import get_connection
+    from db.schema import init_database
+    from processing.scorer import Facet
+    from tests.test_photo_tags_sync import _result
+    db = str(tmp_path / 'rescan.db')
+    init_database(db)
+    facet = Facet.__new__(Facet)  # bypass the model-loading __init__
+    facet._pending_centroid_persons = set()
+    facet.db_path = db
+    facet.config = SimpleNamespace(version_hash='v1')
+    reset, undated, unrecorded, plain, new = paths = [
+        str((tmp_path / f'{name}.jpg').resolve()) for name in ('reset', 'undated', 'unrecorded', 'plain', 'new')]
+    in_file, camera = '2026:01:01 00:00:00', '2025:12:31 23:00:00'
+    facet.save_photos_batch([_result(path, None) for path in paths[:-1]])
+    with get_connection(db, row_factory=False) as conn:
+        conn.executemany('INSERT INTO photo_camera_dates(photo_path, camera_date) VALUES (?, ?)', [(reset, camera), (undated, None)])
+        conn.execute('UPDATE photos SET date_manually_set=1 WHERE path IN (?, ?, ?)', (reset, undated, unrecorded))
+        conn.executemany('UPDATE photos SET date_taken=?, date_manually_set=0 WHERE path=?', [(camera, reset), (None, undated), (camera, unrecorded)])
+        conn.commit()
+        revisions = "SELECT path, revision FROM organization_revisions WHERE kind='date' AND path IN (?, ?) ORDER BY path"
+        before = conn.execute(revisions, (reset, undated)).fetchall()
+    facet.save_photos_batch([_result(path, None) for path in paths])
+    with get_connection(db, row_factory=False) as conn:
+        assert dict(conn.execute('SELECT path, date_taken FROM photos').fetchall()) == {
+            reset: camera, undated: None, unrecorded: in_file, plain: in_file, new: in_file}
+        # Not even for a moment: a changed date would block an undo of the reset.
+        assert conn.execute(revisions, (reset, undated)).fetchall() == before
+
+
 def test_undated_photo_set_exact_records_no_camera_time(edition_client, seed_photos_prefix):
     paths = seed(seed_photos_prefix, [None])
     preview = apply(edition_client, photo_paths=paths, set_date='2024-12-20T21:00:00')
@@ -232,14 +310,10 @@ def test_undated_photo_set_exact_records_no_camera_time(edition_client, seed_pho
     assert stored(paths) == [(('2024:12:20 21:00:00', 1), None)]
 
 
-def test_reset_restores_file_time_and_refreshes_record(edition_client, seed_photos_prefix, tmp_path, monkeypatch):
-    from api.routers import capture_dates
-    image = tmp_path / 'reset.jpg'
-    image.write_bytes(b'original')
-    path = str(image)
-    seed_photos_prefix(str(tmp_path), [dict(path=path, filename=image.name, date_taken='2024:12:20 21:00:00')])
+def test_reset_restores_file_time_and_refreshes_record(edition_client, files):
+    (path,), in_file = files(['2024:12:20 21:00:00'])
     apply(edition_client, photo_paths=[path], offset_seconds=60)
-    monkeypatch.setattr(capture_dates, 'get_exif_batch', lambda paths: {path: {'date_taken': '2024:12:20 20:59:59'}})
+    in_file[path] = '2024:12:20 20:59:59'
     response = edition_client.delete('/api/photo/capture_date', params={'path': path})
     assert response.status_code == 200
     assert response.json() == dict(date_taken='2024:12:20 20:59:59', date_manually_set=0,
@@ -252,13 +326,28 @@ def test_reset_restores_file_time_and_refreshes_record(edition_client, seed_phot
     assert _times(edition_client, path) == ('2024:12:20 21:01:00', '2024:12:20 20:59:59', '+1m1s')
 
 
-def test_use_file_date_on_an_uncorrected_photo_writes_no_camera_row(edition_client, seed_photos_prefix, tmp_path, monkeypatch):
-    from api.routers import capture_dates
-    image = tmp_path / 'plain.jpg'
-    image.write_bytes(b'original')
-    path = str(image)
-    seed_photos_prefix(str(tmp_path), [dict(path=path, filename=image.name, date_taken='2024:12:20 21:00:00')])
-    monkeypatch.setattr(capture_dates, 'get_exif_batch', lambda paths: {path: {'date_taken': '2024:12:20 21:00:05'}})
+def test_use_file_date_on_a_file_without_a_date_keeps_the_camera_record(edition_client, files):
+    (path,), in_file = files(['2024:12:20 21:00:00'])
+    apply(edition_client, photo_paths=[path], offset_seconds=3600)
+    in_file[path] = None
+    response = edition_client.delete('/api/photo/capture_date', params={'path': path})
+    assert response.status_code == 200
+    assert _times(edition_client, path) == (None, None, None)
+    _revert(edition_client, _latest_history_id(edition_client))
+    assert _times(edition_client, path) == ('2024:12:20 22:00:00', '2024:12:20 21:00:00', '+1h')
+
+
+def test_use_file_date_gives_back_a_year_only_date(edition_client, files):
+    (path,), in_file = files(['2019'])
+    apply(edition_client, photo_paths=[path], set_date='2019:06:01 10:00:00')
+    in_file[path] = 2019  # ExifTool's JSON gives a year alone as a number
+    assert _reset(edition_client, path)['date_taken'] == '2019'
+    assert stored([path]) == [(('2019', 0), '2019')]
+
+
+def test_use_file_date_on_an_uncorrected_photo_writes_no_camera_row(edition_client, files):
+    (path,), in_file = files(['2024:12:20 21:00:00'])
+    in_file[path] = '2024:12:20 21:00:05'
     assert edition_client.delete('/api/photo/capture_date', params={'path': path}).status_code == 200
     assert stored([path]) == [(('2024:12:20 21:00:05', 0), 'absent')]
 
@@ -276,7 +365,9 @@ def files(seed_photos_prefix, tmp_path, monkeypatch):
             paths.append(str(image))
         in_file = dict(zip(paths, dates))
         seed_photos_prefix(str(tmp_path), [dict(path=p, filename=f'{i}.jpg', date_taken=in_file[p]) for i, p in enumerate(paths)])
-        monkeypatch.setattr(capture_dates, 'get_exif_batch', lambda wanted: {p: {'date_taken': in_file[p]} for p in wanted})
+        # Through the real parser: ExifTool's JSON types are part of what a file date is.
+        monkeypatch.setattr(capture_dates, 'get_exif_batch',
+                            lambda wanted: {p: parse_exif_data({'DateTimeOriginal': in_file[p]}) for p in wanted})
         return paths, in_file
     return make
 
@@ -357,6 +448,50 @@ def test_a_rescanned_correction_is_never_recorded_as_the_camera_time(edition_cli
     assert [row[1] for row in stored(paths)] == CAMERA
 
 
+def test_a_correction_read_back_from_the_file_is_not_shown_as_the_camera_time(edition_client, files):
+    """An uncorrected photo can carry one: the photo, the list and the preview say so, and apply agrees with the preview."""
+    paths, in_file = files(CAMERA)
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    _embed(in_file, paths)
+    _reset(edition_client, paths[0])
+    _reset(edition_client, paths[1])
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET date_taken=? WHERE path=?', (in_file[paths[0]], paths[0]))
+    assert _times(edition_client, paths[0]) == ('2024:12:20 21:01:00', CAMERA[0], '+1m')
+    listed = {p['path']: p for p in edition_client.post('/api/photos/by_paths', json={'paths': paths}).json()['photos']}
+    assert [(listed[p]['date_taken_camera'], listed[p]['time_correction']) for p in paths] == [
+        (CAMERA[0], '+1m'), (CAMERA[1], None), (CAMERA[2], '+1m')]
+    preview = apply(edition_client, photo_paths=paths, offset_seconds=60)
+    samples = {s['path']: s for s in preview['samples']}
+    assert preview['already_corrected'] == 2
+    assert [(samples[p]['camera_date'], samples[p]['time_correction'], samples[p]['already_corrected']) for p in paths] == [
+        (CAMERA[0], '+2m', True), (CAMERA[1], '+1m', False), (CAMERA[2], '+2m', True)]
+    for path in paths:
+        assert _times(edition_client, path) == (samples[path]['new_date'], samples[path]['camera_date'], samples[path]['time_correction'])
+
+
+def test_a_correction_read_back_with_no_recorded_camera_time_is_unknown(edition_client, files):
+    """Corrected and embedded before the record existed: the file holds the correction and nothing knows the camera time."""
+    paths, _ = files(CAMERA[:1])
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET date_manually_set=1 WHERE path=?', (paths[0],))
+    answer = _reset(edition_client, paths[0])
+    assert (answer['date_taken'], answer['date_taken_camera'], answer['time_correction']) == (CAMERA[0], None, None)
+    assert _times(edition_client, paths[0]) == (CAMERA[0], None, None)
+    preview = edition_client.post('/api/photos/capture_date/preview', json=dict(photo_paths=paths, offset_seconds=60)).json()
+    assert (preview['samples'][0]['camera_date'], preview['samples'][0]['time_correction']) == (None, None)
+
+
+def test_a_photo_corrected_back_to_its_camera_time_and_reset_shows_no_correction(edition_client, files):
+    paths, _ = files(CAMERA[:1])
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    apply(edition_client, photo_paths=paths, offset_seconds=-60)
+    _reset(edition_client, paths[0])
+    assert _times(edition_client, paths[0]) == (CAMERA[0], CAMERA[0], None)
+    preview = edition_client.post('/api/photos/capture_date/preview', json=dict(photo_paths=paths, offset_seconds=60)).json()
+    assert preview['already_corrected'] == 0
+
+
 def test_a_rescan_fills_no_earlier_correction(edition_client, files):
     """A correction from before the record existed was embedded, then replaced: the file's date is that correction."""
     from db.camera_dates import fill_camera_dates
@@ -382,24 +517,6 @@ def test_a_partial_date_can_be_corrected_and_comes_back(edition_client, files):
     apply(edition_client, photo_paths=paths, set_date='1987:06:01 10:00:00')
     assert _reset(edition_client, paths[0])['date_taken'] == '1987:06:01'
     assert stored(paths) == [(('1987:06:01', 0), '1987:06:01')]
-
-
-def test_a_year_alone_is_a_number_to_exiftool_and_comes_back(edition_client, seed_photos_prefix, tmp_path):
-    import shutil
-    import subprocess
-    from PIL import Image
-    from exiftool.exiftool_batch import get_exif_batch
-    if not shutil.which('exiftool'):
-        pytest.skip('ExifTool is unavailable')
-    path = str(tmp_path / 'scan.jpg')
-    Image.new('RGB', (12, 12)).save(path)
-    subprocess.run(['exiftool', '-q', '-overwrite_original', '-XMP-exif:DateTimeOriginal=1987', path], check=True)
-    assert get_exif_batch([path])[path]['date_taken'] == 1987
-    seed_photos_prefix(str(tmp_path), [dict(path=path, filename='scan.jpg', date_taken='1987')])
-    apply(edition_client, photo_paths=[path], set_date='1987:06:01 10:00:00')
-    answer = _reset(edition_client, path)
-    assert (answer['date_taken'], answer['date_taken_camera']) == ('1987', '1987')
-    assert stored([path]) == [(('1987', 0), '1987')]
 
 
 def test_a_date_changed_in_the_file_by_another_program_is_read_and_recorded(edition_client, files):
@@ -496,6 +613,14 @@ def test_share_guests_never_see_the_capture_edit():
     assert public_photo_fields(photo) == {'date_taken': '2024:12:20 21:01:00'}
 
 
+def test_a_share_token_on_the_photo_route_hides_the_capture_edit(edition_client, seed_photos_prefix):
+    paths = seed(seed_photos_prefix, ['2024:12:20 21:00:00'])
+    apply(edition_client, photo_paths=paths, offset_seconds=60)
+    photo = edition_client.get('/api/photo', params={'path': paths[0], 'token': 'x'}).json()
+    assert photo['date_taken'] == '2024:12:20 21:01:00'
+    assert not {'date_manually_set', 'date_taken_camera', 'time_correction', 'time_correction_seconds'} & set(photo)
+
+
 def test_gallery_sorts_by_corrected_time(edition_client, seed_photos_prefix):
     paths = seed(seed_photos_prefix, ['2024:12:20 21:00:00', '2024:12:20 22:00:00'])
     apply(edition_client, photo_paths=[paths[0]], offset_seconds=7200)
@@ -506,33 +631,6 @@ def test_gallery_sorts_by_corrected_time(edition_client, seed_photos_prefix):
 def test_corrections_need_edition(regular_client):
     body = dict(photo_paths=[f'{PREFIX}0.jpg'], offset_seconds=60, preview_token='x')
     assert regular_client.post('/api/photos/capture_date/apply', json=body).status_code in (401, 403)
-
-
-@pytest.mark.parametrize('columns', ['path TEXT PRIMARY KEY', 'path TEXT PRIMARY KEY, date_taken TEXT'])
-def test_a_library_older_than_the_manual_date_flag_is_upgraded(tmp_path, columns):
-    """Its upgrade renames the comparisons table before ``photos`` gets the flag, and SQLite checks every
-    trigger on a rename."""
-    from db.camera_dates import date_after_reset, record_camera_dates
-    from db.schema import COMPARISONS_COLUMNS, _build_create_table_sql, init_database
-    camera, first, second = '2024:12:20 21:00:00', '2024:12:20 21:01:00', '2024:12:20 21:02:00'
-    db_path = str(tmp_path / 'old.db')
-    conn = sqlite3.connect(db_path)
-    conn.execute(f'CREATE TABLE photos ({columns})')
-    conn.execute("INSERT INTO photos(path) VALUES ('/x.jpg')")
-    conn.execute(_build_create_table_sql('comparisons', COMPARISONS_COLUMNS,
-                                         constraints=['UNIQUE(photo_a_path, photo_b_path)']))
-    conn.commit()
-    for _ in range(2):
-        init_database(db_path)
-    conn.execute('UPDATE photos SET date_taken=?', (camera,))
-    record_camera_dates(conn, [{'path': '/x.jpg', 'date_taken': camera, 'date_manually_set': 0}])
-    for date in (first, second):
-        conn.execute('UPDATE photos SET date_taken=?, date_manually_set=1', (date,))
-    conn.execute('UPDATE photos SET date_taken=?, date_manually_set=0', (first,))
-    listed = conn.execute('SELECT corrected_date FROM photo_date_corrections ORDER BY corrected_date').fetchall()
-    assert listed == [(first,), (second,)]
-    assert date_after_reset(conn, '/x.jpg', first) == camera
-    conn.close()
 
 
 def test_viewer_export_carries_the_past_corrections(tmp_path):

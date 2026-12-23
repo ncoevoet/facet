@@ -3101,6 +3101,23 @@ describe('PhotoDetailComponent', () => {
       expect(component.photo().path).toBe(neighbour.path);
     });
 
+    it('cancelling the capture date dialog changes nothing', async () => {
+      createComponent();
+      seedGrid();
+      const closed = new Subject();
+      mockDialog.open.mockReturnValue({ afterClosed: () => closed });
+      const patch = vi.spyOn(component.store, 'patchPhoto');
+      const progress = vi.spyOn(component.store, 'loadReviewProgress').mockResolvedValue(undefined);
+      await import('./capture-date-dialog.component');
+      component.editCaptureDate(component.photo());
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      const before = component.photo();
+      closed.next('');
+      expect(patch).not.toHaveBeenCalled();
+      expect(progress).not.toHaveBeenCalled();
+      expect(component.photo()).toBe(before);
+    });
+
     it('GPS results preserve concurrent metadata and do not resurrect a navigated photo', async () => {
       createComponent();
       seedGrid();
