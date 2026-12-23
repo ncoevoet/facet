@@ -90,7 +90,7 @@ from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space,
 from db.connection import read_only_uri, select_in_chunks
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
-    ThumbnailMoveError, get_thumbnail, move_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+    ThumbnailMoveError, get_thumbnail, upgrade_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
 )
 
 try:
@@ -1875,7 +1875,7 @@ def _lock_upgraded_library(lock, db_path, upgrade=True):
     """Acquire ``lock`` and bring a library of an older release up to date, or exit with the reason."""
     try:
         lock.acquire()
-        if upgrade and move_pending_at(db_path):
+        if upgrade and upgrade_pending_at(db_path):
             upgrade_library(db_path)
         return lock
     except LibraryLockError as ex:
@@ -3768,7 +3768,7 @@ def main():
         scorer.recompute_composition_scores(missing_only=not args.recompute_composition_cpu)
         exit()
 
-    # Recompute composition with SAMP-Net (requires GPU)
+    # Recompute composition with SAMP-Net
     if args.recompute_composition_gpu:
         scorer = Facet(db_path=args.db, config_path=args.config, lightweight=True)
         batch_size = scorer.config.get_processing_settings().get('gpu_batch_size', 16)

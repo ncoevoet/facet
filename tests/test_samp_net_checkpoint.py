@@ -66,8 +66,7 @@ class TestTheLoadRefusesArbitraryPickles:
         from models.samp_net import SAMPNet
 
         weights_path = tmp_path / 'samp_net.pth'
-        torch.save(SAMPNet(num_patterns=8, num_attributes=6, num_scores=5).state_dict(),
-                   weights_path)
+        torch.save(SAMPNet().state_dict(), weights_path)
 
         scorer = SAMPNetScorer(model_path=str(weights_path), device='cpu')
 

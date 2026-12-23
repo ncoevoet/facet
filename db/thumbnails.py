@@ -27,6 +27,9 @@ import time
 from collections.abc import Callable, Iterable
 from contextlib import closing, contextmanager
 
+from db.connection import object_exists
+from db.pattern_names import RENAMED_PATTERN_SQL, rename_patterns, rename_pending
+
 logger = logging.getLogger("facet.thumbnails")
 
 GET_THUMBNAIL_SQL = "SELECT thumbnail FROM photo_thumbnails WHERE photo_path = ?"
@@ -95,30 +98,24 @@ def save_thumbnails(conn, thumbnails: Iterable[tuple[str, bytes]]) -> None:
     conn.executemany(_SAVE_SQL, thumbnails)
 
 
-def _exists(conn, kind, name, schema='main') -> bool:
-    return conn.execute(
-        f"SELECT 1 FROM {schema}.sqlite_master WHERE type = ? AND name = ?", (kind, name)
-    ).fetchone() is not None
-
-
 def move_pending(conn, schema='main') -> bool:
     """True when some thumbnails may not be in ``photo_thumbnails`` yet."""
-    return _exists(conn, 'table', 'photos', schema) and (
-        not _exists(conn, 'trigger', _GUARD_TRIGGER, schema) or _exists(conn, 'table', _OLD_TABLE, schema))
+    return object_exists(conn, 'table', 'photos', schema) and (
+        not object_exists(conn, 'trigger', _GUARD_TRIGGER, schema) or object_exists(conn, 'table', _OLD_TABLE, schema))
 
 
-def move_pending_at(db_path) -> bool:
-    """``move_pending`` for a database file. False when there is no file."""
+def upgrade_pending_at(db_path) -> bool:
+    """True when ``upgrade_library`` has work to do in a database file. False when there is no file."""
     from db.connection import read_only_uri
     if not os.path.exists(db_path):
         return False
     with closing(sqlite3.connect(read_only_uri(db_path), uri=True)) as conn:
-        return move_pending(conn)
+        return move_pending(conn) or rename_pending(conn)
 
 
 def require_moved(db_path) -> None:
-    """Refuse a database whose thumbnails were never moved, for a command that cannot move them."""
-    if move_pending_at(db_path):
+    """Refuse a database that still needs ``upgrade_library``, for a command that cannot run it."""
+    if upgrade_pending_at(db_path):
         raise ThumbnailMoveError(
             f"{db_path} was last used by an older Facet and needs a one-time upgrade first. "
             f"Stop the viewer that uses it, then run: python database.py --db {db_path}")
@@ -135,7 +132,7 @@ def _create_triggers(conn, triggers) -> None:
 
 def finish_if_nothing_to_move(conn) -> None:
     """Mark a database that has no thumbnail to move, a new or an empty one, as converted."""
-    if not move_pending(conn) or _exists(conn, 'table', _OLD_TABLE) or _holds_thumbnails(conn):
+    if not move_pending(conn) or object_exists(conn, 'table', _OLD_TABLE) or _holds_thumbnails(conn):
         return
     conn.execute(f'DROP TRIGGER IF EXISTS {_OLD_PREVIEW_TRIGGER}')
     for name, sql in conn.execute(
@@ -188,7 +185,7 @@ def move_thumbnails(conn, should_stop: Callable[[], bool] = lambda: False,
     if not move_pending(conn):
         return True
     try:
-        if not _exists(conn, 'table', _OLD_TABLE):
+        if not object_exists(conn, 'table', _OLD_TABLE):
             _check_free_space(conn)
             _rewrite_photos(conn, should_stop, on_progress)
         _empty_old_table(conn, should_stop, on_progress)
@@ -230,7 +227,8 @@ def _rewrite_photos(conn, should_stop, on_progress) -> None:
                 "AND type IN ('index', 'trigger') AND sql IS NOT NULL").fetchall()
             conn.execute('CREATE TABLE photos_moved ' + create[create.index('('):])
             columns = [row[1] for row in conn.execute('PRAGMA table_info(photos)')]
-            values = {'thumbnail': 'NULL', 'thumbnail_bytes': 'length(thumbnail)'}
+            values = {'thumbnail': 'NULL', 'thumbnail_bytes': 'length(thumbnail)',
+                      'composition_pattern': RENAMED_PATTERN_SQL}
             copy = (f"INSERT INTO photos_moved (rowid, {', '.join(columns)}) "
                     f"SELECT rowid, {', '.join(values.get(c, c) for c in columns)} FROM photos "
                     "WHERE rowid > ? AND rowid <= ? ORDER BY rowid")
@@ -275,10 +273,12 @@ def _empty_old_table(conn, should_stop, on_progress) -> None:
 def upgrade_library(db_path, should_stop: Callable[[], bool] = lambda: False,
                     on_progress: Callable[[float], None] = lambda share: None,
                     on_connect: Callable[[sqlite3.Connection | None], None] = lambda conn: None) -> bool:
-    """Bring ``db_path`` up to date and move its thumbnails; the caller holds the library lock.
+    """Bring ``db_path`` up to date, move its thumbnails and rename its old composition patterns.
+
+    The caller holds the library lock.
 
     ``on_connect`` receives the connection while it is open and None after, so another
-    thread can interrupt it. Returns what ``move_thumbnails`` returns.
+    thread can interrupt it. True once complete, False when stopped before.
     """
     from db.connection import apply_pragmas, load_sqlite_vec
     from db.schema import init_database
@@ -297,11 +297,16 @@ def upgrade_library(db_path, should_stop: Callable[[], bool] = lambda: False,
         apply_pragmas(conn)
         on_connect(conn)
         try:
-            logger.info("Moving the thumbnails to their own table, once. This takes minutes on a "
-                        "large library. Stopping it is safe: the next start goes on from there.")
-            complete = move_thumbnails(conn, should_stop, report)
+            if move_pending(conn):
+                logger.info("Moving the thumbnails to their own table, once. This takes minutes on a "
+                            "large library. Stopping it is safe: the next start goes on from there.")
+                complete = move_thumbnails(conn, should_stop, report) and rename_patterns(
+                    conn, should_stop, lambda share: None)
+            else:
+                logger.info("Renaming four composition patterns")
+                complete = rename_patterns(conn, should_stop, report)
         finally:
             on_connect(None)
     if complete:
-        logger.info("Thumbnails moved in %.0f s", time.monotonic() - started)
+        logger.info("Library upgraded in %.0f s", time.monotonic() - started)
     return complete

@@ -220,7 +220,7 @@ class TestUnloadAllKeepCached:
         manager.models = {'clip': _LoadedModel(), 'topiq_iaa': _LoadedModel()}
         manager._cpu_cache = {'liqe': object()}
         monkeypatch.setattr(manager, '_can_cache_to_ram', lambda name: can_cache, raising=False)
-        monkeypatch.setattr(manager, '_move_to_cpu', lambda model, name: None, raising=False)
+        monkeypatch.setattr(manager, '_move_to_cpu', lambda model: None, raising=False)
         return manager
 
     def test_a_loaded_model_lands_in_the_ram_cache(self, monkeypatch):

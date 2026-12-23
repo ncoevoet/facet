@@ -113,7 +113,7 @@ def test_null_saliency_redistributes_weight_in_the_aggregate():
     neutral = dict(base, subject_sharpness=5.0, subject_prominence=5.0,
                    subject_placement=5.0, bg_separation=5.0)
 
-    vector = build_metric_vector(nulls, cfg, 'default')
+    vector = build_metric_vector(nulls, cfg)
     # Model features remain finite; scoring drops the missing inputs' weights.
     for key in ('subject_sharpness', 'subject_prominence', 'subject_placement', 'bg_separation'):
         assert vector[key] == 5.0

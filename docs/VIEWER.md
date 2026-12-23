@@ -213,8 +213,8 @@ Some range filters match only photos that have a value, so even a filter startin
 
 ### Composition Patterns
 
-Filter by the 8 patterns SAMP-Net detects (from `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filter by the 8 patterns SAMP-Net detects (from `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sorting
@@ -1506,7 +1506,7 @@ Raise `min_photos_for_person` to hide persons with few photos from the filter dr
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

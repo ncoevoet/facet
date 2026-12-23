@@ -105,7 +105,7 @@ class TestMovingAReleasedLibrary:
         photos = _read_photos(library)
         assert not thumbnails.upgrade_library(library, should_stop=_stop_at(library, stop))
         assert _read_photos(library) == photos
-        assert thumbnails.move_pending_at(library)
+        assert thumbnails.upgrade_pending_at(library)
         assert _has_old_table(library) == (stop < 0)
         assert thumbnails.upgrade_library(library)
         _assert_moved(library, photos)
@@ -163,7 +163,7 @@ class TestALibraryThatHoldsNone:
             conn.execute('UPDATE photos SET thumbnail = NULL')
         init_database(library)
         init_database(tmp_path / 'new.db')
-        assert not thumbnails.move_pending_at(library)
+        assert not thumbnails.upgrade_pending_at(library)
         with sqlite3.connect(library) as conn, sqlite3.connect(tmp_path / 'new.db') as new:
             assert _objects(conn, 'trigger') == _objects(new, 'trigger')
             assert _objects(conn, 'index') == _objects(new, 'index')
@@ -197,7 +197,7 @@ class TestALibraryThatHoldsNone:
             assert _objects(conn, 'trigger') == triggers
 
     def test_a_missing_file_is_not_pending(self, tmp_path):
-        assert not thumbnails.move_pending_at(tmp_path / 'absent.db')
+        assert not thumbnails.upgrade_pending_at(tmp_path / 'absent.db')
         assert not (tmp_path / 'absent.db').exists()
 
 

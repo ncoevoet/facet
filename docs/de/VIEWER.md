@@ -212,8 +212,8 @@ Manche Bereichsfilter treffen nur auf Fotos mit einem Wert zu, daher schließt s
 
 ### Kompositionsmuster
 
-Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Nach den 8 von SAMP-Net erkannten Mustern filtern (aus `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Sortierung
@@ -1505,7 +1505,7 @@ Erhöhen Sie `min_photos_for_person`, um Personen mit wenigen Fotos aus der Filt
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

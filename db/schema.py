@@ -11,7 +11,7 @@ import sqlite3
 import time
 from contextlib import closing
 
-from db.connection import apply_pragmas, HAS_SQLITE_VEC
+from db.connection import apply_pragmas, HAS_SQLITE_VEC, object_exists
 from db.embedding_space import ARCFACE_MODEL
 
 logger = logging.getLogger("facet.schema")
@@ -1406,9 +1406,7 @@ SCHEMA_VERSION = 1
 MIGRATIONS: list[tuple[int, Callable[[Any], None]]] = []
 
 def table_exists(conn, name):
-    return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
-    ).fetchone() is not None
+    return object_exists(conn, 'table', name)
 
 
 def _run_migration_ladder(conn, is_fresh):

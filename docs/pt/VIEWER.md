@@ -212,8 +212,8 @@ Alguns filtros de intervalo só retornam fotos que têm um valor, então até um
 
 ### Padrões de Composição
 
-Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtrar pelos 8 padrões que o SAMP-Net detecta (em `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordenação
@@ -1502,7 +1502,7 @@ Aumente `min_photos_for_person` para ocultar da lista suspensa de filtro as pess
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

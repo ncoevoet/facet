@@ -13,6 +13,7 @@ import facet
 import validate_db
 
 from db.schema import init_database
+from models.composition_patterns import COMPOSITION_PATTERNS
 from validation.database_validator import DatabaseValidator
 
 
@@ -196,6 +197,18 @@ class TestForeignKeyViolations:
             ('faces', 'photos'), ('faces', 'photos'), ('keyword_nodes', 'keyword_nodes')]
         assert all(i['record']['rowid'] is not None for i in result.issues)
         assert conn.execute("SELECT COUNT(*) FROM faces").fetchone() == (2,)
+
+
+def test_every_pattern_of_the_model_is_valid_and_others_are_reported(tmp_path):
+    db = str(tmp_path / 'patterns.db')
+    init_database(db)
+    with sqlite3.connect(db) as conn:
+        conn.executemany("INSERT INTO photos (path, filename, composition_pattern) VALUES (?, 'x', ?)",
+                         [(f'/{name}.jpg', name) for name in [*COMPOSITION_PATTERNS, 'golden_ratio']])
+        validator = DatabaseValidator(db)
+        validator._check_composition_pattern(conn)
+    found = next(r for r in validator.results if r.check_name == 'composition_pattern_invalid')
+    assert [issue['record']['pattern'] for issue in found.issues] == ['golden_ratio']
 
 
 def test_viewer_export_names_the_tables_and_the_databases_to_inspect(tmp_path):

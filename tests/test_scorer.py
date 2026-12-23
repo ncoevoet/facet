@@ -134,10 +134,11 @@ class TestCalculateScoringPenalties:
         result = _calculate_scoring_penalties(metrics, config=None)
         assert result['leading_lines'] == 0.0
 
-    def test_leading_lines_blend_default_30_percent(self):
-        from processing.scorer import _calculate_scoring_penalties
-        result = _calculate_scoring_penalties({}, config=None)
-        assert result['leading_lines_blend'] == pytest.approx(0.30)
+    def test_leading_lines_stay_out_of_the_composition_score(self):
+        from processing.scorer import build_metric_vector
+        vector = build_metric_vector({'comp_score': 4.0, 'leading_lines_score': 5.0}, None)
+        assert vector['composition'] == 4.0
+        assert vector['leading_lines'] == pytest.approx(8.85)
 
 
 # ---------------------------------------------------------------------------

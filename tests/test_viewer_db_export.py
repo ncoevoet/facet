@@ -18,7 +18,7 @@ from PIL import Image
 
 from db.maintenance import export_viewer_db
 from db.schema import init_database
-from db.thumbnails import ThumbnailMoveError, get_thumbnail, move_pending_at
+from db.thumbnails import ThumbnailMoveError, get_thumbnail, upgrade_pending_at
 from tests._released_library import PHOTOS, make_released_library, photo_path, thumbnail
 from tests.conftest import insert_photo
 from utils.histogram import HISTOGRAM_BLOB_SIZE, pack_histogram
@@ -1053,7 +1053,7 @@ def test_full_export_of_a_released_library_carries_its_thumbnails_and_leaves_it_
     with sqlite3.connect(out) as conn:
         assert dict(conn.execute('SELECT photo_path, thumbnail FROM photo_thumbnails')) == stored
         assert get_thumbnail(conn, photo_path(5)) is None
-    assert move_pending_at(src)
+    assert upgrade_pending_at(src)
 
 
 @pytest.mark.parametrize('released', ['source', 'output'])

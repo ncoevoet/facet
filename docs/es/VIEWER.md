@@ -212,8 +212,8 @@ Algunos filtros de rango solo incluyen las fotos que tienen un valor, así que i
 
 ### Patrones de composición
 
-Filtra por los 8 patrones que detecta SAMP-Net (de `models/samp_net.py`):
-- global, horizontal, vertical, triangular
+Filtra por los 8 patrones que detecta SAMP-Net (de `models/composition_patterns.py`):
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Ordenación
@@ -1505,7 +1505,7 @@ Aumenta `min_photos_for_person` para ocultar del desplegable de filtro a las per
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

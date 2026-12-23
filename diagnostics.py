@@ -168,8 +168,6 @@ def _components_in_use(cfg, profile_name, pol):
             routed.add(licensing.component_for_loader(loader))
             if loader == 'insightface' and blendshapes:
                 routed.add('mediapipe_face_landmarker')
-            if loader == 'samp_net':
-                routed.add('u2netp')
 
     # Stable display order: the profile's own listing order, then anything routed beyond it.
     order = []
@@ -177,7 +175,7 @@ def _components_in_use(cfg, profile_name, pol):
             _registry_id(profile.get('aesthetic_model', 'clip-mlp')), 'siglip2', 'clip',
             _registry_id(profile.get('tagging_model', 'clip')),
             *(_registry_id(n) for n in profile.get('supplementary_pyiqa', [])),
-            'samp_net', 'u2netp', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
+            'samp_net', 'birefnet', 'insightface', 'mediapipe_face_landmarker',
             'qrealign_native', 'aesthetic_v25', 'deqa', 'yunet', 'sface', 'ofiq'):
         if candidate in routed and candidate not in order:
             order.append(candidate)

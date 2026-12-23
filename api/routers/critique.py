@@ -244,7 +244,7 @@ def _calculate_breakdown(photo, sc, category):
     weights = fold_quality_weight(sc.get_weights(category))
     unavailable = unavailable_for_config(sc)
     weights = weights_for_row(weights, photo, unavailable)
-    vector = build_metric_vector(photo, sc, category, unavailable=unavailable)
+    vector = build_metric_vector(photo, sc, unavailable=unavailable)
     breakdown = []
     for metric_key, value in vector.items():
         weight = weights.get(metric_key, 0)

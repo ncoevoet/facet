@@ -726,6 +726,9 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` in percentuale).
 - **Interrotto?** Il prossimo avvio riprende da lì.
+- **Schemi di composizione:** lo stesso passaggio rinomina `global`, `horizontal`, `vertical` e `triangular` in
+  `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nelle foto e negli album intelligenti.
+  Correggi tu un segnalibro con un vecchio nome: ora non trova alcuna foto.
 - **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
   come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
   aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:

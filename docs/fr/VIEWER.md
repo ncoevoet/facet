@@ -212,8 +212,8 @@ Certains filtres de plage ne retiennent que les photos qui ont une valeur : mê
 
 ### Motifs de composition
 
-Filtrer par les 8 motifs détectés par SAMP-Net (dans `models/samp_net.py`) :
-- global, horizontal, vertical, triangular
+Filtrer par les 8 motifs détectés par SAMP-Net (dans `models/composition_patterns.py`) :
+- top_bottom, left_right, diagonal_down, diagonal_up
 - surround, quarter, cross, rule_of_thirds
 
 ## Tri
@@ -1504,7 +1504,7 @@ Augmentez `min_photos_for_person` pour masquer de la liste du filtre les personn
 {
   "viewer": {
     "photo_types": {
-      "top_picks_min_score": 7,
+      "top_picks_min_score": 6.5,
       "top_picks_min_face_ratio": 0.2,
       "top_picks_weights": {
         "aggregate_percent": 30,

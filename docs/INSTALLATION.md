@@ -827,7 +827,7 @@ Models download on first use into:
 - `~/.cache/huggingface/` (Hugging Face models)
 - `~/.cache/torch/hub/` (PyIQA weights)
 - `~/.insightface/` (face detection/recognition)
-- `pretrained_models/` in the repository root: `samp_net.pth`, `u2netp.pth`,
+- `pretrained_models/` in the repository root: `samp_net.pth`,
   `face_landmarker.task`, and `aesthetic_predictor_weights.pth` (`legacy`/`8gb` only).
   Set `FACET_MODELS_DIR` to keep them somewhere else, for example when the install
   folder is read-only. A configured path that starts with `pretrained_models/`
@@ -848,7 +848,6 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Qwen2-VL-2B (composition) | 4.430 GB | none by default; see note 1 |
 | InsightFace buffalo_l (faces) | 289 MB download / 630 MB on disk (zip kept beside the `.onnx` files) | all |
 | SAMP-Net weights (composition) | 183 MB | all |
-| U2-Net-P (SAMP-Net's saliency sub-model) | 4.7 MB | same as SAMP-Net |
 | BiRefNet_dynamic (subject saliency) | 445 MB | all |
 | TOPIQ NR (aesthetic model) | 181 MB | `12gb`/`16gb`/`24gb` |
 | TOPIQ IAA (supplementary aesthetic) | 508 MB | all |
@@ -857,7 +856,7 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **only when needed** (`true`, a category weight, or commercial mode); also `legacy` with `true` or in commercial mode |
 
 1. Qwen2-VL-2B loads only if you set `composition_model: "qwen2-vl-2b"` **and**
-   `processing.mode: "single-pass"`, replacing SAMP-Net/U2-Net-P. Outside commercial mode
+   `processing.mode: "single-pass"`, replacing SAMP-Net. Outside commercial mode
    this works only on `legacy`/`8gb`: on `12gb`/`16gb`/`24gb` single-pass falls back to multi-pass,
    which has no Qwen2-VL pass.
 

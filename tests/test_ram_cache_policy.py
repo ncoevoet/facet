@@ -477,21 +477,18 @@ class TestCudaAdmissionUsesTheModelsOwnSize:
         with mock.patch.object(manager, '_qrealign_is_lite', return_value=True):
             assert manager.ram_cache_gb('qrealign') == manager.QREALIGN_LITE_RAM_GB
 
-    @pytest.mark.parametrize('name, model', [
-        ('topiq', _Wrapped(0.5)),
-        ('clip', {'model': _Weights(0.75), 'preprocess': object(), 'backend': 'transformers'}),
-        ('clip_aesthetic', {'model': _Weights(0.75), 'mlp': _Weights(0.25)}),
-        ('samp_net', types.SimpleNamespace(
-            model=_Weights(0.25), saliency_detector=types.SimpleNamespace(model=_Weights(0.125)))),
-        ('saliency', _Weights(0.5)),
-    ])
-    def test_the_size_covers_every_tensor_the_move_copies(self, name, model):
+    @pytest.mark.parametrize('model', [
+        _Wrapped(0.5),
+        {'model': _Weights(0.75), 'preprocess': object(), 'backend': 'transformers'},
+        {'model': _Weights(0.75), 'mlp': _Weights(0.25)},
+        _Weights(0.5),
+    ], ids=['wrapper', 'clip', 'clip_aesthetic', 'saliency'])
+    def test_the_size_covers_every_tensor_the_move_copies(self, model):
         manager = _cuda_manager(64)
-        size = manager._weights_gb(model, name)
-        manager._move_to_cpu(model, name)
+        size = manager._weights_gb(model)
+        manager._move_to_cpu(model)
         holders = [model] if isinstance(model, _Weights) else list(
-            model.values() if isinstance(model, dict) else
-            [model.model, getattr(getattr(model, 'saliency_detector', None), 'model', None)])
+            model.values() if isinstance(model, dict) else [model.model])
         moved = sum(w._tensor.nbytes for w in holders
                     if isinstance(w, _Weights) and w.on == 'cpu') / GIB
         assert size == moved > 0
@@ -501,14 +498,14 @@ class TestCudaAdmissionUsesTheModelsOwnSize:
         model.model.net = types.SimpleNamespace(
             helper=types.SimpleNamespace(face_det=_Weights(0.125), face_parse=_Weights(0.0625)))
         manager = _cuda_manager(64)
-        assert manager._weights_gb(model, 'topiq_nr_face') == 0.4375
-        manager._move_to_cpu(model, 'topiq_nr_face')
+        assert manager._weights_gb(model) == 0.4375
+        manager._move_to_cpu(model)
         assert model.model.net.helper.face_det.on == model.model.net.helper.face_parse.on == 'cpu'
 
     def test_buffers_are_counted(self):
         model = _Wrapped(0.25)
         model.model.buffers = _Weights(0.125).parameters
-        assert _cuda_manager(64)._weights_gb(model, 'topiq') == 0.375
+        assert _cuda_manager(64)._weights_gb(model) == 0.375
 
     def test_a_parked_model_claims_no_more_ram(self):
         manager = _cuda_manager(64)
