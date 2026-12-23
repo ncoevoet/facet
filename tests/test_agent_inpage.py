@@ -6,7 +6,9 @@ the real write routes against seeded rows. The session grant is exercised throug
 directly where the claims themselves are the subject.
 """
 
+import json
 import os
+import re
 import sqlite3
 
 import pytest
@@ -210,6 +212,26 @@ class TestExposure:
         for tool in IMAGE_AND_ACTION_TOOLS | {"ui_get_context"}:
             result = call(env, headers, tool, {})
             assert result["error"] == "invalid_input" and "in-page" in result["message"], tool
+
+    def test_descriptions_promise_no_automatic_show_and_no_tab_id(self, agent_app):
+        env = agent_app("legacy", allow_destructive=True)
+        tools = {t["name"]: t for t in listed(env, env.login(edition=True))["tools"]}
+        texts = {name: json.dumps([t["description"], t["inputSchema"]]) for name, t in tools.items()}
+        refused = re.compile(r"shown_in_tab|show=|`show`|tab_id")
+        assert {name: refused.findall(text) for name, text in texts.items() if refused.search(text)} == {}
+        for name in ("search_photos", "semantic_search", "possible_faces", "similar_photos"):
+            assert "`ui_show_photos`" in tools[name]["description"], name
+        assert "`ui_show_culling_plan`" in tools["auto_cull"]["description"]
+        for name, route in (("list_persons", "/persons"), ("list_albums", "/albums"), ("junk_list", "/junk")):
+            assert f"`ui_navigate` with route {route}" in tools[name]["description"], name
+
+    def test_mcp_descriptions_keep_the_automatic_show(self, agent_app):
+        env = agent_app("legacy")
+        headers = env.login(edition=True)
+        inpage = {t["name"]: t["description"] for t in listed(env, headers)["tools"]}
+        over_mcp = {t["name"]: t["description"] for t in env.rpc(env.token(headers, "edition"), "tools/list").json()["result"]["tools"]}
+        assert "`show`, default true" in over_mcp["search_photos"] and "`shown_in_tab`" in over_mcp["auto_cull"]
+        assert over_mcp["library_stats"] == inpage["library_stats"]
 
     @pytest.mark.parametrize("mode,who,edition", [("legacy", None, False), ("multi", "alice", False),
                                                     ("legacy", None, True)])

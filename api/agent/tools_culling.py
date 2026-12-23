@@ -30,7 +30,7 @@ from api.agent.live_updates import WriteSink
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
 from api.agent.ui_tools import TAB_ID_PATTERN, UiShowCullingPlan
-from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, register_tool
+from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, over_mcp, register_tool
 from api.db_helpers import to_second_granularity
 from api.models.culling import CullPlanRequest
 
@@ -53,7 +53,7 @@ GROUP_PHOTO_LIMIT = 12
 GROUP_PHOTO_KEYS = ("path", "filename", "date_taken", "aggregate", "aesthetic", "tech_sharpness",
                     "is_blink", "sequence_ev_offset", "keeper_prob")
 SEE_GROUP = " Call ui_show_culling_group to show a group to the user."
-AUTO_CULL_SHOW = (
+AUTO_CULL_SHOW = over_mcp(
     " A successful dry run with rows opens its plan on the user's /culling page in their open Facet tab "
     "(`show`, default true; never ask whether to show it): the same groups, keep/reject borders, loupe and "
     "compare as manual culling, with the plan's keepers pre-selected for the user to flip and confirm group "
@@ -61,12 +61,15 @@ AUTO_CULL_SHOW = (
     "holds unconfirmed decisions on the page, `plan_changed` when the library moved since the preview, `plan_load_failed` when the tab could not "
     "load the plan for another reason, `navigation_refused` when the tab declined to open /culling, `comparison_open` when the user is on the comparison page, `modal_open` when a dialog, bottom sheet or slideshow is open in the tab, `stack_mode_active` when the page is in Suggested stacks mode, "
     "`too_large` when the overrides are too big to send). A page with `cursor` > 0 only moves the tab's focus "
-    "to that page's first group. `ui_get_context` reports the user's progress as `culling` (confirmed groups, "
+    "to that page's first group.",
+    " The dry run shows nothing in the tab: to let the user review the plan on /culling, call "
+    "`ui_show_culling_plan` with its `plan_digest` and the same inputs as `request`.") + (
+    " `ui_get_context` reports the user's progress as `culling` (confirmed groups, "
     "pending flips, and `culling.changed`: every group whose keepers differ from the plan, with its "
     "keep_paths and reject_paths). Their flips are NOT read back by the apply: pass the `changed` groups' "
     "paths as keep_paths / remove_paths on the next dry run and on the apply (explicit lists must be the SAME "
     "on both). Groups the user confirmed leave the plan, so the digest moves and the apply is refused until "
-    "you preview again. The apply never shows; show=false skips it.")
+    "you preview again.") + over_mcp(" The apply never shows; show=false skips it.")
 
 SUMMARY_PATHS = 20
 CONFIRM_WIDTH = 40
@@ -565,8 +568,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "(type, group_id); bracket/panorama/hdr_panorama sets are kept whole by design, never "
         "culled frame by frame. Next page: the same query with `cursor` set to the result's `next_cursor`, "
         "until that is null. You may confirm groups in between; then read once more from the start, which lists any "
-        "group that moved. The list takes no `show`: the "
-        "/culling page cannot apply this query." + SEE_GROUP)
+        "group that moved." + over_mcp(" The list takes no `show`: the /culling page cannot apply this query.") + SEE_GROUP)
     add(culling_profiles, "culling_profiles", "The genre-aware culling presets and the default one.")
     add(suggest_culling_profile, "suggest_culling_profile",
         "Name the preset that fits an album or capture-time window. date_from/date_to accept "
