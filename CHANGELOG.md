@@ -38,6 +38,7 @@ All notable changes to Facet are documented in this file.
 - **Saving scanned photos is faster on a large library.** Updating the vector search index read the whole index for each batch; it now goes straight to the rows it replaces. For 32 photos in a 127,000-photo library that step went from about 690 to 8 ms. Deleting photos and the viewer export gain too.
 - **Subject detection without a graphics card is two to four times as fast** on x86-64 Windows and Linux PCs with AVX2 and Python 3.11 or later. The same model now runs on OpenVINO, which every CPU install adds (`requirements.cpu.txt`): on a 6-core Ryzen 5 7600X, 3.5 s instead of 15.0 s per photo with Windows and 5.4 s instead of 13.2 s with Linux (WSL 2), with the same scores on our test photos. The first scan converts the model once, within about 20 seconds on that PC, and keeps a 467 MB copy in `pretrained_models/openvino`. PyTorch still does the work when OpenVINO is missing or fails, and on Macs. OpenVINO's usage statistics are switched off. In an existing CPU install, run `pip install -r requirements.cpu.txt`.
 - **A rescan of a library on a network drive starts much sooner.** Facet asked the server for the real path of every file it found, also for photos it already knew. At the 2 to 3.9 ms per file measured on a network library of 153,574 files, that is 5 to 10 minutes before any work. It now asks only for new photos and for links; the stored paths stay the same.
+- **The viewer starts about a second sooner.** SciPy is now loaded when weights are tuned, not at every start.
 
 ### Fixed
 
