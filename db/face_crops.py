@@ -14,11 +14,11 @@ import json
 import logging
 import math
 import os
-from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
 from db.connection import get_connection
+from db.picture_pool import picture_pool
 from utils.image_transforms import padded_face_bbox
 
 logger = logging.getLogger("facet.face_crops")
@@ -29,8 +29,6 @@ _SIZE_SLACK = 2
 # The scanners have always padded by 0.3; a smaller configured padding would
 # understate the source size of those crops.
 _SCAN_PADDING = 0.3
-# Decoding, resizing and encoding release the GIL.
-_WORKERS = min(8, os.cpu_count() or 1)
 
 
 def _table_sum(jpeg):
@@ -140,14 +138,9 @@ def shrink_face_thumbnails(db_path, max_size, quality, padding=_SCAN_PADDING,
     """
     converter = _Converter(max_size, quality, padding)
     stats = _new_stats()
-    pool = ThreadPoolExecutor(max_workers=_WORKERS)
-    try:
-        with get_connection(db_path, read_only=dry_run) as conn:
-            _convert_faces(conn, converter, pool, stats, dry_run, batch_size)
-            _convert_persons(conn, converter, stats, dry_run, batch_size)
-    finally:
-        # Also on Ctrl-C: queued crops are dropped and the threads are joined.
-        pool.shutdown(wait=True, cancel_futures=True)
+    with picture_pool() as pool, get_connection(db_path, read_only=dry_run) as conn:
+        _convert_faces(conn, converter, pool, stats, dry_run, batch_size)
+        _convert_persons(conn, converter, stats, dry_run, batch_size)
     return stats
 
 
