@@ -10513,6 +10513,19 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * SaveCapsuleAlbumRequest
+         * @description The album's name as the user confirmed it: the capsule's own title is English.
+         */
+        SaveCapsuleAlbumRequest: {
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /** Name */
+            name: string;
+        };
         /** SaveSnapshotBody */
         SaveSnapshotBody: {
             /** Accuracy After */
@@ -13027,7 +13040,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCapsuleAlbumRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

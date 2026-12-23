@@ -226,6 +226,10 @@ class TestCrud:
         assert body["photo_count"] == 0
         mock_conn.commit.assert_called_once()
 
+    def test_create_album_refuses_a_blank_name(self, client):
+        resp = client.post("/api/albums", json={"name": "   "})
+
+        assert resp.status_code == 422
 
     def test_get_album_not_found(self, client):
         """GET /api/albums/999 returns 404 when album does not exist."""

@@ -3366,13 +3366,13 @@ export interface I18nKeys {
     readonly best_face_quality_title: "capsules.best_face_quality_title";
     readonly save_as_album: "capsules.save_as_album";
     readonly saved_as_album: "capsules.saved_as_album";
-    readonly save_album_error: "capsules.save_album_error";
     readonly load_error: "capsules.load_error";
     readonly seeded_time_title: "capsules.seeded_time_title";
     readonly seeded_similar_title: "capsules.seeded_similar_title";
     readonly seeded_person_title: "capsules.seeded_person_title";
     readonly seeded_tag_title: "capsules.seeded_tag_title";
     readonly seeded_location_title: "capsules.seeded_location_title";
+    readonly seeded_location_place_title: "capsules.seeded_location_place_title";
     readonly seeded_mood_title: "capsules.seeded_mood_title";
     readonly progress_title: "capsules.progress_title";
     readonly color_palette_title: "capsules.color_palette_title";
@@ -7486,13 +7486,13 @@ person_pair_title
 best_face_quality_title
 save_as_album
 saved_as_album
-save_album_error
 load_error
 seeded_time_title
 seeded_similar_title
 seeded_person_title
 seeded_tag_title
 seeded_location_title
+seeded_location_place_title
 seeded_mood_title
 progress_title
 color_palette_title
