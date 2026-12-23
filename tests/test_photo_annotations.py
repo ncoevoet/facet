@@ -121,11 +121,18 @@ class TestHelper:
     def test_ordinary_unknown_fields_are_kept(self):
         assert json.loads(validate_payload(_payload(extra=_nested(20))))["extra"] == _nested(20)
 
-    def test_a_photo_deleted_before_the_write_leaves_no_orphan(self, db):
+    def test_a_photo_deleted_just_before_the_insert_leaves_no_orphan(self, db):
+        class DeletesFirst:
+            """The photo goes away after any earlier check, right before the INSERT runs."""
+
+            def execute(self, sql, *args):
+                if sql.lstrip().upper().startswith("INSERT"):
+                    db.execute("DELETE FROM photos WHERE path = '/p/a.jpg'")
+                return db.execute(sql, *args)
+
         db.execute("PRAGMA foreign_keys = OFF")
-        db.execute("DELETE FROM photos WHERE path = '/p/a.jpg'")
         with pytest.raises(LookupError):
-            upsert_annotation(db, "/p/a.jpg", "sky-labels", _payload())
+            upsert_annotation(DeletesFirst(), "/p/a.jpg", "sky-labels", _payload())
         assert db.execute("SELECT COUNT(*) FROM photo_annotations").fetchone()[0] == 0
 
     def test_unknown_photo_is_refused(self, db):
