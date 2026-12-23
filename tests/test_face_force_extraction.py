@@ -291,12 +291,8 @@ def test_a_trashed_photo_is_left_out_and_keeps_its_faces(tmp_path, caplog):
     assert _closing(caplog) == []
 
 
-def test_the_file_size_is_read_for_raw_files_only(tmp_path, monkeypatch):
+def test_the_file_sizes_are_read_from_the_index_alone(tmp_path, monkeypatch):
     library = Library(tmp_path, 1)
-    raw = str(tmp_path / 'shot.arw')
-    (tmp_path / 'shot.arw').write_bytes(b'raw')
-    with sqlite3.connect(library.db) as conn:
-        conn.execute("INSERT INTO photos(path, filename, file_size) VALUES (?, 'shot.arw', 3)", (raw,))
     statements = []
     real = clusterer.get_connection
 
@@ -310,14 +306,12 @@ def test_the_file_size_is_read_for_raw_files_only(tmp_path, monkeypatch):
 
     library.extract(Analyzer())
 
-    listing = [sql for sql in statements if sql.startswith('SELECT path FROM photos')]
-    # SQLite before 3.36 writes 'SCAN TABLE photos'.
-    plan = [re.sub(r'^(SCAN|SEARCH) TABLE ', r'\1 ', row[3])
-            for row in library.query('EXPLAIN QUERY PLAN ' + listing[0])]
-    assert any(step.startswith('SCAN photos USING COVERING INDEX') for step in plan), plan
     sizes = [sql for sql in statements if 'file_size' in sql]
     assert len(sizes) == 1
-    assert raw in sizes[0] and library.paths[0] not in sizes[0]
+    # SQLite before 3.36 writes 'SCAN TABLE photos'.
+    plan = [re.sub(r'^(SCAN|SEARCH) TABLE ', r'\1 ', row[3])
+            for row in library.query('EXPLAIN QUERY PLAN ' + sizes[0])]
+    assert any(step.startswith('SCAN photos USING COVERING INDEX') for step in plan), plan
 
 
 def _reattached(caplog):

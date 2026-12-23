@@ -95,12 +95,12 @@ class TestFaceWeightsLoadFailure:
             assert res[key] is None, key
 
     def test_multi_pass_face_pass_stores_null_for_unknown_faces(self):
-        from PIL import Image
+        from utils.photo_pixels import PhotoPixels
         analyzer = PermissiveFaceAnalyzer()
         analyzer.available = False
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
         proc.metrics = {'rebuild_time': 0.0, 'photos_saved': 0}
-        images = {'p.jpg': {'pil': Image.fromarray(np.full((8, 8, 3), 9, dtype=np.uint8)),
+        images = {'p.jpg': {'pixels': PhotoPixels(np.full((8, 8, 3), 9, dtype=np.uint8)),
                             'height': 8, 'width': 8, 'cache': None}}
         results = {'p.jpg': {}}
         proc._run_model_pass('faces_permissive', analyzer, images, results)
@@ -130,6 +130,8 @@ class TestRecomputeBlinksReset:
                 'arc_landmarks.jpg': ([(ARCFACE_MODEL, landmarks)], 1),
                 'sface_only.jpg': ([(SFACE_MODEL, None), (SFACE_MODEL, None)], None),
                 'mixed.jpg': ([(SFACE_MODEL, None), (ARCFACE_MODEL, None)], 1),
+                'sface_and_drawn.jpg': ([(SFACE_MODEL, None), ('manual', None)], 1),
+                'drawn_only.jpg': ([('manual', None)], 1),
             }
             for path, (faces, blink) in cases.items():
                 conn.execute("INSERT INTO photos(path, face_count, is_blink) VALUES (?, 1, ?)",
@@ -137,9 +139,9 @@ class TestRecomputeBlinksReset:
                 for idx, (model, lm) in enumerate(faces):
                     conn.execute(
                         "INSERT INTO faces(photo_path, face_index, embedding, embedding_model, "
-                        "landmark_2d_106, bbox_x1, bbox_y1, bbox_x2, bbox_y2) "
-                        "VALUES (?,?,?,?,?,0,0,10,10)",
-                        (path, idx, b'\x00' * 8, model, lm))
+                        "landmark_2d_106, bbox_x1, bbox_y1, bbox_x2, bbox_y2, is_manual) "
+                        "VALUES (?,?,?,?,?,0,0,10,10,?)",
+                        (path, idx, b'\x00' * 8, model, lm, int(model == 'manual')))
         facet = Facet.__new__(Facet)
         facet.db_path = db
         facet.config = SimpleNamespace(config={'face_detection': {'blink_ear_threshold': 0.0}})
@@ -154,9 +156,12 @@ class TestRecomputeBlinksReset:
         assert rows['untagged_model.jpg'] == 0
         assert rows['arc_landmarks.jpg'] == 0
         assert rows['mixed.jpg'] == 0
+        assert rows['drawn_only.jpg'] == 0
 
     def test_all_sface_photo_keeps_its_unknown_blink(self, tmp_path):
-        assert self._run(tmp_path)['sface_only.jpg'] is None
+        rows = self._run(tmp_path)
+        assert rows['sface_only.jpg'] is None
+        assert rows['sface_and_drawn.jpg'] == 1  # a hand-drawn face has no landmarks either
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +244,7 @@ class TestQualityPrimacy:
         scorer = SimpleNamespace(
             score_tasks=lambda pil, tasks: {'aesthetic': 6.5, 'quality': 7.5},
             score=lambda pil, task: 7.5)
-        images = {'a.jpg': {'pil': object()}}
+        images = {'a.jpg': {'pixels': object()}}
         results = {'a.jpg': {}}
         proc._pass_qrealign(scorer, 'qrealign', images, results)
         assert results['a.jpg']['aesthetic'] == 6.5
@@ -286,10 +291,10 @@ class TestPermissiveDetectorDefaults:
 # ---------------------------------------------------------------------------
 
 DEFAULT_UPGRADE_FLAGS = [
-    "--extract-gps", "--detect-duplicates", "--recompute-iqa", "--recompute-saliency",
-    "--backfill-composition", "--recompute-burst", "--detect-sequences",
-    "--recompute-blinks", "--recompute-eyes-expression", "--recompute-face-signals",
-    "--recompute-average",
+    "--extract-gps", "--recompute-iqa", "--recompute-saliency",
+    "--backfill-composition", "--recompute-face-signals", "--recompute-blinks",
+    "--recompute-eyes-expression", "--recompute-burst", "--detect-sequences",
+    "--recompute-average", "--detect-duplicates",
 ]
 
 

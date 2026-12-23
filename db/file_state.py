@@ -63,6 +63,51 @@ def lead_held_sql(alias: str = '') -> str:
             f"OR ({p}sequence_kind = '{BRACKET}' AND {p}sequence_ev_offset = 0))")
 
 
+def _hide_group_sql(lead: str, group_id: str, table_alias: str) -> str:
+    """The rule of ``hide_bursts_sql`` and ``hide_duplicates_sql``: a group shows its lead.
+
+    A NULL group id means the photo belongs to no group at all, so it is always
+    visible: an interrupted scan whose burst post-processing never ran leaves
+    ``is_burst_lead = 0`` on standalone photos, and without this guard they would
+    vanish from the gallery.
+    """
+    from utils.sequence import BRACKET  # not at import time, as in lead_held_sql
+
+    p = f"{table_alias}." if table_alias else ""
+    # `is_sequence_lead` is exempted because the hide clauses are ANDed and pick
+    # their representative on unrelated criteria: the group's lead is score-ranked,
+    # the panorama lead is the middle frame by capture. A sweep is routinely
+    # shredded across several burst groups, so with all toggles on -- all ship on --
+    # the clauses could agree on no frame at all and the whole set vanished from
+    # the gallery. A bracket's base exposure is exempted for the same reason: the
+    # scored lead can be a flanking exposure, which hide-brackets hides.
+    return (f"({p}{lead} = 1 OR {p}{lead} IS NULL "
+            f"OR {p}{group_id} IS NULL OR {p}is_sequence_lead = 1 "
+            f"OR ({p}sequence_kind = '{BRACKET}' AND {p}sequence_ev_offset = 0))")
+
+
+def hide_bursts_sql(table_alias: str = '') -> str:
+    """WHERE fragment keeping only photos that hide-bursts must not hide."""
+    return _hide_group_sql('is_burst_lead', 'burst_group_id', table_alias)
+
+
+def hide_duplicates_sql(table_alias: str = '') -> str:
+    """WHERE fragment keeping only photos that hide-duplicates must not hide."""
+    return _hide_group_sql('is_duplicate_lead', 'duplicate_group_id', table_alias)
+
+
+# The complements are `IS NOT 1`, not NOT: a hide clause is NULL, which hides the
+# row, when a column it compares is NULL.
+def hidden_bursts_sql(table_alias: str = '') -> str:
+    """True for the photos hide-bursts hides."""
+    return f"({hide_bursts_sql(table_alias)} IS NOT 1)"
+
+
+def hidden_duplicates_sql(table_alias: str = '') -> str:
+    """True for the photos hide-duplicates hides."""
+    return f"({hide_duplicates_sql(table_alias)} IS NOT 1)"
+
+
 def gone_lead_paths(conn, schema: str = 'main') -> list:
     """Paths of gone photos that still hold a lead in ``schema``.
 

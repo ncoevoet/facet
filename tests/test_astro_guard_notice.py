@@ -1,9 +1,10 @@
-"""``validate_astro_guard``: an operator's own ``categories`` array silently drops the astro guard.
+"""``validate_astro_guard`` and ``validate_macro_texture_tag``: an own ``categories`` array keeps old rules.
 
 ``config_resolve`` replaces a list wholesale, so a ``scoring_config.json`` that carries a
 ``categories`` array (every file a viewer weight/priority/filter save or an optimizer apply
 wrote, and every pre-1.14.3 full config) keeps the OLD ``astro`` filter and never receives the
-shipped ``luminance_max``. It is not migrated (no shim); ``--doctor`` names it.
+shipped ``luminance_max``. In the same way its ``macro`` filter keeps accepting ``texture_macro``.
+Neither is migrated (no shim); ``--doctor`` names them.
 """
 
 import copy
@@ -17,6 +18,7 @@ from config_resolve import defaults_path, load_defaults
 from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 
 FRAGMENT = "categories.astro has no luminance_max"
+MACRO_FRAGMENT = "categories.macro still accepts texture_macro"
 
 
 @pytest.fixture(autouse=True)
@@ -105,3 +107,38 @@ def test_doctor_prints_it_for_the_old_array_and_not_for_the_others(old_array, qu
         out = _doctor_output(path, tmp_path, caplog)
         assert "  Config notices" in out
         assert FRAGMENT not in out
+
+
+def _macro_categories(with_tag):
+    categories = copy.deepcopy(load_defaults()["categories"])
+    tags = next(c for c in categories if c["name"] == "macro")["filters"]["required_tags"]
+    assert "texture_macro" not in tags   # the shipped default no longer accepts it
+    if with_tag:
+        tags.append("texture_macro")
+    return categories
+
+
+def test_doctor_names_an_own_macro_filter_that_keeps_the_texture_tag_once(tmp_path, caplog):
+    path = _write(tmp_path, "macro.json", {"categories": _macro_categories(with_tag=True)})
+    out = _doctor_output(path, tmp_path, caplog)
+    assert out.count(f"[!!] Config notice: {MACRO_FRAGMENT}") == 1
+    assert "remove texture_macro from macro.filters.required_tags" in out
+    assert FRAGMENT not in out
+
+
+def test_the_texture_tag_notice_is_not_logged_at_load(tmp_path, caplog):
+    path = _write(tmp_path, "macro.json", {"categories": _macro_categories(with_tag=True)})
+    with caplog.at_level(logging.WARNING, logger="facet.config"):
+        ScoringConfig(path)
+    assert not [r for r in caplog.records if MACRO_FRAGMENT in r.getMessage()]
+
+
+def test_no_texture_tag_notice_for_the_defaults_a_current_array_or_one_without_macro(tmp_path):
+    current = _macro_categories(with_tag=False)
+    paths = [
+        defaults_path(),
+        _write(tmp_path, "current.json", {"categories": current}),
+        _write(tmp_path, "nomacro.json", {"categories": [c for c in current if c["name"] != "macro"]}),
+    ]
+    for path in paths:
+        assert ScoringConfig(path, validate=False).validate_macro_texture_tag() == []

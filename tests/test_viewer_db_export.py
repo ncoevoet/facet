@@ -204,6 +204,29 @@ def test_mapped_original_keeps_viewer_local_ignore_and_offline_refresh_refuses_b
     assert Path(out).read_bytes() == before
 
 
+def test_incremental_export_keeps_a_face_without_a_box_beside_an_ignored_detection(tmp_path):
+    from db.ignored_faces import detection_source, ignore_detection
+    from db.person_carry_over import forget_face_places
+    from utils.manual_face_frame import read_frame
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    init_database(src)
+    image = str(tmp_path / 'edited.jpg')
+    Image.new('RGB', (100, 80), 'red').save(image)
+    with sqlite3.connect(src) as conn:
+        conn.row_factory = sqlite3.Row
+        insert_photo(conn, {'path': image, 'filename': 'edited.jpg', 'thumbnail': _thumb_bytes(),
+                            'image_width': 100, 'image_height': 80})
+        conn.executemany('INSERT INTO faces(photo_path,face_index,embedding,bbox_x1,bbox_y1,bbox_x2,bbox_y2) '
+                         "VALUES (?,?,X'',10,10,60,60)", [(image, 0), (image, 1)])
+        ignore_detection(conn, conn.execute('SELECT * FROM faces WHERE face_index=0').fetchone(),
+                         detection_source(read_frame(image)))
+        forget_face_places(conn, [image])
+    export_viewer_db(src, out, verbose=False)
+    export_viewer_db(src, out, verbose=False)
+    with sqlite3.connect(out) as conn:
+        assert conn.execute('SELECT face_index,bbox_x1 FROM faces').fetchall() == [(1, None)]
+
+
 def test_incremental_export_ignores_the_viewer_hosts_configured_path_mapping(tmp_path, monkeypatch):
     """viewer.path_mapping describes the NAS; the scoring host must check its own paths."""
     import config_resolve
@@ -1214,7 +1237,7 @@ def test_full_export_stops_its_shrink_threads_on_an_error(tmp_path, monkeypatch,
         shrinking.append(threading.current_thread())
         raise error('shrink failed')
 
-    monkeypatch.setattr(maintenance, '_downsized_jpeg', fail)
+    monkeypatch.setattr(maintenance, 'downsized_jpeg', fail)
 
     with pytest.raises(error, match='shrink failed'):
         export_viewer_db(src, out, verbose=False)

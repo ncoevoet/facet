@@ -1,6 +1,6 @@
 # Defaults to the CUDA runtime (the local `docker build` / `docker compose build`
 # path). The published CPU image overrides BASE_IMAGE to a slim base and flips
-# STRIP_TORCH/INSTALL_CUML; the published legacy CUDA image overrides BASE_IMAGE
+# STRIP_TORCH; the published legacy CUDA image overrides BASE_IMAGE
 # and REQUIREMENTS_LOCK — see .github/workflows/docker-publish.yml.
 # The default is the CUDA 12.8 build because its torch ships sm_75...sm_120
 # cubins, and sm_120 is what makes Blackwell (RTX 50-series) run a kernel at all
@@ -40,12 +40,6 @@ FROM ${BASE_IMAGE}
 # it explicitly from the CPU wheel index — pulling it from PyPI unpinned would
 # resolve the full CUDA wheels and blow the CPU image's size target.
 ARG STRIP_TORCH=1
-# INSTALL_CUML=1 (default, CUDA base): install RAPIDS cuML for GPU-accelerated
-# face clustering (~5.75 GB, the largest single layer).
-# INSTALL_CUML=0 (CPU base): skip it entirely — face clustering already falls
-# back to CPU HDBSCAN (face_clustering.use_gpu="auto") when no CUDA device is
-# present, so the CPU image needs none of this.
-ARG INSTALL_CUML=1
 # REQUIREMENTS_LOCK selects WHICH lock to install, because the two CUDA bases
 # cannot share one. A pinned sympy that does not satisfy the BASE IMAGE's torch
 # makes pip resolve the conflict by replacing that torch with a PyPI build: torch
@@ -212,20 +206,6 @@ strip = os.environ["STRIP_TORCH"]; \
 assert torch.__version__ == intended, f"{lock} replaced this image torch {intended} with {torch.__version__}: BASE_IMAGE and REQUIREMENTS_LOCK must move together"; \
 assert (torch.version.cuda is None) == (strip == "0"), f"STRIP_TORCH={strip} but torch {torch.__version__} reports CUDA {torch.version.cuda}"; \
 marker.unlink()'
-
-# GPU face clustering (RAPIDS cuML). Baked in so the GPU profiles (8gb/12gb/16gb/24gb)
-# use cuML HDBSCAN via face_clustering.use_gpu="auto"; the legacy profile forces
-# CPU clustering (faces/clusterer.py) and the clusterer also falls back to CPU
-# when no CUDA device is present. RAPIDS wheels come from the NVIDIA index. This
-# is by far the largest single add to the image (~5.75 GB); pinned for reproducibility.
-# Installed unconstrained: cuML pins numba<0.65 (the lock has 0.65.1 via pyiqa) and
-# pulls newer nvidia-cuda-* 12.9 wheels. Validated that torch + pyiqa still work after.
-# Stays cuml-cu12 on the 12.8 base: 12.8 is still CUDA 12, and the cu12 wheels
-# already override the base's nvidia-cuda-* with 12.9 ones either way.
-# Skipped on the CPU image (INSTALL_CUML=0) — see the ARG comment above.
-RUN if [ "$INSTALL_CUML" = "1" ]; then \
-        pip install --no-cache-dir --break-system-packages --extra-index-url https://pypi.nvidia.com cuml-cu12==26.6.0 ; \
-    fi
 
 # Copy built Angular client
 COPY --from=client-build /app/client/dist/client/browser client/dist/client/browser

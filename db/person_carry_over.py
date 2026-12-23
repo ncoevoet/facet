@@ -3,7 +3,8 @@
 A forced re-extraction, or a rescan of a photo, deletes its ``faces`` rows and
 inserts fresh ones; the ``persons`` rows survive but nothing would point at them.
 The carry-over remembers which boxes belonged to which person BEFORE the delete
-and gives the new detections back to them by overlap, one-to-one, afterwards.
+and gives the new detections back to them by overlap, one-to-one, afterwards. Where
+the picture itself was edited since, it compares the faces instead of their boxes.
 
 Two shapes use it:
 
@@ -16,6 +17,9 @@ Two shapes use it:
 
 import logging
 
+import numpy as np
+
+from db.embedding_space import ARCFACE_MODEL, tag_matches
 from db.person_centroids import recompute_person_centroid
 
 logger = logging.getLogger("facet.person_carry_over")
@@ -23,6 +27,12 @@ logger = logging.getLogger("facet.person_carry_over")
 # Boxes of the same face found by two detection runs rarely coincide exactly, so a
 # re-detected face inherits a person when it overlaps the old box this much.
 CARRY_OVER_MIN_IOU = 0.5
+# On an edited photo the box may have moved, so there the face itself must match, and better by
+# the margin than any other person of the old photo: a lost name returns by clustering, a wrong
+# one stays. Measured on faces after a crop, 1 stop and black and white, half of the photos:
+# ArcFace 405 names kept of 405, SFace 700 of 731, none wrong (SFace without the margin: 1).
+CARRY_OVER_MIN_COSINE = 0.5
+CARRY_OVER_COSINE_MARGIN = 0.15
 
 _SQLITE_VARS = 900
 
@@ -36,16 +46,24 @@ def box_iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def match_boxes(reference, detected, threshold=CARRY_OVER_MIN_IOU):
-    """One-to-one greedy IoU matching; returns ``[(ref_idx, det_idx, iou)]``.
+def _face_cosine(a, b):
+    """Cosine of two ``(embedding, embedding_model, ...)`` rows; -1 when they cannot be compared."""
+    if not a[0] or not b[0] or not tag_matches(a[1], b[1] or ARCFACE_MODEL):
+        return -1.0
+    a, b = np.frombuffer(a[0], np.float32), np.frombuffer(b[0], np.float32)
+    return float(a @ b / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-9))
 
-    Candidate pairs are taken in descending IoU (ties broken by lower indices, so
+
+def match_boxes(reference, detected, threshold=CARRY_OVER_MIN_IOU, likeness=box_iou):
+    """One-to-one greedy matching by ``likeness``; returns ``[(ref_idx, det_idx, likeness)]``.
+
+    Candidate pairs are taken in descending likeness (ties broken by lower indices, so
     the result is deterministic), each reference and each detection used once.
     """
     cands = []
     for i, r in enumerate(reference):
         for j, d in enumerate(detected):
-            v = box_iou(r, d)
+            v = likeness(r, d)
             if v >= threshold:
                 cands.append((-v, i, j))
     cands.sort()
@@ -132,6 +150,15 @@ def snapshot_named_person_faces(conn, photo_paths=None):
     return [(r[0], (r[1], r[2], r[3], r[4]), r[5]) for r in rows]
 
 
+def _rebuild_centroids(conn, person_ids, defer_centroids):
+    """Recompute the centroid of each person now, or leave them to the caller's ``defer_centroids`` set."""
+    if defer_centroids is None:
+        for person_id in person_ids:
+            recompute_person_centroid(conn, person_id)
+    else:
+        defer_centroids.update(person_ids)
+
+
 def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_person_ids=(),
                            defer_centroids=None):
     """Give re-detected faces back to the named persons they belonged to.
@@ -179,33 +206,83 @@ def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_per
     # named person left with none must not keep a count or a representative that
     # point at deleted rows.
     touched = {entry[2] for entry in snapshot}
-    if defer_centroids is None:
-        for person_id in touched:
-            recompute_person_centroid(conn, person_id)
-    else:
-        defer_centroids.update(touched)
+    _rebuild_centroids(conn, touched, defer_centroids)
     refresh_person_counts(conn, touched | set(extra_person_ids))
     return {'reattached': reattached, 'unmatched': len(snapshot) - matched}
 
 
-def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centroids=None, review_states=None):
+def _faces_with_names(conn, photo_paths):
+    """``{photo_path: [(embedding, embedding_model, person_id, has a name)]}`` of all detected faces."""
+    return {path: conn.execute(
+        "SELECT f.embedding, f.embedding_model, f.person_id, p.name IS NOT NULL FROM faces f "
+        "LEFT JOIN persons p ON p.id = f.person_id WHERE f.photo_path = ? AND f.is_manual=0", (path,)).fetchall()
+        for path in photo_paths}
+
+
+def _match_faces(olds, news):
+    """``[(person_id, new face id)]`` for the named faces of ``olds`` that ``news`` clearly shows again."""
+    cosines = [[_face_cosine(old, new) for new in news] for old in olds]
+    named = [(old[2], row) for old, row in zip(olds, cosines, strict=True) if old[3]]
+
+    def clear_cosine(candidate, new_index):
+        person_id, own = candidate
+        others = [row[new_index] for old, row in zip(olds, cosines, strict=True) if old[2] != person_id]
+        return own[new_index] if own[new_index] - max(others, default=-1.0) >= CARRY_OVER_COSINE_MARGIN else -1.0
+
+    pairs = match_boxes(named, range(len(news)), CARRY_OVER_MIN_COSINE, clear_cosine)
+    return [(named[named_index][0], news[new_index][2]) for named_index, new_index, _ in pairs]
+
+
+def _reattach_by_embedding(conn, old_faces, defer_centroids):
+    """Give the new faces of edited photos back to the named persons of ``old_faces`` they show."""
+    matched = 0
+    for photo_path, olds in old_faces.items():
+        news = conn.execute("SELECT embedding, embedding_model, id FROM faces "
+                            "WHERE photo_path = ? AND is_manual=0", (photo_path,)).fetchall()
+        pairs = _match_faces(olds, news)
+        conn.executemany("UPDATE faces SET person_id = ? WHERE id = ?", pairs)
+        matched += len(pairs)
+    persons = [old[2] for olds in old_faces.values() for old in olds if old[3]]
+    _rebuild_centroids(conn, set(persons), defer_centroids)
+    return {'reattached': matched, 'unmatched': len(persons) - matched}
+
+
+def forget_face_places(conn, photo_paths):
+    """Drop the boxes of the detected faces of ``photo_paths``, whose picture is another one now.
+
+    For a photo whose new faces could not be found: the old ones keep their persons, and the next
+    :func:`replace_photo_faces` compares them by embedding, whatever is stored for the photo by then.
+    """
+    conn.executemany("UPDATE faces SET bbox_x1 = NULL, bbox_y1 = NULL, bbox_x2 = NULL, bbox_y2 = NULL "
+                     "WHERE photo_path = ? AND is_manual=0", [(path,) for path in photo_paths])
+
+
+def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centroids=None, review_states=None,
+                        edited_paths=frozenset()):
     """Replace the stored faces of ``photo_paths`` and keep their named persons.
 
     Snapshot, delete, insert ``face_records`` (rows for ``insert_sql``), then
-    re-attach by overlap, all on ``conn``'s open transaction. Persons that lost
-    faces (named or not) get a fresh ``face_count`` and representative. The caller
-    commits. Returns the re-attach stats.
+    re-attach by overlap, all on ``conn``'s open transaction. The picture of the
+    photos in ``edited_paths`` changed (``processing.edited_photos.shows_another_picture``),
+    so their faces are matched by embedding instead: a crop moves a box, and another
+    person may stand where the old one was. So are those of a photo with a face
+    without a box (:func:`forget_face_places`). Persons that lost faces (named or not) get a fresh ``face_count`` and
+    representative. The caller commits. Returns the re-attach stats.
 
     ``defer_centroids`` is forwarded to :func:`reattach_named_persons`.
     """
     photo_paths = list(photo_paths)
-    snapshot = snapshot_named_person_faces(conn, photo_paths)
-    affected = set()
+    affected, by_embedding_paths = set(), set(edited_paths)
     for i in range(0, len(photo_paths), _SQLITE_VARS):
         chunk = photo_paths[i:i + _SQLITE_VARS]
-        affected.update(r[0] for r in conn.execute(
-            "SELECT DISTINCT person_id FROM faces WHERE person_id IS NOT NULL "
-            f"AND photo_path IN ({','.join('?' * len(chunk))})", chunk).fetchall())
+        for person_id, path, placeless in conn.execute(
+                "SELECT DISTINCT person_id, photo_path, bbox_x1 IS NULL AND is_manual=0 FROM faces "
+                f"WHERE person_id IS NOT NULL AND photo_path IN ({','.join('?' * len(chunk))})", chunk):
+            affected.add(person_id)
+            if placeless:
+                by_embedding_paths.add(path)
+    snapshot = snapshot_named_person_faces(conn, [path for path in photo_paths if path not in by_embedding_paths])
+    old_faces = _faces_with_names(conn, [path for path in photo_paths if path in by_embedding_paths])
     from db.ignored_faces import filter_detected_faces
     filtered = []
     by_path = {}
@@ -219,8 +296,10 @@ def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centr
         conn.executemany(insert_sql, face_records)
     if not affected:
         return {'reattached': 0, 'unmatched': 0}
-    return reattach_named_persons(conn, snapshot, extra_person_ids=affected,
-                                  defer_centroids=defer_centroids)
+    by_embedding = _reattach_by_embedding(conn, old_faces, defer_centroids)
+    by_box = reattach_named_persons(conn, snapshot, extra_person_ids=affected,
+                                    defer_centroids=defer_centroids)
+    return {key: by_box[key] + by_embedding[key] for key in by_box}
 
 
 def replay_persisted_snapshot(conn, min_iou=CARRY_OVER_MIN_IOU):

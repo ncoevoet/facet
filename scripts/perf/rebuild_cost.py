@@ -1,12 +1,12 @@
 """CPU-only cost of the S9 plane rebuilds (R7), per photo.
 
-S9 stops retaining the BGR array and the gray plane; the face pass rebuilds the BGR array and the
-saliency pass rebuilds the gray plane (BGR then gray) from the retained PIL image. R7 says the two
+The chunk keeps each photo as one RGB array (``PhotoPixels``); the face pass builds the BGR array and
+the saliency pass the gray plane (BGR then gray) from it. R7 says the two
 rebuilds together must stay under 0.25 s/photo or the orchestrator falls back to keeping the gray
 plane. This script measures exactly that on a photo directory, with no GPU and no model:
 
-  1. decode each photo with the repo's own ``load_image_from_path`` (the PIL image is what is retained),
-  2. time ``pil_to_bgr`` (face pass rebuild) and ``bgr_to_gray(pil_to_bgr(...))`` (saliency rebuild)
+  1. decode each photo with the repo's own ``load_image_from_path`` and keep its ``PhotoPixels``,
+  2. time ``bgr()`` (face pass rebuild) and ``gray()`` (saliency rebuild)
      best-of-REPS per photo, and
   3. run the real ``_pass_insightface`` and ``_pass_saliency`` over the whole set with stub models that
      only consume the planes, and read ``metrics['rebuild_time']`` (the figure ``_print_summary`` logs).
@@ -56,28 +56,29 @@ def main(argv):
     if os.path.commonpath([f, REPO]) != REPO:
         print('rebuild_cost: processing.multi_pass imported from %s, not %s' % (f, REPO), file=sys.stderr)
         return 3
-    from utils.image_loading import bgr_to_gray, load_image_from_path, pil_to_bgr
+    from utils.image_loading import load_image_from_path
+    from utils.photo_pixels import PhotoPixels
 
     names = sorted(n for n in os.listdir(photos) if n.lower().endswith(('.jpg', '.jpeg')))
     if not names:
         print('rebuild_cost: no JPEG in %s' % photos, file=sys.stderr)
         return 2
 
-    rows, pils = [], {}
+    rows, photos_by_name = [], {}
     for name in names:
         pil, cv = load_image_from_path(os.path.join(photos, name))
-        del cv
-        pils[name] = pil
+        photo = photos_by_name[name] = PhotoPixels.from_bgr(cv, pil.info)
+        del pil, cv
         best_bgr = best_chain = float('inf')
         for _ in range(reps):
             t0 = time.perf_counter()
-            bgr = pil_to_bgr(pil)
+            bgr = photo.bgr()
             best_bgr = min(best_bgr, time.perf_counter() - t0)
             t0 = time.perf_counter()
-            bgr_to_gray(pil_to_bgr(pil))
+            photo.gray()
             best_chain = min(best_chain, time.perf_counter() - t0)
             del bgr
-        rows.append({'name': name, 'mp': pil.width * pil.height / 1e6,
+        rows.append({'name': name, 'mp': photo.width * photo.height / 1e6,
                      'bgr_s': best_bgr, 'gray_chain_s': best_chain,
                      'both_s': best_bgr + best_chain})
         gc.collect()
@@ -85,8 +86,8 @@ def main(argv):
     # In-situ: the real passes with stub models, one rebuild of each kind per photo.
     proc = mp.ChunkedMultiPassProcessor.__new__(mp.ChunkedMultiPassProcessor)
     proc.metrics = {'rebuild_time': 0.0}
-    images = {name: {'pil': pil, 'width': pil.width, 'height': pil.height, 'cache': None}
-              for name, pil in pils.items()}
+    images = {name: {'pixels': photo, 'width': photo.width, 'height': photo.height, 'cache': None}
+              for name, photo in photos_by_name.items()}
 
     class _Faces:
         def analyze_faces(self, img_cv):

@@ -7,6 +7,8 @@
 #   - jsonschema: without it tests/test_config_schema.py skips silently.
 #   - pytest-timeout: without it the `timeout` marker is an inert unknown mark.
 #   - pytest-xdist: the shards themselves.
+# hdbscan is pinned at its lock-file version because it is the reference of a test:
+# faces/blocked_hdbscan.py must give the labels of the version users get.
 # The versions are the ones verified against the suite. Everything else
 # resolves freely, exactly as the unpinned install it replaces did.
 #
@@ -25,6 +27,7 @@ pillow-heif
 numpy
 scipy
 scikit-learn
+hdbscan==0.8.44
 opencv-python-headless
 tqdm
 aiosqlite

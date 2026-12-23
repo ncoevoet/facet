@@ -383,7 +383,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -391,7 +391,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | 减轻高 ISO 的清晰度扣分 |
+| `iso_sharpness_compensation` | `false` | ISO 超过 800 后，每翻一倍为技术清晰度加 0.5 分。默认关闭：噪点本身已经会抬高测得的清晰度，再加分可能使噪点多且模糊的照片排在干净清晰的照片之上。更改后请运行 `python facet.py --recompute-average`；不需要原始文件 |
 | `aperture_isolation_boost` | `true` | 为大光圈（f/1.4-f/2.8）提升主体分离度 |
 
 ---
@@ -790,7 +790,7 @@ GPU 批处理与多遍模式的设置。
 - 构图出错只会让那一张照片失败。它会以 `composition` 阶段记入 `scan_failures`；用 `--retry-failed` 重试。
 - 在 CUDA GPU 上，当主机可用内存允许且 `keep_in_ram` 不是 `"never"` 时，一个分块会在下一批模型加载期间解码。否则（在 CPU 和 Apple MPS 上则总是如此）先解码。两种方式的结果完全相同。 chunk 解码完成后，worker 还会在该 chunk 的模型运行期间解码下一个 chunk 的前几张照片，数量取决于可用内存、Windows commit 余量和增长阈值（第一个 chunk、启用自动调整时短于内存监视器的间隔的 chunk 之后，或 `keep_in_ram: "never"`，或 RAM 缓存无法保留该 chunk 的模型时为零）；参见 [COMMANDS.md](COMMANDS.md)。
 - 在某个分块之前内存不足时，内存缓存会先释放最晚才会再用到的模型，并保持 `ram_cache_reserve_gb` 的空闲量。
-- 在 CUDA GPU 上，Qwen3-VL 和 Qwen3.5 标注器以及主体显著性会在 GPU 处理当前批次时，用后台线程准备下一批照片，在 `ram_cache_reserve_gb` 之外最多使用 512 MiB 内存。包含超大照片（约 7700 万像素及以上）的批次不会提前准备。可用内存不足时，或在发生内存不足错误、模型无法加载之后，本次扫描的其余部分每次只准备一个批次。CPU、Apple MPS 和 `keep_in_ram: "never"` 始终如此。两种方式的结果完全相同。
+- 在 CUDA GPU 上，Qwen3-VL 和 Qwen3.5 标注器以及主体显著性会在 GPU 处理当前批次时，用后台线程准备下一批照片，在 `ram_cache_reserve_gb` 之外最多使用 512 MiB 内存。包含超大照片（约 7700 万像素及以上；带透明色的 PNG 则约 2000 万像素及以上）的批次不会提前准备。可用内存不足时，或在发生内存不足错误、模型无法加载之后，本次扫描的其余部分每次只准备一个批次。CPU、Apple MPS 和 `keep_in_ram: "never"` 始终如此。两种方式的结果完全相同。
 - 扫描摘要会报告 `Plane rebuilds`、`I/O wait (scan thread blocked on decode)` 和 `Decode wall`。
 
 ### 自动调优行为
@@ -987,6 +987,8 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | `time_window_minutes` | `0.8` | 照片之间的最大时间间隔 |
 | `rapid_burst_seconds` | `0.4` | 在此间隔内的照片自动归为一组 |
 | `embedding_cosine_threshold` | `0.0` | 可选（随附文件中没有）。只有该照片对的 CLIP/SigLIP 余弦值 >= 此值时，候选才会加入连拍（`0.0` = 禁用）。任一照片没有嵌入、或维度不同的照片对，仅按 pHash 分组。分组时会把所有嵌入载入内存（每张照片约 `4 x dim` 字节，10 万张 SigLIP 照片约 460 MB） |
+
+一组连拍中间最多可以隔两张不匹配的照片：单独一张不同的照片不会把它拆开，轮流拍摄的两个主体会得到两组。下一次保存了新照片的扫描也会将此规则应用到库中已有的照片；`python facet.py --recompute-burst` 可随时执行，无需原图。
 
 ---
 
@@ -1334,8 +1336,8 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用人脸聚类 |
 | `min_faces_per_person` | `2` | 每个人物最少的照片数 |
 | `min_samples` | `2` | HDBSCAN 的 min_samples 参数 |
-| `clustering_algorithm` | `"best"` | HDBSCAN 算法 |
-| `leaf_size` | `40` | 树的叶子大小（仅 CPU） |
+| `clustering_algorithm` | `"best"` | CPU 如何对人脸分组，见下文 |
+| `leaf_size` | `40` | `prims_*` 和 `boruvka_*` 算法的树叶子大小 |
 | `use_gpu` | `"auto"` | GPU 模式：`auto`、`always`、`never`（见下文说明） |
 | `thresholds_by_model` | 见 JSON | 按识别模型分别设置：`auto_merge_distance_percent` 和 `merge_threshold`。默认值：ArcFace `15` / `0.6`，SFace `27.5` / `0.65` |
 
@@ -1343,20 +1345,20 @@ InsightFace 人脸检测设置。
 
 **GPU 聚类说明（`use_gpu`）：**
 
-- 需要可选的 `cuml` + `cupy` 包。Docker GPU 镜像已内置 cuML。
+- 需要自行安装可选的 `cuml` + `cupy` 包。没有它们时（Docker 镜像即是如此），人脸在处理器上分组。
 - `legacy` 配置档无论 `use_gpu` 为何，始终用 CPU 聚类。
 - 没有可用的 CUDA 设备时，聚类会回退到 CPU HDBSCAN。
 - 若 cuML 不可用，`always` 会给出警告并改用 CPU；聚类过程中出现的 GPU 错误也会回退到 CPU。
 
 **聚类算法：**
 
-| 算法 | 复杂度 | 适用于 |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | 高维数据（推荐） |
-| `boruvka_kdtree` | O(n log n) | 低维数据 |
-| `prims_balltree` | O(n²) | 内存受限、高维 |
-| `prims_kdtree` | O(n²) | 内存受限、低维 |
-| `best` | 自动 | 交给 HDBSCAN 决定 |
+| 算法 | 人物 | 工作方式 |
+|---|---|---|
+| `best` | 精确 | 一次比较大量人脸，使用全部 CPU 核心 |
+| `prims_kdtree`, `prims_balltree` | 与 `best` 相同 | 逐对比较人脸，只用一个核心：慢得多 |
+| `boruvka_balltree`, `boruvka_kdtree` | 可能与 `best` 不同 | 近似搜索 |
+
+耗时：[人脸识别](FACE_RECOGNITION.md#聚类算法)。
 
 ---
 

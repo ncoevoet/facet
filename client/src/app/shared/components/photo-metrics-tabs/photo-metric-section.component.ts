@@ -4,7 +4,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { copyText } from '../../utils/clipboard';
-import { Photo } from '../../models/photo.model';
+import { Photo, hasFileFields } from '../../models/photo.model';
 import { ExifCodePipe } from '../../pipes/exif-code.pipe';
 import { ExposureCompensationPipe } from '../../pipes/exposure-compensation.pipe';
 import { FileSizePipe } from '../../pipes/file-size.pipe';
@@ -254,7 +254,7 @@ export class PhotoMetricSectionComponent {
  readonly histogramDefaultMode = input<HistogramMode>('luma');
  readonly indicatorPercent = input(1);
 
- /** Which optional EXIF rows have a value; a meaningful 0 (flash off, 0 EV) counts, only null and undefined do not. */
+ /** Which optional EXIF rows have a value; a meaningful 0 (flash off, 0 EV) counts, only null and undefined do not. File size 0 stands for "not known yet". */
  protected readonly has = computed(() => {
   const p = this.photo();
   const set = (value: unknown): boolean => value !== null && value !== undefined;
@@ -265,7 +265,7 @@ export class PhotoMetricSectionComponent {
    whiteBalance: set(p.white_balance),
    metering: set(p.metering_mode),
    dimensions: set(p.image_width) && set(p.image_height),
-   fileSize: set(p.file_size),
+   fileSize: hasFileFields(p),
    artist: set(p.artist),
    copyright: set(p.copyright),
   };

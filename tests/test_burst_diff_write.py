@@ -10,6 +10,8 @@ Pinned here:
 * idempotence, in isolation: a second call logs ``0 rows changed`` and no other connection sees a
   committed write. (Through the scan pipeline the bracket pass rewrites ``is_burst_lead`` on promoted
   leads, so the count there is legitimately nonzero; this test is scoped to ``process_bursts`` alone);
+* a series goes on after up to two frames that do not match it. The oracle ends a series at the first
+  such frame, so the parity test looks back one frame only;
 * the production ``_BURST_ROWS_SQL`` plans ``USING COVERING INDEX idx_post_scan``, with a control
   that drops the index and sees the plan flip.
 
@@ -29,6 +31,7 @@ import pytest
 from config import ScoringConfig
 from config_resolve import defaults_path
 from db.schema import init_database
+from processing import scorer as scorer_module
 from processing.scorer import _BURST_ROWS_SQL, process_bursts
 from tests._post_scan_reference_burst import head_order_plan, reference_bursts
 from tests.test_post_scan_indexes import MIN_COVERING_SQLITE
@@ -205,7 +208,8 @@ PARITY_CASES = [
 
 @pytest.mark.parametrize("seed, with_faces, with_learned", PARITY_CASES)
 def test_burst_state_and_events_match_the_head_grouping(
-        tmp_path, recorder, caplog, seed, with_faces, with_learned):
+        tmp_path, recorder, caplog, monkeypatch, seed, with_faces, with_learned):
+    monkeypatch.setattr(scorer_module, '_SERIES_LOOK_BACK', 1)
     db_path = str(tmp_path / "burst.db")
     count = _build_library(db_path, seed, with_faces, with_learned)
     assert count >= 350
@@ -318,6 +322,98 @@ def test_a_row_that_leaves_its_group_is_written_back_to_null(tmp_path, recorder)
         "/lone.jpg": (1, None),         # the dead group id is cleared, not left behind
         "/nophash.jpg": (1, 42),        # a phash-less row keeps whatever group id it had
     }
+
+
+# Three scenes, 32 bits or more apart, and a second frame of each, 2 bits from the first.
+_SCENE_HASHES = {
+    'A': "ffffffff00000000", 'a': "ffffffff00000003",
+    'B': "0000ffffffff0000", 'b': "0000ffffffff0003",
+    'C': "00ff00ff00ff00ff", 'c': "00ff00ff00ff00fc",
+    'D': "0f0f0f0f0f0f0f0f",
+    'm': "0000ffff00000000",  # 16 bits from A and from B, so it matches both
+}
+
+
+@pytest.mark.parametrize("shots, step_seconds, expected", [
+    pytest.param("AXa", 4, {'A': 0, 'X': None, 'a': 0}, id="one-odd-frame-in-between"),
+    pytest.param("ABab", 4, {'A': 0, 'B': 1, 'a': 0, 'b': 1}, id="two-subjects-in-turn"),
+    pytest.param("ABCabc", 4, {'A': 0, 'B': 1, 'C': 2, 'a': 0, 'b': 1, 'c': 2}, id="three-subjects-in-turn"),
+    pytest.param("ABba", 4, {'A': 0, 'B': 1, 'b': 1, 'a': 0}, id="numbered-by-first-frame"),
+    pytest.param("ABm", 4, {'A': None, 'B': 0, 'm': 0}, id="the-nearest-series-first"),
+    pytest.param("ABCDa", 4, {'A': None, 'B': None, 'C': None, 'D': None, 'a': None}, id="too-many-frames-in-between"),
+    pytest.param("AXa", 30, {'A': None, 'X': None, 'a': None}, id="outside-the-time-window"),
+])
+def test_a_series_goes_on_after_frames_that_do_not_match(tmp_path, recorder, shots, step_seconds, expected):
+    db_path = str(tmp_path / "burst.db")
+    init_database(db_path)
+    start = datetime(2024, 5, 1, 10, 0, 0)
+    conn = sqlite3.connect(db_path)
+    for n, shot in enumerate(shots):
+        when = (start + timedelta(seconds=n * step_seconds)).strftime('%Y:%m:%d %H:%M:%S')
+        conn.execute(
+            "INSERT INTO photos (path, filename, date_taken, phash, aggregate) VALUES (?,?,?,?,?)",
+            (shot, shot, when, _SCENE_HASHES.get(shot, _SCENE_HASHES['D']), 7.0 if shot.isupper() else 6.0))
+    conn.commit()
+    conn.close()
+
+    process_bursts(db_path, config_path=defaults_path())
+
+    # The first frame scores higher, so it leads; a frame in no group stands for itself.
+    assert _stored(db_path) == {
+        shot: (1 if shot.isupper() or group is None else 0, group) for shot, group in expected.items()}
+    assert [payload['burst_group_id'] for _name, payload in recorder.events] == sorted(
+        {group for group in expected.values() if group is not None})
+
+
+def _seed_shots(db_path, shots):
+    init_database(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executemany("INSERT INTO photos (path, filename, date_taken, phash, aggregate) VALUES (?,?,?,?,5.0)",
+                         [(path, path, when, phash) for path, when, phash in shots])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_dates_written_in_two_ways_still_make_one_burst(tmp_path, recorder):
+    """The dashed date sorts first though it is the middle one, and only it is within the window of the last."""
+    db_path = str(tmp_path / "burst.db")
+    _seed_shots(db_path, [("middle", "2024-05-01 10:00:50", _SCENE_HASHES['A']),
+                          ("first", "2024:05:01 10:00:10", _SCENE_HASHES['A']),
+                          ("last", "2024:05:01 10:01:20", _SCENE_HASHES['A'])])
+
+    process_bursts(db_path, config_path=defaults_path())
+
+    assert {path: group for path, (_lead, group) in _stored(db_path).items()} == {"middle": 0, "first": 0, "last": 0}
+
+
+def test_a_long_time_lapse_is_one_burst_and_is_not_walked_in_full(tmp_path, recorder, monkeypatch):
+    """One frame every 2 s, and after every second one a photo of something else."""
+    from utils import date_utils
+    differences = []
+
+    class CountedDate(datetime):
+        def __sub__(self, other):
+            differences.append(1)
+            return super().__sub__(other)
+
+    parse = date_utils.parse_date
+    monkeypatch.setattr(date_utils, 'parse_date', lambda text: CountedDate(*parse(text).timetuple()[:6]))
+    rng, start, shots = random.Random(7), datetime(2024, 5, 1, 10, 0, 0), []
+    for n in range(600):
+        shots.append((f"lapse{n}", start + timedelta(seconds=2 * n), _SCENE_HASHES['A']))
+        if n % 2:
+            shots.append((f"other{n}", start + timedelta(seconds=2 * n + 1), _hex(rng.getrandbits(64))))
+    db_path = str(tmp_path / "burst.db")
+    _seed_shots(db_path, [(path, when.strftime('%Y:%m:%d %H:%M:%S'), phash) for path, when, phash in shots])
+
+    process_bursts(db_path, config_path=defaults_path())
+
+    assert {path: group for path, (_lead, group) in _stored(db_path).items()} == {
+        path: 0 if path.startswith("lapse") else None for path, _when, _phash in shots}
+    # 24 frames of the series are within the window of 48 s; walked in full it would be over 150 a photo.
+    assert 0 < len(differences) < 30 * len(shots)
 
 
 def test_a_library_without_a_single_phash_is_left_untouched(tmp_path, recorder, caplog):
