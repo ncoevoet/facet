@@ -402,6 +402,17 @@ describe('GalleryStore', () => {
       expect(routerNavigate).toHaveBeenCalled();
     });
 
+    it('keeps asking for the same thumbnails until the size slider comes to rest', () => {
+      store.setCardWidth(200);
+      store.previewCardWidth(320);
+      expect(store.cardWidth()).toBe(320);
+      expect(store.thumbnailWidth()).toBe(200);
+      expect(localStorage.getItem('facet_card_width')).toBe('200');
+      store.setCardWidth(320);
+      expect(store.thumbnailWidth()).toBe(320);
+      expect(localStorage.getItem('facet_card_width')).toBe('320');
+    });
+
     it('restores the configured display defaults separately from the query', async () => {
       const config = makeConfig();
       config.defaults.gallery_mode = 'mosaic';
@@ -413,6 +424,7 @@ describe('GalleryStore', () => {
       await store.resetDisplay();
       expect(store.galleryMode()).toBe('mosaic');
       expect(store.cardWidth()).toBe(192);
+      expect(store.thumbnailWidth()).toBe(192);
       expect(store.filters().tooltip_mode).toBe('off');
       expect(apiGet).not.toHaveBeenCalled();
     });
@@ -891,6 +903,13 @@ describe('GalleryStore', () => {
       apiGet.mockReturnValue(of(makeConfig({ defaults: { ...makeConfig().defaults, hide_blinks: false } })));
       expect(await store.loadConfig(() => store.galleryMounts() === 0)).toBe(true);
       expect(store.filters().hide_blinks).toBe(false);
+    });
+
+    it('takes the configured card width for the thumbnails too when none was saved', async () => {
+      apiGet.mockReturnValue(of(makeConfig()));
+      expect(await store.loadConfig()).toBe(true);
+      expect(store.cardWidth()).toBe(300);
+      expect(store.thumbnailWidth()).toBe(300);
     });
 
     it('does not let late startup invalidate a pending gallery config read', async () => {

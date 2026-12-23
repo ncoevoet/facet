@@ -124,6 +124,19 @@ describe('PhotoTooltipComponent', () => {
       .toEqual(expect.arrayContaining(['w-auto', 'max-h-[40vh]']));
   });
 
+  it('lets the picture of a hover card give way only where the numbers sit beside it', () => {
+    const shrinks = (photo: Photo, docked = false) => {
+      fixture.componentInstance.docked.set(docked);
+      fixture.componentInstance.photo.set(photo);
+      fixture.detectChanges();
+      return !fixture.nativeElement.querySelector(`img[alt="${photo.filename}"]`).classList.contains('shrink-0');
+    };
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 3000 }))).toBe(true);
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 2000 }))).toBe(true);
+    expect(shrinks(makePhotoFull({ image_width: 3000, image_height: 2000 }))).toBe(false);
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 3000 }), true)).toBe(false);
+  });
+
   it('formats camera-local dates and keeps a single labeled assessment in the docked inspector', () => {
     renderDocked(makePhotoFull({ date_taken: '2026:10:29 10:12:00', aggregate: 0 }), 'quality');
     expect(fixture.nativeElement.querySelector('[data-capture-date]').textContent).toBe('29 Oct 2026 10:12');
@@ -409,6 +422,37 @@ describe('PhotoTooltipComponent', () => {
       expect(text).toContain('ISO 640');
       expect(fixture.nativeElement.querySelector('app-histogram')).toBeNull();
       expect(text).not.toContain('tooltip.contrast');
+    });
+  });
+
+  describe('floating bubble width', () => {
+    const rows = () => ['[data-tags-row]', '[data-people-row]']
+      .map(selector => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(selector)!);
+    const card = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-photo-tooltip > div')!;
+
+    beforeEach(() => {
+      fixture.componentInstance.photo.set(makePhoto({
+        camera_model: 'Canon EOS R6', iso: 640, tags_list: ['sky', 'moon', 'nebula'], persons: [{ id: 1, name: 'Alice' }],
+      }));
+    });
+
+    it('is capped, and its capture line, tags and people wrap instead of widening it', () => {
+      fixture.detectChanges();
+      expect(card().style.maxWidth).toContain('640px');
+      expect(card().style.maxWidth).toContain('100vw');
+      const capture = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-capture-line]')!;
+      expect(capture.classList).not.toContain('truncate');
+      for (const row of [capture, ...rows()]) {
+        expect(row.classList).toContain('w-0');
+        expect(row.classList).toContain('min-w-full');
+      }
+    });
+
+    it('leaves the docked panel at the width of its column', () => {
+      fixture.componentInstance.docked.set(true);
+      fixture.detectChanges();
+      expect(card().style.maxWidth).toBe('');
+      for (const row of rows()) expect(row.classList).not.toContain('w-0');
     });
   });
 

@@ -613,6 +613,8 @@ export class GalleryStore {
   );
   readonly slideshowActive = signal(false);
   readonly cardWidth = signal(parseInt(localSettings.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
+  /** The width thumbnails are requested for. While the size slider moves it stays put: each new size is a new request for every card. */
+  readonly thumbnailWidth = signal(this.cardWidth());
   readonly galleryMode = signal<GalleryMode>(parseGalleryMode(localSettings.getItem(GALLERY_MODE_KEY)));
   /** Row-windowed rendering for large galleries; 'off' opts back into full DOM rendering. */
   readonly virtualScroll = signal(localSettings.getItem('facet_virtual_scroll') !== 'off');
@@ -1112,7 +1114,7 @@ export class GalleryStore {
       // Initialize card width from localStorage or config default
       if (!this.cardWidth()) {
         const defaultPx = cfg.display?.thumbnail_slider?.default_px ?? cfg.display?.card_width_px ?? 168;
-        this.cardWidth.set(defaultPx);
+        this.applyCardWidth(defaultPx);
       }
 
       // Initialize gallery mode from localStorage or config default
@@ -2037,15 +2039,23 @@ export class GalleryStore {
     localSettings.setItem(DRAWER_STATE_KEY, String(open));
   }
 
-  setCardWidth(px: number): void {
+  /** The size slider on the move: the cards follow; those on screen keep their thumbnails until it rests. */
+  previewCardWidth(px: number): void { this.cardWidth.set(px); }
+
+  private applyCardWidth(px: number): void {
     this.cardWidth.set(px);
+    this.thumbnailWidth.set(px);
+  }
+
+  setCardWidth(px: number): void {
+    this.applyCardWidth(px);
     localSettings.setItem(CARD_WIDTH_KEY, String(px));
   }
 
   resetCardWidth(): void {
     const cfg = this.config();
     const defaultPx = cfg?.display?.thumbnail_slider?.default_px ?? cfg?.display?.card_width_px ?? 168;
-    this.cardWidth.set(defaultPx);
+    this.applyCardWidth(defaultPx);
     localSettings.removeItem(CARD_WIDTH_KEY);
   }
 

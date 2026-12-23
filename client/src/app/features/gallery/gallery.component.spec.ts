@@ -173,6 +173,7 @@ describe('GalleryComponent', () => {
       galleryMode: signal('mosaic'),
       setGalleryMode: vi.fn((mode: string) => mockStore.galleryMode.set(mode)),
       cardWidth: signal(300),
+      thumbnailWidth: signal(300),
       virtualScroll: signal(false),
       setFilterDrawerOpen: vi.fn(),
       loadConfig: vi.fn(() => Promise.resolve(true)),
@@ -427,6 +428,15 @@ describe('GalleryComponent', () => {
     fixture.detectChanges();
     expect(status()).not.toBe(shown);
     fixture.destroy();
+  });
+
+  it('asks for thumbnails of the size the slider rests at, not of the one it passes', () => {
+    const { thumbSize } = TestBed.createComponent(GalleryComponent).componentInstance;
+    mockStore.cardWidth.set(200);
+    mockStore.thumbnailWidth.set(150);
+    expect(thumbSize()).toBe(300);
+    mockStore.thumbnailWidth.set(200);
+    expect(thumbSize()).toBe(400);
   });
 
   describe('collection header stickiness', () => {

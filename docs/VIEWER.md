@@ -474,7 +474,7 @@ Response fields and status codes: [API.md](API.md).
 ### Display Options
 
 - **Layout Mode** — **Grid** (uniform cards), **Mosaic** (justified aspect-ratio rows), or **List** (metadata rows), at every screen width.
-- **Thumbnail Size** — card/row height slider (120–400px, saved in localStorage)
+- **Thumbnail Size** — card/row height slider (120–400px, saved in localStorage); the thumbnails resize while you move it
 - **Hide Details** — hide metadata on cards (grid mode only)
 - **Thumbnail shape** — square crop (the default) or the photo's original ratio for the detail-less tiles; greyed while Mosaic is active, which already keeps the ratio, or while details are shown.
 - **Tooltip** — how photo details appear: **Side panel** (default), **Hover**, **Click** or **Off**.
@@ -482,7 +482,7 @@ Response fields and status codes: [API.md](API.md).
   - In Select mode, clicking a photo holds the panel on it until you press **Deselect** (which also deselects the photo and closes the panel). **Escape** does the same and clears the selection. When its photo leaves the results (a re-sort or a filter), the panel stays open, empty until the next photo enters it. Outside Select mode a click opens the photo and does not move the panel.
   - A **Why this score?** icon button at the end of the panel's AI score line opens the score explainer (the critique dialog) for the photo the panel holds.
   - The panel shares the drawer with the filters; opening the filters hides it. It needs a viewport at least 1280px wide. Where the panel cannot dock, a saved **Side panel** setting shows its details in the floating bubble instead, and **Escape** closes it.
-  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and one EXIF line. The **Click** bubble appears only in Select mode; on phones, where tooltips are off while selecting, it is unavailable, so use Hover or Panel there.
+  - **Hover** and **Click** show a short bubble: category, aggregate and rank, aesthetic, composition, sharpness, exposure, and the capture settings. Long lists of tags or people wrap inside the bubble. The **Click** bubble appears only in Select mode; on phones, where tooltips are off while selecting, it is unavailable, so use Hover or Panel there.
   - Below 768px, **Hover** is disabled unless already selected; resizing preserves the saved trigger. **Hover** is disabled on touch devices as well, here and under **Panel activation**, since a tap cannot hover. Under **Panel activation**, the click part of **Click** and **Hover or click** applies only in Select mode.
 - **Customize card buttons** — reorder and show/hide the buttons on a card's hover row. Nine actions are available: find similar, why-this-score, write metadata, assign a face, open the duplicate group, burst group, bracket/panorama set or photo stack, and open the photo page. Group buttons appear only on photos in such a group. Duplicate-group and photo-stack buttons are on by default; the others are opt-in. Saved per browser.
 - **Hide Blinks** — hide photos with detected blinks
