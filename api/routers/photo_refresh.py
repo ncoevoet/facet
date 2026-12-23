@@ -112,6 +112,7 @@ def _refresh(path, user):
         updates['file_size'] = 0
     source_date = values.get('date_taken')
     date = parse_capture_date(source_date) if isinstance(source_date, str) else None
+    file_date = format_capture_date(date) if date else source_date
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         _require_writable_photo(conn, user, path)
@@ -121,12 +122,12 @@ def _refresh(path, user):
         assignments = [f'{key}=?' for key in updates]
         params = list(updates.values())
         if date:
-            file_date = format_capture_date(date)
             assignments.append('date_taken=CASE WHEN date_manually_set=1 THEN date_taken ELSE ? END')
             # The file can still hold a correction this photo no longer has.
             params.append(date_after_reset(conn, path, file_date))
-            # A corrected photo with no recorded camera time gets the file's (fill-only).
-            fill_camera_dates(conn, [(path, file_date)])
+        # A corrected photo with no recorded camera time gets the file's (fill-only), a partial
+        # one too: "Use file date" can give it back only when it is recorded.
+        fill_camera_dates(conn, [(path, file_date)])
         latitude, longitude = values.get('gps_latitude'), values.get('gps_longitude')
         if latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180:
             assignments += ['gps_latitude=CASE WHEN gps_manually_set=1 THEN gps_latitude ELSE ? END',

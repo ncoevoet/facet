@@ -65,7 +65,10 @@ def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
             continue
         changes.append(change(row, format_capture_date(shifted)))
     mode = body.offset_seconds if absolute is None else ['set', absolute]
-    token = hashlib.sha256(json.dumps([mode, [list(row.values()) for row in rows]], ensure_ascii=True).encode()).hexdigest()
+    # The camera time and the correction the preview shows are read from side tables, which a
+    # refresh or a rescan can fill without a change to the photo's own row.
+    shown = [[*row.values(), row_capture_times(row, records)['date_taken_camera'], records.corrected(row)] for row in rows]
+    token = hashlib.sha256(json.dumps([mode, shown], ensure_ascii=True).encode()).hexdigest()
     # A shift adds to the time a photo has now, so on an already-corrected photo it adds to
     # the earlier correction; the count lets the dialog say so before Apply.
     # A set date only fills an undated photo, which adds to nothing.

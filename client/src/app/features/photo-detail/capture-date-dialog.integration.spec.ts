@@ -318,9 +318,10 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
     applyButton().click();
     const retry = http.expectOne('/api/photos/capture_date/apply');
     expect(retry.request.body).toEqual({ photo_paths: ['/photo.jpg'], exclude: [], offset_seconds: -90, preview_token: 'retry-token' });
-    retry.flush({ changed: 1 }); await settle();
-    const kept = { date_taken_camera: preview.samples[0].camera_date, time_correction: preview.samples[0].time_correction,
-      time_correction_seconds: preview.samples[0].time_correction_seconds };
+    // The answer of Apply is what was stored, so its values count and not the preview's.
+    const kept = { date_taken_camera: '2024:01:01 09:00:00', time_correction: '+2h', time_correction_seconds: 7200 };
+    const { date_taken_camera, ...correction } = kept;
+    retry.flush({ ...preview, samples: [{ ...preview.samples[0], camera_date: date_taken_camera, ...correction }] }); await settle();
     expect(store.patchPhoto).toHaveBeenCalledWith('/photo.jpg', { date_taken: preview.samples[0].new_date, date_manually_set: 1, ...kept });
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
     expect(dialog.close).toHaveBeenCalledWith({ date_taken: preview.samples[0].new_date, date_manually_set: 1, ...kept });
