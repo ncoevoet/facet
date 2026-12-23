@@ -1993,6 +1993,28 @@ describe('GalleryStore', () => {
         expect(saved()['hide_bursts']).toBe(false);
       });
 
+      it('does not overwrite the hide choice of a review queue resumed from the open set', async () => {
+        localStorage.removeItem('facet_review_queues_v1');
+        store.filters.update(f => ({ ...f, review_status: 'undecided', hide_bursts: false }));
+        await store.loadPhotos();
+        store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+        await openBurst();
+
+        await store.continueReview();
+
+        expect(store.filters()).toMatchObject({ review_status: 'undecided', burst_group_id: '', hide_bursts: false });
+        expect(store.galleryQueryParams()['hide_bursts']).toBe('false');
+        expect(store.takeTransientRestore()).toEqual({});
+        localStorage.removeItem('facet_review_queues_v1');
+      });
+
+      it('survives an album rules reset, which keeps the display options, and is still put back', async () => {
+        await openBurst();
+        await store.restoreAlbumRules({ ...store.filters(), camera: 'Gamma' });
+        expect(store.galleryQueryParams()['hide_bursts']).toBe('true');
+        expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
+      });
+
       it('stays released when the open view is read back from its URL', async () => {
         await openBurst();
         const back = store.filtersFromUrl({ hide_bursts: 'true', sort: 'date_taken' });

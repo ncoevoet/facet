@@ -519,7 +519,7 @@ export class GalleryStore {
     this.clearSelection();
     this.transientReviewStatus.set(true);
     this.currentAlbum.set(album);
-    this.filters.set({ ...restored, review_status: 'undecided', album_id: albumId || '0', page: 1 });
+    this.replaceFilters({ ...restored, review_status: 'undecided', album_id: albumId || '0', page: 1 });
     // Keep the current component mounted; album_id in the URL also supports reload.
     await this.router.navigate([], {
       queryParams: { ...this.galleryQueryParams(), album_id: this.filters().album_id || '0' },
@@ -1168,7 +1168,7 @@ export class GalleryStore {
     return true;
   }
 
-  /** Install the filters of another visit. The old one's lift goes: restoring it would write over their own choice. */
+  /** Install the filters of another view. The old one's lift goes: restoring it would write over their own choice. */
   private replaceFilters(filters: GalleryFilters): void {
     this.transientDisplay = null;
     this.filters.set(filters);
@@ -1922,18 +1922,30 @@ export class GalleryStore {
     return { ...updates, ...extra };
   }
 
+  private displayKeysOf(updates: Partial<GalleryFilters>): (keyof GalleryFilters)[] {
+    return (Object.keys(updates) as (keyof GalleryFilters)[]).filter(k => (DISPLAY_OPTION_KEYS as string[]).includes(k));
+  }
+
+  /** Remember the saved values of display options about to change for the open view alone. */
+  private liftDisplay(keys: (keyof GalleryFilters)[], before: GalleryFilters): void {
+    const saved = (this.transientDisplay ??= {}) as Record<string, unknown>;
+    const stored = loadDisplayOptionsFromStorage() as Record<string, unknown>;
+    for (const k of keys) if (!(k in saved)) saved[k] = stored[k] ?? before[k];
+  }
+
+  /** Scope a view that has not loaded yet to a set opened on another page, releasing its hide option as scopeToSet() does. */
+  applySetScope(scope: Partial<GalleryFilters>): void {
+    this.liftDisplay(this.displayKeysOf(scope), this.filters());
+    this.filters.update(current => ({ ...current, ...scope }));
+  }
+
   /** Update multiple filters; reload only when the query changes. A transient update
    *  leaves saved display preferences intact while sharing the preview normalization. */
   async updateFilters(updates: Partial<GalleryFilters>, options: { persist?: boolean } = {}): Promise<void> {
     const { before, next, isDisplayOnly, leaveReview } = this.prepareFilterUpdates(updates);
     if (leaveReview) this.transientReviewStatus.set(false);
-    const keys = Object.keys(updates) as (keyof GalleryFilters)[];
-    const displayKeys = keys.filter(k => (DISPLAY_OPTION_KEYS as string[]).includes(k as string));
-    if (options.persist === false) {
-      const saved = (this.transientDisplay ??= {}) as Record<string, unknown>;
-      const stored = loadDisplayOptionsFromStorage() as Record<string, unknown>;
-      for (const k of displayKeys) if (!(k in saved)) saved[k] = stored[k] ?? before[k];
-    }
+    const displayKeys = this.displayKeysOf(updates);
+    if (options.persist === false) this.liftDisplay(displayKeys, before);
     this.filters.set(next);
     this.journalFilters(before, this.filters());
     if (options.persist !== false && displayKeys.length > 0) {

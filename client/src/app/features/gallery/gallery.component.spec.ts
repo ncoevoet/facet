@@ -148,6 +148,7 @@ describe('GalleryComponent', () => {
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
       galleryQueryParams: () => buildSyncParams(mockStore.filters(), undefined),
+      applySetScope: (scope: Partial<GalleryFilters>) => mockStore.filters.update((f: GalleryFilters) => ({ ...f, ...scope })),
       filtersFromUrl: (params: Record<string, string>) => applyQueryParams(mockStore.filters(), params),
       photos: signal([]),
       focusedPath: signal<string | null>(null),
