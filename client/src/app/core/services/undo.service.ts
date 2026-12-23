@@ -108,7 +108,8 @@ export class UndoService {
       if (this.pendingCommit === cmd.commit) this.pendingCommit = null;
       this.track(cmd.undo())
         .then(() => this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 }))
-        .catch(() => this.snackBar.open(this.i18n.t(I18N.undo.restore_failed), '', { duration: 3000 }));
+        .catch((error: { status?: number } | undefined) => this.snackBar.open(
+          this.i18n.t(error?.status === 409 ? I18N.organization_history.conflict : I18N.undo.restore_failed), '', { duration: 3000 }));
     });
 
     ref.afterDismissed().subscribe(() => {

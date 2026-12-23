@@ -1300,7 +1300,7 @@ Use **Copy image** to copy a PNG rendition of the photo for pasting into another
 Batch favorite/reject/rating changes and deferred culling confirms show a snackbar with **Undo** for ~7 seconds. `Ctrl+Z` / `Cmd+Z` presses it while it is showing; in a text field the key keeps its usual meaning. With no snackbar showing, the key undoes from the [Organization history](#organization-history) instead.
 
 - Batch flag changes apply at once and are undone by reversing them (up to 500 photos).
-- Rating Undo restores only stars, preserving other flags. It requires a complete observed snapshot of at most 500 photos and checks locally known later changes; it is not the server-conflict-aware history operation.
+- Undo of a batch change restores its [Organization history](#organization-history) entry, all or nothing. It is refused, and nothing is written, when one of the photos changed since. `Ctrl+Shift+Z` / `Cmd+Shift+Z` redoes it.
 - Culling confirms are deferred: the group disappears at once, but nothing is saved until the undo window ends.
 - Cancelling that deferred confirm prevents its write; it is not an Undo after the write has committed.
 - [Manual tag](#manual-tags) edits are not undoable.
@@ -1623,7 +1623,7 @@ Review recent edits across the library and restore earlier values. In edition mo
 - **Restore is all or nothing.** It is refused if any photo's value changed since, even if changed back. Another account's private review edit does not block yours. Rescans, imports and Undo can also invalidate older entries. Changes undone from the history do not count: after undoing a later change, an earlier change to the same photos can still be restored, and redone again.
 - An entry is hidden when one of its photos is deleted or no longer visible to you.
 - A restore adds its own entry and marks the original as restored.
-- **Keyboard undo and redo.** In edition mode, with no Undo snackbar showing, `Ctrl+Z` / `Cmd+Z` restores the newest entry that is not yet restored, and `Ctrl+Shift+Z` / `Cmd+Shift+Z` restores the entry that undo added, which redoes the change. A deferred change still waiting to be saved is saved first. A new change ends the redo chain, and `Ctrl+Shift+Z` does nothing while an Undo snackbar is showing. An entry split into parts is undone one part per key press. A conflict shows "Photos changed since this action" and writes nothing. The gallery refreshes after each restore. A short Undo that writes the earlier values back (batch flags, ratings) is itself a new entry, so a further `Ctrl+Z` reverts that write. In read-only mode the keys do nothing.
+- **Keyboard undo and redo.** In edition mode, with no Undo snackbar showing, `Ctrl+Z` / `Cmd+Z` restores the newest entry that is not yet restored, and `Ctrl+Shift+Z` / `Cmd+Shift+Z` restores the entry that undo added, which redoes the change. A deferred change still waiting to be saved is saved first. A new change ends the redo chain, and `Ctrl+Shift+Z` does nothing while an Undo snackbar is showing. An entry split into parts is undone one part per key press. A conflict shows "Photos changed since this action" and writes nothing. The gallery refreshes after each restore. Pressing **Undo** on the snackbar of a batch or stack change counts as an undo here too: a further `Ctrl+Z` goes on to the change before it, and `Ctrl+Shift+Z` redoes it. In read-only mode the keys do nothing.
 
 ### Processing and receipts
 

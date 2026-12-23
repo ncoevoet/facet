@@ -210,7 +210,8 @@ export class GallerySelectionActions {
         labelKey: i18nKey,
         labelParams: params,
         undo: async () => {
-          await this.store.restoreSnapshot(result.snapshot);
+          if (result.undoEntryId !== undefined) await this.store.revertBatch(result.undoEntryId, result.snapshot);
+          else await this.store.restoreSnapshot(result.snapshot);
           // The snapshot's keys, not `paths`: they are the same set whenever
           // undo is offered at all (that is what `covered` asserts), and they
           // are the only ones a view-scoped action ever named.
@@ -282,7 +283,9 @@ export class GallerySelectionActions {
       const params = { count: result.count, rating: chosen };
       if (loaded === paths.length && result.snapshot.size === result.targeted && result.targeted > 0 && result.targeted <= GallerySelectionActions.UNDO_MAX_PHOTOS) {
         this.undoService.register({ labelKey: 'gallery.selection.batch_rated', labelParams: params, undo: async () => {
-          if (await this.store.restoreRatingSnapshot(result.snapshot, chosen)) this.store.restoreSelection(result.snapshot.keys());
+          if (result.undoEntryId !== undefined) await this.store.revertBatch(result.undoEntryId, result.snapshot);
+          else if (!await this.store.restoreRatingSnapshot(result.snapshot, chosen)) return;
+          this.store.restoreSelection(result.snapshot.keys());
         } });
       } else this.snackBar.open(this.i18n.t(I18N.gallery.selection.batch_rated, params), '', { duration: 3000 });
     } finally { guard.dispose(); }

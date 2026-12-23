@@ -143,6 +143,8 @@ export interface BatchResult {
   targeted: number;
   /** How many rows the server reports it changed. */
   count: number;
+  /** The organization history entry holding the whole action, when one does. */
+  undoEntryId?: number;
 }
 
 export interface TypeCount {
@@ -2665,6 +2667,7 @@ export class GalleryStore {
     const persisted = new Set<string>();
     let count = 0;
     let logicalTouched = false;
+    const entryIds: (number | undefined)[] = [];
     const coveredMembers = new Set<string>();
     for (const originalBody of this.batchBodies(paths, useSelectionScope)) {
       const originalChunk = originalBody['photo_paths'] as string[] | undefined;
@@ -2682,9 +2685,10 @@ export class GalleryStore {
       const chunk = body['photo_paths'] as string[] | undefined;
       try {
         const res = await firstValueFrom(
-          this.api.post<{ count?: number; logical_asset_ids?: string[]; logical_member_paths?: string[] }>(endpoint, { ...body, ...extraBody }),
+          this.api.post<{ count?: number; logical_asset_ids?: string[]; logical_member_paths?: string[]; undo_entry_id?: number }>(endpoint, { ...body, ...extraBody }),
         );
         logicalTouched ||= !!res?.logical_asset_ids?.length;
+        entryIds.push(res?.undo_entry_id);
         for (const path of res?.logical_member_paths ?? []) {
           coveredMembers.add(path);
           persisted.add(path);
@@ -2710,7 +2714,7 @@ export class GalleryStore {
     await refreshConfirmed();
     // Physical flag snapshots cannot undo logical review authority.
     if (logicalTouched) snapshot.clear();
-    return { snapshot, targeted, count };
+    return { snapshot, targeted, count, undoEntryId: entryIds.length === 1 ? entryIds[0] : undefined };
   }
 
   private readonly reviewedPhotos = new Map<string, Photo>();
@@ -2890,6 +2894,25 @@ export class GalleryStore {
   /** A previewed explicit list never adopts a later whole-view selection. */
   async batchRatingPaths(paths: string[], rating: number): Promise<BatchResult | null> {
     return this.runBatch(paths, '/photos/batch_rating', { star_rating: rating || null }, { rating }, false);
+  }
+
+  /**
+   * Undo a batch by reverting its history entry. Writing the old values back
+   * would be a new change to the history, which the next Ctrl+Z would revert.
+   * All or nothing: rejects, with nothing written, when a photo changed since.
+   */
+  async revertBatch(entryId: number, snapshot: Map<string, PhotoFlagSnapshot>): Promise<void> {
+    const isOrigin = this.captureReviewView();
+    const sameOwner = this.captureOwner();
+    const paths = [...snapshot.keys()];
+    await firstValueFrom(this.api.post(`/organization_history/${entryId}/revert`, {}));
+    if (!sameOwner()) return;
+    this.journal.record('review', paths, 'undo');
+    this.notifyOrganizationRestored();
+    if (isOrigin()) {
+      this.revertSnapshot(snapshot);
+      await this.refreshReviewResults(true);
+    } else await this.refreshPaths(paths);
   }
 
   /** Rating Undo never restores unrelated favorite or review-decision fields. */
