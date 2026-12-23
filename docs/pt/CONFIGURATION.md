@@ -857,7 +857,7 @@ Como os arquivos RAW são transformados em pixels. O Facet usa dois perfis:
 |-----------|--------|-----------|
 | `bright` | `1.62` | Ganho de exposição fixo para cada demosaicagem (`1.0` = o nível próprio do LibRaw; `1.62` ≈ +0,7 EV do darktable) |
 | `prefer_embedded_preview` | `true` | Mostra a pré-visualização da câmera quando existe uma; `false` faz a demosaicagem de tudo (mais lento, sem a curva de tons da câmera) |
-| `preview_min_sensor_ratio` | `0.5` | Quanto do sensor uma pré-visualização precisa cobrir para que `/image` a use em vez de fazer a demosaicagem |
+| `preview_min_sensor_ratio` | `0.5` | Quanto do sensor uma pré-visualização precisa cobrir para que `/image` e o `/thumbnail` de 1920 px a usem em vez de fazer a demosaicagem; as miniaturas armazenadas a ignoram. Quando uma pré-visualização JPEG atende a isso e um navegador a mostra como a imagem que o Facet codificaria, `/image` envia o arquivo da câmera sem alterações, com os metadados; álbuns compartilhados são sempre recodificados |
 | `viewer_concurrency` | `3` | Máximo de demosaicagens RAW simultâneas para `/image` e `/thumbnail` do visualizador, separado de `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Mostra os quadros de bracketing sem nenhuma correção (sem pré-visualização, sem ganho `bright`); veja [mais abaixo](#quadros-de-bracketing-são-renderizados-sem-correção) |
 
@@ -1664,7 +1664,7 @@ Exibição e comportamento da galeria web.
 | `tags_per_photo` | `4` | Tags exibidas nos cartões |
 | `card_width_px` | `168` | Largura do cartão |
 | `image_width_px` | `160` | Largura da imagem |
-| `image_jpeg_quality` | `96` | Qualidade JPEG para conversão de RAW/HEIF em `/api/download` e `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | Qualidade JPEG para conversão de RAW/HEIF em `/api/download` e `/image` (1–100). Não se aplica quando `/image` envia sem alterações a pré-visualização da câmera de um arquivo RAW (consulte `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Tamanho mínimo de miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Tamanho máximo de miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Tamanho padrão de miniatura (px) |

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from tests.conftest import _TEST_DB_FILE
+from tests.conftest import _TEST_DB_FILE, shared_asset
 
 
 @pytest.fixture
@@ -33,11 +33,7 @@ def shared_media(tmp_path, seed_photos_prefix, album_factory, monkeypatch):
 
 
 def _asset(album, path, token='fixture-album-media'):
-    from api.shared_assets import shared_asset_reference
-
-    with sqlite3.connect(_TEST_DB_FILE.name) as conn:
-        row_id = conn.execute('SELECT rowid FROM photos WHERE path=?', (path,)).fetchone()[0]
-    return shared_asset_reference(album, token, row_id, path)
+    return shared_asset(album, token, path)
 
 
 @pytest.mark.parametrize('kind,ordinary_url', [

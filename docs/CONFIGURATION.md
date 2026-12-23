@@ -860,7 +860,7 @@ How RAW files are turned into pixels. Facet uses two profiles:
 |---------|---------|-------------|
 | `bright` | `1.62` | Fixed exposure gain for every demosaic (`1.0` = LibRaw's own level; `1.62` ≈ darktable's +0.7 EV) |
 | `prefer_embedded_preview` | `true` | Show the camera preview when there is one; `false` demosaics everything (slower, no camera tone curve) |
-| `preview_min_sensor_ratio` | `0.5` | Share of the sensor a preview must cover for `/image` to use it instead of demosaicing |
+| `preview_min_sensor_ratio` | `0.5` | Share of the sensor a preview must cover for `/image` and the 1920 px `/thumbnail` to use it instead of demosaicing; stored thumbnails ignore it. When a JPEG preview passes and a browser shows it like the picture Facet would encode, `/image` sends the camera's file unchanged, with its metadata; shared albums are always re-encoded |
 | `viewer_concurrency` | `3` | Max simultaneous RAW demosaics for the viewer's `/image` and `/thumbnail`, separate from `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Show bracketed frames with no correction (no preview, no `bright` gain); see [below](#bracketed-frames-render-uncorrected) |
 
@@ -1668,7 +1668,7 @@ Web gallery display and behavior.
 | `tags_per_photo` | `4` | Tags shown on cards |
 | `card_width_px` | `168` | Card width |
 | `image_width_px` | `160` | Image width |
-| `image_jpeg_quality` | `96` | JPEG quality for RAW/HEIF conversion in `/api/download` and `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | JPEG quality for RAW/HEIF conversion in `/api/download` and `/image` (1–100). It does not apply when `/image` sends a RAW file's camera preview unchanged (see `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Minimum thumbnail size (px) |
 | `thumbnail_slider.max_px` | `400` | Maximum thumbnail size (px) |
 | `thumbnail_slider.default_px` | `168` | Default thumbnail size (px) |
