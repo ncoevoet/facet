@@ -28,7 +28,7 @@ import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
-import { buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
+import { applyQueryParams, buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
 import { ApiService } from '../../core/services/api.service';
 import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/photo-actions.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -147,6 +147,9 @@ describe('GalleryComponent', () => {
         { id: 'landscape', label: 'Landscape', count: 200 },
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
+      galleryQueryParams: () => buildSyncParams(mockStore.filters(), undefined),
+      applySetScope: vi.fn((scope: Partial<GalleryFilters>) => mockStore.filters.update((f: GalleryFilters) => ({ ...f, ...scope }))),
+      addressKey: vi.fn((params: Record<string, string> = {}) => mockStore.filterKey(applyQueryParams(mockStore.filters(), params))),
       photos: signal([]),
       listedAlbumId: signal<string | null>(''),
       clearListing: vi.fn(() => {
@@ -2159,6 +2162,20 @@ describe('GalleryComponent', () => {
       expect(mockStore.loadTypeCounts).toHaveBeenCalled();
     });
 
+    it('restores an opened set whose address carries the hide option as the view before it had it', async () => {
+      mockStore.filters.set({ ...DEFAULT_FILTERS, burst_group_id: '3', hide_bursts: false });
+      mockStore.addressKey.mockReturnValue(mockStore.filterKey());
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
+      routeMock.snapshot.queryParams = { hide_bursts: 'true' };
+
+      await component.ngOnInit();
+
+      expect(mockStore.addressKey).toHaveBeenCalledWith({ hide_bursts: 'true' });
+      expect(mockStore.loadConfig).not.toHaveBeenCalled();
+      expect(mockStore.resumeListingReads).toHaveBeenCalledOnce();
+    });
+
     it('applies the session query on a parameterless `/`, so the nav-icon return keeps filters', async () => {
       routeMock.snapshot.queryParams = {};
       mockStore.readGallerySessionQuery.mockReturnValue({ blinks_only: 'true' });
@@ -2487,13 +2504,13 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_bursts: false,
-      });
+      }, { persist: false });
     });
 
     const CLEARED = { sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '' };
     const STASH = { hide_blinks: true, hide_bursts: true, hide_duplicates: true, hide_brackets: true, hide_panoramas: true };
 
-    it('puts back what a set-bar Show all lifted, keeping the set\'s own restore', () => {
+    it('puts back what opening the set and its Show all lifted, as the view before it had them', () => {
       mockStore.filters.set({ ...DEFAULT_FILTERS, burst_group_id: '161' });
       localStorage.setItem(DISPLAY_OPTIONS_KEY, JSON.stringify({ hide_bursts: true }));
       mockStore.showAllHidden.mockImplementation(() => mockStore.hiddenFiltersStash.set(STASH));
@@ -2504,8 +2521,8 @@ describe('GalleryComponent', () => {
 
       expect(mockStore.showAllHidden).toHaveBeenCalledWith({ persist: false, includeRejected: true });
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
-        ...CLEARED, hide_blinks: true, hide_bursts: true, hide_rejected: true,
-      });
+        ...CLEARED, hide_blinks: true, hide_bursts: false, hide_rejected: true,
+      }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBeNull();
     });
 
@@ -2530,7 +2547,7 @@ describe('GalleryComponent', () => {
       mockStore.filters.set({ ...mockStore.filters(), burst_group_id: '' });
       TestBed.flushEffects();
 
-      expect(mockStore.updateFilters).toHaveBeenCalledWith({ hide_blinks: true, hide_rejected: true });
+      expect(mockStore.updateFilters).toHaveBeenCalledWith({ hide_blinks: true, hide_rejected: true }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBeNull();
     });
 
@@ -2543,7 +2560,7 @@ describe('GalleryComponent', () => {
 
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '', hide_bursts: true,
-      });
+      }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBe(stash);
       mockStore.hiddenFiltersStash.set(null);
     });
@@ -2559,7 +2576,7 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_panoramas: false,
-      });
+      }, { persist: false });
     });
 
     it('falls back to true when neither storage nor config supplies a value', () => {
@@ -2570,7 +2587,7 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_duplicates: true,
-      });
+      }, { persist: false });
     });
   });
 
@@ -2908,6 +2925,12 @@ describe('GalleryComponent', () => {
       expect(notices!.querySelector('[role="status"]')?.textContent).toContain(I18N.gallery.hidden_banner.message);
       button(html, I18N.gallery.hidden_banner.show_all)?.click();
       expect(mockStore.showAllHidden).toHaveBeenCalled();
+    });
+
+    it('Show all in the notice lifts the hide options for the open set alone', () => {
+      mockStore.filters.set({ ...DEFAULT_FILTERS, hide_blinks: true, burst_group_id: '161' });
+      button(stack(render())!, I18N.gallery.hidden_banner.show_all)!.click();
+      expect(mockStore.showAllHidden).toHaveBeenCalledWith({ persist: false, includeRejected: true });
     });
 
     it('the hidden-photos notice lists only the reasons with a non-zero count', () => {
@@ -7148,6 +7171,15 @@ describe('GalleryComponent', () => {
       expect(restored.searchParams.get('date_from')).toBe('2026-10-01');
       expect(restored.searchParams.has('tag_groups')).toBe(true);
       expect(mockStore.loadConfig.mock.calls.length).toBe(before + 2);
+    });
+
+    it('leaves the saved hide option in the address when a tag is searched from an opened set', async () => {
+      mockStore.filters.update((f: GalleryFilters) => ({ ...f, hide_bursts: false }));
+      mockStore.galleryQueryParams = () => buildSyncParams({ ...mockStore.filters(), hide_bursts: true }, undefined);
+      await (gallery as unknown as { navigateTag(choice: { tag: string; scope: 'library' }): Promise<void> }).navigateTag({ tag: 'coast', scope: 'library' });
+      const backDone = firstValueFrom(TestBed.inject(Router).events.pipe(filter(e => e instanceof NavigationEnd)));
+      TestBed.inject(Location).back(); await backDone;
+      expect(new URL(TestBed.inject(Router).url, 'http://fixture').searchParams.get('hide_bursts')).toBe('true');
     });
 
     it('closes child-owned tooltip menus when the gallery parks', async () => {

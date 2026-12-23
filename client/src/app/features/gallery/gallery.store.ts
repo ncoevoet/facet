@@ -521,7 +521,7 @@ export class GalleryStore {
     this.clearSelection();
     this.transientReviewStatus.set(true);
     this.currentAlbum.set(album);
-    this.filters.set({ ...restored, review_status: 'undecided', album_id: albumId || '0', page: 1 });
+    this.replaceFilters({ ...restored, review_status: 'undecided', album_id: albumId || '0', page: 1 });
     // Keep the current component mounted; album_id in the URL also supports reload.
     await this.router.navigate([], {
       queryParams: { ...this.galleryQueryParams(), album_id: this.filters().album_id || '0' },
@@ -1184,14 +1184,20 @@ export class GalleryStore {
       // Overlay query params
       const params = this.route.snapshot.queryParams;
       const merged = applyQueryParams(base, params);
-      this.filters.set(merged);
+      this.replaceFilters(merged);
     } catch {
       // An obsolete failure must not replace a newer visit with defaults.
       if (!current()) return false;
       const params = this.route.snapshot.queryParams;
-      this.filters.set(applyQueryParams({ ...DEFAULT_FILTERS }, params));
+      this.replaceFilters(applyQueryParams({ ...DEFAULT_FILTERS }, params));
     }
     return true;
+  }
+
+  /** Install the filters of another view. The old one's lift goes: restoring it would write over their own choice. */
+  private replaceFilters(filters: GalleryFilters): void {
+    this.lifted = null;
+    this.filters.set(filters);
   }
 
   private syncReadOwner(owner = this.auth.identity()): void {
@@ -1809,7 +1815,7 @@ export class GalleryStore {
     }));
     this.journalFilters(before, this.filters());
     if ((DISPLAY_OPTION_KEYS as string[]).includes(key as string)) {
-      this.saveDisplayOptions([key as string]);
+      this.saveDisplayOptions([key as keyof DisplayOptions]);
     }
     this.syncUrl();
     if (!isDisplayOnly) {
@@ -1875,6 +1881,9 @@ export class GalleryStore {
    * actually listed. `kind: 'sequence'` covers bracket, panorama and
    * hdr_panorama alike — they all share the `(sequence_kind, sequence_group_id)`
    * pair and the `hide_panoramas` toggle.
+   *
+   * The release is for the open set alone, so it is not saved: leaving the set puts it back,
+   * and so does opening another one from it.
    */
   async scopeToSet(photo: Photo, kind: CardSetKind): Promise<void> {
     let updates: Partial<GalleryFilters>;
@@ -1887,7 +1896,10 @@ export class GalleryStore {
     } else {
       return;
     }
-    await this.updateFilters(updates);
+    const previousSet = this.takeTransientRestore();
+    if (this.stashedForSet) this.hiddenFiltersStash.set(null);
+    this.liftDisplayOptions(updates, { ...this.filters(), ...previousSet });
+    await this.updateFilters({ ...previousSet, ...updates }, { persist: false });
   }
 
   /** The sort control's entry point: apply the sort AND remember it as this
@@ -1937,22 +1949,17 @@ export class GalleryStore {
     return { ...updates, ...extra };
   }
 
-  /** Update multiple filters; reload only when the query changes. A transient update
-   *  leaves saved display preferences intact while sharing the preview normalization. */
+  /** Update multiple filters; reload only when the query changes. `persist: false` leaves
+   *  saved display preferences intact while sharing the preview normalization. */
   async updateFilters(updates: Partial<GalleryFilters>, options: { persist?: boolean } = {}): Promise<void> {
     const { before, next, isDisplayOnly, leaveReview } = this.prepareFilterUpdates(updates);
     if (leaveReview) this.transientReviewStatus.set(false);
     const keys = Object.keys(updates) as (keyof GalleryFilters)[];
     const displayKeys = keys.filter(k => (DISPLAY_OPTION_KEYS as string[]).includes(k as string));
-    if (options.persist === false) {
-      const saved = (this.transientDisplay ??= {}) as Record<string, unknown>;
-      const stored = loadDisplayOptionsFromStorage() as Record<string, unknown>;
-      for (const k of displayKeys) if (!(k in saved)) saved[k] = stored[k] ?? before[k];
-    }
     this.filters.set(next);
     this.journalFilters(before, this.filters());
     if (options.persist !== false && displayKeys.length > 0) {
-      this.saveDisplayOptions(displayKeys as string[]);
+      this.saveDisplayOptions(displayKeys as (keyof DisplayOptions)[]);
     }
     this.syncUrl();
     if (!isDisplayOnly) {
@@ -1961,38 +1968,71 @@ export class GalleryStore {
     }
   }
 
-  /** The saved values of display options lifted with `persist: false` (a set-bar Show all),
-   *  so every save writes those instead of the lifted state. Null while nothing is lifted. */
-  private transientDisplay: Partial<DisplayOptions> | null = null;
+  /** The display options switched off for the open set alone (its opening, its Show all), with the two
+   *  values each had: `stored` is the browser's preference and the only one ever saved as such, `view`
+   *  is what the view the set was opened from showed, for its address and for putting it back. The two
+   *  differ in a view opened from a link. Null while nothing is lifted. */
+  private lifted: { stored: Partial<DisplayOptions>; view: Partial<DisplayOptions> } | null = null;
+
+  /** Notes the display options `updates` is about to switch off, with their values in `before`;
+   *  one lifted already keeps its first values. */
+  private liftDisplayOptions(updates: Partial<GalleryFilters>, before: GalleryFilters = this.filters()): void {
+    const { stored, view } = (this.lifted ??= { stored: {}, view: {} }) as Record<'stored' | 'view', Record<string, unknown>>;
+    const saved = loadDisplayOptionsFromStorage() as Record<string, unknown>;
+    const current = before as unknown as Record<string, unknown>;
+    for (const key of DISPLAY_OPTION_KEYS as string[]) {
+      if (!(key in updates) || key in view) continue;
+      view[key] = current[key];
+      stored[key] = saved[key] ?? current[key];
+    }
+  }
+
+  /** `scopeToSet` for a page that is opening on the set and loads its rows itself. */
+  applySetScope(scope: Partial<GalleryFilters>): void {
+    this.liftDisplayOptions(scope);
+    this.filters.update(current => ({ ...current, ...scope }));
+  }
+
+  /** The filters the address and the session query carry: without the lift, which ends with the set. */
+  private addressFilters(): GalleryFilters {
+    return { ...this.filters(), ...this.lifted?.view } as GalleryFilters;
+  }
+
+  /** What the page's address stands for, or would with `params`, as one key. A view is shown again
+   *  only for the same key: the open set's lift is not part of it, on either side. */
+  addressKey(params: Record<string, string> = {}): string {
+    return this.filterKey(applyQueryParams(this.addressFilters(), params));
+  }
 
   /** The one place display options reach storage. An option the caller names was changed
-   *  explicitly: that value wins and the option leaves the transient lift. */
-  private saveDisplayOptions(named: string[] = []): void {
-    const transient = this.transientDisplay as Record<string, unknown> | null;
-    if (transient) {
-      for (const k of named) delete transient[k];
-      if (Object.keys(transient).length === 0) this.transientDisplay = null;
+   *  explicitly: that value wins and the option leaves the lift. */
+  private saveDisplayOptions(named: (keyof DisplayOptions)[] = []): void {
+    if (this.lifted) {
+      for (const key of named) { delete this.lifted.stored[key]; delete this.lifted.view[key]; }
+      if (Object.keys(this.lifted.view).length === 0) this.lifted = null;
     }
-    saveDisplayOptionsToStorage({ ...this.filters(), ...(this.transientDisplay ?? {}) } as GalleryFilters);
+    saveDisplayOptionsToStorage({ ...this.filters(), ...this.lifted?.stored } as GalleryFilters);
   }
 
-  /** Ends the transient lift: the updates putting back every lifted option still at its lifted
-   *  (off) value, so a toggle the user turned on meanwhile is never fought. Clears the lift. */
+  /** Ends the lift: the updates putting back every lifted option still at its lifted (off) value,
+   *  so a toggle the user turned on meanwhile is never fought. Apply them with `persist: false`:
+   *  the saved preferences never carried the lift. */
   takeTransientRestore(): Partial<GalleryFilters> {
-    const transient = this.transientDisplay as Record<string, boolean> | null;
-    this.transientDisplay = null;
-    if (!transient) return {};
+    const before = Object.entries(this.lifted?.view ?? {});
+    this.lifted = null;
     const current = this.filters() as unknown as Record<string, unknown>;
-    const restore: Record<string, boolean> = {};
-    for (const [k, saved] of Object.entries(transient)) if (current[k] === false) restore[k] = saved;
-    return restore as Partial<GalleryFilters>;
+    return Object.fromEntries(before.filter(([key]) => current[key] === false)) as Partial<GalleryFilters>;
   }
+
+  /** Whether the stash was taken for an open set alone, so its restore is not saved either. */
+  private stashedForSet = false;
 
   /** Clear all five hide toggles, stashing their prior state so restoreHidden()
    *  can bring them back. `persist: false` leaves the saved display preferences alone;
    *  `includeRejected` lifts `hide_rejected` too (it is not part of the stash). */
   showAllHidden(options: { persist?: boolean; includeRejected?: boolean } = {}): void {
     const f = this.filters();
+    this.stashedForSet = options.persist === false;
     this.hiddenFiltersStash.set({
       hide_blinks: f.hide_blinks,
       hide_bursts: f.hide_bursts,
@@ -2000,14 +2040,16 @@ export class GalleryStore {
       hide_brackets: f.hide_brackets,
       hide_panoramas: f.hide_panoramas,
     });
-    void this.updateFilters({
+    const updates: Partial<GalleryFilters> = {
       hide_blinks: false,
       hide_bursts: false,
       hide_duplicates: false,
       hide_brackets: false,
       hide_panoramas: false,
       ...(options.includeRejected ? { hide_rejected: false } : {}),
-    }, { persist: options.persist });
+    };
+    if (this.stashedForSet) this.liftDisplayOptions(updates);
+    void this.updateFilters(updates, { persist: options.persist });
   }
 
   /** Restore the hide toggles stashed by showAllHidden(), if any. */
@@ -2015,7 +2057,7 @@ export class GalleryStore {
     const stash = this.hiddenFiltersStash();
     if (!stash) return;
     this.hiddenFiltersStash.set(null);
-    void this.updateFilters({ ...stash });
+    void this.updateFilters({ ...stash }, { persist: !this.stashedForSet });
   }
 
   /** Reset all filters to config defaults */
@@ -2048,7 +2090,7 @@ export class GalleryStore {
     if (!localSettings.getItem(GALLERY_MODE_KEY)) {
       this.setGalleryMode(defaults?.gallery_mode ?? 'grid');
     }
-    this.transientDisplay = null;
+    this.lifted = null;
     saveDisplayOptionsToStorage(this.filters());
     this.cancelRangeLoad();
     this.syncUrl();
@@ -3133,9 +3175,10 @@ export class GalleryStore {
     }
   }
 
-  private galleryQueryParams(): Record<string, unknown> {
+  /** The address of the current view: the filters without what the open set lifted, and the review queue. */
+  galleryQueryParams(): Record<string, string> {
     return {
-      ...buildSyncParams(this.filters(), this.config()?.defaults, this.config()?.search_threshold_default, this.currentAlbum()?.smart_filter_json),
+      ...buildSyncParams(this.addressFilters(), this.config()?.defaults, this.config()?.search_threshold_default, this.currentAlbum()?.smart_filter_json),
       ...(this.transientReviewStatus() ? { review_queue: '1' } : {}),
     };
   }
@@ -3160,7 +3203,7 @@ export class GalleryStore {
   saveSessionQuery(): void {
     try {
       sessionStorage.setItem(GALLERY_SESSION_QUERY_KEY, JSON.stringify(buildSyncParams(
-        this.filters(), this.config()?.defaults, this.config()?.search_threshold_default, this.currentAlbum()?.smart_filter_json,
+        this.addressFilters(), this.config()?.defaults, this.config()?.search_threshold_default, this.currentAlbum()?.smart_filter_json,
       )));
     } catch { /* storage unavailable: the nav return just falls back to defaults */ }
   }

@@ -5,7 +5,6 @@ import { GallerySelectionActions, refreshBlockedReason } from './gallery-selecti
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
 import { TagNavigation } from '../../shared/models/tag-navigation';
 import { refineTagQuery } from './tag-query.util';
-import { buildSyncParams } from './gallery-filters.util';
 import { MovableToolbarDirective, TOOLBAR_POSITION_EVENT } from '../../shared/directives/movable-toolbar.directive';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
 import { GalleryViewControlsComponent } from './gallery-view-controls.component';
@@ -780,7 +779,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                   {{ I18N.gallery.hidden_banner.message | translate:{ n: store.hiddenSummary().total } }}
                   @if (hiddenReasons()) { ({{ hiddenReasons() }}) }
                 </span>
-                <button mat-button class="!min-w-0" (click)="store.showAllHidden()">
+                <button mat-button class="!min-w-0" (click)="setScopeKind() ? showWholeSet() : store.showAllHidden()">
                   {{ I18N.gallery.hidden_banner.show_all | translate }}
                 </button>
                 <ng-container *ngTemplateOutlet="noticeClose; context: { $implicit: 'hidden' }" />
@@ -1150,9 +1149,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       const owner = this.auth.identity();
       // Make the departing visit explicit before a new visit overwrites the
       // session-query slot. Back to a bare root must not restore the new tag.
-      const params = { ...buildSyncParams(this.store.filters(), this.store.config()?.defaults, this.store.config()?.search_threshold_default, this.store.currentAlbum()?.smart_filter_json),
-        ...(this.store.temporaryReviewQueue() ? { review_queue: '1' } : {}) };
-      const captured = await this.router.navigate([], { relativeTo: this.route, queryParams: params, replaceUrl: true, onSameUrlNavigation: 'reload' });
+      const captured = await this.router.navigate([], { relativeTo: this.route, queryParams: this.store.galleryQueryParams(), replaceUrl: true, onSameUrlNavigation: 'reload' });
       if (!captured || this.auth.identity() !== owner || this.destroyRef.destroyed) return;
       await this.router.navigate(['/'], { queryParams: { tag_groups: query }, info: GALLERY_REVISIT, onSameUrlNavigation: 'reload' });
       return;
@@ -1860,11 +1857,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     };
     const stored = loadDisplayOptionsFromStorage();
     const defaults = this.store.config()?.defaults;
-    // A Show all pressed on the set bar was for the set alone: leaving puts back the options it
-    // lifted, each only while still at its lifted value, so a toggle the user turned back on
-    // in the meantime is never overwritten (the rule canRestoreHidden applies).
-    Object.assign(updates, this.endSetShowAll(), { [own]: stored[own] ?? (defaults?.[own] ?? true) });
-    void this.store.updateFilters(updates);
+    // Opening the set and its Show all lifted options for the set alone: leaving puts them back,
+    // each only while still at its lifted value, so a toggle the user turned back on in the
+    // meantime is never overwritten (the rule canRestoreHidden applies). Nothing of it is saved.
+    Object.assign(updates, { [own]: stored[own] ?? (defaults?.[own] ?? true) }, this.endSetShowAll());
+    void this.store.updateFilters(updates, { persist: false });
   }
 
   private readonly rootFontSize = signal(16);
@@ -1887,7 +1884,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (this.setScopeKind()) return;
     untracked(() => {
       const restore = this.endSetShowAll();
-      if (Object.keys(restore).length > 0) void this.store.updateFilters(restore);
+      if (Object.keys(restore).length > 0) void this.store.updateFilters(restore, { persist: false });
     });
   });
 
@@ -2231,7 +2228,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       // URL: sequence_group_id is renumbered on every detection pass, so a
       // bookmarked/shared/reloaded link must never resolve to a different set.
       if (setScope) {
-        this.store.filters.update(current => ({ ...current, ...setScope }));
+        this.store.applySetScope(setScope);
       }
       // Set album_id from route path param (for /album/:albumId route)
       const albumId = resolveAlbumId(this.store.filters().album_id, routeAlbumId);
@@ -2493,7 +2490,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.store.viewSnapshot.set({
       scrollTop: this.parked ? this.returnTo?.scroll ?? 0 : this.scrollContent()?.measureScrollOffset('top') ?? 0,
       albumId: this.route.snapshot.paramMap.get('albumId'),
-      filterKey: this.store.filterKey(),
+      filterKey: this.store.addressKey(),
       photoSession: this.photoSession,
     });
   }
@@ -2528,8 +2525,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.store.viewSnapshot.set(null);
     if (!snap || snap.photoSession !== this.photoSession || !this.store.photos().length) return false;
     if (snap.albumId !== this.route.snapshot.paramMap.get('albumId')) return false;
-    const candidate = applyQueryParams(this.store.filters(), this.route.snapshot.queryParams);
-    if (snap.filterKey !== this.store.filterKey(candidate)) return false;
+    if (snap.filterKey !== this.store.addressKey(this.route.snapshot.queryParams)) return false;
     afterNextRender(() => {
       this.scrollContent()?.scrollTo({ top: snap.scrollTop });
       requestAnimationFrame(() => setTimeout(() => this.scrollDirective()?.recheck()));
