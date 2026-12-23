@@ -54,8 +54,9 @@ import { rovingFocusKey } from '../../shared/utils/roving-focus';
         <div role="separator" tabindex="0" aria-orientation="vertical" [attr.aria-label]="I18N.photo_detail.collection.resize | translate"
           [attr.aria-valuemin]="panel.min" [attr.aria-valuemax]="panel.max" [attr.aria-valuenow]="panel.width()"
           class="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none focus-visible:bg-[var(--mat-sys-primary)]"
+          [class.bg-[var(--mat-sys-primary)]]="panel.dragging()"
           (pointerdown)="panel.start($event)" (pointermove)="panel.move($event)" (pointerup)="panel.finish($event)"
-          (pointercancel)="panel.finish($event, true)" (lostpointercapture)="panel.finish($event, true)" (keydown)="panel.key($event)"></div>
+          (pointercancel)="panel.finish($event, true)" (keydown)="panel.key($event)"></div>
       }
     </aside>
   `,

@@ -18,19 +18,21 @@ const KEY_STEP = 16;
  * pointer drag (one pointer, rAF-throttled, no text selection meanwhile, Escape or a lost capture restores the starting width),
  * Arrow/Home/End keys, and the committed width remembered per `storageKey`.
  * Construct it in an injection context (a field initializer); the template binds the handle's
- * pointer and key events to `start`, `move`, `finish` and `key`.
+ * pointer and key events to `start`, `move`, `finish` and `key`; a lost capture needs no binding.
  */
 export class PanelWidth {
   readonly min: number;
   readonly max: number;
   readonly width = signal(0);
-  /** True while a pointer drags the handle, so the handle can stay lit when the pointer outruns it. */
+  /** True while a pointer drags the handle: the handle stays lit when the pointer outruns it. */
   readonly dragging = signal(false);
   private drag: { id: number; x: number; width: number; target: HTMLElement } | null = null;
   private frame: number | null = null;
   private pending: number | null = null;
   /** The page's own user-select, put back when a drag ends: dragging must not select the panel's text. */
   private userSelect = '';
+  /** On the document: a handle taken out of the page mid-drag loses its capture there, not on itself. */
+  private readonly captureLost = (event: PointerEvent): void => this.finish(event, true);
 
   constructor(private readonly options: PanelWidthOptions) {
     this.min = options.min;
@@ -66,6 +68,7 @@ export class PanelWidth {
     this.dragging.set(true);
     this.userSelect = document.body.style.userSelect;
     document.body.style.userSelect = 'none';
+    document.addEventListener('lostpointercapture', this.captureLost);
     try { target.setPointerCapture(event.pointerId); } catch { /* Synthetic pointer. */ }
   }
 
@@ -91,6 +94,7 @@ export class PanelWidth {
     this.frame = null;
     if (!drag) { this.pending = null; return; }
     this.dragging.set(false);
+    document.removeEventListener('lostpointercapture', this.captureLost);
     document.body.style.userSelect = this.userSelect;
     if (!cancel && this.pending !== null) this.width.set(this.clamp(this.pending));
     this.pending = null;
