@@ -319,7 +319,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 所有档位都会运行显著性；`legacy` 在 CPU 上运行，较慢。`--recompute-saliency` 在照片库所在卷离线时也能运行，且可续跑。显卡（CUDA）和 CPU 每次处理一张照片：在 16 GB 显卡上对 96 张照片实测，每次一张时每张耗时 0.21 秒，预留显存峰值 2.32 GiB；每次四张时为 0.20 秒和 8.06 GiB。Apple 电脑一次最多处理两张；如果某一对照片内存不足，则逐张重新处理。
 
-**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。在 6 核 Ryzen 5 7600X 上，Windows 下每张照片耗时 3.5 秒，使用 PyTorch 时为 15.0 秒（20 张照片）；Linux 下为 5.4 秒，使用 PyTorch 时为 13.2 秒（WSL 2，16 张照片）。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成。Mac 始终使用 PyTorch。
+**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。在 6 核 Ryzen 5 7600X 上，Windows 下每张照片耗时 3.5 秒，使用 PyTorch 时为 15.0 秒（20 张照片）；Linux 下为 5.4 秒，使用 PyTorch 时为 13.2 秒（WSL 2，16 张照片）。副本旁边的第二个文件（593 MB）保存已为处理器准备好的模型，因此在这台电脑上，之后启动时加载模型只需 2.9 秒，而不是 7.9 秒。每次加载都会检查该文件；文件损坏或更换处理器时会重新生成，并且只有磁盘至少有 2 GiB 可用空间时才会写入。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成。Mac 始终使用 PyTorch。
 
 - **失败的照片**会记录一条 ERROR 且不写入任何内容。从未评分的照片保持 NULL，并会被下一次 `--recompute-saliency` 选中；已有显著性的照片保留其值，即使使用 `--recompute-saliency --force`。完整重新扫描（例如 `python facet.py --force`）则会为其存入 NULL。
 - **没有主体的照片**存入 NULL 的清晰度、位置和分离度，突出程度为 0.0，`subject_bbox` 为 NULL（构图步骤中的 `power_point_score` 也为 NULL）。这是最终结果，不会再次测量。
