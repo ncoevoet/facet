@@ -262,7 +262,7 @@ def _report_openvino():
         except Exception as ex:
             reason = f"OpenVINO is installed but cannot be loaded ({str(ex) or repr(ex)})"
     if reason:
-        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, several times slower")
+        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, which is slower")
     else:
         _ok("OpenVINO", "finds the subject of each photo on this processor")
 

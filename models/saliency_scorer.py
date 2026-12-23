@@ -189,7 +189,7 @@ class SaliencyScorer:
 
         self._openvino = saliency_openvino.load(self.device, self.model_name, self.resolution, self._read_model)
         if self._openvino is None:
-            self.model = self._read_model()
+            self.model = self._pytorch_model()
 
         self.transform = T.Compose([
             T.Resize((self.resolution, self.resolution)),
@@ -200,6 +200,21 @@ class SaliencyScorer:
         self._loaded = True
         logger.info("BiRefNet saliency model loaded on %s%s: %s", self.device,
                     " (OpenVINO)" if self._openvino is not None else "", self.model_name)
+
+    def _pytorch_model(self):
+        """The model as PyTorch runs it. OpenVINO converts the one of :meth:`_read_model` instead."""
+        from models import saliency_openvino
+        from models.birefnet_cpu import optimize_for_cpu
+
+        model = self._read_model()
+        if not saliency_openvino.applies(self.device):
+            return model
+        try:
+            optimize_for_cpu(model)
+        except Exception as ex:
+            logger.warning("BiRefNet runs without Facet's changes for the CPU, which is slower: %s", ex)
+            return self._read_model()  # the failed one may be half changed
+        return model
 
     def _read_model(self):
         """The PyTorch model on ``self.device``."""
@@ -374,7 +389,7 @@ class SaliencyScorer:
                     if subject_map is not None:
                         return subject_map
                 if self.model is None:
-                    self.model = self._read_model()
+                    self.model = self._pytorch_model()
                 model = self.model
 
         batch_tensor = batch_tensor.to(self.device, dtype=next(model.parameters()).dtype)

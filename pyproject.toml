@@ -111,7 +111,7 @@ saliency = [
     "kornia>=0.7.0",
 ]
 cpu = [
-    # Finds the subject several times faster than PyTorch on a PC without a graphics card.
+    # Finds the subject faster than PyTorch on a PC without a graphics card.
     # Same pins as requirements.cpu.txt, which says why.
     "openvino==2026.5.1; python_version >= '3.11' and sys_platform != 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'AMD64')",
     "openvino-telemetry==2026.5.1; python_version >= '3.11' and sys_platform != 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'AMD64')",
