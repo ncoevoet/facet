@@ -244,6 +244,8 @@ pip install python-ofiq
 
 Chaque visage stocke deux scores de 0 à 10, utilisés par le panneau de visages du tri et les scores au niveau de la photo : `eyes_open_score` (10 = grand ouvert, 0 = complètement fermé) et `smile_score` (5 = neutre, 10 = large sourire, 0 = moue).
 
+Le score yeux ouverts d'une photo est le plus bas de ses visages principaux, ceux qui font au moins 80 % de la hauteur du plus grand visage. Un scan l'enregistre, et le choix de la meilleure photo d'une rafale l'utilise. Pour les photos scannées auparavant, exécutez `python facet.py --recompute-eyes-expression`, puis `python facet.py --recompute-burst`. Si vous avez déjà lancé la détection des doublons, exécutez aussi de nouveau `python facet.py --detect-duplicates`, qui choisit sa meilleure photo de la même façon. Si elles ont été scannées sans MediaPipe, exécutez d'abord `python facet.py --recompute-face-signals --force` : la commande recalcule les scores de chaque visage à partir des points de repère stockés et remplace aussi ceux de MediaPipe.
+
 Deux moteurs les produisent, sur la même échelle :
 
 1. **Géométrie (toujours disponible).** Calculée à partir des 106 points de repère InsightFace
@@ -324,7 +326,8 @@ et placez-le à cet emplacement. Si le téléchargement échoue, Facet avertit u
 
 `--recompute-face-signals` n'utilise que les points de repère stockés : il est **géométrie seule** et
 n'exécute pas MediaPipe. Pour rafraîchir les scores MediaPipe, ré-extrayez les visages avec
-`--extract-faces-gpu-force`.
+`--extract-faces-gpu-force`. Les deux ne changent que les visages : lancez ensuite
+`--recompute-eyes-expression` pour le score yeux ouverts des photos elles-mêmes.
 
 ## Miniatures de visages
 

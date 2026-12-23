@@ -538,6 +538,7 @@ class BatchProcessor:
                     'comp_score': round(comp_data['score'], 2),
                     'isolation_bonus': round(isolation_bonus, 2),
                     'is_blink': is_blink,
+                    'eyes_open_score': face_res.get('eyes_open_score'),
                     'phash': phash,
                     'thumbnail': item['thumbnail'],
                     'aggregate': round(aggregate, 2),

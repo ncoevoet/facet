@@ -244,6 +244,8 @@ pip install python-ofiq
 
 每张人脸存有两个 0-10 的分数，供选片界面的人脸面板和照片级分数使用：`eyes_open_score`（10 = 完全睁开，0 = 完全闭合）与 `smile_score`（5 = 中性，10 = 开怀大笑，0 = 皱眉）。
 
+照片自身的睁眼评分取其主要人脸中的最低值；主要人脸指高度不低于最高人脸 80% 的人脸。扫描时会保存该评分，并用于挑选连拍中的最佳照片。对于之前扫描的照片，请运行 `python facet.py --recompute-eyes-expression`，然后运行 `python facet.py --recompute-burst`。如果曾经运行过重复项检测，也请重新运行 `python facet.py --detect-duplicates`，它以同样的方式挑选最佳照片。如果当时未安装 MediaPipe，请先运行 `python facet.py --recompute-face-signals --force`：它会根据已存储的关键点重新计算每张人脸的评分，同时也会覆盖 MediaPipe 的评分。
+
 有两个后端按同一标度产生这些分数：
 
 1. **几何方式（始终可用）。**基于已存储的 InsightFace 106 点
@@ -325,7 +327,7 @@ sudo apt-get install libgles2 libegl1
 
 ### 重新计算
 
-`--recompute-face-signals` 只使用已存储的关键点：它**只用几何方式**，不会运行 MediaPipe。若要刷新 MediaPipe 分数，请用 `--extract-faces-gpu-force` 重新提取人脸。
+`--recompute-face-signals` 只使用已存储的关键点：它**只用几何方式**，不会运行 MediaPipe。若要刷新 MediaPipe 分数，请用 `--extract-faces-gpu-force` 重新提取人脸。两者都只更改人脸：之后请运行 `--recompute-eyes-expression` 更新照片自身的睁眼评分。
 
 ## 人脸缩略图
 

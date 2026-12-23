@@ -244,6 +244,8 @@ pip install python-ofiq
 
 Cada rosto armazena duas pontuações 0-10, usadas pelo painel de rostos da seleção e pelas pontuações em nível de foto: `eyes_open_score` (10 = totalmente aberto, 0 = totalmente fechado) e `smile_score` (5 = neutro, 10 = sorriso amplo, 0 = carranca).
 
+A pontuação de olhos abertos de uma foto é a mais baixa dos seus rostos principais, os que têm pelo menos 80% da altura do rosto mais alto. Uma varredura a armazena, e a escolha da melhor foto de uma rajada a utiliza. Para fotos analisadas antes, execute `python facet.py --recompute-eyes-expression` e depois `python facet.py --recompute-burst`. Se você já executou a detecção de duplicatas, execute também de novo `python facet.py --detect-duplicates`, que escolhe a melhor foto da mesma forma. Se foram analisadas sem o MediaPipe, execute primeiro `python facet.py --recompute-face-signals --force`: ele recalcula as pontuações de cada rosto a partir dos pontos de referência armazenados e também substitui as do MediaPipe.
+
 Dois mecanismos as produzem na mesma escala:
 
 1. **Geometria (sempre disponível).** Calculada a partir dos 106 pontos de referência
@@ -324,7 +326,8 @@ e coloque-o nesse caminho. Se o download falhar, o Facet avisa uma única vez e 
 
 `--recompute-face-signals` usa apenas os pontos de referência armazenados: é **somente geometria**
 e não executa o MediaPipe. Para atualizar as pontuações do MediaPipe, reextraia os rostos com
-`--extract-faces-gpu-force`.
+`--extract-faces-gpu-force`. Ambos mudam apenas os rostos: execute depois
+`--recompute-eyes-expression` para a pontuação de olhos abertos das próprias fotos.
 
 ## Miniaturas de rostos
 

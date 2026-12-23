@@ -244,6 +244,8 @@ pip install python-ofiq
 
 Each face stores two 0-10 scores, used by the culling face panel and photo-level scores: `eyes_open_score` (10 = wide open, 0 = fully closed) and `smile_score` (5 = neutral, 10 = broad smile, 0 = frown).
 
+A photo's own eyes-open score is the lowest one of its main faces, those at least 80% as tall as the tallest face. A scan stores it, and choosing a burst's best frame uses it. For photos scanned earlier, run `python facet.py --recompute-eyes-expression`, then `python facet.py --recompute-burst`. If you have already run duplicate detection, also run `python facet.py --detect-duplicates` again, which picks its best frame the same way. If they were scanned without MediaPipe, run `python facet.py --recompute-face-signals --force` first: it recalculates each face's scores from the stored landmarks, and also replaces MediaPipe scores.
+
 Two backends produce them on the same scale:
 
 1. **Geometry (always available).** Computed from the stored InsightFace 106-point
@@ -324,7 +326,8 @@ and place it there. If the download fails, Facet warns once and uses geometry.
 
 `--recompute-face-signals` uses stored landmarks only: it is **geometry-only** and
 does not run MediaPipe. To refresh the MediaPipe scores, re-extract faces with
-`--extract-faces-gpu-force`.
+`--extract-faces-gpu-force`. Both change the faces only: run
+`--recompute-eyes-expression` afterwards for the photos' own eyes-open scores.
 
 ## Face Thumbnails
 

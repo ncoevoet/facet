@@ -377,6 +377,10 @@ def _sanitize_exif_numeric(exif_data):
 
 
 _MAINTENANCE_PAGE_SIZE = 64
+# Photo rows per commit of --recompute-eyes-expression: each one carries its embeddings into the WAL.
+_EYES_COMMIT_BATCH = 500
+# Without a WHERE clause SQLite answers it from an index instead of from the photo rows.
+EYES_EXPRESSION_ROWS_SQL = "SELECT path, eyes_open_score, expression_score FROM photos"
 
 
 def _maintenance_rows(
@@ -1933,6 +1937,7 @@ class Facet:
                 'comp_score': round(final_comp, 2),
                 'isolation_bonus': round(isolation_bonus, 2),
                 'is_blink': is_blink,
+                'eyes_open_score': face_res.get('eyes_open_score'),
                 'phash': phash,
                 'aggregate': round(aggregate, 2),
                 # Raw data columns
@@ -2348,7 +2353,8 @@ class Facet:
             return row['photo_path'], 1 if avg_ear < blink_threshold else 0
 
         per_face, total, no_landmark_count, _ = Facet._foreach_face_landmark(
-            self.db_path, "photo_path, landmark_2d_106", "EAR from landmarks", _compute)
+            self.db_path, "photo_path, landmark_2d_106", "EAR from landmarks", _compute,
+            where_extra=" AND bbox_y1 IS NOT NULL")  # NULL: found in an older picture (forget_face_places)
 
         if total:
             logger.info("Computing blinks from stored landmarks for %s faces...", total)
@@ -2370,15 +2376,17 @@ class Facet:
         with get_connection(self.db_path) as conn:
             # Master's reset, kept for every default-mode / ArcFace row: all photos
             # with a face go back to non-blink, then the re-derived values are
-            # written. The one exemption is a photo whose faces are ALL SFace rows
-            # (commercial mode): they carry no 106-point landmarks to re-derive
-            # from, so zeroing would overwrite the scan's measured (possibly NULL =
-            # unknown) blink with a false "not a blink".
+            # written. Exempt are a photo whose detected faces are ALL SFace rows
+            # (commercial mode, no 106-point landmarks) and one whose faces were found
+            # in an older picture: nothing here re-derives them, so zeroing would overwrite
+            # the scan's (possibly NULL = unknown) blink with a false "not a blink".
             conn.execute(
                 "UPDATE photos SET is_blink = 0 WHERE face_count >= 1 AND NOT ("
-                "EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path) "
-                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path "
-                "AND COALESCE(f.embedding_model, '') <> ?))", (SFACE_MODEL,))
+                "EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.is_manual = 0) "
+                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.is_manual = 0 "
+                "AND COALESCE(f.embedding_model, '') <> ?)) "
+                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.bbox_y1 IS NULL)",
+                (SFACE_MODEL,))
             update_data = [(status, path) for path, status in photo_blink_status.items()]
             conn.executemany("UPDATE photos SET is_blink = ? WHERE path = ?", update_data)
             conn.commit()
@@ -2387,67 +2395,67 @@ class Facet:
         logger.info("Finished. Updated %s photos (%s with blinks).", len(photo_blink_status), blink_count)
 
     def recompute_eyes_expression(self):
-        """Re-compute eyes-open and expression scores from stored 106-pt landmarks.
+        """Re-compute the photo-level eyes-open and expression scores from the stored faces.
 
-        Mirrors :meth:`recompute_blink_detection` — reads the stored
-        ``landmark_2d_106`` blob for each face, computes a continuous eyes-open
-        score (aggregated as the worst/min across a photo's faces) and a
-        mouth-state expression score (mean across faces), and writes them to
-        ``photos.eyes_open_score`` / ``photos.expression_score``. No InsightFace
-        re-run — pure geometry on stored landmarks.
+        ``photos.eyes_open_score`` is the value a scan stores: the lowest per-face score of
+        the main faces (``analyzers.main_faces``), from the stored landmarks for a face
+        without one. ``photos.expression_score`` is the mean mouth state of the faces with
+        a stored ``landmark_2d_106``. A photo without a detected face has neither. No photo
+        and no model is loaded.
+
+        Only a photo whose values change is written: a ``photos`` row carries its embeddings.
         """
         from collections import defaultdict
         from analyzers import FaceAnalyzer as _FaceAnalyzer
-
-        def _compute(row, landmarks):
-            return (row['photo_path'],
-                    _FaceAnalyzer.compute_eyes_open_score(landmarks),
-                    _FaceAnalyzer.compute_expression_score(landmarks))
-
-        per_face, total, no_landmark_count, _ = Facet._foreach_face_landmark(
-            self.db_path, "photo_path, landmark_2d_106",
-            "Eyes/expression from landmarks", _compute)
-
-        if not total:
-            logger.info("No faces with stored landmarks — nothing to compute.")
-            if no_landmark_count:
-                logger.info("  %s faces lack landmarks; re-scan to store them.", no_landmark_count)
-            return 0
-
-        logger.info("Computing eyes/expression from stored landmarks for %s faces...", total)
+        from analyzers.main_faces import main_faces_eyes_open
 
         per_photo_eyes = defaultdict(list)
         per_photo_expr = defaultdict(list)
-        for path, eyes, expr in per_face:
-            per_photo_eyes[path].append(eyes)
-            per_photo_expr[path].append(expr)
-
-        update_data = []
-        for path in per_photo_eyes:
-            eyes = _FaceAnalyzer.aggregate_eyes_open(per_photo_eyes[path])
-            expr = _FaceAnalyzer.aggregate_expression(per_photo_expr[path])
-            update_data.append((eyes, expr, path))
-
-        logger.info("Saving results to database...")
+        no_landmark_count = 0
         with get_connection(self.db_path) as conn:
-            conn.executemany(
-                "UPDATE photos SET eyes_open_score = ?, expression_score = ? WHERE path = ?",
-                update_data,
-            )
-            conn.commit()
+            total, rows = _maintenance_rows(
+                conn, "photo_path, bbox_y1, bbox_y2, landmark_2d_106, eyes_open_score, is_manual", "faces", "1")
+            for row in tqdm(rows, total=total, desc="Eyes/expression from stored faces"):
+                if row['bbox_y1'] is None:  # found in an older picture of this photo (forget_face_places)
+                    continue
+                path, eyes = row['photo_path'], row['eyes_open_score']
+                try:
+                    landmarks = np.frombuffer(row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
+                except (ValueError, TypeError):
+                    no_landmark_count += 1
+                else:
+                    per_photo_expr[path].append(_FaceAnalyzer.compute_expression_score(landmarks))
+                    if eyes is None:
+                        eyes = _FaceAnalyzer.compute_eyes_open_score(landmarks)
+                if not row['is_manual']:  # a box drawn by hand has no eyes to compare
+                    per_photo_eyes[path].append(((row['bbox_y2'] or 0) - (row['bbox_y1'] or 0), eyes))
+
+            changed = []
+            for path, eyes_now, expr_now in conn.execute(EYES_EXPRESSION_ROWS_SQL):
+                eyes = main_faces_eyes_open(per_photo_eyes.get(path, ()))
+                if path in per_photo_expr:
+                    expr = _FaceAnalyzer.aggregate_expression(per_photo_expr[path])
+                else:
+                    expr = expr_now if path in per_photo_eyes else None
+                if (eyes, expr) != (eyes_now, expr_now):
+                    changed.append((eyes, expr, path))
+            for start in range(0, len(changed), _EYES_COMMIT_BATCH):
+                conn.executemany("UPDATE photos SET eyes_open_score = ?, expression_score = ? WHERE path = ?",
+                                 changed[start:start + _EYES_COMMIT_BATCH])
+                conn.commit()
 
         if no_landmark_count:
-            logger.info("Note: %s faces lack stored landmarks (skipped).", no_landmark_count)
-        logger.info("Finished. Updated %s photos with eyes/expression scores.", len(update_data))
-        return len(update_data)
+            logger.info("Note: %s faces lack stored landmarks (no expression score).", no_landmark_count)
+        logger.info("Finished. Eyes/expression scores of %s photos changed.", len(changed))
+        return len(changed)
 
     def recompute_face_signals(self, force=False):
         """Backfill per-face eyes-open and smile scores from stored 106-pt landmarks.
 
-        Mirrors :meth:`recompute_eyes_expression` but writes the per-face
-        ``faces.eyes_open_score`` / ``faces.smile_score`` columns (the canonical
-        source for the culling face panel) instead of the photo-level
-        aggregates. No InsightFace re-run — pure geometry on stored landmarks,
+        Writes the per-face ``faces.eyes_open_score`` / ``faces.smile_score``
+        columns: the source of the culling face panel, and what
+        :meth:`recompute_eyes_expression` takes a photo's eyes-open score from.
+        No InsightFace re-run — pure geometry on stored landmarks,
         so no pixels are needed.
 
         By default this is a *backfill*: only faces still missing a signal
@@ -3046,6 +3054,7 @@ class Facet:
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)
                 res.setdefault('tag_model', None)
+                res.setdefault('eyes_open_score', None)
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3058,7 +3067,7 @@ class Facet:
                         date_taken, camera_model, lens_model, iso, f_stop,
                         shutter_speed, focal_length, focal_length_35mm, aesthetic, face_count, face_quality,
                         eye_sharpness, face_sharpness, face_ratio, tech_sharpness, color_score,
-                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate,
+                        exposure_score, comp_score, isolation_bonus, is_blink, eyes_open_score, phash, aggregate,
                         clip_embedding, raw_sharpness_variance, histogram_data, histogram_spread,
                         mean_luminance, histogram_bimodality, power_point_score, raw_color_entropy,
                         raw_eye_sharpness, config_version,
@@ -3081,7 +3090,7 @@ class Facet:
                         :date_taken, :camera_model, :lens_model, :iso, :f_stop,
                         :shutter_speed, :focal_length, :focal_length_35mm, :aesthetic, :face_count, :face_quality,
                         :eye_sharpness, :face_sharpness, :face_ratio, :tech_sharpness, :color_score,
-                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate,
+                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :eyes_open_score, :phash, :aggregate,
                         :clip_embedding, :raw_sharpness_variance, :histogram_data, :histogram_spread,
                         :mean_luminance, :histogram_bimodality, :power_point_score, :raw_color_entropy,
                         :raw_eye_sharpness, :config_version,
