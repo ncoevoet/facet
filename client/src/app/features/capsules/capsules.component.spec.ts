@@ -1,7 +1,8 @@
 import type { Mock } from 'vitest';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -24,6 +25,7 @@ describe('CapsulesComponent', () => {
   let mockAuth: { isEdition: Mock; isAuthenticated: Mock };
   let mockI18n: { t: Mock };
   let mockSnackBar: { open: Mock };
+  let mockDialog: { open: Mock };
 
   const mockCapsulesResponse = {
     capsules: [
@@ -43,6 +45,7 @@ describe('CapsulesComponent', () => {
     mockAuth = { isEdition: vi.fn(() => true), isAuthenticated: vi.fn(() => true) };
     mockI18n = { t: vi.fn((key: string) => key) };
     mockSnackBar = { open: vi.fn() };
+    mockDialog = { open: vi.fn() };
 
     TestBed.configureTestingModule({
       providers: [
@@ -51,6 +54,7 @@ describe('CapsulesComponent', () => {
         { provide: AuthService, useValue: mockAuth },
         { provide: I18nService, useValue: mockI18n },
         { provide: MatSnackBar, useValue: mockSnackBar },
+        { provide: MatDialog, useValue: mockDialog },
       ],
     });
     component = TestBed.inject(CapsulesComponent);
@@ -164,6 +168,7 @@ describe('CapsulesComponent', () => {
           { provide: AuthService, useValue: mockAuth },
           { provide: I18nService, useValue: { ...mockI18n, translations: signal({}), locale: signal('en') } },
           { provide: MatSnackBar, useValue: mockSnackBar },
+          { provide: MatDialog, useValue: mockDialog },
         ],
       });
       TestBed.inject(CapsuleFiltersService).dateFrom.set(from);
@@ -204,6 +209,7 @@ describe('CapsulesComponent', () => {
 
     it('keeps the empty message back while more pages may come, and regenerates when they fail', async () => {
       vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
       mockApi.get.mockReturnValueOnce(of({ ...mockCapsulesResponse, capsules: [] }));
       const fixture = await mount('');
       expect(fixture.nativeElement.textContent).not.toContain(I18N.capsules.empty);
@@ -215,7 +221,6 @@ describe('CapsulesComponent', () => {
       await regenerate(fixture);
 
       expect(mockApi.get).toHaveBeenCalledWith('/capsules', expect.objectContaining({ page: 1, refresh: true }));
-      vi.unstubAllGlobals();
     });
 
     it.each(['', '2026-01-01'])('loads an initial date range once: %s', async from => {
@@ -290,8 +295,8 @@ describe('CapsulesComponent', () => {
       // jsdom does not synthesize the native button click from a keyboard event.
       save.click();
       await fixture.whenStable();
-      expect(mockApi.post).toHaveBeenCalledOnce();
-      expect(mockApi.post).toHaveBeenCalledWith('/capsules/c1/save-album');
+      expect(mockDialog.open).toHaveBeenCalledOnce();
+      expect(mockApi.post).not.toHaveBeenCalled();
       expect(mockApi.get).toHaveBeenCalledTimes(1);
       expect(internals().slideshowActive()).toBe(false);
     });
@@ -429,6 +434,79 @@ describe('CapsulesComponent', () => {
       expect(fields.length).toBeGreaterThan(0);
       expect(fields.every(f => !f.classList.contains('ml-2'))).toBe(true);
       view.destroy();
+    });
+  });
+
+  describe('save as album', () => {
+    const click = new Event('click');
+    const data = () => mockDialog.open.mock.calls[0][1].data as {
+      name: string; create: (name: string, description: string) => Observable<unknown>;
+    };
+
+    beforeEach(() => {
+      mockI18n.t.mockImplementation((key: string, vars?: Record<string, string>) =>
+        key === 'capsules.cross_title' ? `${vars!['a']} — ${vars!['b']}` : key);
+    });
+
+    it('asks for a name, filled with the title on screen', async () => {
+      const capsule = {
+        ...mockCapsulesResponse.capsules[0], title: 'Golden_Hour — 2022-04',
+        title_key: 'capsules.cross_title', title_params: { a: 'Heure dorée', b: 'avril 2022' },
+      };
+
+      await internals().saveAsAlbumFromCard(click, capsule);
+
+      expect(data().name).toBe('Heure dorée — avril 2022');
+      expect(mockApi.post).not.toHaveBeenCalled();
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+    });
+
+    it('cuts a title that is longer than an album name may be', async () => {
+      const capsule = {
+        ...mockCapsulesResponse.capsules[0],
+        title_key: 'capsules.cross_title', title_params: { a: 'x'.repeat(300), b: 'y' },
+      };
+
+      await internals().saveAsAlbumFromCard(click, capsule);
+
+      expect(data().name).toBe('x'.repeat(200));
+    });
+
+    it('posts the confirmed name with the date range of the click', async () => {
+      TestBed.inject(CapsuleFiltersService).dateFrom.set('2022-04-01');
+
+      await internals().saveAsAlbumFromCard(click, mockCapsulesResponse.capsules[0]);
+      TestBed.inject(CapsuleFiltersService).dateFrom.set('');
+      const album = await firstValueFrom(data().create('Lake', 'Spring'));
+
+      expect(mockApi.post).toHaveBeenCalledWith(
+        '/capsules/c1/save-album?date_from=2022-04-01', { name: 'Lake', description: 'Spring' });
+      expect(album).toEqual({ id: 1, name: 'Golden' });
+    });
+
+    it('says the album was saved once it exists, though the dialog is already gone', async () => {
+      const pending = new Subject<{ album_id: number; name: string }>();
+      mockApi.post.mockReturnValue(pending);
+      internals().saveAsAlbumFromCard(click, mockCapsulesResponse.capsules[0]);
+      const saving = firstValueFrom(data().create('Lake', ''));
+      // Nothing is asked of the dialog from here on: Cancel cannot take the message away.
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+
+      pending.next({ album_id: 1, name: 'Lake' });
+      pending.complete();
+      await saving;
+
+      expect(mockSnackBar.open).toHaveBeenCalledOnce();
+      expect(mockSnackBar.open.mock.calls[0][0]).toBe(I18N.capsules.saved_as_album);
+    });
+
+    it('says nothing when the album could not be saved', async () => {
+      mockApi.post.mockReturnValue(throwError(() => new Error('offline')));
+      internals().saveAsAlbumFromCard(click, mockCapsulesResponse.capsules[0]);
+
+      await expect(firstValueFrom(data().create('Lake', ''))).rejects.toThrow('offline');
+
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
     });
   });
 

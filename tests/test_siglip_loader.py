@@ -195,17 +195,21 @@ def test_only_a_fault_in_its_own_tower_is_reported(checkpoint, tmp_path, monkeyp
     assert f'{other}.' not in caplog.text
 
 
-def test_loader_keeps_hub_kernels_off():
+@pytest.mark.parametrize('module', ['utils.siglip', 'models.caption_translator'])
+@pytest.mark.parametrize('user_value, expected', [(None, '0'), ('1', '1')])
+def test_loader_keeps_hub_kernels_off(module, user_value, expected):
     """A caller that never imports ``utils.device`` itself still gets its default.
 
     ``scripts/compute_aesthetic_clip.py`` is one. This needs a fresh interpreter: here
     ``utils.device`` is already imported.
     """
     env = {name: value for name, value in os.environ.items() if name != HUB_KERNELS_ENV}
-    code = f'import os, utils.siglip; print(os.environ.get({HUB_KERNELS_ENV!r}))'
+    if user_value:
+        env[HUB_KERNELS_ENV] = user_value
+    code = f'import os, {module}; print(os.environ.get({HUB_KERNELS_ENV!r}))'
     out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
                          cwd=Path(__file__).resolve().parent.parent, env=env, check=True).stdout
-    assert out.strip() == '0'
+    assert out.strip() == expected
 
 
 # Every file allowed to call ``AutoModel.from_pretrained`` for SigLIP itself.

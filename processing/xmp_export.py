@@ -70,6 +70,7 @@ from typing import NamedTuple
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
 
+from db.connection import select_in_chunks
 from db.manual_tags import enrich_effective_tags, load_manual_tags_map, merge_effective_tags
 from db.keyword_hierarchy import HierarchyError, MAX_ASSIGNMENTS, load_hierarchy_map, parse_imported_path
 from processing.xmp_keywords import parse_keyword_state, reconcile_keywords as merge_keyword_state, serialize_keyword_state
@@ -1552,13 +1553,9 @@ def build_manifest(db_path, root=None, paths=None, score_to_rating=None, user=No
             # sets (api.routers.lightroom._expand_to_full_sets) -- an
             # unchunked IN list here fails with "too many SQL variables" on
             # any SQLite build with the default variable limit once a
-            # whole-view manifest expands past it. Uses the shared
-            # select_in_chunks helper (db/scoring_overrides.py precedent)
-            # rather than a hand-rolled loop, imported lazily -- db.connection
-            # cannot import the api package at module scope. No ORDER BY per
-            # chunk; sorted once in Python below to match the single-query
+            # whole-view manifest expands past it. No ORDER BY per chunk;
+            # sorted once in Python below to match the single-query
             # ORDER BY aggregate DESC (SQLite sorts NULLs last on DESC).
-            from api.db_helpers import select_in_chunks
             query = f"{select} WHERE photos.path IN ({{placeholders}})"
             photos = [
                 row_to_photo(row)

@@ -8,6 +8,7 @@ import math
 from io import BytesIO
 
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil_full
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 
 
 def _ensure_pil():
@@ -116,7 +117,7 @@ def padded_face_bbox(shape, bbox, padding):
     return x1, y1, x2, y2
 
 
-def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=80, use_cv2=True):
+def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=DEFAULT_FACE_THUMBNAIL_QUALITY, use_cv2=True):
     """
     Crop face region from image with padding and resize to thumbnail.
 

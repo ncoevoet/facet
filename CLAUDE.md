@@ -117,6 +117,8 @@ For the extended IQA tier (optional, `scoring_config.json` `iqa_extended`): `qre
 
 For appearance-based per-face eyes/smile (optional, `scoring_config.json` `face_detection.blendshapes`, ON when installed): `mediapipe==0.10.33`. MUST be installed as `pip install mediapipe==0.10.33 --no-deps` then `pip install absl-py flatbuffers matplotlib` — NEVER a plain `pip install mediapipe`, whose bundled `opencv-contrib-python` would double-install the `cv2` namespace against Facet's `opencv-python`. Never raise the pin: newer wheels, on all three OSes, send usage statistics to Google with no opt-out (google-ai-edge/mediapipe#6291). Degrades silently to the landmark-geometry scores when absent. Model bundle `face_landmarker.task` (~3.6 MiB) auto-downloads to `pretrained_models/`. See [docs/FACE_RECOGNITION.md](docs/FACE_RECOGNITION.md).
 
+For subject detection on the CPU (`requirements.cpu.txt`, installed along with every CPU build of PyTorch; x86-64 Windows and Linux, Python 3.11+, never macOS): `openvino` and `openvino-telemetry`, both pinned exactly. `models/saliency_openvino.py` converts BiRefNet once into `pretrained_models/openvino` and falls back to PyTorch with one warning. Two traps when raising the pins: keep `INFERENCE_PRECISION_HINT` at `f32` (OpenVINO's own bf16 moves the scores), and never go below `openvino-telemetry` 2026.5.0, the first release that honours `OPENVINO_TELEMETRY_OPTOUT` (set in `library_telemetry.py`): `import openvino` alone already reports to Google Analytics.
+
 JPEG XL stills use the existing core `imagecodecs` dependency, including in Docker; no extra package is needed. `utils/jpegxl.py` registers a Pillow opener when `imagecodecs.JPEGXL.available`, checking dimensions before decoding. If that codec is unavailable, `.jxl` drops out of `SCANNABLE_IMAGE_EXTENSIONS` but stays in `WATCHABLE_IMAGE_EXTENSIONS`. Native JXL array decoding does not expose embedded ICC profiles or color encoding; only reconstructed JPEGs currently retain ICC color management for generated previews.
 
 External tool: `exiftool` >= 13.28 (command-line, optional — `exifread` fallback handles all RAW formats; 13.23–13.27 corrupt darktable XMP sidecars so Facet refuses to write with them; the Docker image pins 13.69)
@@ -232,7 +234,8 @@ Column and table definitions live in `db/schema.py` (`PHOTOS_COLUMNS`, the `*_CO
 lists and `init_database`), which is the only source that cannot drift. Read it rather
 than a copy. The semantics you cannot read off a column name:
 
-- **`photos` is rewritten on rescan** (an UPSERT that overwrites every column the scorer saves), so anything the user
+- **`photos` is rewritten on rescan** (an UPSERT that overwrites every column the scorer saves,
+  bar the exceptions in the invariant list), so anything the user
   set by hand belongs in a side table — see the invariant list under Viewer API Routes.
 - **Sentinels are meaningful:** `junk_kind='not_junk'` and `narrative_moment='other'` mean
   *evaluated and clean*, NULL means *never evaluated*. The detect passes scope on that
@@ -419,6 +422,9 @@ only what reading those two will NOT tell you.
   `DELETE /api/photo/capture_date` and honoured by the same two upserts and the viewer-DB export.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
+  `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the
+  run and the photo's `phash` and `file_size` are unchanged (`QREALIGN_KEEP_SET`; a stored row without a
+  `file_size` is compared by `phash` only).
   **Any new writer of `gps_latitude` / `gps_longitude` or `date_taken` must skip or preserve rows
   where the matching flag is 1.**
 - **Review-field writes stamp their own edit clock.** The `metadata_review_*` triggers

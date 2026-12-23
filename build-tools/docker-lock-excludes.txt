@@ -5,6 +5,7 @@
 ^torch
 ^nvidia-
 ^triton
+^openvino
 # Developer tools, needed by neither Facet nor any pinned package
 ^astunparse
 ^cfgv

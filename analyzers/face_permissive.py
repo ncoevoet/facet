@@ -32,6 +32,7 @@ from models.weights import (
     download_weights,
     pretrained_model_path,
 )
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 from utils.image_transforms import crop_face_with_padding, padded_face_bbox
 
 logger = logging.getLogger("facet.face_permissive")
@@ -153,7 +154,7 @@ class PermissiveFaceAnalyzer:
 
     def __init__(self, device='cpu', min_confidence=DEFAULT_MIN_CONFIDENCE,
                  min_face_size=DEFAULT_MIN_FACE_SIZE,
-                 thumbnail_size=128, thumbnail_quality=80,
+                 thumbnail_size=128, thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY,
                  blink_threshold=DEFAULT_BLINK_THRESHOLD, min_faces_for_group=4,
                  enable_blendshapes=True, blendshape_min_crop=192, enable_ofiq=True,
                  blink_pose_gate_deg=None):

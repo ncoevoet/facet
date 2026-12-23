@@ -16,11 +16,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from api.auth import CurrentUser, require_authenticated, require_edition
 from api.database import get_db
 from api.db_helpers import (
-    get_visibility_clause, is_unnamed, person_unnamed_clause, person_visibility_exists, select_in_chunks,
+    get_visibility_clause, is_unnamed, person_unnamed_clause, person_visibility_exists,
     retry_on_locked)
 from api.models.culling import (
     FaceReviewResponse, PossibleFacesResponse, FaceReviewFeedbackRequest,
     FaceReviewUndoRequest, FaceReviewFeedbackResponse)
+from db.connection import select_in_chunks
 from db.embedding_space import ARCFACE_MODEL, active_embedding_model, expected_dim, model_filter_sql, tag_matches
 from db.schema import person_not_hidden_clause
 from db.face_identity import face_identity_token

@@ -7,6 +7,7 @@ Replaces Flask viewer — serves JSON API + Angular static files.
 import logging
 import math
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -33,7 +34,7 @@ from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.exception_handlers import http_exception_handler  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
+from fastapi.responses import JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
 from starlette.datastructures import Headers as StarletteHeaders  # noqa: E402
@@ -51,6 +52,10 @@ CONFIGURE_LOGGING_ENV = "FACET_VIEWER_CONFIGURE_LOGGING"
 # that is reachable beyond this machine from one bound to loopback. Absent when
 # the app was started by uvicorn directly (``uvicorn api:create_app --factory``).
 BIND_HOST_ENV = "FACET_VIEWER_BIND_HOST"
+
+# A script, style or bundled image whose name holds the hash of its content (`outputHashing: all`):
+# another content means another name. Fonts and icons keep fixed names, so they are not in it.
+HASHED_BUILD_FILE = re.compile(r"^(?:[^/]+-[\w-]{8}\.(?:js|css)|media/[^/]+-[\w-]{8}\.\w+)$")
 
 
 def configure_logging():
@@ -813,25 +818,33 @@ def create_app() -> FastAPI:
             {'ngsw-worker.js', 'ngsw.json', 'safety-worker.js', 'worker-basic.min.js', 'index.html'}
         )
 
-        def _serve_spa_file(file_path):
-            headers = {'Cache-Control': 'no-cache'} if os.path.basename(file_path) in spa_no_cache_files else None
-            return FileResponse(file_path, headers=headers)
+        spa_files = StaticFiles(directory=client_dist)
+
+        def _serve_spa_file(file_path, request):
+            """The file with its cache rule, or 304 when the browser already holds it."""
+            response = spa_files.file_response(file_path, os.stat(file_path), request.scope)
+            name = os.path.basename(file_path)
+            if name in spa_no_cache_files:
+                response.headers['Cache-Control'] = 'no-cache'
+            elif HASHED_BUILD_FILE.search(os.path.relpath(file_path, client_dist_real).replace(os.sep, '/')):
+                response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+            return response
 
         # Serve static assets (JS, CSS, images) from the dist directory
         app.mount("/assets", StaticFiles(directory=os.path.join(client_dist, "assets")), name="assets") if os.path.isdir(os.path.join(client_dist, "assets")) else None
 
         # SPA catch-all: return index.html for any non-API route
         @app.get("/{path:path}", include_in_schema=False)
-        async def spa_fallback(path: str):
+        async def spa_fallback(path: str, request: Request):
             if path == "api" or path.startswith("api/"):
                 raise HTTPException(status_code=404)
             # Serve static files if they exist (JS chunks, CSS, etc.)
             resolved = os.path.realpath(os.path.join(client_dist, path))
             if not resolved.startswith(client_dist_real + os.sep):
-                return _serve_spa_file(index_html)
+                return _serve_spa_file(index_html, request)
             if os.path.isfile(resolved):
-                return _serve_spa_file(resolved)
+                return _serve_spa_file(resolved, request)
             # Otherwise return index.html for client-side routing
-            return _serve_spa_file(index_html)
+            return _serve_spa_file(index_html, request)
 
     return app

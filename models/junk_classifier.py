@@ -14,7 +14,6 @@ smoothing layer.
 import numpy as np
 
 from models.prompt_scorer import build_prompt_matrix, pooled_cosine
-from models.tagger import encode_text_prompts
 
 NOT_JUNK = 'not_junk'
 
@@ -44,7 +43,7 @@ class JunkClassifier:
         self.labels = self.kinds + [NOT_JUNK]
 
         self.prompt_matrix, self.prompt_label_idx = build_prompt_matrix(
-            encode_text_prompts, clip_model, model_name, backend, device,
+            'junk', clip_model, model_name, backend, device,
             embedding_dim, self.labels, vocab, template)
 
     def score_vector(self, embedding_bytes):
