@@ -51,6 +51,7 @@ import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { privateImageSessionKey, resetPrivateImageSession } from '../../shared/utils/private-image-session';
 import { makePhoto } from '../../../testing/photo.fixture';
+import { showLibraryLists } from '../../../testing/library-lists';
 
 @Component({ template: 'Photo route' })
 class MenuPhotoRoute {}
@@ -249,6 +250,7 @@ describe('GalleryComponent', () => {
       gpsLocationName: signal(''),
       viewFilterParams: signal({}),
     };
+    showLibraryLists(mockStore);
 
     mockApi = {
       thumbnailUrl: vi.fn((path: string) => `/thumbnail?path=${path}`),

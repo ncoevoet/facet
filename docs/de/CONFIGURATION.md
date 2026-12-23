@@ -860,7 +860,7 @@ Wie RAW-Dateien in Pixel umgewandelt werden. Facet verwendet zwei Profile:
 |-------------|----------|---------------|
 | `bright` | `1.62` | Fester Belichtungsgain für jedes Demosaicing (`1.0` = LibRaws eigenes Niveau; `1.62` ≈ darktables +0,7 EV) |
 | `prefer_embedded_preview` | `true` | Die Kameravorschau zeigen, wenn eine vorhanden ist; `false` führt für alles ein Demosaicing durch (langsamer, keine Tonwertkurve der Kamera) |
-| `preview_min_sensor_ratio` | `0.5` | Anteil des Sensors, den eine Vorschau abdecken muss, damit `/image` sie statt eines Demosaicings verwendet |
+| `preview_min_sensor_ratio` | `0.5` | Anteil des Sensors, den eine Vorschau abdecken muss, damit `/image` und das 1920-px-`/thumbnail` sie statt eines Demosaicings verwenden; gespeicherte Vorschaubilder ignorieren ihn. Besteht eine JPEG-Vorschau das und zeigt ein Browser sie wie das Bild, das Facet kodieren würde, sendet `/image` die Datei der Kamera unverändert samt ihren Metadaten; geteilte Alben werden immer neu kodiert |
 | `viewer_concurrency` | `3` | Maximale gleichzeitige RAW-Demosaicings für `/image` und `/thumbnail` des Viewers, getrennt von `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Belichtungsreihen-Aufnahmen ganz ohne Korrektur zeigen (keine Vorschau, kein `bright`-Gain); siehe [unten](#belichtungsreihen-werden-unkorrigiert-gerendert) |
 
@@ -885,7 +885,7 @@ Ein Foto, dessen `sequence_kind` `bracket` oder `hdr_panorama` ist, wird ohne Ka
 
 Wo es gilt:
 
-- `/image` (Detailansicht, Vergleichslupe, Culling-Lupe), in Echtzeit gerendert.
+- `/image` (vergrößerte Detailansicht, Vergleichslupe, Culling-Lupe) und `/thumbnail?size=1920` (eingepasste Detailansicht), in Echtzeit gerendert.
 - Galerie-Kacheln und das Vergleichsraster, nach `--refresh-thumbnails`.
 - `GET /api/download` mit `type=original`.
 
@@ -908,7 +908,7 @@ Nur zwei Dinge aktualisieren gespeicherte Miniaturansichten:
 - **Ein erneuter Scan** schreibt Miniaturansicht und Histogramm neu und stempelt immer `1`.
 - **`--refresh-thumbnails`** schreibt RAW-Miniaturansichten neu und stempelt `1` oder `2` passend zum aktuellen `sequence_kind`. Es baut jede Zeile neu auf, führen Sie es also nach einer `bright`-Änderung oder einem `--detect-sequences`-Durchlauf erneut aus.
 
-Die Detailansicht (`/image`) ist immer aktuell; das Galerie-Raster ändert sich erst nach einem der beiden oben genannten Wege.
+Die Detailansicht ist immer aktuell; das Galerie-Raster ändert sich erst nach einem der beiden oben genannten Wege.
 
 Die Galerie zeigt ein schließbares Banner, das die Fotos zählt, die noch auf dem alten Rendering sind. Es kann bis zu einer Stunde hinterherhinken; `python database.py --refresh-stats` aktualisiert es sofort.
 
@@ -1296,7 +1296,7 @@ InsightFace-Einstellungen zur Gesichtserkennung.
 | `min_face_size` | `20` | Minimale Gesichtsgröße in Pixeln (nur InsightFace) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio für die Blinzelerkennung |
 | `min_faces_for_group` | `4` | Mindestanzahl an Gesichtern für die Klassifizierung als Gruppenporträt (bei `--recompute-average` neu berechnet) |
-| `enable_3d_landmarks` | `false` | Optional (nicht in der ausgelieferten Datei). Lädt InsightFace `landmark_3d_68` für die Kopfhaltung (yaw/pitch/roll); ~5MB, nur informativ |
+| `enable_3d_landmarks` | `false` | Optional (nicht in der ausgelieferten Datei). Lädt InsightFace `landmark_3d_68` für die Kopfhaltung (yaw/pitch/roll); ~144 MB, nur informativ |
 | `eyes_closed_max` | `4.0` | Augen-offen-Score (0–10), bei oder unter dem die Culling-Dunkelkammer ein Blinzeln markiert (Gesichtsringe, Augen-Schieberegler) |
 | `poor_expression_min` | `4.0` | Lächel-/Ausdrucks-Score (0–10), unter dem die Dunkelkammer einen schwachen Ausdruck markiert |
 | `blendshapes.enabled` | `true` | MediaPipe-Blendshapes für `eyes_open_score` / `smile_score` verwenden, wenn installiert, sonst die Landmark-Geometrie |
@@ -1677,7 +1677,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `tags_per_photo` | `4` | Auf Karten angezeigte Tags |
 | `card_width_px` | `168` | Kartenbreite |
 | `image_width_px` | `160` | Bildbreite |
-| `image_jpeg_quality` | `96` | JPEG-Qualität für die RAW/HEIF-Konvertierung in `/api/download` und `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | JPEG-Qualität für die RAW/HEIF-Konvertierung in `/api/download` und `/image` (1–100). Sie gilt nicht, wenn `/image` die Kameravorschau einer RAW-Datei unverändert sendet (siehe `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Minimale Thumbnail-Größe (px) |
 | `thumbnail_slider.max_px` | `400` | Maximale Thumbnail-Größe (px) |
 | `thumbnail_slider.default_px` | `168` | Standard-Thumbnail-Größe (px) |
@@ -1995,7 +1995,8 @@ Performance-Einstellungen der Datenbank.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -2006,6 +2007,7 @@ Performance-Einstellungen der Datenbank.
 | `cache_size_mb` | `128` | SQLite-Cache-Größe |
 | `wal_checkpoint_minutes` | `30` | Optional (nicht in der ausgelieferten Datei). Minuten zwischen den Hintergrund-WAL-Checkpoints des Viewers; `0` deaktiviert sie |
 | `slow_request_ms` | `1000` | Viewer-API-Anfragen protokollieren, die langsamer als dieser Wert sind (WARNING, `SLOW`-Marker); `0` deaktiviert |
+| `viewer_model_idle_minutes` | `30` | Minuten ohne Nutzung, nach denen der Viewer ein für Suche, Bildbeschreibungen, Kritiken oder das Motiv-Overlay geladenes Modell verwirft und dessen Speicher freigibt. Ein im Viewer gestarteter Scan verwirft die ungenutzten sofort. Die nächste Nutzung lädt das Modell erneut (einige Sekunden). `0` behält alle Modelle geladen, auch beim Start eines Scans. Bei mehreren `--workers` hält jeder Prozess eigene Modelle, und ein Scan gibt nur die des Prozesses frei, der ihn startet |
 
 Der periodische Checkpoint (`PRAGMA wal_checkpoint(TRUNCATE)`) hält die WAL-Datei bei langlaufenden Installationen klein; ein Checkpoint läuft auch beim sauberen Herunterfahren.
 

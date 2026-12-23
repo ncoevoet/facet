@@ -12,7 +12,7 @@ import { PhotoRelatedFilesComponent } from './photo-related-files.component';
 import { PhotoAlbumsComponent } from './photo-albums.component';
 import { TimelineFeedCache } from '../timeline/timeline-feed-cache.service';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
-import { Component, inject, signal, computed, effect, OnInit, HostListener, DestroyRef, ElementRef, viewChild, ChangeDetectionStrategy, Injector, afterNextRender } from '@angular/core';
+import { Component, inject, signal, computed, effect, linkedSignal, untracked, OnInit, HostListener, DestroyRef, ElementRef, viewChild, ChangeDetectionStrategy, Injector, afterNextRender } from '@angular/core';
 import { Location } from '@angular/common';
 import { ActivatedRoute, Router, NavigationStart, NavigationEnd } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
@@ -35,6 +35,9 @@ import { StalenessGuardFactory } from '../../core/services/staleness-guard.servi
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { PhotoDetailBase } from '../../shared/directives/photo-detail-base.directive';
 import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
+import { CanvasBox, PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
+import { RENDERED_THUMBNAIL_EDGE, STORED_THUMBNAIL_EDGE, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
+import type { DisplayedRendition } from '../gallery/synced-zoom.component';
 import { PhotoObjectLayerComponent } from './photo-object-layer.component';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { IsLensNamePipe } from '../../shared/pipes/is-lens-name.pipe';
@@ -317,7 +320,7 @@ function inDetectedSet(photo: Photo): boolean {
         }
         <!-- Image panel -->
         <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
@@ -336,7 +339,15 @@ function inDetectedSet(photo: Photo): boolean {
             (load)="onThumbnailState($event)" (error)="onThumbnailState($event, true)"
           />
           <img
-            [src]="fullImageUrl()"
+            [attr.src]="previewUrl()"
+            alt="" aria-hidden="true"
+            class="absolute inset-0 w-full h-full object-contain transition-opacity duration-300 pointer-events-none select-none"
+            [class.opacity-0]="!previewShown() || fullImageLoaded()"
+            [style.transform]="zoom.transform()"
+            (load)="onPreviewState($event)" (error)="onPreviewState($event, true)"
+          />
+          <img
+            [attr.src]="originalRequested() ? fullImageUrl() : null"
             alt="" aria-hidden="true"
             class="absolute inset-0 w-full h-full object-contain transition-opacity duration-300 pointer-events-none select-none"
             [class.opacity-0]="!fullImageLoaded()"
@@ -397,7 +408,7 @@ function inDetectedSet(photo: Photo): boolean {
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-40 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="sourceRendition().phase === 'loading'" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
             @if (readoutPreferences.visible()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
@@ -811,6 +822,114 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       next: index >= 0 && (index + 1 < photos.length || this.store.hasMore()),
     };
   });
+  // At fit the picture is the server's 1920 px render; the original is asked for only when it can be seen.
+  private readonly photoCanvas = viewChild('canvas', { read: ElementRef<HTMLElement> });
+  private readonly zoomPan = viewChild<ZoomPanDirective>('zoom');
+  private readonly canvasBox = signal<CanvasBox | null>(null, {
+    equal: (a, b) => a?.width === b?.width && a?.height === b?.height && a?.dpr === b?.dpr,
+  });
+  private readonly photoPath = computed(() => this.photo()?.path ?? null);
+  // Both latches belong to one photo: they clear when the path changes.
+  protected readonly originalRequested = linkedSignal({ source: this.photoPath, computation: () => false });
+  private readonly previewRequested = linkedSignal({ source: this.photoPath, computation: () => false });
+  protected readonly previewUrl = computed(() => {
+    const p = this.photo();
+    return p && this.previewRequested() ? thumbnailUrl(p.path, RENDERED_THUMBNAIL_EDGE, p.preview_revision) : null;
+  });
+  private readonly previewSize = linkedSignal<string | null, { width: number; height: number } | null>({
+    source: this.previewUrl, computation: () => null,
+  });
+  // A busy, slow or broken render answers 200 with the stored thumbnail, whose size is configurable.
+  protected readonly previewShown = computed(() => {
+    const size = this.previewSize();
+    const photo = this.photo();
+    if (!size || !photo) return null;
+    const stored = this.thumbnailRendition();
+    const storedEdge = Math.max(STORED_THUMBNAIL_EDGE, stored.width ?? 0, stored.height ?? 0);
+    const standIn = Math.max(size.width, size.height) <= storedEdge
+      && (Math.max(photo.image_width ?? 0, photo.image_height ?? 0) || Infinity) > storedEdge;
+    return standIn ? null : size;
+  });
+  protected override readonly displayedRendition = computed<DisplayedRendition>(() => {
+    if (this.fullImageLoaded()) return this.sourceRendition();
+    const preview = this.previewShown();
+    return preview ? { kind: 'preview', phase: 'ready', ...preview } : this.thumbnailRendition();
+  });
+  protected readonly picturePending = computed(() => !this.fullImageLoaded() && this.sourceRendition().phase !== 'failed'
+    && (this.originalRequested() || !this.previewShown()));
+
+  private readonly canvasEffect = effect(onCleanup => {
+    const element = this.photoCanvas()?.nativeElement;
+    if (!element) return;
+    const measure = () => this.canvasBox.set({ width: element.clientWidth, height: element.clientHeight, dpr: window.devicePixelRatio || 1 });
+    untracked(measure);
+    window.addEventListener('resize', measure);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    onCleanup(() => { window.removeEventListener('resize', measure); observer?.disconnect(); });
+  });
+
+  private readonly pictureRequestEffect = effect(() => {
+    const photo = this.photo();
+    const box = this.canvasBox();
+    if (!photo || !box) return;
+    untracked(() => {
+      if (this.originalRequested()) return;
+      if (needsOriginal(photo, box)) this.originalRequested.set(true);
+      else this.previewRequested.set(true);
+    });
+  });
+
+  // Tracks the scale only: right after a photo change it is still the previous photo's.
+  private readonly zoomRequestEffect = effect(() => {
+    if ((this.zoomPan()?.scale() ?? 1) > 1) untracked(() => this.originalRequested.set(true));
+  });
+
+  protected onPreviewState(event: Event, failed = false): void {
+    const img = this.currentImage(event, this.previewUrl() ?? '');
+    if (!img) return;
+    if (failed) this.originalRequested.set(true);
+    else if (img.complete && img.naturalWidth) this.previewSize.set({ width: img.naturalWidth, height: img.naturalHeight });
+  }
+
+  // The small thumbnail can load after the preview and show that the preview was only a stand-in.
+  private readonly previewCheckEffect = effect(() => {
+    const path = this.photoPath();
+    if (path && this.previewSize() && (!this.previewShown() || mayGainHdr(path))) untracked(() => this.originalRequested.set(true));
+  });
+
+  private readonly pictureReadyPath = computed(() => this.previewShown() || this.fullImageLoaded() ? this.photoPath() : null);
+
+  private readonly preloadEffect = effect(onCleanup => {
+    if (!this.pictureReadyPath()) return;
+    // The pause keeps a held arrow key from filling the server's render slots.
+    onCleanup(preloadInOrder(this.neighbourPreviewUrls(), 150));
+  });
+
+  /** Right's photo, then Left's. A stack or set that loads late changes the list, an edit of a photo does not. */
+  private readonly neighbourPreviewUrls = computed<string[]>(() => {
+    const box = this.canvasBox();
+    if (!box || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return [];
+    return [1, -1].flatMap(delta => {
+      const next = this.arrowNeighbour(delta);
+      // One that needs its original will not show its preview.
+      return !next || next === 'pending' || needsOriginal(next, box) ? []
+        : [thumbnailUrl(next.path, RENDERED_THUMBNAIL_EDGE, next.preview_revision)];
+    });
+  }, { equal: (a, b) => a.length === b.length && a.every((url, index) => url === b[index]) });
+
+  /** What navigateAdjacentPhoto opens for Left/Right, among the photos already loaded. */
+  private arrowNeighbour(delta: number): PreviewedPhoto | 'pending' | undefined {
+    const current = this.photo();
+    if (!current) return undefined;
+    if (this.timelineOrigin) return this.timeline?.adjacent(current.path, delta) ?? undefined;
+    const member = (this.store.collapseStacks() ? this.stackNavigator()?.neighbour(delta) : undefined) ?? this.setSibling(delta);
+    if (member) return member;
+    const photos = this.store.photos();
+    const index = photos.findIndex(photo => photo.path === this.collectionEntry()?.path);
+    return index < 0 ? undefined : photos[index + delta];
+  }
+
   protected stepCollectionPhoto(delta: number): void {
     if (!this.collectionNavigation().visible || this.destroyRef.destroyed || this.router.currentNavigation?.() || this.dialog.openDialogs.length) return;
     void this.navigateAdjacentPhoto(delta, true);
@@ -1292,7 +1411,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       const path = this.photo()?.path;
       const next = path ? this.timeline?.adjacent(path, delta) : null;
       if (next) await this.router.navigate(['/photo'], {
-        queryParams: { path: next }, state: { photoOrigin: 'timeline' }, replaceUrl: true,
+        queryParams: { path: next.path }, state: { photoOrigin: 'timeline' }, replaceUrl: true,
       });
       return;
     }
@@ -1325,27 +1444,30 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.photo.set(next);
   }
 
-  /**
-   * Steps to the neighbouring frame in the Set strip's order. False at the strip's
-   * ends or outside a set, so the arrows carry on through the collection; true while
-   * a grouped photo's set is still loading, so they cannot skip past it.
-   */
+  /** Steps to the neighbouring frame of the set. True while that set is still loading, so the arrows cannot skip past it. */
   private stepSetSibling(delta: number): boolean {
+    const next = this.setSibling(delta);
+    if (next && next !== 'pending') void this.openSetMember(next.path);
+    return !!next;
+  }
+
+  /**
+   * The neighbouring frame in the Set strip's order. None at the strip's ends or
+   * outside a set, so the arrows carry on through the collection.
+   */
+  private setSibling(delta: number): PhotoSetMember | 'pending' | undefined {
     const current = this.photo();
     // A folded stack owns Left/Right: past its ends they go to the collection, not into a set.
-    if (!current || (current.stack_id != null && this.store.collapseStacks())) return false;
+    if (!current || (current.stack_id != null && this.store.collapseStacks())) return undefined;
     // Once the gallery lists several frames of the set, their order owns the arrows, as it does
     // for expanded stacks: walking the strip as well would cycle between the two orders.
-    if (this.store.photos().filter(photo => sharesSet(photo, current)).length > 1) return false;
+    if (this.store.photos().filter(photo => sharesSet(photo, current)).length > 1) return undefined;
     const set = this.photoSet();
-    if (!set) return this.photoSetPending() && inDetectedSet(current);
-    if (!set.kind) return false;
+    if (!set) return this.photoSetPending() && inDetectedSet(current) ? 'pending' : undefined;
+    if (!set.kind) return undefined;
     const members = this.setStripMembers().filter(member => this.memberAllowed(member.path));
     const index = members.findIndex(member => member.path === current.path);
-    const next = index < 0 ? undefined : members[index + delta];
-    if (!next) return false;
-    void this.openSetMember(next.path);
-    return true;
+    return index < 0 ? undefined : members[index + delta];
   }
 
   protected async copyPhoto(path: string): Promise<void> {

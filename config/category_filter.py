@@ -175,6 +175,8 @@ class CategoryFilter:
             actual = photo_data.get(key)
             min_val = self.filters.get(f"{field}_min")
             max_val = self.filters.get(f"{field}_max")
+            if min_val is None and max_val is None:
+                continue
             # Coerce to float — SQLite can return strings for numeric columns,
             # and shutter speeds are fractional strings like '1/250'.
             num_actual = _to_float(actual)

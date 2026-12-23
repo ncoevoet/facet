@@ -2049,8 +2049,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     """
     from processing.scan_state import viewer_job_id
     job_id = viewer_job_id()
-    # Announce the first phase before the heavy imports: a viewer watching this scan
-    # otherwise shows no phase at all for the several seconds they take.
+    # Announce the first phase before the folders are listed and the heavy imports: a viewer
+    # watching this scan otherwise shows no phase at all for as long as they take.
     from processing.progress import emit_progress
     emit_progress('gather', force=True)
 
@@ -2058,8 +2058,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         lifecycle.progress(phase)
         emit_progress(phase, *values, **options)
 
-    # The lock is already held here. Revalidate BEFORE constructing Facet:
-    # its constructor initializes the schema and may load heavy models.
+    # The lock is already held here. Revalidate BEFORE the schema is prepared and
+    # Facet is built, which may load heavy models.
     retry_plan = None
     if args.retry_plan:
         from processing.scan_retry import read_retry_manifest, retry_plan_paths, RetryPlanError
@@ -2071,7 +2071,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             logger.error('%s', exc)
             raise SystemExit(USAGE_EXIT_CODE) from exc
 
-    from processing.scorer import Facet, process_single_photo
+    from processing.scan_state import filter_unscanned_paths
     from processing.stage_timing import PhaseLedger
     from config import ScoringConfig
 
@@ -2088,23 +2088,33 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     config_mode = pre_config.get_processing_settings().get('mode', 'auto')
     config_single_pass = config_mode == 'single-pass' and not args.single_pass_name
     single_pass = args.single_pass or config_single_pass
-    # A TOPIQ profile has no aesthetic head for single-pass to score with, so a
-    # requested single-pass scan falls back to multi-pass. --pass NAME and
-    # --dry-run are left alone: they never reach the scan loop's mode choice.
-    if single_pass and not (args.single_pass_name or args.dry_run):
-        single_pass = _resolve_single_pass(single_pass, pre_config.get_model_for_task('aesthetic'))
 
-    # Full mode - initialize with GPU models for photo processing
-    # Multi-pass mode skips eager loading of heavy GPU models (CLIP, SAMP-Net)
-    # since multi-pass loads its own models per pass via ModelManager
-    use_multi_pass = not (args.dry_run or single_pass)
-    scorer = Facet(db_path=args.db, config_path=args.config, multi_pass=use_multi_pass)
-    _log_scan_db_destination(scorer.db_path)
-    _warn_face_model_mismatch(scorer.db_path, scorer.config)
+    config = ScoringConfig(args.config)
+    init_database(args.db)
+    _log_scan_db_destination(args.db)
+    _warn_face_model_mismatch(args.db, config)
 
-    # Initialise plugin manager for scoring events
-    from plugins import init_global_plugin_manager
-    init_global_plugin_manager(config=scorer.config.config)
+    def build_scorer():
+        """Build the scorer, which loads PyTorch and the models' packages. A rescan that finds nothing to do never calls it."""
+        nonlocal single_pass
+        from plugins import init_global_plugin_manager
+        from processing.scorer import Facet
+
+        # A TOPIQ profile has no aesthetic head for single-pass to score with, so a
+        # requested single-pass scan falls back to multi-pass. --pass NAME and
+        # --dry-run are left alone: they never reach the scan loop's mode choice.
+        if single_pass and not (args.single_pass_name or args.dry_run):
+            single_pass = _resolve_single_pass(single_pass, pre_config.get_model_for_task('aesthetic'))
+
+        # Full mode - initialize with GPU models for photo processing
+        # Multi-pass mode skips eager loading of heavy GPU models (CLIP, SAMP-Net)
+        # since multi-pass loads its own models per pass via ModelManager
+        use_multi_pass = not (args.dry_run or single_pass)
+        scorer = Facet(db_path=args.db, config=config, multi_pass=use_multi_pass)
+
+        # Initialise plugin manager for scoring events
+        init_global_plugin_manager(config=config.config)
+        return scorer
 
     # 1. Gather files recursively from subfolders (or single files)
     if retry_plan is not None:
@@ -2112,7 +2122,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
         doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
         all_files, dead_roots, doubtful = _gather_scan_files(
-            args.photo_paths, scorer.config.get_scanning_settings())
+            args.photo_paths, config.get_scanning_settings())
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
@@ -2144,8 +2154,8 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             _resolved_cache[path] = cached
         return cached
 
-    must_resolve = doubtful | scorer.filter_unscanned_paths(
-        s for s in map(str, all_files) if s not in doubtful)
+    must_resolve = doubtful | filter_unscanned_paths(
+        args.db, (s for s in map(str, all_files) if s not in doubtful))
     vouched_raws = _raws_beside_known_jpegs(all_files, must_resolve, doubtful)
     must_resolve -= vouched_raws
     deduplicated = {}
@@ -2190,10 +2200,10 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             from processing.scan_state import filter_paths_scanned_since
             unscanned = filter_paths_scanned_since(
                 args.db, unscanned, resumed_run['started_at'],
-                scorer.config.version_hash,
+                config.version_hash,
             )
     else:
-        unscanned = scorer.filter_unscanned_paths(_resolved(f) for f in all_files)
+        unscanned = filter_unscanned_paths(args.db, (_resolved(f) for f in all_files))
 
     # Filter the list to only include new or un-scanned files
     from processing.watcher import read_deferred_watch_paths
@@ -2220,7 +2230,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # set by hand -- so warn instead of silently leaving the library double-counted.
     if raw_paired_files:
         raw_paired_resolved = {_resolved(f) for f in raw_paired_files}
-        raw_paired_unscanned = scorer.filter_unscanned_paths(raw_paired_resolved)
+        raw_paired_unscanned = filter_unscanned_paths(args.db, raw_paired_resolved)
         raw_paired_already_rowed = len(raw_paired_resolved) - len(raw_paired_unscanned)
         if raw_paired_already_rowed:
             logger.warning(
@@ -2260,12 +2270,15 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     if not todo_list:
         logger.info("No new files to process.")
-        if not _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+        if not _finish_earlier_scan(args, build_scorer, lifecycle, recorded_args, ledger, report_progress):
             emit_progress('done', extra={'saved': 0}, force=True)
         return True
 
+    scorer = build_scorer()
+
     # Dry-run mode - score sample photos without saving to database
     if args.dry_run:
+        from processing.scorer import process_single_photo
         sample_count = min(args.dry_run_count, len(todo_list))
         sample_files = todo_list[:sample_count]
         logger.info("=" * 80)
@@ -2576,7 +2589,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     if saved_nothing:
         # A photo that fails every time is new to every scan: without this, the
         # library-wide steps an earlier scan left undone would never run.
-        if _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+        if _finish_earlier_scan(args, lambda: scorer, lifecycle, recorded_args, ledger, report_progress):
             _record_outcome(lifecycle, 'completed')
             lifecycle.attach(None)  # The exit code below is this scan's, not the outcome of the steps.
         exit(SAVED_NOTHING_EXIT_CODE)
@@ -2598,11 +2611,13 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     return _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, report_progress, done_extra)
 
 
-def _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_progress):
+def _finish_earlier_scan(args, build_scorer, lifecycle, recorded_args, ledger, report_progress):
     """Run the library-wide steps an earlier scan left undone; True when they ran.
 
     For a scan that has nothing of its own to finish: no new files, or none it could save.
     The steps get their own ``post-scan`` row, which ``lifecycle`` then follows.
+    ``build_scorer()`` returns the scorer they need; it is called only when they run, and
+    before that row exists: a scorer that fails to load is no attempt at the steps.
     """
     from processing.scan_state import POST_SCAN_MODE, ScanRun, unfinished_post_scan_run, viewer_job_id
     if args.dry_run or 'finalization' in recorded_args:
@@ -2623,6 +2638,7 @@ def _finish_earlier_scan(args, scorer, lifecycle, recorded_args, ledger, report_
         return False
     logger.info("Scan run #%d stopped in '%s' before its library-wide steps were done; running them now.",
                 unfinished['id'], unfinished['job_phase'])
+    scorer = build_scorer()
     if current:
         lifecycle.finish('failed')
     # The viewer looks a job up by its id, so only one row may carry it.
@@ -3151,6 +3167,9 @@ def main():
         if args.cull_min_keep < 1:
             parser.error("--cull-min-keep must be at least 1")
 
+    if args.watch_poll < 0:
+        parser.error("--watch-poll must be at least 0")
+
     # Whole-library rewriters take the cross-process lock before any work, so
     # a conflict costs nothing. --upgrade-db is deliberately absent: it runs
     # the locked jobs below as subprocesses and would deadlock every one. Its
@@ -3383,7 +3402,7 @@ def main():
         report_dedup_thresholds(args.db or DEFAULT_DB_PATH, config_path=args.config, labels_path=labels)
         exit()
 
-    # Import scorer (deferred to avoid loading heavy modules for --help)
+    # Import scorer (deferred: --help does not need it)
     from processing.scorer import Facet, process_bursts
 
     # Compute recommendations mode (lightweight - no GPU needed)
@@ -4871,6 +4890,21 @@ def main():
             logger.error("--watch needs at least one photo path to watch")
             exit(ERROR_EXIT_CODE)
         from processing.watcher import run_watch_loop
+        scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
+
+        def list_photos(folders):
+            # Read again each time, as every scan does: what a scan skips may have changed.
+            nonlocal scanning_settings
+            try:
+                scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
+            except (OSError, ValueError) as error:
+                logger.warning("Listing the folders with the last scanning settings: %s", error)
+            return _gather_scan_files(folders, scanning_settings)
+
+        def library_job():
+            holder = library_job_holder(args.db)
+            return library_job_conflict_message(holder) if holder else None
+
         # Giving up after consecutive failures is a fault, not a clean stop:
         # supervisors (and --watch's own restart story) need a non-zero exit.
         watch_ok = run_watch_loop(
@@ -4882,6 +4916,9 @@ def main():
             # --force re-scores every file under the watched roots, so it runs
             # once at startup; each later change scan stays incremental.
             initial_scan_args=['--force'] if args.force else None,
+            list_photos=list_photos,
+            poll_seconds=args.watch_poll,
+            library_job=library_job,
         )
         exit(SUCCESS_EXIT_CODE if watch_ok else ERROR_EXIT_CODE)
 

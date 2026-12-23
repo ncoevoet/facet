@@ -17,7 +17,7 @@ from api.auth import CurrentUser, require_authenticated, require_edition
 from api.database import get_db
 from api.db_helpers import (
     get_visibility_clause, is_unnamed, person_unnamed_clause, person_visibility_exists,
-    retry_on_locked)
+    folder_filter_clause, retry_on_locked)
 from api.models.culling import (
     FaceReviewResponse, PossibleFacesResponse, FaceReviewFeedbackRequest,
     FaceReviewUndoRequest, FaceReviewFeedbackResponse)
@@ -71,10 +71,10 @@ def _candidate_filter(person_id: int, scope: str, user_id, path_prefix: Optional
     if scope != "unassigned":
         from_sql += " LEFT JOIN persons pe ON pe.id = f.person_id"
         clauses.append(f"(pe.id IS NULL OR {person_not_hidden_clause('pe')})")
-    if path_prefix:
-        norm = path_prefix.replace('\\', '/').rstrip('/') + '/'
-        clauses.append("REPLACE(f.photo_path, '\\', '/') LIKE ? ESCAPE '\\'")
-        params.append(norm.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%')
+    folder_sql, folder_params = folder_filter_clause(path_prefix, 'f.photo_path')
+    if folder_sql:
+        clauses.append(folder_sql)
+        params.extend(folder_params)
     vis_sql, vis_params = get_visibility_clause(user_id, 'ph')
     if date_from or date_to or vis_sql != '1=1':
         from_sql += " JOIN photos ph ON ph.path = f.photo_path"

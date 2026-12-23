@@ -36,7 +36,7 @@ Developers: `cd client && npm run gen:api` regenerates the client types in `clie
 | `GET /api/photo/ai_edits?path=` | `{edit_of, edits}`: the original the photo was made from (when it is an AI edit) and its own scanned, visible edits, by revision. `GET /api/photo` and the gallery rows carry `ai_edit_of` (the original's path) on an edit |
 | `GET /api/photo/albums?path=` | The albums that contain one photo, as `[{id, name, is_smart}]` (manual and smart), limited to albums the caller may open (on a multi-user or password-protected install, only the caller's own). `401` without a login, `404` for a share token or a photo the caller cannot see, `503` if the database cannot be read |
 | `GET /api/photo/histogram?path=&bins=` | Draw-ready luminance + R/G/B bins from the full-resolution image at scan time; `bins` ∈ 32/64/128/256, default 64. All channels share one global max. `r`/`g`/`b` are `null` for rows stored before the per-channel format; `404` when the row has no histogram |
-| `GET /api/type_counts?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=` | Photo counts per type for the sidebar chips (`hide_*` fallback applies) |
+| `GET /api/type_counts?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Photo counts per type for the sidebar chips (`hide_*` fallback applies). `path_prefix` counts one folder and its subfolders |
 | `GET /api/similar_photos/{path}` | Similar photos (modes: `visual`, `color`, `person`). Errors: `422` for `limit` outside 1–500, negative `offset`, or `min_similarity` outside 0–1 |
 | `GET /api/search?q=&limit=&threshold=&scope=` | Semantic text-to-image search; `scope=text` = OCR/caption text only. Omitted `threshold` uses the active encoder's `models.*.search_threshold_percent` (`/api/config`'s `search_threshold_default`); an explicit value, including `0.0`, overrides it. Only used when an embedding search runs (`scope != 'text'`) |
 | `GET /api/critique?path=&mode=&lang=` | AI critique (rule-based, or with `mode=vlm` plus the cached VLM critique). Read-only: never generates, translates or writes; `vlm_available` says whether `POST /api/critique/vlm` can produce one for this caller |
@@ -61,21 +61,21 @@ Developers: `cd client && npm run gen:api` regenerates the client types in `clie
 | `GET /thumbnail` | Photo thumbnail. A `size` above 640 renders from the original at up to 1920 px (never upscaled). Falls back to the stored thumbnail when the original is unavailable, the render does not start within 5 s, or the decode is all black. Sent `Cache-Control: private, no-cache, must-revalidate` with `Vary: Authorization, Cookie` and an ETag (revalidated, `304`) |
 | `GET /face_thumbnail/{id}` | Face crop thumbnail. Same private, revalidated cache contract as `/thumbnail` |
 | `GET /person_thumbnail/{id}` | Person representative thumbnail. Same private, revalidated cache contract as `/thumbnail` |
-| `GET /image` | Full-resolution image. Native JPEG, PNG, GIF, WebP, BMP and AVIF are sent as original bytes. JPEG XL is sent as `.jxl` only if the Accept header lists `image/jxl`, else as JPEG. Same private, revalidated cache contract as `/thumbnail`; a JPEG XL source also varies on `Accept` |
+| `GET /image` | Full-resolution image. Native JPEG, PNG, GIF, WebP, BMP and AVIF are sent as original bytes. A RAW is sent as the camera's stored JPEG, unchanged and with its metadata, when that JPEG passes [`preview_min_sensor_ratio`](CONFIGURATION.md#raw-decode) and a browser shows it like the converted picture; any other RAW is converted to JPEG. JPEG XL is sent as `.jxl` only if the Accept header lists `image/jxl`, else as JPEG. Same private, revalidated cache contract as `/thumbnail`; a JPEG XL source also varies on `Accept` |
 
 ## Filter Options
 
 | Endpoint | Description |
 |----------|-------------|
-| `GET /api/filter_options/cameras` | Camera models with counts |
-| `GET /api/filter_options/lenses` | Lens models with counts |
-| `GET /api/filter_options/tags` | Tags with counts |
-| `GET /api/filter_options/persons` | Persons with counts |
-| `GET /api/filter_options/patterns` | Composition patterns |
+| `GET /api/filter_options/cameras` | Camera models with counts. Optional `path_prefix` counts one folder and its subfolders |
+| `GET /api/filter_options/lenses` | Lens models with counts. Optional `path_prefix` counts one folder and its subfolders |
+| `GET /api/filter_options/tags` | Tags with counts. Optional `path_prefix` counts one folder and its subfolders |
+| `GET /api/filter_options/persons` | Persons with counts. With the optional `path_prefix` the number is the count in that folder and its subfolders; `min_photos_for_person` still applies to the library count, and a person forced with `ids` can show 0 |
+| `GET /api/filter_options/patterns` | Composition patterns. Optional `path_prefix` counts one folder and its subfolders |
 | `GET /api/filter_options/categories` | Categories with counts |
 | `GET /api/filter_options/apertures` | Distinct f-stop values with counts |
 | `GET /api/filter_options/focal_lengths` | Distinct focal lengths with counts |
-| `GET /api/filter_options/colors` | Color temperature and hue-bucket facets with counts |
+| `GET /api/filter_options/colors` | Color temperature and hue-bucket facets with counts. Optional `path_prefix` counts one folder and its subfolders |
 | `GET /api/filter_options/metric_ranges` | Observed min/max and histogram per numeric metric (for slider bounds) |
 
 `cameras`, `lenses`, `tags`, `persons`, `patterns`, `categories` and `narrative_moments` accept an optional `query` (up to 100 characters): a literal, case-insensitive substring that narrows the list in SQL before the dropdown limit, so a filtered read always runs live instead of coming from the stats cache. `/persons` also takes `ids`, a comma list of at most 200 positive person IDs that are always included; anything else in `ids` answers 422.

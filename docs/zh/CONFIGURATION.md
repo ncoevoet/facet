@@ -859,7 +859,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 |---------|---------|-------------|
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
-| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，`/image` 才会使用它而不去马赛克 |
+| `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
 | `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
@@ -882,7 +882,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 `sequence_kind` 为 `bracket` 或 `hdr_panorama` 的照片在显示时既没有相机预览，也没有 `bright` 增益。这两项都会压缩你在包围曝光中要判断的高光。普通的 `panorama` 不受影响。
 
 适用范围：
-- `/image`（详情视图、比较放大镜、选片放大镜），即时渲染。
+- `/image`（放大后的详情视图、比较放大镜、选片放大镜）和 `/thumbnail?size=1920`（适应窗口的详情视图），即时渲染。
 - 照片库图块和比较网格，在 `--refresh-thumbnails` 之后。
 - `type=original` 的 `GET /api/download`。
 
@@ -904,7 +904,7 @@ LibRaw 的自动亮度会逐帧自适应，所以一组包围曝光的每一帧�
 - **重新扫描**会改写缩略图和直方图，并且总是标记为 `1`。
 - **`--refresh-thumbnails`** 会改写 RAW 缩略图，并按当前的 `sequence_kind` 标记为 `1` 或 `2`。它会重建每一行，因此在改动 `bright` 或跑完 `--detect-sequences` 之后请再运行一次。
 
-详情视图（`/image`）始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
+详情视图始终是最新的；照片库网格只有在上述两种途径之一之后才会改变。
 
 照片库会显示一条可关闭的横幅，统计仍停留在旧渲染上的照片数。它最多可能滞后一小时；`python database.py --refresh-stats` 会立即更新它。
 
@@ -1286,7 +1286,7 @@ InsightFace 人脸检测设置。
 | `min_face_size` | `20` | 最小人脸尺寸（像素）（仅 InsightFace） |
 | `blink_ear_threshold` | `0.28` | 用于闭眼检测的眼睛纵横比 |
 | `min_faces_for_group` | `4` | 判定为合影所需的最少人脸数（在 `--recompute-average` 时重新计算） |
-| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 5MB，仅供参考 |
+| `enable_3d_landmarks` | `false` | 可选（随附文件中没有）。加载 InsightFace 的 `landmark_3d_68` 以提取头部姿态（偏航/俯仰/翻滚）；约 144 MB，仅供参考 |
 | `eyes_closed_max` | `4.0` | 睁眼评分（0–10），低于或等于此值时选片暗房会标记眨眼（人脸圈、睁眼滑块） |
 | `poor_expression_min` | `4.0` | 微笑/表情评分（0–10），低于此值时暗房会标记表情欠佳 |
 | `blendshapes.enabled` | `true` | 安装了 MediaPipe 时，用其混合形状得到 `eyes_open_score` / `smile_score`，否则使用关键点几何 |
@@ -1666,7 +1666,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `tags_per_photo` | `4` | 卡片上显示的标签数 |
 | `card_width_px` | `168` | 卡片宽度 |
 | `image_width_px` | `160` | 图像宽度 |
-| `image_jpeg_quality` | `96` | `/api/download` 和 `/api/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100） |
+| `image_jpeg_quality` | `96` | `/api/download` 和 `/image` 中 RAW/HEIF 转换的 JPEG 质量（1–100）。当 `/image` 原样发送 RAW 文件的相机预览图时不适用（见 `preview_min_sensor_ratio`） |
 | `thumbnail_slider.min_px` | `120` | 缩略图最小尺寸（像素） |
 | `thumbnail_slider.max_px` | `400` | 缩略图最大尺寸（像素） |
 | `thumbnail_slider.default_px` | `168` | 缩略图默认尺寸（像素） |
@@ -1980,7 +1980,8 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1991,6 +1992,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 | `cache_size_mb` | `128` | SQLite 缓存大小 |
 | `wal_checkpoint_minutes` | `30` | 可选（随附文件中没有）。查看器后台 WAL 检查点之间的间隔（分钟）；`0` 表示禁用 |
 | `slow_request_ms` | `1000` | 查看器 API 请求耗时超过这么多毫秒时记入日志（WARNING 级别，带 `SLOW` 标记）；`0` 表示禁用 |
+| `viewer_model_idle_minutes` | `30` | 查看器为搜索、图片说明、点评或主体叠加层加载的模型，闲置超过这么多分钟后即被卸载并释放内存。从查看器启动扫描时，会立即卸载未在使用的模型。下次使用时重新加载（几秒钟）。`0` 表示始终保留所有模型，启动扫描时也不例外。使用多个 `--workers` 时，每个进程各有自己的模型，扫描只会释放启动它的那个进程的模型 |
 
 周期性检查点（`PRAGMA wal_checkpoint(TRUNCATE)`）可让长期运行的安装保持较小的 WAL 文件；正常关闭时也会执行一次检查点。
 

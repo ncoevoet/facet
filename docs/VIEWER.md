@@ -399,7 +399,7 @@ On phones, the photo filename has its own full-width row, up to two lines. Very 
 
 When a comparison image is zoomed in, a small overview shows the whole photo with a red box marking the visible region. The box follows panning and zooming, including linked panes, and disappears at Fit.
 
-Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
+Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit the page shows a render of up to 1920 px; the full-size image loads when you zoom in, or at once on a screen that has room for more pixels and for a GIF, WebP or AVIF, which can be animated. On an HDR screen, the full-size image of a JPEG replaces the render as soon as it has loaded. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
 
 Enlarged inspection reserves touch drags for panning; Fit restores normal page scrolling. Pan bounds follow the fitted image in each direction, so every edge is reachable at high magnification and zooming out keeps the image within bounds. Long captions and person names wrap within the inspector.
 
@@ -912,7 +912,7 @@ Browse by directory at `/folders`.
 
 The filter sidebar's **Folder** section has **Choose folder…**, a picker that walks the tree. Applying it restricts the gallery to that folder **and its subfolders**. It shows as a chip, combines with other filters, survives a reload (`path_prefix` URL parameter) and saves into smart albums.
 
-It narrows the photo grid only. Sidebar dropdowns, type counts, statistics, timeline, map and search stay library-wide.
+It narrows the photo grid, the type counts and the camera, lens, tag, person, composition pattern and colour lists of the sidebar, which then show what the folder holds. List numbers count all photos of the folder, before the hide toggles, as the library numbers do; type counts follow the hide toggles. A person is offered when you can see enough of their photos in the whole library (`min_photos_for_person`) and at least one is in the folder. Statistics, timeline, map, search and sliders stay library-wide.
 
 ## GPS Filter Dialog
 
@@ -1414,7 +1414,7 @@ python facet.py /photos --watch
 curl -T photo.jpg -u phone:'…a-long-random-shared-secret…' http://<host>:5000/dav/photo.jpg
 ```
 
-`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after.
+`201 Created` (or `204 No Content` when overwriting) means the file reached the inbox; `--watch` scores it shortly after. Without `watchdog`, as in the Docker image, or with the viewer on another machine, `--watch` finds it at its next listing of the folders, within 10 minutes ([`--watch-poll`](COMMANDS.md#scanning)).
 
 ## Configuration
 
@@ -1555,7 +1555,7 @@ The HTTP API reference is in [API.md](API.md). Interactive docs are served at `/
 
 Facet scans JPEG XL (`.jxl`) with the core `imagecodecs` dependency, included in standard installs and Docker. No extra package is needed; scans skip `.jxl` only if that codec is unavailable.
 
-- **Viewing.** Browsers that accept `image/jxl` get the original file; others get a JPEG. Gallery thumbnails are JPEGs.
+- **Viewing.** For the full-size image, browsers that accept `image/jxl` get the original file; others get a JPEG. Gallery thumbnails and the fitted picture of the photo page are JPEGs.
 - **Metadata.** Originals stay `.jxl`. Review edits go to sidecars, not into the file.
 - **Animations.** Only the first frame is used.
 - **Color.** A JXL that reconstructs a JPEG keeps its ICC profile and previews are converted to sRGB. For native JXL, the embedded color profile is not available, so scores and previews of wide-gamut or HDR files may not be color-accurate. Original downloads keep their bit depth and profile.

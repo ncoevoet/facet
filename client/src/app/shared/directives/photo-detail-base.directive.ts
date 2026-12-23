@@ -132,7 +132,7 @@ export abstract class PhotoDetailBase {
     this.thumbnailRendition.set(failed ? { kind: 'thumbnail', phase: 'failed' } : { kind: 'thumbnail', phase: 'ready', width: img.naturalWidth, height: img.naturalHeight });
   }
 
-  private currentImage(event: Event, expected: string): HTMLImageElement | null {
+  protected currentImage(event: Event, expected: string): HTMLImageElement | null {
     const img = event.target;
     return this.imageOwner === this.editionAuth.identity() && expected && img instanceof HTMLImageElement && (img.currentSrc || img.src) === new URL(expected, document.baseURI).href ? img : null;
   }

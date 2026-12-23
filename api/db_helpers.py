@@ -40,7 +40,7 @@ from db.connection import select_in_chunks
 from db.file_state import on_disk_sql, path_on_disk_sql
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
-from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
+from db.manual_tags import TAG_SEPARATOR, escape_like, normalize_manual_tag, ManualTagError
 from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
 from utils.panorama import KINDS as PANORAMA_KINDS
@@ -562,6 +562,20 @@ def album_filter_clause(album_id, table_alias='photos'):
     )
 
 
+def folder_filter_clause(path_prefix, path_col='photos.path'):
+    """WHERE fragment restricting rows to a folder and its subfolders.
+
+    Returns ``(sql, params)``, and ``('', [])`` without a folder: a caller adds
+    no clause then, so whole-library caches still answer. ``path_col`` is the
+    column holding the path. Separators are normalised to ``/`` on both sides
+    and the folder is a literal prefix ending at a separator.
+    """
+    if not path_prefix:
+        return '', []
+    norm = path_prefix.replace('\\', '/').rstrip('/') + '/'
+    return f"REPLACE({path_col}, '\\', '/') LIKE ? ESCAPE '\\'", [escape_like(norm) + '%']
+
+
 def time_window_clauses(date_from=None, date_to=None, column='date_taken'):
     """WHERE clauses bounding ``date_taken`` to an EXIF capture-time window.
 
@@ -697,8 +711,8 @@ PHOTO_OPTIONAL_COLS = [
 # A correlated primary-key lookup rather than a LEFT JOIN because every caller
 # of build_photo_select_columns brings its own FROM clause -- from a bare
 # `photos` to a three-way join -- and adding the join to each by hand is how the
-# feeds drift apart. It reads NOT from `photos`: the detector clears and
-# rewrites those columns on every run, so a correction lives only here.
+# feeds drift apart. It reads NOT from `photos`: the detector makes those
+# columns match its own result on every run, so a correction lives only here.
 SEQUENCE_OVERRIDE_SELECT = (
     "(SELECT COALESCE(o.sequence_kind, 'suppressed') FROM photo_sequence_overrides o "
     "WHERE o.photo_path = photos.path) AS sequence_override"

@@ -78,10 +78,10 @@ def _refresh(path, user):
                 width, height = metrics.size
             finally:
                 metrics.close()
-            image = load_viewer_image(disk, before[2], max_edge=640)
-        else:
-            # Upright full frame: JPEG draft dimensions must not be stored.
-            image = load_viewer_image(disk, before[2])
+        # No max_edge: a draft decode gives neither the dimensions to store nor
+        # the thumbnail a scan stores.
+        image = load_viewer_image(disk, before[2])
+        if Path(disk).suffix.lower() not in RAW_EXTENSIONS:
             width, height = image.size
         try:
             thumbnail = generate_photo_thumbnail(image)

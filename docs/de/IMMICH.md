@@ -108,7 +108,7 @@ Es wird keine Datei auf der Festplatte dupliziert.
 
 > **Warnung:** Hängen Sie einen Ordner, den ein anderes Werkzeug synchronisiert (Syncthing, icloudpd, Lightroom), im Facet-Container schreibgeschützt ein. Facet kann XMP-Sidecars neben die Fotos schreiben, und ein dort geschriebener Sidecar verbreitet sich auf jede Maschine, die den Ordner synchronisiert.
 
-Sie können auch wie gewohnt nach Immich hochladen (mobiles Backup, Web-Uploader) und Facet auf Immichs Upload-Verzeichnis richten. Nur die Präfixe ändern sich. Führen Sie den Facet-Scan nach Uploads erneut aus oder verwenden Sie `--watch`.
+Sie können auch wie gewohnt nach Immich hochladen (mobiles Backup, Web-Uploader) und Facet auf Immichs Upload-Verzeichnis richten. Nur die Präfixe ändern sich. Führen Sie den Facet-Scan nach Uploads erneut aus oder verwenden Sie `--watch`: Fotos, die ein anderer Rechner geschrieben hat, findet es innerhalb von 10 Minuten (`--watch-poll`).
 
 ## Schritt 2 — einen API-Schlüssel erstellen
 

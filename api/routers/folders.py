@@ -11,7 +11,7 @@ from db.preview_versions import attach_preview_versions_async
 from api.auth import CurrentUser, get_optional_user
 from api.database import get_async_db
 from api.db_helpers import (
-    get_on_disk_visibility_clause, get_photos_from_clause,
+    folder_filter_clause, get_on_disk_visibility_clause, get_photos_from_clause,
     hide_toggle_params, hide_clauses_from_toggles,
 )
 from api.models.scan import FoldersResponse
@@ -53,10 +53,10 @@ async def api_folders(
 
             # If prefix is given, filter to paths under that directory
             # Use REPLACE to normalize backslashes in SQL for LIKE matching
-            if norm_prefix:
-                escaped = norm_prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
-                where_clauses.append("REPLACE(photos.path, '\\', '/') LIKE ? ESCAPE '\\'")
-                sql_params.append(escaped + '%')
+            folder_sql, folder_params = folder_filter_clause(norm_prefix)
+            if folder_sql:
+                where_clauses.append(folder_sql)
+                sql_params.extend(folder_params)
 
             where_str = " WHERE " + " AND ".join(where_clauses)
 

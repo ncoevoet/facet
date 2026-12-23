@@ -102,15 +102,24 @@ _FULL_IMAGE_CACHE_SIZE = 5
 
 @lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
 def _convert_raw_cached(file_path: str, mtime: float, quality: int = 96,
-                        sequence_kind: Optional[str] = None, revision: Optional[str] = None) -> bytes:
+                        sequence_kind: Optional[str] = None, revision: Optional[str] = None,
+                        camera_bytes: bool = False) -> bytes:
     """Convert a RAW file to JPEG bytes, cached by path+mtime+quality+sequence kind.
 
     The sequence kind is part of the key because it selects the rendering: a
     frame relabelled as a bracket by a later detection pass must not keep
     serving the camera-preview render cached before it.
-    """
-    from api.raw_processing import convert_raw_to_jpeg
 
+    ``camera_bytes`` allows the camera's stored JPEG unchanged, metadata
+    included, and is part of the key: a share link's answer is never one
+    cached for the library's own users.
+    """
+    from api.raw_processing import convert_raw_to_jpeg, stored_preview_jpeg
+
+    if camera_bytes:
+        stored = stored_preview_jpeg(file_path, sequence_kind)
+        if stored is not None:
+            return stored
     return convert_raw_to_jpeg(file_path, quality, sequence_kind)
 
 
@@ -516,7 +525,10 @@ def image(
     fallback: str = Query(""),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Serve full-size image file (RAW/HEIF converted to JPEG for the browser).
+    """Serve full-size image file (HEIF and most RAW converted to JPEG for the browser).
+
+    A RAW whose stored camera JPEG looks the same in a browser is answered with
+    that JPEG unchanged, metadata included.
 
     With ``fallback=thumbnail`` the stored thumbnail is returned instead of a
     404/500 when the original is unavailable (e.g. an offline volume) or fails to
@@ -533,10 +545,10 @@ def image(
             f"SELECT path, sequence_kind, preview_revision FROM photos WHERE path = ? AND {vis_sql}",
             [path, *vis_params],
         ).fetchone()
-    return _image_response(request, path, fallback, row)
+    return _image_response(request, path, fallback, row, camera_bytes=True)
 
 
-def _image_response(request: Request, path: str, fallback: str, row):
+def _image_response(request: Request, path: str, fallback: str, row, *, camera_bytes: bool = False):
     if not row:
         return Response(content="Not found", status_code=404)
 
@@ -550,12 +562,13 @@ def _image_response(request: Request, path: str, fallback: str, row):
             return _stored_thumbnail_response(path, request, vary_accept=is_jxl)
         return Response(content="Not found", status_code=404)
 
-    # Convert RAW files to JPEG for browser display (cached to avoid repeated conversion)
+    # RAW: the camera's JPEG or a conversion (cached to avoid repeated conversion)
     if Path(real_disk).suffix.lower() in RAW_EXTENSIONS:
         try:
             mtime = os.path.getmtime(real_disk)
             quality = _get_image_jpeg_quality()
-            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'], row['preview_revision'])
+            jpeg_bytes = _convert_raw_cached(real_disk, mtime, quality, row['sequence_kind'],
+                                             row['preview_revision'], camera_bytes)
             return _cached_image_response(jpeg_bytes, request)
         except (OSError, ValueError, RuntimeError):
             logger.exception("Failed to convert RAW file: %s", real_disk)

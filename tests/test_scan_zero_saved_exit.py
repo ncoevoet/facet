@@ -12,20 +12,16 @@ import pytest
 from PIL import Image
 
 import facet
-from config import ScoringConfig
 from utils.exit_codes import SCAN_DID_NOT_RUN_EXIT_CODE
+from db import get_connection
 from db.schema import init_database
 
 
 class _FakeFacet:
-    def __init__(self, db_path=None, config_path=None, multi_pass=False):
+    def __init__(self, db_path=None, config=None, multi_pass=False):
         self.db_path = db_path
-        self.config = ScoringConfig(config_path)
+        self.config = config
         self.model_manager = None
-        self.already_scanned = False
-
-    def filter_unscanned_paths(self, paths):
-        return set() if self.already_scanned else set(paths)
 
     def preflight_models(self):
         pass
@@ -55,13 +51,13 @@ def _run(tmp_path, monkeypatch, processor, already_scanned=False, extra_args=(),
     if photo_dir_exists:
         photo_dir.mkdir()
         Image.new("RGB", (8, 8), (120, 120, 120)).save(photo_dir / "a.jpg", "JPEG")
+    if already_scanned:
+        with get_connection(db_path) as conn:
+            conn.execute("INSERT INTO photos (path, filename) VALUES (?, 'a.jpg')",
+                         (str((photo_dir / "a.jpg").resolve()),))
+            conn.commit()
 
-    class Facet(_FakeFacet):
-        def __init__(self, *a, **k):
-            super().__init__(*a, **k)
-            self.already_scanned = already_scanned
-
-    monkeypatch.setattr("processing.scorer.Facet", Facet)
+    monkeypatch.setattr("processing.scorer.Facet", _FakeFacet)
     monkeypatch.setattr("processing.multi_pass.ChunkedMultiPassProcessor", processor)
     monkeypatch.setattr("models.model_manager.ModelManager",
                         lambda *a, **k: SimpleNamespace(text_encoder_name=text_encoder))

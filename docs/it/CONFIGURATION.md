@@ -863,7 +863,7 @@ Come i file RAW vengono trasformati in pixel. Facet usa due profili:
 |---------------|-------------|-------------|
 | `bright` | `1.62` | Guadagno di esposizione fisso per ogni demosaicizzazione (`1.0` = il livello proprio di LibRaw; `1.62` ≈ il +0,7 EV di darktable) |
 | `prefer_embedded_preview` | `true` | Mostra l'anteprima della fotocamera quando c'è; `false` demosaicizza tutto (più lento, senza la curva tonale della fotocamera) |
-| `preview_min_sensor_ratio` | `0.5` | Quota del sensore che un'anteprima deve coprire perché `/image` la usi invece di demosaicizzare |
+| `preview_min_sensor_ratio` | `0.5` | Quota del sensore che un'anteprima deve coprire perché `/image` e il `/thumbnail` da 1920 px la usino invece di demosaicizzare; le miniature salvate la ignorano. Quando un'anteprima JPEG la supera e un browser la mostra come l'immagine che Facet codificherebbe, `/image` invia il file della fotocamera invariato, con i suoi metadati; gli album condivisi vengono sempre ricodificati |
 | `viewer_concurrency` | `3` | Numero massimo di demosaicizzazioni RAW simultanee per `/image` e `/thumbnail` del viewer, separate da `processing.raw_decode_concurrency` |
 | `faithful_bracket_render` | `true` | Mostra i fotogrammi di bracketing senza alcuna correzione (nessuna anteprima, nessun guadagno `bright`); vedi [sotto](#i-fotogrammi-di-un-bracketing-vengono-renderizzati-senza-correzioni) |
 
@@ -886,7 +886,7 @@ Aumentare `bright` schiarisce ogni rendering. Le metriche di esposizione si spos
 Una foto il cui `sequence_kind` è `bracket` o `hdr_panorama` viene mostrata senza anteprima della fotocamera e senza guadagno `bright`. Entrambi taglierebbero le alte luci che stai valutando in un bracketing. Un `panorama` semplice non è interessato.
 
 Dove si applica:
-- `/image` (vista dettaglio, lente di confronto, lente di selezione), renderizzato al volo.
+- `/image` (vista dettaglio ingrandita, lente di confronto, lente di selezione) e `/thumbnail?size=1920` (vista dettaglio adattata), renderizzati al volo.
 - Le schede della galleria e la griglia di confronto, dopo `--refresh-thumbnails`.
 - `GET /api/download` con `type=original`.
 
@@ -908,7 +908,7 @@ Solo due cose aggiornano le miniature memorizzate:
 - **Una nuova scansione** riscrive la miniatura e l'istogramma, e marca sempre `1`.
 - **`--refresh-thumbnails`** riscrive le miniature RAW e marca `1` o `2` in base al `sequence_kind` attuale. Ricostruisce ogni riga, quindi rieseguilo dopo una modifica di `bright` o un passaggio di `--detect-sequences`.
 
-La vista dettaglio (`/image`) è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
+La vista dettaglio è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
 
 La galleria mostra un banner rimovibile che conta le foto ancora sul rendering precedente. Può restare indietro fino a un'ora; `python database.py --refresh-stats` lo aggiorna subito.
 
@@ -1293,7 +1293,7 @@ Impostazioni di rilevamento dei volti InsightFace.
 | `min_face_size` | `20` | Dimensione minima del volto in pixel (solo InsightFace) |
 | `blink_ear_threshold` | `0.28` | Eye Aspect Ratio per il rilevamento del battito di palpebre |
 | `min_faces_for_group` | `4` | Volti minimi per classificare come ritratto di gruppo (ricalcolato con `--recompute-average`) |
-| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~5MB, solo informativo |
+| `enable_3d_landmarks` | `false` | Facoltativo (assente dal file fornito). Carica InsightFace `landmark_3d_68` per la posa della testa (yaw/pitch/roll); ~144 MB, solo informativo |
 | `eyes_closed_max` | `4.0` | Punteggio occhi aperti (0–10) pari o inferiore al quale la camera oscura di selezione segnala un battito di ciglia (anelli dei volti, cursore occhi) |
 | `poor_expression_min` | `4.0` | Punteggio sorriso/espressione (0–10) sotto il quale la camera oscura segnala un'espressione debole |
 | `blendshapes.enabled` | `true` | Usa i blendshape MediaPipe per `eyes_open_score` / `smile_score` se installato, altrimenti la geometria dei punti di riferimento |
@@ -1673,7 +1673,7 @@ Visualizzazione e comportamento della galleria web.
 | `tags_per_photo` | `4` | Tag mostrati sulle schede |
 | `card_width_px` | `168` | Larghezza della scheda |
 | `image_width_px` | `160` | Larghezza dell'immagine |
-| `image_jpeg_quality` | `96` | Qualità JPEG per la conversione RAW/HEIF in `/api/download` e `/api/image` (1–100) |
+| `image_jpeg_quality` | `96` | Qualità JPEG per la conversione RAW/HEIF in `/api/download` e `/image` (1–100). Non si applica quando `/image` invia invariata l'anteprima della fotocamera di un file RAW (vedi `preview_min_sensor_ratio`) |
 | `thumbnail_slider.min_px` | `120` | Dimensione minima della miniatura (px) |
 | `thumbnail_slider.max_px` | `400` | Dimensione massima della miniatura (px) |
 | `thumbnail_slider.default_px` | `168` | Dimensione predefinita della miniatura (px) |
@@ -1987,7 +1987,8 @@ Impostazioni delle prestazioni del database.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1998,6 +1999,7 @@ Impostazioni delle prestazioni del database.
 | `cache_size_mb` | `128` | Dimensione della cache di SQLite |
 | `wal_checkpoint_minutes` | `30` | Facoltativo (assente dal file fornito). Minuti tra i checkpoint WAL in background del viewer; `0` li disattiva |
 | `slow_request_ms` | `1000` | Registra le richieste API del viewer più lente di questo valore (WARNING, marcatore `SLOW`); `0` lo disattiva |
+| `viewer_model_idle_minutes` | `30` | Minuti senza utilizzo dopo i quali il viewer scarta un modello caricato per la ricerca, le didascalie, le critiche o l'overlay del soggetto, e ne libera la memoria. Avviare una scansione dal viewer scarta subito quelli inutilizzati. L'uso successivo ricarica il modello (pochi secondi). `0` tiene caricati tutti i modelli, anche all'avvio di una scansione. Con più `--workers`, ogni processo ha i propri modelli e una scansione libera solo quelli del processo che la avvia |
 
 Il checkpoint periodico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantiene piccolo il file WAL nelle installazioni di lunga durata; un checkpoint viene eseguito anche allo spegnimento pulito.
 

@@ -352,9 +352,9 @@ class TestDetectSequencesEndToEnd:
         first_labels = _labels(db)
         second = detect_sequences(str(db))
         assert first == second
-        # The summary alone cannot see a renumbering: the pass clears and
-        # rewrites every label each run, so the sets have to come back with the
-        # same ids, the same offsets and the same lead, not merely the same count.
+        # The summary alone cannot see a renumbering: every run numbers the
+        # sets anew, so they have to come back with the same ids, the same
+        # offsets and the same lead, not merely the same count.
         assert _labels(db) == first_labels
 
     def test_relabelling_clears_frames_that_no_longer_qualify(self, tmp_path):

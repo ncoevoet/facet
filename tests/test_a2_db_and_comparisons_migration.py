@@ -13,10 +13,12 @@ Covers:
   * sequence-override open_connection returns a real connection (A2#7)
 """
 
+import logging
 import sqlite3
 
 import pytest
 
+from db.connection import HAS_SQLITE_VEC
 from db.schema import (
     _build_create_table_sql,
     COMPARISONS_COLUMNS,
@@ -406,19 +408,23 @@ class TestVecDimHelpers:
         assert _vec_declared_dim(conn) == 768
         conn.close()
 
-    def test_distinct_embedding_lengths_detects_multi_dim(self, tmp_path):
-        from db.vec import _distinct_embedding_lengths
+    @pytest.mark.skipif(not HAS_SQLITE_VEC, reason="sqlite-vec is not installed")
+    @pytest.mark.parametrize("second_dim, warned", [(1152, True), (768, False)])
+    def test_two_vector_sizes_index_one_and_warn(self, tmp_path, caplog, second_dim, warned):
+        from db.vec import populate_vec_table
 
         db_path = str(tmp_path / "vec2.db")
         init_database(db_path)
         conn = sqlite3.connect(db_path)
         conn.executemany(
             "INSERT INTO photos (path, clip_embedding) VALUES (?, ?)",
-            [("/p/1", b"\x00" * (768 * 4)), ("/p/2", b"\x00" * (1152 * 4))],
+            [("/p/1", b"\x01" * (768 * 4)), ("/p/2", b"\x01" * (second_dim * 4)), ("/p/3", None)],
         )
         conn.commit()
-        assert _distinct_embedding_lengths(conn) == 2
         conn.close()
+        with caplog.at_level(logging.WARNING, logger="facet.db_vec"):
+            assert populate_vec_table(db_path) == (1 if warned else 2)
+        assert ("multiple embedding dimensions; indexing only dim=768" in caplog.text) is warned
 
 
 class TestSequenceOverridesOpenConnection:

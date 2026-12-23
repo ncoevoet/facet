@@ -152,7 +152,10 @@ class TestRunScanWiring:
 
         monkeypatch.setattr(processing.scorer, 'Facet', _RecordingFacet)
         from cli_args import build_parser
-        args = build_parser().parse_args(['--config', str(config_path), '--db', str(tmp_path / 'unused.db')])
+        # Without a photo to score, or steps an earlier scan left, Facet is not built.
+        photo = tmp_path / 'new.jpg'
+        photo.write_bytes(b'fixture')
+        args = build_parser().parse_args([str(photo), '--config', str(config_path), '--db', str(tmp_path / 'scan.db')])
         args.single_pass = single_pass
         args.single_pass_name = single_pass_name
         args.dry_run = dry_run

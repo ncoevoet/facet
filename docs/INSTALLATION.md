@@ -199,7 +199,7 @@ tree and writes `macos/out/Facet-<version>-<commit>.dmg`.
 so macOS blocks a copy that was downloaded: open it once, then choose **Open Anyway** in System
 Settings, Privacy & Security. A window then walks through setup. It downloads the packages Facet
 needs (about 450 MB, 1.5 GB once installed), asks for your photo folders and checks the GPU. The
-first scan also downloads the models, 5 to 17 GB depending on the Mac's memory.
+first scan also downloads the models, 4 to 16 GB depending on the Mac's memory.
 
 | Folder | What it holds |
 |---|---|
@@ -318,8 +318,8 @@ Docker works on Windows too; for an NVIDIA card, follow the [WSL2 guide](DEPLOYM
 
 ## First run: what to expect
 
-- **A download.** The first scan fetches the models for your profile: about 4.7 GB for
-  `legacy`, 4.7 GB for `8gb`, 12.3 GB for `12gb`/`16gb`, 17.1 GB for `24gb`
+- **A download.** The first scan fetches the models for your profile: about 3.8 GB for
+  `legacy`, 3.8 GB for `8gb`, 11.4 GB for `12gb`/`16gb`, 16.2 GB for `24gb`
   ([Download sizes](#download-sizes)). This happens once.
 - **No setup to scan.** Facet creates its database on the first scan.
 - **Read-only until you set a password.** To edit (rate, cull, albums, people), set
@@ -851,10 +851,9 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 | U2-Net-P (SAMP-Net's saliency sub-model) | 4.7 MB | same as SAMP-Net |
 | BiRefNet_dynamic (subject saliency) | 445 MB | all |
 | TOPIQ NR (aesthetic model) | 181 MB | `12gb`/`16gb`/`24gb` |
-| TOPIQ IAA (supplementary aesthetic) | 873 MB | all |
-| TOPIQ NR-Face (supplementary face quality) | 376 MB | all |
-| LIQE (supplementary quality/distortion) | 708 MB | all |
-| timm resnet50.a1_in1k (shared PyIQA backbone) | 102 MB | all |
+| TOPIQ IAA (supplementary aesthetic) | 508 MB | all |
+| TOPIQ NR-Face (supplementary face quality) | 291 MB | all |
+| LIQE (supplementary quality/distortion) | 354 MB | all |
 | Q-ReAlign-Mini-0.8B (`iqa_extended.qrealign`) | 2.235 GB | `8gb`/`12gb`/`16gb`/`24gb`, **only when needed** (`true`, a category weight, or commercial mode); also `legacy` with `true` or in commercial mode |
 
 1. Qwen2-VL-2B loads only if you set `composition_model: "qwen2-vl-2b"` **and**
@@ -862,8 +861,8 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
    this works only on `legacy`/`8gb`: on `12gb`/`16gb`/`24gb` single-pass falls back to multi-pass,
    which has no Qwen2-VL pass.
 
-Totals per profile (download): `legacy` 4.69 GB · `8gb` 4.69 GB · `12gb`/`16gb` 12.31 GB ·
-`24gb` 17.09 GB · `24gb` with Qwen2-VL composition about 11.3 GB (commercial mode only, see note 1; SigLIP 2, Qwen2-VL, Q-ReAlign and the commercial face models). Q-ReAlign, when on, adds 2.24 GB to the other totals.
+Totals per profile (download): `legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
+`24gb` 16.18 GB · `24gb` with Qwen2-VL composition about 11.3 GB (commercial mode only, see note 1; SigLIP 2, Qwen2-VL, Q-ReAlign and the commercial face models). Q-ReAlign, when on, adds 2.24 GB to the other totals.
 
 The Docker images themselves, before any model download: `latest` 3.34 GB unpacked,
 `latest-cuda` 13.1 GB, `latest-cuda-legacy` 13.8 GB
@@ -922,7 +921,7 @@ Each unlocks a feature; without it the feature is skipped or a fallback is used.
 
 | Package | Unlocks | Without it |
 |---------|---------|-----------|
-| `watchdog` | Watch mode (`--watch`); **not in `requirements.txt`**, install with `pip install .[watch]` | `--watch` unavailable |
+| `watchdog` | Watch mode (`--watch`) notices new photos at once; **not in `requirements.txt`**, install with `pip install .[watch]` | `--watch` only lists the folders every 10 minutes (`--watch-poll`) |
 | `pillow-heif` | HEIF/HEIC decode | HEIF/HEIC files skipped |
 | `rawpy` | RAW decode (CR2/CR3/NEF/ARW/…), already in `requirements.txt` | RAW files skipped |
 | `cuml`, `cupy` | GPU face clustering (conda + CUDA) | Clustering on CPU via `hdbscan` (default) |
@@ -955,7 +954,7 @@ role. Tags used in the docs:
 | Face clustering (HDBSCAN) | no (CPU) | any | — | `cuml`/`cupy` (optional GPU accel) |
 | Semantic search | no | any | — | `sqlite-vec` (falls back to NumPy) |
 | RAW / HEIF decode | no | any | — | `rawpy` / `pillow-heif` |
-| Watch mode (`--watch`) | no | any | — | `watchdog` |
+| Watch mode (`--watch`) | no | any | — | `watchdog` (falls back to listing the folders) |
 | GPS extract / darktable export | no | any | — | `exiftool` / `darktable-cli` |
 | Ratings, favorites, face & person edits, culling | no | any | edition | — |
 | Trigger scans from the web UI | no | any | edition (single-user) / superadmin (multi-user) | — |
