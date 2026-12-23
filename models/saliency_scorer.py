@@ -9,11 +9,13 @@ subject-aware quality metrics:
   - bg_separation: Subject/background sharpness ratio
 """
 
+import functools
 import logging
 import threading
 import numpy as np
 from typing import Optional
 
+from utils.prepare_ahead import PrepareAhead, note_error
 from utils.system_memory import BYTES_PER_GB
 
 logger = logging.getLogger("facet.saliency")
@@ -144,6 +146,7 @@ class SaliencyScorer:
             from utils.device import get_device
             device = get_device()
         self.device = device
+        self.ahead_gate = None  # set by a scan; see utils.prepare_ahead.PrepareAhead
         self.model_name = model_name or self.DEFAULT_MODEL
         self.resolution = resolution or self.DEFAULT_RESOLUTION
         self.mask_threshold = mask_threshold if mask_threshold is not None else self.DEFAULT_MASK_THRESHOLD
@@ -295,6 +298,8 @@ class SaliencyScorer:
         model and sizing the sub-batch happen here, once, before the first yield; a
         mask-generation error surfaces from the iterator when the failing sub-batch is
         reached. The "batch reduced" warning is logged when the iterator is exhausted.
+        In a CUDA scan the next sub-batch is resized on a worker thread meanwhile; close
+        the iterator when it is abandoned early, so that the worker ends with it.
         """
         if not self._loaded:
             self.load()
@@ -309,18 +314,21 @@ class SaliencyScorer:
         orig_sizes = [(img.size[0], img.size[1]) for img in pil_images]
         reduced_to = []
 
-        for start in range(0, len(pil_images), batch_size):
-            yield self._masks_with_oom_retry(
-                pil_images[start:start + batch_size],
-                orig_sizes[start:start + batch_size],
-                reduced_to)
+        starts = range(0, len(pil_images), batch_size)
+        chunks = [pil_images[start:start + batch_size] for start in starts]
+        with PrepareAhead(chunks, self._prepare_chunk, device=self.device, gate=self.ahead_gate) as ahead:
+            for i, start in enumerate(starts):
+                yield self._masks_with_oom_retry(
+                    chunks[i], orig_sizes[start:start + batch_size], reduced_to,
+                    functools.partial(ahead.take, i))
 
         if reduced_to:
             logger.warning("  Saliency batch reduced to %d after out-of-memory", min(reduced_to))
 
-    def _masks_with_oom_retry(self, chunk, sizes, reduced_to):
+    def _masks_with_oom_retry(self, chunk, sizes, reduced_to, take=None):
         """Masks for one chunk, halving it on an out-of-memory error down to one image.
 
+        ``take()`` gives the chunk's ``_prepare_chunk``; without it (the halves) it runs here.
         An image that still does not fit alone yields ``None`` in its slot, so the
         list stays aligned with ``chunk`` and its neighbours keep their masks.
         Any other exception propagates unretried.
@@ -328,10 +336,11 @@ class SaliencyScorer:
         from utils.device import clear_device_cache, is_out_of_memory_error
 
         try:
-            return self._run_chunk(chunk, sizes)
+            return self._run_chunk(take or functools.partial(self._prepare_chunk, chunk), sizes)
         except Exception as e:
             if not is_out_of_memory_error(e):
                 raise
+            note_error(e)
         # Reaching here means the chunk ran out of memory. The cache is cleared and
         # the halves run out here, not inside the handler: the live exception's
         # traceback holds the failed activations, so freeing from within the
@@ -345,9 +354,16 @@ class SaliencyScorer:
         return (self._masks_with_oom_retry(chunk[:half], sizes[:half], reduced_to)
                 + self._masks_with_oom_retry(chunk[half:], sizes[half:], reduced_to))
 
-    def _forward(self, images):
-        """One forward pass over ``images``: a 0..1 subject map per image, at the model's resolution."""
-        batch_tensor = torch.stack([self.transform(img) for img in images])
+    def _prepare_chunk(self, chunk):
+        """The model input of ``chunk``, on the CPU; may run on the preparation worker."""
+        return torch.stack([self.transform(img) for img in chunk])
+
+    def _forward(self, take):
+        """One forward pass over the batch ``take()`` gives: a 0..1 subject map per image, at the model's resolution.
+
+        It is handed ``take``, not the batch: a caller's reference could keep the CPU copy while the model runs.
+        """
+        batch_tensor = take()
         model = self.model
         if model is None:  # it runs on OpenVINO, at least until now
             with self._openvino_lock:
@@ -378,9 +394,9 @@ class SaliencyScorer:
         saliency_openvino.return_freed_memory()
         return None
 
-    def _run_chunk(self, chunk, sizes):
-        """One forward pass over ``chunk``, returning a binary mask per image at its original size."""
-        preds = self._forward(chunk)
+    def _run_chunk(self, take, sizes):
+        """One forward pass over the batch ``take()`` gives: a binary mask per image at its original size."""
+        preds = self._forward(take)
 
         masks = []
         for pred, (orig_w, orig_h) in zip(preds, sizes):
@@ -404,7 +420,7 @@ class SaliencyScorer:
             self.load()
 
         orig_w, orig_h = pil_img.size
-        pred = self._forward([pil_img])[0]
+        pred = self._forward(functools.partial(self._prepare_chunk, [pil_img]))[0]
         soft = pred.squeeze().cpu().numpy().astype(np.float32)
         if soft.shape[0] != orig_h or soft.shape[1] != orig_w:
             soft = cv2.resize(soft, (orig_w, orig_h), interpolation=cv2.INTER_LINEAR)
@@ -667,6 +683,7 @@ class SaliencyScorer:
         n = len(pil_images)
 
         results = []
+        batches = None
         try:
             batches = self.iter_mask_batches(pil_images)
             offset = 0
@@ -684,6 +701,9 @@ class SaliencyScorer:
             # A mask-generation failure fails the whole call, including sub-batches already scored
             logger.error("  Batch saliency mask generation failed for batch size %d: %s", n, e)
             return [dict(failed) for _ in pil_images]
+        finally:
+            if batches is not None:
+                batches.close()
 
         # The failure signature is all-None; a no-subject photo has prominence 0.0
         lost = sum(1 for r in results if r['subject_prominence'] is None)
@@ -704,6 +724,7 @@ class SaliencyScorer:
                     img_cv = img_cv()
                 results.append(self._score_from_mask(mask, img_cv))
             except Exception as e:
+                note_error(e)
                 logger.error("  Saliency scoring failed for batch size %d: %s", n, e)
                 results.append(dict(failed))
             mask = img_cv = None

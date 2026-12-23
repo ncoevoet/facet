@@ -14,6 +14,7 @@ import threading
 
 from int_affinity import storable_int
 from utils.path_cache import cached_resolve
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.exiftool")
 
@@ -206,6 +207,7 @@ class ExifToolBatch:
                         logger.error("EXIF chunk %d/%d failed after retry (%d files)", chunk_idx, total_chunks, len(chunk))
                     continue
                 except Exception as e:
+                    note_error(e)
                     if attempt == 1:
                         logger.error("EXIF chunk %d/%d error: %s", chunk_idx, total_chunks, e)
                     continue

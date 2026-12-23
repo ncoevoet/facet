@@ -45,7 +45,7 @@ import sys
 # table -> {column: reason}. A test asserts this equals the documented list, so a column added to the
 # schema is compared by default.
 EXCLUDED = {
-    'photos': {'scanned_at': 'timestamp of the scan'},
+    'photos': {'scanned_at': 'timestamp of the scan', 'date_added': 'timestamp of the insert'},
     'faces': {'id': 'autoincrement row id'},
     'scan_failures': {'scan_run_id': 'run id', 'timestamp': 'timestamp of the failure'},
     'photo_tags': {},

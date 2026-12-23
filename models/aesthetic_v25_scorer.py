@@ -21,6 +21,7 @@ from typing import Optional, Any
 from PIL import Image
 
 from models.transformers_iqa import TransformersIQAScorer
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.aesthetic_v25")
 
@@ -187,12 +188,14 @@ class AestheticV25Scorer(TransformersIQAScorer):
                 f"batched output has {flat.numel()} elements, expected {len(images)}"
             )
         except Exception as e:  # noqa: BLE001 — defensive per-image fallback
+            note_error(e)
             logger.debug("Aesthetic V2.5 batch fell back to serial: %s", e)
             scores: list[Optional[float]] = []
             for im in images:
                 try:
                     scores.append(self.score_image(im))
                 except Exception as e2:  # noqa: BLE001
+                    note_error(e2)
                     logger.warning("Aesthetic V2.5 skipped an image: %s", e2)
                     scores.append(None)
             return scores

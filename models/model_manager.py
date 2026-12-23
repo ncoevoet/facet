@@ -14,6 +14,7 @@ import licensing
 from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
 from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import note_error
 from utils.system_memory import BYTES_PER_GB
 
 logger = logging.getLogger("facet.models")
@@ -828,6 +829,7 @@ class ModelManager:
             gc.collect()
             from utils.device import clear_device_cache
             clear_device_cache(self.device)
+            note_error(e)
             return None
 
     @staticmethod
@@ -994,7 +996,14 @@ class ModelManager:
         else:
             logger.warning("Unknown model: %s", model_name)
             return None
-        return self._load_fast(model_name, loader)
+
+        def noted():
+            model = loader()
+            if model is None:  # the loaders hide why, so every failed load counts as a lack of memory
+                note_error(MemoryError(f"{model_name} did not load"))
+            return model
+
+        return self._load_fast(model_name, noted)
 
     def _load_fast(self, model_name: str, loader):
         """Run ``loader`` without the work a warm install does not need.
@@ -1075,7 +1084,10 @@ class ModelManager:
         try:
             analyzer = build_face_analyzer(self.config, self.device)
             self.models['insightface'] = analyzer
-            logger.info("InsightFace loaded")
+            if analyzer.available:
+                logger.info("InsightFace loaded")
+            else:  # it finds no faces: it must not stay for the next chunk, which loads it again
+                note_error(MemoryError("insightface did not load"))
             return analyzer
 
         except Exception as e:

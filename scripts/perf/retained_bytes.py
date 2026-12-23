@@ -320,7 +320,7 @@ def live_masks(label, n, opts):
     scorer = SaliencyScorer(device='cpu')
     scorer._loaded = True
     scorer._affordable_batch_size = lambda requested: sub_batch
-    scorer._run_chunk = lambda chunk, sizes: [_tracked_mask(h, w) for (w, h) in sizes]
+    scorer._run_chunk = lambda take, sizes: [_tracked_mask(h, w) for (w, h) in sizes]
     images, results = {}, {}
     rng = np.random.default_rng(0)
     for i in range(n):
