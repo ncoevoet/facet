@@ -68,6 +68,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Thumbnails resize while you move the size slider.** They used to change only when you let go of it.
 - **The "Connect an assistant" window says why something is missing.** Opened from another machine on an install without a login, it asked for `viewer.password` even when unlocking editing was enough; it now offers to unlock. It also says when full editing needs an unlock, and when browser assistants cannot work because the page is not on HTTPS or `localhost`.
 - **Assistants in the browser read instructions that fit them.** The library tools offered in the page described a `tab_id` and an automatic display that work only over `/mcp`. They now name the page tool to call. An auto-cull plan opened on /culling after its preview can also be applied, instead of being refused as changed. If you then re-plan or replace it there, the apply is refused and the assistant must preview again, also when no plan was open at the preview.
 - **An assistant's filter that cannot be read no longer reaches the whole library.** An album's name in place of its id, an unknown photo type or a minimum rating sent as `4.0` was ignored, so a search listed every photo, and a rating, favourite or reject change could apply to all of them. Numbers are now read however they are written, and any other unreadable value is refused. So is `false` where the gallery has no opposite, such as `is_monochrome` for colour photos.

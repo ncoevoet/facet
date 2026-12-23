@@ -474,7 +474,7 @@ Response fields and status codes: [API.md](API.md).
 ### Display Options
 
 - **Layout Mode** — **Grid** (uniform cards), **Mosaic** (justified aspect-ratio rows), or **List** (metadata rows), at every screen width.
-- **Thumbnail Size** — card/row height slider (120–400px, saved in localStorage)
+- **Thumbnail Size** — card/row height slider (120–400px, saved in localStorage); the thumbnails resize while you move it
 - **Hide Details** — hide metadata on cards (grid mode only)
 - **Thumbnail shape** — square crop (the default) or the photo's original ratio for the detail-less tiles; greyed while Mosaic is active, which already keeps the ratio, or while details are shown.
 - **Tooltip** — how photo details appear: **Side panel** (default), **Hover**, **Click** or **Off**.
