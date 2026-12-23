@@ -124,6 +124,19 @@ describe('PhotoTooltipComponent', () => {
       .toEqual(expect.arrayContaining(['w-auto', 'max-h-[40vh]']));
   });
 
+  it('lets the picture of a hover card give way only where the numbers sit beside it', () => {
+    const shrinks = (photo: Photo, docked = false) => {
+      fixture.componentInstance.docked.set(docked);
+      fixture.componentInstance.photo.set(photo);
+      fixture.detectChanges();
+      return !fixture.nativeElement.querySelector(`img[alt="${photo.filename}"]`).classList.contains('shrink-0');
+    };
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 3000 }))).toBe(true);
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 2000 }))).toBe(true);
+    expect(shrinks(makePhotoFull({ image_width: 3000, image_height: 2000 }))).toBe(false);
+    expect(shrinks(makePhotoFull({ image_width: 2000, image_height: 3000 }), true)).toBe(false);
+  });
+
   it('formats camera-local dates and keeps a single labeled assessment in the docked inspector', () => {
     renderDocked(makePhotoFull({ date_taken: '2026:10:29 10:12:00', aggregate: 0 }), 'quality');
     expect(fixture.nativeElement.querySelector('[data-capture-date]').textContent).toBe('29 Oct 2026 10:12');

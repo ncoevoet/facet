@@ -1310,7 +1310,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** Thumbnail request size derived from card width (2x for retina, capped at 640). Returns 640 on mobile (full-width cards). */
   readonly thumbSize = computed(() => {
     if (this.isTouchDevice()) return 640;
-    return Math.min(this.store.cardWidth() * 2, 640);
+    return Math.min(this.store.thumbnailWidth() * 2, 640);
   });
 
   /** Card min-width from store for the responsive grid */

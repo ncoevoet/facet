@@ -723,6 +723,7 @@ describe('GalleryFilterSidebarComponent', () => {
         virtualScroll: signal(false),
         pinnedPaths: signal(null), slideshowActive: signal(false),
         setFilterDrawerOpen: vi.fn(), setUserSort: vi.fn(), resetDisplay: vi.fn(),
+        previewCardWidth: vi.fn(),
         setCardWidth: vi.fn(),
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
@@ -1208,6 +1209,9 @@ describe('GalleryFilterSidebarComponent', () => {
         const thumb = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[matSliderThumb]')!;
         thumb.value = '300';
         thumb.dispatchEvent(new Event('input'));
+        expect(store['previewCardWidth']).toHaveBeenCalledWith(300);
+        expect(store['setCardWidth']).not.toHaveBeenCalled();
+        thumb.dispatchEvent(new Event('change'));
         expect(store['setCardWidth']).toHaveBeenCalledWith(300);
       });
 
@@ -1278,6 +1282,7 @@ describe('GalleryFilterSidebarComponent', () => {
         virtualScroll: signal(false),
         pinnedPaths: signal(null), slideshowActive: signal(false),
         setFilterDrawerOpen: vi.fn(), setUserSort: vi.fn(), resetDisplay: vi.fn(),
+        previewCardWidth: vi.fn(),
         setCardWidth: vi.fn(),
         setGalleryMode: vi.fn(),
         setVirtualScroll: vi.fn(),
