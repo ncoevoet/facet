@@ -30,7 +30,7 @@ import {
   DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
   GALLERY_MODE_KEY, DRAWER_STATE_KEY, CARD_WIDTH_KEY, GALLERY_SESSION_QUERY_KEY, LAST_SORT_KEY, RELEVANCE_SORT, parseGalleryMode,
   loadDisplayOptionsFromStorage, saveDisplayOptionsToStorage,
-  countActiveFilters, reviewStatusPatch, setScopePatch, applyQueryParams, applySavedAlbumFilters, buildSyncParams, buildApiParams,
+  countActiveFilters, reviewStatusPatch, setScopePatch, inAlbum, applyQueryParams, applySavedAlbumFilters, buildSyncParams, buildApiParams,
   buildViewFilterParams, viewFilterParamsEqual, anyHideToggleActive,
   seededSearchThreshold, buildByPathsFilters, BY_PATHS_MAX, semanticSortPatch, exclusiveHidePatch,
 } from './gallery-filters.util';
@@ -92,6 +92,8 @@ export interface HiddenSummary {
   /** Frames `hide_rejected` removes from an opened set; absent outside a set scope. */
   rejected?: number;
 }
+
+const EMPTY_HIDDEN_SUMMARY: HiddenSummary = { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 };
 
 export interface PhotosResponse {
   photos: Photo[];
@@ -569,6 +571,23 @@ export class GalleryStore {
     this.total.set(response.total);
     this.matchingPhotoTotal.set(response.photo_total ?? null);
   }
+
+  private readonly listedAlbum = signal<string | null>('');
+  /** The album the rows were loaded for, '' for none and null for an explicit photo list. The filters and
+   *  `currentAlbum` cannot tell: another page resets the first, a failed album read leaves the second empty. */
+  readonly listedAlbumId = this.listedAlbum.asReadonly();
+
+  /** Forget the listing another view left behind. Rows, both totals, the hidden-photos summary and the
+   *  selection go together, so no count, notice or batch action of the old view outlives its rows. */
+  clearListing(): void {
+    // A page of the old view still on its way would put its rows back.
+    this.cancelListingReads();
+    this.dropSelection();
+    this.photos.set([]);
+    this.setTotals({ total: 0 });
+    this.hiddenSummary.set(EMPTY_HIDDEN_SUMMARY);
+  }
+
   readonly loading = signal(false);
   /** Invalidates timeline snapshots for changes that can affect unloaded rows. */
   readonly timelineMembershipRevision = signal(0);
@@ -620,7 +639,7 @@ export class GalleryStore {
   readonly virtualScroll = signal(localSettings.getItem('facet_virtual_scroll') !== 'off');
 
   // Hidden-photo summary (populated from /photos response)
-  readonly hiddenSummary = signal<HiddenSummary>({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+  readonly hiddenSummary = signal<HiddenSummary>(EMPTY_HIDDEN_SUMMARY);
 
   /** The gallery's EFFECTIVE hide-toggle state as explicit '1'/'0' wire strings —
    *  see buildViewFilterParams. Consumers that fetch independently of the gallery
@@ -852,6 +871,11 @@ export class GalleryStore {
       this.resetViewScope();
       return;
     }
+    this.dropSelection();
+  }
+
+  /** Drop the selection because its view is gone, and say so. */
+  private dropSelection(): void {
     const hadSelection = this.selectedPaths().size > 0 || this.viewScopeSelected();
     this.clearSelection();
     this.viewChangeClears.update(n => n + 1);
@@ -1329,6 +1353,7 @@ export class GalleryStore {
     }
     this.dropSelectionOnViewChange(pinned !== null, retainRows);
     this.filters.update(f => ({ ...f, page: 1 }));
+    this.listedAlbum.set(pinned ? null : inAlbum(this.filters()) ? this.filters().album_id : '');
     const seq = ++this._loadSeq;
     this.pageReadCancelled.next();
     const identity = this.auth.identity();
@@ -1351,7 +1376,7 @@ export class GalleryStore {
         this.setTotals({ total: rows.length });
         this.hasMore.set(false);
         this.pinnedMissing.set(missing);
-        this.hiddenSummary.set({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+        this.hiddenSummary.set(EMPTY_HIDDEN_SUMMARY);
         return;
       }
 
@@ -1379,9 +1404,7 @@ export class GalleryStore {
       }
       this.setTotals(res);
       this.hasMore.set(res.has_more);
-      this.hiddenSummary.set(
-        res.hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 },
-      );
+      this.hiddenSummary.set(res.hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
       void this.fetchKeeperHints(res.photos.map(p => p.path));
     } catch {
       if (!fresh()) return;
@@ -1586,9 +1609,7 @@ export class GalleryStore {
       this.photos.set(rows);
       this.setTotals(last);
       this.hasMore.set(last.has_more);
-      this.hiddenSummary.set(
-        pages[0].hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 },
-      );
+      this.hiddenSummary.set(pages[0].hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
       void this.fetchKeeperHints(rows.map(p => p.path));
       return;
     }
@@ -2798,7 +2819,7 @@ export class GalleryStore {
         this.filters.update(current => ({ ...current, page }));
         this.setTotals(res);
         this.hasMore.set(res.has_more);
-        this.hiddenSummary.set(res.hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+        this.hiddenSummary.set(res.hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
         void this.fetchKeeperHints(res.photos.map(photo => photo.path));
       } catch {
         if (!current()) return;

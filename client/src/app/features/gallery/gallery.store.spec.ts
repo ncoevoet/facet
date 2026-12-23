@@ -123,6 +123,73 @@ describe('GalleryStore', () => {
     store = TestBed.inject(GalleryStore);
   });
 
+  it('clearListing drops the rows, both totals and the hidden-photos summary together', async () => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse({
+      total: 1, photo_total: 48, hidden_summary: { total: 21, blinks: 0, bursts: 21, duplicates: 0, brackets: 0, panoramas: 0 },
+    })));
+    await store.loadPhotos();
+    expect(store.photoTotal()).toBe(48);
+    expect(store.hiddenSummary().total).toBe(21);
+
+    store.clearListing();
+
+    expect(store.photos()).toEqual([]);
+    expect(store.total()).toBe(0);
+    expect(store.photoTotal()).toBe(0);
+    expect(store.hiddenSummary().total).toBe(0);
+  });
+
+  it('clearListing ends the page still on its way, so the old rows do not come back', async () => {
+    const page = new Subject<unknown>();
+    apiGet.mockImplementation((path: string) => path === '/config' ? of(makeConfig()) : path === '/photos' ? page : of(makePhotosResponse()));
+    const load = store.loadPhotos();
+    await vi.waitFor(() => expect(page.observed).toBe(true));
+
+    store.clearListing();
+    expect(page.observed).toBe(false);
+    page.next(makePhotosResponse({ photos: [makePhoto({ path: '/old.jpg' })], total: 1 })); page.complete();
+    await load;
+
+    expect(store.photos()).toEqual([]);
+    expect(store.total()).toBe(0);
+    expect(store.loading()).toBe(false);
+  });
+
+  it.each(['paths', 'view'] as const)('clearListing drops a selection of %s with the rows, and says why', async scope => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    await store.loadPhotos();
+    snackOpen.mockClear();
+    store.selectedPaths.set(new Set(['/a.jpg']));
+    store.selectionScope.set(scope);
+
+    store.clearListing();
+
+    expect(store.selectedPaths().size).toBe(0);
+    expect(store.selectionCount()).toBe(0);
+    expect(store.selectionScope()).toBe('paths');
+    expect(snackOpen).toHaveBeenCalledExactlyOnceWith(I18N.gallery.selection.cleared_by_view, '', expect.anything());
+  });
+
+  it('knows no album for the rows of an explicit list, and names the plain gallery again once that is listed', async () => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    apiPost.mockReturnValue(of({ photos: [makePhoto({ path: '/a.jpg' })], total: 1, missing: [] }));
+    await store.showPaths(['/a.jpg']);
+    expect(store.listedAlbumId()).toBeNull();
+    await store.loadPhotos();
+    expect(store.listedAlbumId()).toBe('');
+  });
+
+  it('knows which album its rows are of, also when the filters were replaced since', async () => {
+    apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    store.filters.update(f => ({ ...f, album_id: '7' }));
+    await store.loadPhotos();
+    store.filters.update(f => ({ ...f, album_id: '' }));
+    expect(store.listedAlbumId()).toBe('7');
+    store.filters.update(f => ({ ...f, album_id: '0' }));
+    await store.loadPhotos();
+    expect(store.listedAlbumId()).toBe('');
+  });
+
   describe('filter drawer restore', () => {
     const restoreWith = (wide: boolean): boolean => {
       localStorage.setItem('facet_filter_drawer_open', 'true');
