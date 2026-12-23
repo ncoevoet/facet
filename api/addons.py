@@ -6,8 +6,9 @@ here: the add-on runs by itself and calls ``/mcp`` with a token minted for it.
 
 A token carries the permissions its manifest asked for when it was minted. On every call it may do what
 BOTH the token and the manifest allow, so an edited manifest can narrow a token but never widen it. A
-removed one only suspends the token: it works again if the manifest comes back, so revoke it to end it. Manifests are read when they are needed and never cached, so there is nothing to
-reload. Everything fails closed: a manifest that breaks a rule is refused as a whole, with its reason.
+removed one only suspends the token: it works again if the manifest comes back, so revoke it to end it.
+Manifests are read when they are needed and never cached, so there is nothing to reload. Everything fails
+closed: a manifest that breaks a rule is refused as a whole, with its reason.
 """
 
 import json

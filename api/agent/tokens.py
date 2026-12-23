@@ -26,7 +26,7 @@ re-bless an old token.
 
 A token minted for an add-on (``addon_id``, ``api.addons``) also stops at the tools its permissions
 name: ``resolve`` re-reads the manifest and carries the allowlist on the grant, and a token whose
-add-on is switched off, removed or no longer valid is dead.
+add-on is switched off, removed or no longer valid is refused until the add-on is back; revoke it to end it.
 """
 
 import hashlib
