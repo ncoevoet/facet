@@ -490,14 +490,14 @@ chmod 664 facet-config/scoring_config.json
 | 镜像 | 内容 | 解包后 |
 |-------|----------|----------|
 | `ghcr.io/ncoevoet/facet:latest` | 精简的 CPU 构建 | 3.34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8、RAPIDS cuML、PyTorch `sm_75`-`sm_120`（Turing–Blackwell，含 RTX 50 系列）；`8gb`/`12gb`/`16gb`/`24gb` 的默认镜像 | 13.1 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6、PyTorch `sm_50`-`sm_90`（Maxwell、Pascal、Volta–Hopper）；参见[较旧的 NVIDIA 显卡](#较旧的-nvidia-显卡-maxwell-pascal-volta) | 13.8 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8、PyTorch `sm_75`-`sm_120`（Turing–Blackwell，含 RTX 50 系列）；`8gb`/`12gb`/`16gb`/`24gb` 的默认镜像 | 7.4 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6、PyTorch `sm_50`-`sm_90`（Maxwell、Pascal、Volta–Hopper）；参见[较旧的 NVIDIA 显卡](#较旧的-nvidia-显卡-maxwell-pascal-volta) | 8.1 GB |
 
 - 两个 CUDA 镜像都内置 `onnxruntime-gpu`（1.26.0，CUDA 12）来取代 `onnxruntime`，因此
   人脸检测运行在 GPU 上。CPU 镜像保留 `onnxruntime`。
 - 这三个镜像都只有 `linux/amd64` 版本。在 ARM 上请用 `docker compose build` 本地构建。
 - `docker compose build`（或 `up --build`）基于本仓库构建。构建参数：
-  `BASE_IMAGE`、`STRIP_TORCH`、`INSTALL_CUML`、`REQUIREMENTS_LOCK`、`ORT_GPU_VERSION`
+  `BASE_IMAGE`、`STRIP_TORCH`、`REQUIREMENTS_LOCK`、`ORT_GPU_VERSION`
   （见 `Dockerfile`）。
 
 不使用 Docker 时，请用环境变量或配置键：
@@ -704,7 +704,9 @@ pip uninstall -y opencv-python opencv-python-headless && pip install --no-deps "
 
 ## 使用 RAPIDS cuML 在 GPU 上做人脸聚类
 
-对于大型人脸数据库（8 万张人脸以上），cuML 能显著加快聚类速度。它需要 conda：
+Facet 在处理器上对人脸分组：在 6 核桌面处理器（Ryzen 5 7600X）上，145,791 张人脸约需 8 分钟。
+如果有 NVIDIA GPU，也可以改用 RAPIDS cuML。它得到的分组有所不同（[详情](FACE_RECOGNITION.md#gpu-聚类cuml)）。
+它需要 conda：
 
 ```bash
 conda create -n facet python=3.12
@@ -719,8 +721,7 @@ pip install --no-deps "opencv-python-headless==$CV_VER"
 ```
 
 安装了 cuML 后，聚类会自动使用 GPU（`scoring_config.json` 中的
-`face_clustering.use_gpu`）。CUDA Docker 镜像已内置它，因此 `8gb`/`12gb`/`16gb`/`24gb` 容器
-在 GPU 上聚类。`legacy` 始终在处理器上聚类。
+`face_clustering.use_gpu`）。Docker 镜像不包含它。`legacy` 始终在处理器上聚类。
 
 ## Apple Silicon (Metal/MPS)
 
@@ -839,7 +840,7 @@ Mac 对应的配置档键名：32-47GB 用 `"16gb"`，48GB 及以上用 `"24gb"`
 `24gb` 17.09 GB · `24gb` 搭配 Qwen2-VL 构图为 23.56 GB（仅限商业模式，见注 1；已含 Q-ReAlign）。其他总量在开启 Q-ReAlign 时另加 2.24 GB。
 
 Docker 镜像本身（尚未下载任何模型时）解包后：`latest` 为 3.34 GB、
-`latest-cuda` 为 13.1 GB、`latest-cuda-legacy` 为 13.8 GB
+`latest-cuda` 为 7.4 GB、`latest-cuda-legacy` 为 8.1 GB
 （[部署 › 镜像大小](DEPLOYMENT.md#镜像大小)）。压缩后的下载体积尚未
 测量。
 

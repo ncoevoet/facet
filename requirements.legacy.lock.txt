@@ -13,9 +13,6 @@
 # sympy==1.14.0 pulled in torch 2.13 + CUDA 13 before it was caught). It is also
 # why the two CUDA bases cannot share one lock file: torch 2.11.0 requires
 # sympy>=1.13.3, which the pin below violates.
-# The cuML layer installed AFTER this lock intentionally downgrades
-# numba/llvmlite/pandas/pyarrow — the container's final versions for those four
-# differ from these pins by design; do not "fix" them from a container freeze.
 # torch/torchvision + nvidia-*/triton are intentionally omitted — the CUDA base image
 # (pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime) already provides them.
 # Regenerate: docker compose ... exec facet pip freeze --all | (filter base-image pkgs)

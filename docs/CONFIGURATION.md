@@ -1327,8 +1327,8 @@ HDBSCAN clustering for face recognition.
 | `enabled` | `true` | Enable face clustering |
 | `min_faces_per_person` | `2` | Minimum photos per person |
 | `min_samples` | `2` | HDBSCAN min_samples parameter |
-| `clustering_algorithm` | `"best"` | HDBSCAN algorithm |
-| `leaf_size` | `40` | Tree leaf size (CPU only) |
+| `clustering_algorithm` | `"best"` | How the CPU groups the faces, see below |
+| `leaf_size` | `40` | Tree leaf size of the `prims_*` and `boruvka_*` algorithms |
 | `use_gpu` | `"auto"` | GPU mode: `auto`, `always`, `never` (see notes below) |
 | `thresholds_by_model` | see JSON | Per recognition model: `auto_merge_distance_percent` and `merge_threshold`. Defaults: ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1336,20 +1336,20 @@ HDBSCAN clustering for face recognition.
 
 **GPU clustering notes (`use_gpu`):**
 
-- Requires the optional `cuml` + `cupy` packages. The Docker GPU image includes cuML.
+- Requires the optional `cuml` + `cupy` packages, which you install yourself. Without them, as in the Docker images, faces are grouped on the processor.
 - The `legacy` profile always clusters on CPU, whatever `use_gpu` says.
 - Without a usable CUDA device, clustering falls back to CPU HDBSCAN.
 - `always` warns and uses CPU if cuML is missing; a GPU error during clustering also falls back to CPU.
 
 **Clustering algorithms:**
 
-| Algorithm | Complexity | Best For |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | High-dimensional data (recommended) |
-| `boruvka_kdtree` | O(n log n) | Low-dimensional data |
-| `prims_balltree` | O(n²) | Memory-constrained, high-dim |
-| `prims_kdtree` | O(n²) | Memory-constrained, low-dim |
-| `best` | Auto | Let HDBSCAN decide |
+| Algorithm | Persons | How it works |
+|---|---|---|
+| `best` | Exact | Compares many faces at once, on all CPU cores |
+| `prims_kdtree`, `prims_balltree` | The same as `best` | One pair of faces at a time, on one core: much slower |
+| `boruvka_balltree`, `boruvka_kdtree` | Can differ from `best` | An approximate search |
+
+How long it takes: [Face recognition](FACE_RECOGNITION.md#clustering-algorithms).
 
 ---
 

@@ -39,9 +39,9 @@ python facet.py --cluster-faces-incremental  # Conserva las personas existentes
 
 | Comando | Comportamiento |
 |---------|----------|
-| `--cluster-faces-incremental` | Conserva todas las personas, asocia las nuevas a las existentes |
+| `--cluster-faces-incremental` | Conserva las personas existentes y les asocia los rostros nuevos |
 | `--cluster-faces-incremental-named` | Conserva solo las personas con nombre |
-| `--cluster-faces-force` | Elimina todas las personas, reagrupa por completo |
+| `--cluster-faces-force` | Elimina las personas existentes, reagrupa por completo |
 
 ### Paso 3: Revisar y fusionar
 
@@ -130,21 +130,19 @@ En modo comercial, el detector YuNet usa valores fijos (0.7 de confianza, 30 px)
 
 ## Algoritmos de agrupamiento
 
-Para el agrupamiento en CPU, elige el algoritmo según el tamaño del conjunto de datos:
+`clustering_algorithm` define cómo agrupa la CPU los rostros. Conserva el valor predeterminado, `best`:
 
-| Algoritmo | Complejidad | Ideal para |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Alta dimensionalidad (recomendado para más de 50 000 rostros) |
-| `boruvka_kdtree` | O(n log n) | Datos de baja dimensionalidad |
-| `prims_balltree` | O(n²) | Conjuntos pequeños, memoria limitada |
-| `prims_kdtree` | O(n²) | Conjuntos pequeños |
-| `best` | Auto | Dejar que HDBSCAN decida |
+| Algoritmo | Personas | Cómo funciona |
+|---|---|---|
+| `best` | Exactas | Compara muchos rostros a la vez, en todos los núcleos de la CPU |
+| `prims_kdtree`, `prims_balltree` | Las mismas que `best` | Un par de rostros cada vez, en un solo núcleo: mucho más lento |
+| `boruvka_balltree`, `boruvka_kdtree` | Pueden diferir de `best` | Una búsqueda aproximada |
 
-**Nota de rendimiento:** Para conjuntos grandes, usa `boruvka_balltree`. Con 80 000 rostros termina en 2-5 minutos, mientras que los algoritmos exactos pueden quedarse colgados.
+**Cuánto tarda:** en un procesador de escritorio de 6 núcleos (Ryzen 5 7600X), `best` agrupó los 145 791 rostros de una biblioteca real en unos 8 minutos y 20 000 de ellos en unos 15 segundos. El doble de rostros tarda hasta cuatro veces más. `prims_kdtree` tardó unos 3,5 minutos con esos mismos 20 000 y necesitaría horas para 145 791. Si `best` falla, por ejemplo por falta de memoria, se registra una advertencia y continúa el método más lento de `prims_kdtree`.
 
 ## Agrupamiento por GPU (cuML)
 
-Para conjuntos grandes (más de 80 000 rostros), el agrupamiento por GPU con RAPIDS cuML es más rápido que en CPU.
+Facet agrupa los rostros en el procesador, también en sus imágenes Docker, que no contienen cuML. Si instalas RAPIDS cuML por tu cuenta (GPU NVIDIA, conda), Facet lo usa para este paso. No se ha medido si es más rápido que el procesador.
 
 ### Instalación
 
@@ -176,7 +174,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### La GPU y la CPU no producen clústeres idénticos
 
-Con los mismos rostros y parámetros, cuML genera algo más de clústeres, y más pequeños, que el agrupamiento en CPU (aproximadamente 1.1–1.2 veces más). Quién se agrupa con quién se mantiene más o menos igual, pero el *número* de clústeres difiere entre una ejecución en GPU y otra en CPU.
+Con los mismos rostros y parámetros, cuML genera algo más de clústeres, y más pequeños, que el agrupamiento en CPU (aproximadamente 1.1–1.2 veces más). Quién se agrupa con quién se mantiene más o menos igual, pero el *número* de clústeres difiere entre una ejecución en GPU y otra en CPU. Por eso, la primera ejecución en el procesador cambia algunos de los grupos que hizo cuML. Para conservar las personas que ya tienes, usa `--cluster-faces-incremental`; `--cluster-faces-incremental-named` elimina las que no tienen nombre y `--cluster-faces-force` las elimina todas.
 
 **cuML tampoco es determinista.** Dos ejecuciones en GPU con los mismos rostros dan recuentos de clústeres casi idénticos pero etiquetas distintas.
 
@@ -187,7 +185,7 @@ El agrupamiento en CPU con un `algorithm` fijo es determinista para la misma ent
 
 ### Reagrupar y las personas ya nombradas
 
-Todos los modos excepto `--cluster-faces-force` conservan los registros de personas existentes, pero todos recalculan la persona de cada rostro.
+`--cluster-faces-incremental` conserva los registros de personas existentes, salvo uno sin nombre que se quede sin rostros; `--cluster-faces-incremental-named` conserva solo los que tienen nombre; `--cluster-faces-force` no conserva ninguno. Todos los modos conservan a una persona que tenga un rostro añadido manualmente. Los tres recalculan la persona de cada rostro, salvo los añadidos manualmente.
 
 - **Las interrupciones son seguras.** Los cambios se escriben de una sola vez al final; una ejecución detenida antes no cambia nada.
 - **Ediciones en el visor durante una ejecución.** Un rostro que reasignas mientras la ejecución escribe sus resultados (los últimos segundos) conserva tu elección, y la ejecución registra cuántos omitió. Un guardado enviado en ese momento espera a la ejecución; si espera más de 5 s se rechaza con «library busy» y hay que repetirlo. Una edición hecha antes, mientras los rostros aún se están agrupando, se sobrescribe.
@@ -477,7 +475,7 @@ AdaFace (mejor agrupamiento de rostros borrosos o espontáneos) **aún no está 
 
 - **Bibliotecas mixtas.** Una biblioteca puede contener a la vez rostros de ArcFace (512-d) y de SFace (128-d). El agrupamiento, las sugerencias de fusión, la búsqueda de personas similares y los centroides usan cada uno un solo modelo a la vez (`persons.centroid_model` lo registra).
   - Los modos incremental y solo-con-nombre dejan intactos los rostros y personas del otro modelo.
-  - `--cluster-faces-force` borra todas las asignaciones de rostros y elimina todas las personas, también las que tienen nombre, sea cual sea el modelo.
+  - `--cluster-faces-force` borra todas las asignaciones de rostros y elimina todas las personas, también las que tienen nombre, sea cual sea el modelo. Solo se quedan los rostros añadidos a mano y sus personas.
   - Para llevar una biblioteca al modelo activo, ejecuta `--extract-faces-gpu-force` (extractor permisivo en modo comercial; las personas con nombre se conservan) y luego `--cluster-faces-incremental`.
 - **Advertencias.** Un escaneo avisa cuando los rostros almacenados usan un modelo distinto del activo, y `--doctor` también lo informa. En modo comercial, `--doctor` enumera lo que un escaneo realmente carga (YuNet, SFace, Q-ReAlign, más OFIQ cuando `python-ofiq` está instalado). En CUDA, un escaneo avisa una vez cuando InsightFace se ejecuta en la CPU; consulta la sección ONNX Runtime de `--doctor` e [Instalación › ONNX Runtime para la detección de rostros](INSTALLATION.md#onnx-runtime-para-la-detección-de-rostros).
 - **Las personas con nombre sobreviven a la reextracción.** `--extract-faces-gpu-force` devuelve cada rostro redetectado a la persona con nombre cuyo cuadro de rostro antiguo se solapa con él (IoU >= 0.5, uno a uno). Los rostros sin correspondencia esperan a la siguiente ejecución de agrupamiento. Una ejecución interrumpida se reanuda en la siguiente extracción. Reescanear una foto conserva sus personas con nombre del mismo modo.
@@ -487,7 +485,7 @@ AdaFace (mejor agrupamiento de rostros borrosos o espontáneos) **aún no está 
 
 | Problema | Solución |
 |-------|----------|
-| El agrupamiento se queda colgado | Usa el algoritmo `boruvka_balltree` |
+| El agrupamiento tarda horas | Pon `clustering_algorithm` en `best` (el valor predeterminado) |
 | Demasiados clústeres pequeños | Aumenta `min_faces_per_person` |
 | Los rostros no se agrupan | Reduce `merge_threshold` |
 | El agrupamiento por GPU falla | Comprueba la instalación de cuML, usa `"never"` para forzar la CPU |

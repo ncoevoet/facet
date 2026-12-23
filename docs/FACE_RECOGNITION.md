@@ -39,9 +39,9 @@ python facet.py --cluster-faces-incremental  # Preserves existing persons
 
 | Command | Behavior |
 |---------|----------|
-| `--cluster-faces-incremental` | Preserves all persons, matches new to existing |
+| `--cluster-faces-incremental` | Preserves the existing persons, matches new faces to them |
 | `--cluster-faces-incremental-named` | Preserves only named persons |
-| `--cluster-faces-force` | Deletes all persons, full re-cluster |
+| `--cluster-faces-force` | Deletes the existing persons, full re-cluster |
 
 ### Step 3: Review and Merge
 
@@ -130,21 +130,19 @@ In commercial mode the YuNet detector uses fixed values (0.7 confidence, 30 px) 
 
 ## Clustering Algorithms
 
-For CPU clustering, choose the algorithm based on dataset size:
+`clustering_algorithm` sets how the CPU groups the faces. Keep the default, `best`:
 
-| Algorithm | Complexity | Best For |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | High-dimensional (recommended for 50K+ faces) |
-| `boruvka_kdtree` | O(n log n) | Low-dimensional data |
-| `prims_balltree` | O(n²) | Small datasets, memory-constrained |
-| `prims_kdtree` | O(n²) | Small datasets |
-| `best` | Auto | Let HDBSCAN decide |
+| Algorithm | Persons | How it works |
+|---|---|---|
+| `best` | Exact | Compares many faces at once, on all CPU cores |
+| `prims_kdtree`, `prims_balltree` | The same as `best` | One pair of faces at a time, on one core: much slower |
+| `boruvka_balltree`, `boruvka_kdtree` | Can differ from `best` | An approximate search |
 
-**Performance note:** For large datasets, use `boruvka_balltree`. With 80K faces it completes in 2-5 minutes, where exact algorithms can hang.
+**How long it takes:** on a 6-core desktop processor (Ryzen 5 7600X), `best` grouped the 145,791 faces of a real library in about 8 minutes and 20,000 of them in about 15 seconds. Twice as many faces take up to four times as long. `prims_kdtree` took about 3.5 minutes for the same 20,000 and would need hours for 145,791. If `best` fails, for example for lack of memory, a warning is logged and the slower method of `prims_kdtree` takes over.
 
 ## GPU Clustering (cuML)
 
-For large datasets (80K+ faces), GPU clustering via RAPIDS cuML is faster than CPU.
+Facet groups faces on the processor, also in its Docker images, which do not contain cuML. If you install RAPIDS cuML yourself (NVIDIA GPU, conda), Facet uses it for this step. Whether that is faster than the processor has not been measured.
 
 ### Installation
 
@@ -176,7 +174,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 ### GPU and CPU do not produce identical clusters
 
-On the same faces and parameters, cuML makes slightly more, smaller clusters than CPU clustering (about 1.1–1.2× as many). Who is grouped with whom stays about the same, but cluster *counts* differ between a GPU and a CPU run.
+On the same faces and parameters, cuML makes slightly more, smaller clusters than CPU clustering (about 1.1–1.2× as many). Who is grouped with whom stays about the same, but cluster *counts* differ between a GPU and a CPU run. The first run on the processor therefore changes some of the groups cuML made. To keep the persons you already have, use `--cluster-faces-incremental`; `--cluster-faces-incremental-named` deletes those without a name, and `--cluster-faces-force` deletes all of them.
 
 **cuML is also not deterministic.** Two GPU runs on the same faces give near-identical cluster counts but different labels.
 
@@ -187,7 +185,7 @@ CPU clustering with a fixed `algorithm` is deterministic for the same input.
 
 ### Re-clustering and curated people
 
-Every mode except `--cluster-faces-force` keeps existing person records, but all of them recompute every face's person.
+`--cluster-faces-incremental` keeps the existing person records, except an unnamed one left without faces; `--cluster-faces-incremental-named` keeps only those with a name; `--cluster-faces-force` keeps none. Every mode keeps a person that has a manually added face. All three recompute the person of every face except the manually added ones.
 
 - **Interruptions are safe.** Changes are written in one step at the end; a run stopped before then changes nothing.
 - **Viewer edits during a run.** A face you reassign while the run is writing its results (the last few seconds) keeps your choice, and the run logs how many it skipped. A save sent then waits for the run; one that waits more than 5 s is refused with "library busy" and must be repeated. An edit made earlier, while faces are still being clustered, is overwritten.
@@ -476,7 +474,7 @@ AdaFace (better clustering of blurry or candid faces) is **not implemented yet**
 
 - **Mixed libraries.** A library can hold ArcFace (512-d) and SFace (128-d) faces at once. Clustering, merge suggestions, similar-person search and centroids each use one model at a time (`persons.centroid_model` records it).
   - The incremental and named-only modes leave the other model's faces and persons alone.
-  - `--cluster-faces-force` clears every face assignment and deletes every person, named ones included, whatever the model.
+  - `--cluster-faces-force` clears every face assignment and deletes every person, named ones included, whatever the model. Only manually added faces and their persons stay.
   - To move a library to the active model, run `--extract-faces-gpu-force` (permissive extractor in commercial mode; named persons are kept), then `--cluster-faces-incremental`.
 - **Warnings.** A scan warns when stored faces use a model other than the active one, and `--doctor` reports it too. In commercial mode `--doctor` lists what a scan actually loads (YuNet, SFace, Q-ReAlign, plus OFIQ when `python-ofiq` is installed). On CUDA, a scan warns once when InsightFace runs on the CPU; see the `--doctor` ONNX Runtime section and [Installation › ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection).
 - **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. An interrupted run resumes on the next extraction. Rescanning a photo keeps its named persons the same way.
@@ -486,7 +484,7 @@ AdaFace (better clustering of blurry or candid faces) is **not implemented yet**
 
 | Issue | Solution |
 |-------|----------|
-| Clustering hangs | Use `boruvka_balltree` algorithm |
+| Clustering takes hours | Set `clustering_algorithm` to `best` (the default) |
 | Too many small clusters | Increase `min_faces_per_person` |
 | Faces not grouping | Decrease `merge_threshold` |
 | GPU clustering fails | Check cuML installation, use `"never"` to force CPU |

@@ -109,7 +109,7 @@ destructive endpoint's guard removed.
 
 Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
 
-For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA)
+For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
 For vector search (optional): `sqlite-vec>=0.1.6` (enables KNN search in SQLite, replaces in-memory NumPy cache)
 
@@ -382,7 +382,7 @@ Two approaches: `--recompute-composition-cpu` (rule-based, fast) and `--recomput
 
 **Database tables:** `faces` (embeddings, thumbnails, bbox) and `persons` (clusters, centroids, names).
 
-**Clustering modes:** `--cluster-faces-incremental` (preserves existing persons) vs `--cluster-faces-force` (full re-cluster). Optional GPU via cuML.
+**Clustering modes:** `--cluster-faces-incremental` (preserves existing persons) vs `--cluster-faces-force` (full re-cluster). `clustering_algorithm: "best"` runs `faces/blocked_hdbscan.py` on the CPU, which must give exactly the labels of the `hdbscan` package. A self-installed cuML runs on the GPU instead, with other groups.
 
 See [docs/FACE_RECOGNITION.md](docs/FACE_RECOGNITION.md) for the complete workflow, thumbnail storage, blink detection, and viewer integration.
 

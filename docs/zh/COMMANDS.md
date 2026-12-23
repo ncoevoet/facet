@@ -347,9 +347,9 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | 为新照片提取人脸（GPU，并行） |
 | `python facet.py --extract-faces-gpu-force` | 删除全部人脸并重新提取（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
-| `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留所有人物（CPU） |
+| `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留已有人物（CPU） |
 | `python facet.py --cluster-faces-incremental-named` | 聚类，仅保留已命名的人物（CPU） |
-| `python facet.py --cluster-faces-force` | 完整重新聚类，删除所有人物（CPU） |
+| `python facet.py --cluster-faces-force` | 完整重新聚类，删除已有人物（CPU） |
 | `python facet.py --suggest-person-merges` | 给出可能的人物合并建议 |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | 使用更严格的阈值 |
 | `python facet.py --refill-face-thumbnails-incremental` | 生成缺失的人脸缩略图（CPU，并行） |

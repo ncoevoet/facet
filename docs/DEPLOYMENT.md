@@ -336,8 +336,8 @@ no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
 
 **Budget the disk:** the image plus the models each profile downloads on first run.
 
-- Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13.1 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13.8 GB ([Image size](#image-size)).
+- Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7.4 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8.1 GB ([Image size](#image-size)).
   `docker pull` transfers less, compressed.
 - Models: `legacy` 4.69 GB, `8gb` 4.69 GB, `12gb`/`16gb` 12.31 GB, `24gb` 17.09 GB
   ([Download sizes](INSTALLATION.md#download-sizes)).
@@ -346,7 +346,7 @@ no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
 **Versioned tags.** `:latest`, `:latest-cuda` and `:latest-cuda-legacy` move on every
 release. Pin a version (`:1.7.2`, `:1.7`, `:1.7.2-cuda`, `:1.7.2-cuda-legacy`, …) on a NAS
 you do not want changing under you. The variants build from one `Dockerfile` via the
-`BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML` and `REQUIREMENTS_LOCK` build args, set in
+`BASE_IMAGE`, `STRIP_TORCH` and `REQUIREMENTS_LOCK` build args, set in
 `.github/workflows/docker-publish.yml`. A manual `workflow_dispatch` run of that workflow
 republishes `latest` / `latest-cuda` / `latest-cuda-legacy` from `master` without a release.
 
@@ -537,9 +537,8 @@ docker compose -f docker-compose.yml -f docker-compose.16gb.yml up -d   # or you
 curl -s localhost:5000/health          # -> ok
 ```
 
-Add `--build` to build from the checkout instead of pulling. GPU profiles
-(`8gb`/`12gb`/`16gb`/`24gb`) cluster faces on the GPU via the bundled RAPIDS cuML; `legacy`
-clusters on CPU. The first run downloads models into the named volumes; reset them with
+Add `--build` to build from the checkout instead of pulling. Every profile groups faces on
+the processor. The first run downloads models into the named volumes; reset them with
 `docker compose down -v`.
 
 ### Reproducible, self-contained image
@@ -548,9 +547,9 @@ clusters on CPU. The first run downloads models into the named volumes; reset th
   validated container without `torch`/`torchvision` and `nvidia-*` (the CUDA base provides
   them). `kornia`, required by BiRefNet, is pinned there too. Regenerate after an
   intentional upgrade: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
-- **GPU face clustering included.** RAPIDS cuML (`cuml-cu12`, ~5.75 GB) lets GPU profiles
-  cluster on the GPU (`face_clustering.use_gpu="auto"`). `legacy`, and hosts without CUDA,
-  cluster on CPU.
+- **Faces are grouped on the processor.** 145,791 faces took about 8 minutes on a 6-core
+  desktop processor (Ryzen 5 7600X). No image contains RAPIDS cuML; to group on the GPU you need
+  [your own conda install](INSTALLATION.md#gpu-face-clustering-with-rapids-cuml).
 - **No host coupling.** Model caches are named volumes; the container runs as the
   unprivileged `facet` user.
 - **Lean build context.** `.dockerignore` excludes local bulk (`conda/`, sample datasets,
@@ -561,13 +560,13 @@ clusters on CPU. The first run downloads models into the named volumes; reset th
 No image contains model weights; those download on first run into the named volumes
 ([per-profile totals](INSTALLATION.md#download-sizes)). Budget disk for both.
 
-| Image | On disk (measured) | Base |
+| Image | On disk | Base |
 |-------|------|------|
 | `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.42 GB | `python:3.12-slim` + CPU-wheel PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13.1 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) + RAPIDS cuML |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13.8 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) + RAPIDS cuML |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7.4 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8.1 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) |
 
-"On disk" is the unpacked size (`docker images`). `docker pull` transfers less; compressed
+"On disk" is the unpacked size (`docker images`); the two GPU sizes are calculated, not measured. `docker pull` transfers less; compressed
 sizes are not measured yet.
 
 ## Generic Linux Server

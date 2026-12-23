@@ -508,14 +508,14 @@ Três imagens são publicadas:
 | Imagem | Conteúdo | Descompactada |
 |-------|----------|----------|
 | `ghcr.io/ncoevoet/facet:latest` | Build enxuta somente CPU | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, RAPIDS cuML, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incluindo a série RTX 50); padrão para `8gb`/`12gb`/`16gb`/`24gb` | 13,1 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); veja [Placa NVIDIA mais antiga](#placa-nvidia-mais-antiga-maxwell-pascal-volta) | 13,8 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incluindo a série RTX 50); padrão para `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); veja [Placa NVIDIA mais antiga](#placa-nvidia-mais-antiga-maxwell-pascal-volta) | 8,1 GB |
 
 - As duas imagens CUDA trazem o `onnxruntime-gpu` (1.26.0, CUDA 12) no lugar do `onnxruntime`, então
   a detecção de faces roda na GPU. A imagem de CPU mantém o `onnxruntime`.
 - As três são apenas `linux/amd64`. Em ARM, compile localmente com `docker compose build`.
 - `docker compose build` (ou `up --build`) compila a partir deste repositório. Build args:
-  `BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
+  `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (veja o `Dockerfile`).
 
 Sem o Docker, use a variável de ambiente ou a chave de configuração:
@@ -734,7 +734,9 @@ status 1.
 
 ## Agrupamento de faces por GPU com RAPIDS cuML
 
-Para grandes bancos de dados de faces (80 mil+ faces), o cuML acelera bastante o agrupamento. Ele exige o conda:
+O Facet agrupa faces no processador: 145.791 faces levaram cerca de 8 minutos em um processador de desktop
+de 6 núcleos (Ryzen 5 7600X). Com uma GPU NVIDIA, você pode usar o RAPIDS cuML em vez disso. Os grupos dele
+são diferentes ([detalhes](FACE_RECOGNITION.md#agrupamento-em-gpu-cuml)). Ele exige o conda:
 
 ```bash
 conda create -n facet python=3.12
@@ -749,8 +751,8 @@ pip install --no-deps "opencv-python-headless==$CV_VER"
 ```
 
 Com o cuML instalado, o agrupamento usa a GPU automaticamente (`face_clustering.use_gpu` em
-`scoring_config.json`). As imagens Docker CUDA o trazem embutido, então os contêineres `8gb`/`12gb`/`16gb`/`24gb`
-agrupam na GPU. O `legacy` sempre agrupa no processador.
+`scoring_config.json`). As imagens Docker não o contêm. O `legacy` sempre agrupa no
+processador.
 
 ## Apple Silicon (Metal/MPS)
 
@@ -870,7 +872,7 @@ Totais por perfil (download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb`
 `24gb` 17,09 GB · `24gb` com composição Qwen2-VL 23,56 GB (somente no modo comercial, veja a nota 1; inclui o Q-ReAlign). O Q-ReAlign, quando ligado, acrescenta 2,24 GB aos outros totais.
 
 As próprias imagens Docker, antes de qualquer download de modelo: `latest` 3,34 GB descompactada,
-`latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
+`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
 ([Implantação › Tamanho da imagem](DEPLOYMENT.md#tamanho-da-imagem)). Os tamanhos de download compactados ainda não foram
 medidos.
 

@@ -328,8 +328,8 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 
 **规划好磁盘空间：** 镜像，加上每个配置档首次运行时下载的模型。
 
-- 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 13.1 GB，
-  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 13.8 GB（[镜像大小](#镜像大小)）。
+- 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 7.4 GB，
+  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 8.1 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
 - 模型：`legacy` 4.69 GB、`8gb` 4.69 GB、`12gb`/`16gb` 12.31 GB、`24gb` 17.09 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
@@ -337,7 +337,7 @@ Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Port
 
 **版本化标签。** `:latest`、`:latest-cuda` 和 `:latest-cuda-legacy` 每次发版都会移动。
 如果你不希望 NAS 上的镜像悄悄变化，请固定到某个版本（`:1.7.2`、`:1.7`、`:1.7.2-cuda`、`:1.7.2-cuda-legacy` 等）。这些变体由同一个 `Dockerfile` 通过
-`BASE_IMAGE`、`STRIP_TORCH`、`INSTALL_CUML` 和 `REQUIREMENTS_LOCK` 这几个构建参数构建，取值在
+`BASE_IMAGE`、`STRIP_TORCH` 和 `REQUIREMENTS_LOCK` 这几个构建参数构建，取值在
 `.github/workflows/docker-publish.yml` 中设置。手动运行该工作流的 `workflow_dispatch`
 可以基于 `master` 重新发布 `latest` / `latest-cuda` / `latest-cuda-legacy`，而不必发布正式版本。
 
@@ -529,9 +529,8 @@ docker compose -f docker-compose.yml -f docker-compose.16gb.yml up -d   # 或你
 curl -s localhost:5000/health          # -> ok
 ```
 
-加上 `--build` 可以从当前签出的代码构建，而不是拉取镜像。GPU 配置档
-（`8gb`/`12gb`/`16gb`/`24gb`）借助内置的 RAPIDS cuML 在 GPU 上做人脸聚类；`legacy`
-在 CPU 上聚类。首次运行会把模型下载到命名卷里；用
+加上 `--build` 可以从当前签出的代码构建，而不是拉取镜像。所有配置档
+都在处理器上做人脸聚类。首次运行会把模型下载到命名卷里；用
 `docker compose down -v` 可以重置它们。
 
 ### 可复现、自包含的镜像
@@ -540,9 +539,9 @@ curl -s localhost:5000/health          # -> ok
   `pip freeze`，不含 `torch`/`torchvision` 和 `nvidia-*`（由 CUDA 基础镜像
   提供）。BiRefNet 需要的 `kornia` 也固定在其中。在有意升级之后重新生成：
   `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`。
-- **内置 GPU 人脸聚类。** RAPIDS cuML（`cuml-cu12`，约 5.75 GB）让 GPU 配置档
-  在 GPU 上做人脸聚类（`face_clustering.use_gpu="auto"`）。`legacy` 以及没有 CUDA 的宿主机
-  在 CPU 上聚类。
+- **人脸在处理器上分组。** 在 6 核桌面处理器（Ryzen 5 7600X）上，145,791 张人脸约需 8 分钟。
+  所有镜像都不包含 RAPIDS cuML；要在 GPU 上分组，需要
+  [自行用 conda 安装](INSTALLATION.md#使用-rapids-cuml-在-gpu-上做人脸聚类)。
 - **不与宿主机耦合。** 模型缓存放在命名卷里；容器以非特权的
   `facet` 用户运行。
 - **精简的构建上下文。** `.dockerignore` 排除了只存在于本地的大块内容（`conda/`、样例数据集、
@@ -553,13 +552,13 @@ curl -s localhost:5000/health          # -> ok
 所有镜像都不含模型权重；它们在首次运行时下载到命名卷里
 （[各配置档的合计体积](INSTALLATION.md#下载体积)）。规划磁盘时两者都要算上。
 
-| 镜像 | 磁盘占用（实测） | 基础镜像 |
+| 镜像 | 磁盘占用 | 基础镜像 |
 |-------|------|------|
 | `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.42 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 13.1 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell）+ RAPIDS cuML |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 13.8 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper）+ RAPIDS cuML |
+| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 7.4 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell） |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 8.1 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper） |
 
-“磁盘占用”指解压后的大小（`docker images`）。`docker pull` 传输的更少；压缩后的
+“磁盘占用”指解压后的大小（`docker images`）；两个 GPU 镜像的大小是计算值，并非实测。`docker pull` 传输的更少；压缩后的
 大小尚未测量。
 
 ## 通用 Linux 服务器

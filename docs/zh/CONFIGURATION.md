@@ -1325,8 +1325,8 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用人脸聚类 |
 | `min_faces_per_person` | `2` | 每个人物最少的照片数 |
 | `min_samples` | `2` | HDBSCAN 的 min_samples 参数 |
-| `clustering_algorithm` | `"best"` | HDBSCAN 算法 |
-| `leaf_size` | `40` | 树的叶子大小（仅 CPU） |
+| `clustering_algorithm` | `"best"` | CPU 如何对人脸分组，见下文 |
+| `leaf_size` | `40` | `prims_*` 和 `boruvka_*` 算法的树叶子大小 |
 | `use_gpu` | `"auto"` | GPU 模式：`auto`、`always`、`never`（见下文说明） |
 | `thresholds_by_model` | 见 JSON | 按识别模型分别设置：`auto_merge_distance_percent` 和 `merge_threshold`。默认值：ArcFace `15` / `0.6`，SFace `27.5` / `0.65` |
 
@@ -1334,20 +1334,20 @@ InsightFace 人脸检测设置。
 
 **GPU 聚类说明（`use_gpu`）：**
 
-- 需要可选的 `cuml` + `cupy` 包。Docker GPU 镜像已内置 cuML。
+- 需要自行安装可选的 `cuml` + `cupy` 包。没有它们时（Docker 镜像即是如此），人脸在处理器上分组。
 - `legacy` 配置档无论 `use_gpu` 为何，始终用 CPU 聚类。
 - 没有可用的 CUDA 设备时，聚类会回退到 CPU HDBSCAN。
 - 若 cuML 不可用，`always` 会给出警告并改用 CPU；聚类过程中出现的 GPU 错误也会回退到 CPU。
 
 **聚类算法：**
 
-| 算法 | 复杂度 | 适用于 |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | 高维数据（推荐） |
-| `boruvka_kdtree` | O(n log n) | 低维数据 |
-| `prims_balltree` | O(n²) | 内存受限、高维 |
-| `prims_kdtree` | O(n²) | 内存受限、低维 |
-| `best` | 自动 | 交给 HDBSCAN 决定 |
+| 算法 | 人物 | 工作方式 |
+|---|---|---|
+| `best` | 精确 | 一次比较大量人脸，使用全部 CPU 核心 |
+| `prims_kdtree`, `prims_balltree` | 与 `best` 相同 | 逐对比较人脸，只用一个核心：慢得多 |
+| `boruvka_balltree`, `boruvka_kdtree` | 可能与 `best` 不同 | 近似搜索 |
+
+耗时：[人脸识别](FACE_RECOGNITION.md#聚类算法)。
 
 ---
 

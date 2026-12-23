@@ -505,14 +505,14 @@ Se publican tres imágenes:
 | Imagen | Contenido | Descomprimida |
 |-------|----------|----------|
 | `ghcr.io/ncoevoet/facet:latest` | Compilación ligera para CPU | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, RAPIDS cuML, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 13,1 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 13,8 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 8,1 GB |
 
 - Las dos imágenes CUDA incluyen `onnxruntime-gpu` (1.26.0, CUDA 12) en lugar de `onnxruntime`, de modo que
   la detección de rostros se ejecuta en la GPU. La imagen de CPU conserva `onnxruntime`.
 - Las tres son únicamente `linux/amd64`. En ARM, compila en local con `docker compose build`.
 - `docker compose build` (o `up --build`) compila desde este repositorio. Argumentos de compilación:
-  `BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
+  `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (consulta el `Dockerfile`).
 
 Sin Docker, usa la variable de entorno o la clave de configuración:
@@ -731,7 +731,9 @@ el estado 1.
 
 ## Agrupación de rostros en GPU con RAPIDS cuML
 
-Para bases de datos de rostros grandes (80k+ rostros), cuML acelera mucho la agrupación. Necesita conda:
+Facet agrupa los rostros en el procesador: 145 791 rostros tardaron unos 8 minutos en un procesador de
+escritorio de 6 núcleos (Ryzen 5 7600X). Con una GPU NVIDIA puedes usar RAPIDS cuML en su lugar. Sus grupos
+son distintos ([detalles](FACE_RECOGNITION.md#agrupamiento-por-gpu-cuml)). Necesita conda:
 
 ```bash
 conda create -n facet python=3.12
@@ -746,8 +748,8 @@ pip install --no-deps "opencv-python-headless==$CV_VER"
 ```
 
 Con cuML instalado, la agrupación usa la GPU automáticamente (`face_clustering.use_gpu` en
-`scoring_config.json`). Las imágenes Docker CUDA lo incluyen, así que los contenedores `8gb`/`12gb`/`16gb`/`24gb`
-agrupan en la GPU. `legacy` siempre agrupa en el procesador.
+`scoring_config.json`). Las imágenes Docker no lo contienen. `legacy` siempre agrupa en
+el procesador.
 
 ## Apple Silicon (Metal/MPS)
 
@@ -867,7 +869,7 @@ Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb
 `24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1; incluye Q-ReAlign). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
 Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
-`latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
+`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
 ([Despliegue › Tamaño de la imagen](DEPLOYMENT.md#tamaño-de-la-imagen)). Los tamaños de descarga comprimidos aún no se han
 medido.
 

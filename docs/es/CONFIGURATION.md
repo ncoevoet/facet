@@ -1330,8 +1330,8 @@ Agrupación HDBSCAN para el reconocimiento de rostros.
 | `enabled` | `true` | Activar la agrupación de rostros |
 | `min_faces_per_person` | `2` | Fotos mínimas por persona |
 | `min_samples` | `2` | Parámetro min_samples de HDBSCAN |
-| `clustering_algorithm` | `"best"` | Algoritmo de HDBSCAN |
-| `leaf_size` | `40` | Tamaño de hoja del árbol (solo CPU) |
+| `clustering_algorithm` | `"best"` | Cómo agrupa la CPU los rostros, ver más abajo |
+| `leaf_size` | `40` | Tamaño de hoja del árbol de los algoritmos `prims_*` y `boruvka_*` |
 | `use_gpu` | `"auto"` | Modo GPU: `auto`, `always`, `never` |
 | `thresholds_by_model` | ver JSON | Por modelo de reconocimiento: `auto_merge_distance_percent` y `merge_threshold`. Valores por defecto: ArcFace `15` / `0.6`, SFace `27.5` / `0.65` |
 
@@ -1339,20 +1339,20 @@ Agrupación HDBSCAN para el reconocimiento de rostros.
 
 **Notas sobre la agrupación en GPU (`use_gpu`):**
 
-- Requiere los paquetes opcionales `cuml` + `cupy`. La imagen Docker de GPU incluye cuML.
+- Requiere los paquetes opcionales `cuml` + `cupy`, que instalas tú. Sin ellos, como en las imágenes Docker, los rostros se agrupan en el procesador.
 - El perfil `legacy` siempre agrupa en CPU, diga lo que diga `use_gpu`.
 - Sin un dispositivo CUDA utilizable, la agrupación recurre a HDBSCAN en CPU.
 - `always` avisa y usa la CPU si falta cuML; un error de GPU durante la agrupación también recurre a la CPU.
 
 **Algoritmos de agrupación:**
 
-| Algoritmo | Complejidad | Mejor para |
-|-----------|------------|----------|
-| `boruvka_balltree` | O(n log n) | Datos de alta dimensión (recomendado) |
-| `boruvka_kdtree` | O(n log n) | Datos de baja dimensión |
-| `prims_balltree` | O(n²) | Memoria limitada, alta dimensión |
-| `prims_kdtree` | O(n²) | Memoria limitada, baja dimensión |
-| `best` | Auto | Dejar que HDBSCAN decida |
+| Algoritmo | Personas | Cómo funciona |
+|---|---|---|
+| `best` | Exactas | Compara muchos rostros a la vez, en todos los núcleos de la CPU |
+| `prims_kdtree`, `prims_balltree` | Las mismas que `best` | Un par de rostros cada vez, en un solo núcleo: mucho más lento |
+| `boruvka_balltree`, `boruvka_kdtree` | Pueden diferir de `best` | Una búsqueda aproximada |
+
+Cuánto tarda: [Reconocimiento facial](FACE_RECOGNITION.md#algoritmos-de-agrupamiento).
 
 ---
 

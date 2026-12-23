@@ -347,9 +347,9 @@ Embeddings power tagging, duplicate detection, similar-photo search and the CLIP
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Extract faces for new photos (GPU, parallel) |
 | `python facet.py --extract-faces-gpu-force` | Delete all faces and re-extract (GPU; named persons are kept; permissive extractor in commercial mode) |
-| `python facet.py --cluster-faces-incremental` | HDBSCAN clustering, keeps all persons (CPU) |
+| `python facet.py --cluster-faces-incremental` | HDBSCAN clustering, keeps the existing persons (CPU) |
 | `python facet.py --cluster-faces-incremental-named` | Clustering, keeps only named persons (CPU) |
-| `python facet.py --cluster-faces-force` | Full re-clustering, deletes all persons (CPU) |
+| `python facet.py --cluster-faces-force` | Full re-clustering, deletes the existing persons (CPU) |
 | `python facet.py --suggest-person-merges` | Suggest possible person merges |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Use a stricter threshold |
 | `python facet.py --refill-face-thumbnails-incremental` | Generate missing face thumbnails (CPU, parallel) |

@@ -64,9 +64,9 @@ Database:
 Face Recognition:
   python facet.py --extract-faces-gpu-incremental  # Extract faces for new photos only (requires GPU)
   python facet.py --extract-faces-gpu-force        # Re-extract all faces (requires GPU)
-  python facet.py --cluster-faces-incremental      # Cluster preserving all existing persons
+  python facet.py --cluster-faces-incremental      # Cluster preserving the existing persons
   python facet.py --cluster-faces-incremental-named  # Cluster preserving only named persons
-  python facet.py --cluster-faces-force            # Full re-cluster, deletes all persons
+  python facet.py --cluster-faces-force            # Full re-cluster, deletes the existing persons
   python facet.py --refill-face-thumbnails-incremental  # Generate missing thumbnails
   python facet.py --refill-face-thumbnails-force   # Regenerate ALL face thumbnails
   python facet.py --recompute-blinks               # Recompute blink detection
@@ -290,11 +290,12 @@ Configuration:
                              '(InsightFace, or the permissive YuNet+SFace pipeline in commercial mode); '
                              'named persons are carried over')
     face_group.add_argument('--cluster-faces-incremental', action='store_true',
-                        help='Run HDBSCAN clustering preserving all existing persons')
+                        help='Run HDBSCAN clustering preserving the existing persons')
     face_group.add_argument('--cluster-faces-incremental-named', action='store_true',
                         help='Run HDBSCAN clustering preserving only named persons (deletes unnamed)')
     face_group.add_argument('--cluster-faces-force', action='store_true',
-                        help='Full re-clustering, deleting all persons including named ones')
+                        help='Full re-clustering, deleting the existing persons including named ones '
+                             '(manually added faces and their persons stay)')
     face_group.add_argument('--refill-face-thumbnails-incremental', action='store_true',
                         help='Generate thumbnails only for faces missing them')
     face_group.add_argument('--refill-face-thumbnails-force', action='store_true',
