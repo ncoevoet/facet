@@ -1712,7 +1712,7 @@ def pil_to_bgr(pil_img):
     ``tests/test_photo_pixels.py`` checks that both give the same array.
     """
     cv2 = _ensure_cv2()
-    return cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+    return cv2.cvtColor(np.asarray(pil_img), cv2.COLOR_RGB2BGR)
 
 
 def bgr_to_gray(img_cv):

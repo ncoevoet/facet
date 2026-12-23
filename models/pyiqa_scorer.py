@@ -5,7 +5,11 @@ HyperIQA, DBCNN, MUSIQ, and LIQE.
 These models provide excellent quality assessment with low VRAM usage.
 """
 
+import importlib
 import logging
+import threading
+from collections import OrderedDict
+
 import torch
 import numpy as np
 from PIL import Image
@@ -185,6 +189,57 @@ def _clear_cache(device) -> None:
     clear_device_cache(device)
 
 
+# facexlib rebuilds its face detector's anchor table in a Python loop for every
+# photo, and a camera has only a few photo sizes.
+PRIOR_TABLES_KEPT = 8
+_prior_tables: "OrderedDict[str, torch.Tensor]" = OrderedDict()
+_prior_lock = threading.Lock()
+# Everything PriorBox.forward can read from its instance. Another set of names is a
+# facexlib this cache does not know, and its table is computed as before.
+_PRIOR_FIELDS = frozenset({'min_sizes', 'steps', 'clip', 'image_size', 'feature_maps', 'name'})
+
+
+def _cache_face_priors() -> None:
+    """Keep the anchor tables of facexlib's RetinaFace (TOPIQ NR-Face) per image size.
+
+    Only the name the detector module looks up is rebound, to a subclass; does
+    nothing when facexlib is absent or no longer has that class.
+    """
+    try:
+        retinaface = importlib.import_module('facexlib.detection.retinaface')
+    except ImportError:
+        return
+    found = getattr(retinaface, 'PriorBox', None)
+    if (not isinstance(found, type) or not callable(getattr(found, 'forward', None))
+            or getattr(found, '_facet_cached', False)):
+        return
+    original: Any = found
+
+    class CachedPriorBox(original):
+        _facet_cached = True
+
+        def forward(self):
+            fields = vars(self)
+            if fields.keys() != _PRIOR_FIELDS:
+                return super().forward()
+            key = repr(sorted(fields.items()))
+            with _prior_lock:
+                table = _prior_tables.get(key)
+                if table is not None:
+                    _prior_tables.move_to_end(key)
+            if table is None:
+                table = super().forward()
+                with _prior_lock:
+                    _prior_tables[key] = table
+                    while len(_prior_tables) > PRIOR_TABLES_KEPT:
+                        _prior_tables.popitem(last=False)
+            # A copy (under 1 MB): on a CPU the detector's .to(device) would
+            # otherwise hand out the kept tensor itself.
+            return table.clone()
+
+    setattr(retinaface, 'PriorBox', CachedPriorBox)
+
+
 class PyIQAScorer:
     """Wrapper for pyiqa image quality assessment models."""
 
@@ -239,6 +294,8 @@ class PyIQAScorer:
         _ensure_pyiqa()
 
         self.model = create_pyiqa_metric(pyiqa, self.model_info['pyiqa_id'], torch.device(self.device))
+        if self.model_name == 'topiq_nr_face':
+            _cache_face_priors()
         self.forward_batch = self.MAX_FORWARD_BATCH
         self._loaded = True
 
@@ -310,7 +367,7 @@ class PyIQAScorer:
                 image = image.crop(box)
 
         # Convert to tensor: (H, W, C) -> (C, H, W)
-        img_array = np.array(image).astype(np.float32) / 255.0
+        img_array = np.asarray(image).astype(np.float32) / 255.0
         img_tensor = torch.from_numpy(img_array).permute(2, 0, 1)
 
         # Add batch dimension: (C, H, W) -> (1, C, H, W)

@@ -288,7 +288,7 @@ class ChunkedMultiPassProcessor:
 
     # Process working-set bytes per source pixel a decoded chunk holds while its passes run.
     # The objects are the RGB array (3 B/px) plus the shared bounded image (~0.15 B/px of a
-    # 20 MP photo), SAMP-Net's 224 px input and small metric dicts, about 3.15 B/px; the BGR
+    # 20 MP photo), SAMP-Net's inputs and small metric dicts, about 3.15 B/px; the BGR
     # array, the gray plane and a Pillow image are NOT retained, the passes that need them
     # build them from the RGB array (``PhotoPixels``). The constant is the MEASURED
     # ``bytes_per_px_retained_wset`` of ``scripts/perf/retained_bytes.py`` (3.30-3.35 on
@@ -2131,8 +2131,8 @@ class ChunkedMultiPassProcessor:
 
         for path in paths:
             try:
-                small = images[path].get('composition_input')
-                result = scorer.score(small if small is not None else as_pil(images[path]['pixels']))
+                prepared = images[path].get('composition_input')
+                result = scorer.score(prepared if prepared is not None else as_pil(images[path]['pixels']))
                 results[path]['comp_score'] = result.get('comp_score', 5.0)
                 results[path]['composition_pattern'] = result.get('pattern', 'unknown')
             except Exception as e:
