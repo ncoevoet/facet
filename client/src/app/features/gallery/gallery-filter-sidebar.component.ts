@@ -36,7 +36,7 @@ import { AdditionalFilterDef } from '../../shared/models/filter-def.model';
 import { computeRangeFilterUpdate } from '../../shared/utils/range-filter';
 import { useCoarsePointerSignal } from '../../shared/utils/media-query';
 import { MOBILE_MIN_CARD_WIDTH_PX } from './gallery-rows.util';
-import { SplitCsvPipe } from '../../shared/pipes/array.pipe';
+import { FileTypeTokensPipe } from './file-type-tokens.pipe';
 import { FILE_TYPES, GalleryFilters, PERSON_FILTER_LIMIT, RAW_COMPANION_VALUES, SEARCH_THRESHOLD_MAX, activeFilterUnits, countActiveFilters, filterUnit, hasZeroStarFilter, seededSearchThreshold, smartAlbumFilterJson } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -275,7 +275,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     MatDatepickerModule,
     MatDialogModule,
     TranslatePipe,
-    SplitCsvPipe,
+    FileTypeTokensPipe,
     FilterDisplayPipe,
     CountSuffixPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
@@ -787,7 +787,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
             }
             <mat-form-field subscriptSizing="dynamic" class="w-full" data-test="file-type-filter">
               <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.file_type | translate">{{ I18N.gallery.file_type | translate }}</mat-label>
-              <mat-select multiple [value]="store.filters().file_type | splitCsv" aria-describedby="metric-help-file_type"
+              <mat-select multiple [value]="store.filters().file_type | fileTypeTokens" aria-describedby="metric-help-file_type"
                           [placeholder]="I18N.gallery.all | translate"
                           (selectionChange)="store.updateFilter('file_type', $event.value.join(','))">
                 @for (t of fileTypes; track t) {

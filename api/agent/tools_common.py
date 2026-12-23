@@ -1,5 +1,6 @@
 """What every tool module shares: the untrusted-content marker, the MCP safety hints and the registrar."""
 
+import operator
 from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
@@ -9,6 +10,7 @@ from typing_extensions import TypeAliasType
 
 from api.models.common import SQLITE_MAX_INT
 from api.models.gallery import GalleryParams
+from utils.file_types import FILE_TYPES, RAW_COMPANION_VALUES
 
 # The id of a person, face, album or snapshot. SQLite cannot take a larger one.
 RowId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
@@ -147,6 +149,19 @@ def _only_true(value: bool) -> bool:
 
 FilterTrue = TypeAliasType("FilterTrue", Optional[Annotated[
     bool, AfterValidator(_only_true), Field(json_schema_extra={"const": True})]])
+
+
+def _known_file_types(value: str) -> str:
+    if value and not all(token.strip().lower() in FILE_TYPES for token in value.split(",")):
+        raise ValueError(f"not a comma-separated list of {', '.join(FILE_TYPES)}")
+    return value
+
+
+# The gallery ignores a value of these two it does not know and lists everything, so both filter models refuse it.
+FileTypeList = Annotated[str, AfterValidator(_known_file_types)]
+RawCompanionAnswer: Any = operator.getitem(Literal, RAW_COMPANION_VALUES)
+FILE_TYPE_DESCRIPTION = f"Any of, comma-separated: {', '.join(FILE_TYPES)}."
+RAW_COMPANION_DESCRIPTION = "A same-name RAW beside a JPEG or HEIF."
 SortColumn = Literal[
     "aggregate", "aesthetic", "date_taken", "comp_score", "face_quality", "tech_sharpness",
     "exposure_score", "color_score", "contrast_score", "topiq_score", "quality_score",

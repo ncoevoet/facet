@@ -104,36 +104,54 @@ def _stem_ext(name: str) -> tuple[str, str]:
     return stem.lower(), ext.lower()
 
 
+def _sources_by_folder(paths: Iterable[str]) -> dict[str, list[str]]:
+    """The JPEG/HEIF paths among ``paths``, grouped by folder."""
+    by_folder: dict[str, list[str]] = {}
+    for path in paths:
+        if os.path.splitext(path)[1].lower() in COMPANION_SOURCE_EXTENSIONS:
+            by_folder.setdefault(os.path.dirname(path), []).append(path)
+    return by_folder
+
+
+def _raws_in(folder: str) -> dict[str, Optional[str]]:
+    """``{stem: first RAW file name}`` of ``folder``; ``None`` when no RAW of the stem is known to be a file.
+
+    The type comes with the listing (``DirEntry``), so only a link costs a stat.
+    """
+    raws: dict[str, Optional[str]] = {}
+    with os.scandir(folder) as entries:
+        candidates = sorted((entry for entry in entries if _stem_ext(entry.name)[1] in RAW_EXTENSIONS),
+                            key=lambda entry: entry.name)
+    for entry in candidates:
+        stem = _stem_ext(entry.name)[0]
+        try:
+            if entry.is_file() and raws.get(stem) is None:
+                raws[stem] = entry.name
+        except OSError as e:
+            logger.debug("Cannot tell whether %s in %s is a file: %s", entry.name, folder, e)
+            raws.setdefault(stem, None)
+    return raws
+
+
 def find_raw_companions(paths: Iterable[str]) -> dict[str, Optional[str]]:
     """For each JPEG/HEIF path, the file name of a same-stem RAW beside it.
 
     Returns ``{path: name | '' | None}`` for the JPEG/HEIF paths only (other
-    types are absent). Each distinct folder is listed once (``os.scandir``,
-    which reads names only -- no image is opened). A folder that cannot be listed
-    (a NAS share offline) answers ``None`` = unknown for its paths, never ``''``:
-    an unreachable share must not mark the whole library "no companion".
+    types are absent). Each distinct folder is listed once (``os.scandir``; no
+    image is opened), and a directory named like a RAW does not count. A folder
+    that cannot be listed (a NAS share offline) answers ``None`` = unknown for its
+    paths, never ``''``: an unreachable share must not mark the whole library "no
+    companion". So does a RAW whose type cannot be read, for its own stem.
     With several RAWs of one stem (``.ARW`` and ``.DNG``) the first by name wins.
     """
-    by_dir: dict[str, list[str]] = {}
-    for path in paths:
-        if os.path.splitext(path)[1].lower() in COMPANION_SOURCE_EXTENSIONS:
-            by_dir.setdefault(os.path.dirname(path), []).append(path)
-
     result: dict[str, Optional[str]] = {}
-    for folder, folder_paths in by_dir.items():
+    for folder, folder_paths in _sources_by_folder(paths).items():
         try:
-            with os.scandir(folder) as entries:
-                names = sorted(entry.name for entry in entries)
+            raws = _raws_in(folder)
         except OSError as e:
             logger.debug("Cannot list %s for RAW companions: %s", folder, e)
-            for path in folder_paths:
-                result[path] = None
+            result.update(dict.fromkeys(folder_paths))
             continue
-        raws: dict[str, str] = {}
-        for name in names:
-            stem, ext = _stem_ext(name)
-            if ext in RAW_EXTENSIONS:
-                raws.setdefault(stem, name)
         for path in folder_paths:
             result[path] = raws.get(_stem_ext(os.path.basename(path))[0], '')
     return result
@@ -166,35 +184,39 @@ def backfill_raw_companions(db_path, path_prefix: str = '', batch_size: int = 20
                             verbose: bool = True) -> dict[str, int]:
     """Fill ``photos.raw_companion`` for existing JPEG/HEIF rows by listing their folders.
 
-    Reads no image: one ``os.scandir`` per folder. Idempotent (rows already
-    holding the right value are not rewritten) and limited to paths under
-    ``path_prefix`` when one is given. Returns counts
-    ``{'checked', 'with_raw', 'without_raw', 'unknown', 'updated'}``.
+    Reads no image: one ``os.scandir`` per folder, however many batches its rows
+    fill; rows are written ``batch_size`` at a time. Idempotent (rows already
+    holding the right value are not rewritten). ``path_prefix`` is compared as text:
+    ``/photos/a`` also takes ``/photos/archive``, ``/photos/a/`` only that folder.
+    Returns counts ``{'checked', 'with_raw', 'without_raw', 'unknown', 'updated'}``.
     """
     from db.connection import get_connection
 
     with get_connection(db_path) as conn:
-        paths = [row[0] for row in conn.execute(BACKFILL_SELECT)]
-    if path_prefix:
-        paths = [p for p in paths if p.startswith(path_prefix)]
-    sources = [p for p in paths if os.path.splitext(p)[1].lower() in COMPANION_SOURCE_EXTENSIONS]
+        by_folder = _sources_by_folder(
+            row[0] for row in conn.execute(BACKFILL_SELECT) if row[0].startswith(path_prefix))
 
-    counts = {'checked': len(sources), 'with_raw': 0, 'without_raw': 0, 'unknown': 0, 'updated': 0}
-    for start in range(0, len(sources), batch_size):
-        companions = find_raw_companions(sources[start:start + batch_size])
-        for value in companions.values():
-            if value is None:
-                counts['unknown'] += 1
-            elif value:
-                counts['with_raw'] += 1
-            else:
-                counts['without_raw'] += 1
+    total = sum(map(len, by_folder.values()))
+    counts = {'checked': 0, 'with_raw': 0, 'without_raw': 0, 'unknown': 0, 'updated': 0}
+
+    def record(batch):
+        for _, value in batch:
+            counts['unknown' if value is None else 'with_raw' if value else 'without_raw'] += 1
         with get_connection(db_path) as conn:
-            counts['updated'] += record_raw_companions(conn, companions)
+            counts['updated'] += record_raw_companions(conn, dict(batch))
             conn.commit()
+        counts['checked'] += len(batch)
         if verbose:
-            logger.info("RAW companions: checked %d of %d photos...",
-                        min(start + batch_size, len(sources)), len(sources))
+            logger.info("RAW companions: checked %d of %d photos...", counts['checked'], total)
+
+    pending: list[tuple[str, Optional[str]]] = []
+    for folder_paths in by_folder.values():
+        pending.extend(find_raw_companions(folder_paths).items())
+        while len(pending) >= batch_size:
+            record(pending[:batch_size])
+            del pending[:batch_size]
+    if pending:
+        record(pending)
     if verbose:
         logger.info(
             "RAW companions: %d JPEG/HEIF photos checked, %d with a RAW beside them, "

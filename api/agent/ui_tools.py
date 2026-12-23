@@ -21,7 +21,10 @@ from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
-from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn, is_schema_noise
+from api.agent.tools_common import (
+    FILE_TYPE_DESCRIPTION, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, RAW_COMPANION_DESCRIPTION, FileTypeList,
+    FilterValue, RawCompanionAnswer, SortColumn, is_schema_noise,
+)
 from api.models.culling import CullPlanRequest
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery
 
@@ -110,6 +113,10 @@ _PATCH_FIELDS["person_match"] = (Optional[Literal["all", "any"]], Field(
     default=None, description="Match all selected people (default) or any selected person. Null resets to all."))
 _PATCH_FIELDS["review_status"] = (Optional[Literal["", "undecided", "kept", "rejected"]], Field(
     default=None, description="Review decision: undecided, kept, or rejected; null clears the filter."))
+_PATCH_FIELDS["file_type"] = (Optional[Annotated[FileTypeList, Field(max_length=FILTER_STRING_MAX_LENGTH)]], Field(
+    default=None, description=FILE_TYPE_DESCRIPTION + " Null clears."))
+_PATCH_FIELDS["raw_companion"] = (Optional[RawCompanionAnswer], Field(
+    default=None, description=RAW_COMPANION_DESCRIPTION + " Null clears."))
 _PATCH_FIELDS["sort"] = (Optional[SortColumn], Field(default=None, description="Sort column."))
 _PATCH_FIELDS["sort_direction"] = (
     Optional[Literal["asc", "desc"]], Field(default=None, description="Sort direction."))

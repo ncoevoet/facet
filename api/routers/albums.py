@@ -1384,8 +1384,8 @@ async def get_shared_album(
                 'color_temp',
                 'hue_bucket',
                 'quality_tier',
+                # Not raw_companion: its answer tells the visitor what else the owner keeps in the folder.
                 'file_type',
-                'raw_companion',
                 'min_iso',
                 'max_iso',
                 'min_aperture',

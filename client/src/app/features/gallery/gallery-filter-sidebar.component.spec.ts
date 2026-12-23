@@ -766,6 +766,14 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(root.querySelector('#metric-help-raw_companion')).toBeTruthy();
     });
 
+    it('selects the file types of a hand-written URL value', async () => {
+      fixture.componentInstance.selectTab('source'); fixture.componentInstance.onSectionToggle('equipment', true);
+      setFilters({ file_type: 'raw, JPEG' });
+      await Promise.resolve(); settle();
+      expect(fixture.nativeElement.querySelector('[data-test="file-type-filter"] .mat-mdc-select-value-text')?.textContent)
+        .toBe('gallery.file_types.jpeg, gallery.file_types.raw');
+    });
+
     it('explains the counts from a help icon button on the header row, in a popover', () => {
       const help = fixture.nativeElement.querySelector('app-context-help[data-count-help]') as HTMLElement;
       expect(help).toBeTruthy();

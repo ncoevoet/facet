@@ -216,6 +216,8 @@ describe('activeFilterChips', () => {;
       filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'jpeg,raw' });
       const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'file_type');
       expect(chip).toMatchObject({ labelKey: 'gallery.file_type', value: 'gallery.file_types.jpeg, gallery.file_types.raw', clearKeys: ['file_type'] });
+      filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'raw, JPEG' });
+      expect((app as any).activeFilterChips().find((c: any) => c.id === 'file_type').value).toBe('gallery.file_types.raw, gallery.file_types.jpeg');
     });
 
     it('produces a Has RAW companion chip only while the filter is set', () => {

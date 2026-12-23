@@ -74,9 +74,12 @@ QREALIGN_KEEP_SET = (
 
 def _manual_override_set(c):
     """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan, and
-    ``date_added`` is only ever filled."""
+    ``date_added`` is only ever filled and an unknown ``raw_companion`` (the folder could not be
+    listed) leaves the known one."""
     if c == 'date_added':
         return DATE_ADDED_KEEP_SET
+    if c == 'raw_companion':
+        return f"{c}=COALESCE(excluded.{c}, photos.{c})"
     if c in ('gps_latitude', 'gps_longitude'):
         return f"{c}=CASE WHEN photos.gps_manually_set=1 THEN photos.{c} ELSE excluded.{c} END"
     if c in ('date_taken', 'date_manually_set'):

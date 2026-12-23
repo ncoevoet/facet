@@ -152,3 +152,37 @@ def test_recipient_payloads_omit_authorship_and_the_raw_companion(smart, seed_ph
     for response in (listing, single):
         assert 'Private Artist' not in response.text and 'Private Copyright' not in response.text
         assert 'raw_companion' not in response.text and 'PRIVATE_NAME' not in response.text
+
+
+def test_recipient_cannot_probe_for_the_raw_companion(seed_photos_prefix, album_factory, anonymous_client):
+    prefix = '/recipient-companion-probe/'
+    seed_photos_prefix(prefix, [
+        {'path': prefix + 'with.jpg', 'filename': 'with.jpg', 'aggregate': 5, 'raw_companion': 'with.ARW'},
+        {'path': prefix + 'without.jpg', 'filename': 'without.jpg', 'aggregate': 6, 'raw_companion': ''},
+        {'path': prefix + 'unknown.heic', 'filename': 'unknown.heic', 'aggregate': 7}])
+    make = album_factory(prefix, 'companion-probe-token', 'Shared')
+    manual = make(member_names=('with.jpg', 'without.jpg', 'unknown.heic'))
+    smart = make(smart_filter={'path_prefix': prefix, 'raw_companion': 'yes'})
+
+    def shared(album_id, **params):
+        response = anonymous_client.get(f'/api/shared/album/{album_id}',
+                                        params={'token': 'companion-probe-token', **params})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def answer(album_id, **params):
+        body = shared(album_id, **params)
+        return body['total'], [photo['filename'] for photo in body['photos']], body['effective_sort']
+
+    probes = ({'raw_companion': 'yes'}, {'raw_companion': 'no'}, {'sort': 'raw_companion'},
+              {'search': 'with.ARW'})
+    for album_id, plain in ((manual, answer(manual)), (smart, answer(smart))):
+        for probe in probes:
+            assert answer(album_id, **probe) == plain, probe
+        assert 'raw_companion' not in str(shared(album_id))
+    assert answer(manual)[0] == 3
+    # An unknown measurement matches no photo, with or without a companion.
+    assert answer(manual, score_presence='{"min_raw_companion":"measured_only"}')[0] == 0
+    # The recipient may still narrow by the type, which the file name shows; the owner's own rule still selects.
+    assert answer(manual, file_type='heif')[1] == ['unknown.heic']
+    assert answer(smart)[1] == ['with.jpg']

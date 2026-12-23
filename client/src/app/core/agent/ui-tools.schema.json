@@ -882,12 +882,10 @@
                 ]
               },
               "file_type": {
+                "description": "Any of, comma-separated: jpeg, raw, heif, other. Null clears.",
                 "maxLength": 4096,
                 "type": [
                   "string",
-                  "integer",
-                  "number",
-                  "boolean",
                   "null"
                 ]
               },
@@ -1669,12 +1667,14 @@
                 ]
               },
               "raw_companion": {
-                "maxLength": 4096,
+                "description": "A same-name RAW beside a JPEG or HEIF. Null clears.",
+                "enum": [
+                  "yes",
+                  "no",
+                  null
+                ],
                 "type": [
                   "string",
-                  "integer",
-                  "number",
-                  "boolean",
                   "null"
                 ]
               },
@@ -2333,5 +2333,5 @@
       "name": "ui_show_comparison"
     }
   ],
-  "version": "965ee0720ec321ff"
+  "version": "b694b9871b56ad91"
 }

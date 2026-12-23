@@ -220,7 +220,8 @@ Configuration:
                         help='Record which JPEG/HEIF photos have a same-stem RAW beside them '
                              '(the "Has RAW companion" gallery filter). Lists each folder once; '
                              'no image decode. Optionally limited to paths starting with '
-                             'PATH_PREFIX. A scan records it for the folders it walks')
+                             'PATH_PREFIX, compared as text: end a folder with its separator. '
+                             'A scan records it for the folders it walks')
     db_group.add_argument('--recompute-silhouette', action='store_true',
                         help='Re-derive is_silhouette with the face-aware rule (the largest face '
                              'is a dark patch against a brighter surround) from the stored '

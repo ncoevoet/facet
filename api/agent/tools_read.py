@@ -20,7 +20,8 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
-    FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue,
+    FILE_TYPE_DESCRIPTION, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, RAW_COMPANION_DESCRIPTION, READ_ANNOTATIONS,
+    TOOL_LEVELS, FileTypeList, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue, RawCompanionAnswer,
     RowId, SortColumn, OPTIONAL_TAB_ID, hidden_tools, over_mcp, register_tool, unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
@@ -31,7 +32,6 @@ from api.types import TYPE_FILTERS
 from api.config import CORRELATION_X_AXES, CORRELATION_Y_METRICS, VIEWER_CONFIG
 from api.db_helpers import PHOTO_BASE_COLS, PHOTO_OPTIONAL_COLS, to_day_granularity
 from metric_columns import SCORE_RANGE_COLUMNS
-from utils.file_types import FILE_TYPES, RAW_COMPANION_VALUES
 
 HIDE_DEFAULT_KEYS = ("hide_blinks", "hide_bursts", "hide_duplicates", "hide_brackets", "hide_panoramas",
                      "hide_rejected")
@@ -62,12 +62,6 @@ def _known_type(value: str) -> str:
     return value
 
 
-def _known_file_types(value: str) -> str:
-    if value and not all(token.strip().lower() in FILE_TYPES for token in value.split(",")):
-        raise ValueError(f"not a comma-separated list of {', '.join(FILE_TYPES)}")
-    return value
-
-
 _FILTER_FIELDS: dict[str, Any] = {key: (_filter_type(key), None) for key in MCP_FILTER_KEYS}
 _FILTER_FIELDS["album_id"] = (Optional[RowId], None)
 # One id, or several separated by commas; the gallery itself refuses any other text.
@@ -76,10 +70,9 @@ _FILTER_FIELDS["min_rating"] = (Optional[Annotated[int, Field(ge=0, le=5)]], Non
 _FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(_known_type)]], None)
 _FILTER_FIELDS["color_temp"] = (Optional[Literal[COLOR_TEMPS]], None)
 _FILTER_FIELDS["quality_tier"] = (Optional[Literal[QUALITY_TIERS]], None)
-_FILTER_FIELDS["file_type"] = (Optional[Annotated[str, AfterValidator(_known_file_types)]], Field(
-    default=None, description=f"Any of, comma-separated: {', '.join(FILE_TYPES)}."))
-_FILTER_FIELDS["raw_companion"] = (Optional[Literal[RAW_COMPANION_VALUES]], Field(
-    default=None, description="A same-name RAW beside a JPEG or HEIF."))
+_FILTER_FIELDS["file_type"] = (Optional[FileTypeList], Field(default=None, description=FILE_TYPE_DESCRIPTION))
+_FILTER_FIELDS["raw_companion"] = (
+    Optional[RawCompanionAnswer], Field(default=None, description=RAW_COMPANION_DESCRIPTION))
 _FILTER_FIELDS["date_from"] = _FILTER_FIELDS["date_to"] = (
     Optional[Annotated[str, AfterValidator(to_day_granularity)]], None)
 _FILTER_FIELDS["gps_lat"] = (Optional[Annotated[float, Field(ge=-90, le=90)]], None)

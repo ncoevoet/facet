@@ -29,6 +29,7 @@ import {
   TOOLTIP_MODES,
   PANEL_ACTIVATIONS,
   FILE_TYPES,
+  fileTypeTokens,
 } from './gallery-filters.util';
 
 function filters(overrides: Partial<GalleryFilters> = {}): GalleryFilters {
@@ -499,6 +500,11 @@ describe('file type and RAW companion filters', () => {
 
   it('lists the four server file types', () => {
     expect([...FILE_TYPES]).toEqual(['jpeg', 'raw', 'heif', 'other']);
+  });
+
+  it('reads a value as the server does: any letter case, spaces around the commas, no empty or double entry', () => {
+    expect(fileTypeTokens(' raw, JPEG,,Raw')).toEqual(['raw', 'jpeg']);
+    for (const none of ['', ' , ', null, undefined]) expect(fileTypeTokens(none)).toEqual([]);
   });
 
   it('reaches the API as the comma list and yes/no', () => {

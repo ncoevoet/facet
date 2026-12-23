@@ -237,6 +237,21 @@ export interface GalleryFilters {
 /** The gallery's file-type filter values, in display order (server `utils/file_types.py` FILE_TYPES). */
 export const FILE_TYPES = ['jpeg', 'raw', 'heif', 'other'] as const;
 
+/** The tokens of a `file_type` value, read the way the server reads them: any letter case, spaces around the commas. */
+export function fileTypeTokens(value: string | null | undefined): string[] {
+  return [...new Set((value ?? '').split(',').map(token => token.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** Whether one entry of a `file_type` list is a type the gallery filters by. */
+export function isFileType(token: string): boolean {
+  return (FILE_TYPES as readonly string[]).includes(token.trim().toLowerCase());
+}
+
+/** A `file_type` value as its translated labels; a type the server does not know has none, so its own token shows. */
+export function fileTypeLabels(value: string, translate: (key: string) => string): string {
+  return fileTypeTokens(value).map(type => isFileType(type) ? translate(`gallery.file_types.${type}`) : type).join(', ');
+}
+
 /** Has-RAW-companion filter values (server `RAW_COMPANION_VALUES`). */
 export const RAW_COMPANION_VALUES = ['yes', 'no'] as const;
 

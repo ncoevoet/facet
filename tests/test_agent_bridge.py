@@ -647,6 +647,10 @@ class TestUiTools:
         ("ui_navigate", {"route": "/stats", "extra": 1}),
         ("ui_set_gallery_filters", {"patch": {"not_a_filter": 1}}),
         ("ui_set_gallery_filters", {"patch": {"sort": "nope"}}),
+        ("ui_set_gallery_filters", {"patch": {"file_type": "tiff"}}),
+        ("ui_set_gallery_filters", {"patch": {"file_type": "jpeg,tiff"}}),
+        ("ui_set_gallery_filters", {"patch": {"file_type": 1}}),
+        ("ui_set_gallery_filters", {"patch": {"raw_companion": "maybe"}}),
         ("ui_set_gallery_filters", {"patch": {"show_rejected": True, "favorites_only": True}}),
         ("ui_get_gallery_view", {"limit": 500}),
         ("ui_select_photos", {}),
@@ -676,6 +680,15 @@ class TestUiTools:
         assert result["ok"] is True
         assert tab.calls[0]["args"] == {
             "patch": {"min_aesthetic": 8, "camera": None, "sort": "aesthetic"}, "replace": False}
+
+    @pytest.mark.parametrize("patch", [
+        {"file_type": "jpeg,raw", "raw_companion": "yes"}, {"file_type": "raw, JPEG"},
+        {"file_type": None, "raw_companion": None}])
+    def test_set_filters_takes_known_file_filters_and_null(self, agent_app, fake_tab, patch):
+        env = agent_app("open")
+        tab = fake_tab(env, None)
+        assert env.call(env.token(env.login()), "ui_set_gallery_filters", {"patch": patch})["ok"] is True
+        assert tab.calls[0]["args"]["patch"] == patch
 
     def test_select_view_and_paths_forwarding(self, agent_app, fake_tab):
         env = agent_app("open")
