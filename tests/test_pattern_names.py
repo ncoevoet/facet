@@ -52,6 +52,22 @@ def test_no_new_name_repeats_an_old_one():
     assert set(RENAMED_PATTERNS.values()) <= set(COMPOSITION_PATTERNS)
 
 
+def test_renaming_again_changes_none_of_the_names_in_use(library):
+    queries = 'SELECT composition_pattern FROM photos', 'SELECT smart_filter_json FROM albums'
+    thumbnails.upgrade_library(library)
+    with connect(library) as conn:
+        for i in range(1, PHOTOS + 1):
+            conn.execute('UPDATE photos SET composition_pattern = ? WHERE path = ?',
+                         (COMPOSITION_PATTERNS[i % len(COMPOSITION_PATTERNS)], photo_path(i)))
+        conn.execute("UPDATE photos SET composition_pattern = 'unknown' WHERE path = ?", (photo_path(1),))
+        conn.execute('UPDATE albums SET smart_filter_json = ? WHERE id = (SELECT MIN(id) FROM albums)',
+                     (json.dumps({'composition_pattern': 'left_right'}),))
+        stored = [conn.execute(query).fetchall() for query in queries]
+        assert not pattern_names.rename_pending(conn)
+        assert pattern_names.rename_patterns(conn, lambda: False, lambda share: None)
+        assert stored == [conn.execute(query).fetchall() for query in queries]
+
+
 def test_the_upgrade_of_a_released_library_renames_photos_while_it_copies_them(library, monkeypatch):
     monkeypatch.setattr(pattern_names, '_BATCH_PHOTOS', 0)  # the second way would rename nothing
     assert thumbnails.upgrade_library(library)
