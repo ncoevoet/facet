@@ -29,7 +29,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes, withComponentInputBinding(), withInMemoryScrolling({ scrollPositionRestoration: 'top' })),
     { provide: RouteReuseStrategy, useClass: GalleryReuseStrategy },
     { provide: TitleStrategy, useExisting: I18nTitleStrategy },
-    provideHttpClient(withXhr(), withInterceptors([authInterceptor, errorInterceptor, retryInterceptor, inFlightInterceptor])),
+    provideHttpClient(withXhr(), withInterceptors([authInterceptor, errorInterceptor, inFlightInterceptor, retryInterceptor])),
     { provide: MAT_DATE_LOCALE, useValue: 'en-GB' },
     { provide: MAT_SNACK_BAR_DEFAULT_OPTIONS, useValue: { panelClass: [SNACKBAR_LIFT_CLASS] } satisfies MatSnackBarConfig },
     provideNativeDateAdapter(),

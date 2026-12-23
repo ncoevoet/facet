@@ -29,7 +29,7 @@ const RELOADED_FOR_KEY = 'facet_sw_reload';
 /** Stands in for a build hash when the worker's cache is broken and only a reload can help. */
 const UNRECOVERABLE = 'unrecoverable';
 /** Any of these means the user has begun to use the page. */
-const USER_INPUT = ['pointerdown', 'touchstart', 'wheel', 'keydown', 'input', 'click', 'drop'];
+const USER_INPUT = ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'keydown', 'input', 'click', 'drop'];
 
 /**
  * Moves an open tab onto a new app build.

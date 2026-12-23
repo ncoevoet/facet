@@ -1,6 +1,6 @@
 import { HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { finalize } from 'rxjs';
+import { defer, finalize } from 'rxjs';
 
 /** Counts the work a page reload would cut off: a file on its way to the user, or a change on its way to the server. */
 @Injectable({ providedIn: 'root' })
@@ -25,5 +25,7 @@ export class RequestsInFlight {
 /** Counts every request that sends something or fetches a file. Plain reads are left out: the page asks again. */
 export const inFlightInterceptor: HttpInterceptorFn = (req, next) => {
   if (req.method === 'GET' && req.responseType !== 'blob') return next(req);
-  return next(req).pipe(finalize(inject(RequestsInFlight).begin()));
+  const inFlight = inject(RequestsInFlight);
+  // Per subscription: the retry interceptor subscribes again after a failure.
+  return defer(() => next(req).pipe(finalize(inFlight.begin())));
 };

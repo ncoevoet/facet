@@ -1,6 +1,7 @@
 import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { retryInterceptor } from '../interceptors/retry.interceptor';
 import { RequestsInFlight, inFlightInterceptor } from './requests-in-flight.service';
 
 describe('RequestsInFlight', () => {
@@ -10,7 +11,7 @@ describe('RequestsInFlight', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr(), withInterceptors([inFlightInterceptor])), provideHttpClientTesting()],
+      providers: [provideHttpClient(withXhr(), withInterceptors([retryInterceptor, inFlightInterceptor])), provideHttpClientTesting()],
     });
     http = TestBed.inject(HttpClient);
     server = TestBed.inject(HttpTestingController);
@@ -30,6 +31,15 @@ describe('RequestsInFlight', () => {
     server.expectOne('/api/a').flush('', { status: 500, statusText: 'no' });
     expect(inFlight.any()).toBe(true);
     second.unsubscribe();
+    expect(inFlight.any()).toBe(false);
+  });
+
+  it('counts a download again when it is retried after a failure', async () => {
+    http.get('/api/download', { responseType: 'blob' }).subscribe();
+    server.expectOne('/api/download').error(new ProgressEvent('error'));
+    const retried = await vi.waitFor(() => server.expectOne('/api/download'), { timeout: 2000 });
+    expect(inFlight.any()).toBe(true);
+    retried.flush(new Blob(['x']));
     expect(inFlight.any()).toBe(false);
   });
 

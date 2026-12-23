@@ -120,7 +120,7 @@ describe('AppUpdateService', () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['pointerdown', 'touchstart', 'wheel', 'keydown', 'input'])(
+  it.each(['pointerdown', 'mousedown', 'touchstart', 'wheel', 'keydown', 'input'])(
     'never reloads the page the user is on after a %s, whatever it holds (a shared link\'s selection, typed text)', async (type) => {
       setup();
       touch(type);
