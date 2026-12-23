@@ -84,6 +84,7 @@ import {
   GalleryRow, aspectOf, buildGridRows, buildMosaicRows, buildListRows, metadataRowHeight,
   gridColumnCount, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
 } from './gallery-rows.util';
+import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
 import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
@@ -115,6 +116,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 @Component({
   selector: 'app-gallery',
   imports: [ControlPopoverComponent,
+    FirstScanHintComponent,
     MovableToolbarDirective,
     NgTemplateOutlet,
     MatSidenavModule,
@@ -667,9 +669,9 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 
         <!-- Empty state -->
         @if (!store.loading() && !store.loadError() && store.photos().length === 0 && store.total() === 0) {
-          <div class="flex flex-col items-center justify-center gap-4 p-16 opacity-60">
-            <mat-icon class="!text-6xl !w-16 !h-16">photo_library</mat-icon>
-            <p class="text-lg">{{ I18N.gallery.no_photos | translate }}</p>
+          <div class="flex flex-col items-center justify-center gap-4 p-16 @max-[639px]:px-4">
+            <mat-icon class="!text-6xl !w-16 !h-16 opacity-60">photo_library</mat-icon>
+            <p class="text-lg opacity-60">{{ I18N.gallery.no_photos | translate }}</p>
             @if (store.activeFilterCount()) {
               <button mat-stroked-button (click)="store.resetFilters()">
                 {{ I18N.gallery.reset_filters | translate }}
@@ -679,6 +681,8 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                 <mat-icon>add_photo_alternate</mat-icon>
                 {{ I18N.scan.get_started | translate }}
               </button>
+            } @else if (showFirstScanHint()) {
+              <app-first-scan-hint />
             }
           </div>
         }
@@ -2926,6 +2930,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
     void this.router.navigate([path], { queryParams: { album: albumId } });
   }
 
+
+  /** An empty listing of the whole library, on a single-user install whose scan button is off or still locked. */
+  protected readonly showFirstScanHint = computed(() => {
+    const filters = this.store.filters();
+    return !this.auth.isMultiUser() && this.store.pinnedPaths() === null && !this.store.hiddenSummary().total
+      && !inAlbum(filters) && !filters.similar_to && !filters.semanticQuery && !filters.path_prefix;
+  });
 
   async openScanLauncher(): Promise<void> {
     if (await this.scan.openLauncher()) {

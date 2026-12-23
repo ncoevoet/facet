@@ -1,0 +1,56 @@
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { MatButtonModule } from '@angular/material/button';
+import { MatDialog } from '@angular/material/dialog';
+import { MatIconModule } from '@angular/material/icon';
+import { i18nKeys } from '../../core/i18n/keys';
+import { AuthService } from '../../core/services/auth.service';
+import { openEditionDialog } from '../../shared/components/edition-dialog/edition-dialog.component';
+import { TranslatePipe } from '../../shared/pipes/translate.pipe';
+
+/** An empty library this page cannot scan itself: the commands that score the first photos. */
+@Component({
+  selector: 'app-first-scan-hint',
+  imports: [MatButtonModule, MatIconModule, TranslatePipe],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'flex w-full max-w-xl flex-col items-center gap-4' },
+  template: `
+    <p class="text-center text-sm text-[var(--mat-sys-on-surface-variant)]">{{ I18N.gallery.first_scan.hint | translate }}</p>
+    <dl class="m-0 flex w-full flex-col gap-3 text-sm">
+      @for (command of commands; track command.text) {
+        <div class="flex flex-col gap-1">
+          <dt class="text-[var(--mat-sys-on-surface-variant)]">{{ command.label | translate }}</dt>
+          <dd class="m-0 select-all overflow-x-auto whitespace-nowrap rounded bg-[var(--mat-sys-surface-container-high)] px-3 py-2 font-mono" tabindex="0">{{ command.text }}</dd>
+        </div>
+      }
+    </dl>
+    <div class="flex flex-wrap items-center justify-center gap-2">
+      @if (canUnlock()) {
+        <button mat-flat-button type="button" (click)="unlock()">
+          <mat-icon>lock_open</mat-icon>
+          {{ I18N.gallery.first_scan.unlock | translate }}
+        </button>
+      }
+      <a mat-button target="_blank" rel="noopener" href="https://github.com/ncoevoet/facet/blob/master/docs/INSTALLATION.md">
+        {{ I18N.gallery.first_scan.guide | translate }}
+      </a>
+    </div>
+  `,
+})
+export class FirstScanHintComponent {
+  protected readonly I18N = i18nKeys();
+  private readonly auth = inject(AuthService);
+  private readonly dialog = inject(MatDialog);
+
+  protected readonly commands = [
+    { label: this.I18N.gallery.first_scan.native, text: 'venv/bin/python facet.py /path/to/your/photos' },
+    { label: this.I18N.gallery.first_scan.docker, text: 'docker compose exec -u facet facet python facet.py /data/photos' },
+  ];
+
+  /** The scan button is switched on and only the edition password stands in the way. */
+  protected readonly canUnlock = computed(() => this.auth.hasFeature('show_scan_button')
+    && !this.auth.isMultiUser() && this.auth.editionPasswordRequired() && !this.auth.isEdition());
+
+  protected unlock(): void {
+    openEditionDialog(this.dialog);
+  }
+}
