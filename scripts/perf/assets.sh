@@ -27,6 +27,8 @@ emit_assets() {
     ( cd "$SRC" || exit 9
       for f in pretrained_models/* exiftool.exe; do
           [ -f "$f" ] || continue
+          # derived caches that any scan through the junction writes
+          case "$f" in pretrained_models/tag_vectors_*) continue ;; esac
           printf '%s\t%s\t%s\n' "$f" "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"
       done | LC_ALL=C sort )
 }
