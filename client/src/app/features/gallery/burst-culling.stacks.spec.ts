@@ -56,7 +56,7 @@ describe('Suggested stacks routed darkroom', () => {
     expect(request.request.body).toEqual({ filters, include_photos: true });
     request.flush(value);
   }
-  const EMPTY_FEED = { groups: [], total_groups: 0, page: 1, per_page: 20, total_pages: 1 };
+  const EMPTY_FEED = { groups: [], total_groups: 0, per_page: 20, next_cursor: null };
   /** GET reads the normal cull feed issues on load; anything else draining here is a write the test did not expect. */
   const CULL_FEED_READS = ['/api/culling-groups', '/api/culling/profiles', '/api/comparison/stats', '/api/ranker/status', '/api/albums'];
   /** Flush the pending cull-feed reads (`responses` by URL, else the empty feed / `{}`), refusing any write. */
@@ -631,7 +631,7 @@ describe('Suggested stacks routed darkroom', () => {
     flushCullFeed({
       '/api/culling-groups': {
         groups: response.suggestions.map(item => ({ ...item, type: 'burst', best_path: item.cover_path, count: item.paths.length })),
-        total_groups: 2, page: 1, per_page: 20, total_pages: 1,
+        total_groups: 2, per_page: 20, next_cursor: null,
       },
       '/api/culling/profiles': { profiles: [{ id: 'test', label_key: 'culling.profiles.test',
         strictness: 100, eyes_closed_max: null, poor_expression_min: null, keep_min_per_group: 1, similarity_threshold: 80 }], default: 'test' },

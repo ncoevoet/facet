@@ -1357,6 +1357,12 @@ export interface paths {
          *     Each group includes a `type` field ("burst" | "similar" | "scene") and a
          *     human-readable `reason`. Optionally scoped to an album and/or an EXIF
          *     capture-time window (used by "Cull this scene").
+         *
+         *     `cursor` is empty for the first page, then the previous page's `next_cursor`
+         *     with the same parameters (400 otherwise); `next_cursor` is null at the end.
+         *     Confirming groups between two pages skips none, unless the list had to be
+         *     computed again: a group can then have moved before the cursor, so read once
+         *     more from the start.
          */
         get: operations["api_culling_groups_api_culling_groups_get"];
         put?: never;
@@ -7356,7 +7362,9 @@ export interface components {
          *     core. A field-by-field union model would either 500 on whichever shape it
          *     was not built from, or duplicate every fetcher's dict-building logic here
          *     just to keep it in sync -- exactly the "tidy the handler to fit the model"
-         *     the phase rules out. The outer pagination envelope is still fully typed.
+         *     the phase rules out. The outer envelope is still fully typed:
+         *     ``total_groups`` counts the feed the page was read from, and ``next_cursor``
+         *     is null on its last page.
          *
          *     Every photo in a page also carries the caller's ``is_rejected``, ``is_favorite`` and ``is_kept`` (0/1
          *     ints, SQLite has no boolean) and ``star_rating`` (0-5), from ``user_preferences`` in multi-user mode and the
@@ -7367,14 +7375,12 @@ export interface components {
             groups: {
                 [key: string]: unknown;
             }[];
-            /** Page */
-            page: number;
+            /** Next Cursor */
+            next_cursor: string | null;
             /** Per Page */
             per_page: number;
             /** Total Groups */
             total_groups: number;
-            /** Total Pages */
-            total_pages: number;
         };
         /** CullingPlanBody */
         CullingPlanBody: {
@@ -14183,7 +14189,7 @@ export interface operations {
     api_culling_groups_api_culling_groups_get: {
         parameters: {
             query?: {
-                page?: number;
+                cursor?: string;
                 per_page?: number;
                 similarity_threshold?: number;
                 seed?: number;

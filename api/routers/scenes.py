@@ -407,9 +407,9 @@ def apply_scene_cull(
                 user_id=user_id, group_type='scene', record=not user.is_agent_request,
             )
 
-            # The unified culling feed memoizes its enriched burst/similar groups
-            # in-process; a scene cull rejects photos those groups may include, so
-            # drop the memo (imported lazily — burst_culling imports this module).
+            # The unified culling feed stores its burst/similar groups; a scene cull
+            # rejects photos those groups may include, so no stored feed is fresh any
+            # more (imported lazily — burst_culling imports this module).
             from api.routers.burst_culling import _invalidate_culling_groups_cache
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}

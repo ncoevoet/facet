@@ -406,9 +406,9 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `auto_cull` | 在保留预算下对某个范围自动筛选:逐页预览方案,再用 `confirm` 值应用 |
 | `confirm_culling_groups` | 确认最多 20 个分组：保留其 `keep_paths`，淘汰 `paths` 中的其余照片。在连拍、相似、近似或场景分组中被点名的包围曝光或全景帧不会被改动 |
 
-- **分组由 `(type, group_id)` 这一对标识**，绝不能只用 `group_id`：相似分组的 id 在与连拍合并时会被偏移。
+- **分组由 `(type, group_id)` 这一对标识**，绝不能只用 `group_id`：连拍、包围曝光和全景使用数据库中的编号，其他 id 由分组的照片得出，因此两种类型可能有相同的编号。
 - **默认的 `group_by: "all"` 只返回连拍和相似分组。** 如需 `scene`、`bracket`、`panorama` 或 `hdr_panorama`，请明确指定。
-- **页面通过缩短每个分组的 `photos` 列表来适应 `max_bytes`，绝不会丢弃分组。** `photo_count` 仍是真实大小，`photos_truncated` 标记列表被截断的分组，`has_more` 表示后面是否还有一页。
+- **页面通过缩短每个分组的 `photos` 列表来适应 `max_bytes`，绝不会丢弃分组。**如果限制之内仍放不下 `per_page` 个分组，该页会更短，下一页紧接其后开始。 `photo_count` 仍是真实大小，`photos_truncated` 标记列表被截断的分组，`has_more` 表示后面是否还有一页：用相同的参数并将 `cursor` 设为 `next_cursor` 来获取。
 - **包围曝光、全景和 HDR 全景整组保留。** 在 `confirm_culling_groups` 中，这些类型的 `keep_paths` 必须等于 `paths`（否则 `invalid_input`），`auto_cull` 也从不拆分它们。
 - **空的 `keep_paths` 会淘汰该分组的每一帧。** 此时第一次调用返回 `confirmation_required` 并附带一个 `confirm` 值：先展示给用户，再带上该值重复调用。若批量调用在 `forbidden_level`、`library_busy` 或 `rate_limited` 处停止，会报告已完成的分组。
 - **`auto_cull` 默认只预览。** 它返回每组的保留与拒绝划分，以及一个 `confirm` 值（仅在还有内容待拒绝时）。

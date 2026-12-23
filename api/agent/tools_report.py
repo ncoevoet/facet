@@ -116,7 +116,7 @@ def register_report_tools(server: MCPServer, app: Any, client: InternalClient,
             sets, sets_note = None, "needs an edition token"
             if tokens.level_rank(resolved.level) >= tokens.level_rank(tokens.effective_requirement("edition")):
                 groups = await culling.call(grant, "culling.groups", timeout=timeout, query={
-                    "group_by": "all", "page": 1, "per_page": SETS_MAX, "sort": "easiest",
+                    "group_by": "all", "per_page": SETS_MAX, "sort": "easiest",
                     "album_id": scope.get("album_id"),
                     "date_from": since, "date_to": until})
                 sets_note = None if groups["ok"] else "the darkroom feed could not be read"
