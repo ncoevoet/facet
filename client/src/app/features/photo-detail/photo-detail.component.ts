@@ -488,7 +488,21 @@ function inDetectedSet(photo: Photo): boolean {
                       <mat-icon class="!text-base !w-4 !h-4 !leading-4">edit_calendar</mat-icon>
                     </button>
                   }
-                  @if (p.date_taken) { <span class="leading-4">{{ p.date_taken | captureDate: locale() }}</span> }
+                  @if (p.date_taken && p.date_manually_set === 1) {
+                    <!-- A corrected time keeps the camera's own directly under it; seconds show so a sub-minute correction reads as two times. -->
+                    <span class="flex flex-col gap-y-1">
+                      <span class="inline-flex flex-wrap items-center gap-x-1">
+                        <span data-photo-date-corrected class="leading-4">{{ I18N.capture_date.corrected_time | translate }} {{ p.date_taken | captureDate: locale() : true }}</span>
+                        @if (p.time_correction) {
+                          <span data-photo-time-offset class="leading-4 font-mono" [matTooltip]="I18N.capture_date.offset_tooltip | translate">({{ p.time_correction }})</span>
+                        }
+                      </span>
+                      <span data-photo-camera-time class="leading-4">
+                        {{ I18N.capture_date.camera_time | translate }}
+                        {{ p.date_taken_camera ? (p.date_taken_camera | captureDate: locale() : true) : (I18N.capture_date.camera_time_unknown | translate) }}
+                      </span>
+                    </span>
+                  } @else if (p.date_taken) { <span class="leading-4">{{ p.date_taken | captureDate: locale() }}</span> }
                   @else { <span>{{ I18N.gallery.no_capture_date | translate }}</span> }
                 </span>
               }
@@ -2022,7 +2036,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       const ref = this.dialog.open(m.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
       opened = true;
       ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef), finalize(dispose)).subscribe((result: import('./capture-date-dialog.component').CaptureDateResult | undefined) => {
-        if (current() && result !== undefined) this.applyConfirmed(p, result);
+        // Cancel (`mat-dialog-close` with no value) closes with ''; only a reset or apply result is an object.
+        if (current() && result && typeof result === 'object') this.applyConfirmed(p, result);
       });
     } finally {
       if (!opened) dispose();

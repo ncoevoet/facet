@@ -180,6 +180,14 @@ export interface Photo {
   gps_longitude?: number | null;
   /** 1 when the capture date was corrected in the viewer; rescans then keep it. */
   date_manually_set?: number | null;
+  /** The camera's own capture time. Equals `date_taken` while not corrected; kept beside a
+   *  correction (null when it was never recorded). */
+  date_taken_camera?: string | null;
+  /** The correction, corrected minus camera time, as text, e.g. `+3m`, `-9h41m`; null when not corrected or
+   *  the camera time is unknown. All capture times are local walltimes, zone unknown. */
+  time_correction?: string | null;
+  /** The same correction in seconds. */
+  time_correction_seconds?: number | null;
   /** 1 when the location was set in the viewer; rescans then keep it. */
   gps_manually_set?: number | null;
 }

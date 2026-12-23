@@ -88,7 +88,17 @@ describe('CaptureDateDialogComponent', () => {
     expect(api.post).toHaveBeenLastCalledWith('/photos/capture_date/preview', { photo_paths: ['/a'], exclude: [], set_date: '2024-05-06T07:08:00' });
     await c.apply();
     expect(api.post).toHaveBeenLastCalledWith('/photos/capture_date/apply', { photo_paths: ['/a'], exclude: [], set_date: '2024-05-06T07:08:00', preview_token: 'token' });
-    expect(store.patchPhoto).toHaveBeenCalledWith('/a', { date_taken: '2024:05:06 07:08:00', date_manually_set: 1 });
+    expect(store.patchPhoto).toHaveBeenCalledWith('/a', { date_taken: '2024:05:06 07:08:00', date_manually_set: 1, date_taken_camera: null, time_correction: null, time_correction_seconds: null });
+  });
+  it('a single-photo apply carries the kept camera time and the offset to the photo', async () => {
+    const c = create();
+    api.post.mockReturnValue(of({ ...preview, samples: [{ ...preview.samples[0], camera_date: '2024:01:01 00:00:00', time_correction: '+1h', time_correction_seconds: 3600 }] }));
+    await c.preview();
+    await c.apply();
+    expect(store.patchPhoto).toHaveBeenCalledWith('/a', {
+      date_taken: '2024:01:01 01:00:00', date_manually_set: 1, date_taken_camera: '2024:01:01 00:00:00', time_correction: '+1h', time_correction_seconds: 3600 });
+    expect(dialog.close).toHaveBeenCalledWith({
+      date_taken: '2024:01:01 01:00:00', date_manually_set: 1, date_taken_camera: '2024:01:01 00:00:00', time_correction: '+1h', time_correction_seconds: 3600 });
   });
   it('rejects an impossible absolute date', () => {
     const c = create({ paths: ['/a'], count: 1, reference: null });
