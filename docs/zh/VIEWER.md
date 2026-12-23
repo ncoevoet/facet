@@ -634,7 +634,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 
 ## 语义搜索
 
-输入诸如“群山之上的日落”这样的查询，即可得到匹配的照片。排序综合了 CLIP/SigLIP 嵌入向量相似度（70%）与基于照片描述和标签的 FTS5 BM25 文本匹配（30%）。
+输入诸如“群山之上的日落”这样的查询，即可得到匹配的照片。排序将 CLIP/SigLIP 嵌入向量相似度与 FTS5 BM25 文本匹配（照片描述、标签、文件名、相机和镜头）相加。最佳文本匹配相当于一个固定的相似度数值，该数值按模型设定，因此非常清楚地呈现主体的照片可以排在仅文件名包含该词的照片之前。搜索中有词看起来像文件名、相机或镜头型号或日期时（`IMG_0412`、`85mm`、`2024`），所有文本匹配都排在图像匹配之前。完全匹配的手动标签始终排在最前。
 
 - **要求。** 照片需要已存储的 `clip_embedding` 数据（在评分过程中计算）。运行 `database.py --rebuild-fts` 可启用描述/标签文本部分。
 - **模型。** 使用当前 VRAM 配置档的嵌入模型（12gb/16gb/24gb 用 SigLIP 2，legacy/8gb 用 CLIP ViT-L-14），或 `models.clip`/`clip_legacy` 中与已存储嵌入向量相匹配的那一个（见 [CONFIGURATION.md](CONFIGURATION.md)）。
@@ -647,7 +647,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 - **选择。** 全选只涵盖已加载的照片；此处不提供整个视图的范围。
 - 由 `viewer.features.show_semantic_search` 控制（默认：`true`）。
 
-结果会返回 `similarity`（综合得分）和 `embedding_similarity`（与阈值比较的原始余弦相似度，仅文本命中时缺失）。图库参数 `semantic_q`、`semantic_threshold` 和 `sort=relevance` 记录在 [API.md](../API.md) 中。
+结果会返回 `similarity`（排序得分：只用于排列同一个结果列表，可能大于 1，不同搜索或不同模型之间不可比较）和 `embedding_similarity`（图像与搜索内容的接近程度，范围 0 到 1，即与阈值比较的原始余弦相似度；仅文本命中时缺失）。图库参数 `semantic_q`、`semantic_threshold` 和 `sort=relevance` 记录在 [API.md](../API.md) 中。
 
 ## 相册
 
