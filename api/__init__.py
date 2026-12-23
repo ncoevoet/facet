@@ -533,6 +533,9 @@ async def lifespan(app: FastAPI):
     # commits the .db file alone does not have.
     from api.change_token import close_change_token_sentinels
     close_change_token_sentinels()
+    # Same reason: the image routes' idle read-only connections.
+    from api.read_pool import close_read_pool
+    close_read_pool()
     # Disarm any ranker retrain waiting out its idle window: starting a
     # multi-minute train as the process goes away helps nobody, and the pending
     # counter is persisted, so the comparisons survive to trigger the next one.

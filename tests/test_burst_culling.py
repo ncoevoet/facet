@@ -1846,7 +1846,7 @@ class TestKeepWholeSetsStayOutOfOrdinaryGroups:
         ]
         with mock.patch("api.routers.burst_culling.compute_scenes", return_value=scenes):
             groups = _fetch_scene_groups(conn, exclude_rejected=False)
-        assert [g['group_id'] for g in groups] == [1]
+        assert len(groups) == 1
         assert {p['path'] for p in groups[0]['photos']} == set(self.STANDALONE)
         assert groups[0]['count'] == 2
         assert groups[0]['best_path'] in self.STANDALONE

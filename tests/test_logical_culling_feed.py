@@ -150,7 +150,7 @@ def feed_client(catalog, monkeypatch):
     yield client
     client.close()
     app.dependency_overrides.clear()
-    burst_culling._invalidate_culling_groups_cache()
+    burst_culling.reset_culling_groups_cache()
 
 
 def _feed_paths(client):
@@ -195,14 +195,14 @@ def test_grouped_feed_cache_binds_actual_visibility_and_does_not_mutate_shared_p
                 photo['keeper_prob'] = 0.5
     monkeypatch.setattr(burst_culling, 'attach_keeper_probs', annotate)
     assert _feed_paths(feed_client) == {raw, other}
-    cached = next(iter(burst_culling._culling_groups_cache.values()))[1]
-    assert all('keeper_prob' not in photo for group in cached for photo in group['photos'])
+    cached = next(iter(burst_culling._culling_groups_cache.values())).ranked
+    assert all('keeper_prob' not in photo for _, group in cached for photo in group['photos'])
     # Same user id and unchanged database, different current directory grant.
     monkeypatch.setattr(burst_culling, 'get_visibility_clause', lambda user: ('photos.path<>?', [raw]))
     assert _feed_paths(feed_client) == {jpg, other}
 
 
-def test_grouped_feed_does_not_store_computation_crossed_by_external_commit(catalog, feed_client, monkeypatch):
+def test_grouped_feed_does_not_reuse_computation_crossed_by_external_commit(catalog, feed_client, monkeypatch):
     from api.routers import burst_culling
 
     _, key, jpg, raw, other = catalog
@@ -216,7 +216,6 @@ def test_grouped_feed_does_not_store_computation_crossed_by_external_commit(cata
 
     monkeypatch.setattr(burst_culling, '_fetch_unreviewed_burst_groups', crossed)
     assert _feed_paths(feed_client) == {raw, other}
-    assert not burst_culling._culling_groups_cache
     monkeypatch.setattr(burst_culling, '_fetch_unreviewed_burst_groups', original)
     assert _feed_paths(feed_client) == {jpg, other}
 

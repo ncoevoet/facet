@@ -562,7 +562,7 @@ class TestImageEndpointConversion:
         def _ctx():
             yield mock_conn
 
-        monkeypatch.setattr(thumbnails, "get_db", _ctx)
+        monkeypatch.setattr(thumbnails, "get_read_db", _ctx)
         monkeypatch.setattr(thumbnails, "resolve_photo_disk_path", lambda p: str(real_disk))
 
     def test_tiff_is_converted_to_jpeg(self, tmp_path, client, monkeypatch):

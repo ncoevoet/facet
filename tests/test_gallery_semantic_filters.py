@@ -111,6 +111,9 @@ def library(seed_photos_prefix, album_factory):
         conn.executemany(
             "INSERT INTO faces (photo_path, face_index, person_id, embedding) VALUES (?, 0, ?, ?)",
             [(_path(i), PERSON_ID, np.zeros(4, dtype=np.float32).tobytes()) for i in PERSON_PHOTOS])
+        # The tag filter reads this table once any test of the same process has filled it.
+        conn.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)",
+                         [(row["path"], row["tags"]) for row in map(_row, ALL) if row["tags"]])
     yield {"album_id": album_id}
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         conn.execute("DELETE FROM faces WHERE photo_path LIKE ?", (PREFIX + "%",))

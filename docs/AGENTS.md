@@ -406,9 +406,9 @@ The darkroom tools mirror the `/culling` page. All of them need the `edition` le
 | `auto_cull` | Auto-cull a scope under a keeper budget: preview the plan page by page, then apply it with the `confirm` value |
 | `confirm_culling_groups` | Confirm up to 20 groups: keep their `keep_paths`, reject the rest of their `paths`. A bracket or panorama frame named in a burst, similar, look-alike or scene group is left untouched |
 
-- **A group is identified by the pair `(type, group_id)`**, never by `group_id` alone: similar-group ids are offset when merged with bursts.
+- **A group is identified by the pair `(type, group_id)`**, never by `group_id` alone: a burst or a set has its database number, the other ids are derived from the group's photos, so two types can share a number.
 - **The default `group_by: "all"` returns bursts plus similar groups only.** Ask for `scene`, `bracket`, `panorama` or `hdr_panorama` explicitly.
-- **A page is trimmed to fit `max_bytes` by shortening each group's `photos` list, never by dropping groups.** `photo_count` stays the true size, `photos_truncated` marks a cut list, and `has_more` says whether another page follows.
+- **A page is trimmed to fit `max_bytes` by shortening each group's `photos` list, never by dropping groups.** When the limits still hold fewer groups than `per_page`, the page is shorter and the next one starts right after it. `photo_count` stays the true size, `photos_truncated` marks a cut list, and `has_more` says whether another page follows: ask for it with the same parameters and `cursor` set to `next_cursor`.
 - **Brackets, panoramas and HDR panoramas are kept whole.** In `confirm_culling_groups`, `keep_paths` must equal `paths` for these types (otherwise `invalid_input`), and `auto_cull` never splits them.
 - **Empty `keep_paths` rejects every frame of the group.** The first call then answers `confirmation_required` with a `confirm` value: show the user, then repeat the call with it. If a batch stops on `forbidden_level`, `library_busy` or `rate_limited`, the groups already done are reported.
 - **`auto_cull` previews by default.** It returns the keep/reject split per group, plus a `confirm` value when something is left to reject.
