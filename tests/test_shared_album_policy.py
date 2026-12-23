@@ -135,10 +135,11 @@ def test_link_does_not_become_library_authorization_on_protected_install(
 
 
 @pytest.mark.parametrize('smart', [False, True])
-def test_recipient_payloads_omit_artist_and_copyright(smart, seed_photos_prefix, album_factory, anonymous_client):
+def test_recipient_payloads_omit_authorship_and_the_raw_companion(smart, seed_photos_prefix, album_factory, anonymous_client):
     prefix = f'/recipient-authorship/{smart}/'
     seed_photos_prefix(prefix, [{'path': prefix + 'photo.jpg', 'filename': 'photo.jpg', 'camera_model': 'Test camera',
-                                'artist': 'Private Artist', 'copyright': 'Private Copyright'}])
+                                'artist': 'Private Artist', 'copyright': 'Private Copyright',
+                                'raw_companion': 'PRIVATE_NAME.ARW'}])
     album_id = album_factory(prefix, 'recipient-authorship-token', 'Shared')(
         smart_filter={'path_prefix': prefix} if smart else None, member_names=('photo.jpg',))
     scope = {'token': 'recipient-authorship-token'}
@@ -150,3 +151,4 @@ def test_recipient_payloads_omit_artist_and_copyright(smart, seed_photos_prefix,
     assert single.status_code == 200, single.text
     for response in (listing, single):
         assert 'Private Artist' not in response.text and 'Private Copyright' not in response.text
+        assert 'raw_companion' not in response.text and 'PRIVATE_NAME' not in response.text

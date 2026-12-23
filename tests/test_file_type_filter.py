@@ -117,6 +117,20 @@ def test_photo_payload_carries_raw_companion(anonymous_client, ftype_photos):
     assert by_name['c.jpeg']['raw_companion'] is None
 
 
+def test_several_accounts_get_the_presence_and_not_the_name(regular_client, ftype_photos, monkeypatch):
+    from api import db_helpers
+
+    monkeypatch.setattr(db_helpers, 'is_multi_user_enabled', lambda: True)
+    monkeypatch.setattr(db_helpers, 'get_user_directories', lambda user_id: [PREFIX.rstrip('/')])
+    assert _names(regular_client, raw_companion='yes') == {'a.jpg', 'd.heic'}
+    response = regular_client.get('/api/photos', params={'path_prefix': PREFIX, 'per_page': 100})
+    companions = {p['path'][len(PREFIX):]: p.get('raw_companion') for p in response.json()['photos']}
+    assert companions == {name: 'yes' if value else value for name, value in ROWS.items()}
+    assert 'A.ARW' not in response.text
+    single = regular_client.get('/api/photo', params={'path': PREFIX + 'a.jpg'})
+    assert single.status_code == 200 and single.json()['raw_companion'] == 'yes'
+
+
 def test_smart_album_round_trip(edition_client, ftype_photos):
     """The JSON the client stores (`smartAlbumFilterJson`) narrows the album the same way."""
     stored = {'path_prefix': PREFIX, 'file_type': 'jpeg,heif', 'raw_companion': 'yes'}

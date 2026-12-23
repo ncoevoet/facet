@@ -186,7 +186,7 @@ In the Review popover, the decision and each set (for example Duplicates) is one
 | **Quality Level** | Good (6+), Great (7+), Excellent (8+), Best (9+) |
 | **Camera & Lens** | Equipment-based filtering |
 | **File Type** | JPEG, RAW, HEIF or other, from the file extension; pick several to show any of them (in the Equipment panel) |
-| **Has RAW Companion** | Yes / No: JPEG and HEIF photos with a same-name RAW in the same folder. The scan scores only the JPEG/HEIF and skips that RAW, so this is how to find the shots you also have in RAW. The detail panel's EXIF tab names the RAW file. A photo not yet checked matches neither answer until its folder is scanned again or `python facet.py --backfill-raw-companions` runs |
+| **Has RAW Companion** | Yes / No: JPEG and HEIF photos with a same-name RAW in the same folder. The scan scores only the JPEG/HEIF and skips that RAW, so this is how to find the shots you also have in RAW. The detail panel's EXIF tab names the RAW file; with several user accounts it only says Yes, and a shared link gets neither. Like the scan's own pairing, the name is compared in any letter case (`img_1.jpg` and `IMG_1.ARW`). On a case-sensitive file system such as Linux, the photo page's RAW download needs the same case in the name, so it can miss such a pair. A photo not yet checked matches neither answer until its folder is scanned again or `python facet.py --backfill-raw-companions` runs |
 | **Person** | Filter by recognized person |
 | **Category** | Filter by photo category |
 

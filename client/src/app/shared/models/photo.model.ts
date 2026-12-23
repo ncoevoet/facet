@@ -112,6 +112,7 @@ export interface Photo {
   channel_clip_highlight_pct?: number | null;
   /** File name of a same-stem RAW beside this JPEG/HEIF (the scan skipped it);
    *  `''` = checked, none; `null`/absent = unknown or not a JPEG/HEIF. */
+  /** File name of the RAW beside a JPEG or HEIF, or 'yes' when several accounts share the library. */
   raw_companion?: string | null;
   // Metadata
   date_taken: string | null;

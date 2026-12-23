@@ -63,6 +63,12 @@ describe('PhotoMetricsTabsComponent', () => {
     expect(row?.textContent).toContain('DSC07625.ARW');
   });
 
+  it('says only that there is a RAW companion when its name is withheld', () => {
+    localStorage.setItem(TAB_KEY, 'exif');
+    render(makePhoto({ camera_model: 'ILCE-7M4', raw_companion: 'yes' }));
+    expect(fixture.nativeElement.querySelector('[data-test="raw-companion"] .val')?.textContent).toBe('gallery.raw_companions.yes');
+  });
+
   it('shows no RAW row when there is no companion', () => {
     localStorage.setItem(TAB_KEY, 'exif');
     render(makePhoto({ camera_model: 'ILCE-7M4', raw_companion: '' }));

@@ -679,6 +679,10 @@ PHOTO_OPTIONAL_COLS = [
     'image_aspect',
 ]
 
+# With several accounts the companion's name is withheld: a RAW the scan skipped has no
+# row that says who may see it, so only its presence is told ('yes'; '' and NULL stay).
+RAW_COMPANION_PRESENCE_SELECT = "CASE WHEN raw_companion != '' THEN 'yes' ELSE raw_companion END AS raw_companion"
+
 # A photo's manual sequence correction, flattened to one value: 'suppressed'
 # when the override says "this is not a panorama" (sequence_kind NULL),
 # otherwise the kind it was forced to.
@@ -1239,6 +1243,8 @@ def build_photo_select_columns(conn, user_id=None, include_manual_tags=True, *, 
         if c in existing_cols and c not in skip_cols:
             if c in pref_col_names:
                 select_cols.append(f"{pref_cols[c]} as {c}")
+            elif c == 'raw_companion' and is_multi_user_enabled():
+                select_cols.append(RAW_COMPANION_PRESENCE_SELECT)
             else:
                 select_cols.append(c)
     select_cols.append(SEQUENCE_OVERRIDE_SELECT)

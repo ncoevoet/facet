@@ -136,7 +136,7 @@ class PhotoMetadata(BaseModel):
     dominant_hue: Optional[float] = None
     color_temp: Optional[str] = None
     # Same-stem RAW beside a JPEG/HEIF: its file name, '' = none, NULL = unknown.
-    raw_companion: Optional[str] = None
+    raw_companion: Optional[str] = None  # the file name; 'yes' in place of it with several accounts
     form_symmetry: Optional[float] = None
     form_balance: Optional[float] = None
     form_edge_entropy: Optional[float] = None

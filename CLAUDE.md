@@ -276,6 +276,7 @@ than a copy. The semantics you cannot read off a column name:
   disk, so it lives on `photos`: every scan of the folder rewrites it (`_record_scan_raw_companions`
   updates existing rows, the upsert writes new ones), and `--backfill-raw-companions` fills an
   existing library. A folder that cannot be listed never writes `''`. See `utils/file_types.py`.
+  In multi-user mode the photo payload says `'yes'` instead of the name (`RAW_COMPANION_PRESENCE_SELECT`), and a share link gets no `raw_companion`.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`

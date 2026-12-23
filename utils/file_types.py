@@ -18,6 +18,12 @@ on ``photos`` and is rewritten by every scan of the folder:
   to (RAW, PNG, ...). Matches neither side of the filter.
 * ``''``    -- checked, no RAW beside it.
 * a name    -- the companion's file name as it is on disk (``DSC07625.ARW``).
+
+The stem and extension match in any letter case, as the scan's pairing does
+(``facet._pair_key``), because the column reports the RAW a scan skipped. The
+RAW download probes exact names (``api.raw_processing._find_companion_raw_cached``,
+``api.related_files``): on a case-sensitive file system it can miss a pair, such
+as ``img_1.jpg`` and ``IMG_1.ARW``, that this column reports.
 """
 
 import logging
