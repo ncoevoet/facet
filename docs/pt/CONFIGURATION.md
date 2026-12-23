@@ -978,6 +978,8 @@ Agrupa fotos similares tiradas em sucessão rápida.
 | `rapid_burst_seconds` | `0.4` | Fotos dentro deste intervalo são agrupadas automaticamente |
 | `embedding_cosine_threshold` | `0.0` | Opcional (ausente no arquivo distribuído). Um candidato só entra numa rajada se o cosseno CLIP/SigLIP do par for >= este valor (`0.0` = desativado). Um par em que uma foto não tem embedding, ou com dimensões diferentes, é agrupado só pelo pHash. Carrega todos os embeddings na memória durante o agrupamento (cerca de `4 x dim` bytes por foto, perto de 460 MB com 100 000 fotos e SigLIP) |
 
+Uma série continua após no máximo duas fotos que não correspondem: uma única foto diferente não a divide, e dois assuntos fotografados alternadamente dão dois grupos. A próxima varredura que salvar novas fotos aplica isso também às fotos que já estão na biblioteca; `python facet.py --recompute-burst` faz isso a qualquer momento, sem os originais.
+
 ---
 
 ## Notificações de atualização

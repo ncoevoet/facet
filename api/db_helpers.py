@@ -37,7 +37,10 @@ from api.database import get_db_connection
 from comparison.comparison_manager import record_culling_pairs
 from db import DEFAULT_DB_PATH
 from db.connection import select_in_chunks
-from db.file_state import on_disk_sql, path_on_disk_sql
+from db.file_state import (
+    hidden_bursts_sql, hidden_duplicates_sql, hide_bursts_sql, hide_duplicates_sql, on_disk_sql,
+    path_on_disk_sql,
+)
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
 from db.manual_tags import TAG_SEPARATOR, normalize_manual_tag, ManualTagError
@@ -435,39 +438,11 @@ def hide_rejected_sql(user_id, table_alias: str = '') -> tuple[str, list]:
     return f"COALESCE({p}is_rejected, 0) = 0", []
 
 
-def hide_bursts_sql(table_alias: str = '') -> str:
-    """WHERE fragment keeping only photos that hide-bursts must not hide.
-
-    ``burst_group_id IS NULL`` means the photo belongs to no burst at all, so it
-    is always visible: an interrupted scan whose burst post-processing never ran
-    leaves ``is_burst_lead = 0`` on standalone photos, and without this guard
-    they would vanish from the gallery.
-    """
-    p = f"{table_alias}." if table_alias else ""
-    # `is_sequence_lead` is exempted because the two hide clauses are ANDed and
-    # pick their representative on unrelated criteria: the burst lead is
-    # score-ranked, the panorama lead is the middle frame by capture. A sweep is
-    # routinely shredded across several burst groups, so with both toggles on --
-    # both ship on -- the two clauses could agree on no frame at all and the
-    # whole set vanished from the gallery.
-    return (f"({p}is_burst_lead = 1 OR {p}is_burst_lead IS NULL "
-            f"OR {p}burst_group_id IS NULL OR {p}is_sequence_lead = 1)")
-
-
-def hide_duplicates_sql(table_alias: str = '') -> str:
-    """WHERE fragment keeping only photos that hide-duplicates must not hide."""
-    p = f"{table_alias}." if table_alias else ""
-    return (f"({p}is_duplicate_lead = 1 OR {p}is_duplicate_lead IS NULL"
-            f" OR {p}duplicate_group_id IS NULL)")
-
-
 HIDE_BLINKS_SQL = "(is_blink = 0 OR is_blink IS NULL)"
 HIDE_BURSTS_SQL = hide_bursts_sql()
 HIDE_DUPLICATES_SQL = hide_duplicates_sql()
-HIDDEN_BURST_SQL = (
-    "(is_burst_lead = 0 AND burst_group_id IS NOT NULL "
-    "AND (is_sequence_lead IS NULL OR is_sequence_lead = 0))")
-HIDDEN_DUPLICATE_SQL = "(is_duplicate_lead = 0 AND duplicate_group_id IS NOT NULL)"
+HIDDEN_BURST_SQL = hidden_bursts_sql()
+HIDDEN_DUPLICATE_SQL = hidden_duplicates_sql()
 
 # Keep every ordinary photo plus the base exposure of each bracket. Deliberately
 # independent of burst state: hiding non-leads only collapses a bracket that

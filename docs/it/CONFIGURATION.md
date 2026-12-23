@@ -985,6 +985,8 @@ Raggruppa foto simili scattate in rapida successione.
 | `rapid_burst_seconds` | `0.4` | Foto entro questo intervallo raggruppate automaticamente |
 | `embedding_cosine_threshold` | `0.0` | Facoltativo (assente dal file fornito). Un candidato entra in una raffica solo se il coseno CLIP/SigLIP della coppia è >= questo valore (`0.0` = disattivata). Una coppia in cui una foto non ha embedding, o con dimensioni diverse, viene raggruppata solo con il pHash. Carica tutti gli embedding in memoria durante il raggruppamento (circa `4 x dim` byte per foto, quasi 460 MB con 100.000 foto e SigLIP) |
 
+Una serie continua dopo al massimo due foto che non corrispondono: un solo scatto diverso non la divide, e due soggetti fotografati a turno danno due gruppi. La prossima scansione che salva nuove foto lo applica anche alle foto già presenti nella libreria; `python facet.py --recompute-burst` lo fa in qualsiasi momento, senza gli originali.
+
 ---
 
 ## Notifiche di aggiornamento

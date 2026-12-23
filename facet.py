@@ -407,6 +407,8 @@ def _print_scan_summary(db_path, todo_list, raw_paired_skipped):
     Chunks the IN-list to stay under SQLite's variable-binding limit.
     """
     import sqlite3
+    # Not from api: that loads the web server.
+    from db.file_state import hidden_bursts_sql, hidden_duplicates_sql
     from utils.path_cache import cached_resolve
     if not todo_list:
         return
@@ -422,10 +424,8 @@ def _print_scan_summary(db_path, todo_list, raw_paired_skipped):
                     f"""SELECT
                         COUNT(*) AS scored,
                         COALESCE(SUM(CASE WHEN is_blink = 1 THEN 1 ELSE 0 END), 0) AS blinks,
-                        COALESCE(SUM(CASE WHEN is_burst_lead = 0
-                                  AND burst_group_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS bursts_non_lead,
-                        COALESCE(SUM(CASE WHEN is_duplicate_lead = 0
-                                  AND duplicate_group_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS duplicates_non_lead
+                        COALESCE(SUM(CASE WHEN {hidden_bursts_sql()} THEN 1 ELSE 0 END), 0) AS bursts_non_lead,
+                        COALESCE(SUM(CASE WHEN {hidden_duplicates_sql()} THEN 1 ELSE 0 END), 0) AS duplicates_non_lead
                     FROM photos WHERE path IN ({placeholders})""",
                     chunk,
                 ).fetchone()

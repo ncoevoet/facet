@@ -1,5 +1,6 @@
 """Tests for date conversion helpers and the write-retry decorator in api.db_helpers."""
 
+import itertools
 import sqlite3
 import types
 from unittest import mock
@@ -9,8 +10,10 @@ import pytest
 from api import db_helpers
 from api.db_helpers import (
     RETRY_ATTEMPTS, RETRY_BUDGET_SECONDS, retry_on_locked, to_exif_date, to_iso_date,
-    resolve_hide_defaults,
+    resolve_hide_defaults, HIDDEN_BURST_SQL, HIDDEN_DUPLICATE_SQL, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL,
 )
+from db.file_state import hidden_bursts_sql, hidden_duplicates_sql, hide_bursts_sql, hide_duplicates_sql
+from db.schema import init_database
 
 LOCKED_MESSAGE = "database is locked"
 SCHEMA_ERROR_MESSAGE = "no such column: sharpness"
@@ -217,6 +220,38 @@ class TestResolveHideDefaults:
         with mock.patch.object(db_helpers, "VIEWER_CONFIG", {"defaults": {"hide_blinks": True}}):
             resolve_hide_defaults(params)
         assert params == {"hide_bursts": "0"}
+
+
+@pytest.mark.parametrize('lead, group_id, clauses, aliased_clauses', [
+    pytest.param('is_burst_lead', 'burst_group_id', (HIDE_BURSTS_SQL, HIDDEN_BURST_SQL),
+                 (hide_bursts_sql('ph'), hidden_bursts_sql('ph')), id='bursts'),
+    pytest.param('is_duplicate_lead', 'duplicate_group_id', (HIDE_DUPLICATES_SQL, HIDDEN_DUPLICATE_SQL),
+                 (hide_duplicates_sql('ph'), hidden_duplicates_sql('ph')), id='duplicates'),
+])
+def test_every_photo_is_either_shown_or_counted_as_hidden(tmp_path, lead, group_id, clauses, aliased_clauses):
+    """What a hide toggle keeps and what the gallery counts as hidden by it, over every combination of the columns."""
+    cases = {f'/{n}.jpg': case for n, case in enumerate(itertools.product(
+        (None, 0, 1), (None, 0, 5), (None, 0, 1), (None, 'bracket', 'panorama', 'hdr_panorama'),
+        (None, -2.0, 0.0, 2.0)))}
+    assert len(cases) == 432
+    db_path = str(tmp_path / 'hide.db')
+    init_database(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executemany(
+            f"INSERT INTO photos (path, filename, {lead}, {group_id}, is_sequence_lead, sequence_kind, "
+            "sequence_ev_offset) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(path, path[1:], *case) for path, case in cases.items()])
+        shown, hidden, shown_aliased, hidden_aliased = (
+            {row[0] for row in conn.execute(f"SELECT ph.path FROM photos ph WHERE {clause}")}
+            for clause in (*clauses, *aliased_clauses))
+    finally:
+        conn.close()
+
+    assert shown == shown_aliased == {
+        path for path, (is_lead, group, set_lead, kind, offset) in cases.items()
+        if is_lead != 0 or group is None or set_lead == 1 or (kind == 'bracket' and offset == 0)}
+    assert hidden == hidden_aliased == set(cases) - shown
 
 
 class TestIsLockedError:

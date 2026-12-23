@@ -981,6 +981,8 @@ Groups similar photos taken in quick succession.
 | `rapid_burst_seconds` | `0.4` | Photos within this auto-grouped |
 | `embedding_cosine_threshold` | `0.0` | Optional (not in the shipped file). A burst candidate only joins when the CLIP/SigLIP cosine of the pair is >= this (`0.0` = disabled). A pair where either photo has no embedding, or the two differ in width, is grouped on pHash alone. Loads every embedding into memory while grouping (about `4 x dim` bytes per photo, roughly 460 MB at 100k photos with SigLIP) |
 
+A series goes on after up to two photos that do not match it, so one odd frame does not split it and two subjects photographed in turn give two groups. The next scan that saves new photos also applies this to photos already in the library; `python facet.py --recompute-burst` does so at any time, without the originals.
+
 ---
 
 ## Update Notifications
