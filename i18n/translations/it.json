@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Verificata al termine della configurazione",
       "gpu_ok": "Pronta",
       "gpu_cpu": "Non disponibile, Facet userà la CPU",
-      "models_note": "La prima scansione scarica anche i modelli di Facet: da 5 a 20 GB, in base alla memoria del tuo Mac.",
+      "models_note": "La prima scansione scarica anche i modelli di Facet: da 5 a 17 GB, in base alla memoria del tuo Mac.",
       "low_disk": "Solo {gb} GB liberi: la prima scansione ha bisogno di spazio per i modelli."
     },
     "folders": {

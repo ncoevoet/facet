@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "设置完成后检测",
       "gpu_ok": "就绪",
       "gpu_cpu": "不可用，Facet 将使用 CPU",
-      "models_note": "首次扫描还会下载 Facet 的模型：5 至 20 GB，取决于你的 Mac 内存大小。",
+      "models_note": "首次扫描还会下载 Facet 的模型：5 至 17 GB，取决于你的 Mac 内存大小。",
       "low_disk": "仅剩 {gb} GB 可用：首次扫描需要空间存放模型。"
     },
     "folders": {

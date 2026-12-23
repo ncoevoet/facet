@@ -1,4 +1,5 @@
 import { I18N } from '../../core/i18n/keys';
+import { cachedDateTimeFormat } from '../../shared/utils/date-format';
 
 /**
  * The API sends capsule title parameters as English names and ISO dates. This rewrites the ones that
@@ -34,7 +35,7 @@ function fromNames(names: Record<string, string>): Localizer {
 }
 
 function formatDates(ctx: TitleContext, options: Intl.DateTimeFormatOptions, from: string, to = from): string {
-  return new Intl.DateTimeFormat(ctx.locale(), { ...options, timeZone: 'UTC' })
+  return cachedDateTimeFormat(ctx.locale(), { ...options, timeZone: 'UTC' })
     .formatRange(new Date(from), new Date(to));
 }
 
@@ -71,7 +72,7 @@ const weekday: Localizer = (value, ctx) => {
   const day = WEEKDAYS.indexOf(value);
   if (day < 0) return undefined;
   // 1 January 2023 was a Sunday.
-  return new Intl.DateTimeFormat(ctx.locale(), { weekday: 'long', timeZone: 'UTC' })
+  return cachedDateTimeFormat(ctx.locale(), { weekday: 'long', timeZone: 'UTC' })
     .format(Date.UTC(2023, 0, 1 + day));
 };
 

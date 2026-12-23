@@ -13,6 +13,7 @@ import functools
 import math
 import os
 import signal
+import stat
 import sys
 import threading
 import time
@@ -189,10 +190,67 @@ def _scan_skip_globs(scanning_settings):
 
 
 def _prune_scan_dirs(dirs, skip_hidden, skip_globs):
-    """Return the directory names an os.walk should still descend into."""
+    """Return the directory names the scan walk should still descend into."""
     return [d for d in dirs
             if not (skip_hidden and d.startswith('.'))
             and not any(fnmatch.fnmatchcase(d, g) for g in skip_globs)]
+
+
+def _may_lead_elsewhere(entry):
+    """Whether the listing leaves a doubt that ``entry`` is where its name says.
+
+    Needs no request of its own: Windows sends the attributes with the listing, and
+    a POSIX file system that reports no entry type was already asked by ``is_dir()``.
+    On Windows every reparse point counts: links and junctions, but also a cloud
+    placeholder or a deduplicated file.
+    """
+    if sys.platform == 'win32':
+        return bool(entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    try:
+        return entry.is_symlink()
+    except OSError:
+        return True
+
+
+def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
+    """``os.walk(top)`` with the scan's pruning, keeping what each listing says about links.
+
+    Yields ``(folder, [(file name, doubtful)])``. A doubtful file is a link or lies
+    below a junction, so its real path may differ from ``folder/name``. Folders and
+    files come in the order of ``os.walk``, which enters a junction but no linked
+    folder.
+    """
+    stack = [(os.fspath(top), False)]
+    while stack:
+        folder, below_junction = stack.pop()
+        dirs, files = {}, []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir()
+                    except OSError:
+                        is_dir = False
+                    doubtful = below_junction or _may_lead_elsewhere(entry)
+                    if not is_dir:
+                        files.append((entry.name, doubtful))
+                    elif not entry.is_symlink():
+                        dirs[entry.name] = doubtful
+        except OSError as error:
+            onerror(error)
+            continue
+        yield folder, files
+        for name in reversed(_prune_scan_dirs(dirs, skip_hidden, skip_globs)):
+            stack.append((os.path.join(folder, name), dirs[name]))
+
+
+def _has_utf8_form(path_str):
+    """False for the name of a file whose bytes are not text: SQLite cannot be asked about it."""
+    try:
+        path_str.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _gather_scan_files(photo_paths, scanning_settings):
@@ -201,10 +259,11 @@ def _gather_scan_files(photo_paths, scanning_settings):
     Walk roots are never pruned; only their descendant directories are, by the
     hidden-directory rule and the ``skip_directories`` name globs.
 
-    Returns ``(files, dead_roots)``: the second list names every root that is
-    missing or unreadable -- a dead NAS mount must be distinguishable from a
-    library that is genuinely empty, or cron and ``--watch`` read a scan that
-    never ran as a clean "nothing new".
+    Returns ``(files, dead_roots, doubtful)``: the second list names every root
+    that is missing or unreadable -- a dead NAS mount must be distinguishable from
+    a library that is genuinely empty, or cron and ``--watch`` read a scan that
+    never ran as a clean "nothing new". The third is the set of path strings whose
+    real path may differ (see ``_walk_scan_folders``) or that have no UTF-8 form.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
     if scanning_settings.get('skip_raw', False):
@@ -213,6 +272,13 @@ def _gather_scan_files(photo_paths, scanning_settings):
     skip_globs = _scan_skip_globs(scanning_settings)
     all_files = []
     dead_roots = []
+    doubtful = set()
+
+    def collect(path, may_differ):
+        all_files.append(path)
+        if may_differ or not _has_utf8_form(str(path)):
+            doubtful.add(str(path))
+
     for path_str in photo_paths:
         try:
             base_path = Path(path_str).resolve()
@@ -228,21 +294,20 @@ def _gather_scan_files(photo_paths, scanning_settings):
             continue
         if is_file:
             if base_path.suffix.lower() in valid_suffixes:
-                all_files.append(base_path)
+                collect(base_path, False)
             else:
                 logger.warning("Unsupported file type: %s", path_str)
         else:
             walk_errors = []
             root_listed = False
-            for root, dirs, files in os.walk(base_path, onerror=walk_errors.append):
-                # os.walk yields a directory only once it listed it, so the root
+            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append):
+                # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
-                dirs[:] = _prune_scan_dirs(dirs, skip_hidden, skip_globs)
-                for f in files:
+                for f, may_differ in files:
                     p = Path(root) / f
                     if p.suffix.lower() in valid_suffixes:
-                        all_files.append(p)
+                        collect(p, may_differ)
             if not root_listed:
                 # A root that could not be listed is unreadable, not empty: the
                 # walk swallowed that failure silently before.
@@ -253,7 +318,29 @@ def _gather_scan_files(photo_paths, scanning_settings):
                 # album) loses only that folder, never the whole root.
                 if error.filename is None or Path(error.filename) != base_path:
                     logger.warning("Skipping unreadable folder: %s", error.filename or error)
-    return all_files, dead_roots
+    return all_files, dead_roots, doubtful
+
+
+JPEG_LIKE_EXTENSIONS = JPEG_EXTENSIONS | HEIF_EXTENSIONS
+
+
+def _pair_key(path, path_str):
+    """What a RAW and the JPEG/HEIF it is skipped for share: the folder and the stem in any case."""
+    return os.path.dirname(path_str), path.stem.lower()
+
+
+def _raws_beside_known_jpegs(files, must_resolve, doubtful):
+    """The strings of ``must_resolve`` that need no resolve() because of the JPEG/HEIF beside them.
+
+    A RAW skipped for its JPEG never gets a row, so the library cannot vouch for it.
+    The JPEG can: its stored string proves the folder they share. A RAW the listing
+    has a doubt about, or one beside a JPEG that must be resolved itself, stays.
+    """
+    known = {_pair_key(f, str(f)) for f in files
+             if f.suffix.lower() in JPEG_LIKE_EXTENSIONS and str(f) not in must_resolve}
+    return {str(f) for f in files
+            if f.suffix.lower() in RAW_EXTENSIONS and str(f) in must_resolve and str(f) not in doubtful
+            and _pair_key(f, str(f)) in known}
 
 
 def _watch_scan_args(args):
@@ -320,9 +407,10 @@ def _print_scan_summary(db_path, todo_list, raw_paired_skipped):
     Chunks the IN-list to stay under SQLite's variable-binding limit.
     """
     import sqlite3
+    from utils.path_cache import cached_resolve
     if not todo_list:
         return
-    paths = [str(f.resolve()) for f in todo_list]
+    paths = [cached_resolve(f) for f in todo_list]
     scored = blinks = bursts_non_lead = duplicates_non_lead = 0
     CHUNK = 500
     try:
@@ -1998,8 +2086,10 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # 1. Gather files recursively from subfolders (or single files)
     if retry_plan is not None:
         all_files, dead_roots = retry_plan_paths(retry_plan), []
+        doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
-        all_files, dead_roots = _gather_scan_files(args.photo_paths, scorer.config.get_scanning_settings())
+        all_files, dead_roots, doubtful = _gather_scan_files(
+            args.photo_paths, scorer.config.get_scanning_settings())
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
@@ -2009,13 +2099,18 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     # Deduplicate (needed for case-insensitive filesystems like Windows).
     #
-    # resolve() is a filesystem round-trip, and on a UNC/NAS library it is the
-    # dominant startup cost -- the same paths were resolved three times over:
-    # here, again to build the unscanned set, and a third time to filter the
-    # todo list. Measured against an SMB library of 153,574 files: ~3.9 ms cold
-    # and ~2 ms warm per call, so two of those passes were minutes of pure
-    # latency before a single photo was read. Resolve once and let every later
-    # caller take the string from _resolved().
+    # resolve() is a filesystem round-trip: measured against an SMB library of
+    # 153,574 files, ~3.9 ms cold and ~2 ms warm per call, so 5 to 10 minutes when
+    # every file is asked. A file the library already holds under exactly the
+    # string the walk built is not asked: an earlier scan stored that string as
+    # the file's resolved path, and the listing says it is still no link. Nor is a
+    # RAW skipped for such a JPEG, which never gets a row of its own. That leaves
+    # the new files, whose string becomes their key, and the doubtful ones.
+    # New files must be asked because a listing can hide a link: Samba follows its
+    # own and reports a plain file, then answers resolve() with the target. One
+    # such case is accepted: a RAW that is a link only the server knows, added
+    # beside a stored JPEG, is skipped as that JPEG's RAW, not taken for its target.
+    # Every later caller takes the string from _resolved().
     _resolved_cache = {}
 
     def _resolved(path):
@@ -2026,11 +2121,15 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             _resolved_cache[path] = cached
         return cached
 
+    must_resolve = doubtful | scorer.filter_unscanned_paths(
+        s for s in map(str, all_files) if s not in doubtful)
+    vouched_raws = _raws_beside_known_jpegs(all_files, must_resolve, doubtful)
+    must_resolve -= vouched_raws
     deduplicated = {}
     for f in all_files:
         # Keyed on the resolved Path, not its string: Path equality is
         # case-insensitive on Windows, which is what makes this a dedup.
-        resolved = f.resolve()
+        resolved = f.resolve() if str(f) in must_resolve else f
         _resolved_cache[f] = str(resolved)
         deduplicated.setdefault(resolved, f)
     all_files = list(deduplicated.values())
@@ -2049,15 +2148,12 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # is keyed on (resolved parent dir, stem) so a JPEG only suppresses a RAW that
     # sits beside it: an unrelated same-stem JPEG in another folder no longer hides
     # the RAW library-wide.
-    jpeg_like = JPEG_EXTENSIONS | HEIF_EXTENSIONS
     jpeg_dir_stems = {
-        (os.path.dirname(_resolved(f)), f.stem.lower())
-        for f in all_files if f.suffix.lower() in jpeg_like
+        _pair_key(f, _resolved(f)) for f in all_files if f.suffix.lower() in JPEG_LIKE_EXTENSIONS
     }
 
     def _raw_paired_with_jpeg(f):
-        return (f.suffix.lower() in RAW_EXTENSIONS
-                and (os.path.dirname(_resolved(f)), f.stem.lower()) in jpeg_dir_stems)
+        return f.suffix.lower() in RAW_EXTENSIONS and _pair_key(f, _resolved(f)) in jpeg_dir_stems
     if args.retry_failed or retry_plan is not None:
         unscanned = {_resolved(f) for f in all_files}
     elif args.force_since:
@@ -2081,6 +2177,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     deferred_paths = read_deferred_watch_paths()
     todo_list = [f for f in all_files if _resolved(f) in unscanned
                  and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)]
+    # A RAW kept above for its JPEG but scanned after all, for example because
+    # --retry-failed names it: its string becomes a key, so ask as for any new file.
+    for f in todo_list:
+        if _resolved(f) in vouched_raws:
+            _resolved_cache[f] = str(f.resolve())
     # The pipelines resolve each path again (EXIF lookup, chunk lookups, override
     # lookup, result dict); hand them the answers the walk above already paid for.
     from utils.path_cache import seed_resolved

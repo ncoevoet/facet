@@ -5,7 +5,6 @@ saved 0 photos and still exited rc=0. A legitimately empty scan (no inputs, or e
 already scanned) still exits 0.
 """
 
-import os
 import sys
 from types import SimpleNamespace
 
@@ -153,12 +152,11 @@ def test_all_roots_missing_exits_scan_did_not_run(tmp_path, monkeypatch, caplog)
 @pytest.mark.timeout(30)
 def test_unreadable_root_counts_as_dead(tmp_path, monkeypatch, caplog):
     # A mount that exists but denies every listdir is not an empty library.
-    def denied_walk(top, onerror=None):
-        if onerror:
-            onerror(OSError(13, "Permission denied"))
+    def denied_walk(top, skip_hidden, skip_globs, onerror):
+        onerror(OSError(13, "Permission denied"))
         return iter(())
 
-    monkeypatch.setattr("os.walk", denied_walk)
+    monkeypatch.setattr(facet, "_walk_scan_folders", denied_walk)
     with caplog.at_level("WARNING", logger="facet"), pytest.raises(SystemExit) as raised:
         _run(tmp_path, monkeypatch, _processor(saved=0))
     assert raised.value.code == SCAN_DID_NOT_RUN_EXIT_CODE
@@ -188,14 +186,13 @@ def test_unreadable_subfolder_under_a_readable_root_is_not_dead(tmp_path, monkey
     lib = tmp_path / "photos"
     lib.mkdir()
     Image.new("RGB", (8, 8), (120, 120, 120)).save(lib / "a.jpg", "JPEG")
-    real_walk = os.walk
+    real_walk = facet._walk_scan_folders
 
-    def walk_with_locked_subfolder(top, onerror=None):
-        yield from real_walk(top)
-        if onerror:
-            onerror(PermissionError(13, "Permission denied", str(lib / "lost+found")))
+    def walk_with_locked_subfolder(top, skip_hidden, skip_globs, onerror):
+        yield from real_walk(top, skip_hidden, skip_globs, onerror)
+        onerror(PermissionError(13, "Permission denied", str(lib / "lost+found")))
 
-    monkeypatch.setattr("os.walk", walk_with_locked_subfolder)
+    monkeypatch.setattr(facet, "_walk_scan_folders", walk_with_locked_subfolder)
     assert facet._gather_scan_files([str(lib)], {})[1] == []
     with caplog.at_level("WARNING", logger="facet"):
         _run(tmp_path, monkeypatch, _processor(saved=0), already_scanned=True,
@@ -225,8 +222,8 @@ def test_retry_failed_mode_ignores_dead_roots(tmp_path, monkeypatch, caplog):
 
 @pytest.mark.timeout(30)
 def test_the_scan_seeds_the_resolve_cache_with_what_the_walk_resolved(tmp_path, monkeypatch):
-    # The walk resolves every photo to dedup it; the pipelines must reuse that
-    # answer instead of resolving each path again on a network share.
+    # The walk settles each photo's string, by resolve() or by keeping the walked
+    # one; the pipelines must reuse it instead of resolving on a network share again.
     from pathlib import Path
 
     from utils import path_cache

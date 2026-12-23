@@ -348,7 +348,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui `--extract-faces-gpu-incremental` dopo un'estrazione oppure `--refill-face-thumbnails-incremental` per le miniature.
+Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui `--extract-faces-gpu-incremental` dopo un'estrazione oppure `--refill-face-thumbnails-incremental` per le miniature mancanti. `--refill-face-thumbnails-force` ricomincia da capo; un volto la cui foto non è leggibile mantiene la miniatura attuale. Un file RAW nettamente più piccolo rispetto alla scansione, per esempio una copia interrotta, conta come non leggibile.
 
 ## Schema del database
 

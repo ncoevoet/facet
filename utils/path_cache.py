@@ -8,9 +8,10 @@ prefetched next one) is in flight, so a bounded LRU keeps all of those hits
 without holding every path of a library-wide scan: unbounded, a 130k-photo
 scan retained ~45 MB of path strings until the process exited.
 
-The scan walk has already resolved every photo it hands the pipelines (it
-dedups on the resolved path), so it seeds those answers with
-``seed_resolved``: the walk's resolve is then the only one per photo, and the
+The scan walk has already settled the resolved string of every photo it hands
+the pipelines: it called ``resolve()``, or it kept the walked string because the
+library already stores it and the listing shows no link. It seeds those strings
+with ``seed_resolved``, so the pipelines never resolve a photo again, and the
 LRU serves only strings the walk never saw (a path exiftool echoes in another
 spelling, a caller outside the scan).
 

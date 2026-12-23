@@ -357,7 +357,7 @@ Los embeddings impulsan el etiquetado, la detección de duplicados, la búsqueda
 | `python facet.py --suggest-person-merges` | Sugiere posibles fusiones de personas |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Usa un umbral más estricto |
 | `python facet.py --refill-face-thumbnails-incremental` | Genera las miniaturas de rostro que faltan (CPU, en paralelo) |
-| `python facet.py --refill-face-thumbnails-force` | Regenera TODAS las miniaturas de rostro (CPU, en paralelo) |
+| `python facet.py --refill-face-thumbnails-force` | Regenera TODAS las miniaturas de rostro (CPU, en paralelo); un rostro cuya foto no se puede leer conserva la actual |
 
 ## Gestión de miniaturas
 
@@ -561,6 +561,8 @@ Tanto las reparaciones interactivas como `--auto-fix` toman el bloqueo de la bib
 | `python database.py --add-user alice --role admin` | Añade un usuario (solicita la contraseña) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Añade un usuario con nombre para mostrar |
 | `python database.py --migrate-user-preferences --user alice` | Copia las valoraciones de photos a user_preferences (termina con 1 cuando falta la tabla `user_preferences`) |
+
+Elige un solo comando principal de `database.py` por invocación; los comandos en conflicto y los modificadores huérfanos salen con código 2 antes de la inicialización o de las comprobaciones de bloqueo. `--dry-run` pertenece a `--cleanup-missing-photos` y `--shrink-face-thumbnails`, `--force` y `--purge` a `--cleanup-missing-photos`, `--force-export` a `--export-viewer-db`, `--role` / `--display-name` a `--add-user`, `--user` a `--migrate-user-preferences` y `--keep` a `--backup`. Escribe completos los nombres de las opciones. Sin comando principal, se sigue ejecutando la inicialización normal del esquema.
 
 **`python database.py`** también construye los índices de la galería que falten (ver [VIEWER.md](VIEWER.md#índices-de-la-galería-y-caché-de-recuentos)). En una biblioteca grande, ejecútalo una vez antes de iniciar el visor; puede tardar cerca de un minuto. De lo contrario, el visor los construye en segundo plano y rechaza los guardados mientras tanto.
 

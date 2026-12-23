@@ -357,7 +357,7 @@ Gli embedding alimentano il tagging, il rilevamento dei duplicati, la ricerca di
 | `python facet.py --suggest-person-merges` | Suggerisce possibili unioni di persone |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Usa una soglia più rigorosa |
 | `python facet.py --refill-face-thumbnails-incremental` | Genera le miniature dei volti mancanti (CPU, parallelo) |
-| `python facet.py --refill-face-thumbnails-force` | Rigenera TUTTE le miniature dei volti (CPU, parallelo) |
+| `python facet.py --refill-face-thumbnails-force` | Rigenera TUTTE le miniature dei volti (CPU, parallelo); un volto la cui foto non è leggibile mantiene quella attuale |
 
 ## Gestione delle miniature
 
@@ -561,6 +561,8 @@ Sia le riparazioni interattive sia `--auto-fix` prendono il blocco della libreri
 | `python database.py --add-user alice --role admin` | Aggiunge un utente (richiede la password) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Aggiunge un utente con nome visualizzato |
 | `python database.py --migrate-user-preferences --user alice` | Copia le valutazioni da photos a user_preferences (termina con 1 quando la tabella `user_preferences` manca) |
+
+Scegli un solo comando principale di `database.py` per invocazione; comandi in conflitto e modificatori orfani terminano con codice 2 prima dell'inizializzazione o dei controlli di blocco. `--dry-run` appartiene a `--cleanup-missing-photos` e `--shrink-face-thumbnails`, `--force` e `--purge` a `--cleanup-missing-photos`, `--force-export` a `--export-viewer-db`, `--role` / `--display-name` a `--add-user`, `--user` a `--migrate-user-preferences` e `--keep` a `--backup`. Scrivi per intero i nomi delle opzioni. Senza un comando principale, viene comunque eseguita la normale inizializzazione dello schema.
 
 **`python database.py`** costruisce anche gli indici mancanti della galleria (vedi [VIEWER.md](VIEWER.md#indici-della-galleria-e-cache-dei-conteggi)). Su una libreria grande, eseguilo una volta prima di avviare il visualizzatore; può richiedere circa un minuto. Altrimenti il visualizzatore li costruisce in background e nel frattempo rifiuta i salvataggi.
 

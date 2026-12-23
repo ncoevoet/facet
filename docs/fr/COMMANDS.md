@@ -357,7 +357,7 @@ Les embeddings alimentent l'étiquetage, la détection de doublons, la recherche
 | `python facet.py --suggest-person-merges` | Suggère des fusions de personnes possibles |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Utilise un seuil plus strict |
 | `python facet.py --refill-face-thumbnails-incremental` | Génère les miniatures de visages manquantes (CPU, parallèle) |
-| `python facet.py --refill-face-thumbnails-force` | Régénère TOUTES les miniatures de visages (CPU, parallèle) |
+| `python facet.py --refill-face-thumbnails-force` | Régénère TOUTES les miniatures de visages (CPU, parallèle) ; un visage dont la photo est illisible garde sa miniature actuelle |
 
 ## Gestion des miniatures
 
@@ -561,6 +561,8 @@ Les réparations interactives comme `--auto-fix` prennent le verrou de la biblio
 | `python database.py --add-user alice --role admin` | Ajoute un utilisateur (demande un mot de passe) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Ajoute un utilisateur avec un nom d'affichage |
 | `python database.py --migrate-user-preferences --user alice` | Copie les notes des photos vers user_preferences (se termine avec 1 quand la table `user_preferences` est absente) |
+
+Choisissez une seule commande principale `database.py` par invocation ; des commandes incompatibles ou des modificateurs orphelins quittent avec le code 2 avant l'initialisation et les vérifications de verrou. `--dry-run` appartient à `--cleanup-missing-photos` et `--shrink-face-thumbnails`, `--force` et `--purge` à `--cleanup-missing-photos`, `--force-export` à `--export-viewer-db`, `--role` / `--display-name` à `--add-user`, `--user` à `--migrate-user-preferences`, et `--keep` à `--backup`. Écrivez les noms d'options en entier. Sans commande principale, l'initialisation normale du schéma s'exécute toujours.
 
 **`python database.py`** construit aussi les index manquants de la galerie (voir [VIEWER.md](VIEWER.md#index-de-la-galerie-et-cache-des-comptages)). Sur une grande bibliothèque, lancez-le une fois avant de démarrer la visionneuse ; cela peut prendre environ une minute. Sinon la visionneuse les construit en arrière-plan et refuse les enregistrements entre-temps.
 
