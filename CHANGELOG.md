@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Added
 
+- **The viewer speaks Japanese (日本語) and Korean (한국어).** Pick one in the language menu, or let the browser's language choose. The macOS app's menu follows the Mac's language as well. Both translations are machine-made and no native speaker has read them yet, so corrections are welcome. The documentation stays in the first seven languages.
 - **A model-candidate comparison harness** ([#394](https://github.com/ncoevoet/facet/issues/394)). `scripts/model_candidates_ab.py` scores the current models and the candidates of each VRAM tier on the [reference photo set](testdb/README.md#compare-model-candidates) and reports agreement, speed, memory and size, per case. It changes no profile, threshold or database.
 - **The comparison harness also measures MiniCPM-V 4.7-1B tagging and the BiRefNet_lite, BiRefNet-V2 and 512 px subject masks**, with how far each subject score moves. Facet's own models are unchanged.
 - **Docker passes `HF_TOKEN` to the container** ([#611](https://github.com/ncoevoet/facet/issues/611), thanks @barbergeek). Set it in `.env` to stop the "unauthenticated requests" notice on model downloads and to get Hugging Face's higher rate limits. Unset, downloads stay anonymous.

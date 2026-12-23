@@ -24,7 +24,7 @@ When adding a new scoring metric to Facet, update all of these locations:
 ## Sort Options
 13. **`config/scoring_config.default.json`** → `viewer.sort_options` — Add sort option in appropriate group
 
-## i18n (all 7 languages)
+## i18n (all 9 languages)
 14. **`i18n/translations/{en,fr,de,es,it,pt,zh}.json`** — Add keys for:
     - `ui.tooltip.<metric>` — Tooltip label
     - `ui.sidebar.<section>` — Section header (if new section)

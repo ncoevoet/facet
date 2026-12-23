@@ -270,7 +270,7 @@ describe('I18nService', () => {
     });
 
     it('resets an unsupported locale to the default after loadLanguages()', async () => {
-      document.cookie = 'facet_lang=ja;path=/';
+      document.cookie = 'facet_lang=xx;path=/';
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
@@ -281,9 +281,9 @@ describe('I18nService', () => {
 
       // detectLocale trusts the cookie synchronously (it is only ever written
       // by setLocale with a supported code)...
-      expect(newService.locale()).toBe('ja');
+      expect(newService.locale()).toBe('xx');
 
-      // ...and loadLanguages() drops it once it learns 'ja' has no bundle.
+      // ...and loadLanguages() drops it once it learns 'xx' has no bundle.
       const p = newService.loadLanguages();
       const req = newHttp.expectOne('/api/i18n/languages');
       req.flush({

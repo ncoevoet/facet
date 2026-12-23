@@ -14,7 +14,7 @@ from api.agent.ui_tools import UI_TOOLS
 pytestmark = pytest.mark.cross_file
 
 TRANSLATIONS = Path(__file__).resolve().parent.parent / "i18n" / "translations"
-LANGS = ("en", "fr", "de", "it", "es", "pt", "zh")
+LANGS = ("en", "fr", "de", "it", "es", "pt", "zh", "ja", "ko")
 
 
 def _bundle(lang):

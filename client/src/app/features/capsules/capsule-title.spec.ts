@@ -3,12 +3,15 @@ import enBundle from '../../../../../i18n/translations/en.json';
 import esBundle from '../../../../../i18n/translations/es.json';
 import frBundle from '../../../../../i18n/translations/fr.json';
 import itBundle from '../../../../../i18n/translations/it.json';
+import jaBundle from '../../../../../i18n/translations/ja.json';
+import koBundle from '../../../../../i18n/translations/ko.json';
 import ptBundle from '../../../../../i18n/translations/pt.json';
 import zhBundle from '../../../../../i18n/translations/zh.json';
 import { localizeCapsule } from './capsule-title';
 
 const BUNDLES: Record<string, unknown> = {
   en: enBundle, de: deBundle, es: esBundle, fr: frBundle, it: itBundle, pt: ptBundle, zh: zhBundle,
+  ja: jaBundle, ko: koBundle,
 };
 
 function context(lang: string) {
@@ -148,7 +151,7 @@ describe('localizeCapsule', () => {
     expect(params('fr', type, sent)).toEqual(sent);
   });
 
-  it.each(['de', 'en', 'es', 'fr', 'it', 'pt', 'zh'])('has the same tag names in %s as in English', lang => {
+  it.each(['de', 'en', 'es', 'fr', 'it', 'pt', 'zh', 'ja', 'ko'])('has the same tag names in %s as in English', lang => {
     const names = (bundle: unknown) => Object.keys((bundle as { tag_names: object }).tag_names);
     expect(names(BUNDLES[lang])).toEqual(names(enBundle));
   });
