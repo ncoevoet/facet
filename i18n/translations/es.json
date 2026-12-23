@@ -4534,5 +4534,15 @@
     "waiting": "Otra tarea de Facet está usando la biblioteca. La actualización empezará cuando termine.",
     "no_space": "No hay suficiente espacio libre en el disco junto a la base de datos. Libera espacio: Facet vuelve a intentarlo cada 30 segundos. El registro indica cuánto necesita.",
     "failed": "La actualización ha fallado. Facet vuelve a intentarlo cada 30 segundos. El registro indica la causa."
+  },
+  "photo_annotations": {
+    "title": "Anotaciones",
+    "show": "Mostrar anotaciones",
+    "hide": "Ocultar anotaciones",
+    "retry": "Volver a cargar las anotaciones",
+    "shown_count": "{shown} de {total} visibles",
+    "show_scores": "Mostrar puntuaciones",
+    "show_members": "Mostrar miembros",
+    "reset": "Restablecer los valores predeterminados del plugin"
   }
 }

@@ -4534,5 +4534,15 @@
     "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
     "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
     "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."
+  },
+  "photo_annotations": {
+    "title": "Anmerkungen",
+    "show": "Anmerkungen anzeigen",
+    "hide": "Anmerkungen ausblenden",
+    "retry": "Anmerkungen erneut laden",
+    "shown_count": "{shown} von {total} angezeigt",
+    "show_scores": "Werte anzeigen",
+    "show_members": "Mitglieder anzeigen",
+    "reset": "Auf die Standardwerte des Plugins zurücksetzen"
   }
 }

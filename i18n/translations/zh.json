@@ -4534,5 +4534,15 @@
     "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
     "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
     "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"
+  },
+  "photo_annotations": {
+    "title": "标注",
+    "show": "显示标注",
+    "hide": "隐藏标注",
+    "retry": "重试加载标注",
+    "shown_count": "显示 {shown} / {total}",
+    "show_scores": "显示分数",
+    "show_members": "显示成员",
+    "reset": "恢复插件默认设置"
   }
 }

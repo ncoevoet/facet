@@ -20,7 +20,7 @@ Escape returns from a gallery-opened photo using history, preserving the collect
 
 - [Starting the Viewer](#starting-the-viewer) · [Authentication](#authentication) · [Filtering Options](#filtering-options) · [Sorting](#sorting) · [Review decisions](#review-decisions) · [Gallery Features](#gallery-features)
 - [Panoramas and exposure brackets](#panoramas-and-exposure-brackets)
-- [Person Management](#person-management) · [Scan Trigger](#scan-trigger) · [Semantic Search](#semantic-search) · [Albums](#albums)
+- [Person Management](#person-management) · [Photo annotations](#photo-annotations) · [Scan Trigger](#scan-trigger) · [Semantic Search](#semantic-search) · [Albums](#albums)
 - [AI Critique](#ai-critique) · [AI Captioning](#ai-captioning-gpu-12gb16gb24gb-edition) · [Memories ("On This Day")](#memories-on-this-day) · [Timeline View](#timeline-view) · [Map View](#map-view) · [Capsules](#capsules)
 - [Folders View](#folders-view) · [GPS Filter Dialog](#gps-filter-dialog) · [Merge Suggestions](#merge-suggestions) · [Editor Export](#editor-export) · [Download](#download) · [Culling](#culling) · [Junk Sweep](#junk-sweep) · [Pairwise Comparison Mode](#pairwise-comparison-mode)
 - [EXIF Statistics](#exif-statistics) · [Keyboard Shortcuts](#keyboard-shortcuts-gallery) · [Undo](#undo) · [Progressive Web App](#progressive-web-app) · [Mobile](#mobile) · [Photo Frame / Kiosk Endpoint](#photo-frame--kiosk-endpoint) · [Phone Auto-Upload](#phone-auto-upload)
@@ -611,6 +611,17 @@ Saving, editing or removing a manual face updates the photo’s face boxes and p
 The legacy `viewer.performance.face_cache_size` setting is ignored and can be removed.
 
 **Objects.** The same editor can mark an object instead: choose **Object**, draw the box, type a label (for example "birthday cake") and save. Objects show as blue labelled boxes on the photo, the gallery search finds them by label, and assistants can read them (`GET /api/photo/objects`, or the `objects` field of the `get_photo` tool) to know which region is meant. Marks are always drawn by you, never detected automatically: they tell an assistant where to act, for example a box labelled "remove" on one of three bottles in a shot. An object is never a face: it does not touch detection, clustering, people or face scores. If the face and object overlays fail to load, each has its own labeled retry button on the photo. Retrying one does not reload the other; the face retry is hidden when face boxes are **Off**.
+
+## Photo annotations
+
+A plugin can store labels for what is in a photo, for example the stars and planets a plate solver found. When the open photo has some, the photo page can draw them over the picture.
+
+- **Turning them on.** A label button appears in the photo page's toolbar (in the **More** menu on a phone). It shows or hides the overlay. This browser remembers the choice for every annotated photo. The overlay starts hidden.
+- **What you see.** Points get a small ring, regions a circle, figures their lines. Each group has its own label colour. The drawing follows zoom and pan. Point at a marker, or reach it with the Tab key, to read its score and values. When two labels would overlap, only the one with the higher score is written; the other appears when you point at its marker.
+- **Filters.** While the overlay is on, the details panel has one block per plugin: a checkbox per group, a slider for the lowest score to show, and a slider for each value the plugin offers (for example the faintest magnitude). An item without that value stays visible. **Show scores** adds the score to every label. **Show members** also shows the parts of a figure, such as the stars of a constellation, which are hidden while the figure itself shows.
+- **Defaults.** Each plugin sets the starting values. Your changes apply at once, are remembered per plugin by this browser, and the reset button returns to the plugin's values.
+
+How a plugin stores annotations: [plugins/examples/README.md](../plugins/examples/README.md#photo-annotations).
 
 ## Scan Trigger
 

@@ -18,6 +18,8 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { ANNOTATIONS_ENABLED_KEY } from './annotations';
+import { PhotoAnnotationsState } from './photo-annotations.state';
 import { ApiService } from '../../core/services/api.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -95,6 +97,8 @@ describe('PhotoDetailComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         PhotoDetailComponent,
+        // Provided by the component itself when rendered; injected here as a plain provider.
+        PhotoAnnotationsState,
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ApiService, useValue: mockApi },
         { provide: Router, useValue: mockRouter },
@@ -387,6 +391,52 @@ describe('PhotoDetailComponent', () => {
     } finally {
       if (previousMode === null) localStorage.removeItem(FACE_BOX_MODE_KEY);
       else localStorage.setItem(FACE_BOX_MODE_KEY, previousMode);
+    }
+  });
+
+  it('offers the annotations button only on an annotated photo, and draws and filters once it is pressed', async () => {
+    const annotated = {
+      version: 1, title: 'Sky', image: { width: 1000, height: 500 },
+      items: [{ id: 'vega', label: 'Vega', group: 'star', shape: 'point', x: 100, y: 100 }],
+    };
+    mockApi.get.mockImplementation((url: string, params?: { path?: string }) => {
+      if (url === '/photo/faces') return of({ faces: [] });
+      if (url === '/photo/objects') return of({ objects: [] });
+      if (url === '/photo') return of({ ...samplePhoto, path: params?.path });
+      if (url === '/photo/annotations') {
+        return of({ annotations: params?.path === samplePhoto.path ? [{ source: 'sky-labels', payload: annotated }] : [] });
+      }
+      return of({});
+    });
+    const view = renderDetail();
+    const element = view.nativeElement as HTMLElement;
+    const settle = async () => {
+      view.detectChanges();
+      await view.whenStable();
+      view.detectChanges();
+    };
+    try {
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg', image_width: 1000, image_height: 500 }));
+      await settle();
+      expect(element.querySelector('[data-annotations-toggle]')).toBeNull();
+
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 1000, image_height: 500 }));
+      await settle();
+      const toggle = element.querySelector<HTMLButtonElement>('[data-annotations-toggle]')!;
+      expect(toggle.getAttribute('aria-pressed')).toBe('false');
+      expect(element.querySelector('[data-annotation-layer]')).toBeNull();
+      toggle.click();
+      await settle();
+      expect(toggle.getAttribute('aria-pressed')).toBe('true');
+      expect(element.querySelector('[data-photo-canvas] [data-annotation-layer] text')?.textContent).toBe('Vega');
+      expect(element.querySelector('[data-photo-inspector] [data-annotation-panel]')).not.toBeNull();
+
+      mockApi.get.mockClear();
+      view.componentInstance.photo.update(photo => photo && { ...photo, star_rating: 3 });
+      await settle();
+      expect(mockApi.get).not.toHaveBeenCalledWith('/photo/annotations', expect.anything());
+    } finally {
+      localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
     }
   });
 
