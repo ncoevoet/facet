@@ -5,8 +5,8 @@ reads it. *Facet data* is the folder that holds the database. Facet starts nothi
 here: the add-on runs by itself and calls ``/mcp`` with a token minted for it.
 
 A token carries the permissions its manifest asked for when it was minted. On every call it may do what
-BOTH the token and the manifest allow, so an edited manifest can narrow a token but never widen it, and a
-removed one ends it. Manifests are read when they are needed and never cached, so there is nothing to
+BOTH the token and the manifest allow, so an edited manifest can narrow a token but never widen it. A
+removed one only suspends the token: it works again if the manifest comes back, so revoke it to end it. Manifests are read when they are needed and never cached, so there is nothing to
 reload. Everything fails closed: a manifest that breaks a rule is refused as a whole, with its reason.
 """
 
@@ -28,7 +28,10 @@ MAX_VERSION_LENGTH = 32
 _KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
 
 # What each manifest permission lets an add-on call. The one table: a tool that is not named here is out of
-# reach for every add-on. Never name a destructive tool, nor one that reads or drives the user's open tab.
+# reach for every add-on. Never name a destructive tool or a ``ui_*`` one (a test refuses both). A tool here
+# may still offer to show its result in the open tab or to read its selection: ``show.call_tab`` refuses that
+# at run time. A tool whose answer shows library data must hold it back without ``photos.read``, as
+# ``set_location`` does (``tools_common.reads_photos``).
 PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
     "photos.read": frozenset({"status", "search_photos", "get_photo", "filter_options", "list_albums",
                               "get_thumbnail", "contact_sheet"}),
@@ -96,6 +99,15 @@ def _parse(data: object, folder: str) -> Addon:
                  tuple(sorted(set(permissions))), tuple(ignored))
 
 
+def _folders() -> list[str]:
+    """The names of the folders in the add-ons folder, as the disk spells them."""
+    try:
+        with os.scandir(addons_dir()) as entries:
+            return sorted(entry.name for entry in entries if entry.is_dir())
+    except OSError:
+        return []
+
+
 def read_manifest(folder: str) -> Addon:
     """The manifest in ``<add-ons folder>/<folder>``; :class:`ManifestError` says why there is none."""
     try:
@@ -120,6 +132,8 @@ def get_addon(addon_id: object) -> Optional[Addon]:
     """The usable add-on called ``addon_id``, or None: switched off, not installed, or its manifest is refused."""
     if not isinstance(addon_id, str) or not ID_RE.fullmatch(addon_id) or not addons_enabled():
         return None
+    if addon_id not in _folders():  # Windows and macOS would open the folder "Sky" for "sky"
+        return None
     try:
         return read_manifest(addon_id)
     except ManifestError:
@@ -128,14 +142,9 @@ def get_addon(addon_id: object) -> Optional[Addon]:
 
 def list_addons() -> tuple[list[Addon], list[dict[str, str]]]:
     """``(usable, refused)``: every folder in the add-ons folder, the refused ones as ``{folder, reason}``."""
-    try:
-        with os.scandir(addons_dir()) as entries:
-            folders = sorted(entry.name for entry in entries if entry.is_dir())
-    except OSError:
-        return [], []
     usable: list[Addon] = []
     refused: list[dict[str, str]] = []
-    for folder in folders:
+    for folder in _folders():
         try:
             usable.append(read_manifest(folder))
         except ManifestError as ex:

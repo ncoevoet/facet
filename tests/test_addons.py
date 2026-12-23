@@ -78,6 +78,13 @@ class TestManifest:
         monkeypatch.setattr(addons, "read_manifest", lambda name: pytest.fail(f"read {name!r}"))
         assert addons.get_addon(addon_id) is None
 
+    def test_the_folder_on_disk_must_be_spelled_like_the_id(self, folder):
+        """Windows opens ``Sky`` for ``sky``; the list and the lookup must agree that it is refused."""
+        folder("Sky", id="sky")
+        assert addons.get_addon("sky") is None
+        usable, refused = addons.list_addons()
+        assert usable == [] and refused == [{"folder": "Sky", "reason": "id must equal the name of the folder"}]
+
     def test_listing_a_missing_folder_is_empty(self, folder, monkeypatch):
         monkeypatch.setattr(addons, "addons_dir", lambda: str(folder.path / "none"))
         assert addons.list_addons() == ([], [])
@@ -238,6 +245,119 @@ class TestToken:
         assert created["addon_id"] is None
         assert tokens.verify(created["token"]).resolve().allowed_tools is None
         assert "semantic_search" in env.tool_names(created["token"])
+
+
+class TestSetLocation:
+    """What ``set_location`` tells an add-on: ``gps.write`` alone must not read the library."""
+
+    POINT = {"latitude": 45.0, "longitude": 7.0}
+    PATHS = [AGENT_DIR + "bare.jpg", AGENT_DIR + "placed.jpg"]
+
+    @pytest.fixture()
+    def library(self, seed_photos_prefix):
+        agent_db("DELETE FROM saved_places")
+        seed_photos_prefix(AGENT_DIR, [
+            {"path": self.PATHS[0], "filename": "bare.jpg", "aggregate": 8.0},
+            {"path": self.PATHS[1], "filename": "placed.jpg", "aggregate": 8.0,
+             "gps_latitude": 12.25, "gps_longitude": 34.5}])
+        yield
+        agent_db("DELETE FROM saved_places")
+
+    @staticmethod
+    def _no_upstream(monkeypatch):
+        from api.agent.internal_client import InternalClient
+
+        async def upstream(self, grant, tool, **kwargs):
+            pytest.fail(f"{tool} was called")
+        monkeypatch.setattr(InternalClient, "call", upstream)
+
+    def test_without_photos_read_a_preview_holds_counts_only(self, agent_app, folder, library):
+        folder(permissions=["gps.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"paths": self.PATHS, "only_missing": False, **self.POINT}
+        preview = env.call(token, "set_location", request)
+        assert preview["data"].keys() == {
+            "dry_run", "affected", "would_change", "skipped", "overwritten", "confirm", "confirm_expires_in_s"}
+        assert (preview["data"]["would_change"], preview["data"]["overwritten"]) == (2, 1)
+        refused = env.call(token, "set_location", {**request, "dry_run": False})
+        assert refused["error"] == "confirmation_required"
+        done = env.call(token, "set_location", {**request, "dry_run": False, "confirm": preview["data"]["confirm"]})
+        assert done["data"] == {"affected": 2, "skipped": 0}
+        same = env.call(token, "set_location", request)
+        assert same["data"]["note"] == "nothing to change" and "samples" not in same["data"]
+        answers = json.dumps([preview, refused, done, same])
+        assert not [secret for secret in ("12.25", "34.5", "bare.jpg", "placed.jpg") if secret in answers]
+
+    @pytest.mark.parametrize("scope", [
+        {"filters": {}, "expected_count": 1}, {"filters": {"path_prefix": AGENT_DIR}, "expected_count": 2},
+        {"filters": {"path_prefix": AGENT_DIR}}, {"target": "selection"}, {"paths": PATHS, "filters": {}},
+    ], ids=["wrong-count", "right-count", "no-count", "selection", "both"])
+    def test_without_photos_read_only_paths_are_taken(self, agent_app, folder, library, monkeypatch, scope):
+        folder(permissions=["gps.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        self._no_upstream(monkeypatch)
+        answer = env.call(token, "set_location", {**self.POINT, **scope})
+        assert answer == {"ok": False, "error": "invalid_input",
+                          "message": "This add-on may not read photos: name them by `paths`"}
+
+    def test_a_manifest_that_loses_photos_read_loses_the_samples(self, agent_app, folder, library):
+        folder(permissions=["photos.read", "gps.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"filters": {"path_prefix": AGENT_DIR}, "expected_count": 2, "only_missing": False, **self.POINT}
+        shown = env.call(token, "set_location", request)
+        assert {"path": self.PATHS[1], "old_latitude": 12.25, "old_longitude": 34.5} in shown["data"]["samples"]
+        assert env.call(token, "set_location", {**request, "expected_count": 1})["actual_count"] == 2
+        folder(permissions=["gps.write"])
+        assert env.call(token, "set_location", request)["error"] == "invalid_input"
+        assert "samples" not in env.call(token, "set_location", {"paths": self.PATHS, **self.POINT})["data"]
+
+    @pytest.mark.parametrize("permissions", [["gps.write"], ["photos.read", "gps.write"]])
+    @pytest.mark.parametrize("name", ["Home", "nope"])
+    def test_no_add_on_uses_a_saved_place(self, agent_app, folder, library, monkeypatch, permissions, name):
+        folder(permissions=permissions)
+        env = agent_app("legacy")
+        assert env.client.post("/api/places", headers=env.login(edition=True), json={
+            "name": "Home", "latitude": 48.85, "longitude": 2.35}).is_success
+        token = _token(env, "edition")
+        self._no_upstream(monkeypatch)
+        for scope in ({"paths": self.PATHS}, {"paths": self.PATHS, **self.POINT}):
+            assert env.call(token, "set_location", {"place": name, **scope}) == {
+                "ok": False, "error": "invalid_input",
+                "message": "An add-on cannot use saved places: give `latitude` and `longitude`"}
+
+    def test_a_photo_the_owner_cannot_see_answers_like_a_missing_one(self, agent_app, folder, library):
+        """bob sees none of alice's photos; the counts must not tell him that one is there."""
+        folder(permissions=["gps.write"])
+        env = agent_app("multi")
+        api_config._FULL_CONFIG["users"]["bob"]["role"] = "admin"
+        token = _token(env, "edition", user="bob")
+        answers = [env.call(token, "set_location", {"paths": [path], "only_missing": only_missing, **self.POINT})
+                   for path in (*self.PATHS, AGENT_DIR + "none.jpg") for only_missing in (True, False)]
+        assert answers[0]["data"]["would_change"] == answers[0]["data"]["skipped"] == 0
+        assert all(answer == answers[0] for answer in answers)
+
+    def test_status_holds_no_library_data(self, agent_app, folder, library):
+        folder(permissions=["gps.write"])
+        env = agent_app("legacy")
+        data = env.call(_token(env, "edition"), "status")["data"]
+        assert data.keys() == {"owner", "level", "token_level", "tool_profile", "hidden_tools", "mcp", "server_version"}
+        assert data["hidden_tools"]["count"] == 0
+
+    def test_an_assistant_keeps_filters_samples_and_places(self, agent_app, folder, library):
+        folder()
+        env = agent_app("legacy")
+        headers = env.login(edition=True)
+        assert env.client.post("/api/places", headers=headers, json={
+            "name": "Home", "latitude": 48.85, "longitude": 2.35}).is_success
+        token = env.token(headers, "edition")
+        scope = {"filters": {"path_prefix": AGENT_DIR}, "only_missing": False}
+        shown = env.call(token, "set_location", {**scope, "expected_count": 2, "place": "home"})
+        assert {"path": self.PATHS[1], "old_latitude": 12.25, "old_longitude": 34.5} in shown["data"]["samples"]
+        assert env.call(token, "set_location", {**scope, "expected_count": 9, **self.POINT})["actual_count"] == 2
+        assert env.call(token, "set_location", {"paths": self.PATHS, "place": "nope"})["saved_places"] == ["Home"]
 
 
 def _names(env):

@@ -176,6 +176,11 @@ def within_allowlist(name: str, resolved: Any) -> bool:
     return resolved.allowed_tools is None or name in resolved.allowed_tools
 
 
+def reads_photos(resolved: Any) -> bool:
+    """Whether an answer may show what the library holds: false for an add-on that may write but not read photos."""
+    return within_allowlist("get_photo", resolved)
+
+
 def tool_visible(name: str, resolved: Any, settings: dict) -> bool:
     """Whether ``tools/list`` offers ``name``: the allowlist, the level, the requirement predicate, then the profile."""
     from api.agent import tokens

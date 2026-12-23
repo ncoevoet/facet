@@ -92,14 +92,16 @@ An add-on is a program of its own that works with your library, such as a tool t
 | Permission | Tools | Token level |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | always `readonly` when it is the only permission |
-| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition` |
+| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition`. **Without `photos.read`** it takes only the exact `paths` of photos, no `filters`, and its preview shows counts but no `samples` (paths and old locations) |
 
+- **Saved places stay private.** No add-on can use `place` in `set_location`, whatever its permissions: it sends `latitude` and `longitude`.
+- **What `gps.write` alone tells an add-on** about a path it already knows: whether that photo can be changed, and whether it already has a location, or exactly the one sent. A photo the token's owner cannot see gets the same answer as one that does not exist.
 - **`photos.read` shows everything about a photo that these tools return**, including people's names, file paths and GPS positions, for the photos the token's owner can see.
 - **Everything else is refused**: the other tools, the prompts, the resources, your open tab, and `/api`, the images and the token routes.
-- **Without `viewer.password` the limit covers `/mcp` only.** Anyone who can reach such an install can read the library through `/api` without any token, and so can an add-on.
+- **Without `viewer.password` the limit covers `/mcp` only.** Anyone who can reach such an install can read the library through `/api` without any token, and so can an add-on. If `viewer.trusted_local_editing` is on too, any program on the same computer can also edit through `/api`.
 - **The manifest is read on every call.** The add-on may do what both its token and its manifest allow. Removing a permission from the manifest takes effect at once; adding one needs a new token.
-- **To stop an add-on**, revoke its token, delete its folder or set `addons.enabled` to `false` (which needs a restart).
-- `id` must equal the folder's name: 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. The file may be up to 64 KB. Unknown keys have no effect and are listed in `ignored_keys`; an unknown permission refuses the manifest.
+- **To stop an add-on, revoke its token.** Deleting its folder, or setting `addons.enabled` to `false` (which needs a restart), only suspends the token: it works again if the manifest comes back.
+- `id` must equal the folder's name, in lower case too: 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. The file may be up to 64 KB. Unknown keys have no effect and are listed in `ignored_keys`; an unknown permission refuses the manifest.
 
 > **Warning:** The permissions limit the token, not the program. An add-on runs on your computer with your rights and can read files that Facet never gave it. Install only add-ons you trust. Before you go back to an older Facet, revoke the add-on tokens: a version without add-ons treats them as ordinary assistant tokens.
 
