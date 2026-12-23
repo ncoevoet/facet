@@ -1710,17 +1710,10 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             UPDATE photo_camera_dates SET photo_path=NEW.path WHERE photo_path=OLD.path;
             END""")
 
-        # Create photo_date_corrections (hand corrections a photo no longer has). A trigger
-        # fills it, so a new correction, "use file date" and a history undo are all covered.
+        # Create photo_date_corrections (hand corrections a photo no longer has). The
+        # trigger that fills it names photos columns and is created after their migration below.
         conn.execute(_build_create_table_sql('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS,
                                              ['PRIMARY KEY (photo_path, corrected_date)']))
-        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_left
-            AFTER UPDATE OF date_taken, date_manually_set ON photos
-            WHEN OLD.date_manually_set=1 AND OLD.date_taken IS NOT NULL
-                AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
-            INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
-            VALUES (NEW.path, OLD.date_taken);
-            END""")
         conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_photo_delete
             AFTER DELETE ON photos BEGIN
             DELETE FROM photo_date_corrections WHERE photo_path=OLD.path;
@@ -1795,6 +1788,16 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             WHEN NEW.caption IS NOT OLD.caption AND OLD.caption_embedding IS NOT NULL
                 AND NEW.caption_embedding IS OLD.caption_embedding BEGIN
             UPDATE photos SET caption_embedding=NULL WHERE path=NEW.path;
+            END""")
+
+        # The corrections a photo no longer has (photo_date_corrections above): a new correction,
+        # "use file date" and a history undo all pass here. After the sweep for the same reason.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_left
+            AFTER UPDATE OF date_taken, date_manually_set ON photos
+            WHEN OLD.date_manually_set=1 AND OLD.date_taken IS NOT NULL
+                AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
+            INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
+            VALUES (NEW.path, OLD.date_taken);
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace

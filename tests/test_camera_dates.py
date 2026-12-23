@@ -508,6 +508,33 @@ def test_corrections_need_edition(regular_client):
     assert regular_client.post('/api/photos/capture_date/apply', json=body).status_code in (401, 403)
 
 
+@pytest.mark.parametrize('columns', ['path TEXT PRIMARY KEY', 'path TEXT PRIMARY KEY, date_taken TEXT'])
+def test_a_library_older_than_the_manual_date_flag_is_upgraded(tmp_path, columns):
+    """Its upgrade renames the comparisons table before ``photos`` gets the flag, and SQLite checks every
+    trigger on a rename."""
+    from db.camera_dates import date_after_reset, record_camera_dates
+    from db.schema import COMPARISONS_COLUMNS, _build_create_table_sql, init_database
+    camera, first, second = '2024:12:20 21:00:00', '2024:12:20 21:01:00', '2024:12:20 21:02:00'
+    db_path = str(tmp_path / 'old.db')
+    conn = sqlite3.connect(db_path)
+    conn.execute(f'CREATE TABLE photos ({columns})')
+    conn.execute("INSERT INTO photos(path) VALUES ('/x.jpg')")
+    conn.execute(_build_create_table_sql('comparisons', COMPARISONS_COLUMNS,
+                                         constraints=['UNIQUE(photo_a_path, photo_b_path)']))
+    conn.commit()
+    for _ in range(2):
+        init_database(db_path)
+    conn.execute('UPDATE photos SET date_taken=?', (camera,))
+    record_camera_dates(conn, [{'path': '/x.jpg', 'date_taken': camera, 'date_manually_set': 0}])
+    for date in (first, second):
+        conn.execute('UPDATE photos SET date_taken=?, date_manually_set=1', (date,))
+    conn.execute('UPDATE photos SET date_taken=?, date_manually_set=0', (first,))
+    listed = conn.execute('SELECT corrected_date FROM photo_date_corrections ORDER BY corrected_date').fetchall()
+    assert listed == [(first,), (second,)]
+    assert date_after_reset(conn, '/x.jpg', first) == camera
+    conn.close()
+
+
 def test_viewer_export_carries_the_past_corrections(tmp_path):
     """The viewer reads the same files, so it needs the same list, and rows follow a deleted or moved photo."""
     from db.schema import init_database
