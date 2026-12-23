@@ -1458,23 +1458,42 @@ describe('ManagePersonsComponent', () => {
       toolbar.destroy();
     });
 
-    it('lets a read-only user switch hidden people off again from the page-actions bar', async () => {
-      mockAuth.isEdition.mockReturnValue(false);
-      withTab(null);
-      const fixture = await render();
-      const filters = TestBed.inject(PersonsFiltersService);
-      const toolbar = TestBed.inject(HeaderSlotService).template()!.createEmbeddedView(null);
-      const button = () => {
-        toolbar.detectChanges();
-        return toolbar.rootNodes.find((n: Node): n is HTMLElement => n instanceof HTMLElement && n.getAttribute('aria-label') === 'persons.show_hidden');
+    describe('hidden people in the page-actions bar', () => {
+      const bar = async (edition: boolean) => {
+        mockAuth.isEdition.mockReturnValue(edition);
+        withTab(null);
+        const fixture = await render();
+        const toolbar = TestBed.inject(HeaderSlotService).template()!.createEmbeddedView(null);
+        const buttons = () => {
+          toolbar.detectChanges();
+          return toolbar.rootNodes.filter((n: Node): n is HTMLElement => n instanceof HTMLElement && n.tagName === 'BUTTON');
+        };
+        return {
+          filters: TestBed.inject(PersonsFiltersService),
+          toggle: () => buttons().find(b => b.getAttribute('aria-label') === 'persons.show_hidden'),
+          create: () => buttons().find(b => b.textContent!.includes('manage_persons.new_person')),
+          destroy: () => { toolbar.destroy(); fixture.destroy(); },
+        };
       };
-      expect(button()).toBeUndefined();
-      filters.showHidden.set(true);
-      button()!.click();
-      expect(filters.showHidden()).toBe(false);
-      expect(button()).toBeUndefined();
-      toolbar.destroy();
-      fixture.destroy();
+
+      it('lets a read-only user switch hidden people off again, and offers the button for nothing else', async () => {
+        const { filters, toggle, create, destroy } = await bar(false);
+        expect(toggle()).toBeUndefined();
+        filters.showHidden.set(true);
+        expect(create()).toBeUndefined();
+        toggle()!.click();
+        expect(filters.showHidden()).toBe(false);
+        expect(toggle()).toBeUndefined();
+        destroy();
+      });
+
+      it('offers an editor the button while hidden people are off', async () => {
+        const { filters, toggle, create, destroy } = await bar(true);
+        expect(create()).toBeDefined();
+        toggle()!.click();
+        expect(filters.showHidden()).toBe(true);
+        destroy();
+      });
     });
 
     describe('Update faces placement', () => {
