@@ -880,7 +880,7 @@ Aumentar `bright` clareia cada renderização. As métricas de exposição se mo
 Uma foto cujo `sequence_kind` é `bracket` ou `hdr_panorama` é exibida sem pré-visualização da câmera e sem ganho `bright`. Ambos cortariam as luzes altas que você está avaliando em um bracketing. Uma `panorama` comum não é afetada.
 
 Onde se aplica:
-- `/image` (vista de detalhe, lupa de comparação, lupa de triagem), renderizado em tempo real.
+- `/image` (vista de detalhe ampliada, lupa de comparação, lupa de triagem) e `/thumbnail?size=1920` (vista de detalhe ajustada), renderizados em tempo real.
 - Os blocos da galeria e a grade de comparação, depois de `--refresh-thumbnails`.
 - `GET /api/download` com `type=original`.
 
@@ -902,7 +902,7 @@ Apenas duas coisas atualizam as miniaturas armazenadas:
 - **Uma nova varredura** reescreve a miniatura e o histograma, e marca sempre `1`.
 - **`--refresh-thumbnails`** reescreve as miniaturas RAW e marca `1` ou `2` conforme o `sequence_kind` atual. Reconstrói todas as linhas, por isso execute-o novamente depois de uma alteração de `bright` ou de uma passagem de `--detect-sequences`.
 
-A vista de detalhe (`/image`) está sempre atual; a grade da galeria só muda depois de uma das duas acima.
+A vista de detalhe está sempre atual; a grade da galeria só muda depois de uma das duas acima.
 
 A galeria mostra um banner descartável que conta as fotos ainda na renderização antiga. Pode ficar atrás da realidade até uma hora; `python database.py --refresh-stats` o atualiza de imediato.
 

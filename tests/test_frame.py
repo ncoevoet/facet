@@ -17,9 +17,9 @@ import sqlite3
 from io import BytesIO
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 
-from api.routers.frame import _resolve_id, _sign_rowid
+from api.routers.frame import _encode_jpeg, _resolve_id, _sign_rowid
 from tests.conftest import insert_photo
 
 DB_PATH = os.environ["DB_PATH"]
@@ -347,6 +347,15 @@ class TestImage:
         assert resp.headers["content-type"] == "image/jpeg"
         assert resp.content[:2] == b"\xff\xd8"
         assert "immutable" in resp.headers["cache-control"]
+
+    @pytest.mark.parametrize("max_edge", [32, 100])
+    def test_the_picture_keeps_the_colour_profile_of_the_photo(self, max_edge):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        photo = Image.new("RGB", (64, 48))
+        photo.info["icc_profile"] = profile
+        with Image.open(BytesIO(_encode_jpeg(photo, max_edge))) as img:
+            assert max(img.size) == min(max_edge, 64)
+            assert img.info.get("icc_profile") == profile
 
     @staticmethod
     def _long_edge(client, photo_id, **params):

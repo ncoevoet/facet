@@ -883,7 +883,7 @@ Raising `bright` brightens every rendering. Exposure metrics move with it: re-ru
 A photo whose `sequence_kind` is `bracket` or `hdr_panorama` is shown with no camera preview and no `bright` gain. Both would clip the highlights you are judging in a bracket. A plain `panorama` is not affected.
 
 Where it applies:
-- `/image` (detail view, comparison loupe, culling loupe), rendered on the fly.
+- `/image` (detail view when enlarged, comparison loupe, culling loupe) and `/thumbnail?size=1920` (detail view at Fit), rendered on the fly.
 - Gallery tiles and the comparison grid, after `--refresh-thumbnails`.
 - `GET /api/download` with `type=original`.
 
@@ -905,7 +905,7 @@ Only two things update stored thumbnails:
 - **A rescan** rewrites the thumbnail and histogram, and always stamps `1`.
 - **`--refresh-thumbnails`** rewrites RAW thumbnails and stamps `1` or `2` from the current `sequence_kind`. It rebuilds every row, so re-run it after a `bright` change or a `--detect-sequences` pass.
 
-The detail view (`/image`) is always current; the gallery grid only changes after one of the two above.
+The detail view is always current; the gallery grid only changes after one of the two above.
 
 The gallery shows a dismissible banner counting photos still on the old rendering. It can lag up to an hour; `python database.py --refresh-stats` updates it at once.
 
