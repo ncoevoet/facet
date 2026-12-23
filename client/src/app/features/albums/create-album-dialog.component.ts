@@ -1,7 +1,7 @@
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { Component, DestroyRef, ElementRef, Injector, afterNextRender, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MatDialogModule, MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
@@ -74,11 +74,11 @@ export class CreateAlbumDialogComponent {
   readonly saveFailed = signal(false);
 
   async save(): Promise<void> {
-    if (!this.name.trim() || this.saving() || !this.guard.canStart()) return;
+    const name = this.name.trim();
+    if (!name || this.saving() || !this.guard.canStart()) return;
     this.saving.set(true);
     this.saveFailed.set(false);
     try {
-      const name = this.name.trim();
       const description = this.description.trim();
       const album = await firstValueFrom(
         this.data ? this.data.create(name, description) : this.albumService.create(name, description),
