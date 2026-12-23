@@ -408,6 +408,24 @@ describe('GalleryComponent', () => {
     fixture.destroy();
   });
 
+  // Eager, it was checked after every event of the page, and every mounted card with it.
+  it('is redrawn for a signal, not for a change nothing announces', () => {
+    let matching = 4;
+    mockStore.photoTotal = () => matching;
+    mockStore.total.set(2);
+    const fixture = TestBed.createComponent(GalleryComponent);
+    fixture.detectChanges();
+    const status = () => fixture.nativeElement.querySelector('[data-collection-header] [role="status"]').textContent;
+    const shown = status();
+    matching = 2;
+    fixture.detectChanges();
+    expect(status()).toBe(shown);
+    mockStore.pinnedPaths.set(['/a.jpg']);
+    fixture.detectChanges();
+    expect(status()).not.toBe(shown);
+    fixture.destroy();
+  });
+
   describe('collection header stickiness', () => {
     function render() {
       const fixture = TestBed.createComponent(GalleryComponent);

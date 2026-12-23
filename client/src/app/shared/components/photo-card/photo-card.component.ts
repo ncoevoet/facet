@@ -135,7 +135,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
     SortScorePipe,
     SortPersonsPipe,
   ],
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
       role="button"
