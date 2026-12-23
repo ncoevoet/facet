@@ -663,7 +663,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "filter_options(kind='junk_kinds'); omit for all kinds. Review them before junk_reject. " + over_mcp(
             "With show=true (default false) the /junk page opens in the user's tab on that kind; only the first page is "
             "shown (`shown_in_tab.reason` page_not_first otherwise), and `shown_in_tab` reports the outcome.",
-            "To open this list in the tab, use `ui_navigate` with route /junk."), read_only=True)
+            "To open this list in the tab, use `ui_navigate` with route /junk and, for one kind, "
+            "`query` {\"kind\": <kind>}."), read_only=True)
     add(junk_reject, "junk_reject",
         f"Reject junk-sweep candidates (<={BATCH_CAP} paths); same as batch_set_rejected. "
         + ' Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of `paths` to reject exactly what the user '

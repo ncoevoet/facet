@@ -221,6 +221,30 @@ describe('AuthService', () => {
       });
     });
 
+    describe('canUnlockEdition (offers the unlock window)', () => {
+      const locked = { ...mockStatus, multi_user: false, edition_authenticated: false, edition_password_required: true };
+
+      it.each<[string, Partial<typeof locked>, boolean]>([
+        ['editing is locked behind a password', {}, true],
+        ['no edition password exists', { edition_password_required: false }, false],
+        ['editing is already unlocked', { edition_authenticated: true }, false],
+        ['the install has accounts', { multi_user: true }, false],
+      ])('when %s', (_label, change, expected) => {
+        service.status.set({ ...locked, ...change });
+        expect(service.canUnlockEdition()).toBe(expected);
+      });
+
+      it('is false before the status is known, and holds while a password is being checked', () => {
+        expect(service.canUnlockEdition()).toBe(false);
+        service.status.set(locked);
+        expect(service.canUnlockEdition()).toBe(true);
+        service.status.set(null);
+        expect(service.canUnlockEdition()).toBe(true);
+        service.status.set({ ...locked, edition_authenticated: true });
+        expect(service.canUnlockEdition()).toBe(false);
+      });
+    });
+
     it('should derive features from status', () => {
       service.status.set(mockStatus);
       expect(service.features()).toEqual({ face_recognition: true, edition: false });

@@ -185,9 +185,9 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
   protected readonly tokensOpen = signal(false);
   /** Set by the first 403 on an open install: token management there is local-only, so stop asking and say why. */
   protected readonly managementRefused = signal(false);
-  /** Editing is locked behind a password. Unlocking it lifts the refusal; the full-editing level it adds only
-   *  reaches an assistant on another machine when `viewer.password` is set, so an open install is not told of it. */
-  protected readonly canUnlock = computed(() => !this.auth.isMultiUser() && this.auth.editionPasswordRequired() && !this.auth.isEdition());
+  /** Unlocking editing lifts the refusal; the full-editing level it adds only reaches an assistant on another
+   *  machine when `viewer.password` is set, so an open install is not told of it. */
+  protected readonly canUnlock = this.auth.canUnlockEdition;
   protected readonly inpageAvailable = computed(() => this.auth.status()?.features['mcp_inpage'] === true);
   protected readonly inpageOptIn = computed(() => this.serverTools.optedIn());
   /** Over plain HTTP the browser offers no in-page tools at all, so the switch would do nothing. */

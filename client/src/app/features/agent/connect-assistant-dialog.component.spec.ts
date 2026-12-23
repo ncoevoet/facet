@@ -75,7 +75,7 @@ describe('ConnectAssistantDialogComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { listMcpTokens, createMcpToken, revokeMcpToken } },
-        { provide: AuthService, useValue: { isMultiUser: () => multiUser, isEdition: () => edition(), editionPasswordRequired: () => editionPassword, loginPasswordRequired: () => loginRequired, status: () => ({ features: { mcp_inpage: inpage } }) } },
+        { provide: AuthService, useValue: { isMultiUser: () => multiUser, isEdition: () => edition(), canUnlockEdition: () => !multiUser && editionPassword && !edition(), loginPasswordRequired: () => loginRequired, status: () => ({ features: { mcp_inpage: inpage } }) } },
         { provide: I18nService, useValue: { locale: signal('en'), t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key), translations: signal({}) } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: MatDialogRef, useValue: { close: vi.fn() } },
@@ -149,7 +149,7 @@ describe('ConnectAssistantDialogComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { listMcpTokens, createMcpToken, revokeMcpToken } },
-        { provide: AuthService, useValue: { isMultiUser: () => true, isEdition: () => true, editionPasswordRequired: () => true, loginPasswordRequired: () => true, status: signal({ features: { mcp_inpage: false } }) } },
+        { provide: AuthService, useValue: { isMultiUser: () => true, isEdition: () => true, canUnlockEdition: () => false, loginPasswordRequired: () => true, status: signal({ features: { mcp_inpage: false } }) } },
         { provide: I18nService, useValue: { locale: signal('en'), t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key), translations: signal({}) } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: MatDialogRef, useValue: { close: vi.fn() } },
@@ -495,12 +495,14 @@ describe('ConnectAssistantDialogComponent', () => {
 
     it('is given with an unlock button while editing is locked, and goes away with it', async () => {
       await create();
+      fixture.autoDetectChanges(); // the focus runs after the next render, which has to include this view
       expect(text()).toContain(REASON);
       query<HTMLButtonElement>('[data-testid="unlock"]')!.click();
       edition.set(true);
       dialogClosed.next(true);
       await flush();
       expect(text()).not.toContain(REASON);
+      expect(document.activeElement).toBe(query('input[name="token-name"]'));
       expect(queryAll('option').map(option => option.getAttribute('value'))).toContain('edition');
       expect(listMcpTokens).toHaveBeenCalledTimes(1);
     });

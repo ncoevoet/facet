@@ -270,7 +270,7 @@ describe('GalleryComponent', () => {
       hasFeature: vi.fn(() => false),
       isMultiUser: vi.fn(() => false),
       isSuperadmin: vi.fn(() => false),
-      editionPasswordRequired: vi.fn(() => false),
+      canUnlockEdition: vi.fn(() => false),
       loginPasswordRequired: vi.fn(() => false),
     };
 

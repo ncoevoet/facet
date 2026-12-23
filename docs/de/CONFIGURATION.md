@@ -604,7 +604,7 @@ Wählt aus, welche Modelle je VRAM-Profil verwendet werden.
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Verschlagwortungsmodell für das Profil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Bilder pro VLM-Inferenz-Batch |
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen2.5-vl-7b"` setzt (`vlm_batch_size` `2`). Veraltet: bevorzugen Sie `qwen3.5-2b` oder `qwen3.5-4b` |
-| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen3-vl-2b"` setzt (`vlm_batch_size` `4`). Ebenfalls veraltet |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Älteres Verschlagwortungsmodell, verwendet, wenn ein Profil `tagging_model: "qwen3-vl-2b"` setzt, und von `--recompute-tags-vlm` bei den Profilen, die mit CLIP verschlagworten (`legacy`, `8gb`); `vlm_batch_size` `4`. Ebenfalls veraltet |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet-Saliency-Modell |
 | `saliency.resolution` | `1024` | Inferenzauflösung |
 | `saliency.mask_threshold` | `0.3` | Sigmoid-Schwellenwert für die binäre Subjektmaske |
@@ -1726,7 +1726,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `security_headers.content_security_policy` | _(SPA-sicherer Standard)_ | Content-Security-Policy-Header; `""` deaktiviert ihn, oder geben Sie eine strengere Policy an |
 | `security_headers.hsts` | `false` | `Strict-Transport-Security` senden. Nur aktivieren, wenn der Viewer über HTTPS ausgeliefert wird. |
 | **Sonstiges** | | |
-| `scan_directories` | `[]` | Ordner, die der Browser scannen kann, und die Wurzeln, in die Exporte schreiben dürfen. Ist die Liste gesetzt, antwortet der Viewer für ein Foto außerhalb davon mit 404. Verwenden Sie in Docker die Pfade im Container. Im Mehrbenutzermodus ist die Liste `users.<name>.directories`. Siehe [Scan auslösen](VIEWER.md#scan-auslösen) |
+| `scan_directories` | `[]` | Ordner, die der Browser scannen kann, und die Wurzeln, in die Exporte schreiben dürfen. Ist die Liste gesetzt, antwortet der Viewer für ein Foto außerhalb davon mit 404. Verwenden Sie in Docker die Pfade im Container. Im Mehrbenutzermodus kommen alle `users.<name>.directories` und `users.shared_directories` zu dieser Liste hinzu. Siehe [Scan auslösen](VIEWER.md#scan-auslösen) |
 | `cache_ttl_seconds` | `3600` | TTL der In-Memory-Statistik-/Abfrage-Caches; halten Sie sie länger als eine vollständige Statistikberechnung (kann Minuten dauern); ein nicht analysierbarer oder nicht endlicher Wert fällt mit einer Warnung auf `3600` zurück, `0` oder ein negativer Wert lässt Einträge sofort ablaufen |
 | `notification_duration_ms` | `2000` | Dauer der Toast-Benachrichtigung |
 | `moment_confidence_min` | `0` | Moment-Labels unterhalb dieser Konfidenz (0–1) erscheinen abgeblendet mit „(uncertain)“; `0` = nie abblenden |
@@ -2569,7 +2569,7 @@ Siehe [Web-Viewer — In Ordner aussortieren](VIEWER.md#in-ordner-aussortieren) 
 
 ## Von der Wertung zu Sternen
 
-Der Sidecar-Export und das Lightroom-Manifest können die Wertung eines Fotos in Sterne umwandeln. Standardmäßig aus: Nur die von Ihnen vergebenen Bewertungen werden geschrieben.
+Der Sidecar-Export kann die Wertung eines Fotos in Sterne umwandeln. Standardmäßig aus: Nur die von Ihnen vergebenen Bewertungen werden geschrieben. Das Lightroom-Manifest enthält die berechneten Sterne immer, in einem eigenen Feld `score_stars` neben Ihrer Bewertung, und verwendet nur `thresholds`.
 
 ```json
 {

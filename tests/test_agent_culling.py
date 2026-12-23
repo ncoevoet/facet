@@ -923,6 +923,15 @@ class TestApplyRefusedWhenThePageReplanned:
         assert "re-planned" in result["message"]
         assert self.applied(r) == []
 
+    def test_the_previewed_plan_shown_after_the_preview_lets_the_apply_through(self, rig):
+        r = rig
+        r.state["pin"] = "a" * 64
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        r.state["pin"] = first["data"]["plan_digest"]
+        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        assert result["ok"], result
+        assert len(self.applied(r)) == 1
+
     def test_an_unreachable_tab_lets_the_apply_through(self, rig):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())

@@ -222,8 +222,11 @@ class TestExposure:
         for name in ("search_photos", "semantic_search", "possible_faces", "similar_photos"):
             assert "`ui_show_photos`" in tools[name]["description"], name
         assert "`ui_show_culling_plan`" in tools["auto_cull"]["description"]
-        for name, route in (("list_persons", "/persons"), ("list_albums", "/albums"), ("junk_list", "/junk")):
+        assert "plus the values of `knobs_from_tab`" in tools["auto_cull"]["description"]
+        for name, route, key in (("list_persons", "/persons", "search"), ("list_albums", "/albums", "search"),
+                                 ("junk_list", "/junk", "kind")):
             assert f"`ui_navigate` with route {route}" in tools[name]["description"], name
+            assert f'`query` {{"{key}": ' in tools[name]["description"], name
 
     def test_mcp_descriptions_keep_the_automatic_show(self, agent_app):
         env = agent_app("legacy")

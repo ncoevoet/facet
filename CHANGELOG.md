@@ -63,7 +63,7 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **The "Connect an assistant" window says why something is missing.** Opened from another machine on an install without a login, it asked for `viewer.password` even when unlocking editing was enough; it now offers to unlock. It also says when full editing needs an unlock, and when browser assistants cannot work because the page is not on HTTPS or `localhost`.
-- **Assistants in the browser read instructions that fit them.** The library tools offered in the page described a `tab_id` and an automatic display that work only over `/mcp`. They now name the page tool to call. The texts sent over `/mcp` are unchanged.
+- **Assistants in the browser read instructions that fit them.** The library tools offered in the page described a `tab_id` and an automatic display that work only over `/mcp`. They now name the page tool to call. An auto-cull plan opened on /culling after its preview can also be applied, instead of being refused as changed.
 - **The commands on the project page and in the README work from start to finish.** They began after the download and ended before the first scan, so the gallery stayed empty.
 - **Asking why a photo is not in a category no longer fails when a value of the photo is unknown.** Unknown values count as they do in scoring.
 - **A photo that a later scan saved is no longer listed as failed.** `--retry-failed` no longer works on it again. Each recorded scan keeps its count of failures.

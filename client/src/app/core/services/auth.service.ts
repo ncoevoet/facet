@@ -1,5 +1,5 @@
 import { localSettings, setPersistentLocalItem } from '../../shared/utils/local-settings';
-import { DestroyRef, Injectable, inject, signal, computed } from '@angular/core';
+import { DestroyRef, Injectable, inject, linkedSignal, signal, computed } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -137,6 +137,14 @@ export class AuthService {
   /** Who may administer the installation, as `require_scan_access` decides: the
    *  superadmin in multi-user mode, edition access otherwise. */
   readonly isInstallAdmin = computed(() => this.isMultiUser() ? this.isSuperadmin() : this.isEdition());
+  /** Editing is locked behind the edition password, and this session can still enter it. Holds its value while
+   *  `status` is null, so the button that opened the unlock window is still there when a wrong password returns to it. */
+  readonly canUnlockEdition = linkedSignal<AuthStatus | null, boolean>({
+    source: this.status,
+    computation: (status, previous) => status
+      ? !status.multi_user && status.edition_password_required && !status.edition_authenticated
+      : previous?.value ?? false,
+  }).asReadonly();
   readonly features = computed(() => this.status()?.features ?? {});
   readonly downloadProfiles = computed(() => this.status()?.download_profiles ?? []);
 

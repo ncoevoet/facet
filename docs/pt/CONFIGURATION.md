@@ -604,7 +604,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Modelo de tagging para o perfil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Imagens por lote de inferência do VLM |
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Modelo de tagging antigo, usado somente quando um perfil define `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Obsoleto: prefira `qwen3.5-2b` ou `qwen3.5-4b` |
-| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Modelo de tagging antigo, usado somente quando um perfil define `tagging_model: "qwen3-vl-2b"` (`vlm_batch_size` `4`). Também obsoleto |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Modelo de tagging antigo, usado quando um perfil define `tagging_model: "qwen3-vl-2b"` e por `--recompute-tags-vlm` nos perfis que marcam com CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Também obsoleto |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modelo de saliência BiRefNet |
 | `saliency.resolution` | `1024` | Resolução de inferência |
 | `saliency.mask_threshold` | `0.3` | Limiar sigmoide para a máscara binária do assunto |
@@ -1714,7 +1714,7 @@ Exibição e comportamento da galeria web.
 | `security_headers.content_security_policy` | _(padrão seguro para SPA)_ | Cabeçalho Content-Security-Policy; `""` o desativa, ou forneça uma política mais estrita |
 | `security_headers.hsts` | `false` | Envia `Strict-Transport-Security`. Habilite apenas quando o visualizador for servido por HTTPS. |
 | **Outros** | | |
-| `scan_directories` | `[]` | Pastas que o navegador pode escanear e raízes onde as exportações podem gravar. Uma vez definida, o visualizador responde 404 para fotos fora delas. No Docker, use os caminhos do contêiner. No modo multiusuário, a lista é `users.<name>.directories`. Veja [Disparo de Varredura](VIEWER.md#disparo-de-varredura) |
+| `scan_directories` | `[]` | Pastas que o navegador pode escanear e raízes onde as exportações podem gravar. Uma vez definida, o visualizador responde 404 para fotos fora delas. No Docker, use os caminhos do contêiner. No modo multiusuário, todos os `users.<name>.directories` e `users.shared_directories` são acrescentados a esta lista. Veja [Disparo de Varredura](VIEWER.md#disparo-de-varredura) |
 | `cache_ttl_seconds` | `3600` | TTL dos caches em memória de estatísticas/consultas; mantenha-o maior que um cálculo completo de estatísticas (pode demorar minutos); um valor não analisável ou não finito volta a `3600` com um aviso, `0` ou um valor negativo faz as entradas expirarem de imediato |
 | `notification_duration_ms` | `2000` | Duração do toast |
 | `moment_confidence_min` | `0` | Rótulos de momento abaixo desta confiança (0–1) são renderizados esmaecidos com "(incerto)"; `0` = nunca esmaecer |
@@ -2544,7 +2544,7 @@ Veja [Visualizador web — Selecionar para pasta](VIEWER.md#selecionar-para-past
 
 ## Pontuação para estrelas
 
-A exportação de sidecars e o manifesto do Lightroom podem transformar a pontuação de uma foto em estrelas. Vem desativado: só as avaliações que você deu são gravadas.
+A exportação de sidecars pode transformar a pontuação de uma foto em estrelas. Vem desativado: só as avaliações que você deu são gravadas. O manifesto do Lightroom sempre traz as estrelas calculadas, em um campo separado `score_stars` ao lado da sua avaliação, e usa apenas `thresholds`.
 
 ```json
 {

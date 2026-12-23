@@ -606,7 +606,7 @@ Selects which models are used per VRAM profile.
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Tagging model for 24gb profile |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Images per VLM inference batch |
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Older tagging model, used only when a profile sets `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Deprecated: prefer `qwen3.5-2b` or `qwen3.5-4b` |
-| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Older tagging model, used only when a profile sets `tagging_model: "qwen3-vl-2b"` (`vlm_batch_size` `4`). Deprecated as well |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Older tagging model, used when a profile sets `tagging_model: "qwen3-vl-2b"`, and by `--recompute-tags-vlm` on the profiles that tag with CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Deprecated as well |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet saliency model |
 | `saliency.resolution` | `1024` | Inference resolution |
 | `saliency.mask_threshold` | `0.3` | Sigmoid threshold for the binary subject mask |
@@ -1718,7 +1718,7 @@ Web gallery display and behavior.
 | `security_headers.content_security_policy` | _(SPA-safe default)_ | Content-Security-Policy header; `""` disables it, or supply a stricter policy |
 | `security_headers.hsts` | `false` | Send `Strict-Transport-Security`. Enable only when the viewer is served over HTTPS. |
 | **Other** | | |
-| `scan_directories` | `[]` | Folders the browser can scan, and the roots exports may write into. Once set, the viewer answers 404 for a photo outside it. Use container paths in Docker. In multi-user mode the list is `users.<name>.directories`. See [Scan Trigger](VIEWER.md#scan-trigger) |
+| `scan_directories` | `[]` | Folders the browser can scan, and the roots exports may write into. Once set, the viewer answers 404 for a photo outside it. Use container paths in Docker. In multi-user mode, every `users.<name>.directories` and `users.shared_directories` are added to this list. See [Scan Trigger](VIEWER.md#scan-trigger) |
 | `cache_ttl_seconds` | `3600` | TTL of the in-memory stats/query caches; keep it longer than a full stats computation (can take minutes); an unparseable or non-finite value falls back to `3600` with a warning, `0` or a negative value expires entries at once |
 | `notification_duration_ms` | `2000` | Toast duration |
 | `moment_confidence_min` | `0` | Moment labels below this confidence (0–1) render dimmed with "(uncertain)"; `0` = never dim |
@@ -2553,7 +2553,7 @@ See [Web Viewer — Cull to folder](VIEWER.md#cull-to-folder) and [Web Viewer �
 
 ## Score to Stars
 
-Sidecar export and the Lightroom manifest can turn a photo's score into stars. Off by default: only the ratings you gave are written.
+Sidecar export can turn a photo's score into stars. Off by default: only the ratings you gave are written. The Lightroom manifest always carries the computed stars, in a separate `score_stars` field beside your rating, and uses only `thresholds`.
 
 ```json
 {

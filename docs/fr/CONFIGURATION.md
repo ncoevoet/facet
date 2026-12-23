@@ -605,7 +605,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Modèle d'étiquetage pour le profil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Images par lot d'inférence VLM |
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Ancien modèle d'étiquetage, utilisé seulement si un profil définit `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Obsolète : préférez `qwen3.5-2b` ou `qwen3.5-4b` |
-| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Ancien modèle d'étiquetage, utilisé seulement si un profil définit `tagging_model: "qwen3-vl-2b"` (`vlm_batch_size` `4`). Obsolète lui aussi |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Ancien modèle d'étiquetage, utilisé si un profil définit `tagging_model: "qwen3-vl-2b"`, et par `--recompute-tags-vlm` sur les profils qui étiquettent avec CLIP (`legacy`, `8gb`) ; `vlm_batch_size` `4`. Obsolète lui aussi |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modèle de saillance BiRefNet |
 | `saliency.resolution` | `1024` | Résolution d'inférence |
 | `saliency.mask_threshold` | `0.3` | Seuil sigmoïde pour le masque binaire du sujet |
@@ -1718,7 +1718,7 @@ Affichage et comportement de la galerie web.
 | `security_headers.content_security_policy` | _(défaut compatible SPA)_ | En-tête Content-Security-Policy ; `""` le désactive, ou fournissez une politique plus stricte |
 | `security_headers.hsts` | `false` | Envoyer `Strict-Transport-Security`. À activer uniquement lorsque la visionneuse est servie en HTTPS. |
 | **Autres** | | |
-| `scan_directories` | `[]` | Dossiers que le navigateur peut scanner, et racines dans lesquelles les exports peuvent écrire. Une fois défini, la visionneuse répond 404 pour une photo située en dehors. Avec Docker, utilisez les chemins du conteneur. En mode multi-utilisateurs, la liste est `users.<name>.directories`. Voir [Déclenchement d'un scan](VIEWER.md#déclenchement-dun-scan) |
+| `scan_directories` | `[]` | Dossiers que le navigateur peut scanner, et racines dans lesquelles les exports peuvent écrire. Une fois défini, la visionneuse répond 404 pour une photo située en dehors. Avec Docker, utilisez les chemins du conteneur. En mode multi-utilisateurs, tous les `users.<name>.directories` et `users.shared_directories` s'ajoutent à cette liste. Voir [Déclenchement d'un scan](VIEWER.md#déclenchement-dun-scan) |
 | `cache_ttl_seconds` | `3600` | TTL des caches de statistiques/requêtes en mémoire ; gardez-le plus long qu'un calcul complet des statistiques (qui peut prendre des minutes) ; une valeur non analysable ou non finie revient à `3600` avec un avertissement, `0` ou une valeur négative fait expirer les entrées aussitôt |
 | `notification_duration_ms` | `2000` | Durée des notifications toast |
 | `moment_confidence_min` | `0` | Les libellés de moments sous cette confiance (0–1) s'affichent atténués avec « (incertain) » ; `0` = jamais atténué |
@@ -2553,7 +2553,7 @@ Voir [Visionneuse web — Trier vers un dossier](VIEWER.md#trier-vers-un-dossier
 
 ## Du score aux étoiles
 
-L'export de fichiers annexes et le manifeste Lightroom peuvent convertir le score d'une photo en étoiles. Désactivé par défaut : seules les notes que vous avez données sont écrites.
+L'export de fichiers annexes peut convertir le score d'une photo en étoiles. Désactivé par défaut : seules les notes que vous avez données sont écrites. Le manifeste Lightroom contient toujours les étoiles calculées, dans un champ `score_stars` distinct à côté de votre note, et n'utilise que `thresholds`.
 
 ```json
 {

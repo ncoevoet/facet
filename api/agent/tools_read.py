@@ -100,7 +100,8 @@ def _show_page_rule(route: str) -> str:
     return over_mcp(
         f"With show=true (default false) the {route} page opens in the user's tab with exactly this name search "
         "(empty clears it); `shown_in_tab` reports the outcome.",
-        f"To open this list in the tab, use `ui_navigate` with route {route}.")
+        f"To open this list in the tab, use `ui_navigate` with route {route} and, for a name search, "
+        "`query` {\"search\": <name>}.")
 
 
 STATS_KINDS = ("overview", "score_distribution", "top_cameras", "categories", "gear", "timeline",

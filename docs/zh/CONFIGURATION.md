@@ -604,7 +604,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | 24gb 配置档的标签模型 |
 | `qwen3_5_4b.vlm_batch_size` | `2` | 每个 VLM 推理批次的图片数 |
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
-| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用（`vlm_batch_size` `4`）。同样已弃用 |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
 | `saliency.resolution` | `1024` | 推理分辨率 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
@@ -1715,7 +1715,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `security_headers.content_security_policy` | _（兼容 SPA 的默认值）_ | Content-Security-Policy 头；`""` 表示关闭，或提供更严格的策略 |
 | `security_headers.hsts` | `false` | 发送 `Strict-Transport-Security`。仅在查看器通过 HTTPS 提供服务时才启用。 |
 | **其他** | | |
-| `scan_directories` | `[]` | 浏览器可以扫描的文件夹，同时也是导出允许写入的根目录。一旦设置，查看器对位于其外的照片返回 404。在 Docker 中请使用容器内路径。多用户模式下，该列表为 `users.<name>.directories`。参见[触发扫描](VIEWER.md#触发扫描) |
+| `scan_directories` | `[]` | 浏览器可以扫描的文件夹，同时也是导出允许写入的根目录。一旦设置，查看器对位于其外的照片返回 404。在 Docker 中请使用容器内路径。多用户模式下，所有 `users.<name>.directories` 和 `users.shared_directories` 都会加入此列表。参见[触发扫描](VIEWER.md#触发扫描) |
 | `cache_ttl_seconds` | `3600` | 内存中统计/查询缓存的 TTL；应比一次完整统计计算（可能耗时数分钟）更长；无法解析或非有限的值会带警告回退到 `3600`，`0` 或负值会让条目立即过期 |
 | `notification_duration_ms` | `2000` | 提示条显示时长 |
 | `moment_confidence_min` | `0` | 置信度（0–1）低于此值的时刻标签会变暗并显示“（不确定）”；`0` = 从不变暗 |
@@ -2550,7 +2550,7 @@ python facet.py --recompute-text   # 重新读取整个图库
 
 ## 评分转星级
 
-附属文件导出和 Lightroom 清单可以把照片的评分换算成星级。默认关闭：只写入你给出的星级。
+附属文件导出可以把照片的评分换算成星级。默认关闭：只写入你给出的星级。Lightroom 清单始终包含计算出的星级，放在你的星级旁边单独的 `score_stars` 字段中，并且只使用 `thresholds`。
 
 ```json
 {

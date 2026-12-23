@@ -63,7 +63,8 @@ AUTO_CULL_SHOW = over_mcp(
     "`too_large` when the overrides are too big to send). A page with `cursor` > 0 only moves the tab's focus "
     "to that page's first group.",
     " The dry run shows nothing in the tab: to let the user review the plan on /culling, call "
-    "`ui_show_culling_plan` with its `plan_digest` and the same inputs as `request`.") + (
+    "`ui_show_culling_plan` with its `plan_digest` and, as `request`, the same inputs plus the values of "
+    "`knobs_from_tab` when the result has it.") + (
     " `ui_get_context` reports the user's progress as `culling` (confirmed groups, "
     "pending flips, and `culling.changed`: every group whose keepers differ from the plan, with its "
     "keep_paths and reject_paths). Their flips are NOT read back by the apply: pass the `changed` groups' "
@@ -457,12 +458,12 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
         When the preview recorded the plan pinned on the user's /culling page, the tab the preview targeted
         (else the apply's own ``tab_id``) is read once: a pin
-        that now differs means the page re-planned or replaced it, and the apply is refused. No tab or no
-        plan on screen is not checked.
+        that now differs means the page re-planned or replaced it, and the apply is refused, unless the page
+        shows the previewed plan itself (opened after the preview). No tab or no plan on screen is not checked.
         """
         if memory.tab_pin:
             now = await _tab_plan_digest(resolved, settings, memory.tab_id or tab_id, timeout)
-            if now and now != memory.tab_pin:
+            if now and now not in (memory.tab_pin, memory.digest):
                 return err("confirmation_required",
                            "the plan on the user's /culling page changed since your preview: it was re-planned "
                            "or replaced. Read ui_get_context and preview again")
