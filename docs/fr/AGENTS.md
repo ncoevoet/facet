@@ -443,7 +443,7 @@ Les outils de la chambre noire reprennent la page `/culling`. Tous exigent le ni
   - Afficher un plan déplace le curseur sur la rigueur du plan ; appliquer un profil suggéré mémorise sa rigueur.
   - Sans onglet joignable, elle utilise `auto_cull.default_strictness` du serveur.
   - Le résultat indique ce qu'il a utilisé dans `knobs_from_tab` (`{profile}`, `{strictness}` ou les deux) ; `ui_get_context.culling_defaults` montre la même paire.
-  - Une application portant un nonce de confirmation reprend toujours les réglages de l'aperçu (`keep_paths` / `remove_paths` explicites compris) et ne les relit pas dans l'onglet. Elle répond `confirmation_required` quand la page `/culling` de l'utilisateur affiche un plan qui n'est ni celui de l'aperçu ni celui qu'elle affichait lors de l'aperçu (recalculé ou remplacé). Elle interroge l'onglet que désigne son `tab_id` et celui de l'aperçu ; si aucun des deux n'affiche de plan, l'onglet actif. Un onglet injoignable ou sans plan affiché n'est pas vérifié.
+  - Une application portant un nonce de confirmation reprend toujours les réglages de l'aperçu (`keep_paths` / `remove_paths` explicites compris) et ne les relit pas dans l'onglet. Elle répond `confirmation_required` quand la page `/culling` de l'utilisateur affiche un plan qui n'est ni celui de l'aperçu ni un plan déjà à l'écran lors de l'aperçu (recalculé ou remplacé). Elle interroge l'onglet que désigne son `tab_id` et celui de l'aperçu ; si aucun des deux n'affiche de plan, l'onglet actif. Un onglet injoignable ou sans plan affiché n'est pas vérifié.
 - Appelez `ui_show_culling_group` pour montrer un groupe à l'utilisateur dans son onglet ouvert (voir [Piloter votre onglet ouvert](#piloter-votre-onglet-ouvert)).
 
 ## Résultats, limites et erreurs

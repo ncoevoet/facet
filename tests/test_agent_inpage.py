@@ -753,6 +753,14 @@ class TestAutoCullReadsOnlyTheCallingTab:
         assert result["ok"], result
         assert r.other.calls == []
 
+    def test_an_in_page_apply_after_a_reload_reads_the_calling_tab_once(self, rig):
+        """The preview remembered the id the tab had before the reload."""
+        r = rig
+        preview = post_json(r.env, r.headers, "auto_cull", r.args, tab_id="tab-before-reload")
+        result = self.apply(r, preview)
+        assert result["ok"], result
+        assert [c["tool"] for c in r.caller.calls] == ["ui_get_context"] and r.other.calls == []
+
     def test_a_call_that_names_no_tab_reads_none(self, rig):
         r = rig
         result = post_json(r.env, r.headers, "auto_cull", r.args)

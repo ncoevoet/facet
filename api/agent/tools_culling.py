@@ -13,6 +13,7 @@ plan, and ``confirm_culling_groups`` needs one whenever a group would reject eve
 frame it names.
 """
 
+import asyncio
 from dataclasses import dataclass
 import hashlib
 import json
@@ -82,12 +83,15 @@ MAX_REMEMBERED = 64
 
 @dataclass(frozen=True)
 class _Preview:
-    """What a dry run issued a ``confirm`` for: the plan digest it was computed from, until ``expires``."""
+    """What a dry run issued a ``confirm`` for: the plan digest it was computed from, until ``expires``.
+
+    ``seen`` holds the plans the user's tabs showed at the preview; ``tab_id`` is the tab it showed the plan in or read.
+    """
     digest: str
     state_digest: str
     expires: float
     knobs: Optional[dict] = None
-    tab_pin: Optional[str] = None
+    seen: frozenset[str] = frozenset()
     tab_id: Optional[str] = None
 
 
@@ -396,27 +400,33 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
                     digest = (result.get("data") or {}).get("plan_digest")
                     if digest and result.get("confirm"):
                         shown = result.get("shown_in_tab") or {}
-                        if shown.get("applied"):
-                            pin, shown_tab = digest, shown.get("tab_id") or tab_id
-                        else:
-                            pin, shown_tab = await _tab_plan(resolved, settings, tab_id, timeout)
+                        focused = relay.default_tab(registry, resolved)
+                        used = shown.get("tab_id") or tab_id or focused
+                        others = {used, focused} - ({used} if shown.get("applied") else set())
+                        plans = await _plans_on_screen(resolved, settings, others, timeout)
                         _remember((owner, result["confirm"]),
-                                  _Preview(digest, result["data"]["decision_state_digest"], limits.now() + nonce.TTL_SECONDS, knobs, pin, shown_tab))
+                                  _Preview(digest, result["data"]["decision_state_digest"], limits.now() + nonce.TTL_SECONDS,
+                                           knobs, frozenset(plans.values()), used))
                 return result
 
         return await run_tool(ctx, "auto_cull", handler, write=not dry_run)
 
-    async def _tab_plan(resolved, settings, tab_id: Optional[str],
-                        timeout: float) -> tuple[Optional[str], Optional[str]]:
-        """``(digest, tab)``: the plan the tab's /culling page has pinned now and the id of the tab that was asked.
+    async def _plans_on_screen(resolved, settings, tabs: set[Optional[str]], timeout: float) -> dict[str, str]:
+        """``{tab: digest}`` for each of these tabs whose /culling page has a plan pinned now; asked at the same time.
 
-        The digest is None with no tab, no plan or a failed read; the id is the one asked for when none answered.
+        A call from the page asks its own tab, whatever ``tabs`` names. A tab that is gone, silent or without a
+        plan is left out.
         """
-        context = await relay.call_tab(registry, resolved, settings, "ui_get_context", {}, tab_id, timeout=timeout)
-        culling = (context.get("data") or {}).get("culling") if context.get("ok") else None
-        digest = culling.get("plan_digest") if isinstance(culling, dict) else None
-        asked = (context.get("tab") or {}).get("tab_id") or tab_id
-        return digest if isinstance(digest, str) and digest else None, asked
+        asked = [tab for tab in ({resolved.caller_tab} if resolved.inpage else tabs) if tab]
+        answers = await asyncio.gather(*(
+            relay.call_tab(registry, resolved, settings, "ui_get_context", {}, tab, timeout=timeout) for tab in asked))
+        plans = {}
+        for tab, context in zip(asked, answers):
+            culling = (context.get("data") or {}).get("culling") if context.get("ok") else None
+            digest = culling.get("plan_digest") if isinstance(culling, dict) else None
+            if isinstance(digest, str) and digest:
+                plans[tab] = digest
+        return plans
 
     async def _tab_knobs(grant, resolved, settings, tab_id: Optional[str], timeout: float) -> Optional[dict]:
         """The knobs the tab's /culling page would start at: the slider's stored strictness and the stored profile.
@@ -461,17 +471,15 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
         No dry run is re-run (it would hand the route a new digest and, for a plan the user's own edit
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
-        The apply's own ``tab_id`` and the tab the preview showed the plan in or read are asked for the plan
-        on their /culling page, and when neither has one (a reload gives a tab a new id) the focused tab is.
-        A plan that is neither the previewed one nor the one on the page at the preview means that the user
-        re-planned or replaced it, and the apply is refused. No tab or no plan on screen is not checked.
+        The plan on the user's /culling page is read again in the tab the apply names and the one the preview
+        used; when neither shows a plan (a reload gives a tab a new id), the focused tab's counts. A plan that is
+        neither the previewed one nor one that was on screen at the preview means that the user re-planned or
+        replaced it, and the apply is refused. No tab or no plan on screen is not checked.
         """
-        named = dict.fromkeys(tab for tab in (tab_id, memory.tab_id) if tab)
-        plans = [(await _tab_plan(resolved, settings, tab, timeout))[0] for tab in named]
-        current = relay.default_tab(registry, resolved)
-        if not any(plans) and current is not None and current not in named:
-            plans.append((await _tab_plan(resolved, settings, current, timeout))[0])
-        if any(plan and plan not in (memory.tab_pin, memory.digest) for plan in plans):
+        named = {tab_id, memory.tab_id}
+        plans = await _plans_on_screen(resolved, settings, named | {relay.default_tab(registry, resolved)}, timeout)
+        current = {plan for tab, plan in plans.items() if tab in named} or set(plans.values())
+        if current - memory.seen - {memory.digest}:
             return err("confirmation_required",
                        "the plan on the user's /culling page is not the one you previewed: it was re-planned "
                        "or replaced. Read ui_get_context and preview again")
@@ -590,9 +598,9 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "Auto-cull a scope under a keeper budget. With neither `strictness` nor `profile` and a Facet tab "
         "open, the plan uses that tab's /culling defaults (the slider's stored strictness, 100 when never "
         "moved, plus the stored profile when set, which supplies its other settings such as the minimum keepers per group), reported as `knobs_from_tab`; with no tab the server default (50) "
-        "applies. Showing a plan moves the slider to the plan's strictness. The apply reads the tab once: it is "
+        "applies. Showing a plan moves the slider to the plan's strictness. The apply is "
         "refused (confirmation_required) when the /culling page shows a plan that is neither this preview's nor "
-        "the one it showed at the preview (the user re-planned with the slider), so preview again. "
+        "one it showed at the preview (the user re-planned with the slider), so preview again. "
         "dry_run=true (default) only previews the split "
         "and returns a `confirm` value; show the user the counts, then call again with "
         "dry_run=false and that `confirm` to reject the planned frames. The apply leaves out the photos "

@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional, get_args
 
 from pydantic import ValidationError
 
-from api.agent.bridge import TabRegistry
+from api.agent.bridge import TabConn, TabRegistry
 from api.agent.internal_client import err
 from api.agent.tokens import ResolvedGrant
 from api.agent.tools_common import SortColumn
@@ -103,11 +103,17 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
         return err("upstream_error", "The tab call failed unexpectedly", crashed=True)
 
 
+def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[TabConn]:
+    """The tab a server-side call reaches: the one named, else the focused one."""
+    tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
+    return registry.pick(tabs, tab_id)[0]
+
+
 def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]:
     """The id of the tab a call that names none reaches: its own in the page, else the focused one."""
     if resolved.inpage:
         return resolved.caller_tab
-    conn, _ = registry.pick(registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level), None)
+    conn = _picked(registry, resolved, None)
     return None if conn is None else conn.tab_id
 
 
@@ -116,8 +122,7 @@ def tab_route(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[s
 
     No frame is sent: the route is the one the tab reported at its last event.
     """
-    tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
-    conn, _ = registry.pick(tabs, tab_id)
+    conn = _picked(registry, resolved, tab_id)
     return None if conn is None else (conn.route.split("?")[0].split("#")[0].rstrip("/") or "/")
 
 
