@@ -1955,7 +1955,6 @@ Override the global `performance` settings for the viewer only, e.g. on a low-me
     "performance": {
       "mmap_size_mb": 0,
       "cache_size_mb": 4,
-      "pool_size": 2,
       "thumbnail_cache_size": 200
     }
   }
@@ -1966,10 +1965,9 @@ Override the global `performance` settings for the viewer only, e.g. on a low-me
 |---------|---------|-------------|
 | `mmap_size_mb` | *(global)* | SQLite mmap size override for viewer connections. `0` disables mmap. |
 | `cache_size_mb` | *(global)* | SQLite cache size override for viewer connections |
-| `pool_size` | `5` | Connection pool size (reduce for low-memory systems) |
 | `thumbnail_cache_size` | `2000` | Max entries in the in-memory thumbnail resize cache |
 
-When not set, the viewer uses the global `performance` values. See [Deployment](DEPLOYMENT.md) for recommended NAS settings.
+When not set, the viewer uses the global `performance` values. See [Deployment](DEPLOYMENT.md) for recommended NAS settings. Thumbnails are always read without mmap and with SQLite's default 2 MB cache.
 
 ---
 
