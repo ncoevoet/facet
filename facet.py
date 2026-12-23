@@ -747,6 +747,42 @@ def _manager_with_text_encoder(config, model_manager):
     return model_manager, clip
 
 
+# Photos looked at on each side of a run of new ones for labelled neighbours. With the default
+# transitions, no label measured depended on a photo more than 16 places away.
+MOMENT_CONTEXT_PHOTOS = 24
+
+
+def _labelled_neighbours(conn, timeline):
+    """``{path: date_taken}`` of the labelled photos next to or between the new ones of ``timeline``.
+
+    New photos that the smoothing would keep in one segment are one run. Its neighbours
+    are found in the index on (date_taken, path), so a scan does not read the library, and
+    only a photo that is not new is looked up for its label. Photos without a readable date
+    have no neighbours and are none.
+    """
+    from models.moment_smoothing import segment_ranges
+    from utils.date_utils import parse_date
+
+    new = {row['path'] for row in timeline}
+    dated = [(taken, (row['date_taken'], row['path'])) for row in timeline
+             if (taken := parse_date(row['date_taken'])) is not None]
+    if not dated:
+        return {}
+    found = {}
+    for start, end in segment_ranges([taken for taken, _ in dated]):
+        first, last = dated[start][1], dated[end - 1][1]
+        for where, values in (
+            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?", (*first, MOMENT_CONTEXT_PHOTOS)),
+            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last)),
+            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?", (*last, MOMENT_CONTEXT_PHOTOS)),
+        ):
+            for row in conn.execute(f"SELECT path, date_taken FROM photos WHERE {where}", values):
+                if row['path'] not in new and parse_date(row['date_taken']) is not None:
+                    found[row['path']] = row['date_taken']
+    return {row['path']: found[row['path']] for row in select_in_chunks(
+        conn, "SELECT path FROM photos WHERE path IN ({placeholders}) AND narrative_moment IS NOT NULL", found)}
+
+
 def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
                          dry_run=False, verbose_count=0, limit=None):
     """Label photos with their narrative moment (zero-shot CLIP + L2 smoothing).
@@ -759,7 +795,8 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     cheap incrementally; the one-time full backfill is a manual ``--detect-moments``
     (GPU recommended on large libraries). Reuses ``model_manager`` (and the text
     encoder it holds) when given; otherwise loads its own. Loads nothing when no photo
-    needs a label. Returns a summary dict.
+    needs a label. With ``only_missing``, the labelled neighbours of the new photos
+    take part in the smoothing and keep their own label. Returns a summary dict.
     """
     from collections import Counter
     from models.moment_classifier import MomentClassifier, OTHER
@@ -778,13 +815,14 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     # The whole timeline without its vectors, which are read in blocks below. No index
     # holds clip_embedding, so this reads rows: the first page for path and date_taken,
     # and for a caption without a vector also the pages of clip_embedding and
-    # histogram_data, which are stored before it. Equal dates come in the order of the
-    # query plan and the smoothing depends on it, so WHERE and ORDER BY must stay as they are.
+    # histogram_data, which are stored before it. The smoothing depends on the order, so
+    # photos with the same date, or without one, are ordered by path.
     with get_connection(db_path, read_only=dry_run) as conn:
         timeline = conn.execute(
             f"SELECT path, date_taken, CASE WHEN caption_embedding IS NULL THEN caption END AS new_caption "
-            f"FROM photos WHERE {where} ORDER BY date_taken ASC{limit_sql}"
+            f"FROM photos WHERE {where} ORDER BY date_taken, path{limit_sql}"
         ).fetchall()
+        neighbours = _labelled_neighbours(conn, timeline) if only_missing else {}
 
     if not timeline:
         return {'labeled': 0, 'spread': {}}
@@ -827,11 +865,14 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     # else its image embedding (signal='image') — each signal has its own gate.
     prob_vectors, raw_labels, timestamps, paths = [], [], [], []
     verbose_left = verbose_count
-    dates = {r['path']: r['date_taken'] for r in timeline}
+    dates = neighbours | {r['path']: r['date_taken'] for r in timeline}
+    taken = {path: parse_date(date) for path, date in dates.items()}
+    # Photos without a readable date come first, by path: anywhere else one would part a dated run.
+    order = sorted(dates, key=lambda path: (taken[path] is not None, dates[path] if taken[path] else '', path))
     rows = _read_in_blocks(
         db_path, "clip_embedding, caption, caption_embedding, face_count, face_ratio, is_group_portrait, tags",
-        list(dates), read_only=dry_run)
-    for row in tqdm(rows, total=len(dates), desc="Moments (score)"):
+        order, read_only=dry_run)
+    for row in tqdm(rows, total=len(order), desc="Moments (score)"):
         photo_data = {
             'face_count': row['face_count'], 'face_ratio': row['face_ratio'],
             'is_group_portrait': row['is_group_portrait'], 'tags': row['tags'],
@@ -843,10 +884,10 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
             emb_bytes, signal = row['clip_embedding'], 'image'
         probs, raw_label = classifier.classify_with_probs(emb_bytes, photo_data, signal=signal)
         prob_vectors.append(probs)
-        raw_labels.append(raw_label)
-        timestamps.append(parse_date(dates[row['path']]))
+        raw_labels.append(None if row['path'] in neighbours else raw_label)   # None: not stored
+        timestamps.append(taken[row['path']])
         paths.append(row['path'])
-        if verbose_left > 0:
+        if verbose_left > 0 and row['path'] not in neighbours:
             scores = classifier.scores(emb_bytes)
             if scores:
                 top3 = sorted(scores.items(), key=lambda kv: -kv[1])[:3]

@@ -126,11 +126,13 @@ def test_nothing_to_label_loads_nothing(new_library, monkeypatch, given, run, co
     assert not given or manager.mock_calls == []
 
 
-def _one_read(db, tower, where, limit):
+def _one_read(db, tower, only_missing, limit):
     """What one read of whole rows, vectors included, gives: probabilities, dates and the stored columns."""
     rows = _sql(db, "SELECT path, clip_embedding, caption, caption_embedding, face_count, face_ratio, is_group_portrait, "
-                    f"tags, date_taken FROM photos WHERE {where} ORDER BY date_taken ASC{limit}")
-    texts = [(r["path"], r["caption"]) for r in rows if r["caption"] and r["caption_embedding"] is None]
+                    "tags, date_taken, narrative_moment FROM photos ORDER BY date_taken, path")
+    new = [r["path"] for r in rows if not only_missing or r["narrative_moment"] is None][:limit]
+    rows = [r for r in rows if r["path"] in new or only_missing and r["narrative_moment"] and r["date_taken"]]
+    texts = [(r["path"], r["caption"]) for r in rows if r["path"] in new and r["caption"] and r["caption_embedding"] is None]
     captions = {}
     for start in range(0, len(texts), 256):
         names, prompts = zip(*texts[start:start + 256])
@@ -150,11 +152,14 @@ def _one_read(db, tower, where, limit):
         stored[path][2] = vector
     smoothed = moment_smoothing.smooth(probs, dates, CONFIG.get_moment_transitions())
     for r, (_, label), (state, confidence) in zip(rows, scored, smoothed):
+        if r["path"] not in new:
+            continue
         if label == OTHER:
             stored[r["path"]][:2] = OTHER, 0.5
         elif label is not None:
             stored[r["path"]][:2] = classifier.moments[state], round(confidence, 4)
-    return probs, dates, [(path, *columns) for path, columns in stored.items()]
+    labeled = sum(p is not None and r["path"] in new for r, p in zip(rows, probs))
+    return probs, dates, labeled, [(path, *columns) for path, columns in stored.items()]
 
 
 @pytest.mark.parametrize("analyzed", [False, True])
@@ -165,12 +170,12 @@ def test_blocks_label_like_one_read(new_library, tower, monkeypatch, block, only
     db = new_library()
     if analyzed:
         _sql(db, "ANALYZE")
-    where = "clip_embedding IS NOT NULL" + (" AND narrative_moment IS NULL" if only_missing else "")
-    probs, dates, expected = _one_read(db, tower, where, f" LIMIT {limit}" if limit else "")
+    probs, dates, labeled, expected = _one_read(db, tower, only_missing, limit)
     batches, tower.batches = tower.batches, []
     smooth = mock.Mock(side_effect=moment_smoothing.smooth)
     monkeypatch.setattr("models.moment_smoothing.smooth", smooth)
     monkeypatch.setattr(facet, "VECTOR_READ_ROWS", block)
+    monkeypatch.setattr(facet, "MOMENT_CONTEXT_PHOTOS", PHOTOS)
 
     result = MOMENTS(db, CONFIG, model_manager=_manager(), only_missing=only_missing, limit=limit)
 
@@ -179,7 +184,7 @@ def test_blocks_label_like_one_read(new_library, tower, monkeypatch, block, only
     assert seen_dates == dates
     assert _stored(db) == expected
     assert sorted(tower.batches) == sorted(batches)
-    assert result["labeled"] == sum(p is not None for p in probs)
+    assert result["labeled"] == labeled
     if not limit:
         assert 256 in batches and len(result["spread"]) > 5
 

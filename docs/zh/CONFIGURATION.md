@@ -1430,7 +1430,7 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用打标签 |
 | `max_tags` | `5` | 每张照片最多的标签数 |
 
-标签词汇表以及叙事时刻和废片清理的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
+标签词汇表以及叙事时刻、废片清理和成像缺陷的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`、`distortion_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（成像缺陷的向量由之后的 `--recompute-distortions` 使用；Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
 
 **注意：** CLIP/SigLIP 的标签阈值是当前配置档所在块中的 `tag_threshold_percent`：`12gb`/`16gb`/`24gb` 用 `models.clip`，`legacy`/`8gb` 用 `models.clip_legacy`。旧键 `similarity_threshold_percent` 已不再读取。如果你自定义过它，请把值复制到 `tag_threshold_percent`；加载配置时和 `python facet.py --doctor` 都会点名这个旧键。
 
@@ -2443,6 +2443,8 @@ Facet 会把每张照片的 AI 描述（只编码一次并存储，即 `caption_
 - `boost`：`{moment: amount}`。当前词表中没有的时刻会被跳过。
 
 VLM 平局裁决在 `--detect-moments` / `--recompute-moments` 期间运行。
+
+每次扫描只为新照片加标签。平滑时还会查看它们前后各最多 24 张以及夹在中间的照片，并使用其中已有标签的照片，因此分两次扫描导入的活动中，新照片会得到与一次扫描相同的标签。较早照片（包括与新照片相邻的照片）的标签只有在运行 `--recompute-moments` 时才会改变。没有可读日期的照片只在同一次运行中彼此之间进行平滑。
 
 > **描述回填的成本。** 描述嵌入只计算一次并存储下来。一次扫描只会编码它新增的描述，但在已有图库上第一次完整跑一遍会编码全部描述：GPU 上很快，CPU 上则要数小时。请运行一次 `python facet.py --detect-moments`（推荐用 GPU）；加上 `--limit N` 可以先在样本上验证。
 

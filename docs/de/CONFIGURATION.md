@@ -1441,7 +1441,7 @@ Allgemeine Verschlagwortungseinstellungen. Das Verschlagwortungsmodell wird pro 
 | `enabled` | `true` | Verschlagwortung aktivieren |
 | `max_tags` | `5` | Maximale Anzahl Tags pro Foto |
 
-Die Textvektoren des Tag-Vokabulars und der Prompts für narrative Momente und Junk Sweep werden in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) gespeichert und von späteren Scans auf der CPU und auf CUDA-GPUs wiederverwendet (nicht auf Apple MPS). Facet berechnet sie neu, wenn sich Vokabular, Prompts, Tokenizer, Modell, Gerätetyp oder die Version von `torch`, `open_clip` oder `transformers` ändern oder eine Datei beschädigt ist; die Dateien dürfen gelöscht werden.
+Die Textvektoren des Tag-Vokabulars und der Prompts für narrative Momente, Junk Sweep und Verzerrungsattribute werden in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) gespeichert und von späteren Scans (die der Verzerrungsattribute von späteren Läufen von `--recompute-distortions`) auf der CPU und auf CUDA-GPUs wiederverwendet (nicht auf Apple MPS). Facet berechnet sie neu, wenn sich Vokabular, Prompts, Tokenizer, Modell, Gerätetyp oder die Version von `torch`, `open_clip` oder `transformers` ändern oder eine Datei beschädigt ist; die Dateien dürfen gelöscht werden.
 
 **Hinweis:** Die Tag-Schwelle für CLIP/SigLIP ist `tag_threshold_percent` im Block des aktiven Profils: `models.clip` für `12gb`/`16gb`/`24gb`, `models.clip_legacy` für `legacy`/`8gb`. Der alte Schlüssel `similarity_threshold_percent` wird nicht mehr gelesen. Haben Sie ihn angepasst, übernehmen Sie den Wert nach `tag_threshold_percent`; das Laden der Konfiguration und `python facet.py --doctor` weisen auf den alten Schlüssel hin.
 
@@ -2461,6 +2461,8 @@ Format von `priors.rules`:
 - `boost`: `{moment: Betrag}`. Ein im aktiven Vokabular fehlender Moment wird übersprungen.
 
 Der VLM-Tie-Break läuft während `--detect-moments` / `--recompute-moments`.
+
+Jeder Scan kennzeichnet nur seine neuen Fotos. Die Glättung betrachtet auch bis zu 24 Fotos davor und danach sowie die dazwischen und nutzt diejenigen, die schon ein Label haben; die neuen Fotos eines in zwei Scans importierten Ereignisses erhalten so die Labels, die ein einziger Scan ihnen gäbe. Die Labels früherer Fotos, auch die der direkt angrenzenden, ändern sich nur mit `--recompute-moments`. Fotos ohne lesbares Datum werden nur untereinander geglättet, innerhalb eines Laufs.
 
 > **Kosten des Caption-Backfills.** Bildunterschrift-Embeddings werden einmal berechnet und gespeichert. Ein Scan kodiert nur seine neuen Bildunterschriften, aber der erste Durchlauf über eine bestehende Bibliothek kodiert jede: schnell auf der GPU, Stunden auf der CPU. Führen Sie `python facet.py --detect-moments` einmal aus (GPU empfohlen); fügen Sie `--limit N` hinzu, um es zuerst an einer Stichprobe zu prüfen.
 

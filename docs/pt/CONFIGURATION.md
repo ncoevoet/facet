@@ -1429,7 +1429,7 @@ Configurações gerais de tagging. O modelo de tagging é configurado por perfil
 | `enabled` | `true` | Ativa o tagging |
 | `max_tags` | `5` | Máximo de tags por foto |
 
-Os vetores de texto do vocabulário de tags e dos prompts de momentos narrativos e do Junk Sweep são guardados em `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) e reutilizados pelos scans seguintes na CPU e em GPUs CUDA (não no Apple MPS). O Facet volta a calculá-los quando mudam o vocabulário, os prompts, o tokenizador, o modelo, o tipo de dispositivo ou a versão de `torch`, `open_clip` ou `transformers`, ou quando um ficheiro está danificado; os ficheiros podem ser apagados sem risco.
+Os vetores de texto do vocabulário de tags e dos prompts de momentos narrativos, do Junk Sweep e das distorções são guardados em `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) e reutilizados pelos scans seguintes (os das distorções pelas execuções seguintes de `--recompute-distortions`) na CPU e em GPUs CUDA (não no Apple MPS). O Facet volta a calculá-los quando mudam o vocabulário, os prompts, o tokenizador, o modelo, o tipo de dispositivo ou a versão de `torch`, `open_clip` ou `transformers`, ou quando um ficheiro está danificado; os ficheiros podem ser apagados sem risco.
 
 
 **Nota:** o limiar de tags do CLIP/SigLIP é `tag_threshold_percent` no bloco do perfil ativo: `models.clip` para `12gb`/`16gb`/`24gb`, `models.clip_legacy` para `legacy`/`8gb`. A antiga chave `similarity_threshold_percent` não é mais lida. Se você a personalizou, copie o valor para `tag_threshold_percent`; o carregamento da configuração e `python facet.py --doctor` sinalizam a chave antiga.
@@ -2438,6 +2438,8 @@ Formato de `priors.rules`:
 - `boost`: `{moment: valor}`. Um momento ausente do vocabulário ativo é ignorado.
 
 O desempate por VLM é executado durante `--detect-moments` / `--recompute-moments`.
+
+Cada scan rotula só as suas fotos novas. A suavização olha também para até 24 fotos antes e depois delas, e para as que ficam no meio, e usa as que já têm rótulo; assim, as fotos novas de um evento importado em dois scans recebem os rótulos que um só lhes daria. Os rótulos das fotos anteriores, mesmo das vizinhas das novas, só mudam com `--recompute-moments`. As fotos sem data legível são suavizadas apenas entre si, dentro de uma mesma execução.
 
 > **Custo do backfill de legendas.** Os embeddings de legenda são computados uma vez e armazenados. Um escaneamento codifica apenas suas novas legendas, mas a primeira passagem sobre uma biblioteca existente codifica todas: rápida na GPU, horas na CPU. Execute `python facet.py --detect-moments` uma vez (GPU recomendada); adicione `--limit N` para verificar primeiro em uma amostra.
 
