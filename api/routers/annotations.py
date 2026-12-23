@@ -15,12 +15,13 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.auth import CurrentUser, require_authenticated, require_edition
-from api.database import get_async_db, get_db
-from api.db_helpers import photo_is_visible, retry_on_locked
+from api.database import get_db
+from api.db_helpers import _side_table_available, assert_photo_visible, retry_on_locked
 from api.models.annotations import (PhotoAnnotation, PhotoAnnotationDelete, PhotoAnnotationPut,
                                     PhotoAnnotationSaved, PhotoAnnotationsResponse)
 from api.routers.faces import _require_writable_photo
-from db.annotations import PAYLOAD_VERSION, AnnotationError, delete_annotation, upsert_annotation
+from db.annotations import (PAYLOAD_VERSION, AnnotationError, delete_annotation, list_annotations,
+                            upsert_annotation)
 
 logger = logging.getLogger(__name__)
 
@@ -40,27 +41,16 @@ def _parse(source: str, text: str) -> PhotoAnnotation | None:
 
 
 @router.get('/api/photo/annotations', response_model=PhotoAnnotationsResponse)
-async def list_photo_annotations(path: str, source: Optional[str] = Query(None, max_length=64),
-                                 user: CurrentUser = Depends(require_authenticated)):
+def list_photo_annotations(path: str, source: Optional[str] = Query(None, max_length=64),
+                           user: CurrentUser = Depends(require_authenticated)):
     """Every source's annotations for one photo (or ``source``'s only); empty for a photo the caller cannot see."""
-    async with get_async_db() as conn:
-        if not await photo_is_visible(conn, path, user.user_id if user else None):
+    with get_db() as conn:
+        try:
+            assert_photo_visible(conn, user.user_id if user else None, path)
+        except LookupError:
             return {'annotations': []}
-        cur = await conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_annotations'")
-        has_table = await cur.fetchone()
-        await cur.close()
-        if not has_table:
-            return {'annotations': []}
-        sql = 'SELECT source, payload FROM photo_annotations WHERE photo_path = ?'
-        params = [path]
-        if source is not None:
-            sql += ' AND source = ?'
-            params.append(source)
-        cur = await conn.execute(sql + ' ORDER BY source', params)
-        rows = await cur.fetchall()
-        await cur.close()
-    parsed = (_parse(r['source'], r['payload']) for r in rows)
+        rows = list_annotations(conn, path, source) if _side_table_available('photo_annotations', conn) else []
+    parsed = (_parse(*row) for row in rows)
     return {'annotations': [a for a in parsed if a is not None]}
 
 

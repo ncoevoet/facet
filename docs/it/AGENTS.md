@@ -297,7 +297,7 @@ Gli strumenti di scrittura stanno nella stessa lista `/mcp` di quelli di lettura
 | `list_changes` | `edition` | Le ultime modifiche che si possono annullare, dalla più recente | 50 voci |
 | `undo_change` | `edition` | Ne annulla una | 1 voce |
 | `set_caption` | `edition` | Imposta la didascalia di una foto (semantica di insieme; una didascalia invariata torna come `already`) | 1 foto, 2000 caratteri |
-| `get_annotations` | `readonly` | Gli overlay dei plugin salvati per una foto (tutti i plugin o solo `source`): per impostazione predefinita un riepilogo senza geometria (sorgente, titolo, legenda, riquadro, gruppi con numero di elementi, intervalli); `summary: false` restituisce i payload, rifiutati come `too_large` oltre `viewer.mcp.max_bytes` | 1 foto |
+| `get_annotations` | `readonly` | Gli overlay dei plugin salvati per una foto (tutti i plugin o solo `source`): per impostazione predefinita un riepilogo senza geometria (sorgente, titolo, legenda, riquadro, gruppi con numero di elementi, intervalli), accorciato e segnato con `truncated: true` oltre `viewer.mcp.max_bytes`; `summary: false` restituisce i payload, rifiutati come `too_large` oltre lo stesso limite | 1 foto |
 | `set_annotations` | `edition` | Salva o sostituisce l'overlay di un plugin per una foto (payload v1, vedi API.md); `source` è obbligatorio | 1 foto, 512 KB |
 | `clear_annotations` | `edition` | Rimuove l'overlay di un plugin da una foto (`removed: false` se non c'era); `source` è obbligatorio | 1 foto |
 | `export_metadata` | `edition` | Scrive sidecar XMP accanto ai file | 100 percorsi, oppure `filters`, oppure `target` |
