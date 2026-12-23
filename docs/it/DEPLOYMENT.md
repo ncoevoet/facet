@@ -743,7 +743,7 @@ Il primo avvio dopo un aggiornamento dalla 1.20 costruisce gli indici della gall
 richiede alcuni minuti e aggiunge circa 130 MB al database.
 
 **Consigliato:** dopo l'aggiornamento, esegui `python database.py` (Docker:
-`docker compose exec facet python database.py`) una volta **prima** di avviare il viewer. Anche una
+`docker compose run --rm facet python database.py`) una volta **prima** di avviare il viewer. Anche una
 scansione `python facet.py` li costruisce al suo avvio.
 
 Se invece li costruisce il viewer:

@@ -603,6 +603,8 @@ Selects which models are used per VRAM profile.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Images per VLM inference batch |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Tagging model for 24gb profile |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Images per VLM inference batch |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Older tagging model, used only when a profile sets `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Deprecated: prefer `qwen3.5-2b` or `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Older tagging model, used when a profile sets `tagging_model: "qwen3-vl-2b"`, and by `--recompute-tags-vlm` on the profiles that tag with CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Deprecated as well |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet saliency model |
 | `saliency.resolution` | `1024` | Inference resolution |
 | `saliency.mask_threshold` | `0.3` | Sigmoid threshold for the binary subject mask |
@@ -745,6 +747,9 @@ GPU batching and multi-pass settings.
 | `raw_decode_concurrency` | `0` (auto) | Max simultaneous RAW decodes; auto-sized from CPU/RAM (1-4), `1` = fully serialized |
 | `raw_decode_timeout_seconds` | `120` | Abandon a hung RAW decode after this delay (`0` = disabled); scan fails fast after repeated hangs |
 | `exif_prefetch` | `true` | Single-pass mode: prefetch EXIF in background instead of blocking the GPU thread |
+| `bytes_per_photo_estimate` | `256000` | Disk space a scan reserves per new photo. A scan refuses to start when the drive of the database has less free; `--force-low-space` skips the check |
+| `disk_safety_margin` | `1.2` | Factor applied to that estimate |
+| `scan_stale_seconds` | `120` | A recorded scan that has given no sign of life for this long counts as crashed, so `--resume` may take it over |
 | **auto_tuning** | | |
 | `enabled` | `true` | Enable auto-tuning |
 | `monitor_interval_seconds` | `5` | Resource check interval |
@@ -1711,6 +1716,7 @@ Web gallery display and behavior.
 | `security_headers.content_security_policy` | _(SPA-safe default)_ | Content-Security-Policy header; `""` disables it, or supply a stricter policy |
 | `security_headers.hsts` | `false` | Send `Strict-Transport-Security`. Enable only when the viewer is served over HTTPS. |
 | **Other** | | |
+| `scan_directories` | `[]` | Folders the browser can scan, and the roots exports may write into. Once set, the viewer answers 404 for a photo outside it. Use container paths in Docker. In multi-user mode, every `users.<name>.directories` and `users.shared_directories` are added to this list. See [Scan Trigger](VIEWER.md#scan-trigger) |
 | `cache_ttl_seconds` | `3600` | TTL of the in-memory stats/query caches; keep it longer than a full stats computation (can take minutes); an unparseable or non-finite value falls back to `3600` with a warning, `0` or a negative value expires entries at once |
 | `notification_duration_ms` | `2000` | Toast duration |
 | `moment_confidence_min` | `0` | Moment labels below this confidence (0–1) render dimmed with "(uncertain)"; `0` = never dim |
@@ -2329,6 +2335,16 @@ In external mode:
 
 A malformed `auto_retrain` block, a `backend` other than `"native"` or `"external"`, or an unreadable config selects external mode and logs a warning. A valid config with no `backend` key uses native mode.
 
+### Starting point for My Taste
+
+`piaa_prior` starts My Taste from a taste model trained on many people instead of from nothing. It is off: in our test it did not predict better than starting from your own choices.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | Use the starting model |
+| `piaa_prior.shrinkage_k` | `10` | With this many comparisons, your choices and the starting model count equally |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Folder holding `piaa_prior_<dim>.npz` |
+
 ## Genre-Aware Culling Profiles
 
 Genre presets that set every culling knob in one click, from a selector in the culling darkroom. Sports keeps only the sharpest frame of a long burst; weddings keep more variants and require open eyes; concerts relax the eye/expression gates; wildlife drops the face gate.
@@ -2532,6 +2548,28 @@ Album export (`POST /api/albums/{id}/export`, modes `copy`/`symlink`) and cull-t
 **Troubleshooting "access denied."** The web UI shows a generic "Access denied" toast. To see why, open the browser's Network tab, find the failed `/api/cull/apply` or `/api/albums/{id}/export` request and read the `detail` field: either this allow-list, or an expired edition session. A real filesystem permission error looks different: the request succeeds, the response's `errors` count is nonzero, and the server log has a traceback per file. See [Deployment — Container Path Semantics](DEPLOYMENT.md#container-path-semantics) for the container case.
 
 See [Web Viewer — Cull to folder](VIEWER.md#cull-to-folder) and [Web Viewer — Editor Export](VIEWER.md#editor-export).
+
+## Score to Stars
+
+Sidecar export can turn a photo's score into stars. Off by default: only the ratings you gave are written. The Lightroom manifest always carries the computed stars, in a separate `score_stars` field beside your rating, and uses only `thresholds`.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `enabled` | `false` | Write stars computed from the `aggregate` score |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Lowest score for 5, 4, 3 and 2 stars. Below the last one the photo stays unrated |
+| `only_when_unrated` | `true` | Skip a photo you rated, favorited, kept or rejected; `false` lets the score replace your stars |
 
 ## Social Export
 

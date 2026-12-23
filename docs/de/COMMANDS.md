@@ -47,6 +47,7 @@ Supervisoren sollten den Status zusammen mit dem ausgeführten Befehl interpreti
 | `python facet.py /path --force-since 2026-01-01` | Wie `--force`, nur für Fotos, die zuletzt vor dem Datum gescannt wurden |
 | `python facet.py /path --watch` | Erneut scannen, sobald neue Fotos auftauchen, nach 30 s Ruhe (`--watch-debounce N`). Listet die Ordner außerdem alle 600 s auf, um Fotos zu finden, die ein anderer Rechner geschrieben hat (`--watch-poll N`, `0` = aus). `pip install watchdog`, um lokale Änderungen sofort zu bemerken |
 | `python facet.py /path --force-low-space` | Die Speicherplatzprüfung vor dem Scan überspringen |
+| `python facet.py /path --force-library-lock` | Ausführen, obwohl ein anderer Auftrag die Bibliothekssperre hält. Unsicher: Schreiben zwei Aufträge gleichzeitig, können Ergebnisse verloren gehen |
 
 Bei fortlaufenden Importen kann ein Pfad, der ein volles Intervall unverändert blieb, nach vier Intervallen (standardmäßig 120 Sekunden) einen Scan auslösen. Ein fehlgeschlagener Änderungsscan wird ohne neue Ereignisse nach einem und dann zwei Intervallen bis zur bestehenden Grenze von drei Fehlern erneut versucht. Jedes Foto, das beim Start eines Scans noch wartet, wird ausgelassen und später gescannt; das gilt auch für den Anfangsscan und seine Wiederholungen. Ein fehlgeschlagener Anfangsscan wird ebenso erneut versucht und behält seine Anfangsoptionen, einschließlich `--force`.
 

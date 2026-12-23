@@ -20,8 +20,8 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
-    MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterValue, SortColumn, hidden_tools, register_tool,
-    unavailable_tools,
+    MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterValue, SortColumn, OPTIONAL_TAB_ID, hidden_tools,
+    over_mcp, register_tool, unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery, query_value
@@ -74,7 +74,7 @@ SHOW_DESCRIPTION = ("true (default): after a successful first-page search, the s
                     "the user's open Facet tab. false only for intermediate probes and counts.")
 SHOW_LIST_DESCRIPTION = ("false (default): true opens the page in the user's open Facet tab with exactly this "
                          "query (an empty query clears the page's search). Pass true when the user asks to see the list.")
-READ_SELECTION_RULE = ('Or pass `target: "selection"` (and optionally `tab_id`) instead of {what}, to use exactly what '
+READ_SELECTION_RULE = ('Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of {what}, to use exactly what '
                        "the user has selected in their open Facet tab ({how}). It reads the gallery selection from any page.")
 SelectionTarget = Optional[Literal["selection"]]
 FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any photo column except the image data). "
@@ -84,14 +84,26 @@ FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any photo column
 # accept a variable inside a type expression.
 FIELDS_ANNOTATION: Any = operator.getitem(Annotated, (
     operator.getitem(Optional, list.__class_getitem__(MetricField)), Field(description=FIELDS_DESCRIPTION)))
-SHOW_RULE = ("The result is shown automatically in the user's open Facet tab (`show`, default true): "
-             "never ask whether to open or show it, and report `shown_in_tab` (applied, or the reason "
-             "it was not). The last shown search is what the user sees; use show=false only for "
-             "intermediate probes, counts, or a search that feeds `expected_count` of a write tool. "
-             "Showing replaces the tab's filters, leaves /culling only when the user has no unconfirmed "
-             "decisions there (otherwise it is refused: reason `unsaved_decisions`) and /photo, and resets a view-scope "
-             "selection; on /compare it is refused (reason `comparison_open`) and while a dialog, bottom sheet or slideshow is open (reason `modal_open`). A page after the first and "
-             "an empty result are not shown.")
+SHOW_RULE = over_mcp(
+    "The result is shown automatically in the user's open Facet tab (`show`, default true): "
+    "never ask whether to open or show it, and report `shown_in_tab` (applied, or the reason "
+    "it was not). The last shown search is what the user sees; use show=false only for "
+    "intermediate probes, counts, or a search that feeds `expected_count` of a write tool. "
+    "Showing replaces the tab's filters, leaves /culling only when the user has no unconfirmed "
+    "decisions there (otherwise it is refused: reason `unsaved_decisions`) and /photo, and resets a view-scope "
+    "selection; on /compare it is refused (reason `comparison_open`) and while a dialog, bottom sheet or slideshow is open (reason `modal_open`). A page after the first and "
+    "an empty result are not shown.",
+    "The call shows nothing in the tab: when the user should see the photos, pass their paths to `ui_show_photos`.")
+
+
+def _show_page_rule(route: str) -> str:
+    return over_mcp(
+        f"With show=true (default false) the {route} page opens in the user's tab with exactly this name search "
+        "(empty clears it); `shown_in_tab` reports the outcome.",
+        f"To open this list in the tab, use `ui_navigate` with route {route} and, for a name search, "
+        "`query` {\"search\": <name>}.")
+
+
 STATS_KINDS = ("overview", "score_distribution", "top_cameras", "categories", "gear", "timeline",
                "correlations", "category_breakdown", "category_weights", "category_correlations",
                "category_overlap", "stats_settings", "timeline_dates", "timeline_years", "timeline_months")
@@ -628,21 +640,24 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "folded stack members. Use `photo_total` as a filter-scoped write's expected_count. Exact pinned lists "
         "keep the requested photos. Applies the viewer's "
         "default hide toggles (bursts, duplicates, brackets, panoramas, blinks) unless the filter "
-        "sets them, and reports `hidden_summary` so you can say how many more are hidden. " + SHOW_RULE +
-        " Filters the gallery sidebar has no field for (exclude_tags, require_tags, is_silhouette, "
-        "junk_kind, narrative_moment, min_rating, min_aggregate) make the show report "
-        "`unsupported_filters`: drop those keys to show the search, or tell the user. `fields` adds "
-        "any photo column to the rows. `show_rejected` can be shown in the tab; an explicit "
-        "`review_status` determines the review decision. Combining `show_rejected` with `favorites_only` "
-        "still returns their intersection, but `shown_in_tab` reports `invalid_combination` and leaves "
-        "the tab unchanged because its controls cannot represent both.")
+        "sets them, and reports `hidden_summary` so you can say how many more are hidden. " + SHOW_RULE + over_mcp(
+            " Filters the gallery sidebar has no field for (exclude_tags, require_tags, is_silhouette, "
+            "junk_kind, narrative_moment, min_rating, min_aggregate) make the show report "
+            "`unsupported_filters`: drop those keys to show the search, or tell the user.") +
+        " `fields` adds any photo column to the rows. " + over_mcp("`show_rejected` can be shown in the tab; an", "An") +
+        " explicit `review_status` determines the review decision. Combining `show_rejected` with `favorites_only` "
+        "still returns their intersection" + over_mcp(
+            ", but `shown_in_tab` reports `invalid_combination` and leaves "
+            "the tab unchanged because its controls cannot represent both",
+            ", which the gallery's own controls cannot represent") + ".")
     add(semantic_search, "semantic_search",
         "Find photos by meaning (text-to-image) or, with scope='text', by words in captions/OCR. "
         "Rows carry their `similarity`. `filters` (the `search_photos` filters, no hide defaults) narrows "
         "the best 200 matches and keeps similarity order; the result adds `candidates` and "
         "`filtered_out`, and a `note` when the 200 limit may have hidden more. "
-        + SHOW_RULE + " The exact rows returned (similarity order, at most `limit`) are shown as an "
-        "assistant-chosen list (`shown_in_tab.mode` 'paths'), with or without `filters`.")
+        + SHOW_RULE + over_mcp(
+            " The exact rows returned (similarity order, at most `limit`) are shown as an "
+            "assistant-chosen list (`shown_in_tab.mode` 'paths'), with or without `filters`."))
     add(get_photo, "get_photo",
         "Full detail of one photo by its path, including `objects`: the labelled boxes the user drew "
         "on it to point at something (for example label \"remove\"), as [x1, y1, x2, y2] fractions of the "
@@ -666,11 +681,11 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "refused with too_large: narrow it with scope, path_prefix, date_from or date_to. "
         "`candidates` is the count of faces in scope you can see, before the embedding-dimension "
         "check; `faces_scanned` is the number of rows actually scored. "
-        + SHOW_RULE + " The distinct photos are shown as an assistant-chosen list. A person with no "
-        "centroid yet answers invalid_input.")
+        + SHOW_RULE + over_mcp(" The distinct photos are shown as an assistant-chosen list.") +
+        " A person with no centroid yet answers invalid_input.")
     add(similar_photos, "similar_photos",
         "Photos similar to one photo (visual or colour); pass `offset` to page when has_more is true. "
-        "`min_similarity` (0 to 1) sets the floor the route and the shown view both use. " + SHOW_RULE)
+        "`min_similarity` (0 to 1) sets the floor" + over_mcp(" the route and the shown view both use") + ". " + SHOW_RULE)
     add(filter_options, "filter_options",
         "List the vocabulary a filter accepts (cameras, lenses, tags, persons, patterns, "
         "categories, narrative_moments, junk_kinds, metric_ranges). `query` narrows the "
@@ -680,12 +695,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "dropdown cap. That cap alone does not set the flag on unfiltered lists; "
         "the tool still flags results it trims to its own limits.")
     add(list_persons, "list_persons",
-        "Recognised people, optionally filtered by name. With show=true (default false) the /persons page opens "
-        "in the user's tab with exactly this name search (empty clears it); `shown_in_tab` reports the outcome.")
+        "Recognised people, optionally filtered by name. " + _show_page_rule("/persons"))
     add(list_albums, "list_albums",
-        "Albums the token's owner can see. With show=true (default false) the /albums page opens in the user's "
-        "tab with exactly this name search (empty clears it); `shown_in_tab` reports the outcome. To open one "
-        "album, use ui_open_album.")
+        "Albums the token's owner can see. " + _show_page_rule("/albums") + " To open one album, use ui_open_album.")
     add(library_stats, "library_stats",
         "Library statistics, read-only. kind='overview' (default) is the size, type counts and score "
         "overview; the other kinds are the Stats page's data: " + ", ".join(STATS_KINDS[1:]) + ". "

@@ -122,6 +122,8 @@
       "revoke_failed": "无法撤销令牌",
       "mint_limit": "您的有效令牌已达上限，请先撤销一个。",
       "open_install_remote": "在开放安装中，助手令牌只能在运行 Facet 的电脑上管理。设置 viewer.password 后即可从其他设备管理。",
+      "open_install_locked": "在此安装中，助手令牌只能在运行 Facet 的电脑上管理，或在解锁编辑后在此处管理。",
+      "unlock_for_full_editing": "解锁编辑后还可选择“完全编辑”。",
       "copied": "已复制",
       "revoke_aria": "撤销令牌 {name}",
       "revoke_confirm_yes_aria": "是，撤销令牌 {name}",
@@ -144,8 +146,9 @@
       "prompt_token_rules": "令牌只能保存在你的 MCP 客户端配置中。不要在回复中重复它，也不要将它写入任何其他文件或笔记。我可以随时在 Facet 中撤销它。",
       "prompt_verify": "配置完成后，调用此工具以确认连接：",
       "prompt_capabilities": "你可以搜索图库，并打开或浏览此 Facet 标签页。只有上方授予的权限允许时，你才能修改照片。",
-      "inpage_toggle": "允许此浏览器中的智能体使用 Facet 工具",
-      "inpage_hint": "开启后，在此浏览器中运行的助手可以搜索，并在您的会话允许时通过页面修改您的图库。默认关闭，仅对此浏览器生效。",
+      "inpage_toggle": "允许此浏览器中的助手使用图库工具",
+      "inpage_hint": "开启后，在此浏览器中运行的助手可以搜索，并在您的会话允许时通过页面修改您的图库。默认关闭，仅对此浏览器生效。登录期间，页面工具（筛选、选择、导航）始终可用。",
+      "inpage_insecure": "此地址无法使用：浏览器仅在 HTTPS 或 localhost 上允许。使用令牌连接助手仍然可行。",
       "inpage_changed": "助手更改了 {count} 张照片",
       "inpage_changed_plural": "助手更改了 {count} 张照片"
     },
@@ -1219,6 +1222,13 @@
     "photo_count_one": "{count} 张照片",
     "photo_count": "{count} 张照片",
     "no_photos": "未找到照片",
+    "first_scan": {
+      "hint": "新的照片库？Facet 评分后，照片就会显示在这里。请在 Facet 文件夹中运行与你的安装方式对应的命令，然后重新加载此页面。Windows 或 Mac 应用请参阅安装指南。",
+      "native": "Linux 或 macOS，不使用 Docker",
+      "docker": "Docker",
+      "unlock": "解锁编辑以从此页面扫描",
+      "guide": "安装指南"
+    },
     "load_error": {
       "message": "无法加载照片，服务器未响应",
       "retry": "重试",
@@ -2129,7 +2139,7 @@
     "close": "关闭",
     "get_started": "扫描照片以开始使用",
     "loading_directories": "正在加载目录…",
-    "no_directories": "尚未配置扫描目录。",
+    "no_directories": "尚未配置扫描文件夹。请在 scoring_config.json 的 viewer.scan_directories 中添加一个，然后重启查看器。",
     "pick_directory": "选择要扫描的目录：",
     "starting": "正在启动…",
     "running": "运行中",

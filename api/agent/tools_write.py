@@ -28,7 +28,8 @@ from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
 from api.agent.requirements import destructive_allowed, scan_available
 from api.agent.tools_common import (
-    ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, WRITE_ANNOTATIONS, Requirement, register_tool,
+    ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, WRITE_ANNOTATIONS, OR_TAB_ID, OPTIONAL_TAB_ID,
+    Requirement, over_mcp, register_tool,
 )
 from api.agent.target import SELECTION_RULE, VIEW, VIEW_ROUTE, resolve_selection, resolve_view, with_target
 from api.agent.tools_read import SHOW_LIST_DESCRIPTION, SearchFilters, _hide_defaults, _list_result, show_list
@@ -459,14 +460,14 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "At most ONE of: `filters` (the search_photos filter object) saves a SMART album that follows those filters; "
         "`target: \"view\"` saves a smart album from the filters of the user's open gallery view; "
         "this includes every matching original, including folded stack members (`photo_total`), not just display tiles. "
-        f"`paths` (<={BATCH_CAP}) or `target: \"selection\"` (the tab's selection, optional `tab_id`) creates a FIXED "
+        f"`paths` (<={BATCH_CAP}) or `target: \"selection\"` (the tab's selection" + OR_TAB_ID + ") creates a FIXED "
         "album and fills it in the same call (`added`, `skipped`: paths not in the library). A smart album stores no "
         "hide toggles (the album page applies the viewer's own), only filters the gallery sidebar has a field for "
         "(`unsupported_filters` names the rest), and the result's `photo_count` is its true size now; "
         "`list_albums` reports 0 for smart albums.", filtered=True)
     add(album_add_photos, "album_add_photos",
-        f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection, "
-        "optional `tab_id`). Already-present photos are ignored.")
+        f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection" +
+        OR_TAB_ID + "). Already-present photos are ignored.")
     add(album_remove_photos, "album_remove_photos",
         f"Remove photos from an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"`. The photos "
         "themselves are untouched.")
@@ -659,12 +660,14 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         return await run_tool(ctx, "junk_clear", handler, write=True)
 
     add(junk_list, "junk_list", "List junk-sweep candidates (blurry, accidental ... frames). `kind` from "
-        "filter_options(kind='junk_kinds'); omit for all kinds. Review them before junk_reject. With show=true "
-        "(default false) the /junk page opens in the user's tab on that kind; only the first page is shown "
-        "(`shown_in_tab.reason` page_not_first otherwise), and `shown_in_tab` reports the outcome.", read_only=True)
+        "filter_options(kind='junk_kinds'); omit for all kinds. Review them before junk_reject. " + over_mcp(
+            "With show=true (default false) the /junk page opens in the user's tab on that kind; only the first page is "
+            "shown (`shown_in_tab.reason` page_not_first otherwise), and `shown_in_tab` reports the outcome.",
+            "To open this list in the tab, use `ui_navigate` with route /junk and, for one kind, "
+            "`query` {\"kind\": <kind>}."), read_only=True)
     add(junk_reject, "junk_reject",
         f"Reject junk-sweep candidates (<={BATCH_CAP} paths); same as batch_set_rejected. "
-        + ' Or pass `target: "selection"` (and optionally `tab_id`) instead of `paths` to reject exactly what the user '
+        + ' Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of `paths` to reject exactly what the user '
         "has selected in their open Facet tab; exactly one of the two. It refuses (invalid_input) unless the tab is "
         "on the gallery page, and a whole-view selection is re-counted on the server and refused if the view changed.")
     add(junk_clear, "junk_clear",
@@ -736,7 +739,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "How many pairwise comparisons the user has made and how well they cover the library (optionally for one "
         "`category`). Read-only: the answer to a pair is the user's own click, so there is no tool that submits, "
         "edits, resets or deletes a comparison. Use ui_show_comparison to open the page, then read this to see the "
-        "count grow. While a comparison is open, search with show=false so the page is not navigated away.",
+        "count grow." + over_mcp(
+            " While a comparison is open, search with show=false so the page is not navigated away."),
         read_only=True)
 
     # ---- destructive: cull_apply, delete_photos ----------------------------------------
@@ -838,7 +842,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     add(delete_photos, "delete_photos",
         "Send photos to the OS trash and DELETE their library rows (the metadata is not recoverable). "
         "Companion files and sequence siblings only with include_companions / include_sequence_siblings. "
-        "Name `paths` (<=1000) OR `target: \"selection\"` (the tab's selection, optional `tab_id`)."
+        "Name `paths` (<=1000) OR `target: \"selection\"` (the tab's selection" + OR_TAB_ID + ")."
         + destructive_note + " Needs viewer.mcp.allow_destructive (otherwise the tool is not offered).", destructive=True, requires=destructive_allowed)
 
 

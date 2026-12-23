@@ -976,6 +976,7 @@ def fake_tab(monkeypatch):
     Server pings are patched to 0.1 s so tab threads stay responsive and expiry /
     silence handling is observable without long sleeps.
     """
+    import time
     from api.agent import bridge
     monkeypatch.setattr(bridge, "PING_INTERVAL_S", 0.1)
     tabs = []
@@ -983,7 +984,12 @@ def fake_tab(monkeypatch):
     def make(env, jwt, tab_id="tab-1", wait=True, **kwargs):
         tab = FakeTab(env, jwt, tab_id, **kwargs)
         tabs.append(tab)
-        return tab.start(wait)
+        tab.start(wait)
+        # The focused tab is the last active one; on Windows the clock moves in steps of 16 ms, and tabs could tie.
+        started = time.monotonic()
+        while time.monotonic() == started:
+            time.sleep(0.001)
+        return tab
 
     yield make
     for tab in tabs:

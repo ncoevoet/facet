@@ -47,6 +47,7 @@ Les superviseurs doivent interpréter le statut en tenant compte de la commande 
 | `python facet.py /path --force-since 2026-01-01` | Comme `--force`, mais uniquement pour les photos analysées pour la dernière fois avant cette date |
 | `python facet.py /path --watch` | Réanalyse dès que de nouvelles photos apparaissent, après 30 s de calme (`--watch-debounce N`). Liste aussi les dossiers toutes les 600 s pour trouver les photos écrites depuis une autre machine (`--watch-poll N`, `0` = désactivé). `pip install watchdog` pour remarquer aussitôt les changements locaux |
 | `python facet.py /path --force-low-space` | Ignore la vérification d'espace libre avant l'analyse |
+| `python facet.py /path --force-library-lock` | S'exécute même si un autre travail détient le verrou de la bibliothèque. Dangereux : deux travaux qui écrivent en même temps peuvent perdre des résultats |
 
 Pendant un import continu, un chemin stable depuis un intervalle complet peut déclencher une analyse après quatre intervalles (120 secondes par défaut). Une analyse déclenchée par des changements qui échoue est relancée sans nouvel événement après un puis deux intervalles, dans la limite de trois échecs. Toute photo encore en attente au début d’une analyse en est exclue et analysée plus tard ; cela vaut aussi pour l’analyse initiale et ses relances. Une analyse initiale qui échoue est relancée de la même façon et conserve ses options initiales, y compris `--force`.
 

@@ -602,6 +602,8 @@ Selecciona qué modelos se usan por cada perfil de VRAM.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Imágenes por lote de inferencia VLM |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Modelo de etiquetado para el perfil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Imágenes por lote de inferencia VLM |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Modelo de etiquetado anterior, usado solo cuando un perfil define `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Obsoleto: mejor `qwen3.5-2b` o `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Modelo de etiquetado anterior, usado cuando un perfil define `tagging_model: "qwen3-vl-2b"` y por `--recompute-tags-vlm` en los perfiles que etiquetan con CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. También obsoleto |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modelo de saliencia BiRefNet |
 | `saliency.resolution` | `1024` | Resolución de inferencia |
 | `saliency.mask_threshold` | `0.3` | Umbral sigmoide para la máscara binaria del sujeto |
@@ -746,6 +748,9 @@ Ajustes de procesamiento por lotes en GPU y del modo multipase.
 | `raw_decode_concurrency` | `0` (auto) | Decodificaciones RAW simultáneas máximas; dimensionado automáticamente según CPU/RAM (1-4), `1` = totalmente serializado |
 | `raw_decode_timeout_seconds` | `120` | Abandonar una decodificación RAW colgada tras este retardo (`0` = desactivado); el escaneo falla rápido tras varios bloqueos |
 | `exif_prefetch` | `true` | Modo monopase: precarga EXIF en segundo plano en vez de bloquear el hilo de la GPU |
+| `bytes_per_photo_estimate` | `256000` | Espacio en disco que un escaneo reserva por cada foto nueva. Un escaneo se niega a empezar cuando la unidad de la base de datos tiene menos espacio libre; `--force-low-space` omite la comprobación |
+| `disk_safety_margin` | `1.2` | Factor aplicado a esa estimación |
+| `scan_stale_seconds` | `120` | Un escaneo registrado que no ha dado señales de vida durante este tiempo se considera fallido, así que `--resume` puede retomarlo |
 | **auto_tuning** | | |
 | `enabled` | `true` | Activar el autoajuste |
 | `monitor_interval_seconds` | `5` | Intervalo de comprobación de recursos |
@@ -1713,6 +1718,7 @@ Visualización y comportamiento de la galería web.
 | `security_headers.content_security_policy` | _(valor por defecto seguro para SPA)_ | Cabecera Content-Security-Policy; `""` la desactiva, o proporciona una política más estricta |
 | `security_headers.hsts` | `false` | Enviar `Strict-Transport-Security`. Actívalo solo cuando el visor se sirve por HTTPS. |
 | **Otros** | | |
+| `scan_directories` | `[]` | Carpetas que el navegador puede escanear y raíces en las que pueden escribir las exportaciones. Una vez definido, el visor responde 404 para una foto que esté fuera. En Docker usa rutas del contenedor. En modo multiusuario, todos los `users.<name>.directories` y `users.shared_directories` se añaden a esta lista. Consulta [Activador de escaneo](VIEWER.md#activador-de-escaneo) |
 | `cache_ttl_seconds` | `3600` | TTL de las cachés en memoria de estadísticas/consultas; manténlo más largo que un cálculo de estadísticas completo (puede tardar minutos); un valor no analizable o no finito vuelve a `3600` con una advertencia, `0` o un valor negativo hace caducar las entradas de inmediato |
 | `notification_duration_ms` | `2000` | Duración del aviso emergente |
 | `moment_confidence_min` | `0` | Las etiquetas de momento por debajo de esta confianza (0-1) se muestran atenuadas con «(incierto)»; `0` = nunca atenuar |
@@ -2331,6 +2337,16 @@ En modo externo:
 
 Un bloque `auto_retrain` mal formado, un `backend` distinto de `"native"` o `"external"`, o una configuración ilegible seleccionan el modo externo y registran una advertencia. Una configuración válida sin clave `backend` usa el modo nativo.
 
+### Punto de partida para Mi gusto
+
+`piaa_prior` hace que Mi gusto parta de un modelo de gusto entrenado con muchas personas en lugar de partir de cero. Está desactivado: en nuestra prueba no predijo mejor que partir de tus propias elecciones.
+
+| Ajuste | Predeterminado | Descripción |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | Usar el modelo de partida |
+| `piaa_prior.shrinkage_k` | `10` | Con este número de comparaciones, tus elecciones y el modelo de partida pesan lo mismo |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Carpeta que contiene `piaa_prior_<dim>.npz` |
+
 ## Perfiles de descarte por género
 
 Preajustes por género que fijan todos los controles de descarte con un clic, desde un selector en el estudio de descarte. Deportes conserva solo el fotograma más nítido de una ráfaga larga; las bodas conservan más variantes y exigen ojos abiertos; los conciertos relajan los umbrales de ojos/expresión; la fauna elimina el filtro de rostros.
@@ -2534,6 +2550,28 @@ La exportación de álbum (`POST /api/albums/{id}/export`, modos `copy`/`symlink
 **Solución de problemas de "acceso denegado".** La interfaz web muestra un aviso genérico de "Acceso denegado". Para ver el motivo, abre la pestaña Red del navegador, busca la solicitud fallida a `/api/cull/apply` o `/api/albums/{id}/export` y lee el campo `detail`: o bien esta lista de permitidos, o bien una sesión de edición caducada. Un error real de permisos del sistema de archivos se ve diferente: la solicitud tiene éxito, el recuento `errors` de la respuesta es distinto de cero y el registro del servidor tiene un traceback por archivo. Consulta [Despliegue — Semántica de rutas en contenedores](DEPLOYMENT.md#semántica-de-rutas-en-contenedores) para el caso del contenedor.
 
 Consulta [Visor web — Descartar a carpeta](VIEWER.md#descartar-a-carpeta) y [Visor web — Exportación al editor](VIEWER.md#exportación-al-editor).
+
+## Puntuación a estrellas
+
+La exportación a sidecar puede convertir la puntuación de una foto en estrellas. Desactivado por defecto: solo se escriben las valoraciones que diste. El manifiesto de Lightroom incluye siempre las estrellas calculadas, en un campo aparte `score_stars` junto a tu valoración, y usa solo `thresholds`.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Ajuste | Predeterminado | Descripción |
+|---------|---------|-------------|
+| `enabled` | `false` | Escribir estrellas calculadas a partir de la puntuación `aggregate` |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Puntuación mínima para 5, 4, 3 y 2 estrellas. Por debajo de la última, la foto queda sin valorar |
+| `only_when_unrated` | `true` | Omitir una foto que hayas valorado, marcado como favorita, conservado o descartado; `false` permite que la puntuación sustituya tus estrellas |
 
 ## Exportación social
 

@@ -12,7 +12,7 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 | | Docker | 不使用 Docker |
 |---|---|---|
 | 安装 | 一条命令：所有内容都在镜像里 | `install.sh`（Linux、macOS）、macOS 应用或 Windows 安装程序在本机建立 Python 环境 |
-| 更新 | 拉取新镜像 | 更新代码后重新运行 `install.sh`，或安装新的 macOS 应用或 Windows 安装程序 |
+| [更新](#更新) | 拉取新镜像 | 更新代码后重新运行 `install.sh`，或安装新的 macOS 应用或 Windows 安装程序 |
 | 性能 | Facet 与你的文件和显卡之间隔着一层容器；在 Windows 上它运行在 WSL2 里 | Facet 直接使用本机的显卡和文件 |
 
 | 你的情况 | 前往 |
@@ -29,7 +29,7 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 
 | 你的硬件 | 配置档 | 你会得到什么 |
 |---------------|---------|--------------|
-| 没有显卡 | `legacy` | 所有功能都可用，只是慢一些。 |
+| 没有显卡 | `legacy` | 评分、人脸、选片和搜索都能使用，只是慢一些。由视觉模型生成的图片说明、点评和标签需要 `12gb` 或以上，或一台[远程服务器](CONFIGURATION.md#vlm-后端)。 |
 | NVIDIA 显卡，6–11.5 GB | `8gb` | 与 `legacy` 相同的模型，只是跑在显卡上。 |
 | NVIDIA 显卡，11.5–14 GB | `12gb` | 与 `16gb` 相同的模型，分更多遍次运行。 |
 | NVIDIA 显卡，14–20 GB | `16gb` | 最强的照片评分，外加 AI 标签和照片描述。 |
@@ -158,7 +158,7 @@ GPU 命令块，请[把 `-f` 列表写进 `.env`](#更多照片文件夹与本�
 ```
 
 请使用容器内的路径（`/data/photos`），而不是宿主机路径。运行
-`docker compose restart facet`（查看器只在启动时读取该文件），然后在用户菜单中用编辑密码解锁编辑。空照片库中随即会出现
+`docker compose restart facet`（查看器只在启动时读取该文件），然后在用户菜单中用编辑密码解锁编辑（`docker compose logs facet` 会显示首次启动时打印的密码）。空照片库中随即会出现
 **扫描照片以开始使用**。参见 [触发扫描](VIEWER.md#触发扫描)。
 
 ## 不使用 Docker 安装
@@ -303,6 +303,40 @@ cd "$env:LOCALAPPDATA\Facet\app"
 这些命令假定使用默认安装文件夹。旧前缀和新前缀若一个位于另一个之内（例如 `D:\Photos` 改为 `D:\Photos\new`），会被拒绝；请经由一个临时前缀中转。
 
 Docker 同样可以在 Windows 上使用；如需使用 NVIDIA 显卡，请按 [WSL2 指南](DEPLOYMENT.md#windowswsl2搭配-nvidia-gpu)操作。
+
+## 更新
+
+请先复制一份图库。新版本可能会改变图库格式，之后旧版 Facet 可能无法读取。请让正在进行的扫描先完成。
+
+**Docker**，在 `facet` 文件夹中：
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # 复制图库
+git pull                                                         # 新的 compose 文件
+docker compose pull                                              # 新镜像
+docker compose up -d                                             # 用新镜像重启
+```
+
+- 启动时用了一串 `-f`？请给每条命令带上同样的列表，或[在 `.env` 中一次性设好](#更多照片文件夹与本地覆盖)。
+- `git pull` 因为你改过某个 compose 文件（例如它的 `image:` 行）而拒绝执行？依次运行
+  `git stash`、`git pull`、`git stash pop`。
+
+**Linux 或 macOS（从克隆安装）。** 先停止查看器，然后运行：
+
+```bash
+venv/bin/python database.py --backup   # 复制图库
+git pull
+bash install.sh                        # 新的软件包和图库界面
+venv/bin/python viewer.py              # 启动图库
+```
+
+**macOS 应用。** 在它的菜单中选择 **更新到 Facet …**（[详情](#macos-应用)）。如需复制一份，请先退出
+Facet，再复制它的 `library` 文件夹。
+
+**Windows。** 退出 Facet，复制它的 `data` 文件夹，然后直接运行新的安装程序覆盖旧版本
+（[详情](#windows)）。
+
+副本以 `photo_scores_pro.db.backup-<time>` 的名称写在图库旁边，保留最近三份。在大型图库上，新版本首次启动时需要转换图库，可能要花几分钟：参见[从 1.33 或更早版本升级](DEPLOYMENT.md#从-133-或更早版本升级)。
 
 ## 首次运行会遇到什么
 

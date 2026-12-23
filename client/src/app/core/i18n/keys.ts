@@ -162,6 +162,8 @@ export interface I18nKeys {
       readonly revoke_failed: "dialog.connect_assistant.revoke_failed";
       readonly mint_limit: "dialog.connect_assistant.mint_limit";
       readonly open_install_remote: "dialog.connect_assistant.open_install_remote";
+      readonly open_install_locked: "dialog.connect_assistant.open_install_locked";
+      readonly unlock_for_full_editing: "dialog.connect_assistant.unlock_for_full_editing";
       readonly copied: "dialog.connect_assistant.copied";
       readonly revoke_aria: "dialog.connect_assistant.revoke_aria";
       readonly revoke_confirm_yes_aria: "dialog.connect_assistant.revoke_confirm_yes_aria";
@@ -186,6 +188,7 @@ export interface I18nKeys {
       readonly prompt_capabilities: "dialog.connect_assistant.prompt_capabilities";
       readonly inpage_toggle: "dialog.connect_assistant.inpage_toggle";
       readonly inpage_hint: "dialog.connect_assistant.inpage_hint";
+      readonly inpage_insecure: "dialog.connect_assistant.inpage_insecure";
       readonly inpage_changed: "dialog.connect_assistant.inpage_changed";
       readonly inpage_changed_plural: "dialog.connect_assistant.inpage_changed_plural";
     };
@@ -1260,6 +1263,13 @@ export interface I18nKeys {
     readonly photo_count_one: "gallery.photo_count_one";
     readonly photo_count: "gallery.photo_count";
     readonly no_photos: "gallery.no_photos";
+    readonly first_scan: {
+      readonly hint: "gallery.first_scan.hint";
+      readonly native: "gallery.first_scan.native";
+      readonly docker: "gallery.first_scan.docker";
+      readonly unlock: "gallery.first_scan.unlock";
+      readonly guide: "gallery.first_scan.guide";
+    };
     readonly load_error: {
       readonly message: "gallery.load_error.message";
       readonly retry: "gallery.load_error.retry";
@@ -4658,6 +4668,8 @@ mint_failed
 revoke_failed
 mint_limit
 open_install_remote
+open_install_locked
+unlock_for_full_editing
 copied
 revoke_aria
 revoke_confirm_yes_aria
@@ -4682,6 +4694,7 @@ prompt_verify
 prompt_capabilities
 inpage_toggle
 inpage_hint
+inpage_insecure
 inpage_changed
 inpage_changed_plural}}
 pagination{scroll_for_more
@@ -5704,6 +5717,11 @@ clear}
 collection{all_photos
 label
 remove_filter}
+first_scan{hint
+native
+docker
+unlock
+guide}
 load_error{message
 retry
 page_failed}

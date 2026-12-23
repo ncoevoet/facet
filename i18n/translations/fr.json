@@ -122,6 +122,8 @@
       "revoke_failed": "Impossible de révoquer le jeton",
       "mint_limit": "Vous avez déjà le nombre maximal de jetons actifs. Révoquez-en un d'abord.",
       "open_install_remote": "Sur une installation ouverte, les jetons d'assistant ne se gèrent que depuis l'ordinateur qui exécute Facet. Définissez viewer.password pour les gérer depuis une autre machine.",
+      "open_install_locked": "Sur cette installation, les jetons d'assistant ne se gèrent que depuis l'ordinateur qui exécute Facet, ou ici une fois l'édition déverrouillée.",
+      "unlock_for_full_editing": "Déverrouillez l'édition pour proposer aussi « Édition complète ».",
       "copied": "Copié",
       "revoke_aria": "Révoquer le jeton {name}",
       "revoke_confirm_yes_aria": "Oui, révoquer le jeton {name}",
@@ -144,8 +146,9 @@
       "prompt_token_rules": "Conserve le jeton uniquement dans la configuration de ton client MCP. Ne le répète pas dans tes réponses et ne l'écris dans aucun autre fichier ni aucune note. Je peux le révoquer depuis Facet à tout moment.",
       "prompt_verify": "Après la configuration, appelle cet outil pour confirmer la connexion :",
       "prompt_capabilities": "Tu peux rechercher dans la bibliothèque, ouvrir cet onglet Facet et y naviguer. Tu ne peux modifier des photos que si l'accès accordé ci-dessus le permet.",
-      "inpage_toggle": "Autoriser les agents de ce navigateur à utiliser les outils Facet",
-      "inpage_hint": "Activé, un assistant exécuté dans ce navigateur peut rechercher et, si votre session le permet, modifier votre bibliothèque via la page. Désactivé par défaut ; ne concerne que ce navigateur.",
+      "inpage_toggle": "Autoriser les assistants de ce navigateur à utiliser les outils de la bibliothèque",
+      "inpage_hint": "Activé, un assistant exécuté dans ce navigateur peut rechercher et, si votre session le permet, modifier votre bibliothèque via la page. Désactivé par défaut ; ne concerne que ce navigateur. Les outils de la page (filtres, sélection, navigation) sont toujours proposés tant que vous êtes connecté.",
+      "inpage_insecure": "Indisponible à cette adresse : les navigateurs ne l'autorisent qu'en HTTPS ou sur localhost. La connexion d'un assistant par jeton fonctionne toujours.",
       "inpage_changed": "L’assistant a modifié {count} photo",
       "inpage_changed_plural": "L’assistant a modifié {count} photos"
     },
@@ -1219,6 +1222,13 @@
     "photo_count_one": "{count} photo",
     "photo_count": "{count} photos",
     "no_photos": "Aucune photo trouvée",
+    "first_scan": {
+      "hint": "Nouvelle bibliothèque ? Vos photos apparaissent ici dès que Facet les a notées. Dans le dossier de Facet, lancez la commande de votre installation, puis rechargez cette page. Pour Windows ou l'application Mac, voir le guide d'installation.",
+      "native": "Linux ou macOS, sans Docker",
+      "docker": "Docker",
+      "unlock": "Déverrouiller l'édition pour scanner depuis cette page",
+      "guide": "Guide d'installation"
+    },
     "load_error": {
       "message": "Impossible de charger les photos : le serveur n'a pas répondu",
       "retry": "Réessayer",
@@ -2129,7 +2139,7 @@
     "close": "Fermer",
     "get_started": "Lancer un scan pour commencer",
     "loading_directories": "Chargement des dossiers…",
-    "no_directories": "Aucun dossier de scan configuré.",
+    "no_directories": "Aucun dossier de scan n'est configuré. Ajoutez-en un à viewer.scan_directories dans scoring_config.json, puis redémarrez la visionneuse.",
     "pick_directory": "Choisissez un dossier à scanner :",
     "starting": "Démarrage...",
     "running": "En cours",

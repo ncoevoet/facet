@@ -13,7 +13,8 @@ plan, and ``confirm_culling_groups`` needs one whenever a group would reject eve
 frame it names.
 """
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 import hashlib
 import json
 from typing import Annotated, Any, Literal, Optional
@@ -30,7 +31,7 @@ from api.agent.live_updates import WriteSink
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
 from api.agent.ui_tools import TAB_ID_PATTERN, UiShowCullingPlan
-from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, register_tool
+from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, over_mcp, register_tool
 from api.db_helpers import to_second_granularity
 from api.models.culling import CullPlanRequest
 
@@ -53,7 +54,7 @@ GROUP_PHOTO_LIMIT = 12
 GROUP_PHOTO_KEYS = ("path", "filename", "date_taken", "aggregate", "aesthetic", "tech_sharpness",
                     "is_blink", "sequence_ev_offset", "keeper_prob")
 SEE_GROUP = " Call ui_show_culling_group to show a group to the user."
-AUTO_CULL_SHOW = (
+AUTO_CULL_SHOW = over_mcp(
     " A successful dry run with rows opens its plan on the user's /culling page in their open Facet tab "
     "(`show`, default true; never ask whether to show it): the same groups, keep/reject borders, loupe and "
     "compare as manual culling, with the plan's keepers pre-selected for the user to flip and confirm group "
@@ -61,12 +62,16 @@ AUTO_CULL_SHOW = (
     "holds unconfirmed decisions on the page, `plan_changed` when the library moved since the preview, `plan_load_failed` when the tab could not "
     "load the plan for another reason, `navigation_refused` when the tab declined to open /culling, `comparison_open` when the user is on the comparison page, `modal_open` when a dialog, bottom sheet or slideshow is open in the tab, `stack_mode_active` when the page is in Suggested stacks mode, "
     "`too_large` when the overrides are too big to send). A page with `cursor` > 0 only moves the tab's focus "
-    "to that page's first group. `ui_get_context` reports the user's progress as `culling` (confirmed groups, "
+    "to that page's first group.",
+    " The dry run shows nothing in the tab: to let the user review the plan on /culling, call "
+    "`ui_show_culling_plan` with its `plan_digest` and, as `request`, the same inputs plus the values of "
+    "`knobs_from_tab` when the result has it.") + (
+    " `ui_get_context` reports the user's progress as `culling` (confirmed groups, "
     "pending flips, and `culling.changed`: every group whose keepers differ from the plan, with its "
     "keep_paths and reject_paths). Their flips are NOT read back by the apply: pass the `changed` groups' "
     "paths as keep_paths / remove_paths on the next dry run and on the apply (explicit lists must be the SAME "
     "on both). Groups the user confirmed leave the plan, so the digest moves and the apply is refused until "
-    "you preview again. The apply never shows; show=false skips it.")
+    "you preview again.") + over_mcp(" The apply never shows; show=false skips it.")
 
 SUMMARY_PATHS = 20
 CONFIRM_WIDTH = 40
@@ -74,17 +79,27 @@ APPLY_KEYS = ("groups_processed", "kept", "rejected", "highlights_added", "dry_r
               "skipped_user_changed", "skipped_user_changed_count", "skipped_user_changed_groups",
               "state_guard")
 MAX_REMEMBERED = 64
+# How long a preview waits for the tabs it did not show its plan in: a silent one counts as showing none.
+SEEN_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True)
 class _Preview:
-    """What a dry run issued a ``confirm`` for: the plan digest it was computed from, until ``expires``."""
+    """What a dry run issued a ``confirm`` for: the plan digest it was computed from, until ``expires``.
+
+    ``seen`` maps every tab the call could reach at the preview to the plan it showed then (None without one);
+    ``tab_id`` is the tab the preview showed its plan in or read.
+    """
     digest: str
     state_digest: str
     expires: float
     knobs: Optional[dict] = None
-    tab_pin: Optional[str] = None
+    seen: dict[str, Optional[str]] = field(default_factory=dict)
     tab_id: Optional[str] = None
+
+    def superseded_by(self, tab: str, plan: str) -> bool:
+        """Whether ``plan``, on screen in ``tab`` now, came after the preview: neither its plan nor the tab's own then."""
+        return plan not in (self.digest, self.seen.get(tab))
 
 
 def _confirmation_digest(digest: str, state_digest: str) -> str:
@@ -391,23 +406,33 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
                 if result["ok"]:
                     digest = (result.get("data") or {}).get("plan_digest")
                     if digest and result.get("confirm"):
-                        if (result.get("shown_in_tab") or {}).get("applied"):
-                            pin = digest
-                        else:
-                            pin = await _tab_plan_digest(resolved, settings, tab_id, timeout)
-                        shown_tab = (result.get("shown_in_tab") or {}).get("tab_id") or tab_id
+                        shown = result.get("shown_in_tab") or {}
+                        used = shown.get("tab_id") or tab_id or relay.default_tab(registry, resolved)
+                        seen = {used: digest} if shown.get("applied") else {}
+                        seen.update(await _plans_on_screen(
+                            resolved, settings, relay.reachable_tabs(registry, resolved) - set(seen),
+                            min(timeout, SEEN_TIMEOUT_S)))
                         _remember((owner, result["confirm"]),
-                                  _Preview(digest, result["data"]["decision_state_digest"], limits.now() + nonce.TTL_SECONDS, knobs, pin, shown_tab))
+                                  _Preview(digest, result["data"]["decision_state_digest"], limits.now() + nonce.TTL_SECONDS,
+                                           knobs, seen, used))
                 return result
 
         return await run_tool(ctx, "auto_cull", handler, write=not dry_run)
 
-    async def _tab_plan_digest(resolved, settings, tab_id: Optional[str], timeout: float) -> Optional[str]:
-        """The digest of the plan the tab's /culling page has pinned now; None with no tab, no plan or a failed read."""
-        context = await relay.call_tab(registry, resolved, settings, "ui_get_context", {}, tab_id, timeout=timeout)
-        culling = (context.get("data") or {}).get("culling") if context.get("ok") else None
-        digest = culling.get("plan_digest") if isinstance(culling, dict) else None
-        return digest if isinstance(digest, str) and digest else None
+    async def _plans_on_screen(resolved, settings, tabs: set[Optional[str]], timeout: float) -> dict[str, Optional[str]]:
+        """``{tab: digest}`` of the plan pinned now on the /culling page of each of these tabs the call can reach.
+
+        They are asked at the same time. The digest is None for a tab that is silent or has no plan.
+        """
+        asked = sorted(relay.reachable_tabs(registry, resolved).intersection(tabs))
+        answers = await asyncio.gather(*(
+            relay.call_tab(registry, resolved, settings, "ui_get_context", {}, tab, timeout=timeout) for tab in asked))
+        plans = {}
+        for tab, context in zip(asked, answers):
+            culling = (context.get("data") or {}).get("culling") if context.get("ok") else None
+            digest = culling.get("plan_digest") if isinstance(culling, dict) else None
+            plans[tab] = digest if isinstance(digest, str) and digest else None
+        return plans
 
     async def _tab_knobs(grant, resolved, settings, tab_id: Optional[str], timeout: float) -> Optional[dict]:
         """The knobs the tab's /culling page would start at: the slider's stored strictness and the stored profile.
@@ -452,17 +477,24 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
         No dry run is re-run (it would hand the route a new digest and, for a plan the user's own edit
         moved, a nonce that cannot match); the route compares the plan with its preview-time snapshot.
-        When the preview recorded the plan pinned on the user's /culling page, the tab the preview targeted
-        (else the apply's own ``tab_id``) is read once: a pin
-        that now differs means the page re-planned or replaced it, and the apply is refused. No tab or no
-        plan on screen is not checked.
+        The plan on the user's /culling page is read again in the tab the apply names and the one the preview
+        used; when neither shows a plan (a reload gives a tab a new id), the focused tab's counts. A plan that is
+        neither the previewed one nor the one that tab showed at the preview means that the user re-planned or
+        replaced it, and the apply is refused. No tab or no plan on screen is not checked.
         """
-        if memory.tab_pin:
-            now = await _tab_plan_digest(resolved, settings, memory.tab_id or tab_id, timeout)
-            if now and now != memory.tab_pin:
-                return err("confirmation_required",
-                           "the plan on the user's /culling page changed since your preview: it was re-planned "
-                           "or replaced. Read ui_get_context and preview again")
+        named = {tab_id, memory.tab_id}
+        focused = {relay.default_tab(registry, resolved)} - named
+        in_focus = asyncio.ensure_future(_plans_on_screen(resolved, settings, focused, timeout))
+        try:
+            plans = await _plans_on_screen(resolved, settings, named, timeout)
+            if not any(plans.values()):
+                plans = await in_focus
+        finally:
+            in_focus.cancel()
+        if any(plan and memory.superseded_by(tab, plan) for tab, plan in plans.items()):
+            return err("confirmation_required",
+                       "the plan on the user's /culling page is not the one you previewed: it was re-planned "
+                       "or replaced. Read ui_get_context and preview again")
         if not nonce.check(grant.nonce_owner, "auto_cull", _confirmation_digest(memory.digest, memory.state_digest), confirm):
             return err("confirmation_required",
                        "Preview with dry_run=true first and pass its `confirm` value, with the "
@@ -565,8 +597,7 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "(type, group_id); bracket/panorama/hdr_panorama sets are kept whole by design, never "
         "culled frame by frame. Next page: the same query with `cursor` set to the result's `next_cursor`, "
         "until that is null. You may confirm groups in between; then read once more from the start, which lists any "
-        "group that moved. The list takes no `show`: the "
-        "/culling page cannot apply this query." + SEE_GROUP)
+        "group that moved." + over_mcp(" The list takes no `show`: the /culling page cannot apply this query.") + SEE_GROUP)
     add(culling_profiles, "culling_profiles", "The genre-aware culling presets and the default one.")
     add(suggest_culling_profile, "suggest_culling_profile",
         "Name the preset that fits an album or capture-time window. date_from/date_to accept "
@@ -579,9 +610,9 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "Auto-cull a scope under a keeper budget. With neither `strictness` nor `profile` and a Facet tab "
         "open, the plan uses that tab's /culling defaults (the slider's stored strictness, 100 when never "
         "moved, plus the stored profile when set, which supplies its other settings such as the minimum keepers per group), reported as `knobs_from_tab`; with no tab the server default (50) "
-        "applies. Showing a plan moves the slider to the plan's strictness. The apply reads the tab once: it is "
-        "refused (confirmation_required) when the plan pinned on the /culling page is no longer the one the "
-        "preview was shown as or against (the user re-planned with the slider), so preview again. "
+        "applies. Showing a plan moves the slider to the plan's strictness. The apply is "
+        "refused (confirmation_required) when the /culling page shows a plan that is neither this preview's nor "
+        "the one that tab showed at the preview (the user re-planned with the slider), so preview again. "
         "dry_run=true (default) only previews the split "
         "and returns a `confirm` value; show the user the counts, then call again with "
         "dry_run=false and that `confirm` to reject the planned frames. The apply leaves out the photos "

@@ -742,7 +742,7 @@ A primeira inicialização após uma atualização da 1.20 cria os índices da g
 leva alguns minutos e acrescenta cerca de 130 MB ao banco de dados.
 
 **Recomendado:** após a atualização, execute `python database.py` (Docker:
-`docker compose exec facet python database.py`) uma vez **antes** de iniciar o visualizador. Uma
+`docker compose run --rm facet python database.py`) uma vez **antes** de iniciar o visualizador. Uma
 varredura `python facet.py` também os cria na sua inicialização.
 
 Se for o visualizador a criá-los:

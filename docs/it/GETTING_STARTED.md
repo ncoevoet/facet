@@ -10,23 +10,7 @@ esportare — e rimanda ai dettagli di ciascuno.
 
 ## Prima di iniziare
 
-### 1. Imposta una password di edizione
-
-Una nuova installazione è in **sola lettura**. Per modificare (valutazioni, selezione, volti,
-album, tag, scansione), imposta `viewer.edition_password` in `scoring_config.json` e riavvia il viewer (la configurazione non viene ricaricata a caldo).
-
-Con il `docker-compose.yml` incluso, l'immagine genera una password al primo avvio e la
-stampa una sola volta:
-
-```bash
-docker compose logs facet
-```
-
-Poi accedi come editor dalla galleria. Dettagli: [Modalità utente singolo](VIEWER.md#modalità-utente-singolo-predefinita) e [Impostazioni Docker che puoi modificare](INSTALLATION.md#impostazioni-docker-che-puoi-modificare).
-
-![Accesso come editor](../screenshots/getting-started-edition-login.jpg)
-
-### 2. Scegli un metodo di installazione
+### 1. Scegli un metodo di installazione
 
 Docker è la via più breve su Windows, macOS e Linux; l'installazione nativa è per chi
 preferisce non usare i container. [Quale installazione fa per me?](INSTALLATION.md#quale-installazione-fa-per-me)
@@ -41,18 +25,36 @@ Due cose mettono in difficoltà con i container:
 - **I percorsi sono quelli del container, non dell'host.** Scansioni `/data/photos`, non
   `~/Pictures`. Vedi [Semantica dei percorsi nel container](DEPLOYMENT.md#semantica-dei-percorsi-nel-container).
 
-### 3. Nessuna GPU? Nessun problema
+### 2. Nessuna GPU? Funziona quasi tutto
 
-Tutto funziona con il profilo CPU `legacy`, solo più lentamente. Vedi
-[Nessuna scheda grafica](INSTALLATION.md#nessuna-scheda-grafica) e
+Con il profilo CPU `legacy`, punteggi, volti, selezione, album, tag e ricerca funzionano tutti, solo più lentamente.
+Tre cose richiedono una scheda grafica da 12 GB o più, oppure un
+[server remoto](CONFIGURATION.md#vlm-backend): didascalie scritte, critiche scritte e tag
+scelti da un modello di visione. Vedi [Nessuna scheda grafica](INSTALLATION.md#nessuna-scheda-grafica) e
 [Quale profilo si adatta al mio hardware?](INSTALLATION.md#quale-profilo-si-adatta-al-mio-hardware).
 
-### 4. Attenzione alla memoria
+### 3. Attenzione alla memoria
 
 Un container con un limite di memoria può essere terminato a metà scansione sui profili più
 grandi. Consulta
 [Limiti di memoria del container](DEPLOYMENT.md#limiti-di-memoria-del-container) prima di impostarne uno; su un
 Mac vedi [Memoria su un Mac](INSTALLATION.md#memoria-su-un-mac).
+
+### 4. Imposta una password di edizione
+
+Una nuova installazione è in **sola lettura**. Per modificare (valutazioni, selezione, volti,
+album, tag, scansione), imposta `viewer.edition_password` in `scoring_config.json` e riavvia il viewer (la configurazione non viene ricaricata a caldo).
+
+Con il `docker-compose.yml` incluso, l'immagine genera una password al primo avvio e la
+stampa una sola volta:
+
+```bash
+docker compose logs facet
+```
+
+Poi accedi come editor dalla galleria. Dettagli: [Modalità utente singolo](VIEWER.md#modalità-utente-singolo-predefinita) e [Impostazioni Docker che puoi modificare](INSTALLATION.md#impostazioni-docker-che-puoi-modificare).
+
+![Accesso come editor](../screenshots/getting-started-edition-login.jpg)
 
 ## Il flusso di lavoro
 

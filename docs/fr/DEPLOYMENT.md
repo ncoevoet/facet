@@ -743,7 +743,7 @@ Le premier démarrage après une mise à niveau depuis la 1.20 construit les ind
 prend quelques minutes et ajoute environ 130 Mo à la base de données.
 
 **Recommandé :** après la mise à niveau, lancez une fois `python database.py` (Docker :
-`docker compose exec facet python database.py`) **avant** de démarrer la visionneuse. Un
+`docker compose run --rm facet python database.py`) **avant** de démarrer la visionneuse. Un
 scan `python facet.py` les construit aussi à son démarrage.
 
 Si la visionneuse les construit à la place :

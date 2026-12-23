@@ -147,6 +147,8 @@
       "revoke_failed": "Could not revoke the token",
       "mint_limit": "You already have the maximum number of active tokens. Revoke one first.",
       "open_install_remote": "Assistant tokens on an open install can only be managed from the computer running Facet. Set viewer.password to manage them from another machine.",
+      "open_install_locked": "Assistant tokens on this install can only be managed from the computer running Facet, or here once editing is unlocked.",
+      "unlock_for_full_editing": "Unlock editing to also offer Full editing.",
       "copied": "Copied",
       "revoke_aria": "Revoke token {name}",
       "revoke_confirm_yes_aria": "Yes, revoke token {name}",
@@ -169,8 +171,9 @@
       "prompt_token_rules": "Keep the token only in your MCP client configuration. Do not repeat it in your replies and do not write it to any other file or note. I can revoke it from Facet at any time.",
       "prompt_verify": "After configuring, call this tool to confirm the connection:",
       "prompt_capabilities": "You can search the library, and open or navigate this Facet tab. You can change photos only if the access granted above allows it.",
-      "inpage_toggle": "Let agents in this browser use Facet tools",
-      "inpage_hint": "When on, an assistant running in this browser can search and, if your session allows it, change your library through the page. Off by default; it only applies to this browser.",
+      "inpage_toggle": "Let assistants in this browser use the library tools",
+      "inpage_hint": "When on, an assistant running in this browser can search and, if your session allows it, change your library through the page. Off by default, for this browser only. The page tools (filters, selection, navigation) are always offered while you are signed in.",
+      "inpage_insecure": "Not available at this address: browsers allow it only over HTTPS or on localhost. Connecting an assistant with a token still works.",
       "inpage_changed": "Assistant changed {count} photo",
       "inpage_changed_plural": "Assistant changed {count} photos"
     },
@@ -1245,6 +1248,13 @@
     "photo_count_one": "{count} photo",
     "photo_count": "{count} photos",
     "no_photos": "No photos found",
+    "first_scan": {
+      "hint": "New library? Your photos appear here once Facet has scored them. In the Facet folder, run the command for your install, then reload this page. For Windows or the Mac app, see the installation guide.",
+      "native": "Linux or macOS, without Docker",
+      "docker": "Docker",
+      "unlock": "Unlock editing to scan from this page",
+      "guide": "Installation guide"
+    },
     "load_error": {
       "message": "Couldn't load photos — the server didn't respond",
       "retry": "Retry",
@@ -2154,7 +2164,7 @@
     "close": "Close",
     "get_started": "Scan photos to get started",
     "loading_directories": "Loading directories…",
-    "no_directories": "No scan directories configured.",
+    "no_directories": "No scan folder is configured. Add one to viewer.scan_directories in scoring_config.json, then restart the viewer.",
     "pick_directory": "Pick a directory to scan:",
     "starting": "Starting...",
     "running": "Running",

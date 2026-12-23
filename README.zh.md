@@ -201,8 +201,10 @@ Facet 会为本地照片库评分、排序和选片，并提供一个照片库�
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # 打开 .env，把 PHOTOS_DIR 设为你的照片文件夹
-docker compose up -d      # 然后打开 http://localhost:5000
+cp .env.example .env                                              # 打开 .env，把 PHOTOS_DIR 设为你的照片文件夹
+docker compose up -d --wait                                       # 启动 Facet
+docker compose exec -u facet facet python facet.py /data/photos   # 为照片评分，然后打开 http://localhost:5000
+docker compose logs facet                                         # 显示用于解锁编辑的密码
 ```
 
 有 NVIDIA 显卡？请使用

@@ -8759,7 +8759,7 @@ export interface components {
             } | null;
             /**
              * Tab Id
-             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response.
+             * @description The calling tab's bridge id. A write's `changed` frame goes to the user's OTHER tabs, never to this one, which applies `changed_paths` from the response; a tool that reads the page reads this tab only.
              */
             tab_id?: string | null;
             /** Tool */

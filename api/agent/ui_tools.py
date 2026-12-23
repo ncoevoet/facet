@@ -455,7 +455,8 @@ UI_TOOLS: tuple[UiTool, ...] = (
     UiTool("ui_show_culling_plan",
            "Open the darkroom (/culling) on an `auto_cull` plan: the same groups, keep/reject borders, loupe "
            "and compare as manual culling, with the plan's keepers pre-selected for the user to flip and "
-           "confirm. `auto_cull` calls this for you on a dry run; call it yourself only to re-show a plan. "
+           "confirm. An `auto_cull` dry run that reports `shown_in_tab` has already called this: call it then only "
+           "to re-show a plan. "
            "The same `plan_digest` as the plan already shown only moves the focus. A different one replaces "
            "the plan and is refused with `unsaved_decisions` while the user holds decisions they have not "
            "confirmed; `plan_changed` means the library moved since the preview (preview again); "

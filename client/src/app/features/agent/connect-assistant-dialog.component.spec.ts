@@ -1,16 +1,18 @@
 import type { Mock } from 'vitest';
-import { signal } from '@angular/core';
+import { WritableSignal, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { MatDialogRef } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { of, Subject, throwError } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
-import { AuthService } from '../../core/services/auth.service';
+import { AuthService, AuthStatus } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { AgentWebMcpService, WebMcpState } from '../../core/agent/agent-web-mcp.service';
 import { ServerToolRegistry } from '../../core/agent/server-tool-registry.service';
 import { AgentBridgeService } from '../../core/agent/agent-bridge.service';
 import { McpTokenCreated, McpTokenItem } from '../../core/api/types';
+import { EditionDialogComponent } from '../../shared/components/edition-dialog/edition-dialog.component';
 import { ConnectAssistantDialogComponent, TOKENS_POLL_MS } from './connect-assistant-dialog.component';
 
 const TOKEN_ROW: McpTokenItem = {
@@ -25,12 +27,16 @@ describe('ConnectAssistantDialogComponent', () => {
   let createMcpToken: Mock;
   let revokeMcpToken: Mock;
   let multiUser: boolean;
-  let edition: boolean;
+  let edition: WritableSignal<boolean>;
+  let editionPassword: boolean;
+  let dialogClosed: Subject<boolean | undefined>;
+  let openDialog: Mock;
   let loginRequired: boolean;
   let connected: ReturnType<typeof signal<boolean>>;
   let inpage: boolean;
   let optedIn: ReturnType<typeof signal<boolean>>;
   let setOptIn: Mock;
+  let webState: WritableSignal<WebMcpState>;
 
   const text = (): string => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const query = <T extends HTMLElement>(selector: string): T | null => (fixture.nativeElement as HTMLElement).querySelector<T>(selector);
@@ -41,6 +47,8 @@ describe('ConnectAssistantDialogComponent', () => {
   };
   const create = async (): Promise<void> => {
     fixture = TestBed.createComponent(ConnectAssistantDialogComponent);
+    // The component imports MatDialogModule, so it holds its own MatDialog rather than one provided here.
+    vi.spyOn(fixture.debugElement.injector.get(MatDialog), 'open').mockImplementation(openDialog);
     fixture.detectChanges();
     await flush();
   };
@@ -50,11 +58,15 @@ describe('ConnectAssistantDialogComponent', () => {
 
   beforeEach(() => {
     multiUser = false;
-    edition = false;
+    edition = signal(false);
+    editionPassword = false;
+    dialogClosed = new Subject();
+    openDialog = vi.fn(() => ({ afterClosed: () => dialogClosed }));
     loginRequired = true;
     connected = signal(false);
     listMcpTokens = vi.fn(() => of({ tokens: [TOKEN_ROW] }));
     inpage = true;
+    webState = signal<WebMcpState>('active');
     optedIn = signal(false);
     setOptIn = vi.fn((on: boolean) => optedIn.set(on));
     createMcpToken = vi.fn((body: { name: string; level: McpTokenItem['level'] }) =>
@@ -63,12 +75,13 @@ describe('ConnectAssistantDialogComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { listMcpTokens, createMcpToken, revokeMcpToken } },
-        { provide: AuthService, useValue: { isMultiUser: () => multiUser, isEdition: () => edition, loginPasswordRequired: () => loginRequired, status: () => ({ features: { mcp_inpage: inpage } }) } },
+        { provide: AuthService, useValue: { isMultiUser: () => multiUser, isEdition: () => edition(), canUnlockEdition: () => !multiUser && editionPassword && !edition(), loginPasswordRequired: () => loginRequired, status: () => ({ features: { mcp_inpage: inpage } }) } },
         { provide: I18nService, useValue: { locale: signal('en'), t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key), translations: signal({}) } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: MatDialogRef, useValue: { close: vi.fn() } },
         { provide: AgentBridgeService, useValue: { tabId: 'tab123', connected } },
         { provide: ServerToolRegistry, useValue: { optedIn: optedIn, setOptIn } },
+        { provide: AgentWebMcpService, useValue: { state: webState } },
       ],
     });
   });
@@ -92,6 +105,19 @@ describe('ConnectAssistantDialogComponent', () => {
     await flush();
     expect(setOptIn).toHaveBeenCalledWith(true);
     expect(query<HTMLInputElement>('[data-testid="inpage-optin"] input')!.checked).toBe(true);
+  });
+
+  it('says why the in-page opt-in cannot work over plain HTTP and disables it', async () => {
+    await create();
+    const box = (): HTMLInputElement => query<HTMLInputElement>('[data-testid="inpage-optin"] input')!;
+    const optin = (): string => query('[data-testid="inpage-optin"]')!.textContent ?? '';
+    expect(box().disabled).toBe(false);
+    expect(optin()).toContain('dialog.connect_assistant.inpage_hint');
+    webState.set('insecure_context');
+    await flush();
+    expect(box().disabled).toBe(true);
+    expect(optin()).toContain('dialog.connect_assistant.inpage_insecure');
+    expect(optin()).not.toContain('dialog.connect_assistant.inpage_hint');
   });
 
   it('hides the in-page opt-in when the server has the feature off', async () => {
@@ -119,16 +145,17 @@ describe('ConnectAssistantDialogComponent', () => {
     expect(queryAll('select[name="token-level"] option')).toHaveLength(2);
     TestBed.resetTestingModule();
     multiUser = true;
-    edition = true;
+    edition.set(true);
     TestBed.configureTestingModule({
       providers: [
         { provide: ApiService, useValue: { listMcpTokens, createMcpToken, revokeMcpToken } },
-        { provide: AuthService, useValue: { isMultiUser: () => true, isEdition: () => true, loginPasswordRequired: () => true, status: signal({ features: { mcp_inpage: false } }) } },
+        { provide: AuthService, useValue: { isMultiUser: () => true, isEdition: () => true, canUnlockEdition: () => false, loginPasswordRequired: () => true, status: signal({ features: { mcp_inpage: false } }) } },
         { provide: I18nService, useValue: { locale: signal('en'), t: (key: string, vars?: Record<string, string>) => (vars ? `${key} ${Object.values(vars).join(' ')}` : key), translations: signal({}) } },
         { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: MatDialogRef, useValue: { close: vi.fn() } },
         { provide: AgentBridgeService, useValue: { tabId: 'tab123', connected } },
         { provide: ServerToolRegistry, useValue: { optedIn: optedIn, setOptIn } },
+        { provide: AgentWebMcpService, useValue: { state: webState } },
       ],
     });
     await create();
@@ -254,7 +281,7 @@ describe('ConnectAssistantDialogComponent', () => {
   describe('grants the server will honour', () => {
     it('open install + edition session offers Full editing', async () => {
       loginRequired = false;
-      edition = true;
+      edition.set(true);
       await create();
       const options = queryAll('select[name="token-level"] option').map(o => o.textContent?.trim());
       expect(options).toEqual(['dialog.connect_assistant.level_readonly', 'dialog.connect_assistant.level_edition']);
@@ -268,7 +295,7 @@ describe('ConnectAssistantDialogComponent', () => {
 
     it('shows the level the server granted when it capped the request', async () => {
       multiUser = true;
-      edition = true;
+      edition.set(true);
       createMcpToken.mockReturnValueOnce(of({ ...TOKEN_ROW, id: 9, name: 'x', level: 'readonly', token: SECRET } as McpTokenCreated));
       await create();
       const select = query<HTMLSelectElement>('select[name="token-level"]')!;
@@ -459,6 +486,58 @@ describe('ConnectAssistantDialogComponent', () => {
     expect(listMcpTokens).toHaveBeenCalledTimes(2);
   });
 
+  describe('the reason full editing is missing', () => {
+    const REASON = 'dialog.connect_assistant.unlock_for_full_editing';
+
+    beforeEach(() => {
+      editionPassword = true;
+    });
+
+    it('is given with an unlock button while editing is locked, and goes away with it', async () => {
+      await create();
+      fixture.autoDetectChanges(); // the focus runs after the next render, which has to include this view
+      expect(text()).toContain(REASON);
+      query<HTMLButtonElement>('[data-testid="unlock"]')!.click();
+      edition.set(true);
+      dialogClosed.next(true);
+      await flush();
+      expect(text()).not.toContain(REASON);
+      expect(document.activeElement).toBe(query('input[name="token-name"]'));
+      expect(queryAll('option').map(option => option.getAttribute('value'))).toContain('edition');
+      expect(listMcpTokens).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the unlock button in place while a password is checked, so focus can return to it', async () => {
+      TestBed.overrideProvider(AuthService, { useFactory: () => new AuthService(), deps: [] });
+      const auth = TestBed.inject(AuthService);
+      const locked: AuthStatus = {
+        authenticated: true, multi_user: false, edition_enabled: true, edition_authenticated: false,
+        edition_password_required: true, login_password_required: true, user_id: '', user_role: '', display_name: '',
+        features: {}, download_profiles: [],
+      };
+      auth.status.set(locked);
+      await create();
+      const button = query('[data-testid="unlock"]');
+      expect(button).not.toBeNull();
+      auth.status.set(null);
+      await flush();
+      expect(query('[data-testid="unlock"]')).toBe(button);
+      auth.status.set(locked);
+      await flush();
+      expect(query('[data-testid="unlock"]')).toBe(button);
+    });
+
+    it.each<[string, () => void]>([
+      ['no viewer password, where such a token edits only from the same computer', () => { loginRequired = false; }],
+      ['no edition password', () => { editionPassword = false; }],
+      ['accounts, whose role decides', () => { multiUser = true; }],
+    ])('is not given on an install with %s', async (_label, arrange) => {
+      arrange();
+      await create();
+      expect(text()).not.toContain(REASON);
+    });
+  });
+
   describe('token management refused on an open install', () => {
     const forbidden = (): HttpErrorResponse => new HttpErrorResponse({ status: 403 });
     const REMOTE = 'dialog.connect_assistant.open_install_remote';
@@ -491,6 +570,50 @@ describe('ConnectAssistantDialogComponent', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(listMcpTokens).toHaveBeenCalledTimes(1);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    describe('with an edition password to unlock', () => {
+      const LOCKED = 'dialog.connect_assistant.open_install_locked';
+      const unlockButton = (): HTMLButtonElement => query<HTMLButtonElement>('[data-testid="unlock"]')!;
+
+      beforeEach(async () => {
+        vi.useFakeTimers();
+        editionPassword = true;
+        listMcpTokens.mockReturnValueOnce(throwError(forbidden));
+        await create();
+        await flush();
+      });
+
+      it('names the unlock and offers it instead of sending the user to another machine', () => {
+        expect(query('[data-testid="management-refused"]')?.textContent).toContain(LOCKED);
+        expect(query('[data-testid="management-refused"]')?.textContent).not.toContain(REMOTE);
+        unlockButton().click();
+        expect(openDialog).toHaveBeenCalledExactlyOnceWith(EditionDialogComponent, expect.anything());
+      });
+
+      it('shows the form again once unlocked, focuses it and restarts a single poll', async () => {
+        fixture.autoDetectChanges(); // the focus runs after the next render, which has to include this view
+        unlockButton().click();
+        edition.set(true);
+        dialogClosed.next(true);
+        // Fake timers hold back the render the focus waits for, so step past it instead of waiting for stability.
+        await vi.advanceTimersByTimeAsync(50);
+        fixture.detectChanges();
+        expect(query('[data-testid="management-refused"]')).toBeNull();
+        expect(queryAll('[data-testid="token-row"]')).toHaveLength(1);
+        expect(document.activeElement).toBe(query('input[name="token-name"]'));
+        expect(listMcpTokens).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(TOKENS_POLL_MS);
+        expect(listMcpTokens).toHaveBeenCalledTimes(3);
+      });
+
+      it('keeps the explanation and asks the server nothing when the unlock is cancelled', async () => {
+        unlockButton().click();
+        dialogClosed.next(undefined);
+        await flush();
+        expect(query('[data-testid="management-refused"]')).not.toBeNull();
+        expect(listMcpTokens).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('explains a refused mint', async () => {

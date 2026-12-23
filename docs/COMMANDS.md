@@ -47,6 +47,7 @@ Supervisors should interpret the status together with the command that ran.
 | `python facet.py /path --force-since 2026-01-01` | Like `--force`, only for photos last scanned before the date |
 | `python facet.py /path --watch` | Re-scan when new photos appear, after 30 s of quiet (`--watch-debounce N`). Also lists the folders every 600 s for photos written on another machine (`--watch-poll N`, `0` = off). `pip install watchdog` to notice local changes at once |
 | `python facet.py /path --force-low-space` | Skip the free-space check before the scan |
+| `python facet.py /path --force-library-lock` | Run even though another job holds the library lock. Unsafe: two jobs writing at once can lose results |
 
 During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit. Every photo that still waits when a scan starts is left out of it and scanned later; this also holds for the first scan and its retries. A failed initial scan is retried the same way and keeps its initial flags, including `--force`.
 

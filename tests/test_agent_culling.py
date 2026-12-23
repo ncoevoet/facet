@@ -5,11 +5,12 @@ a unique capture-date window so ``date_from``/``date_to`` scope every call to th
 """
 
 import sqlite3
+import time
 
 import pytest
 
 from api.agent import nonce, tools_culling
-from tests.conftest import _TEST_DB_FILE, AGENT_DIR
+from tests.conftest import _TEST_DB_FILE, AGENT_DIR, wait_until
 
 PREFIX = AGENT_DIR + "cull/"
 DATE_FROM, DATE_TO = "1999:01:01 00:00:00", "1999:01:01 23:59:59"
@@ -910,52 +911,51 @@ class TestApplyRefusedWhenThePageReplanned:
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())
         assert first["shown_in_tab"]["applied"] is True
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert result["ok"], result
-        assert len(self.applied(r)) == 1
+        self.accepted(r, first["confirm"])
 
     def test_a_replanned_page_refuses_the_apply(self, rig):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())
         r.state["pin"] = "f" * 64
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert not result["ok"] and result["error"] == "confirmation_required"
-        assert "re-planned" in result["message"]
-        assert self.applied(r) == []
+        self.refused(r, first["confirm"])
+
+    def test_the_previewed_plan_shown_after_the_preview_lets_the_apply_through(self, rig):
+        r = rig
+        r.state["pin"] = "a" * 64
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        r.state["pin"] = first["data"]["plan_digest"]
+        self.accepted(r, first["confirm"])
+
+    def test_a_plan_opened_after_the_preview_and_replanned_refuses_the_apply(self, rig):
+        r = rig
+        assert r.state["pin"] is None
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        r.state["pin"] = "f" * 64
+        self.refused(r, first["confirm"])
 
     def test_an_unreachable_tab_lets_the_apply_through(self, rig):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())
         r.tab.reply = lambda call: {"ok": False, "error": "tab_error", "message": "gone"}
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert result["ok"], result
-        assert len(self.applied(r)) == 1
+        self.accepted(r, first["confirm"])
 
     def test_an_apply_without_tab_id_reads_the_tab_the_preview_targeted(self, rig, fake_tab):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args(tab_id="tab-1"))
         assert first["shown_in_tab"]["tab_id"] == "tab-1"
-        other = fake_tab(r.env, r.jwt, tab_id="tab-2", reply=lambda call: {
-            "ok": True, "data": {"route": "/culling", "culling": {"plan_digest": "e" * 64}}})
+        self.replanned(r, fake_tab)
         before = [c["tool"] for c in r.tab.calls].count("ui_get_context")
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert result["ok"], result
+        self.accepted(r, first["confirm"])
         assert [c["tool"] for c in r.tab.calls].count("ui_get_context") == before + 1
-        assert [c["tool"] for c in other.calls] == []
-        assert len(self.applied(r)) == 1
 
     def test_an_apply_reads_the_tab_the_plan_was_shown_in_when_the_preview_named_none(self, rig, fake_tab):
         r = rig
         first = r.env.call(r.token, "auto_cull", self.args())
         assert first["shown_in_tab"]["tab_id"] == "tab-1"
-        other = fake_tab(r.env, r.jwt, tab_id="tab-2", reply=lambda call: {
-            "ok": True, "data": {"route": "/culling", "culling": {"plan_digest": "e" * 64}}})
+        self.replanned(r, fake_tab)
         before = [c["tool"] for c in r.tab.calls].count("ui_get_context")
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
-        assert result["ok"], result
+        self.accepted(r, first["confirm"])
         assert [c["tool"] for c in r.tab.calls].count("ui_get_context") == before + 1
-        assert [c["tool"] for c in other.calls] == []
-        assert len(self.applied(r)) == 1
 
     def test_an_unshown_preview_records_the_tabs_existing_pin(self, rig):
         r = rig
@@ -963,9 +963,143 @@ class TestApplyRefusedWhenThePageReplanned:
         r.state["show"] = "unsaved_decisions"
         first = r.env.call(r.token, "auto_cull", self.args())
         assert first["shown_in_tab"] == {"applied": False, "reason": "unsaved_decisions"}
-        result = r.env.call(r.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        self.accepted(r, first["confirm"])
+
+    def test_an_unshown_preview_is_checked_in_the_tab_it_read(self, rig, fake_tab):
+        r = rig
+        first = r.env.call(r.token, "auto_cull", self.args(show=False))
+        fake_tab(r.env, r.jwt, tab_id="tab-2")
+        r.state["pin"] = "f" * 64
+        self.refused(r, first["confirm"])
+
+    def test_an_unshown_preview_is_checked_in_the_tab_it_named(self, rig, fake_tab):
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2")
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False, tab_id="tab-1"))
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"])
+
+    @staticmethod
+    def replanned(rig, fake_tab, **tab):
+        """A second tab whose /culling page shows a plan that is not the previewed one."""
+        return fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: {
+            "ok": True, "data": {"route": "/culling", "culling": {"plan_digest": "f" * 64}}}, **tab)
+
+    def refused(self, rig, confirm, **extra):
+        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=confirm, **extra))
+        assert not result["ok"] and result["error"] == "confirmation_required"
+        assert "re-planned" in result["message"] and self.applied(rig) == []
+
+    def accepted(self, rig, confirm, **extra):
+        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=confirm, **extra))
         assert result["ok"], result
-        assert len(self.applied(r)) == 1
+        assert len(self.applied(rig)) == 1
+
+    @pytest.mark.parametrize("show", [True, False])
+    def test_a_plan_replaced_after_a_reload_refuses_the_apply(self, rig, fake_tab, show):
+        """A page load gives the tab a new id, so the tab the preview used is gone."""
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=show))
+        rig.tab.stop()
+        self.replanned(rig, fake_tab)
+        self.refused(rig, first["confirm"])
+
+    def test_a_plan_replaced_in_the_tab_the_apply_names_refuses_it(self, rig, fake_tab):
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        self.replanned(rig, fake_tab, focused=False)
+        self.refused(rig, first["confirm"], tab_id="tab-2")
+
+    def test_a_plan_replaced_in_the_preview_tab_refuses_an_apply_that_names_another(self, rig, fake_tab):
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2")
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"], tab_id="tab-2")
+
+    def test_a_plan_replaced_in_the_focused_tab_refuses_the_apply_when_the_preview_tab_has_none(self, rig, fake_tab):
+        """The focused tab, not the newest: the last one opened shows the previewed plan and has no focus."""
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False, tab_id="tab-1"))
+        rig.tab.send_later({"type": "state", "route": "/culling", "focused": False})
+        wait_until(lambda: [t["focused"] for t in rig.env.call(rig.token, "status")["data"]["tabs"]] == [False])
+        self.replanned(rig, fake_tab)
+        fake_tab(rig.env, rig.jwt, tab_id="tab-3", focused=False, reply=lambda call: {"ok": True, "data": {
+            "route": "/culling", "culling": {"plan_digest": first["data"]["plan_digest"]}}})
+        self.refused(rig, first["confirm"])
+
+    @pytest.mark.parametrize("show", [True, False])
+    def test_a_plan_the_focused_tab_already_showed_at_the_preview_lets_the_apply_through(self, rig, fake_tab, show):
+        """Its older plan is no re-plan, also once the tab the preview used is gone."""
+        self.replanned(rig, fake_tab)
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=show, tab_id="tab-1"))
+        rig.tab.stop()
+        self.accepted(rig, first["confirm"])
+
+    def test_a_plan_another_tab_showed_at_the_preview_is_a_replan_in_the_preview_tab(self, rig, fake_tab):
+        self.replanned(rig, fake_tab)
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        rig.state["pin"] = "f" * 64
+        self.refused(rig, first["confirm"])
+
+    @pytest.mark.parametrize("named", [True, False])
+    def test_an_older_plan_in_a_tab_without_the_focus_at_the_preview_lets_the_apply_through(self, rig, fake_tab, named):
+        """The tab gets the focus, or the apply names it, only after the preview."""
+        rig.tab.send_later({"type": "state", "route": "/culling", "focused": True})
+        wait_until(lambda: rig.env.call(rig.token, "status")["data"]["tabs"][0]["focused"])
+        self.replanned(rig, fake_tab, focused=False)
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False))
+        rig.tab.stop()
+        self.accepted(rig, first["confirm"], **({"tab_id": "tab-2"} if named else {}))
+
+    def test_a_tab_opened_after_the_preview_with_a_plan_another_tab_showed_refuses_the_apply(self, rig, fake_tab):
+        other = self.replanned(rig, fake_tab)
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        other.stop()
+        rig.tab.stop()
+        fake_tab(rig.env, rig.jwt, tab_id="tab-3", reply=other.reply)
+        self.refused(rig, first["confirm"])
+
+    def test_a_tab_silent_at_the_preview_with_a_plan_another_tab_showed_refuses_the_apply(self, rig, fake_tab, monkeypatch):
+        monkeypatch.setattr(tools_culling, "SEEN_TIMEOUT_S", 0.2)
+        other = self.replanned(rig, fake_tab)
+        rig.tab.reply = lambda call: None
+        first = rig.env.call(rig.token, "auto_cull", self.args(show=False, tab_id="tab-2"))
+        rig.tab.reply = other.reply
+        self.refused(rig, first["confirm"], tab_id="tab-1")
+
+    def test_silent_tabs_are_asked_at_the_same_time(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        asked = {}
+
+        def silent(tab_id):
+            def reply(call):
+                asked[tab_id] = time.monotonic()
+            return reply
+        rig.tab.reply = silent("tab-1")
+        for tab_id in ("tab-2", "tab-3"):
+            fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=silent(tab_id))
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 2)
+        result = rig.env.call(rig.token, "auto_cull",
+                              self.args(dry_run=False, confirm=first["confirm"], tab_id="tab-2"))
+        assert result["ok"], result
+        assert sorted(asked) == ["tab-1", "tab-2", "tab-3"]
+        assert max(asked.values()) - min(asked.values()) < 2, "one tab was asked after another's timeout"
+
+    def test_a_silent_tab_holds_a_preview_up_for_the_short_wait_only(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: None)
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 10)
+        monkeypatch.setattr(tools_culling, "SEEN_TIMEOUT_S", 0.2)
+        started = time.monotonic()
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        assert first["confirm"] and time.monotonic() - started < 10
+
+    def test_a_silent_focused_tab_does_not_hold_up_an_apply_the_preview_tab_answers(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        first = rig.env.call(rig.token, "auto_cull", self.args(tab_id="tab-1"))
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=lambda call: None)
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 10)
+        started = time.monotonic()
+        result = rig.env.call(rig.token, "auto_cull", self.args(dry_run=False, confirm=first["confirm"]))
+        assert result["ok"], result
+        assert time.monotonic() - started < 10
 
     def test_an_unshown_preview_is_refused_once_the_pin_moved(self, rig):
         r = rig

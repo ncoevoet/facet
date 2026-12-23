@@ -13,7 +13,7 @@ rendimiento. Elige la que te encaje.
 | | Docker | Sin Docker |
 |---|---|---|
 | Instalación | Un comando: todo viene en la imagen | `install.sh` (Linux, macOS), la app para macOS o el instalador de Windows crea un entorno Python en la máquina |
-| Actualización | Descargar la imagen nueva | Actualizar el código y volver a ejecutar `install.sh`, o instalar la nueva app para macOS o el nuevo instalador de Windows |
+| [Actualización](#actualizar) | Descargar la imagen nueva | Actualizar el código y volver a ejecutar `install.sh`, o instalar la nueva app para macOS o el nuevo instalador de Windows |
 | Rendimiento | Un contenedor se sitúa entre Facet y tus archivos y tu tarjeta gráfica; en Windows funciona dentro de WSL2 | Facet usa directamente la tarjeta gráfica y los archivos de la máquina |
 
 | Tu situación | Ve a |
@@ -30,7 +30,7 @@ cambiarlo más tarde.
 
 | Tu hardware | Perfil | Qué obtienes |
 |---------------|---------|--------------|
-| Sin tarjeta gráfica | `legacy` | Todo funciona, solo que más despacio. |
+| Sin tarjeta gráfica | `legacy` | La puntuación, las caras, el descarte y la búsqueda funcionan, solo que más despacio. Las leyendas escritas, las críticas y los tags de un modelo de visión necesitan `12gb` o más, o un [servidor remoto](CONFIGURATION.md#backend-vlm). |
 | Tarjeta NVIDIA, 6–11,5 GB | `8gb` | Los modelos de `legacy`, ejecutados en la tarjeta gráfica. |
 | Tarjeta NVIDIA, 11,5–14 GB | `12gb` | Los mismos modelos que `16gb`, ejecutados en más pases. |
 | Tarjeta NVIDIA, 14–20 GB | `16gb` | La puntuación más potente, además de etiquetas y leyendas con IA. |
@@ -160,7 +160,7 @@ Añade estas claves a su bloque `viewer`, junto al `edition_password` que ya con
 
 Usa la ruta dentro del contenedor (`/data/photos`), no la del host. Ejecuta
 `docker compose restart facet` (el visor lee el archivo solo al arrancar) y desbloquea la edición en el menú de usuario con la
-contraseña de edición. Entonces aparece **Escanea fotos para empezar** en la galería vacía.
+contraseña de edición (`docker compose logs facet` muestra la que se imprimió en el primer arranque). Entonces aparece **Escanea fotos para empezar** en la galería vacía.
 Consulta [Activador de escaneo](VIEWER.md#activador-de-escaneo).
 
 ## Instalar sin Docker
@@ -318,6 +318,43 @@ rechazan un prefijo antiguo y uno nuevo cuando uno está dentro del otro (por ej
 `D:\Photos` a `D:\Photos\new`); pasa por un prefijo temporal.
 
 Docker también funciona en Windows; para una tarjeta NVIDIA, sigue la [guía de WSL2](DEPLOYMENT.md#windows-wsl2-con-una-gpu-nvidia).
+
+## Actualizar
+
+Haz antes una copia de la biblioteca. Una versión nueva puede cambiar su formato, y un Facet más
+antiguo quizá no pueda leerla después. Deja que termine cualquier escaneo en curso.
+
+**Docker**, en la carpeta `facet`:
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # copia la biblioteca
+git pull                                                         # nuevos archivos compose
+docker compose pull                                              # nueva imagen
+docker compose up -d                                             # reinicia con ella
+```
+
+- ¿Lo iniciaste con una lista de `-f`? Da la misma lista a cada comando, o [defínela una vez en `.env`](#más-carpetas-de-fotos-y-anulaciones-locales).
+- ¿`git pull` se niega porque editaste un archivo compose, por ejemplo su línea `image:`? Ejecuta
+  `git stash`, luego `git pull` y luego `git stash pop`.
+
+**Linux o macOS, desde un clon.** Detén el visor y después:
+
+```bash
+venv/bin/python database.py --backup   # copia la biblioteca
+git pull
+bash install.sh                        # nuevos paquetes y galería
+venv/bin/python viewer.py              # inicia la galería
+```
+
+**App para macOS.** Elige **Actualizar a Facet …** en su menú ([detalles](#app-para-macos)). Para tener una copia, cierra
+Facet y duplica antes su carpeta `library`.
+
+**Windows.** Cierra Facet, copia su carpeta `data` y ejecuta el nuevo instalador sobre el anterior
+([detalles](#windows)).
+
+La copia se escribe junto a la biblioteca como `photo_scores_pro.db.backup-<time>`; se conservan las
+tres últimas. El primer arranque de una versión nueva puede tardar unos minutos en una biblioteca
+grande mientras la convierte: consulta [Actualizar desde la 1.33 o anterior](DEPLOYMENT.md#actualizar-desde-la-133-o-anterior).
 
 ## Primera ejecución: qué esperar
 

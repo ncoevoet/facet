@@ -10,23 +10,7 @@ exportar — y enlaza a los detalles de cada uno.
 
 ## Antes de empezar
 
-### 1. Define una contraseña de edición
-
-Una instalación nueva es de **solo lectura**. Para editar (valoraciones, descarte, caras, álbumes, tags, escaneo),
-define `viewer.edition_password` en `scoring_config.json` y reinicia el visor (la configuración no se recarga en caliente).
-
-Con el `docker-compose.yml` incluido, la imagen genera una contraseña en el primer arranque
-y la muestra una sola vez:
-
-```bash
-docker compose logs facet
-```
-
-Después inicia sesión como editor desde la galería. Detalles: [Modo de un solo usuario](VIEWER.md#modo-de-un-solo-usuario-predeterminado) y [Ajustes de Docker que puedes cambiar](INSTALLATION.md#ajustes-de-docker-que-puedes-cambiar).
-
-![Inicio de sesión de edición](../screenshots/getting-started-edition-login.jpg)
-
-### 2. Elige una forma de instalar
+### 1. Elige una forma de instalar
 
 Docker es la ruta más corta en Windows, macOS y Linux; una instalación nativa es para quien
 prefiere no usar contenedores. [¿Qué instalación me conviene?](INSTALLATION.md#qué-instalación-me-conviene)
@@ -41,18 +25,36 @@ Dos cosas hacen tropezar a la gente con los contenedores:
 - **Las rutas son las del contenedor, no las del host.** Escaneas `/data/photos`, no
   `~/Pictures`. Consulta [Semántica de rutas en contenedores](DEPLOYMENT.md#semántica-de-rutas-en-contenedores).
 
-### 3. ¿Sin GPU? No hay problema
+### 2. ¿Sin GPU? Casi todo funciona
 
-Todo funciona con el perfil de CPU `legacy`, solo que más lento. Consulta
-[Sin tarjeta gráfica](INSTALLATION.md#sin-tarjeta-gráfica) y
+Con el perfil de CPU `legacy` funcionan la puntuación, las caras, el descarte, los álbumes, los tags y la búsqueda, solo que más lento.
+Tres cosas necesitan una tarjeta gráfica de 12 GB o más, o un
+[servidor remoto](CONFIGURATION.md#backend-vlm): las leyendas escritas, las críticas escritas y los tags
+elegidos por un modelo de visión. Consulta [Sin tarjeta gráfica](INSTALLATION.md#sin-tarjeta-gráfica) y
 [¿Qué perfil se ajusta a mi hardware?](INSTALLATION.md#qué-perfil-se-ajusta-a-mi-hardware).
 
-### 4. Cuida la memoria
+### 3. Cuida la memoria
 
 Un contenedor con límite de memoria puede ser terminado a mitad de un escaneo con los perfiles
 más grandes. Revisa
 [Límites de memoria del contenedor](DEPLOYMENT.md#límites-de-memoria-del-contenedor) antes de limitar uno; en
 un Mac consulta [Memoria en un Mac](INSTALLATION.md#memoria-en-un-mac).
+
+### 4. Define una contraseña de edición
+
+Una instalación nueva es de **solo lectura**. Para editar (valoraciones, descarte, caras, álbumes, tags, escaneo),
+define `viewer.edition_password` en `scoring_config.json` y reinicia el visor (la configuración no se recarga en caliente).
+
+Con el `docker-compose.yml` incluido, la imagen genera una contraseña en el primer arranque
+y la muestra una sola vez:
+
+```bash
+docker compose logs facet
+```
+
+Después inicia sesión como editor desde la galería. Detalles: [Modo de un solo usuario](VIEWER.md#modo-de-un-solo-usuario-predeterminado) y [Ajustes de Docker que puedes cambiar](INSTALLATION.md#ajustes-de-docker-que-puedes-cambiar).
+
+![Inicio de sesión de edición](../screenshots/getting-started-edition-login.jpg)
 
 ## El flujo de trabajo
 

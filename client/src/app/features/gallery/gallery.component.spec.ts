@@ -37,6 +37,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AlbumService } from '../../core/services/album.service';
 import { NOTICE_DISMISSALS_KEY } from './notice-dismiss.util';
 import { ComparisonSessionService } from './comparison-session.service';
+import { FOCUS_AFTER_UNLOCK } from './first-scan-hint.component';
 import { GalleryComponent } from './gallery.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { SlideshowComponent } from './slideshow.component';
@@ -269,7 +270,7 @@ describe('GalleryComponent', () => {
       hasFeature: vi.fn(() => false),
       isMultiUser: vi.fn(() => false),
       isSuperadmin: vi.fn(() => false),
-      editionPasswordRequired: vi.fn(() => false),
+      canUnlockEdition: vi.fn(() => false),
       loginPasswordRequired: vi.fn(() => false),
     };
 
@@ -5749,6 +5750,40 @@ describe('GalleryComponent', () => {
 
     it('withholds the get-started button when scanning is not allowed', () => {
       expect(getStarted(render(false, []).f)).toHaveLength(0);
+    });
+
+    describe('the hint on an empty library this page cannot scan', () => {
+      const hint = (f: ComponentFixture<GalleryComponent>): Element | null => f.nativeElement.querySelector('app-first-scan-hint');
+
+      it('says how to run the first scan', () => {
+        expect(hint(render(false, []).f)).not.toBeNull();
+      });
+
+      it('gives way to the get-started button when scanning is allowed', () => {
+        const { f } = render(true, []);
+        expect(hint(f)).toBeNull();
+        // Focus lands here when the unlock window that removed the hint closes.
+        expect(f.nativeElement.querySelector(FOCUS_AFTER_UNLOCK)).toBe(getStarted(f)[0]);
+      });
+
+      it.each<[string, () => void]>([
+        ['an active filter', () => mockStore.activeFilterCount.set(1)],
+        ['a pinned selection', () => mockStore.pinnedPaths.set(['/a.jpg'])],
+        ['photos hidden by the display toggles', () => mockStore.hiddenSummary.set({ total: 2, blinks: 0, bursts: 2, duplicates: 0, brackets: 0, panoramas: 0 })],
+        ['an album', () => mockStore.filters.set({ ...mockStore.filters(), album_id: '7' })],
+        ['a similar-photos listing', () => mockStore.filters.set({ ...mockStore.filters(), similar_to: '/a.jpg' })],
+        ['a semantic search', () => mockStore.filters.set({ ...mockStore.filters(), semanticQuery: 'beach' })],
+        ['a folder', () => mockStore.filters.set({ ...mockStore.filters(), path_prefix: '/photos/2026' })],
+        ['an install with accounts', () => { mockAuth['isMultiUser'] = vi.fn(() => true); }],
+      ])('stays away from an empty listing with %s', (_label, arrange) => {
+        const { f } = render(false, []);
+        expect(hint(f)).not.toBeNull();
+        arrange();
+        f.destroy();
+        fixture = TestBed.createComponent(GalleryComponent);
+        fixture.detectChanges();
+        expect(hint(fixture)).toBeNull();
+      });
     });
 
     it('reloads the counts and the photos when the launcher reports a completed scan', async () => {
