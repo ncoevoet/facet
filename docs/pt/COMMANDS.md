@@ -68,7 +68,7 @@ O Facet registra cada escaneamento (estado, modo, diretórios, contadores) e cad
 
 ### Modos de Processamento
 
-**Multi-passo (padrão):** detecta a VRAM e carrega os modelos um de cada vez. Cada passo carrega o seu modelo, processa todas as fotos e então o baixa, de modo que os modelos de alta qualidade rodam mesmo com pouca VRAM.
+**Multi-passo (padrão):** detecta a VRAM e carrega os modelos um de cada vez. Cada passo carrega o seu modelo, processa todas as fotos e então o baixa, de modo que os modelos de alta qualidade rodam mesmo com pouca VRAM. Numa GPU CUDA com memória livre suficiente, modelos pequenos como o InsightFace ficam carregados entre blocos (`keep_loaded`, veja [CONFIGURATION.md](CONFIGURATION.md)).
 
 **Passo único (`--single-pass`):** carrega todos os modelos de uma vez. Mais rápido, mas exige mais VRAM.
 

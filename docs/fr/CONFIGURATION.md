@@ -504,6 +504,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -513,6 +514,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -522,6 +524,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -585,6 +588,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
 | `ram_cache_reserve_gb` | `4.0` (optionnel, absent du fichier livré) | RAM (Go) à laisser libre à côté d'un modèle en cache sous `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | Modèles PyIQA à exécuter pour ce profil (les quatre profils exécutent l’ensemble complet) |
 | `profiles.*.saliency_enabled` | `true` (tous les profils) | Exécuter la saillance du sujet BiRefNet pour ce profil |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb) ; absent dans legacy et 24gb | Petits modèles qui restent sur une carte CUDA entre les blocs ; `[]` le désactive (voir les notes) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | Modèle d'embedding SigLIP 2 NaFlex (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) ou `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Dimensions de l'embedding (1152 pour SigLIP 2) |
@@ -608,6 +612,7 @@ Sélectionne les modèles utilisés selon le profil VRAM.
 
 Remarques :
 - **`ram_cache_reserve_gb` :** un modèle n'est conservé que tant que la RAM libre dépasse sa taille plus cette réserve. Sur un GPU CUDA, cette taille est celle des poids qu'il occupait sur la carte ; sur CPU et Apple MPS, c'est la RAM dont le modèle a besoin pour y tourner. Q-ReAlign est conservé sur un GPU CUDA ; sur CPU et MPS, seulement en mode de licence commercial. `"always"` saute la vérification ; `"never"` ne met rien en cache. Ce doit être un nombre >= 0, sinon le scan s'arrête au démarrage. Sous pression mémoire, le cache libère d'abord le modèle nécessaire le plus tard dans le futur (voir [Fonctionnement du multi-pass](#fonctionnement-du-multi-pass)).
+- **`keep_loaded` :** CUDA uniquement. Ces modèles restent sur la carte entre les blocs au lieu d'être chargés pour chacun. Seuls des modèles de la dernière passe peuvent rester : `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. Le premier bloc charge tout comme d'habitude et montre ce dont chaque passe a besoin. Les modèles ne restent que tant que chaque passe laisse libre à côté d'eux un dixième de la carte, au moins 1,5 Gio, et au départ un seizième de la carte en plus. `nvidia-smi` est interrogé après chaque passe : la mémoire utilisée par d'autres programmes compte donc. S'il manque de la place, si `nvidia-smi` ne répond pas, après toute erreur de mémoire insuffisante ou si un modèle ne se charge pas, ils sont déchargés et chaque bloc recharge ses modèles pour le reste du scan ; le journal en donne la raison une fois. Les cartes de moins de 7 Go, le CPU et Apple MPS ne gardent jamais ainsi un modèle sur la carte. Une étape qui manque de mémoire à côté d'eux recommence sans eux. Les scores sont les mêmes dans les deux cas.
 - **Seuils de tag et de recherche :** `tag_threshold_percent` contrôle le tagging (scan, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` est la valeur par défaut du curseur de recherche 0-50 % de la galerie (`search_threshold_default` dans `/api/config`). La valeur SigLIP par défaut `5` privilégie le rappel : sur un échantillon de 34 photos, elle a gardé les 21 vraies correspondances et laissé passer 3 non-correspondances sur 13.
 
 **Recherche sémantique et bibliothèque embarquée sous un profil différent :** `GET /api/search` choisit l'encodeur de texte et son `search_threshold_percent` parmi `clip` / `clip_legacy` selon la dimension d'embedding *stockée*, pas selon le `vram_profile` actif. Une bibliothèque embarquée avec CLIP en 768 dimensions et parcourue sur une machine 16gb cherche donc avec `clip_legacy`. Si la dimension stockée ne correspond à aucun des deux blocs, le bloc du profil actif est utilisé.
@@ -774,7 +779,7 @@ Sur `12gb`/`16gb`/`24gb` (esthétique TOPIQ), `single-pass` journalise un averti
 Au lieu de charger tous les modèles en même temps, le multi-pass :
 
 1. Charge les images par blocs en RAM (`ram_chunk_size` par défaut : 32)
-2. Pour chaque bloc, exécute les modèles séquentiellement : charger le modèle → traiter le bloc → décharger le modèle
+2. Pour chaque bloc, exécute les modèles séquentiellement : charger le modèle → traiter le bloc → décharger le modèle (sur un GPU CUDA avec assez de mémoire libre, les modèles de `keep_loaded` restent chargés)
 3. Combine les résultats dans une passe d'agrégation finale
 
 Chaque image est décodée une fois par bloc et partagée par toutes les passes. Les passes sont regroupées pour tenir dans la VRAM disponible, de sorte que les VLM plus gros s'exécutent même sur de petites cartes.
@@ -783,6 +788,7 @@ Chaque image est décodée une fois par bloc et partagée par toutes les passes.
 - Une erreur de composition ne fait échouer que cette photo. Elle est enregistrée dans `scan_failures` à l'étape `composition` ; réessayez avec `--retry-failed`.
 - Sur un GPU CUDA, un bloc est décodé pendant le chargement des modèles suivants, lorsque la mémoire libre de l'hôte le permet et que `keep_in_ram` n'est pas `"never"`. Sinon (et toujours sur CPU et Apple MPS), il est décodé d'abord. Les résultats sont identiques dans les deux cas. Une fois un chunk décodé, le worker décode aussi les premières photos du suivant pendant que les modèles de celui-ci tournent, autant que la mémoire libre, la marge de commit Windows et le seuil de croissance le permettent (aucune pour le premier chunk, avec l'auto-ajustement actif après un chunk plus court que l'intervalle du moniteur mémoire, avec `keep_in_ram: "never"` ou quand le cache RAM ne pourrait pas garder les modèles du chunk) ; voir [COMMANDS.md](COMMANDS.md).
 - Lorsque la mémoire manque avant un bloc, le cache RAM libère d'abord le modèle nécessaire le plus tard dans le futur, et garde `ram_cache_reserve_gb` libre.
+- Sur un GPU CUDA, les étiqueteurs Qwen3-VL et Qwen3.5 et la saillance du sujet préparent le lot de photos suivant dans un thread en arrière-plan pendant que le GPU traite le lot en cours, avec au plus 512 Mio de RAM au-delà de `ram_cache_reserve_gb`. Un lot contenant une très grande photo (à partir d'environ 77 MP) n'est pas préparé à l'avance. S'il reste moins de RAM, après une erreur de mémoire insuffisante ou si un modèle ne peut pas être chargé, le reste du scan prépare un seul lot à la fois. Le CPU, Apple MPS et `keep_in_ram: "never"` procèdent toujours ainsi. Les résultats sont identiques dans les deux cas.
 - Le résumé du scan indique `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` et `Decode wall`.
 
 ### Comportement de l'auto-réglage

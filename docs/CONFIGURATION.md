@@ -505,6 +505,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -514,6 +515,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -523,6 +525,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -586,6 +589,7 @@ Selects which models are used per VRAM profile.
 | `ram_cache_reserve_gb` | `4.0` (optional, not in the shipped file) | RAM (GB) to leave free beside a cached model under `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | PyIQA models to run for this profile (all four profiles run the full set) |
 | `profiles.*.saliency_enabled` | `true` (all profiles) | Run BiRefNet subject saliency for this profile |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); absent in legacy and 24gb | Small models that stay on a CUDA card between chunks; `[]` switches it off (see the notes) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex embedding model (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) or `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Embedding dimensions (1152 for SigLIP 2) |
@@ -609,6 +613,7 @@ Selects which models are used per VRAM profile.
 
 Notes:
 - **`ram_cache_reserve_gb`:** a model is kept only while free RAM exceeds its size plus this reserve. On a CUDA GPU that size is the weights it held on the card; on CPU and Apple MPS it is the RAM the model needs to run there. Q-ReAlign is kept on a CUDA GPU; on CPU and MPS only in commercial licensing mode. `"always"` skips the check; `"never"` caches nothing. It must be a number >= 0, or the scan stops at startup. Under memory pressure the cache releases the model needed farthest in the future first (see [How Multi-Pass Works](#how-multi-pass-works)).
+- **`keep_loaded`:** CUDA only. These models stay on the card between chunks instead of being loaded for each one. Only models of the last pass can stay: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. The first chunk loads everything as usual and shows what each pass needs. The models stay only while every pass leaves a tenth of the card free beside them, at least 1.5 GiB, and a sixteenth of the card more to begin with. `nvidia-smi` is asked after every pass, so memory used by other programs counts. With too little room, without an answer from `nvidia-smi`, after any out-of-memory error or when a model does not load, they are unloaded and every chunk loads its models again for the rest of the scan; the log says why, once. Cards under 7 GB, the CPU and Apple MPS never keep a model on the card this way. A step that runs out of memory beside them starts again without them. Scores are the same either way.
 - **Tag vs search thresholds:** `tag_threshold_percent` gates tagging (scan, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` is the default of the gallery's 0-50% search slider (`search_threshold_default` in `/api/config`). The SigLIP default `5` favours recall: on a 34-photo sample it kept all 21 true matches and let 3 of 13 non-matches through.
 
 **Semantic search and a library embedded under a different profile:** `GET /api/search` picks the text encoder and its `search_threshold_percent` from whichever of `clip` / `clip_legacy` matches the *stored* embedding dimension, not the active `vram_profile`. A library embedded with 768-dim CLIP and browsed on a 16gb box therefore searches with `clip_legacy`. If the stored dimension matches neither block, the active profile's block is used.
@@ -775,7 +780,7 @@ On `12gb`/`16gb`/`24gb` (TOPIQ aesthetic), `single-pass` logs a warning and runs
 Instead of loading all models at once, multi-pass:
 
 1. Loads images in RAM chunks (default `ram_chunk_size`: 32)
-2. For each chunk, runs models sequentially: load model → process chunk → unload model
+2. For each chunk, runs models sequentially: load model → process chunk → unload model (on a CUDA GPU with enough free memory, the models in [`keep_loaded`](#models) stay loaded)
 3. Combines results in a final aggregation pass
 
 Each image is decoded once per chunk and shared by all passes. Passes are grouped to fit the available VRAM, so the larger VLMs run even on small cards.
@@ -784,6 +789,7 @@ Each image is decoded once per chunk and shared by all passes. Passes are groupe
 - A composition error fails only that photo. It is recorded in `scan_failures` under stage `composition`; retry with `--retry-failed`.
 - On a CUDA GPU, a chunk is decoded while the next models load, when free host memory allows and `keep_in_ram` is not `"never"`. Otherwise (and always on CPU and Apple MPS) it is decoded first. Results are identical either way. Once a chunk is decoded, the worker also decodes the first photos of the next chunk while this chunk's models run, as many as free memory, Windows commit headroom and the growth threshold allow (none for the first chunk, with auto-tuning on after a chunk shorter than the memory-monitor interval, with `keep_in_ram: "never"`, or when the RAM cache could not keep the chunk's models); see [COMMANDS.md](COMMANDS.md).
 - When memory runs short before a chunk, the RAM cache releases the model needed farthest in the future first, and keeps `ram_cache_reserve_gb` free.
+- On a CUDA GPU, the Qwen3-VL and Qwen3.5 taggers and subject saliency prepare the next batch of photos on a background thread while the GPU works on the current one, with at most 512 MiB of RAM beyond `ram_cache_reserve_gb`. A batch with a very large photo (about 77 MP or more) is not prepared ahead. When less RAM is free, after an out-of-memory error, or when a model fails to load, the rest of the scan prepares one batch at a time. CPU, Apple MPS and `keep_in_ram: "never"` always do. Results are identical either way.
 - The scan summary reports `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` and `Decode wall`.
 
 ### Auto-Tuning Behavior

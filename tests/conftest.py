@@ -1045,6 +1045,16 @@ def added_region(args):
     return json.loads(addition.split('=', 1)[1])
 
 
+@pytest.fixture()
+def ooms(monkeypatch):
+    """PyTorch's count of CUDA out-of-memory errors: append to raise it by one."""
+    import torch
+    errors = []
+    monkeypatch.setattr(torch.cuda, 'device_count', lambda: 1)
+    monkeypatch.setattr(torch.cuda, 'memory_stats', lambda gpu: {'num_ooms': len(errors)})
+    return errors
+
+
 @pytest.fixture(autouse=True)
 def _isolated_warm_model_ledger(tmp_path, monkeypatch):
     """Keep ModelManager's warm-model ledger out of the checkout's pretrained_models/."""

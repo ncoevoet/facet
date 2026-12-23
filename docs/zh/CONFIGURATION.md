@@ -503,6 +503,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "clip",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["insightface"],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -512,6 +513,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -521,6 +523,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-2b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {
@@ -584,6 +587,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `ram_cache_reserve_gb` | `4.0`（可选，随附文件中没有） | 在 `"auto"` 下，缓存一个模型时要为主机留出的可用内存（GB） |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | 本配置档要运行的 PyIQA 模型（四个配置档都运行完整集合） |
 | `profiles.*.saliency_enabled` | `true`（所有配置档） | 本配置档是否运行 BiRefNet 主体显著性 |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb），`["insightface"]`（8gb）；legacy 和 24gb 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex 嵌入模型（12gb/16gb/24gb） |
 | `clip.backend` | `"transformers"` | `"transformers"`（SigLIP 2 NaFlex）或 `"open_clip"`（旧版） |
 | `clip.embedding_dim` | `1152` | 嵌入维度（SigLIP 2 为 1152） |
@@ -607,6 +611,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 
 说明：
 - **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。在 CUDA GPU 上，该大小是模型在显卡上占用的权重大小；在 CPU 和 Apple MPS 上，则是模型在那里运行所需的内存。Q-ReAlign 在 CUDA GPU 上会保留；在 CPU 和 MPS 上仅在商业许可模式下保留。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
+- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。如果某一步在这些模型旁边运行时内存或显存不足，会在卸载它们后重新运行。两种方式的评分相同。
 - **标签阈值与搜索阈值：** `tag_threshold_percent` 控制打标签（扫描、`--recompute-tags`、`tag_existing.py`）。`search_threshold_percent` 是照片库 0-50% 搜索滑块的默认值（`/api/config` 中的 `search_threshold_default`）。SigLIP 的默认值 `5` 偏向召回：在 34 张照片的样本上，它保留了全部 21 个真实匹配，同时放过了 13 个非匹配中的 3 个。
 
 **语义搜索与在不同配置档下建立索引的照片库：** `GET /api/search` 会根据与*已存储*嵌入维度匹配的 `clip` / `clip_legacy` 来选择文本编码器及其 `search_threshold_percent`，而不是当前生效的 `vram_profile`。因此，用 768 维 CLIP 建立索引、却在 16gb 机器上浏览的照片库，会使用 `clip_legacy` 搜索。如果已存储的维度与两个配置块都不匹配，则使用当前生效配置档的配置块。
@@ -773,7 +778,7 @@ GPU 批处理与多遍模式的设置。
 多遍模式不是一次加载全部模型，而是：
 
 1. 按内存分块加载图片（`ram_chunk_size` 默认为 32）
-2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型
+2. 对每个分块顺序运行各模型：加载模型 → 处理分块 → 卸载模型（在有足够空闲显存的 CUDA GPU 上，`keep_loaded` 中的模型保持加载）
 3. 在最后的聚合遍次中合并结果
 
 每张图片在每个分块中只解码一次并由所有遍次共享。各遍次会按可用显存分组，因此较大的 VLM 即使在小显存的显卡上也能运行。
@@ -782,6 +787,7 @@ GPU 批处理与多遍模式的设置。
 - 构图出错只会让那一张照片失败。它会以 `composition` 阶段记入 `scan_failures`；用 `--retry-failed` 重试。
 - 在 CUDA GPU 上，当主机可用内存允许且 `keep_in_ram` 不是 `"never"` 时，一个分块会在下一批模型加载期间解码。否则（在 CPU 和 Apple MPS 上则总是如此）先解码。两种方式的结果完全相同。 chunk 解码完成后，worker 还会在该 chunk 的模型运行期间解码下一个 chunk 的前几张照片，数量取决于可用内存、Windows commit 余量和增长阈值（第一个 chunk、启用自动调整时短于内存监视器的间隔的 chunk 之后，或 `keep_in_ram: "never"`，或 RAM 缓存无法保留该 chunk 的模型时为零）；参见 [COMMANDS.md](COMMANDS.md)。
 - 在某个分块之前内存不足时，内存缓存会先释放最晚才会再用到的模型，并保持 `ram_cache_reserve_gb` 的空闲量。
+- 在 CUDA GPU 上，Qwen3-VL 和 Qwen3.5 标注器以及主体显著性会在 GPU 处理当前批次时，用后台线程准备下一批照片，在 `ram_cache_reserve_gb` 之外最多使用 512 MiB 内存。包含超大照片（约 7700 万像素及以上）的批次不会提前准备。可用内存不足时，或在发生内存不足错误、模型无法加载之后，本次扫描的其余部分每次只准备一个批次。CPU、Apple MPS 和 `keep_in_ram: "never"` 始终如此。两种方式的结果完全相同。
 - 扫描摘要会报告 `Plane rebuilds`、`I/O wait (scan thread blocked on decode)` 和 `Decode wall`。
 
 ### 自动调优行为

@@ -3280,6 +3280,9 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "insightface"
+        ],
         "description": "CLIP-MLP aesthetic + SAMP-Net composition + CLIP tagging + TOPIQ IAA/NR-Face/LIQE + BiRefNet saliency (6-11.5GB VRAM)"
       },
       "12gb": {
@@ -3293,6 +3296,10 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
         "description": "Same models as 16gb (TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging), planned as 3 passes by default for 11.5-14GB VRAM"
       },
       "16gb": {
@@ -3306,6 +3313,10 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-2B tagging (~14GB VRAM)"
       },
       "24gb": {

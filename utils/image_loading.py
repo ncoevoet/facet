@@ -29,6 +29,7 @@ from config.scoring_config import (
 )
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil
 from utils.image_transforms import generate_photo_thumbnail
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.image_loading")
 
@@ -723,6 +724,7 @@ def _decode_pq_native(photo, settings):
                 _exif_with_neutral_orientation(exif) if _pillow_heif_transposes() else exif)
         return native_img
     except Exception as ex:
+        note_error(ex)
         logger.debug("Native-depth PQ decode failed for %s, falling back to 8-bit: %s",
                      os.path.basename(str(photo)), ex)
         return None
@@ -1039,6 +1041,7 @@ def extract_raw_preview(photo_path, min_long_edge=0, min_sensor_ratio=0.0, draft
         with rawpy.imread(str(photo_path)) as raw:
             read = _read_embedded_preview(raw, draft_edge)
     except Exception as ex:
+        note_error(ex)
         logger.debug("No usable embedded preview in %s: %s", os.path.basename(photo_path), ex)
         return None
     return _gate_preview(*read, min_long_edge, min_sensor_ratio)
@@ -1153,6 +1156,7 @@ def _preview_from_open_raw(raw, min_long_edge=0, min_sensor_ratio=0.0):
     try:
         read = _read_embedded_preview(raw)
     except Exception as ex:
+        note_error(ex)
         logger.debug("No usable embedded preview: %s", ex)
         return None
     return _gate_preview(*read, min_long_edge, min_sensor_ratio)
@@ -1176,6 +1180,7 @@ def _exiftool_preview_candidates(exe, photo_path):
         logger.debug("exiftool preview listing timed out for %s", os.path.basename(photo_path))
         return [], None
     except OSError as ex:
+        note_error(ex)
         logger.debug("exiftool preview listing failed for %s: %s", os.path.basename(photo_path), ex)
         return [], None
 
@@ -1275,6 +1280,7 @@ def extract_exiftool_preview(photo_path):
                              group_tag, os.path.basename(str(photo_path)))
                 continue
             except OSError as ex:
+                note_error(ex)
                 logger.debug("exiftool -b failed extracting %s from %s: %s",
                              group_tag, os.path.basename(str(photo_path)), ex)
                 continue
@@ -1288,6 +1294,7 @@ def extract_exiftool_preview(photo_path):
                 # Pillow in this venv cannot decode JPEG XL previews, which
                 # some cameras embed, so falling through to a smaller
                 # candidate matters.
+                note_error(ex)
                 logger.debug("exiftool preview %s for %s did not decode: %s",
                              group_tag, os.path.basename(str(photo_path)), ex)
                 continue
@@ -1298,6 +1305,7 @@ def extract_exiftool_preview(photo_path):
             return preview if preview.mode == 'RGB' else preview.convert('RGB')
         return None
     except Exception as ex:
+        note_error(ex)
         logger.debug("exiftool preview fallback failed for %s: %s",
                      os.path.basename(str(photo_path)), ex)
         return None
@@ -1361,6 +1369,7 @@ def extract_dng_jxl_preview(photo_path):
         preview = _upright_exiftool_preview(preview, orientation)
         return preview if preview.mode == 'RGB' else preview.convert('RGB')
     except Exception as ex:
+        note_error(ex)
         logger.debug("DNG JPEG XL preview fallback failed for %s: %s",
                      os.path.basename(str(photo_path)), ex)
         return None
@@ -1550,6 +1559,7 @@ def _decode_raw(photo, use_thumbnail, started_event=None, decode_budget='library
                         try:
                             thumbnail, thumb_seconds = _thumbnail_from_open_raw(raw)
                         except Exception as ex:
+                            note_error(ex)
                             logger.warning("Thumbnail from embedded preview failed for %s: %s",
                                          os.path.basename(str(photo)), ex)
                     pil_img = Image.fromarray(raw.postprocess(**raw_postprocess_kwargs(bright=bright)))
@@ -1753,6 +1763,7 @@ def load_image_from_path(photo_path, use_thumbnail=False):
     except RuntimeError:
         raise
     except Exception as e:
+        note_error(e)
         logger.error("Error loading image %s: %s", photo_path, e)
         return None, None
 
@@ -1790,6 +1801,7 @@ def load_image_and_thumbnail(photo_path):
     except RuntimeError:
         raise
     except Exception as e:
+        note_error(e)
         logger.error("Error loading image %s: %s", photo_path, e)
         return failed
 

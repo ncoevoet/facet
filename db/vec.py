@@ -197,6 +197,8 @@ def sync_vec_batch(conn, records):
             records
         )
     except Exception as e:
+        from utils.prepare_ahead import note_error  # not at import time: utils imports config, which imports db
+        note_error(e)
         logger.debug("Could not batch sync photos_vec: %s", e)
 
 

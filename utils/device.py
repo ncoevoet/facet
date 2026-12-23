@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import MutableMapping
 from typing import Any, NamedTuple
@@ -510,6 +511,23 @@ def synchronize_device(device: str | None = None) -> None:
         synchronize = None
     if callable(synchronize):
         synchronize()
+
+
+def free_card_bytes() -> int | None:
+    """Memory free on the CUDA card, other programs' share taken off, or None if it cannot be read.
+
+    ``nvidia-smi`` is asked because on Windows ``torch.cuda.mem_get_info`` does not see what other
+    programs hold: with 7.9 GiB taken by one of them its figure stayed the same.
+    """
+    import torch
+    try:
+        card = torch.cuda.get_device_properties(0).uuid
+        answer = subprocess.run(
+            ['nvidia-smi', f'--id=GPU-{card}', '--query-gpu=memory.free', '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=5, check=True)
+        return min(int(answer.stdout) * 1024 ** 2, torch.cuda.mem_get_info()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, RuntimeError):
+        return None
 
 
 def is_out_of_memory_error(ex: BaseException) -> bool:
