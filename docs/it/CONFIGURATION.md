@@ -2322,7 +2322,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Un `threshold` o `idle_seconds` non valido ricade sul valore JSON, poi sul valore predefinito integrato. Entrambi vengono letti all'avvio; le modifiche richiedono un riavvio.
 - Un `auto_retrain.backend` non valido ricade su `"external"` (vedi sotto).
-- Un riaddestramento che non batte il modello attuale sui dati riservati non salva nulla.
+- Un riaddestramento che non supera il punteggio attuale di almeno 2 punti percentuali su scelte tenute fuori conserva i tuoi punteggi "I miei gusti" e aggiorna solo l'accuratezza mostrata.
 
 ### Backend di apprendimento esterno
 

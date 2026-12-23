@@ -30,8 +30,8 @@ from db import DEFAULT_DB_PATH, get_connection
 from optimization.learning_policy import deferred_if_external
 from optimization.personal_ranker import (
     DEFAULT_C, DEFAULT_CV_FOLDS, DEFAULT_MIN_IMPROVEMENT_PP, MIN_COMPARISONS,
-    _cv_accuracy, _fit_logistic, _pairwise_accuracy, _scaled_feature,
-    build_ranker_dataset,
+    NOT_ENOUGH_CHOICES, _scaled_feature, accuracy_fields, accuracy_text,
+    build_ranker_dataset, fit_with_result, heldout_accuracies,
 )
 from optimization.weight_optimizer import WeightOptimizer
 from processing.burst_score import burst_weights_from_config
@@ -105,14 +105,6 @@ def load_keeper_head(conn, user_id=None, category=None):
     return KeeperHead(w, col_std, emb_dim, n_metrics, meta)
 
 
-def _keeper_baseline_accuracy(heur_a, heur_b, y):
-    """Accuracy of ranking by the auto-cull heuristic pick (the comparator to beat)."""
-    if len(y) == 0:
-        return 0.0
-    pred = np.asarray(heur_a) > np.asarray(heur_b)
-    return float((pred == (y == 1)).mean())
-
-
 def _burst_weights_for(config_path):
     """The burst_scoring weights, read from the config file (defaults if absent)."""
     try:
@@ -162,28 +154,19 @@ def train_keeper_head(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
         return {'error': f'insufficient culling pairs: {n} < {MIN_COMPARISONS}',
                 'n_pairs': n, 'category': category, 'user_id': user_id}
 
-    diff, y, w_pairs = data['diff'], data['y'], data['weights']
-    baseline = _keeper_baseline_accuracy(data['heur_a'], data['heur_b'], y) * 100.0
-    cv_acc = _cv_accuracy(diff, y, w_pairs, C, n_folds) * 100.0
-    w = _fit_logistic(diff, y, w_pairs, C)
-    train_acc = _pairwise_accuracy(w, diff, y) * 100.0
-    improvement = cv_acc - baseline
+    heldout = heldout_accuracies(data, data['heur_a'], data['heur_b'], C, n_folds)
+    if heldout is None and not force:
+        return {'error': NOT_ENOUGH_CHOICES, 'n_pairs': data['n_pairs'],
+                'category': category, 'user_id': user_id}
+    w, fitted = fit_with_result(data, heldout, C)
+    result = {**fitted, 'category': category, 'user_id': user_id}
 
-    result = {
-        'n_pairs': data['n_pairs'], 'emb_dim': data['emb_dim'],
-        'n_metrics': data['n_metrics'],
-        'baseline_accuracy': round(baseline, 1), 'cv_accuracy': round(cv_acc, 1),
-        'train_accuracy': round(train_acc, 1), 'improvement_pp': round(improvement, 1),
-        'category': category, 'user_id': user_id,
-    }
-
-    if improvement < min_improvement_pp and not force:
+    if not force and heldout[0] - heldout[1] < min_improvement_pp:
         result['gated'] = True
         result['written'] = False
         logger.info(
-            "Keeper head gated: held-out %.1f%% vs heuristic %.1f%% "
-            "(+%.1f pp < %.1f pp threshold); nothing persisted.",
-            cv_acc, baseline, improvement, min_improvement_pp,
+            "Keeper head gated: %s, below the %.1f pp threshold; nothing persisted.",
+            accuracy_text(result, 'heuristic'), min_improvement_pp,
         )
         return result
 
@@ -193,16 +176,14 @@ def train_keeper_head(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
         return result
 
     head = KeeperHead(w, data['col_std'], data['emb_dim'], data['n_metrics'], meta={
-        'n_pairs': data['n_pairs'], 'cv_accuracy': round(cv_acc, 1),
-        'baseline_accuracy': round(baseline, 1), 'improvement_pp': round(improvement, 1),
+        'n_pairs': data['n_pairs'], **accuracy_fields(heldout),
         'config_path': config_path,
     })
     with get_connection(db_path) as conn:
         save_keeper_head(conn, head, user_id, category)
     result['written'] = True
     logger.info(
-        "Keeper head written: held-out %.1f%% vs heuristic %.1f%% (+%.1f pp), n=%d",
-        cv_acc, baseline, improvement, data['n_pairs'],
+        "Keeper head written: %s, n=%d", accuracy_text(result, 'heuristic'), data['n_pairs'],
     )
     return result
 

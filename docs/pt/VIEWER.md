@@ -245,7 +245,7 @@ Colunas ordenáveis por grupo (de `viewer.sort_options`):
 
 ### Meu Gosto
 
-Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`.
+Ordena pelo `learned_score` do ranqueador pessoal: o que ele aprendeu com suas comparações A/B, avaliações e decisões de triagem. Um selo ao lado da ordenação mostra a cobertura (% de fotos com uma pontuação aprendida) e a precisão do ranqueador em dados retidos, para que você julgue o quanto confiar nele. Treine ou atualize o ranqueador com `python facet.py --train-ranker`. A precisão é medida apenas em escolhas cujas fotos ficaram fora do treinamento, junto com os outros quadros das suas rajadas. O selo aparece quando já existem pontuações de "Meu gosto" e avisa se ainda há poucas escolhas desse tipo para medi-la. Se um novo treinamento não superar a pontuação atual em pelo menos 2 pontos percentuais, só essa precisão muda: as pontuações de "Meu gosto" que você já tem permanecem até que um treinamento posterior as substitua.
 
 Controlado por `viewer.features.show_my_taste` (padrão: `true`). Status do ranqueador: `GET /api/ranker/status`.
 

@@ -2318,7 +2318,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - An invalid `threshold` or `idle_seconds` falls back to the JSON value, then to the built-in default. Both are read at startup; changes need a restart.
 - An invalid `auto_retrain.backend` falls back to `"external"` (see below).
-- A retrain that does not beat the current model on held-out data saves nothing.
+- A retrain that does not beat the current scoring by at least 2 percentage points on held-out choices keeps the My Taste scores you have and only updates the accuracy shown.
 
 ### External learning backend
 

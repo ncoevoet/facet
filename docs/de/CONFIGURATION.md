@@ -2331,7 +2331,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - Ein ungültiges `threshold` oder `idle_seconds` fällt auf den JSON-Wert zurück, dann auf den eingebauten Standard. Beide werden beim Start gelesen; Änderungen erfordern einen Neustart.
 - Ein ungültiges `auto_retrain.backend` fällt auf `"external"` zurück (siehe unten).
-- Ein Nachtrainieren, das das aktuelle Modell auf zurückgehaltenen Daten nicht schlägt, speichert nichts.
+- Ein Nachtrainieren, das die aktuelle Bewertung bei zurückgehaltenen Entscheidungen nicht um mindestens 2 Prozentpunkte schlägt, behält Ihre „Mein Geschmack“-Werte und aktualisiert nur die angezeigte Genauigkeit.
 
 ### Externes Lern-Backend
 

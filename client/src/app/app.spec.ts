@@ -417,7 +417,7 @@ describe('App', () => {
     });
   });
 
-  describe('scan button in the header', () => {
+  describe('scan button and My Taste badge in the header', () => {
     const TONAL = ['!bg-[var(--mat-sys-primary-container)]', '!text-[var(--mat-sys-on-primary-container)]'];
 
     function render(canLaunch: boolean, launched = true, saved: number | null = 6) {
@@ -459,6 +459,16 @@ describe('App', () => {
       expect(desktop[0].nextElementSibling?.getAttribute('aria-label')).toBe(I18N.auth.user_menu);
       expect(desktop[0].closest('[data-workspace-navigation]')).not.toBeNull();
       for (const cls of TONAL) expect(desktop[0].classList.contains(cls)).toBe(true);
+    });
+    it.each([
+      [57.4, I18N.gallery.my_taste_badge_tooltip],
+      [null, I18N.gallery.my_taste_badge_unmeasured],
+    ])('labels the My Taste badge for an accuracy of %s with %s', (cv_accuracy, key) => {
+      const { fixture, root, store } = render(false);
+      store.filters.update(f => ({ ...f, sort: 'learned_score' }));
+      (fixture.componentInstance as any).rankerStatus.set({ trained: true, comparison_count: 40, coverage: 1, cv_accuracy, baseline_accuracy: cv_accuracy });
+      fixture.detectChanges();
+      expect(root.querySelectorAll(`button[aria-label="${key}"]`)).toHaveLength(1);
     });
     it('labels the button with the scan action (tooltip message and aria-label)', () => {
       const { fixture, buttons } = render(true);

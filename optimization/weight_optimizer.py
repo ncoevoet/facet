@@ -36,7 +36,7 @@ import logging
 import os
 import sqlite3
 import time
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 from db import DEFAULT_DB_PATH, get_connection
 from config import ScoringConfig
@@ -214,10 +214,31 @@ def _decisive_accuracy(w, D, y) -> float:
     return float(correct.mean() * 100) if correct.size else 0.0
 
 
-def _photo_folds(
+def connected_groups(links: Iterable[Tuple[str, str]]) -> Dict[str, str]:
+    """``{name: smallest name of its group}``, a group being names joined by links."""
+    parent: Dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in links:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+    return {name: find(name) for name in list(parent)}
+
+
+def photo_folds(
     photo_a: Sequence, photo_b: Sequence, n_folds: int,
 ) -> Tuple[np.ndarray, np.ndarray, int]:
     """Assign both photos of every pair to folds so no photo straddles a split.
+
+    A caller that passes the key of each photo's look-alike group instead of the
+    photo itself keeps whole groups on one side.
 
     Pairs are grouped into photo-connected components (union-find over
     ``photo_a``/``photo_b``); the components, in sorted order, are permuted
@@ -235,29 +256,17 @@ def _photo_folds(
     """
     photo_a = [str(p) for p in photo_a]
     photo_b = [str(p) for p in photo_b]
-    parent: Dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for a, b in zip(photo_a, photo_b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-    roots = [find(a) for a in photo_a]
+    root_of = connected_groups(zip(photo_a, photo_b))
+    roots = [root_of[a] for a in photo_a]
     pair_count: Dict[str, int] = {}
     for r in roots:
         pair_count[r] = pair_count.get(r, 0) + 1
     big = {r for r, c in pair_count.items() if c > len(roots) / n_folds}
 
     # A unit is a whole component, or one photo of an over-sized component;
-    # find() makes every root the component's smallest path, so the keys are
-    # deterministic and never collide.
-    unit_of = {p: (find(p) if find(p) not in big else p) for p in parent}
+    # every root is the component's smallest path, so the keys are deterministic
+    # and never collide.
+    unit_of = {p: (root if root not in big else p) for p, root in root_of.items()}
     units = sorted(set(unit_of.values()))
     n_used = min(n_folds, len(units))
     if n_used == 0:
@@ -657,7 +666,7 @@ class WeightOptimizer:
         """
         The held-out apply gate: photo-grouped k-fold CV plus a McNemar test.
 
-        Folds come from :func:`_photo_folds`, so no photo is on both sides of
+        Folds come from :func:`photo_folds`, so no photo is on both sides of
         a split. Each fold is fitted with the SAME objective and prior that
         ``optimize_weights_direct`` ships, started at the current weights.
         Every held-out decisive pair is then predicted by its fold's fit and by
@@ -709,7 +718,7 @@ class WeightOptimizer:
 
         old_weights, old_w = self._prior(category)
         D = np.stack((X_a, X_b), axis=1)
-        fold_a, fold_b, n_used = _photo_folds(
+        fold_a, fold_b, n_used = photo_folds(
             [c['photo_a'] for c in all_data], [c['photo_b'] for c in all_data], n_folds,
         )
 

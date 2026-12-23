@@ -443,7 +443,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--optimize-weights`** 在所有比较来源上训练，并按可靠性加权。只有当新权重在留出比较上优于当前权重时才会应用（5 折交叉验证，单侧 McNemar 检验，p < 0.05，至少高 2 个百分点）。应用时还会重新居中该类别的 `modifiers.bonus`，因此其照片只是重新排序，而不是整体升高或降低。参见 [SCORING.md](SCORING.md)。
 
-**`--train-keeper`** 从 `source='culling'` 的比较对中学习，只有当它在留出数据上胜过自动选片的启发式选择时才会保存。它为自动选片的挑选以及“这一组里还有更好的一张”标记提供支持。在积累到足够的选片比较对之前，使用启发式方法。它与 `--train-ranker` 由同一触发条件重新训练。
+**`--train-keeper`** 从 `source='culling'` 的比较对中学习，只有当它在留出数据上胜过自动选片的启发式选择时才会保存。它为自动选片的挑选以及“这一组里还有更好的一张”标记提供支持。在积累到足够的选片比较对之前，使用启发式方法。它与 `--train-ranker` 由同一触发条件重新训练。`--train-ranker` 与 `--train-keeper` 都只在未参与训练的照片和连拍上检验。如果你的选择涉及的独立照片组少于五个，或可供检验的比较对少于 30 对，它们会以“not enough choices yet”停止；此前保存的分数和排序头会保留。从 150 对起，如果涉及的独立照片足以检验，每次运行 `--train-ranker` 还会自行选择以多大力度贴合你的选择，以及照片外观相对于各项评分占多大分量。
 
 **`--evaluate-models SLOT`** 可用槽位：`aesthetic`、`quality`、`faces-detect`、`faces-recognize`、`faces-centroid`、`blink`、`face-quality`、`end-to-end`、`weights`。
 

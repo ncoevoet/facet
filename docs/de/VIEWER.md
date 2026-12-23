@@ -245,7 +245,7 @@ Sortierbare Spalten nach Gruppe (aus `viewer.sort_options`):
 
 ### Mein Geschmack
 
-Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`.
+Sortiert nach dem `learned_score` des persönlichen Rankers: was er aus Ihren A/B-Vergleichen, Bewertungen und Auswahlentscheidungen gelernt hat. Ein Abzeichen neben der Sortierung zeigt die Abdeckung (% der Fotos mit gelerntem Wert) und die Held-out-Genauigkeit des Rankers, sodass Sie einschätzen können, wie sehr Sie ihm vertrauen können. Trainieren oder aktualisieren Sie den Ranker mit `python facet.py --train-ranker`. Die Genauigkeit wird nur an Entscheidungen gemessen, deren Fotos samt den übrigen Aufnahmen ihrer Serien nicht im Training waren. Das Abzeichen erscheint, sobald es „Mein Geschmack“-Werte gibt, und sagt, wenn solche Entscheidungen zum Messen noch zu wenige sind. Schlägt ein Nachtrainieren die aktuelle Bewertung nicht um mindestens 2 Prozentpunkte, ändert sich nur diese Genauigkeit: Ihre vorhandenen „Mein Geschmack“-Werte bleiben, bis ein späteres Training sie ersetzt.
 
 Gesteuert über `viewer.features.show_my_taste` (Standard: `true`). Ranker-Status: `GET /api/ranker/status`.
 

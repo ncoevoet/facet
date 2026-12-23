@@ -246,7 +246,7 @@ Sortable columns by group (from `viewer.sort_options`):
 
 ### My Taste
 
-Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`.
+Sorts by the personal ranker's `learned_score`: what it has learned from your A/B comparisons, ratings and culling decisions. A badge next to the sort shows coverage (% of photos with a learned score) and the ranker's held-out accuracy, so you can judge how far to trust it. Train or refresh the ranker with `python facet.py --train-ranker`. The accuracy is measured only on choices whose photos were left out of the training, together with the other frames of their bursts. The badge appears once My Taste scores exist and says when there are too few such choices to measure it. If a retraining does not beat the current scoring by at least 2 percentage points, only this accuracy changes: the My Taste scores you have stay until a later training replaces them.
 
 Controlled by `viewer.features.show_my_taste` (default: `true`). Ranker status: `GET /api/ranker/status`.
 

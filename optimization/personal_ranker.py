@@ -9,7 +9,8 @@ miss (subject, style, content). It is a RankNet / Bradley-Terry linear head:
     s(photo) = w · [embedding ⊕ metric_vector]
 
 trained by pairwise logistic loss on comparisons, L2 rank-smoothed, gated on
-held-out k-fold accuracy against the current-``aggregate`` baseline, and written
+held-out k-fold accuracy against the current-``aggregate`` baseline (no photo, and
+no look-alike of it, is both trained on and tested), and written
 to the ``learned_scores`` table as an *opt-in alternate sort* — it never
 overwrites ``aggregate``.
 
@@ -28,9 +29,10 @@ import numpy as np
 from config.scoring_config import resolve_scoring_config_path
 from db import DEFAULT_DB_PATH, get_connection
 from db.connection import select_in_chunks
+from db.schema import table_exists
 from models.piaa_prior import DEFAULT_MODELS_DIR, PiaaPrior
 from optimization.learning_policy import deferred_if_external
-from optimization.weight_optimizer import WeightOptimizer
+from optimization.weight_optimizer import WeightOptimizer, connected_groups, photo_folds
 from utils.embedding import bytes_to_normalized_embedding
 
 logger = logging.getLogger("facet.personal_ranker")
@@ -40,7 +42,19 @@ MIN_COMPARISONS = 30
 DEFAULT_MIN_IMPROVEMENT_PP = 2.0
 DEFAULT_C = 1.0          # inverse L2 strength for the rank-smoothing penalty
 DEFAULT_CV_FOLDS = 5
+FOLDS_TO_CHOOSE = 3      # fewer than for the accuracy shown, so that more pairs can be tested
+# From this many pairs on, each training chooses its own setting. With fewer, a wrong
+# choice costs more than the right one gains when the taste is in the pictures themselves.
+MIN_PAIRS_TO_CHOOSE = 150
+# (C, weight of the embedding beside the scores); the first wins ties.
+HEAD_SETTINGS = (
+    (DEFAULT_C, 1.0),
+    *((c, 1.0) for c in (1e-4, 1e-3, 1e-2, 1e-1)),
+    *((c, share) for share in (0.1, 0.0) for c in (1e-3, 1e-2, 1e-1, 1.0)),
+)
 DEFAULT_SHRINKAGE_K = 10  # PIAA blend: lambda(n) = n / (n + k)
+NOT_ENOUGH_CHOICES = ('not enough choices yet to measure the accuracy: '
+                      'compare or cull more different photos')
 
 # photos BLOB columns the ranker never reads (thumbnail is empty since the thumbnails
 # have their own table). Excluded from the inference scan: they would be materialized for
@@ -178,6 +192,33 @@ def _load_burst_scores(conn, paths, weights):
     return out
 
 
+def _look_alike_groups(conn, paths):
+    """{path: key} shared by the photos of one burst, duplicate group or sequence set
+    and by the files of one photo.
+
+    Their embeddings are nearly equal, so a model trained on one of them has as
+    good as seen the others.
+    """
+    links = []
+    for r in select_in_chunks(
+            conn, "SELECT path, burst_group_id, duplicate_group_id, sequence_kind, sequence_group_id "
+                  "FROM photos WHERE path IN ({placeholders})", paths):
+        path = r['path']
+        links.append((path, path))
+        if r['burst_group_id'] is not None:
+            links.append((path, f"burst:{r['burst_group_id']}"))
+        if r['duplicate_group_id'] is not None:
+            links.append((path, f"duplicate:{r['duplicate_group_id']}"))
+        if r['sequence_group_id'] is not None:
+            links.append((path, f"{r['sequence_kind']}:{r['sequence_group_id']}"))
+    if table_exists(conn, 'logical_asset_members'):
+        for r in select_in_chunks(
+                conn, "SELECT photo_path, asset_id FROM logical_asset_members "
+                      "WHERE photo_path IN ({placeholders})", paths):
+            links.append((r['photo_path'], f"asset:{r['asset_id']}"))
+    return connected_groups(links)
+
+
 def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=None,
                          prior_models_dir=None, with_heuristic=False,
                          heuristic_weights=None):
@@ -202,6 +243,7 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
         y           (n,)    1 if 'a' won, 0 if 'b' won (ties excluded)
         weights     (n,)    per-pair SOURCE_WEIGHTS reliability
         agg_a, agg_b (n,)   aggregates, for the baseline comparator
+        group_a, group_b    look-alike group key of each photo (_look_alike_groups)
         col_std     (F,)    per-column std (feature scaler, for inference)
         emb_dim, n_metrics, n_pairs
         prior       PiaaPrior or None
@@ -215,6 +257,7 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
 
     paths = {c['photo_a'] for c in comparisons} | {c['photo_b'] for c in comparisons}
     emb_agg = _load_embeddings_and_aggregate(conn, paths)
+    look_alikes = _look_alike_groups(conn, paths)
     from processing.burst_score import DEFAULT_BURST_WEIGHTS
     heur = (_load_burst_scores(conn, paths, heuristic_weights or DEFAULT_BURST_WEIGHTS)
             if with_heuristic else None)
@@ -232,6 +275,7 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
     feats_a, feats_b, y, weights, agg_a, agg_b = [], [], [], [], [], []
     prior_a, prior_b = [], []
     heur_a, heur_b = [], []
+    group_a, group_b = [], []
     dropped = 0
     for i, c in enumerate(comparisons):
         ea, aa, mca = emb_agg.get(c['photo_a'], (None, None, 0.0))
@@ -246,6 +290,8 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
         weights.append(float(row_weights[i]))
         agg_a.append(aa if aa is not None else 0.0)
         agg_b.append(ab if ab is not None else 0.0)
+        group_a.append(look_alikes[c['photo_a']])
+        group_b.append(look_alikes[c['photo_b']])
         if prior is not None:
             prior_a.append(prior.mixed_score(ea))
             prior_b.append(prior.mixed_score(eb))
@@ -276,6 +322,8 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
         'weights': np.asarray(weights, dtype=np.float64),
         'agg_a': np.asarray(agg_a, dtype=np.float64),
         'agg_b': np.asarray(agg_b, dtype=np.float64),
+        'group_a': group_a,
+        'group_b': group_b,
         'col_std': col_std,
         'emb_dim': emb_dim,
         'n_metrics': X_a.shape[1],
@@ -287,24 +335,33 @@ def build_ranker_dataset(conn, optimizer, category=None, sources=None, user_id=N
     }
 
 
-def _fit_logistic(diff, y, weights, C):
+def _fit_logistic(diff, y, weights, C, scale=1.0):
     """Fit the L2-regularized pairwise logistic head (RankNet/BT), seeded.
 
-    Symmetrized (each pair contributes (d, 1) and (-d, 0)) so the model cannot
-    exploit a/b ordering and both classes are always present.
+    There is no intercept, so (d, a wins) and (-d, b wins) have the same loss: the
+    model cannot exploit a/b ordering, and the signs are set so that both classes
+    are present. ``C`` weighs each pair in both orders, as :func:`_fit_logistic_offset`
+    does. The penalty sees each column times ``scale``, and a column with scale 0 is
+    left out; the weights returned are for ``diff`` as passed.
     """
     from sklearn.linear_model import LogisticRegression
-    X = np.concatenate([diff, -diff], axis=0)
-    yy = np.concatenate([y, 1 - y])
-    ww = np.concatenate([weights, weights])
+    if len(y) == 1:  # one pair is one class: split it in two halves
+        diff, y, weights = np.repeat(diff, 2, axis=0), np.repeat(y, 2), np.repeat(weights, 2) / 2
+    scale = np.broadcast_to(scale, diff.shape[1])
+    used = scale != 0
+    label = np.arange(len(y)) % 2
+    X = (diff if used.all() else diff[:, used]) * scale[used]
+    X[label != y] *= -1
     # L2 is the default penalty (the rank-smoothing the weight-optimizer CV lacks);
     # C is its inverse strength. solver='lbfgs' is deterministic given the seed.
     clf = LogisticRegression(
         fit_intercept=False, C=C, solver='lbfgs',
         max_iter=2000, random_state=RNG_SEED,
     )
-    clf.fit(X, yy, sample_weight=ww)
-    return clf.coef_[0]
+    clf.fit(X, label, sample_weight=2 * weights)
+    w = np.zeros(len(scale))
+    w[used] = clf.coef_[0] * scale[used]
+    return w
 
 
 def _fit_logistic_offset(diff, y, weights, C, offset):
@@ -312,8 +369,8 @@ def _fit_logistic_offset(diff, y, weights, C, offset):
 
     Fits ``delta`` so ``sign(offset + delta·diff)`` predicts the winner, with an
     L2 penalty (strength ``1/C``) on ``delta`` — the personal head regularized
-    *toward* the prior (``delta = 0`` is pure prior). Symmetrized like
-    ``_fit_logistic``. Deterministic: fixed zero start, L-BFGS-B.
+    *toward* the prior (``delta = 0`` is pure prior). Each pair enters in both
+    orders. Deterministic: fixed zero start, L-BFGS-B.
     """
     from scipy.optimize import minimize
     X = np.concatenate([diff, -diff], axis=0)
@@ -342,42 +399,140 @@ def _pairwise_accuracy(w, diff, y):
     return float((pred == (y == 1)).mean())
 
 
-def _baseline_accuracy(agg_a, agg_b, y):
-    """Accuracy of ranking by current aggregate (the comparator to beat)."""
+def _baseline_accuracy(comparator_a, comparator_b, y):
+    """Share of pairs whose winner has the higher comparator value."""
     if len(y) == 0:
         return 0.0
-    pred = agg_a > agg_b
+    pred = comparator_a > comparator_b
     return float((pred == (y == 1)).mean())
 
 
-def _cv_accuracy(diff, y, weights, C, n_folds, seed=RNG_SEED):
-    """Mean held-out accuracy over k folds (split on pairs)."""
-    n = len(y)
-    folds = max(2, min(n_folds, n))
-    rng = np.random.RandomState(seed)
-    idx = rng.permutation(n)
-    chunks = np.array_split(idx, folds)
-    accs = []
-    for k in range(folds):
-        test = chunks[k]
-        train = np.concatenate([chunks[j] for j in range(folds) if j != k])
-        if len(train) == 0 or len(test) == 0:
-            continue
-        w = _fit_logistic(diff[train], y[train], weights[train], C)
-        accs.append(_pairwise_accuracy(w, diff[test], y[test]))
-    return float(np.mean(accs)) if accs else 0.0
+def _heldout_splits(group_a, group_b, n_folds):
+    """The (train, test) masks of each fold, or None if too few pairs can be tested.
+
+    Each fold tests the pairs whose two photos are in it and trains on the pairs
+    that touch none of its photos or their look-alikes.
+    """
+    fold_a, fold_b, n_used = photo_folds(group_a, group_b, n_folds)
+    if n_used < n_folds:
+        return None
+    splits = [((fold_a != fold) & (fold_b != fold), (fold_a == fold) & (fold_b == fold))
+              for fold in range(n_used)]
+    splits = [(train, test) for train, test in splits if train.any() and test.any()]
+    return splits if sum(test.sum() for _, test in splits) >= MIN_COMPARISONS else None
+
+
+def _heldout_hits(y, splits, fit):
+    """(correct, tested) masks over the pairs; ``fit(train, test)`` returns the test margins."""
+    correct = np.zeros(len(y), dtype=bool)
+    tested = np.zeros(len(y), dtype=bool)
+    for train, test in splits:
+        correct[test] = (fit(train, test) > 0) == (y[test] == 1)
+        tested |= test
+    return correct, tested
+
+
+def _can_choose(data, n_folds):
+    """Whether a setting can be chosen on all pairs and on the training part of every fold."""
+    if len(data['y']) < MIN_PAIRS_TO_CHOOSE:
+        return False
+    group_a, group_b = np.asarray(data['group_a']), np.asarray(data['group_b'])
+    splits = _heldout_splits(group_a, group_b, n_folds)
+    return splits is not None and all(
+        _heldout_splits(group_a[pairs], group_b[pairs], FOLDS_TO_CHOOSE)
+        for pairs in [slice(None), *(train for train, _ in splits)])
+
+
+def _choose_setting(diff, y, weights, group_a, group_b, emb_dim):
+    """(C, column scale) of the HEAD_SETTINGS entry that is right on most held-out pairs."""
+    settings = [(c, np.where(np.arange(diff.shape[1]) < emb_dim, share, 1.0))
+                for c, share in HEAD_SETTINGS]
+    hits = np.zeros(len(settings), dtype=int)
+    for train, test in _heldout_splits(group_a, group_b, FOLDS_TO_CHOOSE):
+        fold = diff[train], y[train], weights[train]
+        held_out, a_wins = diff[test], y[test] == 1
+        hits += [((held_out @ _fit_logistic(*fold, *setting) > 0) == a_wins).sum() for setting in settings]
+    return settings[hits.argmax()]
+
+
+def _fit_head(data, pairs, C):
+    """Weights fitted on ``pairs``; with ``C`` None, in the setting chosen on those pairs alone."""
+    diff, y, weights = data['diff'][pairs], data['y'][pairs], data['weights'][pairs]
+    scale = 1.0
+    if C is None:
+        C, scale = _choose_setting(
+            diff, y, weights, np.asarray(data['group_a'])[pairs], np.asarray(data['group_b'])[pairs],
+            data['emb_dim'])
+    return _fit_logistic(diff, y, weights, C, scale)
+
+
+def heldout_accuracies(data, comparator_a, comparator_b, C, n_folds):
+    """(model %, comparator %) on choices the model has not seen, or None.
+
+    ``data`` is a :func:`build_ranker_dataset` result. Both figures pool the tests
+    of :func:`_heldout_splits`; the comparator predicts the photo with the higher
+    ``comparator`` value. With ``C`` None, which needs :func:`_can_choose`, every
+    fold chooses its setting on its own training pairs, so the choice is tested too.
+
+    None means there are not enough choices yet: too few separate groups of
+    photos for ``n_folds`` parts, or fewer than ``MIN_COMPARISONS`` tested pairs
+    (a densely compared set leaves most of its pairs across two folds).
+    """
+    y = data['y']
+    splits = _heldout_splits(data['group_a'], data['group_b'], n_folds)
+    if splits is None:
+        return None
+    correct, tested = _heldout_hits(y, splits, lambda train, test: (
+        data['diff'][test] @ _fit_head(data, train, C)))
+    baseline = _baseline_accuracy(comparator_a[tested], comparator_b[tested], y[tested])
+    return float(correct[tested].mean()) * 100.0, baseline * 100.0
+
+
+def accuracy_fields(heldout):
+    """The accuracy fields of a train result; all None when nothing could be measured."""
+    if heldout is None:
+        return {'cv_accuracy': None, 'baseline_accuracy': None, 'improvement_pp': None}
+    accuracy, baseline = heldout
+    return {'cv_accuracy': round(accuracy, 1), 'baseline_accuracy': round(baseline, 1),
+            'improvement_pp': round(accuracy - baseline, 1)}
+
+
+def fit_with_result(data, heldout, C):
+    """(weights fitted on every pair, the size and accuracy fields of the train result)."""
+    diff, y = data['diff'], data['y']
+    w = _fit_head(data, slice(None), C)
+    return w, {
+        'n_pairs': data['n_pairs'],
+        'emb_dim': data['emb_dim'],
+        'n_metrics': data['n_metrics'],
+        **accuracy_fields(heldout),
+        'train_accuracy': round(_pairwise_accuracy(w, diff, y) * 100.0, 1),
+    }
+
+
+def accuracy_text(result, comparator):
+    """One line on a train result's accuracy for the log."""
+    if result.get('cv_accuracy') is None:
+        return 'accuracy not measured, not enough choices yet'
+    return (f"held-out {result['cv_accuracy']:.1f}% vs {comparator} "
+            f"{result['baseline_accuracy']:.1f}% ({result['improvement_pp']:+.1f} pp)")
 
 
 def train_ranker(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
                  sources=None, config_path=None,
-                 C=DEFAULT_C, n_folds=DEFAULT_CV_FOLDS,
+                 C=None, n_folds=DEFAULT_CV_FOLDS,
                  min_improvement_pp=DEFAULT_MIN_IMPROVEMENT_PP, force=False,
                  write=True):
     """Train the personal ranker and (if gated) write learned_scores.
 
+    Without a ``C`` the training chooses one, and how much the embedding counts
+    beside the scores, on held-out pairs (see ``HEAD_SETTINGS``). It does so in the
+    accuracy check and in the final fit, or in neither (see :func:`_can_choose`).
+    The blend with the PIAA prior has a strength of its own and keeps ``DEFAULT_C``.
+
     Returns a result dict. On insufficient data or a failed gate (and not
     ``force``), returns ``{'error': ...}`` / ``{'gated': True, ...}`` and writes
-    nothing.
+    no personal scores, only the accuracy shown (see :func:`_train_unmeasured`).
     """
     config_path = resolve_scoring_config_path(config_path)
     deferred = deferred_if_external(config_path)
@@ -393,35 +548,22 @@ def train_ranker(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
                                     user_id=user_id, prior_models_dir=prior_models_dir)
 
     if data is None or data['n_pairs'] < MIN_COMPARISONS:
-        if prior_enabled:
-            return _train_prior_only(db_path, piaa, category, user_id, data, write)
         n = 0 if data is None else data['n_pairs']
-        return {'error': f'insufficient comparisons: {n} < {MIN_COMPARISONS}', 'n_pairs': n}
-
-    diff, y, weights = data['diff'], data['y'], data['weights']
-    baseline = _baseline_accuracy(data['agg_a'], data['agg_b'], y) * 100.0
-    cv_acc = _cv_accuracy(diff, y, weights, C, n_folds) * 100.0
-    # Final model on all pairs.
-    w = _fit_logistic(diff, y, weights, C)
-    train_acc = _pairwise_accuracy(w, diff, y) * 100.0
-    improvement = cv_acc - baseline
+        return _train_unmeasured(db_path, piaa, category, user_id, data,
+                                 f'insufficient comparisons: {n} < {MIN_COMPARISONS}', write)
 
     prior = data.get('prior')
     use_blend = prior_enabled and prior is not None and data.get('prior_diff') is not None
+    if C is None and (use_blend or not _can_choose(data, n_folds)):
+        C = DEFAULT_C
+    heldout = heldout_accuracies(data, data['agg_a'], data['agg_b'], C, n_folds)
+    if heldout is None and not force:
+        return _train_unmeasured(db_path, piaa, category, user_id, data, NOT_ENOUGH_CHOICES, write)
+    # Final model on all pairs.
+    w, fitted = fit_with_result(data, heldout, C)
+    result = {**fitted, 'category': category, 'user_id': user_id}
 
-    result = {
-        'n_pairs': data['n_pairs'],
-        'emb_dim': data['emb_dim'],
-        'n_metrics': data['n_metrics'],
-        'baseline_accuracy': round(baseline, 1),
-        'cv_accuracy': round(cv_acc, 1),
-        'train_accuracy': round(train_acc, 1),
-        'improvement_pp': round(improvement, 1),
-        'category': category,
-        'user_id': user_id,
-    }
-
-    if improvement < min_improvement_pp and not force:
+    if not force and heldout[0] - heldout[1] < min_improvement_pp:
         result['gated'] = True
         # The CV gate governs divergence from the prior, not whether we write:
         # a gated user with the prior on keeps prior-only scores, not nothing.
@@ -432,10 +574,10 @@ def train_ranker(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
             result['prior_version'] = prior.version
         else:
             result['written'] = 0
+            result['mode'] = _stored_scores_mode(db_path, category, user_id)
         logger.info(
-            "Ranker gated: held-out %.1f%% vs aggregate baseline %.1f%% "
-            "(+%.1f pp < %.1f pp threshold). Use force=True to write anyway.",
-            cv_acc, baseline, improvement, min_improvement_pp,
+            "Ranker gated: %s, below the %.1f pp threshold. Use force=True to write anyway.",
+            accuracy_text(result, 'aggregate baseline'), min_improvement_pp,
         )
         _persist_ranker_metrics(db_path, category, user_id, result)
         return result
@@ -446,7 +588,8 @@ def train_ranker(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
 
     if use_blend:
         lam = _lambda_n(data['n_pairs'], float(piaa.get('shrinkage_k', DEFAULT_SHRINKAGE_K)))
-        delta = _fit_logistic_offset(diff, y, weights, C, data['prior_diff'])
+        delta = _fit_logistic_offset(data['diff'], data['y'], data['weights'], C,
+                                     data['prior_diff'])
         written = _write_blended_scores(db_path, prior, delta, data['col_std'],
                                         data['emb_dim'], optimizer, category, user_id,
                                         data['n_pairs'], lam)
@@ -459,8 +602,8 @@ def train_ranker(db_path=DEFAULT_DB_PATH, category=None, user_id=None,
     result['gated'] = False
     result['written'] = written
     _persist_ranker_metrics(db_path, category, user_id, result)
-    logger.info("Ranker written: %d learned_scores (held-out %.1f%% vs baseline %.1f%%, +%.1f pp)",
-                written, cv_acc, baseline, improvement)
+    logger.info("Ranker written: %d learned_scores (%s)",
+                written, accuracy_text(result, 'aggregate baseline'))
     return result
 
 
@@ -658,25 +801,48 @@ def _dominant_photo_dim(db_path):
     return int(row['blob_len']) // 4
 
 
-def _train_prior_only(db_path, piaa, category, user_id, data, write):
-    """Below MIN_COMPARISONS with the flag on: write prior-only scores, never nothing."""
-    models_dir = piaa.get('models_dir', DEFAULT_MODELS_DIR)
+def _stored_scores_mode(db_path, category, user_id):
+    """How the scope's stored scores were made ('personal' if unknown), None without any."""
+    scope_sql, scope_params = _scope_clause(category, user_id)
+    with get_connection(db_path) as conn:
+        if conn.execute(f"SELECT 1 FROM learned_scores WHERE {scope_sql} LIMIT 1",
+                        scope_params).fetchone() is None:
+            return None
+        row = conn.execute("SELECT value FROM stats_cache WHERE key = ?",
+                           (ranker_metrics_key(user_id, category),)).fetchone()
+    return (json.loads(row['value']).get('mode') if row else None) or 'personal'
+
+
+def _cold_start_prior(db_path, piaa, data):
+    """``(prior, embedding dim)`` of the PIAA prior for this library; the prior may be None."""
     if data is not None and data.get('prior') is not None:
-        prior, emb_dim, n = data['prior'], data['emb_dim'], data['n_pairs']
-    else:
-        emb_dim = _dominant_photo_dim(db_path)
-        prior = PiaaPrior.load(emb_dim, models_dir) if emb_dim else None
-        n = 0 if data is None else data['n_pairs']
+        return data['prior'], data['emb_dim']
+    emb_dim = _dominant_photo_dim(db_path)
+    models_dir = piaa.get('models_dir', DEFAULT_MODELS_DIR)
+    return (PiaaPrior.load(emb_dim, models_dir) if emb_dim else None), emb_dim
+
+
+def _train_unmeasured(db_path, piaa, category, user_id, data, error, write):
+    """Result of a run whose choices are too few to measure an accuracy.
+
+    Stored personal and blended scores stay. A scope without any gets prior-only
+    scores when the PIAA prior is enabled and its file exists. The accuracy an
+    earlier training stored is cleared: this run could not confirm it.
+    """
+    result = {'n_pairs': 0 if data is None else data['n_pairs'], **accuracy_fields(None),
+              'mode': _stored_scores_mode(db_path, category, user_id),
+              'category': category, 'user_id': user_id}
+    prior = None
+    if piaa.get('enabled', False) and result['mode'] in (None, 'prior_only'):
+        prior, emb_dim = _cold_start_prior(db_path, piaa, data)
     if prior is None:
-        return {'error': f'no PIAA prior for dim {emb_dim}; cold start unavailable',
-                'n_pairs': n}
-    written = _write_prior_scores(db_path, prior, emb_dim, category, user_id, n) if write else 0
-    result = {
-        'n_pairs': n, 'emb_dim': emb_dim, 'mode': 'prior_only',
-        'prior_version': prior.version, 'gated': False, 'written': written,
-        'category': category, 'user_id': user_id,
-    }
+        result.update(error=error, gated=True, written=0)
+    else:
+        written = _write_prior_scores(db_path, prior, emb_dim, category, user_id,
+                                      result['n_pairs']) if write else 0
+        result.update(emb_dim=emb_dim, mode='prior_only', prior_version=prior.version,
+                      gated=False, written=written)
+        logger.info("PIAA cold start: wrote %d prior-only learned_scores (prior %s, n=%d)",
+                    written, prior.version, result['n_pairs'])
     _persist_ranker_metrics(db_path, category, user_id, result)
-    logger.info("PIAA cold start: wrote %d prior-only learned_scores (prior %s, n=%d)",
-                written, prior.version, n)
     return result

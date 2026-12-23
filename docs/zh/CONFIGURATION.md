@@ -2315,7 +2315,7 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 - 无效的 `threshold` 或 `idle_seconds` 会回退到 JSON 中的取值，再回退到内置默认值。两者都只在启动时读取；改动需要重启。
 - 无效的 `auto_retrain.backend` 会回退为 `"external"`（见下文）。
-- 一次未能在留出数据上超过当前模型的重训练不会保存任何内容。
+- 如果一次重训练在留出的选择上未能比当前评分高出至少 2 个百分点，已有的“我的偏好”分数会保留，只更新显示的准确率。
 
 ### 外部学习后端
 
