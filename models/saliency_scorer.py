@@ -109,6 +109,10 @@ def _ensure_imports():
         cv2 = _cv2
 
 
+class OpenVINOFailed(RuntimeError):
+    """The converted model failed and is gone, and the caller loads another scorer (``switches_itself``)."""
+
+
 class SaliencyScorer:
     """Wrapper around BiRefNet for subject saliency detection."""
 
@@ -154,6 +158,8 @@ class SaliencyScorer:
         self.min_subject_pixels = min_subject_pixels if min_subject_pixels is not None else self.DEFAULT_MIN_SUBJECT_PIXELS
         self.model = None
         self._openvino = None
+        # Whether it reads the PyTorch model itself when OpenVINO fails, or raises OpenVINOFailed.
+        self.switches_itself = True
         # Held for a photo on OpenVINO, for the switch to PyTorch and by unload().
         self._openvino_lock = threading.Lock()
         self.transform = None
@@ -374,6 +380,8 @@ class SaliencyScorer:
                     subject_map = self._forward_openvino(batch_tensor)
                     if subject_map is not None:
                         return subject_map
+                if self.model is None and not self.switches_itself:
+                    raise OpenVINOFailed("OpenVINO failed; a scorer loaded from now on runs on PyTorch")
                 if self.model is None:
                     self.model = self._read_model()
                 model = self.model
