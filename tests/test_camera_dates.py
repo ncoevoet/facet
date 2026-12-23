@@ -105,12 +105,15 @@ def test_schema_table_and_triggers(tmp_path):
         # With foreign keys ON (the app's connections) the path-update trigger moves the row inside
         # the same statement, so the FK without ON UPDATE CASCADE (the form of the neighbouring
         # photo_scoring_overrides / photo_file_state tables) is satisfied.
+        conn.commit()  # the pragma does nothing inside a transaction
         conn.execute('PRAGMA foreign_keys=ON')
+        assert conn.execute('PRAGMA foreign_keys').fetchone() == (1,)
         conn.execute("UPDATE photos SET path='/c.jpg' WHERE path='/b.jpg'")
         assert conn.execute('SELECT photo_path FROM photo_camera_dates').fetchall() == [('/c.jpg',)]
         assert conn.execute('PRAGMA foreign_key_check(photo_camera_dates)').fetchall() == []
         conn.execute("DELETE FROM photos WHERE path='/c.jpg'")
         assert conn.execute('SELECT COUNT(*) FROM photo_camera_dates').fetchone() == (0,)
+        conn.commit()
         init_database(db)  # idempotent upgrade
     finally:
         conn.close()
@@ -470,6 +473,22 @@ def test_a_correction_read_back_from_the_file_is_not_shown_as_the_camera_time(ed
         assert _times(edition_client, path) == (samples[path]['new_date'], samples[path]['camera_date'], samples[path]['time_correction'])
 
 
+def test_a_preview_is_stale_once_the_camera_time_is_filled_in(edition_client, files):
+    """A refresh fills the record without touching the photo's row; Apply must not give another correction than previewed."""
+    from db.camera_dates import fill_camera_dates
+    paths, _ = files(['2024:12:20 21:03:00'])
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET date_manually_set=1 WHERE path=?', (paths[0],))
+    body = dict(photo_paths=paths, offset_seconds=60)
+    preview = edition_client.post('/api/photos/capture_date/preview', json=body).json()
+    assert preview['samples'][0]['time_correction'] is None
+    with get_db() as conn, conn:
+        fill_camera_dates(conn, [(paths[0], CAMERA[0])])
+    stale = edition_client.post('/api/photos/capture_date/apply', json={**body, 'preview_token': preview['preview_token']})
+    assert stale.status_code == 409
+    assert apply(edition_client, **body)['samples'][0]['time_correction'] == '+4m'
+
+
 def test_a_correction_read_back_with_no_recorded_camera_time_is_unknown(edition_client, files):
     """Corrected and embedded before the record existed: the file holds the correction and nothing knows the camera time."""
     paths, _ = files(CAMERA[:1])
@@ -655,6 +674,46 @@ def test_viewer_export_carries_the_past_corrections(tmp_path):
         assert ('/x.jpg', '2024:01:01 00:01:00') in conn.execute(listed).fetchall()
 
 
+def _export_beside_a_viewer_correction(tmp_path, *source_updates):
+    """Export a photo with camera time 10:00, correct it to 11:00 in the viewer, change the source, export again."""
+    from db.camera_dates import record_camera_dates
+    from db.maintenance import export_viewer_db
+    from db.schema import init_database
+    src, dest = str(tmp_path / 'src.db'), str(tmp_path / 'dest.db')
+    row = dict(path='/x.jpg', date_taken='2024:01:01 10:00:00', date_manually_set=0)
+    init_database(src)
+    with sqlite3.connect(src) as conn:
+        conn.execute("INSERT INTO photos(path, filename, date_taken) VALUES (:path, 'x.jpg', :date_taken)", row)
+    export_viewer_db(src, dest)
+    with sqlite3.connect(dest) as conn:
+        record_camera_dates(conn, [row])
+        conn.execute("UPDATE photos SET date_taken='2024:01:01 11:00:00', date_manually_set=1")
+    with sqlite3.connect(src) as conn:
+        for camera, corrected in source_updates:
+            record_camera_dates(conn, [dict(row, date_taken=camera)])
+            conn.execute('UPDATE photos SET date_taken=?, date_manually_set=1', (corrected,))
+    export_viewer_db(src, dest)
+    return dest
+
+
+def test_viewer_export_keeps_the_camera_time_of_a_viewer_correction_equal_to_the_sources(tmp_path):
+    """The source corrected another camera time to the same date: the viewer keeps its own 10:00 and +1h."""
+    dest = _export_beside_a_viewer_correction(tmp_path, ('2024:01:01 09:00:00', '2024:01:01 11:00:00'))
+    with sqlite3.connect(dest) as conn:
+        assert conn.execute('SELECT date_taken, date_manually_set FROM photos').fetchall() == [('2024:01:01 11:00:00', 1)]
+        assert conn.execute('SELECT camera_date FROM photo_camera_dates').fetchall() == [('2024:01:01 10:00:00',)]
+
+
+def test_viewer_export_carries_the_sources_present_correction(tmp_path):
+    """It can be in the file, so the viewer must know it when its own correction is dropped."""
+    from db.camera_dates import date_after_reset
+    dest = _export_beside_a_viewer_correction(tmp_path, ('2024:01:01 10:00:00', '2024:01:01 12:00:00'))
+    with sqlite3.connect(dest) as conn:
+        assert conn.execute('SELECT date_taken FROM photos').fetchall() == [('2024:01:01 11:00:00',)]
+        conn.execute("UPDATE photos SET date_taken='2024:01:01 12:00:00', date_manually_set=0")
+        assert date_after_reset(conn, '/x.jpg', '2024:01:01 12:00:00') == '2024:01:01 10:00:00'
+
+
 def test_viewer_export_camera_row_follows_the_date(tmp_path):
     from db.schema import init_database
     from db.maintenance import export_viewer_db
@@ -667,10 +726,12 @@ def test_viewer_export_camera_row_follows_the_date(tmp_path):
     export_viewer_db(src, dest)
     with sqlite3.connect(dest) as conn:
         assert conn.execute('SELECT camera_date FROM photo_camera_dates').fetchall() == [('2024:01:01 00:00:00',)]
+        conn.execute('UPDATE photos SET date_manually_set=0')
         conn.execute("UPDATE photo_camera_dates SET camera_date='2024:01:01 00:00:30'")
-    # The viewer photo carries the source's date, so the source's camera row replaces a stale one.
+    # The viewer photo has no correction and takes the source's, so the source's camera row replaces a stale one.
     export_viewer_db(src, dest)
     with sqlite3.connect(dest) as conn:
+        assert conn.execute('SELECT date_taken, date_manually_set FROM photos').fetchall() == [('2024:01:01 00:01:00', 1)]
         assert conn.execute('SELECT camera_date FROM photo_camera_dates').fetchall() == [('2024:01:01 00:00:00',)]
         # A correction made in the viewer keeps its own date, so its own camera row stays.
         conn.execute("UPDATE photos SET date_taken='2024:01:01 00:09:00' WHERE path='/x.jpg'")
