@@ -140,29 +140,90 @@ describe('photo annotations layer and panel', () => {
     document.body.appendChild(el);
     const outside = vi.fn();
     document.addEventListener('keydown', outside);
-    const stops = () => [...el.querySelectorAll('[data-annotation][tabindex="0"]')].map((g) => g.getAttribute('aria-label')!.split(' · ')[0]);
+    const tabStop = () => el.querySelector<HTMLElement>('[data-annotation-tab-stop]')!;
+    const at = () => document.activeElement!.getAttribute('aria-label')!.split(' · ')[0];
     const press = (key: string) => {
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
       fixture.detectChanges();
-      return stops();
+      return at();
     };
     try {
-      expect(stops()).toEqual(['Uranus']);
-      el.querySelector<SVGGElement>('[data-annotation][tabindex="0"]')!.focus();
-      expect(press('ArrowRight')).toEqual(['M45']);
-      expect(press('ArrowRight')).toEqual(['Orion']);
-      expect(press('ArrowRight')).toEqual(['Orion']);
+      expect(el.querySelectorAll('[tabindex="0"][data-annotation]')).toHaveLength(0);
+      const focus = vi.spyOn(SVGElement.prototype, 'focus');
+      tabStop().focus();
+      fixture.detectChanges();
+      expect(at()).toBe('Uranus');
+      expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+      expect(tabStop().getAttribute('tabindex')).toBeNull(); // Shift+Tab leaves the layer
+      expect(press('ArrowRight')).toBe('M45');
+      expect(press('ArrowRight')).toBe('Orion');
+      expect(press('ArrowRight')).toBe('Orion');
       expect(document.activeElement!.getAttribute('aria-label')).toContain('Orion');
-      expect(press('ArrowDown')).toEqual(['Uranus']);
-      expect(press('End')).toEqual(['Orion']);
-      expect(press('Home')).toEqual(['Uranus']);
+      expect(press('ArrowDown')).toBe('Uranus');
+      expect(press('End')).toBe('Orion');
+      expect(press('Home')).toBe('Uranus');
       expect(outside).not.toHaveBeenCalled();
       press('Escape');
       expect(outside).toHaveBeenCalledOnce();
+      press('End');
+      (document.activeElement as SVGElement).blur();
+      fixture.detectChanges();
+      tabStop().focus();
+      expect(at()).toBe('Orion'); // Tab comes back to the last marker
+      fixture.componentInstance.state.setGroup('sky-labels', 'planet', false);
+      fixture.componentInstance.state.setGroup('sky-labels', 'star', true);
+      fixture.detectChanges();
+      expect(tabStop().getAttribute('tabindex')).toBe('0'); // the focused marker is gone
     } finally {
+      vi.restoreAllMocks();
       document.removeEventListener('keydown', outside);
       el.remove();
     }
+  });
+
+  describe('pointer', () => {
+    const UNPLACED = { ...payload, items: [
+      payload.items[0], { ...payload.items[0], id: 'near', label: 'Near', score: 90, y: 102 },
+    ] };
+    async function pointer() {
+      const fixture = await render({ annotations: [{ source: 'sky-labels', payload: UNPLACED }] });
+      const el: HTMLElement = fixture.nativeElement;
+      document.body.appendChild(el);
+      const near = el.querySelectorAll('[data-annotation]')[1];
+      const send = (target: Element, type: string, pointerType: string) => {
+        target.dispatchEvent(new PointerEvent(type, { pointerType, bubbles: !/enter|leave/.test(type) }));
+        fixture.detectChanges();
+        return labels(el);
+      };
+      return { el, near, send };
+    }
+
+    it.each(['touch', 'pen'])('keeps a marker tapped by %s shown until the next tap elsewhere', async type => {
+      const { el, near, send } = await pointer();
+      const elsewhere = document.createElement('button');
+      elsewhere.addEventListener('pointerdown', event => event.stopPropagation());
+      el.appendChild(elsewhere);
+      try {
+        expect(labels(el)).toEqual(['Uranus']);
+        send(near, 'pointerenter', type);
+        send(near, 'pointerdown', type);
+        send(near, 'pointerup', type);
+        expect(send(near, 'pointerleave', type)).toEqual(['Uranus', 'Near · Confidence 90 · mag 5.6']);
+        expect(send(elsewhere, 'pointerdown', type)).toEqual(['Uranus']);
+      } finally { el.remove(); }
+    });
+
+    it('shows a marker only while the mouse is on it, also after a click, and gives it no focus', async () => {
+      const { el, near, send } = await pointer();
+      try {
+        expect(send(near, 'pointerenter', 'mouse')).toHaveLength(2);
+        send(near, 'pointerdown', 'mouse');
+        const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+        near.dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
+        expect(send(near, 'pointerleave', 'mouse')).toEqual(['Uranus']);
+      } finally { el.remove(); }
+    });
   });
 
   it('gives every marker, lines included, a focus ring', async () => {

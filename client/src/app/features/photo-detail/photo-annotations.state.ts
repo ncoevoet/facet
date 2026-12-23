@@ -85,6 +85,10 @@ export class PhotoAnnotationsState {
   readonly photoRatio = signal<number | null>(null);
   /** ``source + '\n' + item id`` under the pointer or keyboard focus. */
   readonly hovered = signal<string | null>(null);
+  /** The key last tapped with a finger or a pen. */
+  readonly tapped = signal<string | null>(null);
+  /** The item that shows its score and values. */
+  readonly active = computed(() => this.hovered() ?? this.tapped());
   /** The last read failed while the overlay is on: the page offers a retry instead of drawing nothing. */
   readonly canRetry = computed(() => this.enabled() && this.failed());
   readonly available = computed(() => this.annotations().length > 0);
@@ -141,6 +145,7 @@ export class PhotoAnnotationsState {
     const request = ++this.request;
     this.annotations.set([]);
     this.hovered.set(null);
+    this.tapped.set(null);
     this.failed.set(false);
     this.path = path;
     if (!path) return;
