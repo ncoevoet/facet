@@ -120,7 +120,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleLocalizations</key>
-    <array><string>en</string><string>de</string><string>es</string><string>fr</string><string>it</string><string>pt</string><string>zh-Hans</string></array>
+    <array><string>en</string><string>de</string><string>es</string><string>fr</string><string>it</string><string>pt</string><string>zh-Hans</string><string>ja</string><string>ko</string></array>
     <key>CFBundleName</key><string>Facet</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
