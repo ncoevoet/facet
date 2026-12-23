@@ -955,7 +955,7 @@ con restrizioni), scarica il file e mettilo in `pretrained_models/samp_net.pth`.
 | `tqdm` | Barre di avanzamento |
 | `exifread` | Estrazione dei metadati EXIF |
 | `insightface` | Rilevamento e riconoscimento dei volti |
-| `transformers`, `accelerate` | Modelli SigLIP/BiRefNet/VLM (profili 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modelli SigLIP/BiRefNet/VLM (profili 8gb+) |
 | `scipy` | Calcolo scientifico |
 | `hdbscan` | Clustering dei volti (porta con sé scikit-learn) |
 | `reverse_geocoder` | Geocodifica inversa per il GPS |

@@ -96,7 +96,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 **已有照片仍保留它们原有的标签。**词表变更只影响新的打标签；运行 `python facet.py --recompute-tags` 可将其应用到整个照片库。
 
-**在 `legacy` 和 `8gb` 配置下，只有最强的两个标签决定类别。**CLIP 按相似度对照片的标签排序，并把列表填满到 `max_tags`，因此最后几个往往只是把握不大的猜测。所有标签仍可用于搜索和筛选，但 `required_tags` 和 `excluded_tags` 只看前两个。视觉模型的标签和 SigLIP 2 标签器的标签仍与以前一样全部计入。在此规则出现之前打过标签的照片会保留原有类别，直到你先运行 `python facet.py --recompute-tags`，再运行 `python facet.py --recompute-average`；在这些配置下，两条命令都不会读取照片文件。
+**在 `legacy` 和 `8gb` 配置下，只有最强的两个标签决定类别。**CLIP 按相似度对照片的标签排序，并把列表填满到 `max_tags`，因此最后几个往往只是把握不大的猜测。所有标签仍可用于搜索和筛选，但 `required_tags` 和 `excluded_tags` 只看前两个。设为 `tag_match_mode: "all"` 时，`required_tags` 查看全部标签。视觉模型的标签和 SigLIP 2 标签器的标签仍与以前一样全部计入。在此规则出现之前打过标签的照片会保留原有类别，直到你先运行 `python facet.py --recompute-tags`，再运行 `python facet.py --recompute-average`；在这些配置下，两条命令都不会读取照片文件。
 
 ### 调整全局优先级顺序
 

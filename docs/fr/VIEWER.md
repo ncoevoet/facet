@@ -1644,6 +1644,7 @@ Relisez les métadonnées d'une photo et reconstruisez son aperçu sans rescan c
 
 - Jusqu'à 100 photos sélectionnées ; les sélections de toute la vue ne sont pas prises en charge.
 - Les valeurs sources manquantes n'effacent pas les valeurs stockées. Sans `exiftool`, seul l'aperçu est rafraîchi.
+- Un fichier RAW qui a perdu plus de 8 Ko depuis son analyse mais montre la même image n'est pas rafraîchi : il a probablement été tronqué par une copie interrompue. Copiez-le à nouveau. Si un programme a réduit le fichier complet, analysez son dossier avec `--force`.
 - Le GPS et les dates manuels sont conservés.
 - Refusé tant qu'un autre travail de bibliothèque s'exécute ; réessayez plus tard.
 - Chaque photo est enregistrée séparément ; un nouvel essai traite les échecs.

@@ -35,7 +35,7 @@ from models.saliency_openvino import (  # noqa: E402
     UNFINISHED_PREFIX,
 )
 from models.saliency_scorer import SaliencyScorer  # noqa: E402
-from tests.conftest import wait_until  # noqa: E402
+from tests.conftest import link_folder, wait_until  # noqa: E402
 
 SIDE = 32
 #: What PyTorch 2.16 removed from torch.jit, as far as a conversion could want it.
@@ -732,7 +732,7 @@ def test_nothing_behind_a_linked_prepared_folder_is_deleted(pc, tmp_path):
     _scorer()
     prepared = _only_prepared(pc)
     keepsake = _keepsake(tmp_path / "mine")
-    _link(prepared.with_name("prepared-old"), keepsake.parent)
+    link_folder(prepared.with_name("prepared-old"), keepsake.parent)
     _flip(prepared)
     assert _found_by(_scorer()) == "openvino" and pc.openvino.read == []
     assert keepsake.is_file()
@@ -801,19 +801,9 @@ def test_a_model_given_as_a_path_deletes_nothing_beside_it(pc, tmp_path):
     assert keepsake.is_file()
 
 
-def _link(link, target):
-    """A junction on Windows, where a symbolic link needs special rights."""
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        import _winapi
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
-
-
 def test_nothing_behind_a_link_is_deleted(pc, tmp_path, caplog):
     keepsake = _keepsake(tmp_path / "mine")
-    _link(pc.folder / f"ZhengPeng7--BiRefNet_dynamic-{SIDE}" / "old", keepsake.parent)
+    link_folder(pc.folder / f"ZhengPeng7--BiRefNet_dynamic-{SIDE}" / "old", keepsake.parent)
     assert _found_by(_scorer()) == "openvino"
     assert keepsake.is_file()
     assert "leads outside" in _warnings(caplog)[0]
@@ -821,7 +811,7 @@ def test_nothing_behind_a_link_is_deleted(pc, tmp_path, caplog):
 
 def test_a_model_folder_that_leads_elsewhere_is_not_used(pc, tmp_path, caplog):
     keepsake = _keepsake(tmp_path / "mine" / "photos")
-    _link(pc.folder / f"ZhengPeng7--BiRefNet_dynamic-{SIDE}", tmp_path / "mine")
+    link_folder(pc.folder / f"ZhengPeng7--BiRefNet_dynamic-{SIDE}", tmp_path / "mine")
     assert _found_by(_scorer()) == "torch"
     assert keepsake.is_file() and [path.name for path in (tmp_path / "mine").iterdir()] == ["photos"]
     assert "leads outside" in _warnings(caplog)[0]

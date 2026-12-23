@@ -38,7 +38,7 @@ from scipy.optimize import differential_evolution, minimize
 from scipy.stats import pearsonr, spearmanr
 
 from config import default_config_path
-from config.category_filter import photo_tag_set
+from config.category_filter import CategoryFilter
 from config_resolve import load_resolved, path_is_named, write_user_config
 
 # ---------------------------------------------------------------------------
@@ -848,9 +848,8 @@ def _analyze_tag_filters(
         return
 
     # Check what % of misclassified photos lack the required tags
-    required = {t.lower() for t in required_tags}
-    missing_count = sum(required.isdisjoint(photo_tag_set(r.get('tags'), r.get('tag_model')))
-                        for r in misclassified)
+    tag_filter = CategoryFilter({key: filters[key] for key in ('required_tags', 'tag_match_mode') if key in filters})
+    missing_count = sum(not tag_filter.matches(r) for r in misclassified)
 
     if missing_count > 0:
         pct = missing_count / len(misclassified) * 100

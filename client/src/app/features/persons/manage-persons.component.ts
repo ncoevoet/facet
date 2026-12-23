@@ -343,7 +343,7 @@ export type NamingSort = 'faces' | 'recent';
         }
       }
       <!-- The assistant can switch hidden people on for anyone; whoever sees them can switch them off. -->
-      @if (auth.isEdition() || personsFilters.showHidden()) {
+      @if (auth.isEdition() || personsFilters.hiddenOffered()) {
         <button
           class="!hidden lg:!inline-flex"
           mat-icon-button

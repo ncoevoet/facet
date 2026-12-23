@@ -950,7 +950,7 @@ restricted network), download the file and place it at `pretrained_models/samp_n
 | `tqdm` | Progress bars |
 | `exifread` | EXIF metadata extraction |
 | `insightface` | Face detection and recognition |
-| `transformers`, `accelerate` | SigLIP/BiRefNet/VLM models (8gb+ profiles) |
+| `transformers`, `accelerate`, `jinja2` | SigLIP/BiRefNet/VLM models (8gb+ profiles) |
 | `scipy` | Scientific computing |
 | `hdbscan` | Face clustering (pulls in scikit-learn) |
 | `reverse_geocoder` | Reverse geocoding for GPS |

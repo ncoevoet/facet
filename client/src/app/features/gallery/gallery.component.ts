@@ -706,7 +706,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
            Lifted above the floating selection card, only when the two overlap horizontally. Order: review
            progress, the remembered review queue, the hidden-photos notice, the active-filters notice, then the
            thumbnail-migration notice. The migration notice is the only place the command that regenerates RAW thumbnails is
-           surfaced: the grid reads photos.thumbnail, so browsing never regenerates it. -->
+           surfaced: the grid shows the stored thumbnails, so browsing never regenerates it. -->
       @if (noticeStackVisible()) {
         <div data-gallery-notices animate.leave="motion-safe:animate-notice-stack-out pointer-events-none [&_*]:!pointer-events-none" class="pointer-events-none absolute z-10 flex flex-col gap-2 w-[min(26rem,calc(100%-1rem))]"
              (pointerenter)="noticePointerChange(true)" (pointerleave)="noticePointerChange(false)"

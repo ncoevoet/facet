@@ -95,15 +95,24 @@ def _boolean_value(field, value):
 CATEGORY_TAG_LIMITS = {"ViT-L-14": 2}
 
 
-def category_tags(tags_str, tag_model) -> list:
-    """The stripped, lowercased tags that count for the category, strongest first."""
+def category_tags(tags_str, tag_model, match_mode="any") -> list:
+    """The stripped, lowercased tags that count for the category, strongest first.
+
+    Required tags with another ``tag_match_mode`` than "any" must all be there: the whole list counts.
+    """
     tags = [t.strip().lower() for t in (tags_str or "").split(",") if t.strip()]
-    return tags[:CATEGORY_TAG_LIMITS.get(tag_model)]
+    return tags[:CATEGORY_TAG_LIMITS.get(tag_model)] if match_mode == "any" else tags
 
 
-def photo_tag_set(tags_str, tag_model) -> set:
+def photo_tag_set(tags_str, tag_model, match_mode="any") -> set:
     """:func:`category_tags` as the set filters compare."""
-    return set(category_tags(tags_str, tag_model))
+    return set(category_tags(tags_str, tag_model, match_mode))
+
+
+def photo_tag_sets(tags_str, tag_model) -> tuple:
+    """``(deciding tags, all tags)`` of a photo, for the matchers of :meth:`CategoryFilter.compile`."""
+    tags = category_tags(tags_str, tag_model, "all")
+    return set(tags[:CATEGORY_TAG_LIMITS.get(tag_model)]), set(tags)
 
 VALID_TAG_FILTERS = [
     "required_tags", "excluded_tags", "tag_match_mode"
@@ -225,7 +234,7 @@ class CategoryFilter:
         if not required_tags and not excluded_tags:
             return None
 
-        photo_tags = photo_tag_set(photo_data.get("tags"), photo_data.get("tag_model"))
+        photo_tags = photo_tag_set(photo_data.get("tags"), photo_data.get("tag_model"), match_mode)
 
         if required_tags:
             required_lower = [t.lower() for t in required_tags]
@@ -238,6 +247,7 @@ class CategoryFilter:
                     return {"key": "required_tags", "required": required_tags, "actual": [t for t in required_lower if t in photo_tags]}
 
         if excluded_tags:
+            photo_tags = photo_tag_set(photo_data.get("tags"), photo_data.get("tag_model"))
             excluded_lower = [t.lower() for t in excluded_tags]
             matched_excluded = [t for t in excluded_lower if t in photo_tags]
             if matched_excluded:
@@ -256,7 +266,7 @@ class CategoryFilter:
         ``match(values, photo_tags) -> bool`` with exactly the outcome of
         :meth:`matches` over the same values: the caller applies
         ``with_face_defaults`` and any shutter parsing to ``values`` first, and
-        passes :func:`photo_tag_set` of the tag columns (or None when
+        passes :func:`photo_tag_sets` of the tag columns (or None when
         :meth:`uses_tags` is false). A filter field whose key is missing from
         ``column_index`` raises KeyError rather than silently over-matching.
         """
@@ -277,6 +287,7 @@ class CategoryFilter:
         match_all = filters.get("tag_match_mode", "any") != "any"
 
         def match(values, photo_tags) -> bool:
+            deciding, all_tags = photo_tags or ((), ())
             for idx, min_val, max_val in numeric:
                 num_actual = _to_float(values[idx])
                 if min_val is not None and (num_actual is None or num_actual < min_val):
@@ -287,10 +298,11 @@ class CategoryFilter:
                 if _boolean_value(field, values[idx]) != required:
                     return False
             if required_tags:
-                hits = (tag in photo_tags for tag in required_tags)
-                if not (all(hits) if match_all else any(hits)):
+                if match_all and not all(tag in all_tags for tag in required_tags):
                     return False
-            if excluded_tags and any(tag in photo_tags for tag in excluded_tags):
+                if not match_all and not any(tag in deciding for tag in required_tags):
+                    return False
+            if excluded_tags and any(tag in deciding for tag in excluded_tags):
                 return False
             return True
 

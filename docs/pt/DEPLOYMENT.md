@@ -731,6 +731,7 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
 - **Padrões de composição:** a mesma etapa renomeia `global`, `horizontal`, `vertical` e `triangular` para
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nas fotos e nos álbuns inteligentes.
   Altere você mesmo um favorito com um nome antigo: agora ele não encontra nenhuma foto.
+- **As pontuações de composição** das fotos já pontuadas continuam como estão até você executar `python facet.py --recompute-composition-gpu` e depois `python facet.py --recompute-average`. O primeiro comando não precisa das fotos originais. Uma placa de vídeo não é necessária; sem ela, apenas fica mais lento.
 - **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
   dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
   A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.

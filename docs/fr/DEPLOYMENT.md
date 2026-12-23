@@ -731,6 +731,7 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
 - **Motifs de composition :** la même étape renomme `global`, `horizontal`, `vertical` et `triangular` en
   `top_bottom`, `left_right`, `diagonal_down` et `diagonal_up`, dans les photos et les albums intelligents.
   Corrigez vous-même un favori qui contient un ancien nom : il ne trouve plus aucune photo.
+- **Les scores de composition** des photos déjà notées restent tels quels jusqu'à ce que vous lanciez `python facet.py --recompute-composition-gpu` puis `python facet.py --recompute-average`. La première commande n'a pas besoin des photos originales. Une carte graphique n'est pas nécessaire ; sans elle, c'est seulement plus lent.
 - **Les aperçus** (`--dry-run`) ne déplacent jamais les miniatures. Ceux des tâches sur des photos déjà dans
   la base, comme `--detect-junk` ou `--import-sidecars`, s'arrêtent avec une base plus ancienne et demandent
   d'abord cette mise à niveau. L'aperçu d'un scan ajoute toujours les colonnes, tables et index manquants :

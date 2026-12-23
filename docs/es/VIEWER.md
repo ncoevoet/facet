@@ -1645,6 +1645,7 @@ Vuelve a leer los metadatos de una foto y reconstruye su vista previa sin un ree
 
 - Hasta 100 fotos seleccionadas; no se admiten selecciones de toda la vista.
 - Los valores de origen ausentes no borran los almacenados. Sin `exiftool`, solo se actualiza la vista previa.
+- Un archivo RAW que ha perdido más de 8 KB desde su escaneo pero muestra la misma imagen no se actualiza: probablemente quedó truncado por una copia interrumpida. Cópialo de nuevo. Si un programa redujo el archivo completo, escanea su carpeta con `--force`.
 - El GPS y las fechas manuales se conservan.
 - Se rechaza mientras se ejecuta otro trabajo de biblioteca; reinténtalo más tarde.
 - Cada foto se guarda por separado; reintentar procesa los fallos.

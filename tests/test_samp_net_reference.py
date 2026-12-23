@@ -49,6 +49,14 @@ def network():
     return _fill(SAMPNet())
 
 
+@pytest.fixture(scope='module')
+def weights(network, tmp_path_factory):
+    """The network's weights as a file (183 MB), written once."""
+    path = tmp_path_factory.mktemp('samp_net') / 'samp_net.pth'
+    torch.save(network.state_dict(), path)
+    return str(path)
+
+
 @pytest.mark.parametrize('index', range(8), ids=COMPOSITION_PATTERNS)
 def test_each_pattern_pools_the_regions_the_weights_were_trained_on(index):
     module = _fill(SAMPPModule(4, 3))
@@ -85,10 +93,8 @@ def test_a_small_flat_or_narrow_picture_has_a_finite_map(size):
     assert np.isfinite(spectral_saliency(Image.new('RGB', size, (90, 90, 90)))).all()
 
 
-def test_a_batch_scores_like_single_pictures(tmp_path, network):
-    weights = tmp_path / 'samp_net.pth'
-    torch.save(network.state_dict(), weights)
-    scorer = SAMPNetScorer(model_path=str(weights), device='cpu')
+def test_a_batch_scores_like_single_pictures(weights):
+    scorer = SAMPNetScorer(model_path=weights, device='cpu')
     pictures = [_picture(300, 200), _picture(200, 300)]
     bgr = np.asarray(pictures[1])[:, :, ::-1].copy()
 
@@ -100,10 +106,9 @@ def test_a_batch_scores_like_single_pictures(tmp_path, network):
 
 @pytest.mark.parametrize('shares, score', [([1, 0, 0, 0, 0], 0.0), ([.1, .2, .3, .4, 0], 5.0),
                                            ([0, 0, 0, 0, 1], 10.0)])
-def test_the_mean_rating_and_the_strongest_pattern_are_stored(tmp_path, network, shares, score):
+def test_the_mean_rating_and_the_strongest_pattern_are_stored(weights, shares, score):
     """The five shares are those of the ratings 1 to 5; the score runs from 0 to 10."""
-    torch.save(network.state_dict(), tmp_path / 'samp_net.pth')
-    scorer = SAMPNetScorer(model_path=str(tmp_path / 'samp_net.pth'), device='cpu')
+    scorer = SAMPNetScorer(model_path=weights, device='cpu')
     pattern_weights = torch.tensor([[-1., 0, 2, 1, 0, 0, 0, 1.9]])
     scorer.model = lambda tensors, maps: (pattern_weights, torch.tensor([shares], dtype=torch.float32))
     assert scorer.score(_picture(90, 60)) == {'comp_score': score, 'pattern': COMPOSITION_PATTERNS[2]}

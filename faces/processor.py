@@ -11,7 +11,6 @@ from contextlib import closing
 from itertools import islice
 import logging
 import os
-from pathlib import Path
 import threading
 import time
 
@@ -21,12 +20,12 @@ from db.embedding_space import active_embedding_model
 from db.person_carry_over import replace_photo_faces
 from db.person_centroids import flush_centroids_safely, recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, face_upsert_row
-from processing.edited_photos import shows_another_picture
+from processing.edited_photos import raw_is_cut_short, shows_another_picture
 
 logger = logging.getLogger("facet.face_processor")
 
 from utils import (
-    DEFAULT_FACE_THUMBNAIL_QUALITY, RAW_EXTENSIONS,
+    DEFAULT_FACE_THUMBNAIL_QUALITY,
     crop_face_with_padding, load_image_for_face_crop, load_image_from_path, thumbnail_source,
 )
 from utils.image_transforms import DEGENERATE_THUMBNAIL_PEAK, generate_photo_thumbnail
@@ -40,10 +39,6 @@ except ImportError:
         if desc:
             logger.info("%s...", desc)
         return iterable
-
-# A RAW file may lack this much of its scanned size: rewriting its metadata, as Facet does
-# too, can drop some padding. Real files cut by this much gave nearly the same face crops.
-RAW_SIZE_TOLERANCE = 8 * 1024
 
 
 def log_reattached(stats):
@@ -164,8 +159,8 @@ class FaceProcessor:
 
     def _refuse_cut_raw(self, photo_path, scanned_size):
         # A half-copied RAW file can decode to a full frame with garbage in its lower part.
-        if (scanned_size is not None and Path(photo_path).suffix.lower() in RAW_EXTENSIONS
-                and os.path.exists(photo_path) and os.path.getsize(photo_path) < scanned_size - RAW_SIZE_TOLERANCE):
+        if (scanned_size is not None and os.path.exists(photo_path)
+                and raw_is_cut_short(photo_path, os.path.getsize(photo_path), scanned_size)):
             raise self._refusal(photo_path, "the file is smaller than when it was scanned")
 
     def _refuse_black_frame(self, photo_path, img_cv):

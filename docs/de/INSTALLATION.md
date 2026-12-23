@@ -994,7 +994,7 @@ eingeschränktes Netzwerk), laden Sie die Datei herunter und legen Sie sie unter
 | `tqdm` | Fortschrittsbalken |
 | `exifread` | EXIF-Metadaten-Extraktion |
 | `insightface` | Gesichtserkennung und -wiedererkennung |
-| `transformers`, `accelerate` | SigLIP/BiRefNet/VLM-Modelle (8gb+-Profile) |
+| `transformers`, `accelerate`, `jinja2` | SigLIP/BiRefNet/VLM-Modelle (8gb+-Profile) |
 | `scipy` | Wissenschaftliches Rechnen |
 | `hdbscan` | Gesichtsclustering (zieht scikit-learn nach) |
 | `reverse_geocoder` | Reverse-Geocoding für GPS |

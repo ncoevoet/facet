@@ -951,7 +951,7 @@ réseau restreint), téléchargez le fichier et placez-le à `pretrained_models/
 | `tqdm` | Barres de progression |
 | `exifread` | Extraction des métadonnées EXIF |
 | `insightface` | Détection et reconnaissance de visages |
-| `transformers`, `accelerate` | Modèles SigLIP/BiRefNet/VLM (profils 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modèles SigLIP/BiRefNet/VLM (profils 8gb+) |
 | `scipy` | Calcul scientifique |
 | `hdbscan` | Clustering de visages (entraîne scikit-learn) |
 | `reverse_geocoder` | Géocodage inverse pour le GPS |

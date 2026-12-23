@@ -94,17 +94,26 @@ def _trim_dropdown_probe(rows: list, cap: int, response: Response) -> list:
     return rows
 
 
-def _vis_where(user: Optional[CurrentUser], path_prefix: Optional[str] = None):
+def _vis_where(user: Optional[CurrentUser], path_prefix: Optional[str] = None, *, reads_paths: bool = False):
     """(where_fragment, params) for what this caller may see, inside ``path_prefix`` when set.
 
     A fully open install without a folder gets exactly ``on_disk_where()``, the only
     fragment the whole-library caches answer. A caller who may see nothing gets
     ``AND 0=1`` from ``get_visibility_clause``: never return before calling it.
+
+    The folder is a set of rowids, because a list's index holds no path: comparing
+    ``photos.path`` itself reads every photo row, embeddings included. The ``+`` keeps
+    SQLite on that index when the folder holds most of the library. A query that starts
+    from the photo paths anyway says so with ``reads_paths`` and compares them directly.
     """
     vis, params = on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
-    folder_sql, folder_params = folder_filter_clause(path_prefix)
+    if reads_paths:
+        folder_sql, folder_params = folder_filter_clause(path_prefix, 'photos.path')
+        return f'{vis} AND {folder_sql}' if folder_sql else vis, params + folder_params
+    folder_sql, folder_params = folder_filter_clause(path_prefix, 'p.path')
     if folder_sql:
-        return f'{vis} AND {folder_sql}', params + folder_params
+        return (f'{vis} AND +photos.rowid IN (SELECT p.rowid FROM photos p WHERE {folder_sql})',
+                params + folder_params)
     return vis, params
 
 
@@ -237,7 +246,7 @@ async def tags(
     from db import get_cached_stat, DEFAULT_DB_PATH
 
     max_tags = VIEWER_CONFIG['dropdowns']['max_tags']
-    vis, vp = _vis_where(user, path_prefix)
+    vis, vp = _vis_where(user, path_prefix, reads_paths=True)
     needle = _like_needle(query)
     limit = _dropdown_query_limit(max_tags, request, needle)
 

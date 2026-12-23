@@ -1361,22 +1361,15 @@ def minicpm_tagger(settings, config, max_slice_nums):
             turns = [[{"role": "user", "content": [{"type": "image", "image": image},
                                                    {"type": "text", "text": prompt}]}] for image in images]
             slices = {} if max_slice_nums is None else {"max_slice_nums": max_slice_nums}
-            inputs = self.processor.apply_chat_template(
+            return self.processor.apply_chat_template(
                 turns, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt",
                 padding=True, downsample_mode="16x", enable_thinking=False, **slices)
-            return {k: v.to(self.model.device) if hasattr(v, "to") else v for k, v in inputs.items()}
 
         def _single_image_inputs(self, image, prompt):
             return self._inputs([image], prompt)
 
-        def _tag_sub_batch(self, images, max_tags):
-            inputs = self._inputs(images, self._build_prompt())
-            prompt_len = inputs["input_ids"].shape[1]
-            with vlm_tagger.torch.no_grad():
-                out = self.model.generate(**inputs, max_new_tokens=self.model_config["max_new_tokens"], do_sample=False,
-                                          **self._tag_stop_kwargs(prompt_len, max_tags))
-            return [self._parse_tags(self.processor.decode(row[prompt_len:], skip_special_tokens=True), max_tags)
-                    for row in out]
+        def _prepare_inputs(self, images):
+            return self._inputs(images, self._build_prompt())
 
     return MiniCPMTagger(settings, config)
 

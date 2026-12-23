@@ -25,6 +25,9 @@ transformers>=5.3.0,<5.26
 # accelerate is required for VLM taggers (device_map="auto") and SigLIP 2.
 # install.sh installs it unconditionally — keep it here for direct pip users too.
 accelerate>=0.25.0
+# The VLM taggers' chat templates: transformers refuses an older one while tagging, but does not
+# ask pip for it, so the 3.1.5 of an older PyTorch image stayed and no photo was saved.
+jinja2>=3.1.6
 
 # Image Processing
 # OpenCV 5 computes warpAffine and remap in another way, so the values differ slightly, and InsightFace

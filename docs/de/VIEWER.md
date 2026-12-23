@@ -1645,6 +1645,7 @@ Lesen Sie die Metadaten eines Fotos neu ein und bauen Sie seine Vorschau ohne vo
 
 - Bis zu 100 ausgewählte Fotos; Auswahlen der ganzen Ansicht werden nicht unterstützt.
 - Fehlende Quellwerte löschen gespeicherte nicht. Ohne `exiftool` wird nur die Vorschau aktualisiert.
+- Eine RAW-Datei, die seit dem Scan mehr als 8 KB verloren hat, aber dasselbe Bild zeigt, wird nicht aktualisiert: Wahrscheinlich wurde sie durch einen abgebrochenen Kopiervorgang abgeschnitten. Kopieren Sie sie erneut. Hat ein Programm die vollständige Datei verkleinert, scannen Sie ihren Ordner mit `--force`.
 - Manuelles GPS und manuelle Daten bleiben erhalten.
 - Es wird abgelehnt, solange ein anderer Bibliotheksauftrag läuft; versuchen Sie es später erneut.
 - Jedes Foto wird einzeln gespeichert; ein erneuter Versuch verarbeitet die Fehlschläge.

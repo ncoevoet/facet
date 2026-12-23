@@ -1646,6 +1646,7 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 
 - Up to 100 selected photos; whole-view selections are not supported.
 - Missing source values do not clear stored ones. Without `exiftool`, only the preview is refreshed.
+- A RAW file that lost more than 8 KB since its scan but shows the same picture is not refreshed: it was probably cut short by a copy that stopped. Copy it again. If a program made the complete file smaller, scan its folder with `--force`.
 - Manual GPS and dates are kept.
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.

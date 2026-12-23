@@ -731,6 +731,7 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
 - **Schemi di composizione:** lo stesso passaggio rinomina `global`, `horizontal`, `vertical` e `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nelle foto e negli album intelligenti.
   Correggi tu un segnalibro con un vecchio nome: ora non trova alcuna foto.
+- **I punteggi di composizione** delle foto già valutate restano invariati finché non esegui `python facet.py --recompute-composition-gpu` e poi `python facet.py --recompute-average`. Il primo comando non richiede le foto originali. Non serve una scheda grafica; senza è solo più lento.
 - **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
   come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
   aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:

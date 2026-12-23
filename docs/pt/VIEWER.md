@@ -1642,6 +1642,7 @@ Releia os metadados de uma foto e reconstrua a sua pré-visualização sem uma n
 
 - Até 100 fotos selecionadas; seleções de toda a visualização não são suportadas.
 - Valores de origem ausentes não limpam os armazenados. Sem `exiftool`, apenas a pré-visualização é atualizada.
+- Um arquivo RAW que perdeu mais de 8 KB desde a varredura, mas mostra a mesma imagem, não é atualizado: provavelmente foi truncado por uma cópia interrompida. Copie-o novamente. Se um programa reduziu o arquivo completo, escaneie a pasta dele com `--force`.
 - GPS e datas manuais são mantidos.
 - É recusado enquanto outro trabalho da biblioteca está em execução; tente mais tarde.
 - Cada foto é salva separadamente; tentar de novo processa as que falharam.

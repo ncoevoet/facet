@@ -1476,14 +1476,15 @@ describe('ManagePersonsComponent', () => {
         };
       };
 
-      it('lets a read-only user switch hidden people off again, and offers the button for nothing else', async () => {
+      it('lets a read-only user switch hidden people off again with a button that keeps the focus', async () => {
         const { filters, toggle, create, destroy } = await bar(false);
         expect(toggle()).toBeUndefined();
         filters.showHidden.set(true);
         expect(create()).toBeUndefined();
-        toggle()!.click();
+        const button = toggle()!;
+        button.click();
         expect(filters.showHidden()).toBe(false);
-        expect(toggle()).toBeUndefined();
+        expect(toggle()).toBe(button);
         destroy();
       });
 

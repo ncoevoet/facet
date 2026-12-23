@@ -26,6 +26,7 @@ from typing import List, Dict, Any, Callable, Set
 from tqdm import tqdm
 
 import licensing
+from analyzers.main_faces import face_frame_ratio
 from db.person_centroids import flush_centroids_safely
 from db.scoring_overrides import get_photo_scoring_overrides
 from exiftool.exiftool_batch import EXIF_META_COLUMNS
@@ -2175,11 +2176,10 @@ class ChunkedMultiPassProcessor:
 
                 # Compute face_ratio
                 img_h, img_w = img_data['height'], img_data['width']
-                face_area = face_res.get('face_area', 0)
-                results[path]['face_ratio'] = face_area / (img_h * img_w) if face_area > 0 else 0
+                results[path]['face_ratio'] = face_frame_ratio(face_res, img_w, img_h)
 
                 # Compute isolation_bonus for faces
-                if face_res['face_count'] > 0 and face_res['face_sharpness'] > 0:
+                if face_res['face_count'] and face_res['face_sharpness'] > 0:
                     cache = img_data.get('cache')
                     if cache:
                         full_variance = cache.laplacian_variance

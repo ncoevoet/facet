@@ -637,6 +637,16 @@ def shared_asset(album_id, token, path):
     return shared_asset_reference(album_id, token, row_id, path)
 
 
+def link_folder(link, target):
+    """Make ``link`` lead to the folder ``target``: a junction on Windows, where a symbolic link needs special rights."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def symlink_or_skip(link, target):
     """Create ``link`` -> ``target``, or skip where the platform will not allow it.
 

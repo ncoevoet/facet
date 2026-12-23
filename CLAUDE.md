@@ -107,7 +107,7 @@ destructive endpoint's guard removed.
 
 ## Dependencies
 
-Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
+Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `jinja2>=3.1.6`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
 
 For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
@@ -439,7 +439,8 @@ only what reading those two will NOT tell you.
 - **`photos.file_size` is what tells a scan that a file was edited or replaced** (`processing/edited_photos.py`).
   The scan drops the check for all files when a drive takes too long to tell the sizes (`SIZE_SECONDS_PER_FILE`).
   A file of another size is compared with its stored thumbnail: the same picture (a metadata write) only gets its
-  size stored, another one is scored again. So a new writer must not store the size of a file whose picture was not
+  size stored, another one is scored again, and a RAW of the same scene that lost more than 8 KB (`raw_is_cut_short`)
+  was cut by a copy that stopped: it keeps its larger stored size, which keeps a face extraction off it. So a new writer must not store the size of a file whose picture was not
   scored. One that stores the new thumbnail of such a file, like `POST /api/photos/refresh` and `--refresh-thumbnails`,
   asks `same_picture` first and stores `file_size = 0`, which tells the next scan to score it; `phash` stays, or the burst pass would leave the
   photo in a renumbered group. A new column derived from the

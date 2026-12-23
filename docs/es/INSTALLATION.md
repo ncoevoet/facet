@@ -953,7 +953,7 @@ restringida), descarga el archivo y colócalo en `pretrained_models/samp_net.pth
 | `tqdm` | Barras de progreso |
 | `exifread` | Extracción de metadatos EXIF |
 | `insightface` | Detección y reconocimiento de rostros |
-| `transformers`, `accelerate` | Modelos SigLIP/BiRefNet/VLM (perfiles 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modelos SigLIP/BiRefNet/VLM (perfiles 8gb+) |
 | `scipy` | Computación científica |
 | `hdbscan` | Agrupación de rostros (incluye scikit-learn) |
 | `reverse_geocoder` | Geocodificación inversa para GPS |

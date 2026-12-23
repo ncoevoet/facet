@@ -2422,6 +2422,32 @@ describe('gallery session query (nav-icon return)', () => {
       expect(shownCameras()).toEqual(['a camera']);
     });
 
+    it('reads the types of a folder again when the gallery opens on it once more', async () => {
+      await openFolder(A);
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/type_counts' ? of({ types: [{ id: 'new', label: 'New', count: 9 }] }) : respond(path, params));
+      store.initializing.set(true);
+      await store.loadTypeCounts();
+      store.initializing.set(false);
+      await store.loadFilterOptions();
+      expect(store.shownTypes().map(t => t.id)).toEqual(['new']);
+    });
+
+    it('ignores a late answer of the earlier visit when the gallery opens on the folder once more', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/persons' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      apiGet.mockImplementation(respond);
+      store.initializing.set(true);
+      await store.loadTypeCounts();
+      slow.next({ persons: [[9, 'late person', 1]] }); slow.complete(); await settle();
+      store.initializing.set(false);
+      await store.loadFilterOptions();
+      expect(store.shownTypes().map(t => t.id)).toEqual(['a']);
+      expect(store.shownPersons().map(p => p.id)).toEqual([2]);
+    });
+
     it('drops the folder lists as soon as the folder is cleared', async () => {
       await openFolder(A);
       const cleared = store.updateFilter('path_prefix', '');

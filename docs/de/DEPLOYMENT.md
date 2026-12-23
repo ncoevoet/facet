@@ -734,6 +734,7 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
 - **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
   ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.
+- **Kompositionswerte** bereits bewerteter Fotos bleiben, wie sie sind, bis Sie `python facet.py --recompute-composition-gpu` und danach `python facet.py --recompute-average` ausführen. Der erste Befehl braucht keine Originalfotos. Eine Grafikkarte ist nicht nötig; ohne sie ist er nur langsamer.
 - **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
   Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
   zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:

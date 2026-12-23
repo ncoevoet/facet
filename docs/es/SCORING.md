@@ -96,7 +96,7 @@ Ejemplo: `sports` (prioridad 71) tiene `shutter_speed_max: 0.02`. Un fotograma d
 
 **Las fotos existentes conservan sus etiquetas.** Un cambio de vocabulario solo afecta al etiquetado nuevo; ejecuta `python facet.py --recompute-tags` para aplicarlo a la biblioteca.
 
-**En `legacy` y `8gb`, solo las dos etiquetas más fuertes deciden la categoría.** CLIP ordena las etiquetas de una foto por similitud y llena la lista hasta `max_tags`, así que las últimas suelen ser suposiciones poco fiables. Todas se conservan para la búsqueda y los filtros, pero `required_tags` y `excluded_tags` solo miran las dos primeras. Las etiquetas de un modelo de visión y las del etiquetador SigLIP 2 cuentan todas, como antes. Las fotos etiquetadas antes de esta regla mantienen su categoría hasta que ejecutes `python facet.py --recompute-tags` y después `python facet.py --recompute-average`; con estos perfiles, ninguno de los dos comandos lee los archivos de las fotos.
+**En `legacy` y `8gb`, solo las dos etiquetas más fuertes deciden la categoría.** CLIP ordena las etiquetas de una foto por similitud y llena la lista hasta `max_tags`, así que las últimas suelen ser suposiciones poco fiables. Todas se conservan para la búsqueda y los filtros, pero `required_tags` y `excluded_tags` solo miran las dos primeras. Con `tag_match_mode: "all"`, `required_tags` mira todas las etiquetas. Las etiquetas de un modelo de visión y las del etiquetador SigLIP 2 cuentan todas, como antes. Las fotos etiquetadas antes de esta regla mantienen su categoría hasta que ejecutes `python facet.py --recompute-tags` y después `python facet.py --recompute-average`; con estos perfiles, ninguno de los dos comandos lee los archivos de las fotos.
 
 ### Reordenar la prioridad global
 

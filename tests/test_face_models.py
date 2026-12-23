@@ -1022,6 +1022,44 @@ class TestWeightsFailureIsNotNoFaces:
         assert result['face_details'] is None            # None keeps stored faces; [] would delete them
 
 
+class TestInsightFaceFailureIsNotNoFaces:
+    @pytest.fixture(params=['broken', 'missing'])
+    def failure(self, request, monkeypatch):
+        def fail(*args):
+            if request.param == 'missing':
+                raise ModuleNotFoundError("No module named 'insightface'", name='insightface')
+            raise OSError("det_10g.onnx is damaged")
+        monkeypatch.setattr('analyzers.face.open_face_pack', fail)
+        return request.param
+
+    @pytest.fixture()
+    def config(self):
+        from config.scoring_config import ScoringConfig
+        from config_resolve import defaults_path
+        return ScoringConfig(defaults_path(), validate=False)
+
+    def test_the_faces_are_unknown(self, failure):
+        result = FaceAnalyzer('cpu').analyze_faces(np.full((64, 64, 3), 128, dtype=np.uint8))
+        assert result['face_details'] is None and result['face_quality'] is None
+
+    def test_only_a_missing_package_lets_the_pass_run(self, failure, config):
+        from models.model_manager import ModelManager
+        manager = SimpleNamespace(models={}, config=config, device='cpu')
+        analyzer = ModelManager._load_insightface(manager)
+        assert (analyzer is not None) is (failure == 'missing')
+        assert manager.models == ({'insightface': analyzer} if analyzer else {})
+
+    def test_only_a_missing_package_lets_a_single_pass_scan_start(self, failure, config):
+        from processing.scorer import Facet
+        facet = Facet.__new__(Facet)
+        facet.config, facet.device, facet.lightweight, facet._face_analyzer = config, 'cpu', False, None
+        if failure == 'missing':
+            facet.preflight_models()
+        else:
+            with pytest.raises(RuntimeError, match="could not be loaded"):
+                facet.preflight_models()
+
+
 # ---------------------------------------------------------------------------
 # FaceProcessor runs several workers over ONE analyzer
 # ---------------------------------------------------------------------------

@@ -919,7 +919,7 @@ SAMP-Net 权重来自
 | `tqdm` | 进度条 |
 | `exifread` | EXIF 元数据提取 |
 | `insightface` | 人脸检测与识别 |
-| `transformers`、`accelerate` | SigLIP/BiRefNet/VLM 模型（8gb 及以上配置档） |
+| `transformers`、`accelerate`、`jinja2` | SigLIP/BiRefNet/VLM 模型（8gb 及以上配置档） |
 | `scipy` | 科学计算 |
 | `hdbscan` | 人脸聚类（会一并带入 scikit-learn） |
 | `reverse_geocoder` | 针对 GPS 的反向地理编码 |

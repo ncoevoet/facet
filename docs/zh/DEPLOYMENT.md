@@ -720,6 +720,7 @@ photos.yourdomain.com {
 - **中断了？** 下一次启动会从中断处继续。
 - **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
   `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
+- **构图分数：** 已评分照片的构图分数保持不变，直到你先运行 `python facet.py --recompute-composition-gpu`，再运行 `python facet.py --recompute-average`。第一条命令不需要原始照片，也不要求显卡；没有显卡只是更慢。
 - **预览**（`--dry-run`）从不移动缩略图。针对数据库中已有照片的任务，例如 `--detect-junk` 或 `--import-sidecars`，
   其预览遇到较旧的数据库会停止，并要求先完成此升级。扫描的预览仍会添加缺少的列、表和索引，请先复制数据库。
 - **导出的查看器数据库**以同样的方式升级：由它自己的查看器，或运行

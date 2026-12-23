@@ -96,7 +96,7 @@ Example: `sports` (priority 71) has `shutter_speed_max: 0.02`. A dance frame sho
 
 **Existing photos keep their tags.** A vocabulary change only affects new tagging; run `python facet.py --recompute-tags` to apply it to the library.
 
-**On `legacy` and `8gb`, only the two strongest tags decide the category.** CLIP sorts the tags of a photo by similarity and fills the list up to `max_tags`, so the last ones are often weak guesses. All of them are kept for search and filters, but `required_tags` and `excluded_tags` look at the first two only. Tags from a vision model and from the SigLIP 2 tagger all count, as before. Photos tagged before this rule existed keep their category until you run `python facet.py --recompute-tags` and then `python facet.py --recompute-average`; neither reads the photo files on these profiles.
+**On `legacy` and `8gb`, only the two strongest tags decide the category.** CLIP sorts the tags of a photo by similarity and fills the list up to `max_tags`, so the last ones are often weak guesses. All of them are kept for search and filters, but `required_tags` and `excluded_tags` look at the first two only. With `tag_match_mode: "all"`, `required_tags` looks at all tags. Tags from a vision model and from the SigLIP 2 tagger all count, as before. Photos tagged before this rule existed keep their category until you run `python facet.py --recompute-tags` and then `python facet.py --recompute-average`; neither reads the photo files on these profiles.
 
 ### Reordering global priority
 

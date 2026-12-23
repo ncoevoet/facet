@@ -474,7 +474,7 @@ def _not_settled(scan, photo, caplog):
     size = _column(scan.db, photo, 'file_size')
     with caplog.at_level(logging.INFO, logger='facet'):
         assert scan(photo.parent).scored == []
-    assert '1 files cannot be read or changed in the last 10 seconds' in caplog.text
+    assert '1 files cannot be read, were cut short or changed in the last 10 seconds' in caplog.text
     assert _untouched(scan.db, photo)
     assert _column(scan.db, photo, 'file_size') == size
 
@@ -692,6 +692,28 @@ def test_a_raw_scored_from_a_cut_copy_is_scored_again(scan, raw, more, scored_ag
     raw.path.write_bytes(b'x' * (9 + more))
     os.utime(raw.path, (LONG_AGO, LONG_AGO))
     assert _changed(scan.db, raw.path) == ({str(raw.path)} if scored_again else set())
+
+
+@pytest.mark.parametrize('less, stored', [(8 * 1024, 1024), (8 * 1024 + 1, 9 * 1024)], ids=['metadata', 'cut short'])
+def test_a_raw_cut_short_keeps_the_size_it_was_scored_with(scan, raw, less, stored):
+    """That size is what stops a face extraction from reading the cut picture."""
+    with get_connection(scan.db) as conn:
+        conn.execute('UPDATE photos SET file_size = ?', (9 * 1024,))
+        conn.commit()
+    raw.path.write_bytes(b'x' * (9 * 1024 - less))
+    os.utime(raw.path, (LONG_AGO, LONG_AGO))
+    assert _changed(scan.db, raw.path) == set()
+    assert _column(scan.db, raw.path, 'file_size') == (stored,)
+
+
+def test_a_smaller_raw_with_another_picture_is_scored_again(scan, raw):
+    with get_connection(scan.db) as conn:
+        conn.execute('UPDATE photos SET file_size = ?', (90 * 1024,))
+        conn.commit()
+    raw.shows['picture'] = _picture(2)
+    raw.path.write_bytes(b'x' * 1024)
+    os.utime(raw.path, (LONG_AGO, LONG_AGO))
+    assert _changed(scan.db, raw.path) == {str(raw.path)}
 
 
 def test_a_raw_skipped_for_its_jpeg_is_not_checked(scan, raw):

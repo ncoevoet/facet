@@ -51,7 +51,7 @@
 
 持续导入时，已经安静了一个完整防抖间隔的路径可在四个间隔后触发扫描（默认 120 秒）。文件变更触发的扫描失败后，无需等新事件，分别在一倍和两倍防抖间隔后重试，仍以连续失败三次为上限。任何扫描开始时仍在等待的照片都会被跳过，稍后再扫描；初始扫描及其重试也是如此。初始扫描失败时也会以同样方式重试，并保留包括 `--force` 在内的初始参数。
 
-**编辑过和被替换的照片。** 扫描会把每个已知文件的大小与已存储的大小比较。如果不同，Facet 会打开该文件，把画面与已存储的缩略图比较。如果只有元数据变了（Lightroom、digiKam 或 Facet 写入的评分或关键词），分数保持不变，只存储新的大小。如果画面变了，照片会重新评分；星级、收藏、相册、手动标签、说明文字、手动设置的地点和日期以及类别覆盖都会保留。无法读取的文件，或最近 10 秒内有改动的文件，留到下一次扫描。如果某个程序向数千个文件写入了元数据，下一次扫描会把每个文件打开一次；您可以停止它，以后再扫描。以下情况不会被发现：字节大小完全相同的另一个画面，以及没有存储大小的照片（`--backfill-exif-meta` 会存储大小，但之后只能发现新的编辑；对于在此之前编辑过的照片，请用 `--force` 扫描其所在文件夹）。RAW 文件只有在显示另一个场景，或增大超过 32 KB（例如扫描时遇到尚未复制完的文件）时才算有变化。`--pass`、`--force-since` 和 `--retry-failed` 不做此检查；`--dry-run` 只统计文件数量。在响应缓慢的驱动器上（例如网络文件夹，或在 Linux 或 Docker 中使用的 Windows 驱动器），扫描可能会对所有文件跳过此检查，并给出提示；编辑后请用 `--force` 扫描该文件夹。
+**编辑过和被替换的照片。** 扫描会把每个已知文件的大小与已存储的大小比较。如果不同，Facet 会打开该文件，把画面与已存储的缩略图比较。如果只有元数据变了（Lightroom、digiKam 或 Facet 写入的评分或关键词），分数保持不变，只存储新的大小。如果画面变了，照片会重新评分；星级、收藏、相册、手动标签、说明文字、手动设置的地点和日期以及类别覆盖都会保留。无法读取的文件，或最近 10 秒内有改动的文件，留到下一次扫描。如果某个程序向数千个文件写入了元数据，下一次扫描会把每个文件打开一次；您可以停止它，以后再扫描。以下情况不会被发现：字节大小完全相同的另一个画面，以及没有存储大小的照片（`--backfill-exif-meta` 会存储大小，但之后只能发现新的编辑；对于在此之前编辑过的照片，请用 `--force` 扫描其所在文件夹）。RAW 文件只有在显示另一个场景，或增大超过 32 KB（例如扫描时遇到尚未复制完的文件）时才算有变化。丢失超过 8 KB 但仍显示同一场景的 RAW 文件属于被截断：它保留原有分数，每次扫描都会重新检查。如果是某个程序把完整的文件变小了，请用 `--force` 扫描它所在的文件夹。`--pass`、`--force-since` 和 `--retry-failed` 不做此检查；`--dry-run` 只统计文件数量。在响应缓慢的驱动器上（例如网络文件夹，或在 Linux 或 Docker 中使用的 Windows 驱动器），扫描可能会对所有文件跳过此检查，并给出提示；编辑后请用 `--force` 扫描该文件夹。
 
 **`--resume`** 还能恢复因崩溃、内存耗尽或断电而被终止的扫描：即状态仍为 `running`、且心跳早于 `processing.scan_stale_seconds`（默认 120）的运行。它沿用该次运行的目录。配合 `--force` 时，会跳过自该次运行开始后已重新评分的文件（配合 `--pass` 时，仅跳过该次运行新增的照片）。若另一次扫描看起来仍在运行，则拒绝启动。
 
@@ -246,7 +246,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --compute-recommendations --apply-recommendations` | 自动应用评分修正；仅供参考的内容（例如各类别的平均分）不会应用 |
 | `python facet.py --compute-recommendations --simulate` | 预览预计产生的变化 |
 
-**`--dry-run`** 对以下改写数据库的命令没有预览，因此它们会以退出码 2 拒绝该选项，而不是照样写入：`--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`。
+**`--dry-run`** 可预览扫描、`--import-sidecars`、`--detect-moments` / `--recompute-moments`、`--detect-junk` / `--recompute-junk`、`--recompute-silhouette` 和 `--immich-sync`。针对已存储数据的预览以只读方式打开现有数据库，不迁移其结构，也不改变其日志模式。其他会写入数据库、配置、导出文件或报告的命令会在执行前以退出码 2 拒绝 `--dry-run`，包括 GPS 提取与重新扫描、模型重新计算与训练、人脸聚类、推荐以及附属文件（sidecar）导出。只有在确实要应用时，才在不带 `--dry-run` 的情况下运行这些命令。`--auto-cull` 有自己默认仅预览的流程，见下文。
 
 **`--recompute-average`** 不保留快照：如需回退，请恢复某个权重快照并重新计算。从 1.20 或更早版本升级后，先运行 `--recompute-silhouette`，再把本命令运行两次。第一遍会存储新的百分位，所以第二遍仍会改动一些行。
 
@@ -575,6 +575,8 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python database.py --migrate-user-preferences --user alice` | 把评分从 photos 复制到 user_preferences（`user_preferences` 表缺失时以 1 退出） |
 
 每次调用只选择一个 `database.py` 主命令；命令冲突或附加选项没有对应主命令时，会在初始化和锁检查之前以状态码 2 退出。`--dry-run` 属于 `--cleanup-missing-photos` 和 `--shrink-face-thumbnails`，`--force` 和 `--purge` 属于 `--cleanup-missing-photos`，`--force-export` 属于 `--export-viewer-db`，`--role` / `--display-name` 属于 `--add-user`，`--user` 属于 `--migrate-user-preferences`，`--keep` 属于 `--backup`。选项名称须完整拼写。不带主命令时，仍会执行常规的架构初始化。
+
+备份把 `--db` 当作字面的文件系统路径处理，在操作系统支持的情况下，路径中可以包含空格、Unicode 以及 `#`、`?`、`%` 等 URI 保留字符。旧版比较表的升级是事务性的：重建失败或中断时，原有投票会保留。如果初始化报告存在 `comparisons_new` 恢复表，请停止查看器、做一份备份，并在恢复前检查两张比较表；初始化会有意保留它们，而不是删除可能还能恢复的投票。
 
 **`python database.py`** 还会构建缺失的图库索引（参见 [VIEWER.md](VIEWER.md#图库索引与计数缓存)）。在大型照片库上，请在启动查看器之前运行一次；可能需要约一分钟。否则查看器会在后台构建它们，并在此期间拒绝保存。
 

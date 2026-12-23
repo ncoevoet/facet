@@ -730,6 +730,7 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
 - **Patrones de composición:** el mismo paso cambia `global`, `horizontal`, `vertical` y `triangular` por
   `top_bottom`, `left_right`, `diagonal_down` y `diagonal_up`, en las fotos y en los álbumes inteligentes.
   Cambia tú mismo un marcador con un nombre antiguo: ahora no encuentra ninguna foto.
+- **Las puntuaciones de composición** de las fotos ya puntuadas se quedan como están hasta que ejecutes `python facet.py --recompute-composition-gpu` y después `python facet.py --recompute-average`. El primer comando no necesita las fotos originales. No hace falta tarjeta gráfica; sin ella solo es más lento.
 - **Las vistas previas** (`--dry-run`) nunca mueven las miniaturas. Las de tareas sobre fotos que ya están en
   la base de datos, como `--detect-junk` o `--import-sidecars`, se detienen con una más antigua y piden antes
   esta actualización. La vista previa de un escaneo sí añade las columnas, tablas e índices que faltan:

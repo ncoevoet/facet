@@ -28,6 +28,7 @@ import re as _re
 from operator import mul
 from pathlib import Path
 import licensing
+from analyzers.main_faces import face_frame_ratio
 from int_affinity import storable_int
 from licensing import LicenceError
 from db import init_database, get_connection
@@ -1130,6 +1131,26 @@ _IQA_DECODE_WORKERS = min(4, os.cpu_count() or 1)
 _IQA_FETCH_CHUNK = 500
 
 
+def raw_measures(sharpness, color, histogram, composition, faces):
+    """The stored columns with the measured values before they are normalised.
+
+    NULL stands for "not measured": no subject box (never a made-up 5.0), or faces that are unknown.
+    """
+    def measured(value):
+        return None if value is None else float(value)
+
+    return {
+        'raw_sharpness_variance': float(sharpness['raw_variance']),
+        'raw_color_entropy': float(color['raw_entropy']),
+        'raw_eye_sharpness': measured(faces.get('raw_eye_sharpness', 0)),
+        'histogram_data': histogram['histogram_bytes'],
+        'histogram_spread': float(histogram['spread']),
+        'mean_luminance': float(histogram['mean_luminance']),
+        'histogram_bimodality': float(histogram['bimodality']),
+        'power_point_score': measured(composition['power_point_score']),
+    }
+
+
 def _decode_iqa_thumbnail(blob, null_cols):
     """Decode one stored thumbnail for the IQA pass.
 
@@ -1438,6 +1459,10 @@ class Facet:
                 "first run downloads them into pretrained_models/, so check the network "
                 "connection, or this OpenCV build lacks FaceDetectorYN/FaceRecognizerSF. "
                 "Stopping the scan: it would otherwise record every photo as having no faces.")
+        if not getattr(analyzer, 'available', True) and not getattr(analyzer, 'missing', False):
+            raise RuntimeError(
+                "InsightFace is installed but could not be loaded; the warning above says why. "
+                "Stopping the scan: it would otherwise save every photo without its faces.")
         if licensing.is_commercial() and self.aesthetic_head is None:
             self._commercial_aesthetic_scorer()
 
@@ -1829,7 +1854,7 @@ class Facet:
             face_res = self.face_analyzer.analyze_faces(img_cv)
 
             # 5. Composition with power points and leading lines
-            face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
+            face_ratio = face_frame_ratio(face_res, img_w, img_h)
             comp_data = CompositionAnalyzer.get_placement_data(
                 face_res.get('bbox'), img_w, img_h, self.config, img_cv, cache=cache
             )
@@ -1843,14 +1868,13 @@ class Facet:
                 comp_data['vlm_explanation'] = vlm_comp_explanation
 
             isolation_bonus = 1.0
-            is_blink = 0
+            is_blink = face_res.get('is_blink', 0)
 
-            if face_res['face_count'] > 0:
+            if face_res['face_count']:
                 # isolation_bonus rewards 'Bokeh' (sharp subject vs blurry background)
                 # Reuse laplacian_variance from cache instead of recalculating
                 full_variance = cache.laplacian_variance
                 isolation_bonus = max(1.0, face_res['face_sharpness'] / (full_variance + 1))
-                is_blink = face_res.get('is_blink', 0)
 
             # 6. Get EXIF data first so we can use it in scoring
             exif_data = self.get_exif_data(metadata_source)
@@ -1942,16 +1966,7 @@ class Facet:
                 'aggregate': round(aggregate, 2),
                 # Raw data columns
                 'clip_embedding': clip_embedding,
-                'raw_sharpness_variance': float(sharpness_data['raw_variance']),
-                'histogram_data': histogram_data['histogram_bytes'],
-                'histogram_spread': float(histogram_data['spread']),
-                'mean_luminance': float(histogram_data['mean_luminance']),
-                'histogram_bimodality': float(histogram_data['bimodality']),
-                # None (no subject box) is stored as NULL, never as a made-up 5.0
-                'power_point_score': (None if comp_data['power_point_score'] is None
-                                      else float(comp_data['power_point_score'])),
-                'raw_color_entropy': float(color_data['raw_entropy']),
-                'raw_eye_sharpness': float(face_res.get('raw_eye_sharpness', 0)),
+                **raw_measures(sharpness_data, color_data, histogram_data, comp_data, face_res),
                 'config_version': self.config.version_hash,
                 # New columns for scoring improvements
                 'shadow_clipped': histogram_data.get('shadow_clipped', 0),

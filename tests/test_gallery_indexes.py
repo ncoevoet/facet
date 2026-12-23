@@ -992,6 +992,21 @@ def test_a_deferred_start_on_an_unanalyzed_library_leaves_plans_on_the_gallery_i
     assert not _temp_sort(plans["page"]), plans["page"]
 
 
+@pytest.mark.parametrize("folder", ["/idx", "/idx/none"])
+@pytest.mark.parametrize("name", ["cameras", "lenses", "patterns", "colors"])
+def test_a_folder_list_never_reads_the_photo_rows(gallery, traced, sparse_db, name, folder):
+    """These run at every folder change: comparing ``photos.path`` row by row reads the whole library."""
+    client = gallery(sparse_db)
+    traced.clear()
+    response = client.get(f"/api/filter_options/{name}", params={"path_prefix": folder})
+    assert response.status_code == 200, response.text
+    statements = [s for s in traced if " FROM photos" in s]
+    assert len(statements) == (2 if name == "colors" else 1), traced
+    for statement in statements:
+        reads = [line for line in _plan(sparse_db, statement) if " photos " in line or " p " in line]
+        assert len(reads) == 2 and all("COVERING INDEX" in line for line in reads), reads
+
+
 @pytest.mark.skipif(sqlite3.sqlite_version_info < (3, 31, 1),
                     reason=f"SQLite {sqlite3.sqlite_version} is older than 3.31.1")
 @pytest.mark.parametrize("distribution", ["sparse", "dense"])

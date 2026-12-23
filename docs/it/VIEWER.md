@@ -1644,6 +1644,7 @@ Rileggi i metadati di una foto e ricostruisci la sua anteprima senza una nuova s
 
 - Fino a 100 foto selezionate; le selezioni dell'intera vista non sono supportate.
 - I valori di origine mancanti non cancellano quelli memorizzati. Senza `exiftool`, viene aggiornata solo l'anteprima.
+- Un file RAW che ha perso più di 8 KB dalla scansione ma mostra la stessa immagine non viene aggiornato: probabilmente è stato troncato da una copia interrotta. Copialo di nuovo. Se un programma ha ridotto il file completo, scansiona la sua cartella con `--force`.
 - GPS e date manuali vengono mantenuti.
 - Viene rifiutato mentre è in corso un altro lavoro sulla libreria; riprova più tardi.
 - Ogni foto viene salvata separatamente; il nuovo tentativo elabora i fallimenti.
