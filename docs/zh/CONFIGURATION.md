@@ -603,6 +603,8 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen3_5_2b.vlm_batch_size` | `4` | 每个 VLM 推理批次的图片数 |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | 24gb 配置档的标签模型 |
 | `qwen3_5_4b.vlm_batch_size` | `2` | 每个 VLM 推理批次的图片数 |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
 | `saliency.resolution` | `1024` | 推理分辨率 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
@@ -745,6 +747,9 @@ GPU 批处理与多遍模式的设置。
 | `raw_decode_concurrency` | `0`（自动） | 同时进行的 RAW 解码数上限；按 CPU/内存自动取值（1-4），`1` = 完全串行 |
 | `raw_decode_timeout_seconds` | `120` | 超过该延时就放弃卡住的 RAW 解码（`0` = 禁用）；反复卡住后扫描会快速失败 |
 | `exif_prefetch` | `true` | 单遍模式：在后台预取 EXIF，而不是阻塞 GPU 线程 |
+| `bytes_per_photo_estimate` | `256000` | 扫描为每张新照片预留的磁盘空间。数据库所在磁盘的可用空间不足时，扫描拒绝启动；`--force-low-space` 可跳过此检查 |
+| `disk_safety_margin` | `1.2` | 应用于该估算值的系数 |
+| `scan_stale_seconds` | `120` | 已记录的扫描超过这么久没有任何活动迹象即视为已崩溃，`--resume` 可以接手 |
 | **auto_tuning** | | |
 | `enabled` | `true` | 启用自动调优 |
 | `monitor_interval_seconds` | `5` | 资源检查间隔 |
@@ -1710,6 +1715,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `security_headers.content_security_policy` | _（兼容 SPA 的默认值）_ | Content-Security-Policy 头；`""` 表示关闭，或提供更严格的策略 |
 | `security_headers.hsts` | `false` | 发送 `Strict-Transport-Security`。仅在查看器通过 HTTPS 提供服务时才启用。 |
 | **其他** | | |
+| `scan_directories` | `[]` | 浏览器可以扫描的文件夹，同时也是导出允许写入的根目录。一旦设置，查看器对位于其外的照片返回 404。在 Docker 中请使用容器内路径。多用户模式下，所有 `users.<name>.directories` 和 `users.shared_directories` 都会加入此列表。参见[触发扫描](VIEWER.md#触发扫描) |
 | `cache_ttl_seconds` | `3600` | 内存中统计/查询缓存的 TTL；应比一次完整统计计算（可能耗时数分钟）更长；无法解析或非有限的值会带警告回退到 `3600`，`0` 或负值会让条目立即过期 |
 | `notification_duration_ms` | `2000` | 提示条显示时长 |
 | `moment_confidence_min` | `0` | 置信度（0–1）低于此值的时刻标签会变暗并显示“（不确定）”；`0` = 从不变暗 |
@@ -2328,6 +2334,16 @@ FACET_RETRAIN_THRESHOLD=100 FACET_RETRAIN_IDLE_S=300 python viewer.py
 
 格式错误的 `auto_retrain` 块、不是 `"native"` 或 `"external"` 的 `backend`，或无法读取的配置，都会选用外部模式并记录一条警告。没有 `backend` 键的有效配置使用原生模式。
 
+### “我的偏好”的起点
+
+`piaa_prior` 让“我的偏好”从一个用许多人的数据训练出的审美模型起步，而不是从零开始。它默认关闭：在我们的测试中，它的预测并不比从你自己的选择起步更好。
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | 使用起始模型 |
+| `piaa_prior.shrinkage_k` | `10` | 达到这个比较次数时，你的选择与起始模型权重相同 |
+| `piaa_prior.models_dir` | `"pretrained_models"` | 存放 `piaa_prior_<dim>.npz` 的文件夹 |
+
 ## 按题材区分的选片配置
 
 按题材预设，一次点击即可设置每一个选片旋钮，在选片暗房的选择器中使用。体育只保留一长串连拍中最清晰的一张；婚礼保留更多变体并要求睁眼；演唱会放宽眼睛/表情门槛；野生动物则去掉人脸门槛。
@@ -2531,6 +2547,28 @@ python facet.py --recompute-text   # 重新读取整个图库
 **排查“拒绝访问”。** 网页界面只显示一条通用的“拒绝访问”提示。要了解原因，请打开浏览器的网络面板，找到失败的 `/api/cull/apply` 或 `/api/albums/{id}/export` 请求，读取其 `detail` 字段：要么是这个白名单，要么是编辑会话已过期。真正的文件系统权限错误看起来则不同：请求本身成功，响应中的 `errors` 计数不为零，而且服务器日志中每个文件都有一条栈回溯。容器场景见[部署 — 容器路径语义](DEPLOYMENT.md#容器路径语义)。
 
 见[网页查看器 — 选片后导出／清理](VIEWER.md#选片后导出清理)和[网页查看器 — 导出到后期软件](VIEWER.md#导出到后期软件)。
+
+## 评分转星级
+
+附属文件导出可以把照片的评分换算成星级。默认关闭：只写入你给出的星级。Lightroom 清单始终包含计算出的星级，放在你的星级旁边单独的 `score_stars` 字段中，并且只使用 `thresholds`。
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| 设置 | 默认值 | 说明 |
+|---------|---------|-------------|
+| `enabled` | `false` | 写入根据 `aggregate` 评分计算出的星级 |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | 5、4、3、2 星所需的最低评分。低于最后一个值的照片保持未评星 |
+| `only_when_unrated` | `true` | 跳过你评过星、收藏、保留或淘汰的照片；`false` 则让评分覆盖你的星级 |
 
 ## 社交平台导出
 

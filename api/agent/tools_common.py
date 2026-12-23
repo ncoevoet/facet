@@ -40,6 +40,26 @@ CORE_TOOLS = frozenset({
 })
 
 
+_INPAGE_TEXT: dict[str, str] = {}
+
+
+def over_mcp(text: str, inpage: str = "") -> str:
+    """``text``, for a description that is only true over ``/mcp``; the in-page listing says ``inpage`` instead."""
+    _INPAGE_TEXT[text] = inpage
+    return text
+
+
+def inpage_description(description: str) -> str:
+    """A tool description as an in-page agent reads it: no automatic show and no ``tab_id``, both fixed there."""
+    for text in sorted(_INPAGE_TEXT, key=len, reverse=True):
+        description = description.replace(text, _INPAGE_TEXT[text])
+    return description
+
+
+OPTIONAL_TAB_ID = over_mcp(" (and optionally `tab_id`)")
+OR_TAB_ID = over_mcp(", optional `tab_id`")
+
+
 def register_tool(server: MCPServer, fn: Callable, name: str, description: str,
                   annotations: ToolAnnotations, min_level: str = "readonly",
                   requires: Optional[Requirement] = None) -> None:

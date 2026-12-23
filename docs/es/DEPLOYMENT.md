@@ -739,7 +739,7 @@ El primer inicio tras una actualización desde la 1.20 construye los índices de
 esto tarda unos minutos y añade aproximadamente 130 MB a la base de datos.
 
 **Recomendado:** tras actualizar, ejecuta `python database.py` (Docker:
-`docker compose exec facet python database.py`) una vez **antes** de iniciar el visor. Un
+`docker compose run --rm facet python database.py`) una vez **antes** de iniciar el visor. Un
 escaneo `python facet.py` también los construye al iniciar.
 
 Si en cambio los construye el visor:

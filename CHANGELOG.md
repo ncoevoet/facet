@@ -9,6 +9,8 @@ All notable changes to Facet are documented in this file.
 - **A model-candidate comparison harness** ([#394](https://github.com/ncoevoet/facet/issues/394)). `scripts/model_candidates_ab.py` scores the current models and the candidates of each VRAM tier on the [reference photo set](testdb/README.md#compare-model-candidates) and reports agreement, speed, memory and size, per case. It changes no profile, threshold or database.
 - **Docker passes `HF_TOKEN` to the container** ([#611](https://github.com/ncoevoet/facet/issues/611), thanks @barbergeek). Set it in `.env` to stop the "unauthenticated requests" notice on model downloads and to get Hugging Face's higher rate limits. Unset, downloads stay anonymous.
 - **The Docker and Immich setup is documented end to end** ([#611](https://github.com/ncoevoet/facet/issues/611)). [Immich](docs/IMMICH.md) says which `scoring_config.json` to edit and when the viewer must restart, shows the host, Facet-container and Immich-container paths side by side, covers a Facet on another machine than Immich, and explains why a dry run reports zeros until a photo is rated. [Installation](docs/INSTALLATION.md#more-photo-folders-and-local-overrides) adds read-only extra photo folders in `docker-compose.override.yml`, the `COMPOSE_FILE` recipe that keeps that file loaded with the GPU compose files, and the Linux `nvidia-ctk runtime configure` step. Docker commands now take `docker compose exec -u facet facet`, so files the command creates are not owned by root.
+- **An empty gallery says what to do next.** On a single-user install it shows the command that scores your photos, for Docker and without it, and a button to unlock editing when that is all that keeps the scan button away. The scan window says where to add a folder when none is configured.
+- **The guides explain how to update Facet** ([Updating](docs/INSTALLATION.md#updating)): copy the library, get the new version, restart, for Docker, a clone, the macOS app and Windows. The [configuration reference](docs/CONFIGURATION.md) now covers the settings it left out: `viewer.scan_directories`, `xmp_export.score_to_rating`, `piaa_prior`, three `processing` keys and two older tagging models.
 
 ### Changed
 
@@ -60,6 +62,9 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **The "Connect an assistant" window says why something is missing.** Opened from another machine on an install without a login, it asked for `viewer.password` even when unlocking editing was enough; it now offers to unlock. It also says when full editing needs an unlock, and when browser assistants cannot work because the page is not on HTTPS or `localhost`.
+- **Assistants in the browser read instructions that fit them.** The library tools offered in the page described a `tab_id` and an automatic display that work only over `/mcp`. They now name the page tool to call. An auto-cull plan opened on /culling after its preview can also be applied, instead of being refused as changed. If you then re-plan or replace it there, the apply is refused and the assistant must preview again, also when no plan was open at the preview.
+- **The commands on the project page and in the README work from start to finish.** They began after the download and ended before the first scan, so the gallery stayed empty.
 - **Asking why a photo is not in a category no longer fails when a value of the photo is unknown.** Unknown values count as they do in scoring.
 - **A photo that a later scan saved is no longer listed as failed.** `--retry-failed` no longer works on it again. Each recorded scan keeps its count of failures.
 - **A batch of photos that cannot be read no longer loads models or reports a second error.** Only the unreadable files are reported.

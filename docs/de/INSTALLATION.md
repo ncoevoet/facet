@@ -14,7 +14,7 @@ Wählen Sie den, der zu Ihnen passt.
 | | Docker | Ohne Docker |
 |---|---|---|
 | Installation | Ein Befehl: alles steckt im Image | `install.sh` (Linux, macOS), die macOS-App oder das Windows-Installationsprogramm richtet eine Python-Umgebung auf dem Rechner ein |
-| Aktualisieren | Das neue Image holen | Den Code aktualisieren und `install.sh` erneut ausführen, oder die neue macOS-App oder das neue Windows-Installationsprogramm installieren |
+| [Aktualisieren](#aktualisieren) | Das neue Image holen | Den Code aktualisieren und `install.sh` erneut ausführen, oder die neue macOS-App oder das neue Windows-Installationsprogramm installieren |
 | Leistung | Ein Container liegt zwischen Facet und Ihren Dateien und der Grafikkarte; unter Windows läuft er in WSL2 | Facet nutzt Grafikkarte und Dateien des Rechners direkt |
 
 | Ihre Situation | Weiter zu |
@@ -31,7 +31,7 @@ wählen eines bei der Installation und können es später ändern.
 
 | Ihre Hardware | Profil | Was Sie erhalten |
 |---------------|---------|--------------|
-| Keine Grafikkarte | `legacy` | Alles funktioniert, nur langsamer. |
+| Keine Grafikkarte | `legacy` | Bewertung, Gesichter, Aussortieren und Suche funktionieren, nur langsamer. Geschriebene Bildbeschreibungen, Kritiken und Tags von einem Vision-Modell brauchen `12gb` oder mehr oder einen [entfernten Server](CONFIGURATION.md#vlm-backend). |
 | NVIDIA-Karte, 6–11,5 GB | `8gb` | Die Modelle von `legacy`, ausgeführt auf der Grafikkarte. |
 | NVIDIA-Karte, 11,5–14 GB | `12gb` | Dieselben Modelle wie `16gb`, in mehr Durchläufen ausgeführt. |
 | NVIDIA-Karte, 14–20 GB | `16gb` | Die stärkste Bewertung, plus KI-Tags und Bildbeschreibungen. |
@@ -165,7 +165,7 @@ hinzu, neben dem bereits vorhandenen `edition_password`:
 
 Verwenden Sie den Pfad im Container (`/data/photos`), nicht den Pfad auf dem Host. Führen
 Sie `docker compose restart facet` aus (der Viewer liest die Datei nur beim Start) und schalten Sie dann die Bearbeitung im Benutzermenü
-mit dem Bearbeitungspasswort frei. In der leeren Galerie erscheint dann **Fotos scannen, um
+mit dem Bearbeitungspasswort frei (`docker compose logs facet` zeigt das beim ersten Start ausgegebene). In der leeren Galerie erscheint dann **Fotos scannen, um
 zu starten**. Siehe [Scan auslösen](VIEWER.md#scan-auslösen).
 
 ## Installation ohne Docker
@@ -326,6 +326,45 @@ alter und ein neuer Präfix, von denen einer im anderen liegt (zum Beispiel `D:\
 `D:\Photos\new`), werden abgelehnt; gehen Sie über einen temporären Präfix.
 
 Docker läuft auch unter Windows; für eine NVIDIA-Karte folgen Sie der [WSL2-Anleitung](DEPLOYMENT.md#windows-wsl2-mit-einer-nvidia-gpu).
+
+## Aktualisieren
+
+Legen Sie zuerst eine Kopie der Bibliothek an. Eine neue Version kann ihr Format ändern, und ein
+älteres Facet kann sie danach möglicherweise nicht mehr lesen. Lassen Sie einen laufenden Scan zu
+Ende laufen.
+
+**Docker**, im Ordner `facet`:
+
+```bash
+docker compose exec -u facet facet python database.py --backup   # die Bibliothek kopieren
+git pull                                                         # neue Compose-Dateien
+docker compose pull                                              # neues Image
+docker compose up -d                                             # damit neu starten
+```
+
+- Mit einer `-f`-Liste gestartet? Geben Sie jedem Befehl dieselbe Liste mit, oder [legen Sie sie einmal in `.env` fest](#weitere-fotoordner-und-lokale-überschreibungen).
+- `git pull` verweigert sich, weil Sie eine Compose-Datei bearbeitet haben, zum Beispiel ihre `image:`-Zeile?
+  Führen Sie `git stash`, dann `git pull`, dann `git stash pop` aus.
+
+**Linux oder macOS, aus einem Klon.** Beenden Sie den Viewer und führen Sie dann aus:
+
+```bash
+venv/bin/python database.py --backup   # die Bibliothek kopieren
+git pull
+bash install.sh                        # neue Pakete und Galerie
+venv/bin/python viewer.py              # die Galerie starten
+```
+
+**macOS-App.** Wählen Sie in ihrem Menü **Auf Facet … aktualisieren** ([Details](#macos-app)). Für eine
+Kopie beenden Sie Facet und duplizieren zuerst seinen Ordner `library`.
+
+**Windows.** Beenden Sie Facet, kopieren Sie seinen Ordner `data` und führen Sie dann das neue
+Installationsprogramm über das alte aus ([Details](#windows)).
+
+Die Kopie wird neben der Bibliothek als `photo_scores_pro.db.backup-<time>` abgelegt; die letzten drei
+bleiben erhalten. Der erste Start einer neuen Version kann bei einer großen Bibliothek einige Minuten
+dauern, weil sie dabei umgewandelt wird: siehe
+[Upgrade von 1.33 oder älter](DEPLOYMENT.md#upgrade-von-133-oder-älter).
 
 ## Erster Start: was Sie erwartet
 

@@ -729,7 +729,7 @@ photos.yourdomain.com {
 这需要几分钟，并使数据库增大约 130 MB。
 
 **建议：** 升级后，在启动查看器**之前**运行一次 `python database.py`（Docker：
-`docker compose exec facet python database.py`）。一次
+`docker compose run --rm facet python database.py`）。一次
 `python facet.py` 扫描也会在启动时构建它们。
 
 如果改由查看器来构建：

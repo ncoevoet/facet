@@ -122,6 +122,8 @@
       "revoke_failed": "Não foi possível revogar o token",
       "mint_limit": "Já tem o número máximo de tokens ativos. Revogue um primeiro.",
       "open_install_remote": "Numa instalação aberta, os tokens do assistente só podem ser geridos a partir do computador onde o Facet está a correr. Defina viewer.password para os gerir a partir de outra máquina.",
+      "open_install_locked": "Nesta instalação, os tokens do assistente só podem ser geridos a partir do computador onde o Facet está a correr, ou aqui depois de desbloquear a edição.",
+      "unlock_for_full_editing": "Desbloqueie a edição para oferecer também “Edição completa”.",
       "copied": "Copiado",
       "revoke_aria": "Revogar o token {name}",
       "revoke_confirm_yes_aria": "Sim, revogar o token {name}",
@@ -144,8 +146,9 @@
       "prompt_token_rules": "Guarda o token apenas na configuração do teu cliente MCP. Não o repitas nas tuas respostas nem o escrevas em qualquer outro ficheiro ou nota. Posso revogá-lo no Facet a qualquer momento.",
       "prompt_verify": "Após a configuração, chama esta ferramenta para confirmar a ligação:",
       "prompt_capabilities": "Podes pesquisar na biblioteca e abrir ou navegar neste separador do Facet. Só podes alterar fotografias se o acesso concedido acima o permitir.",
-      "inpage_toggle": "Permitir que agentes neste navegador usem as ferramentas do Facet",
-      "inpage_hint": "Quando ativado, um assistente executado neste navegador pode pesquisar e, se a sua sessão permitir, alterar a sua biblioteca através da página. Desativado por predefinição; aplica-se apenas a este navegador.",
+      "inpage_toggle": "Permitir que assistentes neste navegador usem as ferramentas da biblioteca",
+      "inpage_hint": "Quando ativado, um assistente executado neste navegador pode pesquisar e, se a sua sessão permitir, alterar a sua biblioteca através da página. Desativado por predefinição; aplica-se apenas a este navegador. As ferramentas da página (filtros, seleção, navegação) são sempre oferecidas enquanto tiver sessão iniciada.",
+      "inpage_insecure": "Indisponível neste endereço: os navegadores só o permitem por HTTPS ou em localhost. Ligar um assistente com um token continua a funcionar.",
       "inpage_changed": "O assistente alterou {count} foto",
       "inpage_changed_plural": "O assistente alterou {count} fotos"
     },
@@ -1218,6 +1221,13 @@
     "photo_count_one": "{count} foto",
     "photo_count": "{count} fotos",
     "no_photos": "Nenhuma foto encontrada",
+    "first_scan": {
+      "hint": "Biblioteca nova? As suas fotos aparecem aqui quando o Facet as tiver pontuado. Na pasta do Facet, execute o comando da sua instalação e recarregue esta página. Para Windows ou o aplicativo para Mac, consulte o guia de instalação.",
+      "native": "Linux ou macOS, sem Docker",
+      "docker": "Docker",
+      "unlock": "Desbloquear a edição para escanear a partir desta página",
+      "guide": "Guia de instalação"
+    },
     "load_error": {
       "message": "Não foi possível carregar as fotos — o servidor não respondeu",
       "retry": "Tentar novamente",
@@ -2128,7 +2138,7 @@
     "close": "Fechar",
     "get_started": "Escaneie fotos para começar",
     "loading_directories": "Carregando diretórios…",
-    "no_directories": "Nenhum diretório de escaneamento configurado.",
+    "no_directories": "Nenhuma pasta de escaneamento configurada. Adicione uma a viewer.scan_directories em scoring_config.json e reinicie o visualizador.",
     "pick_directory": "Escolha um diretório para escanear:",
     "starting": "Iniciando...",
     "running": "Em execução",

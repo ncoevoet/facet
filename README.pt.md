@@ -201,8 +201,10 @@ A pontuação estética é baseada em modelos e aproximada; espere ajustar os pe
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # abra o .env e defina PHOTOS_DIR para a pasta das suas fotos
-docker compose up -d      # depois abra http://localhost:5000
+cp .env.example .env                                              # abra o .env e defina PHOTOS_DIR para a pasta das suas fotos
+docker compose up -d --wait                                       # inicia o Facet
+docker compose exec -u facet facet python facet.py /data/photos   # pontua as fotos, depois abra http://localhost:5000
+docker compose logs facet                                         # mostra a senha que desbloqueia a edição
 ```
 
 Tem uma placa NVIDIA? Use o bloco do tamanho dela em

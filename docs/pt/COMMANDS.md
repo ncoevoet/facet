@@ -47,6 +47,7 @@ Os supervisores devem interpretar o status em conjunto com o comando que foi exe
 | `python facet.py /path --force-since 2026-01-01` | Como `--force`, apenas para fotos escaneadas pela última vez antes da data |
 | `python facet.py /path --watch` | Reescaneia quando novas fotos aparecem, após 30 s de calmaria (`--watch-debounce N`). Também lista as pastas a cada 600 s para encontrar fotos gravadas por outra máquina (`--watch-poll N`, `0` = desligado). `pip install watchdog` para perceber na hora as mudanças locais |
 | `python facet.py /path --force-low-space` | Ignora a verificação de espaço livre antes do escaneamento |
+| `python facet.py /path --force-library-lock` | Executa mesmo que outro processo detenha o bloqueio da biblioteca. Não é seguro: dois processos gravando ao mesmo tempo podem perder resultados |
 
 Durante uma importação contínua, um caminho estável por um intervalo inteiro pode iniciar um escaneamento após quatro intervalos (120 segundos por padrão). Um escaneamento iniciado por mudanças que falhar é repetido sem novos eventos, após um e depois dois intervalos, até o limite de três falhas. Toda foto que ainda espera quando um escaneamento começa fica de fora e é escaneada mais tarde; isso vale também para o escaneamento inicial e suas repetições. Um escaneamento inicial que falhar é repetido da mesma forma e mantém as opções iniciais, incluindo `--force`.
 

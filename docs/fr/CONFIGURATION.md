@@ -604,6 +604,8 @@ Sélectionne les modèles utilisés selon le profil VRAM.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Images par lot d'inférence VLM |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Modèle d'étiquetage pour le profil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Images par lot d'inférence VLM |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Ancien modèle d'étiquetage, utilisé seulement si un profil définit `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Obsolète : préférez `qwen3.5-2b` ou `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Ancien modèle d'étiquetage, utilisé si un profil définit `tagging_model: "qwen3-vl-2b"`, et par `--recompute-tags-vlm` sur les profils qui étiquettent avec CLIP (`legacy`, `8gb`) ; `vlm_batch_size` `4`. Obsolète lui aussi |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modèle de saillance BiRefNet |
 | `saliency.resolution` | `1024` | Résolution d'inférence |
 | `saliency.mask_threshold` | `0.3` | Seuil sigmoïde pour le masque binaire du sujet |
@@ -746,6 +748,9 @@ Réglages du traitement par lots GPU et du multi-pass.
 | `raw_decode_concurrency` | `0` (auto) | Nombre maximal de décodages RAW simultanés ; dimensionné automatiquement selon CPU/RAM (1-4), `1` = entièrement sérialisé |
 | `raw_decode_timeout_seconds` | `120` | Abandonner un décodage RAW bloqué après ce délai (`0` = désactivé) ; l'analyse échoue rapidement après des blocages répétés |
 | `exif_prefetch` | `true` | Mode single-pass : précharger l'EXIF en arrière-plan au lieu de bloquer le thread GPU |
+| `bytes_per_photo_estimate` | `256000` | Espace disque qu'une analyse réserve par nouvelle photo. Une analyse refuse de démarrer quand le disque de la base de données a moins d'espace libre ; `--force-low-space` ignore cette vérification |
+| `disk_safety_margin` | `1.2` | Facteur appliqué à cette estimation |
+| `scan_stale_seconds` | `120` | Une analyse enregistrée qui n'a donné aucun signe de vie depuis cette durée est considérée comme plantée, et `--resume` peut la reprendre |
 | **auto_tuning** | | |
 | `enabled` | `true` | Activer l'auto-réglage |
 | `monitor_interval_seconds` | `5` | Intervalle de vérification des ressources |
@@ -1713,6 +1718,7 @@ Affichage et comportement de la galerie web.
 | `security_headers.content_security_policy` | _(défaut compatible SPA)_ | En-tête Content-Security-Policy ; `""` le désactive, ou fournissez une politique plus stricte |
 | `security_headers.hsts` | `false` | Envoyer `Strict-Transport-Security`. À activer uniquement lorsque la visionneuse est servie en HTTPS. |
 | **Autres** | | |
+| `scan_directories` | `[]` | Dossiers que le navigateur peut scanner, et racines dans lesquelles les exports peuvent écrire. Une fois défini, la visionneuse répond 404 pour une photo située en dehors. Avec Docker, utilisez les chemins du conteneur. En mode multi-utilisateurs, tous les `users.<name>.directories` et `users.shared_directories` s'ajoutent à cette liste. Voir [Déclenchement d'un scan](VIEWER.md#déclenchement-dun-scan) |
 | `cache_ttl_seconds` | `3600` | TTL des caches de statistiques/requêtes en mémoire ; gardez-le plus long qu'un calcul complet des statistiques (qui peut prendre des minutes) ; une valeur non analysable ou non finie revient à `3600` avec un avertissement, `0` ou une valeur négative fait expirer les entrées aussitôt |
 | `notification_duration_ms` | `2000` | Durée des notifications toast |
 | `moment_confidence_min` | `0` | Les libellés de moments sous cette confiance (0–1) s'affichent atténués avec « (incertain) » ; `0` = jamais atténué |
@@ -2331,6 +2337,16 @@ En mode externe :
 
 Un bloc `auto_retrain` mal formé, un `backend` autre que `"native"` ou `"external"`, ou une configuration illisible sélectionne le mode externe et journalise un avertissement. Une configuration valide sans clé `backend` utilise le mode natif.
 
+### Point de départ pour Mes goûts
+
+`piaa_prior` fait démarrer Mes goûts à partir d'un modèle de goût entraîné sur de nombreuses personnes, au lieu de partir de rien. Il est désactivé : dans notre test, il ne prédisait pas mieux qu'un départ à partir de vos propres choix.
+
+| Réglage | Défaut | Description |
+|---------|--------|-------------|
+| `piaa_prior.enabled` | `false` | Utiliser le modèle de départ |
+| `piaa_prior.shrinkage_k` | `10` | Avec ce nombre de comparaisons, vos choix et le modèle de départ comptent à parts égales |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Dossier contenant `piaa_prior_<dim>.npz` |
+
 ## Profils de tri par genre
 
 Préréglages par genre qui règlent tous les paramètres de tri en un clic, depuis un sélecteur de la salle de tri. Le sport ne garde que l'image la plus nette d'une longue rafale ; les mariages gardent plus de variantes et exigent les yeux ouverts ; les concerts assouplissent les seuils yeux/expression ; la faune sauvage supprime le seuil de visage.
@@ -2534,6 +2550,28 @@ L'export d'album (`POST /api/albums/{id}/export`, modes `copy`/`symlink`) et le 
 **Dépannage de « accès refusé ».** L'interface web affiche une notification générique « Accès refusé ». Pour en voir la raison, ouvrez l'onglet Réseau du navigateur, trouvez la requête `/api/cull/apply` ou `/api/albums/{id}/export` qui a échoué et lisez le champ `detail` : soit cette liste d'autorisation, soit une session d'édition expirée. Une vraie erreur de permission du système de fichiers est différente : la requête réussit, le nombre `errors` de la réponse est non nul, et le journal du serveur contient une trace par fichier. Voir [Déploiement — Sémantique des chemins en conteneur](DEPLOYMENT.md#sémantique-des-chemins-en-conteneur) pour le cas des conteneurs.
 
 Voir [Visionneuse web — Trier vers un dossier](VIEWER.md#trier-vers-un-dossier) et [Visionneuse web — Export vers éditeur](VIEWER.md#export-vers-éditeur).
+
+## Du score aux étoiles
+
+L'export de fichiers annexes peut convertir le score d'une photo en étoiles. Désactivé par défaut : seules les notes que vous avez données sont écrites. Le manifeste Lightroom contient toujours les étoiles calculées, dans un champ `score_stars` distinct à côté de votre note, et n'utilise que `thresholds`.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Réglage | Défaut | Description |
+|---------|--------|-------------|
+| `enabled` | `false` | Écrire des étoiles calculées à partir du score `aggregate` |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Score minimal pour 5, 4, 3 et 2 étoiles. Sous le dernier, la photo reste sans note |
+| `only_when_unrated` | `true` | Ignorer une photo que vous avez notée, mise en favori, gardée ou rejetée ; `false` laisse le score remplacer vos étoiles |
 
 ## Export social
 

@@ -47,6 +47,7 @@ I supervisori devono interpretare lo stato insieme al comando eseguito.
 | `python facet.py /path --force-since 2026-01-01` | Come `--force`, solo per le foto scansionate l'ultima volta prima della data |
 | `python facet.py /path --watch` | Riscansiona quando compaiono nuove foto, dopo 30 s di quiete (`--watch-debounce N`). Elenca anche le cartelle ogni 600 s per trovare le foto scritte da un altro computer (`--watch-poll N`, `0` = disattivato). `pip install watchdog` per accorgersi subito delle modifiche locali |
 | `python facet.py /path --force-low-space` | Salta il controllo dello spazio libero prima della scansione |
+| `python facet.py /path --force-library-lock` | Esegue anche se un altro lavoro tiene il blocco della libreria. Non sicuro: due lavori che scrivono insieme possono perdere risultati |
 
 Durante un’importazione continua, un percorso stabile da un intervallo intero può avviare una scansione dopo quattro intervalli (120 secondi per impostazione predefinita). Una scansione avviata da modifiche e non riuscita viene ritentata, senza nuovi eventi, dopo uno e poi due intervalli, fino al limite di tre errori. Ogni foto ancora in attesa all’avvio di una scansione ne è esclusa e viene scansionata più tardi; vale anche per la scansione iniziale e i suoi nuovi tentativi. Una scansione iniziale non riuscita viene ritentata allo stesso modo e mantiene le opzioni iniziali, incluso `--force`.
 

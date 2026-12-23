@@ -743,7 +743,7 @@ Der erste Start nach einem Upgrade von 1.20 baut fehlende Galerie-Indizes
 einige Minuten und vergrößert die Datenbank um etwa 130 MB.
 
 **Empfohlen:** Führen Sie nach dem Upgrade einmal `python database.py` (Docker:
-`docker compose exec facet python database.py`) aus, **bevor** Sie den Viewer starten. Auch ein
+`docker compose run --rm facet python database.py`) aus, **bevor** Sie den Viewer starten. Auch ein
 `python facet.py`-Scan baut sie bei seinem Start.
 
 Baut stattdessen der Viewer sie:
