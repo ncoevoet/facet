@@ -24,7 +24,7 @@ Für vorhandene Fotos ohne Gesichter:
 
 ```bash
 python facet.py --extract-faces-gpu-incremental  # Nur neue Fotos
-python facet.py --extract-faces-gpu-force        # Alle Fotos (löscht vorhandene)
+python facet.py --extract-faces-gpu-force        # Alle Fotos (ersetzt Gesichter Foto für Foto)
 ```
 
 ### Schritt 2: Gesichter clustern
@@ -354,7 +354,9 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesichtsextraktion und die Neugenerierung der Vorschaubilder speichern ihre Ergebnisse jeweils in Batches. Ein Datenbank-Schreibfehler stoppt den Auftrag und macht den fehlgeschlagenen Batch rückgängig, während bereits übernommene Batches in der Bibliothek bleiben. Zum Fortsetzen führen Sie bei einer Extraktion erneut `--extract-faces-gpu-incremental` aus, bei fehlenden Vorschaubildern `--refill-face-thumbnails-incremental`. `--refill-face-thumbnails-force` beginnt wieder von vorn; ein Gesicht, dessen Foto nicht lesbar ist, behält sein bisheriges Vorschaubild. Eine RAW-Datei, die deutlich kleiner ist als beim Scan, etwa eine abgebrochene Kopie, gilt als nicht lesbar.
+Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesichtsextraktion und die Neugenerierung der Vorschaubilder speichern ihre Ergebnisse jeweils in Batches. Ein Datenbank-Schreibfehler stoppt den Auftrag und macht den fehlgeschlagenen Batch rückgängig, während bereits übernommene Batches in der Bibliothek bleiben. Zum Fortsetzen führen Sie bei einer Extraktion denselben Befehl erneut aus, bei fehlenden Vorschaubildern `--refill-face-thumbnails-incremental`. `--refill-face-thumbnails-force` beginnt wieder von vorn; ein Gesicht, dessen Foto nicht lesbar ist, behält sein bisheriges Vorschaubild. Eine RAW-Datei, die deutlich kleiner ist als beim Scan, etwa eine abgebrochene Kopie, gilt als nicht lesbar.
+
+`--extract-faces-gpu-force` ersetzt die Gesichter eines Fotos in einer Transaktion und erst, nachdem seine neue Erkennung gelungen ist, auch wenn sie kein Gesicht findet. Nach einem abgebrochenen Lauf hat daher jedes Foto entweder seine alten oder seine neuen Gesichter; ein neuer Lauf beginnt wieder beim ersten Foto. Ein Foto, das nicht gelesen oder analysiert werden kann (Laufwerk offline, beschädigte Datei, eine wie oben abgeschnittene RAW-Datei, ein komplett schwarz dekodiertes Bild), behält seine Gesichter und wird am Ende des Laufs gezählt und genannt. Fotos, die Facet in den Papierkorb gelegt oder verschoben hat oder die als fehlend markiert sind, werden ausgelassen und behalten ihre Gesichter.
 
 ## Datenbankschema
 
@@ -486,7 +488,7 @@ AdaFace (besseres Clustering unscharfer oder spontaner Gesichter) ist **noch nic
   - `--cluster-faces-force` löscht alle Gesicht→Person-Zuordnungen und alle Personen, auch benannte, unabhängig vom Modell.
   - Um eine Bibliothek auf das aktive Modell umzustellen, führen Sie `--extract-faces-gpu-force` aus (im kommerziellen Modus der permissive Extraktor; benannte Personen bleiben erhalten), danach `--cluster-faces-incremental`.
 - **Warnungen.** Ein Scan warnt, wenn gespeicherte Gesichter ein anderes als das aktive Modell verwenden, und `--doctor` meldet es ebenfalls. Im kommerziellen Modus listet `--doctor` auf, was ein Scan tatsächlich lädt (YuNet, SFace, Q-ReAlign sowie OFIQ, wenn `python-ofiq` installiert ist). Auf CUDA warnt ein Scan einmal, wenn InsightFace auf der CPU läuft; siehe den ONNX-Runtime-Abschnitt von `--doctor` und [Installation › ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung).
-- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Ein unterbrochener Lauf wird bei der nächsten Extraktion fortgesetzt. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise.
+- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise.
 - **Unbekannt ist nicht null.** Ohne MediaPipe kann der permissive Analyzer Augen, Lächeln und Blinzeln nicht messen, daher werden sie als NULL gespeichert; Blink-Filter und -Abzüge behandeln NULL als „kein Blinzeln“. Schlägt der Gesichtsdurchlauf eines Fotos fehl, sind `face_count`, `face_ratio` und `is_group_portrait` NULL, und seine gespeicherten Gesichter bleiben erhalten; es wird bis zum erneuten Scan als ohne Gesicht bewertet.
 
 ## Fehlerbehebung

@@ -1443,7 +1443,7 @@ Impostazioni generali di tagging. Il modello di tagging è configurato per profi
 | `enabled` | `true` | Abilita il tagging |
 | `max_tags` | `5` | Numero massimo di tag per foto |
 
-I vettori di testo del vocabolario dei tag e dei prompt dei momenti narrativi e del Junk Sweep sono salvati in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) e riutilizzati dalle scansioni successive sulla CPU e sulle GPU CUDA (non su Apple MPS). Facet li ricalcola quando cambiano il vocabolario, i prompt, il tokenizer, il modello, il tipo di dispositivo o la versione di `torch`, `open_clip` o `transformers`, o se un file è danneggiato; i file si possono eliminare senza rischi.
+I vettori di testo del vocabolario dei tag e dei prompt dei momenti narrativi, del Junk Sweep e delle distorsioni sono salvati in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) e riutilizzati dalle scansioni successive (quelli delle distorsioni dalle esecuzioni successive di `--recompute-distortions`) sulla CPU e sulle GPU CUDA (non su Apple MPS). Facet li ricalcola quando cambiano il vocabolario, i prompt, il tokenizer, il modello, il tipo di dispositivo o la versione di `torch`, `open_clip` o `transformers`, o se un file è danneggiato; i file si possono eliminare senza rischi.
 
 **Nota:** La soglia dei tag CLIP/SigLIP è `tag_threshold_percent` nel blocco del profilo attivo: `models.clip` per `12gb`/`16gb`/`24gb`, `models.clip_legacy` per `legacy`/`8gb`. La vecchia chiave `similarity_threshold_percent` non viene più letta. Se l'avevi personalizzata, copia il valore in `tag_threshold_percent`; il caricamento della configurazione e `python facet.py --doctor` segnalano la vecchia chiave.
 
@@ -2456,6 +2456,8 @@ Formato di `priors.rules`:
 - `boost`: `{momento: quantità}`. Un momento assente dal vocabolario attivo viene ignorato.
 
 Il confronto VLM per gli spareggi viene eseguito durante `--detect-moments` / `--recompute-moments`.
+
+Ogni scansione etichetta solo le sue foto nuove. La levigatura guarda anche fino a 24 foto prima e dopo di esse, e quelle in mezzo, e usa quelle che hanno già un'etichetta: le foto nuove di un evento importato in due scansioni ricevono così le etichette che darebbe loro una sola. Le etichette delle foto precedenti, anche di quelle vicine alle nuove, cambiano solo con `--recompute-moments`. Le foto senza una data leggibile vengono levigate solo tra loro, all'interno di una stessa esecuzione.
 
 > **Costo del backfill delle didascalie.** Gli embedding delle didascalie vengono calcolati una sola volta e memorizzati. Una scansione codifica solo le sue nuove didascalie, ma il primo passaggio su una libreria esistente le codifica tutte: veloce su GPU, ore su CPU. Esegui `python facet.py --detect-moments` una volta (GPU consigliata); aggiungi `--limit N` per provare prima su un campione.
 

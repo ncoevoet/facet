@@ -1,6 +1,6 @@
 """Tests for the zero-shot distortion-attribute classifier (models/distortion_classifier.py).
 
-Monkeypatches encode_text_prompts with deterministic vectors so no CLIP/SigLIP
+Monkeypatches encode_vocabulary with deterministic vectors so no CLIP/SigLIP
 model is loaded: attribute i's positive prompt maps to +e_i and its negative
 prompt to -e_i in a small orthogonal space, making the pair-softmax exact.
 """
@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import models.distortion_classifier as dc
 from models.distortion_classifier import (
     BUILTIN_ATTRIBUTES,
     DistortionClassifier,
@@ -33,12 +32,13 @@ def _fake_encode(model, model_name, backend, device, texts):
 
 
 def _classifier(monkeypatch, backend='transformers', block=None, capture=None):
-    def encode(model, model_name, enc_backend, device, texts):
+    def encode(model, model_name, enc_backend, device, _name, text_lists):
+        [texts] = text_lists
         if capture is not None:
             capture.extend(texts)
-        return _fake_encode(model, model_name, enc_backend, device, texts)
+        return [_fake_encode(model, model_name, enc_backend, device, texts)]
 
-    monkeypatch.setattr(dc, 'encode_text_prompts', encode)
+    monkeypatch.setattr('models.distortion_classifier.encode_vocabulary', encode)
     config = SimpleNamespace(config={'distortion_attributes': block if block is not None
                                      else {'vocabulary': _VOCAB}})
     return DistortionClassifier(

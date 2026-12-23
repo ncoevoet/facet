@@ -723,7 +723,7 @@ class TestStopAndCleanup:
         def load_images(paths, stop_event=None, report_error=None, exif=None, defer_exif=False,
                         on_decoded=None):
             if threading.current_thread().name.startswith('facet-decode') \
-                    and paths[0] == _paths(12)[4] and defer_exif:
+                    and paths[:1] == _paths(12)[4:5] and defer_exif:
                 # the ahead decode of chunk 1 blocks; chunk 0's passes are over by then
                 threading.Timer(0.5, _thread.interrupt_main).start()
                 release.wait(TIMEOUT)

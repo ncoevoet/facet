@@ -63,7 +63,7 @@ Without `watchdog`, as in the Docker image, watch mode works by listing alone an
 
 ### Scan Bookkeeping
 
-Facet records every scan (status, mode, directories, counters) and every per-file error. Ctrl+C marks the run `interrupted`, so `--resume` can continue it. An interrupted scan exits with code 130. Failed files are listed and retried only with `--retry-failed`. The viewer shows scan progress from the CLI's `@FACET_PROGRESS` lines. A scan that saved none of its photos exits with code 4 (every file failed, for example a required model that would not load); a scan with nothing to do exits 0 unless every scan root is missing or unreadable (code 5, see above), and `--watch` keeps watching after a code 4. A scan skipped because another job holds the library lock exits 75; `--watch` does not count it as a failure and retries the batch after the next quiet period. After 3 consecutive failed scans, the initial scan included, `--watch` stops and exits 1.
+Facet records every scan (status, mode, directories, counters) and every per-file error. Ctrl+C marks the run `interrupted`, so `--resume` can continue it. An interrupted scan exits with code 130. Failed files are listed and retried only with `--retry-failed`. A photo that a later full scan saves leaves that list when the scan ends. The viewer shows scan progress from the CLI's `@FACET_PROGRESS` lines. A scan that saved none of its photos exits with code 4 (every file failed, for example a required model that would not load); a scan with nothing to do exits 0 unless every scan root is missing or unreadable (code 5, see above), and `--watch` keeps watching after a code 4. A scan skipped because another job holds the library lock exits 75; `--watch` does not count it as a failure and retries the batch after the next quiet period. After 3 consecutive failed scans, the initial scan included, `--watch` stops and exits 1.
 
 **When a scan stops after its photos are saved.** The library-wide steps (bursts, brackets and panoramas, tags, moments, junk, vectors) run after the last photo. If a scan is stopped or crashes before they are done, the next scan runs them, even when it finds no new photos or can save none of them (it then still exits `4`). That run is listed as `post-scan` in the viewer's recorded scans. If that run itself fails (exit code 1) or crashes, later scans that save no new photo only log a warning: fix the cause, then run `python facet.py <folders> --resume` once. A scan that saves new photos also runs the steps. `--dry-run`, `--ai-edit` and the viewer's retry of failed files never run them.
 
@@ -206,8 +206,9 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --detect-junk` | Flag screenshots, documents, receipts, memes and slides (runs after every scan) |
 | `python facet.py --recompute-junk` | Re-evaluate `junk_kind` for the whole library |
 | `python facet.py --recompute-saliency [paths]` | `[GPU]` Recompute subject saliency from stored thumbnails; `--force` redoes all. Paths (files or folders) limit the recompute to the photos stored under them |
-| `python facet.py --recompute-composition-cpu` | Recompute composition, rule-based (CPU, any profile) |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` Recompute composition with SAMP-Net |
+| `python facet.py --recompute-composition-cpu` | Recompute the composition score, leading lines and power points of every photo from the stored thumbnails, rule-based (CPU, any profile). **Replaces the SAMP-Net composition scores**; `--recompute-composition-gpu` brings them back |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` Recompute the composition score and pattern of every photo with SAMP-Net from the stored thumbnails; also runs on the CPU, slower. Leading lines and power points stay as they are |
+| `python facet.py --backfill-composition` | Fill missing composition values from the stored thumbnails; a value a scan measured is never replaced. Runs in `--upgrade-db` |
 | `python facet.py --recompute-iqa` | `[GPU]` Fill missing TOPIQ IAA, NR-Face and LIQE scores from stored thumbnails. Runs on every profile; on CPU (`legacy`) it is much slower. Streams in batches, so memory stays flat on large libraries; safe to interrupt and re-run. Also fills Q-ReAlign when [`iqa_extended.qrealign` resolves on](CONFIGURATION.md#extended-iqa-tier-optional). |
 | `python facet.py --detect-text` | Read in-image text into `ocr_text` so search finds it (opt-in, see note) |
 | `python facet.py --recompute-text` | Re-run OCR over the whole library |
@@ -259,7 +260,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--detect-sequences`** finds exposure brackets from EXIF, then panoramas from thumbnail geometry, and moves each burst's lead onto its base exposure. It also runs in `--upgrade-db`. The viewer's **Exposure brackets** / **Panoramas** / **HDR panoramas** culling views and the `hide_brackets` / `hide_panoramas` toggles do nothing until it has run. Each run relabels the whole library, so re-running it (or `--detect-panoramas`) picks a new representative frame after you cull the old one.
 
-**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, composition-cpu, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
+**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces; original files are never written. HEIF files it cannot read are retried on the next run.
 
 **`--recompute-silhouette`** reads only the database, commits per batch and honours `--dry-run`.
 
@@ -318,7 +319,7 @@ Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-sa
 
 - **A failed photo** is logged as an ERROR and nothing is written. A never-scored photo stays NULL and is picked up by the next `--recompute-saliency`; one that already had saliency keeps its values, even under `--recompute-saliency --force`. A full rescan (for example `python facet.py --force`) stores NULL for it.
 - **A photo with no subject** stores NULL sharpness, placement and separation, prominence 0.0, and a NULL `subject_bbox` (and NULL `power_point_score` from the composition step). This is final; it is not measured again.
-- **Older rows** stored a neutral 5.0 instead. `--recompute-saliency` and `--recompute-composition-cpu` rewrite them. `--recompute-saliency` also picks up photos scored before `subject_bbox` existed.
+- **Older rows** stored a neutral 5.0 instead. `--recompute-saliency` rewrites them, and `--backfill-composition` clears the power-point one, except in a photo that a `--pass` run has updated since: it keeps it until a full rescan. `--recompute-saliency` also picks up photos scored before `subject_bbox` existed.
 - A NULL optional metric is left out of the aggregate and its weight is redistributed over the metrics that are present; only when all of them are missing does the aggregate fall back to a neutral 5.0. See [Scoring System](SCORING.md).
 
 ### Tagging Models
@@ -353,7 +354,7 @@ Embeddings power tagging, duplicate detection, similar-photo search and the CLIP
 | Command | Description |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Extract faces for new photos (GPU, parallel) |
-| `python facet.py --extract-faces-gpu-force` | Delete all faces and re-extract (GPU; named persons are kept; permissive extractor in commercial mode) |
+| `python facet.py --extract-faces-gpu-force` | Re-extract every photo's faces; each photo's faces are replaced only once its new detection succeeded (GPU; named persons are kept; permissive extractor in commercial mode) |
 | `python facet.py --cluster-faces-incremental` | HDBSCAN clustering, keeps all persons (CPU) |
 | `python facet.py --cluster-faces-incremental-named` | Clustering, keeps only named persons (CPU) |
 | `python facet.py --cluster-faces-force` | Full re-clustering, deletes all persons (CPU) |

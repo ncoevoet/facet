@@ -1096,6 +1096,36 @@ class TestSuggestFilters:
         row.update(overrides)
         return row
 
+    @pytest.mark.parametrize("filters, conflicts", [
+        ({"face_ratio_min": 0.05}, ["below_minimum"]),
+        ({"face_ratio_max": 0.05, "face_count_max": 0, "has_face": False}, []),
+        ({"luminance_min": 0.1, "luminance_max": 0.6}, []),
+        ({"iso_min": 100}, ["missing_value"]),
+    ])
+    def test_null_columns_are_judged_as_scoring_does_and_shown_as_null(self, filters, conflicts):
+        """Scoring takes unknown faces as none and unknown luminance as 0.5; an unknown ISO fails its filter."""
+        mock_config = mock.MagicMock()
+        mock_config.get_categories.return_value = [{"name": "portrait", "filters": filters}]
+        nulls = dict.fromkeys(
+            ("face_count", "face_ratio", "mean_luminance", "is_monochrome",
+             "is_silhouette", "is_group_portrait", "iso"))
+
+        conn_mock = mock.MagicMock()
+        conn_mock.execute.return_value.fetchone.return_value = self._photo_row(**nulls)
+
+        app, client = _make_app_and_client(raise_server_exceptions=False)
+
+        with (
+            mock.patch.dict("sys.modules", {"config": mock.MagicMock(ScoringConfig=lambda *a, **k: mock_config)}),
+            mock.patch(f"{_ROUTER_MODULE}.get_db", _cm(conn_mock)),
+        ):
+            resp = client.post(self.ENDPOINT, json={"path": "/a.jpg", "target_category": "portrait"})
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert {key: data["photo_values"][key] for key in nulls} == nulls
+        assert [c["type"] for c in data["conflicts"]] == conflicts
+
     def test_real_decimal_shutter_speed_string_does_not_500(self):
         """The literal repro: category=silhouette, tags='sports,street',
         shutter_speed='0.001' (TEXT) against the 'sports' filter -- the one

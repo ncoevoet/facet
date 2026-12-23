@@ -62,7 +62,7 @@
 
 ### 扫描记录
 
-Facet 会记录每次扫描（状态、模式、目录、计数器）以及每个文件的错误。Ctrl+C 会把该次运行标记为 `interrupted`，以便 `--resume` 接续。被中断的扫描以退出码 130 结束。失败的文件会被列出，且只有 `--retry-failed` 才会重试。查看器根据命令行的 `@FACET_PROGRESS` 行显示扫描进度。若一次扫描没有保存任何照片，则以退出码 4 结束（所有文件均失败，例如必需的模型未能加载）；无事可做的扫描以 0 结束，除非每个扫描根目录都缺失或无法读取（退出码 5，见上文），`--watch` 在退出码 4 之后仍会继续监视。若另一个任务持有照片库锁，扫描会被跳过并以退出码 75 结束；`--watch` 不将其计为失败，并在下一个静默期后重试该批文件。连续 3 次扫描失败（含初始扫描）后，`--watch` 停止并以退出码 1 结束。
+Facet 会记录每次扫描（状态、模式、目录、计数器）以及每个文件的错误。Ctrl+C 会把该次运行标记为 `interrupted`，以便 `--resume` 接续。被中断的扫描以退出码 130 结束。失败的文件会被列出，且只有 `--retry-failed` 才会重试。如果之后的完整扫描保存了其中某张照片，该照片会在扫描结束时从列表中移除。查看器根据命令行的 `@FACET_PROGRESS` 行显示扫描进度。若一次扫描没有保存任何照片，则以退出码 4 结束（所有文件均失败，例如必需的模型未能加载）；无事可做的扫描以 0 结束，除非每个扫描根目录都缺失或无法读取（退出码 5，见上文），`--watch` 在退出码 4 之后仍会继续监视。若另一个任务持有照片库锁，扫描会被跳过并以退出码 75 结束；`--watch` 不将其计为失败，并在下一个静默期后重试该批文件。连续 3 次扫描失败（含初始扫描）后，`--watch` 停止并以退出码 1 结束。
 
 **扫描在照片保存之后停止时。** 针对整个照片库的步骤（连拍、包围曝光与全景、标签、时刻、废片、向量）在最后一张照片之后运行。如果扫描在这些步骤完成之前被停止或崩溃，下一次扫描会运行它们，即使没有发现新照片，或者一张新照片也无法保存（此时仍以退出码 `4` 结束）。该次运行在查看器的扫描记录中显示为 `post-scan`。如果该次运行本身失败（退出码 1）或崩溃，之后没有保存任何新照片的扫描只会记录一条警告：请先排除原因，然后运行一次 `python facet.py <文件夹> --resume`。保存了新照片的扫描也会运行这些步骤。`--dry-run`、`--ai-edit` 以及查看器中对失败文件的重试从不运行它们。
 
@@ -205,8 +205,9 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --detect-junk` | 标出截图、文档、收据、表情包和幻灯片（每次扫描后运行） |
 | `python facet.py --recompute-junk` | 为整个照片库重新评估 `junk_kind` |
 | `python facet.py --recompute-saliency [路径]` | `[GPU]` 从已存储的缩略图重新计算主体显著性；`--force` 全部重做。给出路径（文件或文件夹）时，只重算存放在这些路径下的照片 |
-| `python facet.py --recompute-composition-cpu` | 用基于规则的方法重新计算构图（CPU，任意档位） |
-| `python facet.py --recompute-composition-gpu` | `[GPU]` 用 SAMP-Net 重新计算构图 |
+| `python facet.py --recompute-composition-cpu` | 用基于规则的方法，根据已存储的缩略图重新计算每张照片的构图分数、引导线和构图交点（CPU，任意档位）。**会替换 SAMP-Net 的构图分数**；`--recompute-composition-gpu` 可将其恢复 |
+| `python facet.py --recompute-composition-gpu` | `[GPU]` 用 SAMP-Net 根据已存储的缩略图重新计算每张照片的构图分数和构图模式；也可在 CPU 上运行，但较慢。引导线和构图交点保持不变 |
+| `python facet.py --backfill-composition` | 根据已存储的缩略图补全缺失的构图数值；绝不替换扫描测得的数值。包含在 `--upgrade-db` 中 |
 | `python facet.py --recompute-iqa` | `[GPU]` 从已存储的缩略图补齐缺失的 TOPIQ IAA、NR-Face 和 LIQE 评分。所有档位都可运行；在 CPU 上（`legacy`）慢得多。按批次流式处理，因此在大型图库上内存保持平稳；可安全中断并重新运行。当 [`iqa_extended.qrealign` 开启](CONFIGURATION.md#扩展-iqa-层可选)时，也会补齐 Q-ReAlign。 |
 | `python facet.py --detect-text` | 把图像中的文字读入 `ocr_text`，使搜索能找到它（需手动开启，见说明） |
 | `python facet.py --recompute-text` | 对整个照片库重新运行 OCR |
@@ -258,7 +259,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--detect-sequences`** 先根据 EXIF 找出包围曝光，再根据缩略图几何关系找出全景，并把每个连拍分组的代表帧移到其基准曝光帧上。它也会在 `--upgrade-db` 中运行。在它运行之前，查看器的**包围曝光**／**全景**／**HDR 全景**选片视图以及 `hide_brackets` / `hide_panoramas` 开关都不起作用。每次运行都会重新标注整个照片库，因此在你剔除旧的代表帧之后，重新运行它（或 `--detect-panoramas`）会选出新的代表帧。
 
-**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、composition-cpu、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
 **`--recompute-silhouette`** 只读取数据库，按批提交，并遵循 `--dry-run`。
 
@@ -317,7 +318,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 - **失败的照片**会记录一条 ERROR 且不写入任何内容。从未评分的照片保持 NULL，并会被下一次 `--recompute-saliency` 选中；已有显著性的照片保留其值，即使使用 `--recompute-saliency --force`。完整重新扫描（例如 `python facet.py --force`）则会为其存入 NULL。
 - **没有主体的照片**存入 NULL 的清晰度、位置和分离度，突出程度为 0.0，`subject_bbox` 为 NULL（构图步骤中的 `power_point_score` 也为 NULL）。这是最终结果，不会再次测量。
-- **较旧的行**存的是中性的 5.0。`--recompute-saliency` 和 `--recompute-composition-cpu` 会将其重写。`--recompute-saliency` 还会选取 `subject_bbox` 出现之前评分的照片。
+- **较旧的行**存的是中性的 5.0。`--recompute-saliency` 会将其重写；构图交点的 5.0 由 `--backfill-composition` 清除，但此后被 `--pass` 运行更新过的照片除外：它会保留到下一次完整重新扫描。`--recompute-saliency` 还会选取 `subject_bbox` 出现之前评分的照片。
 - 可选指标为 NULL 时不参与综合评分，其权重重新分配给存在的指标；仅当全部缺失时，综合评分才采用中性值 5.0。见[评分系统](SCORING.md)。
 
 ### 标签模型
@@ -352,7 +353,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | 命令 | 说明 |
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | 为新照片提取人脸（GPU，并行） |
-| `python facet.py --extract-faces-gpu-force` | 删除全部人脸并重新提取（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
+| `python facet.py --extract-faces-gpu-force` | 重新提取所有照片的人脸；某张照片的人脸只有在其新的检测成功后才会被替换（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
 | `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留所有人物（CPU） |
 | `python facet.py --cluster-faces-incremental-named` | 聚类，仅保留已命名的人物（CPU） |
 | `python facet.py --cluster-faces-force` | 完整重新聚类，删除所有人物（CPU） |

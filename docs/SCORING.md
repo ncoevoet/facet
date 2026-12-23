@@ -236,7 +236,7 @@ Use `subject_sharpness_percent` and `bg_separation_percent` for portrait/wildlif
 
 - Gallery range filters skip a NULL (`min_subject_sharpness=0` does not return a photo without a subject). Statistics leave it out of averages, and the UI shows it as absent.
 - NULL saliency inputs follow the missing-value rule above; shipped weights remain unchanged.
-- Earlier versions stored a neutral 5.0. Existing rows keep it until `--recompute-saliency` and `--recompute-composition-cpu` rewrite them.
+- Earlier versions stored a neutral 5.0. Existing rows keep it until `--recompute-saliency` rewrites it; for `power_point_score`, `--backfill-composition` clears it, except in a photo that a `--pass` run has updated since: it keeps it until a full rescan.
 
 **When saliency fails**, nothing is written; Facet never stores a neutral number for a failed result. A never-scored photo keeps NULL in all five saliency columns (`subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation`, `subject_bbox`), like a photo scanned before saliency existed. Retry and batch-size rules: [Subject Saliency](COMMANDS.md#subject-saliency).
 

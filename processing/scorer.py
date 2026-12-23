@@ -34,7 +34,7 @@ from db.render_version import DISPLAY_RENDER_VERSION
 from db.manual_faces import validate_review_paths, apply_review_states
 from db.embedding_space import SFACE_MODEL, active_embedding_model
 from db.person_carry_over import replace_photo_faces
-from db.person_centroids import recompute_person_centroid
+from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
 from db.tags import sync_photo_tags
@@ -405,11 +405,26 @@ def _maintenance_rows(
     return total, pages()
 
 
-def _thumbnail_rows(conn: sqlite3.Connection, desc: str) -> Iterable[sqlite3.Row]:
+def _thumbnail_rows(conn: sqlite3.Connection, desc: str, only: str = "1") -> Iterable[sqlite3.Row]:
     total, rows = _maintenance_rows(
-        conn, f"path, {thumbnail_sql()} AS thumbnail", "photos", "thumbnail_bytes IS NOT NULL")
-    logger.info("Found %s photos with thumbnails", total)
+        conn, f"path, {thumbnail_sql()} AS thumbnail", "photos", f"thumbnail_bytes IS NOT NULL AND ({only})")
+    logger.info("Found %s photos to process with thumbnails", total)
     return tqdm(rows, total=total, desc=desc)
+
+
+# Old scans stored a power-point score of 5.0 for "no subject box"; a full scan that stamps date_added
+# stores NULL. A restricted --pass run stamps date_added too, without measuring power points: such a row
+# is not recognised and keeps its 5.0 until a full rescan or --recompute-composition-cpu. The unary plus
+# keeps SQLite off the date_added index, which would read every photo of an old library.
+_LEGACY_POWER_POINT_SQL = "power_point_score = 5.0 AND +date_added IS NULL"
+# A NULL power-point score alone is a result (no subject box), not a gap.
+_COMPOSITION_GAP_SQL = "comp_score IS NULL OR leading_lines_score IS NULL"
+_COMPOSITION_REPLACE_SET = "comp_score = :comp, power_point_score = :power_point, leading_lines_score = :lines"
+_COMPOSITION_FILL_SET = (
+    "comp_score = COALESCE(comp_score, :comp), "
+    "leading_lines_score = COALESCE(leading_lines_score, :lines), "
+    "power_point_score = CASE WHEN leading_lines_score IS NULL "
+    "THEN COALESCE(power_point_score, :power_point) ELSE power_point_score END")
 
 
 def fix_thumbnail_rotation(db_path):
@@ -614,9 +629,11 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
     visually indistinguishable at thumbnail scale), swapping the stored
     dimensions back, turning its stored faces with it, dropping its
     ``iqa_declined`` rows (they were declined against the old thumbnail) and
-    NULLing the five subject columns so the next ``--recompute-saliency``
-    rescores the upright frame. ``--recompute-composition-cpu`` rescoring is
-    whole-library by design and needs nothing here.
+    NULLing the five subject columns and the four composition columns so the
+    next ``--recompute-saliency`` and ``--backfill-composition`` rescore the
+    upright frame. The backfill is rule-based and does not fill
+    ``composition_pattern``: only ``--recompute-composition-gpu`` brings SAMP-Net's
+    score and pattern back.
 
     Idempotent twice over: repaired rows drop out of the size predicate, and
     the watermark advances only when every candidate could be read and, where
@@ -677,7 +694,9 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
             conn.execute(
                 "UPDATE photos SET image_width = ?, image_height = ?, "
                 "subject_sharpness = NULL, subject_prominence = NULL, "
-                "subject_placement = NULL, bg_separation = NULL, subject_bbox = NULL "
+                "subject_placement = NULL, bg_separation = NULL, subject_bbox = NULL, "
+                "comp_score = NULL, composition_pattern = NULL, "
+                "power_point_score = NULL, leading_lines_score = NULL "
                 "WHERE path = ?",
                 (entry['image_height'], entry['image_width'], entry['path']))
             save_thumbnails(conn, [(entry['path'], buf.getvalue())])
@@ -695,6 +714,9 @@ def fix_double_transposed_heif_thumbnails(db_path, batch_size=500):
 
     logger.info("HEIF orientation repair: examined %d candidate row(s), "
                 "re-uprighted %d thumbnail(s)", examined, fixed)
+    if fixed:
+        logger.info("Run --recompute-composition-gpu, then --recompute-average, to bring back the SAMP-Net "
+                    "composition score and pattern of the re-uprighted photos")
     return fixed
 
 
@@ -2210,12 +2232,17 @@ class Facet:
         if use_embeddings:
             logger.info("Recalculated %s aesthetics from stored embeddings", recalc_from_embedding)
 
-    def recompute_composition_scores(self):
+    def recompute_composition_scores(self, missing_only=False):
         """
         Re-run composition analysis using stored thumbnails.
 
         This allows updating comp_score after changes to detect_subject_region()
         without re-processing original images (much faster).
+
+        Args:
+            missing_only: Fill what no scan measured and set the legacy power-point
+                placeholder to NULL. Otherwise every row is rewritten, SAMP-Net's
+                comp_score included.
         """
         # Load image modules (cv2, CompositionAnalyzer) - needed even in lightweight mode
         _load_image_modules()
@@ -2223,9 +2250,14 @@ class Facet:
         logger.info("Recomputing composition scores from stored thumbnails...")
 
         with get_connection(self.db_path) as conn:
+            if missing_only:
+                cleared = conn.execute(
+                    f"UPDATE photos SET power_point_score = NULL WHERE {_LEGACY_POWER_POINT_SQL}").rowcount
+                logger.info("Cleared %s old power-point placeholders", cleared)
             updated = 0
             decode_failed = 0
-            for row in _thumbnail_rows(conn, "Recomputing composition"):
+            for row in _thumbnail_rows(conn, "Recomputing composition",
+                                       _COMPOSITION_GAP_SQL if missing_only else "1"):
                 path = row['path']
                 thumbnail_blob = row['thumbnail']
 
@@ -2257,17 +2289,15 @@ class Facet:
                 # Use base comp_score - leading lines are added in calculate_aggregate_logic
                 # to avoid double-counting
                 new_comp_score = comp_data['score']
-                # None = no subject box: stored as NULL (this is the one writer that
-                # also replaces the legacy 5.0 placeholders)
+                # None = no subject box: stored as NULL
                 new_power_point = comp_data.get('power_point_score', 5.0)
 
                 conn.execute(
-                    """UPDATE photos
-                       SET comp_score = ?, power_point_score = ?, leading_lines_score = ?
-                       WHERE path = ?""",
-                    (round(new_comp_score, 2),
-                     None if new_power_point is None else round(new_power_point, 2),
-                     round(leading_lines_data.get('leading_lines_score', 0), 2), path)
+                    f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
+                    "WHERE path = :path",
+                    {'comp': round(new_comp_score, 2),
+                     'power_point': None if new_power_point is None else round(new_power_point, 2),
+                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path}
                 )
                 updated += 1
 
@@ -3224,11 +3254,9 @@ class Facet:
         pending = self._pending_centroid_persons
         if not pending:
             return 0
-        person_ids = sorted(pending)
+        person_ids = set(pending)
         with get_connection(self.db_path, row_factory=False) as conn:
-            for person_id in person_ids:
-                recompute_person_centroid(conn, person_id)
-            conn.commit()
+            recompute_person_centroids(conn, person_ids)
         pending.difference_update(person_ids)
         return len(person_ids)
 
