@@ -87,7 +87,7 @@ from contextlib import closing
 from pathlib import Path
 from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
-from db.connection import read_only_uri
+from db.connection import read_only_uri, select_in_chunks
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
     ThumbnailMoveError, get_thumbnail, move_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
@@ -493,6 +493,23 @@ def _commit_in_chunks(conn, sql, rows, size=RECOMPUTE_COMMIT_BATCH):
         conn.commit()
 
 
+# Rows per read of the stored vectors: 130,000 photos' vectors together are 0.4 to 1.2 GB.
+VECTOR_READ_ROWS = 900
+
+
+def _read_in_blocks(db_path, columns, paths, read_only):
+    """Yield the photo rows of ``paths``, in that order, VECTOR_READ_ROWS read at a time.
+
+    A photo deleted since ``paths`` was read is left out.
+    """
+    with get_connection(db_path, read_only=read_only) as conn:
+        for k in range(0, len(paths), VECTOR_READ_ROWS):
+            block = paths[k:k + VECTOR_READ_ROWS]
+            rows = {row['path']: row for row in select_in_chunks(
+                conn, f"SELECT path, {columns} FROM photos WHERE path IN ({{placeholders}})", block)}
+            yield from (rows[path] for path in block if path in rows)
+
+
 def _saliency_recompute_where(force: bool) -> str:
     """WHERE clause selecting the photos ``--recompute-saliency`` runs on.
 
@@ -741,7 +758,8 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     image decode, no per-image model pass. A scan adds few captions so this stays
     cheap incrementally; the one-time full backfill is a manual ``--detect-moments``
     (GPU recommended on large libraries). Reuses ``model_manager`` (and the text
-    encoder it holds) when given; otherwise loads its own. Returns a summary dict.
+    encoder it holds) when given; otherwise loads its own. Loads nothing when no photo
+    needs a label. Returns a summary dict.
     """
     from collections import Counter
     from models.moment_classifier import MomentClassifier, OTHER
@@ -752,6 +770,24 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
 
     if not config.get_narrative_moments_config().get('enabled', False):
         return {'skipped': 'disabled'}
+
+    where = "clip_embedding IS NOT NULL"
+    if only_missing:
+        where += " AND narrative_moment IS NULL"
+    limit_sql = f" LIMIT {int(limit)}" if limit else ""
+    # The whole timeline without its vectors, which are read in blocks below. No index
+    # holds clip_embedding, so this reads rows: the first page for path and date_taken,
+    # and for a caption without a vector also the pages of clip_embedding and
+    # histogram_data, which are stored before it. Equal dates come in the order of the
+    # query plan and the smoothing depends on it, so WHERE and ORDER BY must stay as they are.
+    with get_connection(db_path, read_only=dry_run) as conn:
+        timeline = conn.execute(
+            f"SELECT path, date_taken, CASE WHEN caption_embedding IS NULL THEN caption END AS new_caption "
+            f"FROM photos WHERE {where} ORDER BY date_taken ASC{limit_sql}"
+        ).fetchall()
+
+    if not timeline:
+        return {'labeled': 0, 'spread': {}}
 
     owns_manager = model_manager is None
     model_manager, clip = _manager_with_text_encoder(config, model_manager)
@@ -765,55 +801,42 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
     )
     transitions = config.get_moment_transitions()
 
-    where = "clip_embedding IS NOT NULL"
-    if only_missing:
-        where += " AND narrative_moment IS NULL"
-    limit_sql = f" LIMIT {int(limit)}" if limit else ""
-    with get_connection(db_path, read_only=dry_run) as conn:
-        rows = conn.execute(
-            f"SELECT path, clip_embedding, caption, caption_embedding, face_count, "
-            f"face_ratio, is_group_portrait, tags, date_taken FROM photos "
-            f"WHERE {where} ORDER BY date_taken ASC{limit_sql}"
-        ).fetchall()
-
-    if not rows:
-        if owns_manager:
-            model_manager.unload_all()
-        return {'labeled': 0, 'spread': {}}
-
     # Backfill: encode each missing caption's text once and store it. dry_run
-    # scores in-memory but persists nothing (preview only).
-    to_encode = [r for r in rows if r['caption'] and r['caption_embedding'] is None]
+    # scores in-memory but persists nothing (preview only). A caption changed since the
+    # timeline was read gets no vector, and its photo is scored on its image.
+    to_encode = [r for r in timeline if r['new_caption']]
     fresh_emb = {}
     if to_encode:
-        persist = []
-        for k in tqdm(range(0, len(to_encode), 256), desc="Moments (caption embed)"):
-            chunk = to_encode[k:k + 256]
-            feats = encode_text_prompts(
-                clip['model'], clip['model_name'], clip['backend'],
-                model_manager.device, [r['caption'] for r in chunk])
-            feats = feats.detach().cpu().numpy()
-            for r, vec in zip(chunk, feats):
-                blob = embedding_to_bytes(vec)
-                fresh_emb[r['path']] = blob
-                persist.append((blob, r['path']))
-        if not dry_run:
-            with get_connection(db_path) as conn:
-                _commit_in_chunks(
-                    conn, "UPDATE photos SET caption_embedding = ? WHERE path = ?",
-                    persist)
+        with get_connection(db_path, read_only=dry_run) as conn:
+            for k in tqdm(range(0, len(to_encode), 256), desc="Moments (caption embed)"):
+                chunk = to_encode[k:k + 256]
+                feats = encode_text_prompts(
+                    clip['model'], clip['model_name'], clip['backend'],
+                    model_manager.device, [r['new_caption'] for r in chunk])
+                encoded = [(embedding_to_bytes(vec), r['path'], r['new_caption'])
+                           for r, vec in zip(chunk, feats.detach().cpu().numpy())]
+                if dry_run:
+                    fresh_emb.update({(path, caption): blob for blob, path, caption in encoded})
+                else:
+                    _commit_in_chunks(
+                        conn, "UPDATE photos SET caption_embedding = ? WHERE path = ? AND caption = ?",
+                        encoded)
 
     # L0 + L1: per-frame probability vectors and the no-smoothing label. Each
     # photo is scored on its caption embedding (signal='caption') when present,
     # else its image embedding (signal='image') — each signal has its own gate.
     prob_vectors, raw_labels, timestamps, paths = [], [], [], []
     verbose_left = verbose_count
-    for row in tqdm(rows, desc="Moments (score)"):
+    dates = {r['path']: r['date_taken'] for r in timeline}
+    rows = _read_in_blocks(
+        db_path, "clip_embedding, caption, caption_embedding, face_count, face_ratio, is_group_portrait, tags",
+        list(dates), read_only=dry_run)
+    for row in tqdm(rows, total=len(dates), desc="Moments (score)"):
         photo_data = {
             'face_count': row['face_count'], 'face_ratio': row['face_ratio'],
             'is_group_portrait': row['is_group_portrait'], 'tags': row['tags'],
         }
-        cap_emb = fresh_emb.get(row['path'], row['caption_embedding'])
+        cap_emb = fresh_emb.get((row['path'], row['caption']), row['caption_embedding'])
         if cap_emb is not None:
             emb_bytes, signal = cap_emb, 'caption'
         else:
@@ -821,7 +844,7 @@ def run_moment_detection(db_path, config, model_manager=None, only_missing=True,
         probs, raw_label = classifier.classify_with_probs(emb_bytes, photo_data, signal=signal)
         prob_vectors.append(probs)
         raw_labels.append(raw_label)
-        timestamps.append(parse_date(row['date_taken']))
+        timestamps.append(parse_date(dates[row['path']]))
         paths.append(row['path'])
         if verbose_left > 0:
             scores = classifier.scores(emb_bytes)
@@ -903,13 +926,24 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
     to genuinely unevaluated rows (``junk_kind IS NULL``) and never re-loads the
     whole clean library. Free after the first pass — no image decode, no
     per-image model. Reuses ``model_manager`` (and the text encoder it holds) when
-    given; otherwise loads its own. Returns a summary dict.
+    given; otherwise loads its own. Loads nothing when no photo needs a label. Returns
+    a summary dict.
     """
     from collections import Counter
     from models.junk_classifier import JunkClassifier, NOT_JUNK
 
     if not config.get_junk_sweep_config().get('enabled', False):
         return {'skipped': 'disabled'}
+
+    where = "clip_embedding IS NOT NULL"
+    if only_missing:
+        where += " AND junk_kind IS NULL"
+    limit_sql = f" LIMIT {int(limit)}" if limit else ""
+    with get_connection(db_path, read_only=dry_run) as conn:
+        paths = [row['path'] for row in conn.execute(f"SELECT path FROM photos WHERE {where}{limit_sql}")]
+
+    if not paths:
+        return {'labeled': 0, 'junk_count': 0, 'spread': {}}
 
     owns_manager = model_manager is None
     model_manager, clip = _manager_with_text_encoder(config, model_manager)
@@ -922,24 +956,11 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
         embedding_dim=clip['embedding_dim'],
     )
 
-    where = "clip_embedding IS NOT NULL"
-    if only_missing:
-        where += " AND junk_kind IS NULL"
-    limit_sql = f" LIMIT {int(limit)}" if limit else ""
-    with get_connection(db_path, read_only=dry_run) as conn:
-        rows = conn.execute(
-            f"SELECT path, clip_embedding FROM photos WHERE {where}{limit_sql}"
-        ).fetchall()
-
-    if not rows:
-        if owns_manager:
-            model_manager.unload_all()
-        return {'labeled': 0, 'junk_count': 0, 'spread': {}}
-
     spread = Counter()
     updates = []
     verbose_left = verbose_count
-    for row in tqdm(rows, desc="Junk (score)"):
+    rows = _read_in_blocks(db_path, "clip_embedding", paths, read_only=dry_run)
+    for row in tqdm(rows, total=len(paths), desc="Junk (score)"):
         kind, _conf = classifier.classify(row['clip_embedding'])
         if kind is None:
             continue
@@ -955,8 +976,10 @@ def run_junk_detection(db_path, config, model_manager=None, only_missing=True,
 
     if updates and not dry_run:
         with get_connection(db_path) as conn:
+            # A "keep" set in the viewer since the photos were read stays.
+            still = " AND junk_kind IS NULL" if only_missing else ""
             _commit_in_chunks(
-                conn, "UPDATE photos SET junk_kind = ? WHERE path = ?", updates)
+                conn, f"UPDATE photos SET junk_kind = ? WHERE path = ?{still}", updates)
 
     if owns_manager:
         model_manager.unload_all()

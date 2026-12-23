@@ -5,7 +5,7 @@ from api.db_helpers import Labels, get_visibility_clause, is_file_state_availabl
 def training_paths(conn, keep_paths, reject_paths, user_id, excluded=()):
     """Only distinct, authorized logical photos with a chosen representation teach preferences."""
     from api import logical_reviews
-    from api.db_helpers import select_in_chunks
+    from db.connection import select_in_chunks
     from utils.panorama import PANORAMA, HDR_PANORAMA
     from utils.sequence import BRACKET
     protected_kinds = (BRACKET, PANORAMA, HDR_PANORAMA)

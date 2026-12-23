@@ -27,6 +27,7 @@ import numpy as np
 
 from config.scoring_config import resolve_scoring_config_path
 from db import DEFAULT_DB_PATH, get_connection
+from db.connection import select_in_chunks
 from models.piaa_prior import DEFAULT_MODELS_DIR, PiaaPrior
 from optimization.learning_policy import deferred_if_external
 from optimization.weight_optimizer import WeightOptimizer
@@ -168,7 +169,6 @@ def _load_burst_scores(conn, paths, weights):
     exact heuristic pick.
     """
     from processing.burst_score import compute_burst_score
-    from api.db_helpers import select_in_chunks
     cols = ("path, aggregate, aesthetic, tech_sharpness, is_blink, face_count, "
             "eyes_open_score, expression_score")
     out = {}
