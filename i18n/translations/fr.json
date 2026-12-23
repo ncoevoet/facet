@@ -4408,7 +4408,7 @@
       "gpu_after_setup": "Vérifié à la fin de l'installation",
       "gpu_ok": "Prêt",
       "gpu_cpu": "Indisponible, Facet utilisera le processeur",
-      "models_note": "Le premier scan télécharge aussi les modèles de Facet : de 5 à 20 Go selon la mémoire de votre Mac.",
+      "models_note": "Le premier scan télécharge aussi les modèles de Facet : de 5 à 17 Go selon la mémoire de votre Mac.",
       "low_disk": "Seulement {gb} Go libres : le premier scan a besoin de place pour les modèles."
     },
     "folders": {

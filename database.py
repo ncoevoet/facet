@@ -294,13 +294,14 @@ def _check_face_crop_database(db_path):
 def _shrink_face_thumbnails(db_path, dry_run):
     from config import ScoringConfig
     from db.face_crops import shrink_face_thumbnails
+    from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 
     settings = ScoringConfig(validate=False).get_face_processing_settings()
     try:
         stats = shrink_face_thumbnails(
             db_path,
             max_size=settings.get('face_thumbnail_size', 640),
-            quality=settings.get('face_thumbnail_quality', 80),
+            quality=settings.get('face_thumbnail_quality', DEFAULT_FACE_THUMBNAIL_QUALITY),
             padding=settings.get('crop_padding', 0.3),
             dry_run=dry_run)
     except sqlite3.DatabaseError as ex:

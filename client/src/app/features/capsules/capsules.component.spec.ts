@@ -204,6 +204,7 @@ describe('CapsulesComponent', () => {
 
     it('keeps the empty message back while more pages may come, and regenerates when they fail', async () => {
       vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
       mockApi.get.mockReturnValueOnce(of({ ...mockCapsulesResponse, capsules: [] }));
       const fixture = await mount('');
       expect(fixture.nativeElement.textContent).not.toContain(I18N.capsules.empty);
@@ -215,7 +216,6 @@ describe('CapsulesComponent', () => {
       await regenerate(fixture);
 
       expect(mockApi.get).toHaveBeenCalledWith('/capsules', expect.objectContaining({ page: 1, refresh: true }));
-      vi.unstubAllGlobals();
     });
 
     it.each(['', '2026-01-01'])('loads an initial date range once: %s', async from => {

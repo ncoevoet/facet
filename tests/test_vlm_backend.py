@@ -504,14 +504,18 @@ class TestParseTagsRejectsProse:
 # --- A word is matched to a tag only when it is that tag written differently --
 
 
-@pytest.fixture(scope="module")
-def tagger():
+def _default_tagger():
     """A tagger with the shipped tag vocabulary."""
     from config import ScoringConfig
     from models.vlm_tagger import VLMTagger
 
     default = Path(__file__).parents[1] / "config" / "scoring_config.default.json"
     return VLMTagger({}, ScoringConfig(str(default), validate=False))
+
+
+@pytest.fixture(scope="module")
+def tagger():
+    return _default_tagger()
 
 
 def _tagger_for(*tags):
@@ -613,7 +617,9 @@ class TestParseTagsVocabulary:
     def test_a_plural_with_another_meaning_is_not_matched(self, tag, word):
         assert _tagger_for(tag)._parse_tags(word, 5) == [word]
 
-    def test_every_default_tag_is_kept_as_it_is(self, tagger, caplog):
+    def test_every_default_tag_is_kept_as_it_is(self, caplog):
+        # Built here, so that the log below includes the constructor's warning about clashing tags.
+        tagger = _default_tagger()
         for tag in tagger.valid_tags:
             assert tagger._parse_tags(tag.replace("_", " "), 1) == [tag]
         assert not caplog.records

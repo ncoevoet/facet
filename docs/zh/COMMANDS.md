@@ -353,7 +353,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --suggest-person-merges` | 给出可能的人物合并建议 |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | 使用更严格的阈值 |
 | `python facet.py --refill-face-thumbnails-incremental` | 生成缺失的人脸缩略图（CPU，并行） |
-| `python facet.py --refill-face-thumbnails-force` | 重新生成全部人脸缩略图（CPU，并行） |
+| `python facet.py --refill-face-thumbnails-force` | 重新生成全部人脸缩略图（CPU，并行）；照片无法读取的人脸保留现有缩略图 |
 
 ## 缩略图管理
 
@@ -557,6 +557,8 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python database.py --add-user alice --role admin` | 添加用户（会提示输入密码） |
 | `python database.py --add-user alice --role user --display-name "Alice"` | 添加带显示名称的用户 |
 | `python database.py --migrate-user-preferences --user alice` | 把评分从 photos 复制到 user_preferences（`user_preferences` 表缺失时以 1 退出） |
+
+每次调用只选择一个 `database.py` 主命令；命令冲突或附加选项没有对应主命令时，会在初始化和锁检查之前以状态码 2 退出。`--dry-run` 属于 `--cleanup-missing-photos` 和 `--shrink-face-thumbnails`，`--force` 和 `--purge` 属于 `--cleanup-missing-photos`，`--force-export` 属于 `--export-viewer-db`，`--role` / `--display-name` 属于 `--add-user`，`--user` 属于 `--migrate-user-preferences`，`--keep` 属于 `--backup`。选项名称须完整拼写。不带主命令时，仍会执行常规的架构初始化。
 
 **`python database.py`** 还会构建缺失的图库索引（参见 [VIEWER.md](VIEWER.md#图库索引与计数缓存)）。在大型照片库上，请在启动查看器之前运行一次；可能需要约一分钟。否则查看器会在后台构建它们，并在此期间拒绝保存。
 

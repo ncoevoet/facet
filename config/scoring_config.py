@@ -308,7 +308,7 @@ def _unusable_cuda_status():
         return None
 
 
-def resolve_qrealign(config, profile_name, policy_=None, weighted=False):
+def resolve_qrealign(config, get_profile, policy_=None, weighted=False):
     """Whether ``iqa_extended.qrealign`` resolves on: the one statement of the rule.
 
     ``true``/``false`` win. ``"auto"`` (the default) is off on ``legacy``; on every
@@ -317,7 +317,8 @@ def resolve_qrealign(config, profile_name, policy_=None, weighted=False):
 
     Args:
         config: The resolved config dict
-        profile_name: The resolved VRAM profile
+        get_profile: Returns the resolved VRAM profile. Called only for ``"auto"``, because
+            finding the profile can import torch
         policy_: Licensing policy; the process-wide one when omitted
         weighted: A weight not saved in ``config`` (a preview) needs the score
     """
@@ -326,7 +327,7 @@ def resolve_qrealign(config, profile_name, policy_=None, weighted=False):
     raw = config.get('iqa_extended', {}).get('qrealign', 'auto')
     if not (isinstance(raw, str) and raw.strip().lower() == 'auto'):
         return bool(raw)
-    if profile_name == 'legacy':
+    if get_profile() == 'legacy':
         return False
     if weighted or licensing.is_commercial(policy_):
         return True
@@ -907,7 +908,7 @@ class ScoringConfig:
             'auto'.
         """
         section = self.config.get('iqa_extended', {})
-        qrealign = resolve_qrealign(self.config, self._resolved_vram_profile(),
+        qrealign = resolve_qrealign(self.config, self._resolved_vram_profile,
                                     weighted=qrealign_weighted)
         return {
             'qrealign': qrealign,
@@ -952,11 +953,12 @@ class ScoringConfig:
 
     def get_face_processing_settings(self):
         """Get face processing settings (thumbnails, crop, parallel workers)."""
+        from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY  # utils imports this module
         return self.config.get('face_processing', {
             'crop_padding': 0.3,
             'use_db_thumbnails': True,
             'face_thumbnail_size': 640,
-            'face_thumbnail_quality': 80,
+            'face_thumbnail_quality': DEFAULT_FACE_THUMBNAIL_QUALITY,
             'extract_workers': 2,
             'extract_batch_size': 16,
             'refill_workers': 4,

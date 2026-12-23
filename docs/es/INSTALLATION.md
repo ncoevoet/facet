@@ -199,7 +199,7 @@ confirmado en git y escribe `macos/out/Facet-<version>-<commit>.dmg`.
 así que macOS bloquea una copia descargada: ábrela una vez y luego elige **Abrir igualmente** en Ajustes del
 Sistema, Privacidad y seguridad. Después, una ventana te guía por la configuración. Descarga los paquetes
 que Facet necesita (unos 450 MB, 1,5 GB una vez instalados), te pide tus carpetas de fotos y comprueba la
-GPU. El primer escaneo también descarga los modelos, de 5 a 20 GB según la memoria del Mac.
+GPU. El primer escaneo también descarga los modelos, de 5 a 17 GB según la memoria del Mac.
 
 | Carpeta | Contenido |
 |---|---|
@@ -322,7 +322,7 @@ Docker también funciona en Windows; para una tarjeta NVIDIA, sigue la [guía de
 ## Primera ejecución: qué esperar
 
 - **Una descarga.** El primer escaneo obtiene los modelos de tu perfil: aproximadamente 4,7 GB para
-  `legacy`, 6,9 GB para `8gb`, 14,6 GB para `12gb`/`16gb`, 19,3 GB para `24gb`
+  `legacy`, 4,7 GB para `8gb`, 12,3 GB para `12gb`/`16gb`, 17,1 GB para `24gb`
   ([Tamaños de descarga](#tamaños-de-descarga)). Esto ocurre una sola vez.
 - **Sin configuración para escanear.** Facet crea su base de datos en el primer escaneo.
 - **Solo lectura hasta que definas una contraseña.** Para editar (valorar, seleccionar, álbumes, personas), define
@@ -864,7 +864,7 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
    que no tiene paso de Qwen2-VL.
 
 Totales por perfil (descarga): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` con composición Qwen2-VL 23,56 GB (solo modo comercial, ver nota 1; incluye Q-ReAlign). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
+`24gb` 17,09 GB · `24gb` con composición Qwen2-VL unos 11,3 GB (solo modo comercial, ver nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign y los modelos de rostros comerciales). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
 Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB

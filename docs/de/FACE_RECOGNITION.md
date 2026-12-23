@@ -354,7 +354,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesichtsextraktion und die Neugenerierung der Vorschaubilder speichern ihre Ergebnisse jeweils in Batches. Ein Datenbank-Schreibfehler stoppt den Auftrag und macht den fehlgeschlagenen Batch rückgängig, während bereits übernommene Batches in der Bibliothek bleiben. Zum Fortsetzen führen Sie bei einer Extraktion erneut `--extract-faces-gpu-incremental` aus, bei Vorschaubildern `--refill-face-thumbnails-incremental`.
+Beide Befehle nutzen Parallelverarbeitung für mehr Geschwindigkeit. Die Gesichtsextraktion und die Neugenerierung der Vorschaubilder speichern ihre Ergebnisse jeweils in Batches. Ein Datenbank-Schreibfehler stoppt den Auftrag und macht den fehlgeschlagenen Batch rückgängig, während bereits übernommene Batches in der Bibliothek bleiben. Zum Fortsetzen führen Sie bei einer Extraktion erneut `--extract-faces-gpu-incremental` aus, bei fehlenden Vorschaubildern `--refill-face-thumbnails-incremental`. `--refill-face-thumbnails-force` beginnt wieder von vorn; ein Gesicht, dessen Foto nicht lesbar ist, behält sein bisheriges Vorschaubild. Eine RAW-Datei, die deutlich kleiner ist als beim Scan, etwa eine abgebrochene Kopie, gilt als nicht lesbar.
 
 ## Datenbankschema
 

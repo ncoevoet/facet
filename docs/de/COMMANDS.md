@@ -353,7 +353,7 @@ Embeddings treiben Verschlagwortung, Duplikaterkennung, Ähnliche-Fotos-Suche un
 | `python facet.py --suggest-person-merges` | Mögliche Personenzusammenführungen vorschlagen |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Strengeren Schwellenwert verwenden |
 | `python facet.py --refill-face-thumbnails-incremental` | Fehlende Gesichts-Thumbnails erzeugen (CPU, parallel) |
-| `python facet.py --refill-face-thumbnails-force` | ALLE Gesichts-Thumbnails neu erzeugen (CPU, parallel) |
+| `python facet.py --refill-face-thumbnails-force` | ALLE Gesichts-Thumbnails neu erzeugen (CPU, parallel); ein Gesicht, dessen Foto nicht lesbar ist, behält sein bisheriges |
 
 ## Thumbnail-Verwaltung
 
@@ -557,6 +557,8 @@ Sowohl interaktive Reparaturen als auch `--auto-fix` nehmen die Bibliothekssperr
 | `python database.py --add-user alice --role admin` | Einen Benutzer hinzufügen (fragt nach Passwort) |
 | `python database.py --add-user alice --role user --display-name "Alice"` | Benutzer mit Anzeigenamen hinzufügen |
 | `python database.py --migrate-user-preferences --user alice` | Bewertungen von photos in user_preferences kopieren (endet mit 1, wenn die Tabelle `user_preferences` fehlt) |
+
+Wählen Sie je Aufruf genau einen primären `database.py`-Befehl; widersprüchliche Befehle und verwaiste Zusatzoptionen beenden das Programm mit 2, noch vor der Initialisierung oder den Sperrprüfungen. `--dry-run` gehört zu `--cleanup-missing-photos` und `--shrink-face-thumbnails`, `--force` und `--purge` zu `--cleanup-missing-photos`, `--force-export` zu `--export-viewer-db`, `--role` / `--display-name` zu `--add-user`, `--user` zu `--migrate-user-preferences` und `--keep` zu `--backup`. Schreiben Sie Optionsnamen vollständig aus. Ohne primären Befehl läuft weiterhin die normale Schema-Initialisierung.
 
 **`python database.py`** baut außerdem fehlende Galerie-Indizes (siehe [VIEWER.md](VIEWER.md#galerie-indizes-und-zähler-cache)). Führen Sie es bei einer großen Bibliothek einmal vor dem Start des Viewers aus; es kann etwa eine Minute dauern. Sonst baut der Viewer sie im Hintergrund und lehnt währenddessen Speichern ab.
 

@@ -353,7 +353,7 @@ Embeddings power tagging, duplicate detection, similar-photo search and the CLIP
 | `python facet.py --suggest-person-merges` | Suggest possible person merges |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Use a stricter threshold |
 | `python facet.py --refill-face-thumbnails-incremental` | Generate missing face thumbnails (CPU, parallel) |
-| `python facet.py --refill-face-thumbnails-force` | Regenerate ALL face thumbnails (CPU, parallel) |
+| `python facet.py --refill-face-thumbnails-force` | Regenerate ALL face thumbnails (CPU, parallel); a face whose photo cannot be read keeps its current one |
 
 ## Thumbnail Management
 

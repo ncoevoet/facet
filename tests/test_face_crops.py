@@ -168,6 +168,14 @@ def test_face_clamped_at_the_image_edge_uses_the_clamped_size():
     assert source_long_side(dict(face, bbox_x1=3900, bbox_x2=3950), (433, 640), 0.3) is None
 
 
+@pytest.mark.parametrize('width, height', [(None, None), (100, 3000)], ids=['unknown size', 'box outside it'])
+def test_face_at_the_left_edge_of_an_untrusted_frame_is_clamped_there_only(width, height):
+    face = {'bbox_x1': 10, 'bbox_y1': 100, 'bbox_x2': 110, 'bbox_y2': 160,
+            'is_manual': 0, 'image_width': width, 'image_height': height}
+    # padded box 160 x 96, of which 140 x 96 lies right of the left edge
+    assert source_long_side(face, (640, 439), 0.3) == 140
+
+
 def test_crop_is_never_replaced_by_a_larger_or_unreadable_one(library):
     db, conn = library
     tiny = _jpeg(_noise(96, 80), 100)

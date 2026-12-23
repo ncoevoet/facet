@@ -200,7 +200,7 @@ notarisée, donc macOS bloque une copie téléchargée : ouvrez-la une fois, pui
 même** dans Réglages Système, Confidentialité et sécurité. Une fenêtre vous guide ensuite dans
 l'installation. Elle télécharge les paquets dont Facet a besoin (environ 450 Mo, 1,5 Go une fois
 installés), demande vos dossiers de photos et vérifie le GPU. Le premier scan télécharge aussi les
-modèles, de 5 à 20 Go selon la mémoire du Mac.
+modèles, de 5 à 17 Go selon la mémoire du Mac.
 
 | Dossier | Contenu |
 |---|---|
@@ -326,7 +326,7 @@ Docker fonctionne aussi sous Windows ; pour une carte NVIDIA, suivez le [guide W
 ## Premier lancement : à quoi s'attendre
 
 - **Un téléchargement.** Le premier scan récupère les modèles de votre profil : environ 4,7 Go pour
-  `legacy`, 6,9 Go pour `8gb`, 14,6 Go pour `12gb`/`16gb`, 19,3 Go pour `24gb`
+  `legacy`, 4,7 Go pour `8gb`, 12,3 Go pour `12gb`/`16gb`, 17,1 Go pour `24gb`
   ([Tailles de téléchargement](#tailles-de-téléchargement)). Cela n'arrive qu'une fois.
 - **Aucune configuration pour scanner.** Facet crée sa base de données au premier scan.
 - **Lecture seule tant que vous n'avez pas défini de mot de passe.** Pour modifier (noter, trier, albums, personnes), définissez
@@ -868,7 +868,7 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
    qui n'a pas de passe Qwen2-VL.
 
 Totaux par profil (téléchargement) : `legacy` 4,69 Go · `8gb` 4,69 Go · `12gb`/`16gb` 12,31 Go ·
-`24gb` 17,09 Go · `24gb` avec la composition Qwen2-VL 23,56 Go (mode commercial uniquement, voir la note 1 ; Q-ReAlign compris). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
+`24gb` 17,09 Go · `24gb` avec la composition Qwen2-VL environ 11,3 Go (mode commercial uniquement, voir la note 1 ; SigLIP 2, Qwen2-VL, Q-ReAlign et les modèles de visages commerciaux). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
 Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
 `latest-cuda` 13,1 Go, `latest-cuda-legacy` 13,8 Go

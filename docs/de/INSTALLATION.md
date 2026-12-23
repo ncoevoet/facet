@@ -205,7 +205,7 @@ nicht notarisiert, daher blockiert macOS eine heruntergeladene Kopie: Öffnen Si
 Sie dann in den Systemeinstellungen unter Datenschutz & Sicherheit **Dennoch öffnen**. Danach führt ein
 Fenster durch die Einrichtung. Es lädt die Pakete, die Facet braucht (etwa 450 MB, installiert 1,5 GB),
 fragt nach Ihren Fotoordnern und prüft die GPU. Der erste Scan lädt außerdem die Modelle, je nach
-Arbeitsspeicher des Mac 5 bis 20 GB.
+Arbeitsspeicher des Mac 5 bis 17 GB.
 
 | Ordner | Inhalt |
 |---|---|
@@ -330,7 +330,7 @@ Docker läuft auch unter Windows; für eine NVIDIA-Karte folgen Sie der [WSL2-An
 ## Erster Start: was Sie erwartet
 
 - **Ein Download.** Der erste Scan lädt die Modelle für Ihr Profil herunter: etwa 4,7 GB
-  für `legacy`, 6,9 GB für `8gb`, 14,6 GB für `12gb`/`16gb`, 19,3 GB für `24gb`
+  für `legacy`, 4,7 GB für `8gb`, 12,3 GB für `12gb`/`16gb`, 17,1 GB für `24gb`
   ([Downloadgrößen](#downloadgrößen)). Das geschieht einmalig.
 - **Keine Einrichtung zum Scannen.** Facet erstellt seine Datenbank beim ersten Scan.
 - **Schreibgeschützt, bis Sie ein Passwort setzen.** Zum Bearbeiten (bewerten, aussortieren,
@@ -904,7 +904,7 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
    Single-Pass auf Multi-Pass zurück, das keinen Qwen2-VL-Pass hat.
 
 Summen pro Profil (Download): `legacy` 4,69 GB · `8gb` 4,69 GB · `12gb`/`16gb` 12,31 GB ·
-`24gb` 17,09 GB · `24gb` mit Qwen2-VL-Komposition 23,56 GB (nur im kommerziellen Modus, siehe Anmerkung 1; Q-ReAlign ist enthalten). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
+`24gb` 17,09 GB · `24gb` mit Qwen2-VL-Komposition etwa 11,3 GB (nur im kommerziellen Modus, siehe Anmerkung 1; SigLIP 2, Qwen2-VL, Q-ReAlign und die kommerziellen Gesichtsmodelle). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
 Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
 `latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
