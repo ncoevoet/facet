@@ -12,6 +12,7 @@ All notable changes to Facet are documented in this file.
 
 ### Changed
 
+- **Sorting and filtering the gallery and smart albums is much faster in large libraries.** On 126,000 photos, a page sorted by a subject score went from over 2 seconds to about 20 ms, by contrast from 430 to 18 ms and by Top Picks from 470 to 80 ms. A date range, a score limit or a category is also read faster, and "Keep top 50%" went from about 430 to 85 ms. In multi-user mode, "Keep top N%" no longer fails on a gallery sorted by star rating. Photos with equal scores can appear in another order than before.
 - **Thumbnails load faster.** The viewer keeps its database connections open between thumbnails instead of opening one for each image. With six requests at once, thumbnails already seen come back about four times faster.
 - **Weight suggestions load faster.** Each compared photo is read once, without its thumbnail. The suggestions are the same.
 - **The statistics page reads far less from the disk.** Score correlations over the whole library and the category overlap read an index instead of every photo row. An existing library builds the new index in the background at the next viewer start.

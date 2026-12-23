@@ -4375,10 +4375,8 @@ export interface paths {
          * @description Every path in the current gallery view, for a whole-view selection.
          *
          *     Unordered: the client builds a Set from these, so an ORDER BY would sort
-         *     the entire view for nothing (and would drag in the ``top_picks_score``
-         *     SELECT alias that the ranked percentile selection needs). ``total`` is
-         *     ``len(paths)``, never a cached count, so the two halves of the payload
-         *     cannot disagree.
+         *     the entire view for nothing. ``total`` is ``len(paths)``, never a cached
+         *     count, so the two halves of the payload cannot disagree.
          *
          *     Bounded at ``_VIEW_PATHS_MAX``: a larger view is refused with a 412 naming
          *     the count and the cap, never truncated. There is no fallback and no partial
