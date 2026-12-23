@@ -181,9 +181,12 @@ describe('PhotoCollectionSidebarComponent', () => {
   it('commits the latest pending pointer width on release', () => {
     const { fixture, root, divider } = render();
     const pointer = (type: string, x: number) => { divider().dispatchEvent(new PointerEvent(type, { clientX: x, pointerId: 1, isPrimary: true, bubbles: true })); fixture.detectChanges(); };
-    flush(); pointer('pointerdown', 100); pointer('pointermove', 150); pointer('pointermove', 170);
+    flush(); expect(divider().classList).not.toContain('bg-[var(--mat-sys-primary)]');
+    pointer('pointerdown', 100); pointer('pointermove', 150); pointer('pointermove', 170);
     expect(root.style.width).toBe('192px');
+    expect(divider().classList).toContain('bg-[var(--mat-sys-primary)]');
     pointer('pointerup', 170); expect(root.style.width).toBe('262px');
+    expect(divider().classList).not.toContain('bg-[var(--mat-sys-primary)]');
     flush(); fixture.detectChanges(); expect(root.style.width).toBe('262px');
   });
 
