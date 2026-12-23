@@ -2,7 +2,7 @@
   <mat-menu #applicationNavigationMenu="matMenu">
     <ng-template matMenuContent>
     @for (destination of navigationDestinations(); track destination.path) {
-      <a mat-menu-item [appMenuLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
+      <a mat-menu-item [routerLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
          [class.!text-[var(--mat-sys-primary)]]="destination.active">
         <mat-icon>{{ destination.icon }}</mat-icon>{{ destination.label | translate }}
       </a>
@@ -18,7 +18,7 @@
   <mat-menu #secondaryNavigationMenu="matMenu">
     <ng-template matMenuContent>
     @for (destination of overflowDestinations(); track destination.path) {
-      <a mat-menu-item [appMenuLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
+      <a mat-menu-item [routerLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
          [class.!text-[var(--mat-sys-primary)]]="destination.active">
         <mat-icon>{{ destination.icon }}</mat-icon>{{ destination.label | translate }}
       </a>
@@ -49,7 +49,7 @@
         </div>
         <nav data-destination-tabs class="hidden min-w-0 flex-1 items-stretch self-stretch overflow-hidden lg:flex" [attr.aria-label]="I18N.nav.navigation | translate">
           @for (destination of desktopDestinations(); track destination.path) {
-            <a [appMenuLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
+            <a [routerLink]="destination.path" [attr.aria-current]="destination.active ? 'page' : null"
                [matTooltip]="destination.tooltipKey | translate" (dblclick)="destination.path === '/' && resetAllFilters()"
                class="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2.5 text-sm font-medium text-[var(--mat-sys-on-surface-variant)] no-underline hover:bg-[var(--mat-sys-surface-container)] focus-visible:outline-2 focus-visible:outline-[var(--mat-sys-primary)] focus-visible:-outline-offset-2"
                [class.!pl-5]="destination.groupStart" [class.!font-normal]="destination.tool"

@@ -37,7 +37,7 @@ import { PersonsFiltersService } from './features/persons/persons-filters.servic
 import { CompareFiltersService } from './features/comparison/compare-filters.service';
 import { CapsuleFiltersService } from './features/capsules/capsule-filters.service';
 import { TranslatePipe } from './shared/pipes/translate.pipe';
-import { MenuLinkDirective } from './shared/directives/menu-link.directive';
+import { ShellLinkDirective } from './shared/directives/shell-link.directive';
 import { AppUpdateButtonComponent } from './shared/components/app-update-button/app-update-button.component';
 import { copyText } from './shared/utils/clipboard';
 import { AlbumTypeIconPipe } from './features/albums/album-type-icon.pipe';
@@ -75,7 +75,7 @@ interface ReleaseCheck {
   imports: [
     AppUpdateButtonComponent,
     AssistantActivityChipComponent,
-    MenuLinkDirective,
+    ShellLinkDirective,
     RouterOutlet,
     RouterLink,
     MatToolbarModule,

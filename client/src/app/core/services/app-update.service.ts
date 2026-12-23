@@ -17,7 +17,7 @@ export const PAGE_RELOAD = new InjectionToken<() => void>('PAGE_RELOAD', {
   factory: () => () => location.reload(),
 });
 
-/** Transient `NavigationExtras.info` of the links in the main menu, never persisted into browser history. */
+/** Transient `NavigationExtras.info` of the main menu's links (`ShellLinkDirective`), never persisted into browser history. */
 export const MENU_NAVIGATION = Symbol('menu-navigation');
 
 /** How often an open tab asks the server whether a newer build exists. */
