@@ -161,12 +161,12 @@ async def attach_capture_times_async(conn, photos: list[dict]) -> None:
 def attach_capture_times(conn: sqlite3.Connection, rows: list[dict]) -> None:
     """Synchronous :func:`attach_capture_times_async` for export rows (plain dicts).
 
-    An uncorrected row also gets ``past_corrections``: a file can still carry one, and only a
-    library that had it may take it out.
+    A row also gets ``past_corrections``: a file can still carry one, and only a library that
+    had it may take it out.
     """
     corrected = [row['path'] for row in rows if row.get('date_manually_set')]
     recorded = camera_dates(conn, corrected) if corrected else {}
-    past = _past_corrections_of(conn, [row['path'] for row in rows if not row.get('date_manually_set')])
+    past = _past_corrections_of(conn, [row['path'] for row in rows])
     for row in rows:
         row.update(_row_capture_times(row, recorded), past_corrections=past.get(row['path'], []))
 

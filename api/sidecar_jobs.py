@@ -7,6 +7,7 @@ are never persisted; cancellation stops between complete files.
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +15,7 @@ import time
 from uuid import UUID, uuid4
 
 from api.models.sidecar_jobs import SidecarJobPlan, SidecarJobRecord
+from processing.xmp_export import UnrestorableDateError
 
 logger = logging.getLogger(__name__)
 _KIND = 'sidecar-export:'
@@ -27,6 +29,8 @@ PREVIEW_CHANGED_MESSAGE = 'Export conditions changed; inspect a new preview befo
 _ERROR_CODES = {METADATA_REPAIR_MESSAGE: 'metadata_repair', WRITE_FAILURE_MESSAGE: 'write_failed',
                 EXIFTOOL_UPGRADE_MESSAGE: 'exiftool_upgrade', _STOPPED_MESSAGE: 'stopped',
                 PREVIEW_CHANGED_MESSAGE: 'preview_changed'}
+UNRESTORABLE_DATE_CODE = 'unrestorable_date'
+_UNRESTORABLE_DATE = re.compile(re.escape(UnrestorableDateError.message('\0')).replace(re.escape('\0'), '(.*)'))
 
 
 _RECEIPT_OPEN_ATTEMPTS = 5
@@ -155,9 +159,12 @@ def _open_receipt(path):
 def _public(state, *, cancel_requested):
     result = {key: value for key, value in state.items() if key not in {'owner', 'retry'}}
     # Older receipts can contain raw exception text, including server paths.
-    if result.get('first_error') and result['first_error'] not in _ERROR_CODES:
+    # An unrestorable-date refusal is a fixed sentence with the date in it.
+    refused_date = _UNRESTORABLE_DATE.fullmatch(result.get('first_error') or '')
+    if result.get('first_error') and not refused_date and result['first_error'] not in _ERROR_CODES:
         result['first_error'] = WRITE_FAILURE_MESSAGE
-    return result | {'first_error_code': _ERROR_CODES.get(result.get('first_error')),
+    code = UNRESTORABLE_DATE_CODE if refused_date else _ERROR_CODES.get(result.get('first_error'))
+    return result | {'first_error_code': code, 'first_error_value': refused_date[1] if refused_date else None,
                      'cancel_requested': cancel_requested}
 
 

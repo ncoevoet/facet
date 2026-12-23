@@ -18,6 +18,17 @@ export function extractErrorDetail(error: unknown): string | undefined {
 }
 
 /**
+ * The capture date an export was refused for: another program wrote it in a form Facet
+ * could not put back (`code: unrestorable_date`). The caller shows its translated text.
+ */
+export function unrestorableDate(error: unknown): string | undefined {
+  const body = (error as { error?: unknown } | null | undefined)?.error;
+  if (!body || typeof body !== 'object') return undefined;
+  const { code, value } = body as Record<string, unknown>;
+  return code === 'unrestorable_date' && typeof value === 'string' ? value : undefined;
+}
+
+/**
  * The `detail` of the server's 503 for a request refused because another writer
  * holds the library's write lock -- most often the one-time gallery index build
  * after an upgrade (api/__init__.py). The request can be repeated in a moment.

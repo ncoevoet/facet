@@ -230,7 +230,7 @@ class XmpRating:
     date_manually_set: bool = False
     # The camera's own capture time (equals date_taken while not corrected).
     date_taken_camera: str | None = None
-    # The hand corrections an uncorrected photo had before, as this library knows them.
+    # The hand corrections the photo had before its present date, as this library knows them.
     past_corrections: list[str] = field(default_factory=list)
     gps_manually_set: bool = False
     gps_latitude: float | None = None
@@ -523,7 +523,10 @@ def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None
             changes["taken_replaced"] = None
     if date is not None:
         changes["taken"] = changes["taken_written"] = date
-        if not facets and dates.taken:
+        # A correction another library wrote is kept like another tool's date: for an undated
+        # scan it can be the only one. A date replaced before it is the older one and stays.
+        known = any(is_same_walltime(own, dates.taken) for own in (date, *rating.past_corrections))
+        if dates.taken and (not facets or not (known or dates.taken_replaced)):
             changes["taken_replaced"] = dates.taken
     elif facets:
         changes["taken"] = dates.taken_replaced
@@ -577,9 +580,7 @@ def _date_args(rating: XmpRating, dates: TargetDates) -> list[str]:
     # The value a correction is about to replace, or the one a reset is about to put back.
     replaced = changes.get("taken_replaced") if changes.get("state") else changes.get("taken")
     if replaced and not _EXACT_DATE.fullmatch(replaced):
-        raise MetadataPreconditionError(
-            f'The capture date "{replaced}" written by another program has a form Facet could not put back later; '
-            "change or remove exif:DateTimeOriginal in that program before exporting")
+        raise UnrestorableDateError(replaced)
     tags = dict(zip(TargetDates._fields, _TARGET_DATE_TAGS))
     return [f"-{tags[name]}={value or ''}" for name, value in changes.items()]
 
@@ -829,6 +830,24 @@ def _assert_well_formed_xmp(path: str) -> None:
 
 class MetadataPreconditionError(RuntimeError):
     """Existing metadata cannot safely be inspected or modified."""
+
+
+class UnrestorableDateError(MetadataPreconditionError):
+    """Another program's capture date has a form ExifTool could not write back after a correction.
+
+    Unlike its parent's, this message is safe to show: a fixed sentence and the value, no path.
+    """
+    MAX_VALUE = 60
+
+    def __init__(self, value: str):
+        shown = "".join(char if char.isprintable() else " " for char in value)
+        self.value = shown if len(shown) <= self.MAX_VALUE else shown[:self.MAX_VALUE - 1] + "…"
+        super().__init__(self.message(self.value))
+
+    @staticmethod
+    def message(value: str) -> str:
+        return (f'Another program wrote the capture date "{value}", which Facet could not put back later; '
+                "change or remove it in that program, then export again")
 
 
 def _region_list(info: dict) -> list[dict]:

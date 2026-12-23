@@ -316,12 +316,20 @@ describe('Export editor background jobs with HttpClient', () => {
     ['write_failed', 'export.jobs.errors.write_failed'],
     ['exiftool_upgrade', 'export.jobs.errors.exiftool_upgrade'],
     ['stopped', 'export.jobs.errors.stopped'],
+    ['unrestorable_date', 'export.jobs.errors.unrestorable_date'],
   ] as const)('renders the translated text for the %s receipt error code, not the English message', async (code, key) => {
     build(); await start(job({ state: 'completed', processed: 1, errors: 1, first_error: 'English server message', first_error_code: code }));
     fixture!.detectChanges();
     const text = fixture!.nativeElement.textContent as string;
     expect(text).toContain(key);
     expect(text).not.toContain('English server message');
+  });
+
+  it('names the refused capture date of a receipt', async () => {
+    build(); await start(job({ state: 'completed', processed: 1, errors: 1, first_error: 'English server message',
+      first_error_code: 'unrestorable_date', first_error_value: 'circa 1950' }));
+    fixture!.detectChanges();
+    expect(fixture!.nativeElement.textContent as string).toContain('export.jobs.errors.unrestorable_date {"value":"circa 1950"}');
   });
 
   it('falls back to the server message when a receipt carries no error code', async () => {

@@ -152,6 +152,17 @@ describe('ExportEditorDialogComponent', () => {
     );
   });
 
+  it('translates a refused capture date and names it', async () => {
+    build();
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't');
+    previewExport.mockReturnValueOnce(throwError(() => ({
+      error: { detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950' },
+    })));
+    await component.previewExport();
+    expect(component.errorDetail()).toBe('export.jobs.errors.unrestorable_date');
+    expect(translate).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950' });
+  });
+
   it('falls back to null errorDetail when the error has no detail', async () => {
     build();
     component.mode.set('copy');

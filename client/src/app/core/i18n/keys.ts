@@ -3750,6 +3750,7 @@ export interface I18nKeys {
         readonly exiftool_upgrade: "export.jobs.errors.exiftool_upgrade";
         readonly stopped: "export.jobs.errors.stopped";
         readonly preview_changed: "export.jobs.errors.preview_changed";
+        readonly unrestorable_date: "export.jobs.errors.unrestorable_date";
       };
       readonly partial: "export.jobs.partial";
       readonly workspace_title: "export.jobs.workspace_title";
@@ -7866,7 +7867,8 @@ errors{metadata_repair
 write_failed
 exiftool_upgrade
 stopped
-preview_changed}}
+preview_changed
+unrestorable_date}}
 preview{companions
 help
 guarantees

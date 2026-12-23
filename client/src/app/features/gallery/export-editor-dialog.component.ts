@@ -21,7 +21,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { pathOf } from '../../shared/utils/url-path';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
-import { extractErrorDetail } from '../../core/utils/http-error.util';
+import { extractErrorDetail, unrestorableDate } from '../../core/utils/http-error.util';
 import { downloadBlob } from '../../shared/utils/download';
 import { isDefinitiveRejection } from '../../shared/utils/write-rejection';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -152,7 +152,7 @@ export interface ExportEditorDialogData {
           <mat-progress-bar [mode]="current.phase === 'validating' ? 'indeterminate' : 'determinate'" [value]="progressPercent()"
             [attr.aria-label]="I18N.export.jobs.progress | translate:{ processed: current.processed, total: current.total }" />
           <p class="text-sm">{{ I18N.export.jobs.counts | translate:{ written: current.written, skipped: current.skipped, errors: current.errors } }}</p>
-          @if (current.first_error_code; as errorCode) { <p class="text-xs text-[var(--mat-sys-error)]">{{ errorKeys[errorCode] | translate }}</p> }
+          @if (current.first_error_code; as errorCode) { <p class="text-xs text-[var(--mat-sys-error)]">{{ errorKeys[errorCode] | translate:{ value: current.first_error_value ?? '' } }}</p> }
           @else if (current.first_error) { <p class="text-xs text-[var(--mat-sys-error)]">{{ current.first_error }}</p> }
           @if (current.state === 'running') {
             <p class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.export.jobs.close_hint | translate }}</p>
@@ -312,7 +312,7 @@ export class ExportEditorDialogComponent {
   readonly errorKeys = {
     metadata_repair: I18N.export.jobs.errors.metadata_repair, write_failed: I18N.export.jobs.errors.write_failed,
     exiftool_upgrade: I18N.export.jobs.errors.exiftool_upgrade, stopped: I18N.export.jobs.errors.stopped,
-    preview_changed: I18N.export.jobs.errors.preview_changed,
+    preview_changed: I18N.export.jobs.errors.preview_changed, unrestorable_date: I18N.export.jobs.errors.unrestorable_date,
   };
   readonly errorDetail = signal<string | null>(null);
   readonly readError = signal(false);
@@ -475,7 +475,7 @@ export class ExportEditorDialogComponent {
         this.closeOnSuccess = false;
       }
     } catch (error) {
-      if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
+      if (this.current(seq)) this.errorDetail.set(this.previewErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
     } finally {
       if (this.current(seq)) this.submitting.set(false);
     }
@@ -487,6 +487,11 @@ export class ExportEditorDialogComponent {
     this.preview.set(null);
     this.previewPage.set(0);
     this.retryRequest.set(null);
+  }
+
+  private previewErrorDetail(error: unknown): string | undefined {
+    const value = unrestorableDate(error);
+    return value === undefined ? extractErrorDetail(error) : this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value });
   }
 
   async previewExport(): Promise<void> {
@@ -508,7 +513,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.errorDetail.set(extractErrorDetail(error) ?? null);
+      this.errorDetail.set(this.previewErrorDetail(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.failed), '', { duration: 2500 });
     } finally {
       if (this.current(seq)) this.submitting.set(false);

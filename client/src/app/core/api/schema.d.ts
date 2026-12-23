@@ -11411,7 +11411,9 @@ export interface components {
             /** First Error */
             first_error?: string | null;
             /** First Error Code */
-            first_error_code?: ("metadata_repair" | "write_failed" | "exiftool_upgrade" | "stopped" | "preview_changed") | null;
+            first_error_code?: ("metadata_repair" | "write_failed" | "exiftool_upgrade" | "stopped" | "preview_changed" | "unrestorable_date") | null;
+            /** First Error Value */
+            first_error_value?: string | null;
             /** Id */
             id: string;
             /**

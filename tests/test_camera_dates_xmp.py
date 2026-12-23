@@ -31,10 +31,10 @@ def test_locked_read_during_export_writes_no_sidecar(tmp_path, monkeypatch):
     conn.close()
 
 
-CORRECTED = dict(date_taken='2024:12:20 21:03:10', date_manually_set=1, date_taken_camera='2024:12:20 21:00:10')
-# The same photo after "Use file date": the library still knows the corrections it had.
-RESET = dict(CORRECTED, date_taken='2024:12:20 21:00:10', date_manually_set=0,
-             past_corrections=['2024:12:20 21:01:00', '2024:12:20 21:03:10', '2024:12:20 21:05:00'])
+CORRECTED = dict(date_taken='2024:12:20 21:03:10', date_manually_set=1, date_taken_camera='2024:12:20 21:00:10',
+                 # The library knows every correction the photo had, also after "Use file date" (RESET).
+                 past_corrections=['2024:12:20 21:01:00', '2024:12:20 21:03:10', '2024:12:20 21:05:00'])
+RESET = dict(CORRECTED, date_taken='2024:12:20 21:00:10', date_manually_set=0)
 
 
 def _rating(row):
@@ -650,6 +650,92 @@ def test_a_library_without_the_correction_leaves_it_in_the_file(tmp_path, exifto
     assert before[0]['XMP-exif:DateTimeOriginal'] == '2024:12:20 21:03:10'
 
 
+def _other(date, manually_set):
+    """The photo in a rebuilt library, which knows only the corrections made in it."""
+    return _rating(dict(date_taken=date, date_manually_set=manually_set,
+                        past_corrections=[] if manually_set else ['2001:01:01 00:00:00']))
+
+
+@pytest.mark.parametrize('writer', ['sidecar', 'embedded', 'xml'])
+def test_a_correction_from_another_library_comes_back_after_the_reset(tmp_path, exiftool, writer):
+    """Library A dates an undated scan 1987, a rebuilt one sets 2001 and resets: 1987 is the only date there is."""
+    from processing.xmp_export import write_metadata, write_sidecar
+    image = _image(tmp_path, 'scan.jpg')
+    target = image if writer == 'embedded' else image + '.xmp'
+
+    def export(rating):
+        if writer == 'xml':
+            write_sidecar(image, rating, overwrite=True)
+        else:
+            write_metadata(image, rating, embed_original=writer == 'embedded')
+    export(_rating(dict(date_taken='1987:06:01 10:00:00', date_manually_set=1)))
+    export(_other('2001:01:01 00:00:00', 1))
+    export(_other('2001:01:01 00:00:00', 1))
+    packet = _read(exiftool, target)
+    assert (packet['XMP-exif:DateTimeOriginal'], _shown(packet['XMP-facet:DateTimeOriginalReplaced'])) == (
+        '2001:01:01 00:00:00', '1987:06:01 10:00:00')
+    export(_other(None, 0))
+    packet = _read(exiftool, target)
+    assert packet['XMP-exif:DateTimeOriginal'] == '1987:06:01 10:00:00'
+    assert not [name for name in packet if name.startswith('XMP-facet:Date')]
+
+
+@pytest.mark.parametrize('again,left', [('2024:12:20 21:01:00', None), ('2024:12:20 21:09:00', '2024:12:20 21:01:00')],
+                         ids=['same date', 'other date'])
+def test_removing_a_correction_that_was_reset_before_the_list_existed(tmp_path, exiftool, again, left):
+    """The library has no record of it: set to exactly that date it learns it, any other date only covers it."""
+    image = _image(tmp_path, 'old.jpg')
+    _exiftool_set(exiftool, image, '-EXIF:DateTimeOriginal=2024:12:20 21:00:10')
+    library = _Library(str(tmp_path / 'one.db'), image)
+    assert library.export(False)
+    sidecar = image + '.xmp'
+    _exiftool_set(exiftool, sidecar, '-XMP-facet:DateState=set', '-XMP-exif:DateTimeOriginal=2024:12:20 21:01:00')
+    assert library.export(False)
+    assert _read(exiftool, sidecar)['XMP-exif:DateTimeOriginal'] == '2024:12:20 21:01:00'
+    library.correct(again)
+    assert library.export(False)
+    library.reset()
+    assert library.export(False)
+    assert _read(exiftool, sidecar).get('XMP-exif:DateTimeOriginal') == left
+    library.conn.close()
+
+
+@pytest.mark.parametrize('route,status', [('/api/photo/export_xmp', 412), ('/api/photo/embed_metadata', 412),
+                                          ('/api/export/preview', 409)])
+def test_a_refused_date_is_named_to_the_user(edition_client, seed_photos_prefix, tmp_path, exiftool, monkeypatch, route, status):
+    from api import config
+    from processing.xmp_export import XmpRating, write_metadata
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
+    image = _image(tmp_path, 'scan.jpg')
+    for target in (image, write_metadata(image, XmpRating())['sidecar']):
+        _put_taken(exiftool, target, 'circa 1950')
+    seed_photos_prefix(str(tmp_path), [dict(path=image, filename='scan.jpg')])
+    apply(edition_client, photo_paths=[image], set_date='1950:06:01 10:00:00')
+    body = {'paths': [image], 'mode': 'sidecars'} if status == 409 else {'path': image}
+    response = edition_client.post(route, json=body)
+    assert response.status_code == status, response.text
+    answer = response.json()
+    assert '"circa 1950"' in answer['detail'] and 'scan.jpg' not in response.text
+    assert (answer['code'], answer['value']) == ('unrestorable_date', 'circa 1950')
+    if status == 409:
+        assert response.headers['cache-control'] == 'no-store'
+        batch = edition_client.post('/api/export/sidecars', json={'paths': [image]}).json()
+        assert (batch['errors'], batch['first_error']) == (1, answer['detail'])
+
+
+@pytest.mark.parametrize('value,shown', [('circa 1950', 'circa 1950'), ('a "quoted"\ndate', 'a "quoted" date'),
+                                         ('x' * 5000, 'x' * 59 + '…')])
+def test_the_job_receipt_names_the_refused_date(value, shown):
+    from api import sidecar_jobs
+    from processing.xmp_export import UnrestorableDateError
+    message = str(UnrestorableDateError(value))
+    assert len(message) < 300  # the receipt keeps no more
+    public = sidecar_jobs._public({'first_error': message, 'owner': None, 'retry': []}, cancel_requested=False)
+    assert (public['first_error'], public['first_error_code'], public['first_error_value']) == (message, 'unrestorable_date', shown)
+    other = sidecar_jobs._public({'first_error': 'Private failure at /private/x.jpg'}, cancel_requested=False)
+    assert (other['first_error_code'], other['first_error_value']) == ('write_failed', None)
+
+
 def test_xml_writer_of_a_library_without_the_correction_carries_it_over(tmp_path):
     from processing.xmp_export import _sidecar_dates, write_sidecar
     image = _image(tmp_path, 'scan.jpg')
@@ -742,7 +828,8 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
     After every step the file still has, in ``exif:DateTimeOriginal`` or
     ``facet:DateTimeOriginalReplaced``, the date another program put there last; its
     ``photoshop:DateCreated`` and EXIF dates never change; a refused export changes nothing; and a
-    correction in the file is only taken out by a library that had it.
+    correction in the file is only taken out by a library that had it, and one written over it keeps it
+    while no older date is kept.
     """
     import random
     rng = random.Random(seed_number)
@@ -796,13 +883,18 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
                 trail[-1] += ' refused'
                 assert [_bytes(target) for target in targets] == before, trail
             for target, packet in zip(targets, packets):
-                written = packet.get('XMP-facet:DateTimeOriginalWritten')
+                taken, written = (packet.get(f'XMP-{name}') for name in ('exif:DateTimeOriginal', 'facet:DateTimeOriginalWritten'))
+                if corrected and taken and _shown(taken) not in library.corrections:
+                    after = _read(exiftool, target)
+                    kept = _shown(after.get('XMP-facet:DateTimeOriginalReplaced') or after['XMP-exif:DateTimeOriginal'])
+                    assert kept in (_shown(taken), _shown(packet.get('XMP-facet:DateTimeOriginalReplaced'))), (trail, target)
                 if written and not corrected and _shown(written) not in library.corrections:
                     after = _read(exiftool, target)
                     assert {name: _shown(value) for name, value in after.items()} == {
                         name: _shown(value) for name, value in packet.items()}, (trail, target)
         check(trail)
-    # At the end the library that wrote last resets: the other program's date is back in its own field.
+    # At the end a new library corrects, exports and resets: the date it found is back in its own field.
+    found = {target: _read(exiftool, target) for target in targets}
     final = _Library(str(tmp_path / 'final.db'), image)
     final.correct('2024:12:29 09:00:00')
     if final.export(embed):
@@ -810,7 +902,9 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
         # Refused only for a value the plain-XML writer replaced and ExifTool could not write back.
         if final.export(embed):
             for target in targets:
-                assert _read(exiftool, target).get('XMP-exif:DateTimeOriginal') == foreign.get(target), (trail, target)
+                packet = found[target]
+                older = foreign.get(target) or packet.get('XMP-facet:DateTimeOriginalReplaced') or packet.get('XMP-exif:DateTimeOriginal')
+                assert _read(exiftool, target).get('XMP-exif:DateTimeOriginal') == _shown(older), (trail, target)
         else:
             assert set(foreign.values()) & {'circa 1950', '15.06.1987'}, trail
     check(trail)

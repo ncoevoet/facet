@@ -29,6 +29,7 @@ import sqlite3
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from api import sidecar_jobs
@@ -59,6 +60,7 @@ from processing.xmp_export import (
     write_metadata,
     DefectiveExifToolError,
     MetadataPreconditionError,
+    UnrestorableDateError,
 )
 from utils.sequence import BRACKET as BRACKET_KIND
 
@@ -73,6 +75,12 @@ def api_export_preview(body: ExportPreviewRequest, response: Response, user: Cur
     return _export_preview_response(body, response, user.user_id)
 
 
+def _date_refusal(ex: UnrestorableDateError, status_code: int) -> JSONResponse:
+    """The refusal's own message, with a code and the date for a client that translates it."""
+    return JSONResponse({'detail': str(ex), 'code': sidecar_jobs.UNRESTORABLE_DATE_CODE, 'value': ex.value},
+                        status_code=status_code, headers={'Cache-Control': 'no-store'})
+
+
 def _export_preview_response(body, response, user_id):
     from api.export_preview import export_preview
     response.headers['Cache-Control'] = 'no-store'
@@ -81,6 +89,8 @@ def _export_preview_response(body, response, user_id):
             conn.execute('PRAGMA query_only=ON')
             conn.execute('BEGIN')
             return export_preview(conn, body, user_id)
+    except UnrestorableDateError as ex:
+        return _date_refusal(ex, 409)
     except (MetadataPreconditionError, DefectiveExifToolError):
         raise HTTPException(409, 'Metadata needs inspection or a supported ExifTool before export') from None
     except OSError:
@@ -478,7 +488,9 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
             logger.exception("Failed to write metadata for %s", path)
             errors += 1
             if first_error is None:
-                if isinstance(ex, MetadataPreconditionError):
+                if isinstance(ex, UnrestorableDateError):
+                    first_error = str(ex)
+                elif isinstance(ex, MetadataPreconditionError):
                     first_error = sidecar_jobs.METADATA_REPAIR_MESSAGE
                 elif isinstance(ex, DefectiveExifToolError):
                     first_error = sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE
@@ -1116,6 +1128,9 @@ def api_export_xmp(
     try:
         result = write_metadata(real_disk, _rating_from(row, regions_map),
                                 overwrite=body.overwrite, embed_original=False)
+    except UnrestorableDateError as ex:
+        logger.warning("Metadata of %s was not written: %s", body.path, ex)
+        return _date_refusal(ex, 412)
     except MetadataPreconditionError as ex:
         raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
     except DefectiveExifToolError as ex:
@@ -1152,6 +1167,9 @@ def api_embed_metadata(
     real_disk = resolve_photo_disk_path(body.path)
     try:
         result = write_metadata(real_disk, _rating_from(row, regions_map), embed_original=True)
+    except UnrestorableDateError as ex:
+        logger.warning("Metadata of %s was not written: %s", body.path, ex)
+        return _date_refusal(ex, 412)
     except MetadataPreconditionError as ex:
         raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
     except DefectiveExifToolError as ex:

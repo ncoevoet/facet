@@ -3709,7 +3709,8 @@
         "write_failed": "No se pudieron escribir los metadatos. Revisa los registros del servidor.",
         "exiftool_upgrade": "ExifTool 13.23 a 13.27 corrompe los archivos XMP. Actualiza ExifTool a la 13.28 o posterior.",
         "stopped": "La exportación se detuvo inesperadamente. Revisa los registros del servidor y reintenta las fotos restantes.",
-        "preview_changed": "Las condiciones de exportación han cambiado. Inspecciona una nueva vista previa antes de continuar."
+        "preview_changed": "Las condiciones de exportación han cambiado. Inspecciona una nueva vista previa antes de continuar.",
+        "unrestorable_date": "Otro programa escribió la fecha de captura \"{value}\" en el archivo. Facet no podría restaurarla después, por lo que el archivo no se modificó. Cambia o elimina la fecha en ese programa y exporta de nuevo."
       },
       "partial": "Completada con elementos pendientes",
       "workspace_title": "Comprobantes de procesamiento y exportación",
