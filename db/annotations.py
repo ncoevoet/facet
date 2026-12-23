@@ -5,8 +5,9 @@ constellation lines, for example) and stores it here as one JSON payload per
 ``(photo, source)``: everything a viewer needs to draw it and filter it
 (groups, score, metric limits) without recomputing anything.
 
-Stdlib-only on purpose, like :mod:`db.manual_tags`: an external plugin imports
-it with nothing but Facet's ``db`` package on ``sys.path``::
+Stdlib-only on purpose, like :mod:`db.manual_tags`: an external plugin installs no
+package to import it. It needs Facet's own folder (the one that holds ``db/``) on
+``sys.path``, because the ``db`` package imports modules that lie beside it::
 
     import sqlite3
     from db.annotations import upsert_annotation
@@ -30,13 +31,14 @@ Payload v1 (``plugins/examples/README.md``, section Photo annotations, is the pl
                 "x", "y", "r", "segments", "label_at", "values", "member_of"}]}
 
 Only the fields a viewer cannot draw without are checked here, plus what would
-make a drawing ambiguous (duplicate item ids, an empty range); unknown fields
-are kept.
+make a drawing or its filters ambiguous (an id or key used twice, an empty range, an
+item in a group that is not declared); unknown fields are kept.
 """
 
 import json
 import math
 import re
+import reprlib
 
 PAYLOAD_VERSION = 1
 # A sky full of labelled stars is a few hundred kilobytes; the cap keeps one
@@ -46,6 +48,7 @@ MAX_ITEMS = 5000
 # Unknown fields are kept, so nesting needs its own bound: the API cannot answer a payload nested too deep.
 MAX_DEPTH = 64
 SHAPES = ('point', 'circle', 'lines')
+DIRECTIONS = ('max', 'min')
 # A source names the plugin that wrote the row: lowercase letters, digits, '-', '_', '.'.
 _SOURCE_RE = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')
 
@@ -94,6 +97,15 @@ def validate_source(source):
     return source
 
 
+def _refuse_repeats(payload, name, key):
+    """Refuse a list of ``payload`` in which two entries have the same ``key``."""
+    seen = set()
+    for i, entry in enumerate(payload.get(name) or []):
+        if entry[key] in seen:
+            raise AnnotationError(f"{name}[{i}].{key} {reprlib.repr(entry[key])} is used twice")
+        seen.add(entry[key])
+
+
 def _validate_item(index, item):
     where = f"items[{index}]"
     if not isinstance(item, dict):
@@ -127,10 +139,11 @@ def _validate_item(index, item):
         raise AnnotationError(f"{where}.values must map keys to numbers")
 
 
-def validate_payload(payload):
+def validate_payload(payload, source=None):
     """Check a payload and return it as compact JSON text; raise :class:`AnnotationError`.
 
-    ``payload`` may be a dict or its JSON text.
+    ``payload`` may be a dict or its JSON text. With ``source``, the plugin the row is
+    stored for, a payload whose own ``source`` says another one is refused.
     """
     if isinstance(payload, (str, bytes)):
         try:
@@ -139,8 +152,12 @@ def validate_payload(payload):
             raise AnnotationError(f"payload is not valid JSON: {ex}") from None
     if not isinstance(payload, dict):
         raise AnnotationError("payload must be a JSON object")
-    if payload.get('version') != PAYLOAD_VERSION:
-        raise AnnotationError(f"payload version must be {PAYLOAD_VERSION}")
+    version = payload.get('version')
+    if isinstance(version, bool) or version != PAYLOAD_VERSION:  # True == 1
+        raise AnnotationError(f"payload.version must be {PAYLOAD_VERSION}, not {reprlib.repr(version)}")
+    if source is not None and payload.get('source', source) != source:
+        raise AnnotationError(
+            f"payload.source is {reprlib.repr(payload['source'])}, but the overlay is stored for {source!r}")
     image = payload.get('image')
     if not (isinstance(image, dict) and _number(image.get('width')) and _number(image.get('height'))
             and image['width'] > 0 and image['height'] > 0):
@@ -160,14 +177,18 @@ def validate_payload(payload):
         if not (isinstance(metric, dict) and isinstance(metric.get('key'), str)
                 and _range(metric)):
             raise AnnotationError(f"metrics[{i}] needs a string key, numeric min <= max and a positive step")
+        if metric.get('direction') not in DIRECTIONS:
+            raise AnnotationError(f"metrics[{i}].direction must be one of {', '.join(DIRECTIONS)}, "
+                                  f"not {reprlib.repr(metric.get('direction'))}")
     if 'score' in payload and not _range(payload['score']):
         raise AnnotationError("payload.score needs numeric min <= max")
-    seen = set()
+    declared = {group['id'] for group in payload['groups']} if 'groups' in payload else None
     for i, item in enumerate(items):
         _validate_item(i, item)
-        if item['id'] in seen:
-            raise AnnotationError(f"items[{i}].id {item['id']!r} is used twice")
-        seen.add(item['id'])
+        if declared is not None and item['group'] not in declared:
+            raise AnnotationError(f"items[{i}].group {reprlib.repr(item['group'])} is not declared in payload.groups")
+    for name, key in (('groups', 'id'), ('metrics', 'key'), ('items', 'id')):
+        _refuse_repeats(payload, name, key)
     try:
         text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         size = len(text.encode('utf-8'))
@@ -190,7 +211,7 @@ def upsert_annotation(conn, photo_path, source, payload):
     Does not commit: the caller owns the transaction (``with conn:`` commits).
     """
     validate_source(source)
-    text = validate_payload(payload)
+    text = validate_payload(payload, source)
     # One statement checks the photo and writes: a photo deleted in between would leave an orphan row.
     written = conn.execute(
         "INSERT INTO photo_annotations (photo_path, source, payload, created_at) "
@@ -209,8 +230,11 @@ def delete_annotation(conn, photo_path, source):
     return cursor.rowcount > 0
 
 
-def list_annotations(conn, photo_path):
-    """``[(source, payload_text)]`` for one photo, ordered by source. No visibility check."""
+def list_annotations(conn, photo_path, source=None):
+    """``[(source, payload_text)]`` for one photo (``source``'s only when given), ordered by source.
+
+    No visibility check.
+    """
     return [tuple(row) for row in conn.execute(
-        'SELECT source, payload FROM photo_annotations WHERE photo_path = ? ORDER BY source',
-        (photo_path,))]
+        'SELECT source, payload FROM photo_annotations WHERE photo_path = ? AND source = COALESCE(?, source) '
+        'ORDER BY source', (photo_path, source))]

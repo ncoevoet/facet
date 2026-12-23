@@ -55,6 +55,10 @@ with sqlite3.connect(db_path) as conn:        # Facet's photo_scores_pro.db
   `source` is your plugin's id (lowercase letters, digits, `.`, `_`, `-`).
   Writing again replaces your earlier row for that photo; other plugins' rows
   are untouched. `delete_annotation(conn, photo_path, source)` removes it.
+  The payload's own `source` can be left out; when it is there it must be the
+  same id.
+- The import needs no extra package, but Facet's folder (the one that holds `db/`)
+  must be on `sys.path`. A copy of `db/` alone does not import.
 - Coordinates are pixels of `image` (origin top-left), and `image` must have the
   same aspect ratio as the photo as Facet displays it (upright, after EXIF
   rotation), since the overlay is scaled onto the displayed frame.
@@ -65,12 +69,23 @@ with sqlite3.connect(db_path) as conn:        # Facet's photo_scores_pro.db
   score limit and, for each metric, `values[key]` is at most (`direction: "max"`)
   or at least (`"min"`) that metric's limit. An item without a value is not
   filtered by it.
-- `upsert_annotation` validates the payload (`AnnotationError`: `version` must be
-  1, the shapes need their coordinates, item ids are unique, a point's optional
-  `r` is positive, every range has `min <= max` and a positive `step`, at most
-  5,000 items, 64 levels of nesting and 512 KB of JSON) and does not commit; `with conn:` does. Unknown
-  fields are kept. `PUT /api/photo/annotations` and the MCP `set_annotations`
-  tool apply the same checks.
+- `groups` is optional. Without it an item shows whatever its `group` is. With it,
+  every item's `group` must be the `id` of one of them.
+- `upsert_annotation` validates the payload and does not commit; `with conn:` does.
+  It raises `AnnotationError` with the reason unless all of this is true:
+  - `version` is the number 1 (`true` is refused);
+  - `image` has a positive `width` and `height`;
+  - every item has a non-empty `id`, `label` and `group`, and its `values` are
+    numbers;
+  - each shape has its coordinates, and a point's optional `r` is positive;
+  - no two items have the same `id`, no two groups the same `id` and no two
+    metrics the same `key`;
+  - every metric has a `direction`, `"max"` or `"min"`;
+  - every range has `min <= max`, and a positive `step` when it has one;
+  - every number is finite: `NaN`, `Infinity` and numbers like `1e999` are refused;
+  - there are at most 5,000 items, 64 levels of nesting and 512 KB of JSON.
+- Unknown fields are kept. `PUT /api/photo/annotations` and the MCP
+  `set_annotations` tool apply the same checks.
 
 ## Webhook payload shape
 

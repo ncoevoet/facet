@@ -297,7 +297,7 @@ Les outils d'écriture figurent dans la même liste `/mcp` que les outils de lec
 | `list_changes` | `edition` | Les derniers changements annulables, du plus récent au plus ancien | 50 entrées |
 | `undo_change` | `edition` | Annule l'un d'eux | 1 entrée |
 | `set_caption` | `edition` | Définit la légende d'une photo (sémantique d'ensemble ; une légende inchangée revient en `already`) | 1 photo, 2000 caractères |
-| `get_annotations` | `readonly` | Les surcouches de plugins stockées pour une photo (tous les plugins ou seulement `source`) : par défaut un résumé sans géométrie (source, titre, légende, cadre, groupes avec nombre d'éléments, plages) ; `summary: false` renvoie les payloads, refusés en `too_large` au-delà de `viewer.mcp.max_bytes` | 1 photo |
+| `get_annotations` | `readonly` | Les surcouches de plugins stockées pour une photo (tous les plugins ou seulement `source`) : par défaut un résumé sans géométrie (source, titre, légende, cadre, groupes avec nombre d'éléments, plages), raccourci et marqué `truncated: true` au-delà de `viewer.mcp.max_bytes` ; `summary: false` renvoie les payloads, refusés en `too_large` au-delà de la même limite | 1 photo |
 | `set_annotations` | `edition` | Stocke ou remplace la surcouche d'un plugin pour une photo (payload v1, voir API.md) ; `source` est obligatoire | 1 photo, 512 Ko |
 | `clear_annotations` | `edition` | Retire la surcouche d'un plugin d'une photo (`removed: false` s'il n'y en avait pas) ; `source` est obligatoire | 1 photo |
 | `export_metadata` | `edition` | Écrit des sidecars XMP à côté des fichiers | 100 chemins, ou `filters`, ou `target` |
