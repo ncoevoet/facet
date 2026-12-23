@@ -41,6 +41,8 @@ describe('PhotoMetricsTabsComponent', () => {
     render(makePhoto({ ...NO_EXIF, file_size: 1234 }));
     expect(fixture.nativeElement.querySelector('app-photo-metric-section[kind="exif"]')).not.toBeNull();
     expect(selectedIndex()).toBe(0);
+    showPhoto(makePhoto({ ...NO_EXIF, file_size: 0 }));
+    expect(fixture.nativeElement.querySelector('app-photo-metric-section[kind="exif"]')).toBeNull();
   });
 
   it('threads explainable to the assessment and re-emits its explain click', () => {

@@ -488,7 +488,7 @@ Response fields and status codes: [API.md](API.md).
 - **Hide Blinks** — hide photos with detected blinks
 - **Blinks Only / Duplicates Only** — show only blinked photos, or every member of each duplicate group. The hide toggles are suspended for that view.
 - **Show Rejected Only** — list only your rejected photos. Process them with select-all and **Cull to folder**, or with **Trash all rejects (to OS trash)** in Culling. Both cap filter scope at 10,000 photos; narrow by date or album for more, and turn off the group-hiding filters to include every rejected frame. Disabled while a review status is selected.
-- **Best of Burst** — show only the top-scored photo of each burst
+- **Best of Burst** — show only the top-scored photo of each burst. A bracket's base exposure and a panorama's middle frame stay visible too, also with **Hide Duplicates** on.
 - **Best of bracket** — show only each bracket's base exposure. **On by default.** Independent of Best of Burst, because a bracket's burst lead is not always its base exposure.
 - **Best of panorama** — show only the middle frame of each panorama or HDR-panorama set. **On by default.**
 - **Infinite Scroll** — photos load as you scroll
@@ -1654,3 +1654,4 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.
 - Until the next rescan, histograms use the new preview and colour-similarity search skips the photo.
+- If the picture itself changed, the next scan of its folder scores the photo again. Until then no file size is shown.

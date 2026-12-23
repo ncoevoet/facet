@@ -258,9 +258,9 @@ export function hasExifFields(p: Photo): boolean {
   return !!(p.camera_model || p.lens_model || p.focal_length || p.f_stop || p.shutter_speed || p.iso);
 }
 
-/** Whether the photo carries a stored file fact (size) the EXIF tab shows; dimensions and path are on nearly every row and would pin the tab. */
+/** Whether the photo carries a stored file fact (size) the EXIF tab shows; 0 marks an edited photo the next scan scores again. Dimensions and path are on nearly every row and would pin the tab. */
 export function hasFileFields(p: Photo): boolean {
-  return p.file_size != null;
+  return (p.file_size ?? 0) > 0;
 }
 
 

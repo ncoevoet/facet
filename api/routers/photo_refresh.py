@@ -1,5 +1,6 @@
 """Refresh selected indexed previews and available source EXIF without scoring."""
 import logging
+import os
 import sqlite3
 from pathlib import Path
 from typing import Literal
@@ -21,6 +22,7 @@ from db.manual_faces import apply_review_states, is_current
 from db.render_version import render_version_for
 from db.thumbnails import save_thumbnails, thumbnail_sql
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, get_exif_batch
+from processing.edited_photos import same_picture
 from utils.capture_dates import format_capture_date, parse_capture_date
 from utils.image_loading import RAW_EXTENSIONS, load_image_from_path
 from utils.image_transforms import generate_photo_thumbnail, thumbnail_has_signal
@@ -52,7 +54,8 @@ class PhotoRefreshResponse(BaseModel):
 _METADATA_FIELDS = ('camera_model', 'lens_model', 'iso', 'f_stop', 'shutter_speed',
                     'focal_length', 'focal_length_35mm', *EXIF_META_COLUMNS)
 
-_STATE_SQL = f'SELECT {thumbnail_sql()}, preview_revision, sequence_kind FROM photos WHERE path = ?'
+_STATE_SQL = (f'SELECT {thumbnail_sql()} AS thumbnail, preview_revision, sequence_kind, file_size, image_width, '
+              'image_height FROM photos WHERE path = ?')
 
 
 def _refresh(path, user):
@@ -62,7 +65,6 @@ def _refresh(path, user):
         before = conn.execute(_STATE_SQL, (path,)).fetchone()
         if before is None:
             raise HTTPException(404, 'Photo unavailable')
-        before = tuple(before)
         marks = conn.execute('SELECT id,manual_source FROM faces WHERE photo_path=? AND is_manual=1', (path,)).fetchall()
     disk = resolve_photo_disk_path(path)
     identity = _identity(disk)
@@ -81,7 +83,7 @@ def _refresh(path, user):
                 metrics.close()
         # No max_edge: a draft decode gives neither the dimensions to store nor
         # the thumbnail a scan stores.
-        image = load_viewer_image(disk, before[2])
+        image = load_viewer_image(disk, before['sequence_kind'])
         if Path(disk).suffix.lower() not in RAW_EXTENSIONS:
             width, height = image.size
         try:
@@ -90,6 +92,10 @@ def _refresh(path, user):
             image.close()
         if not thumbnail_has_signal(thumbnail):
             raise ValueError('No usable preview')
+        size = os.path.getsize(disk)
+        # A new size and another picture: its scores are of the old one.
+        edited = before['file_size'] not in (None, size) and not same_picture(
+            before, disk, size, (width, height), thumbnail)
         invalidate_path(disk)
         review_states = {(row['id'], row['manual_source']): is_current(disk, row['manual_source'], verify_pixels=True) for row in marks}
     # Outside the render slot: an exiftool subprocess holds no pixel plane.
@@ -100,13 +106,17 @@ def _refresh(path, user):
         logger.warning('Photo refresh read no source metadata for %s; keeping stored values', disk)
         values = {}
     updates = {key: values[key] for key in _METADATA_FIELDS if values.get(key) is not None}
+    if edited:
+        # No readable photo has this size, so the next scan scores it again: the stored
+        # thumbnail shows the new picture from now on.
+        updates['file_size'] = 0
     source_date = values.get('date_taken')
     date = parse_capture_date(source_date) if isinstance(source_date, str) else None
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         _require_writable_photo(conn, user, path)
         current = conn.execute(_STATE_SQL, (path,)).fetchone()
-        if tuple(current) != before or resolve_photo_disk_path(path) != disk or _identity(disk) != identity:
+        if tuple(current) != tuple(before) or resolve_photo_disk_path(path) != disk or _identity(disk) != identity:
             raise HTTPException(409, 'Photo changed')
         assignments = [f'{key}=?' for key in updates]
         params = list(updates.values())
@@ -123,7 +133,7 @@ def _refresh(path, user):
         # Saving a thumbnail changes preview_revision only when its bytes change;
         # an identical re-render must still bust warm caches.
         assignments += ['image_width=?', 'image_height=?', 'render_version=?', 'histogram_data=NULL', 'preview_revision=lower(hex(randomblob(16)))']
-        params += [width, height, render_version_for(before[2]), path]
+        params += [width, height, render_version_for(before['sequence_kind']), path]
         conn.execute('UPDATE photos SET '+','.join(assignments)+' WHERE path=?', params)
         save_thumbnails(conn, [(path, thumbnail)])
         apply_review_states(conn, review_states)
@@ -163,7 +173,7 @@ def refresh_photos(body: PhotoRefreshRequest, user: CurrentUser = Depends(requir
             except sqlite3.Error as exc:
                 logger.exception('Photo refresh database failure')
                 failed.append(dict(path=path, reason='busy' if is_locked_error(exc) else 'failed'))
-            except (OSError, ValueError, RuntimeError):
+            except (ImportError, OSError, ValueError, RuntimeError):  # a viewer-only install lacks packages for RAW files
                 logger.exception('Photo refresh decode or metadata failure')
                 failed.append(dict(path=path, reason='failed'))
         return dict(refreshed=refreshed, failed=failed)

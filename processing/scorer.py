@@ -3,6 +3,7 @@ Facet scoring engine.
 
 Facet class and supporting functions extracted from facet.py.
 """
+from collections import deque
 from collections.abc import Iterable, Iterator
 from typing import Any
 import array
@@ -33,7 +34,7 @@ from db import init_database, get_connection
 from db.render_version import DISPLAY_RENDER_VERSION
 from db.manual_faces import validate_review_paths, apply_review_states
 from db.embedding_space import SFACE_MODEL, active_embedding_model
-from db.person_carry_over import replace_photo_faces
+from db.person_carry_over import forget_face_places, replace_photo_faces
 from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
@@ -43,6 +44,7 @@ from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean_exif_text
 from processing.progress import emit_progress
+from processing.edited_photos import shows_another_picture
 from processing.scan_state import filter_unscanned_paths
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
@@ -169,6 +171,7 @@ from utils import (
     load_image_from_path, thumbnail_source,
 )
 from utils.image_transforms import generate_photo_thumbnail
+from utils.photo_pixels import as_pil
 
 # Lazy imports for image processing modules
 cv2: Any = None
@@ -375,6 +378,10 @@ def _sanitize_exif_numeric(exif_data):
 
 
 _MAINTENANCE_PAGE_SIZE = 64
+# Photo rows per commit of --recompute-eyes-expression: each one carries its embeddings into the WAL.
+_EYES_COMMIT_BATCH = 500
+# Without a WHERE clause SQLite answers it from an index instead of from the photo rows.
+EYES_EXPRESSION_ROWS_SQL = "SELECT path, eyes_open_score, expression_score FROM photos"
 
 
 def _maintenance_rows(
@@ -828,9 +835,9 @@ def build_metric_vector(m, cfg, penalties=None, unavailable=()):
     safe_float = _safe_float
     exif_settings = cfg.get_exif_adjustments() if cfg else {}
 
-    # ISO-aware sharpness compensation
+    # Optional ISO addition, off by default: noise already raises the measured sharpness
     adjusted_sharpness = safe_float(m.get('tech_sharpness'), 5.0)
-    if exif_settings.get('iso_sharpness_compensation', True):
+    if exif_settings.get('iso_sharpness_compensation', False):
         iso = _positive_float(m.get('iso'))
         if iso and iso > 800:
             adjusted_sharpness = min(10.0, adjusted_sharpness + 0.5 * np.log2(iso / 800))
@@ -1931,6 +1938,7 @@ class Facet:
                 'comp_score': round(final_comp, 2),
                 'isolation_bonus': round(isolation_bonus, 2),
                 'is_blink': is_blink,
+                'eyes_open_score': face_res.get('eyes_open_score'),
                 'phash': phash,
                 'aggregate': round(aggregate, 2),
                 # Raw data columns
@@ -2346,7 +2354,8 @@ class Facet:
             return row['photo_path'], 1 if avg_ear < blink_threshold else 0
 
         per_face, total, no_landmark_count, _ = Facet._foreach_face_landmark(
-            self.db_path, "photo_path, landmark_2d_106", "EAR from landmarks", _compute)
+            self.db_path, "photo_path, landmark_2d_106", "EAR from landmarks", _compute,
+            where_extra=" AND bbox_y1 IS NOT NULL")  # NULL: found in an older picture (forget_face_places)
 
         if total:
             logger.info("Computing blinks from stored landmarks for %s faces...", total)
@@ -2368,15 +2377,17 @@ class Facet:
         with get_connection(self.db_path) as conn:
             # Master's reset, kept for every default-mode / ArcFace row: all photos
             # with a face go back to non-blink, then the re-derived values are
-            # written. The one exemption is a photo whose faces are ALL SFace rows
-            # (commercial mode): they carry no 106-point landmarks to re-derive
-            # from, so zeroing would overwrite the scan's measured (possibly NULL =
-            # unknown) blink with a false "not a blink".
+            # written. Exempt are a photo whose detected faces are ALL SFace rows
+            # (commercial mode, no 106-point landmarks) and one whose faces were found
+            # in an older picture: nothing here re-derives them, so zeroing would overwrite
+            # the scan's (possibly NULL = unknown) blink with a false "not a blink".
             conn.execute(
                 "UPDATE photos SET is_blink = 0 WHERE face_count >= 1 AND NOT ("
-                "EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path) "
-                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path "
-                "AND COALESCE(f.embedding_model, '') <> ?))", (SFACE_MODEL,))
+                "EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.is_manual = 0) "
+                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.is_manual = 0 "
+                "AND COALESCE(f.embedding_model, '') <> ?)) "
+                "AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.photo_path = photos.path AND f.bbox_y1 IS NULL)",
+                (SFACE_MODEL,))
             update_data = [(status, path) for path, status in photo_blink_status.items()]
             conn.executemany("UPDATE photos SET is_blink = ? WHERE path = ?", update_data)
             conn.commit()
@@ -2385,67 +2396,67 @@ class Facet:
         logger.info("Finished. Updated %s photos (%s with blinks).", len(photo_blink_status), blink_count)
 
     def recompute_eyes_expression(self):
-        """Re-compute eyes-open and expression scores from stored 106-pt landmarks.
+        """Re-compute the photo-level eyes-open and expression scores from the stored faces.
 
-        Mirrors :meth:`recompute_blink_detection` — reads the stored
-        ``landmark_2d_106`` blob for each face, computes a continuous eyes-open
-        score (aggregated as the worst/min across a photo's faces) and a
-        mouth-state expression score (mean across faces), and writes them to
-        ``photos.eyes_open_score`` / ``photos.expression_score``. No InsightFace
-        re-run — pure geometry on stored landmarks.
+        ``photos.eyes_open_score`` is the value a scan stores: the lowest per-face score of
+        the main faces (``analyzers.main_faces``), from the stored landmarks for a face
+        without one. ``photos.expression_score`` is the mean mouth state of the faces with
+        a stored ``landmark_2d_106``. A photo without a detected face has neither. No photo
+        and no model is loaded.
+
+        Only a photo whose values change is written: a ``photos`` row carries its embeddings.
         """
         from collections import defaultdict
         from analyzers import FaceAnalyzer as _FaceAnalyzer
-
-        def _compute(row, landmarks):
-            return (row['photo_path'],
-                    _FaceAnalyzer.compute_eyes_open_score(landmarks),
-                    _FaceAnalyzer.compute_expression_score(landmarks))
-
-        per_face, total, no_landmark_count, _ = Facet._foreach_face_landmark(
-            self.db_path, "photo_path, landmark_2d_106",
-            "Eyes/expression from landmarks", _compute)
-
-        if not total:
-            logger.info("No faces with stored landmarks — nothing to compute.")
-            if no_landmark_count:
-                logger.info("  %s faces lack landmarks; re-scan to store them.", no_landmark_count)
-            return 0
-
-        logger.info("Computing eyes/expression from stored landmarks for %s faces...", total)
+        from analyzers.main_faces import main_faces_eyes_open
 
         per_photo_eyes = defaultdict(list)
         per_photo_expr = defaultdict(list)
-        for path, eyes, expr in per_face:
-            per_photo_eyes[path].append(eyes)
-            per_photo_expr[path].append(expr)
-
-        update_data = []
-        for path in per_photo_eyes:
-            eyes = _FaceAnalyzer.aggregate_eyes_open(per_photo_eyes[path])
-            expr = _FaceAnalyzer.aggregate_expression(per_photo_expr[path])
-            update_data.append((eyes, expr, path))
-
-        logger.info("Saving results to database...")
+        no_landmark_count = 0
         with get_connection(self.db_path) as conn:
-            conn.executemany(
-                "UPDATE photos SET eyes_open_score = ?, expression_score = ? WHERE path = ?",
-                update_data,
-            )
-            conn.commit()
+            total, rows = _maintenance_rows(
+                conn, "photo_path, bbox_y1, bbox_y2, landmark_2d_106, eyes_open_score, is_manual", "faces", "1")
+            for row in tqdm(rows, total=total, desc="Eyes/expression from stored faces"):
+                if row['bbox_y1'] is None:  # found in an older picture of this photo (forget_face_places)
+                    continue
+                path, eyes = row['photo_path'], row['eyes_open_score']
+                try:
+                    landmarks = np.frombuffer(row['landmark_2d_106'], dtype=np.float32).reshape(106, 2)
+                except (ValueError, TypeError):
+                    no_landmark_count += 1
+                else:
+                    per_photo_expr[path].append(_FaceAnalyzer.compute_expression_score(landmarks))
+                    if eyes is None:
+                        eyes = _FaceAnalyzer.compute_eyes_open_score(landmarks)
+                if not row['is_manual']:  # a box drawn by hand has no eyes to compare
+                    per_photo_eyes[path].append(((row['bbox_y2'] or 0) - (row['bbox_y1'] or 0), eyes))
+
+            changed = []
+            for path, eyes_now, expr_now in conn.execute(EYES_EXPRESSION_ROWS_SQL):
+                eyes = main_faces_eyes_open(per_photo_eyes.get(path, ()))
+                if path in per_photo_expr:
+                    expr = _FaceAnalyzer.aggregate_expression(per_photo_expr[path])
+                else:
+                    expr = expr_now if path in per_photo_eyes else None
+                if (eyes, expr) != (eyes_now, expr_now):
+                    changed.append((eyes, expr, path))
+            for start in range(0, len(changed), _EYES_COMMIT_BATCH):
+                conn.executemany("UPDATE photos SET eyes_open_score = ?, expression_score = ? WHERE path = ?",
+                                 changed[start:start + _EYES_COMMIT_BATCH])
+                conn.commit()
 
         if no_landmark_count:
-            logger.info("Note: %s faces lack stored landmarks (skipped).", no_landmark_count)
-        logger.info("Finished. Updated %s photos with eyes/expression scores.", len(update_data))
-        return len(update_data)
+            logger.info("Note: %s faces lack stored landmarks (no expression score).", no_landmark_count)
+        logger.info("Finished. Eyes/expression scores of %s photos changed.", len(changed))
+        return len(changed)
 
     def recompute_face_signals(self, force=False):
         """Backfill per-face eyes-open and smile scores from stored 106-pt landmarks.
 
-        Mirrors :meth:`recompute_eyes_expression` but writes the per-face
-        ``faces.eyes_open_score`` / ``faces.smile_score`` columns (the canonical
-        source for the culling face panel) instead of the photo-level
-        aggregates. No InsightFace re-run — pure geometry on stored landmarks,
+        Writes the per-face ``faces.eyes_open_score`` / ``faces.smile_score``
+        columns: the source of the culling face panel, and what
+        :meth:`recompute_eyes_expression` takes a photo's eyes-open score from.
+        No InsightFace re-run — pure geometry on stored landmarks,
         so no pixels are needed.
 
         By default this is a *backfill*: only faces still missing a signal
@@ -3026,6 +3037,13 @@ class Facet:
         # Phase 3: Fast DB inserts (short transaction)
         from analyzers.form_facet import FORM_METRIC_COLUMNS
         with get_connection(self.db_path, row_factory=False) as conn:
+            # face_details None = faces unknown: the old ones stay, but with the new size and thumbnail
+            # stored below nothing else would tell that their places are in another picture.
+            unknown_faces = {res['path'] for res in results if res.get('face_details', ()) is None}
+            edited_paths = {res['path'] for res in results if shows_another_picture(
+                conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
+                functools.partial(res.get, 'thumbnail'), only_named=res['path'] not in unknown_faces)}
+            forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
             # Batch insert photos
             for res in results:
@@ -3037,6 +3055,7 @@ class Facet:
                 res.setdefault('deqa_score', None)
                 res.setdefault('subject_bbox', None)
                 res.setdefault('tag_model', None)
+                res.setdefault('eyes_open_score', None)
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3049,7 +3068,7 @@ class Facet:
                         date_taken, camera_model, lens_model, iso, f_stop,
                         shutter_speed, focal_length, focal_length_35mm, aesthetic, face_count, face_quality,
                         eye_sharpness, face_sharpness, face_ratio, tech_sharpness, color_score,
-                        exposure_score, comp_score, isolation_bonus, is_blink, phash, aggregate,
+                        exposure_score, comp_score, isolation_bonus, is_blink, eyes_open_score, phash, aggregate,
                         clip_embedding, raw_sharpness_variance, histogram_data, histogram_spread,
                         mean_luminance, histogram_bimodality, power_point_score, raw_color_entropy,
                         raw_eye_sharpness, config_version,
@@ -3072,7 +3091,7 @@ class Facet:
                         :date_taken, :camera_model, :lens_model, :iso, :f_stop,
                         :shutter_speed, :focal_length, :focal_length_35mm, :aesthetic, :face_count, :face_quality,
                         :eye_sharpness, :face_sharpness, :face_ratio, :tech_sharpness, :color_score,
-                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :phash, :aggregate,
+                        :exposure_score, :comp_score, :isolation_bonus, :is_blink, :eyes_open_score, :phash, :aggregate,
                         :clip_embedding, :raw_sharpness_variance, :histogram_data, :histogram_spread,
                         :mean_luminance, :histogram_bimodality, :power_point_score, :raw_color_entropy,
                         :raw_eye_sharpness, :config_version,
@@ -3107,13 +3126,13 @@ class Facet:
             # A photo whose face analysis failed (face_details is None) keeps its
             # stored faces: unknown is not "lost all its faces".
             # Named persons keep their faces across the replacement: the new rows
-            # are re-attached by box overlap (db.person_carry_over).
+            # are re-attached by box overlap, or by embedding on an edited photo
+            # (db.person_carry_over).
             replace_photo_faces(
-                conn,
-                [res['path'] for res in results
-                 if not ('face_details' in res and res['face_details'] is None)],
+                conn, [res['path'] for res in results if res['path'] not in unknown_faces],
                 face_records, FACES_UPSERT_SQL,
-                defer_centroids=self._pending_centroid_persons, review_states=review_states)
+                defer_centroids=self._pending_centroid_persons, review_states=review_states,
+                edited_paths=edited_paths)
 
             # Sync clip embeddings to photos_vec for vector search
             vec_records = [
@@ -3154,7 +3173,8 @@ class Facet:
     def save_photos_partial(self, batch, refresh_faces):
         """Persist a restricted single-pass chunk, updating only its own columns.
 
-        ``batch`` is a list of ``(res, pil_img, computed_columns)`` where
+        ``batch`` is a list of ``(res, photo, computed_columns)`` (``photo`` a
+        ``PhotoPixels`` or a Pillow image) where
         ``computed_columns`` names the DB columns the executed pass produced.
         Only those columns are written on an existing row. A thumbnail is
         generated only for a genuinely new file. ``refresh_faces`` gates the
@@ -3164,12 +3184,11 @@ class Facet:
         if not batch:
             return
 
+        def thumbnail(res, photo):
+            return generate_photo_thumbnail(as_pil(thumbnail_source(res['path'], photo)))
+
         new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
-        new_thumbnails = []
-        for res, pil_img, _ in batch:
-            if res['path'] in new_paths:
-                new_thumbnails.append((res['path'], generate_photo_thumbnail(
-                    thumbnail_source(res['path'], pil_img))))
+        new_thumbnails = [(res['path'], thumbnail(res, photo)) for res, photo, _ in batch if res['path'] in new_paths]
 
         face_records = []
         if refresh_faces:
@@ -3181,6 +3200,8 @@ class Facet:
 
         review_states = validate_review_paths(self.db_path, [res['path'] for res, _, _ in batch])
         with get_connection(self.db_path, row_factory=False) as conn:
+            edited_paths = {res['path'] for res, photo, _ in batch if refresh_faces and shows_another_picture(
+                conn, res['path'], res.get('file_size'), photo.size, functools.partial(thumbnail, res, photo))}
             apply_review_states(conn, review_states)
             for res, _, computed_columns in batch:
                 # A caller that never read the file metadata binds NULL for it.
@@ -3194,7 +3215,8 @@ class Facet:
                     [res['path'] for res, _, _ in batch
                      if not ('face_details' in res and res['face_details'] is None)],
                     face_records, FACES_UPSERT_SQL,
-                    defer_centroids=self._pending_centroid_persons, review_states=review_states)
+                    defer_centroids=self._pending_centroid_persons, review_states=review_states,
+                    edited_paths=edited_paths)
 
             sync_vec_batch(conn, [
                 (res['path'], res['clip_embedding'])
@@ -3245,6 +3267,11 @@ _BURST_ROWS_SQL = (
     "SELECT rowid AS rid, path, date_taken, phash, is_burst_lead, burst_group_id, "
     + LEAD_SCORE_COLUMNS_SQL + " FROM photos"
 )
+
+
+# A frame joins the series of one of this many frames before it. With 1, one odd frame ends a
+# series; the further back, the more often two different scenes are joined.
+_SERIES_LOOK_BACK = 3
 
 
 def _ai_edits_by_original(conn, photos):
@@ -3390,10 +3417,15 @@ def process_bursts(db_path, config_path=None):
             if photo_date is None:
                 return False
 
-            for b in burst:
+            # Newest frame first, and stop once this frame and all before it are too old to match:
+            # a long series is not walked in full.
+            window = max(rapid_seconds, time_limit * 60)
+            for b in reversed(burst):
                 b_date = b['_date']
                 if b_date is None:
                     continue
+                if (photo_date - b['_newest']).total_seconds() > window:
+                    break
 
                 time_diff = abs((photo_date - b_date).total_seconds())
 
@@ -3448,20 +3480,27 @@ def process_bursts(db_path, config_path=None):
                 })
             return grouped
 
-        current_burst = [photos[0]]
+        # Bursts that can still grow, in the order of their first frame, which numbers the groups.
+        open_bursts = deque()
+        # The burst of each of the last frames, newest last; a burst in none of them is complete.
+        recent = deque(maxlen=_SERIES_LOOK_BACK)
         group_id = 0
-        for i in range(1, len(photos)):
-            if is_similar_to_burst(photos[i], current_burst, max_hamming_distance, time_window_minutes, rapid_burst_seconds):
-                current_burst.append(photos[i])
-            else:
-                # Finalize previous burst
-                if current_burst:
-                    if finalize_burst(current_burst, group_id):
-                        group_id += 1
-                current_burst = [photos[i]]
-
-        # Handle final burst
-        last_grouped = bool(current_burst) and finalize_burst(current_burst, group_id)
+        for photo in photos:
+            candidates = {id(burst): burst for burst in reversed(recent)}.values()
+            home = next((burst for burst in candidates if is_similar_to_burst(
+                photo, burst, max_hamming_distance, time_window_minutes, rapid_burst_seconds)), None)
+            if home is None:
+                home = []
+                open_bursts.append(home)
+            # The latest date in the burst so far. Not simply this frame's: the order is that of the
+            # date texts, and "2024-05-01" sorts before every "2024:..." date of the same year.
+            photo['_newest'] = max(photo['_date'], home[-1]['_newest']) if home else photo['_date']
+            home.append(photo)
+            recent.append(home)
+            while not any(open_bursts[0] is burst for burst in recent):
+                group_id += finalize_burst(open_bursts.popleft(), group_id)
+        for burst in open_bursts:
+            group_id += finalize_burst(burst, group_id)
 
         # Write only what differs from the stored pair. A row that left a group is written
         # with burst_group_id = NULL explicitly; there is no blanket reset.
@@ -3477,7 +3516,7 @@ def process_bursts(db_path, config_path=None):
             )
         conn.commit()
         logger.info("Burst state: %d rows changed", len(changes))
-        logger.info("Assigned %d burst groups", group_id + 1 if last_grouped else group_id)
+        logger.info("Assigned %d burst groups", group_id)
 
     from db.file_state import reassign_gone_leads
     reassign_gone_leads(db_path)

@@ -33,7 +33,7 @@ from api.db_helpers import (
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
 )
-from api.model_cache import AcceleratorBusy, accelerator_lock, register_idle_model
+from api.model_cache import AcceleratorBusy, accelerator_lock, model_load, model_run, register_idle_model
 from api.models.discovery import PhotoSearchResponse
 from db.connection import HAS_SQLITE_VEC, read_only_uri
 from db.embedding_revision import GENERATION_SQL, TRIGGER_NAMES, generation
@@ -380,13 +380,18 @@ def _load_text_encoder(mps_deadline=None):
     kept = _text_encoder  # The CPU encoder that works, when the card is only tried again.
 
     wait = _MPS_WAIT_SECONDS if mps_deadline is None else max(0, mps_deadline - time.monotonic())
+    # Off MPS a search waits for its turn to load. A new try of the card waits for nobody: 0 has long passed.
+    load_deadline = 0 if kept else mps_deadline
     try:
-        with accelerator_lock(device, 0 if kept else wait):
+        with (accelerator_lock(device, 0 if kept else wait),
+              model_load(load_deadline, transformers=clip_config.get('backend') == 'transformers')):
             try:
                 _text_encoder = _build_text_encoder(clip_config, device)
                 if not card_full:
                     _card_full_until = None
                 return _text_encoder
+            except AcceleratorBusy:
+                raise
             except Exception as ex:
                 if kept is None and (device == 'cpu' or not is_out_of_memory_error(ex)):
                     raise
@@ -493,7 +498,7 @@ def _run_text_encoder(enc, queries, deadline):
     from models.tagger import encode_text_prompts
 
     wait = _MPS_WAIT_SECONDS if deadline is None else max(0, deadline - time.monotonic())
-    with accelerator_lock(enc['device'], wait):
+    with accelerator_lock(enc['device'], wait), model_run():
         text_features = encode_text_prompts(
             enc['model'], enc['model_name'], enc['backend'], enc['device'], list(queries)
         )
@@ -1096,8 +1101,8 @@ async def api_search(
                 'query': q,
             }
 
-    except AcceleratorBusy:
-        logger.warning("Semantic search gave up waiting for the MPS lock: %s", q)
+    except AcceleratorBusy as ex:
+        logger.warning("Semantic search for %s gave up waiting: %s", q, ex)
         return {'photos': [], 'total': 0, 'query': q, 'error': 'Search model is busy with another task, try again in a moment'}
 
     except Exception:

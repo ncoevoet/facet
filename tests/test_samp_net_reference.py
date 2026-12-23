@@ -15,7 +15,8 @@ from PIL import Image
 torch = pytest.importorskip("torch")
 
 from models.composition_patterns import COMPOSITION_PATTERNS  # noqa: E402
-from models.samp_net import SAMPNet, SAMPNetScorer, SAMPPModule, spectral_saliency  # noqa: E402
+from models.samp_net import SAMPNet, SAMPNetScorer, SAMPPModule  # noqa: E402
+from utils.composition_input import spectral_saliency  # noqa: E402
 
 REFERENCE = json.loads((Path(__file__).parent / 'fixtures' / 'samp_net_reference.json').read_text())
 

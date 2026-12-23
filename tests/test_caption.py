@@ -7,7 +7,9 @@ _translate_caption) are blocking inference (wrapped in asyncio.to_thread by the
 handler); they are patched with plain stubs. The PUT endpoint stays sync.
 """
 
+import json
 import sqlite3
+import sys
 from contextlib import asynccontextmanager, contextmanager
 from unittest import mock
 
@@ -17,6 +19,9 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import CurrentUser, get_optional_user
+from db.schema import init_database
+from models.caption_translator import CaptionTranslator
+from tests.conftest import insert_photo
 
 _CAPTION_SCHEMA = """
     CREATE TABLE photos (
@@ -483,3 +488,26 @@ def _wait_for_joiner(gate, timeout=10.0):
             return True
         time.sleep(0.005)
     return False
+
+
+def test_translate_captions_stores_what_is_missing_and_ends_well(tmp_path, monkeypatch):
+    """``facet.py --translate-captions``, with a stand-in for the model only."""
+    import facet
+
+    db, config = str(tmp_path / "library.db"), tmp_path / "scoring_config.json"
+    config.write_text(json.dumps({"translation": {"target_language": "fr"}}))
+    init_database(db)
+    with sqlite3.connect(db) as conn:
+        insert_photo(conn, {"path": "/a.jpg", "filename": "a.jpg", "caption": "a boat"})
+        insert_photo(conn, {"path": "/b.jpg", "filename": "b.jpg", "caption": "a car", "caption_translated": "une auto"})
+    monkeypatch.setattr(CaptionTranslator, "load", lambda _self: None)
+    monkeypatch.setattr(CaptionTranslator, "translate", lambda _self, text: text.upper())
+    monkeypatch.setattr(sys, "argv", ["facet.py", "--translate-captions", "--db", db, "--config", str(config)])
+
+    with pytest.raises(SystemExit) as end:
+        facet.main()
+
+    assert not end.value.code
+    with sqlite3.connect(db) as conn:
+        stored = conn.execute("SELECT path, caption_translated FROM photos ORDER BY path").fetchall()
+    assert stored == [("/a.jpg", "A BOAT"), ("/b.jpg", "une auto")]

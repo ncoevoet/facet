@@ -564,8 +564,8 @@ Drei Images werden veröffentlicht:
 | Image | Inhalt | Entpackt |
 |-------|----------|----------|
 | `ghcr.io/ncoevoet/facet:latest` | Schlanker CPU-Build | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, RAPIDS cuML, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 13,1 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 13,8 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 8,1 GB |
 
 - Beide CUDA-Images liefern `onnxruntime-gpu` (1.26.0, CUDA 12) anstelle von
   `onnxruntime` mit, sodass die Gesichtserkennung auf der GPU läuft. Das CPU-Image behält
@@ -573,7 +573,7 @@ Drei Images werden veröffentlicht:
 - Alle drei sind ausschließlich `linux/amd64`. Bauen Sie auf ARM lokal mit
   `docker compose build`.
 - `docker compose build` (oder `up --build`) baut aus diesem Repository. Build-Argumente:
-  `BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
+  `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (siehe `Dockerfile`).
 
 Ohne Docker verwenden Sie die Umgebungsvariable oder den Konfigurationsschlüssel:
@@ -805,7 +805,9 @@ liefern beide mit `libgl1`). Scheitert ein Kern-Import wie `cv2`, gibt `install.
 
 ## GPU-Gesichtsclustering mit RAPIDS cuML
 
-Für große Gesichtsdatenbanken (80.000+ Gesichter) beschleunigt cuML das Clustering stark.
+Facet gruppiert Gesichter auf dem Prozessor: 145.791 Gesichter dauerten etwa 8 Minuten auf einem
+Desktop-Prozessor mit 6 Kernen (Ryzen 5 7600X). Mit einer NVIDIA-GPU können Sie stattdessen RAPIDS cuML
+verwenden. Seine Gruppen weichen davon ab ([Details](FACE_RECOGNITION.md#gpu-clustering-cuml)).
 Es benötigt conda:
 
 ```bash
@@ -821,9 +823,8 @@ pip install --no-deps "opencv-python-headless==$CV_VER"
 ```
 
 Ist cuML installiert, nutzt das Clustering automatisch die GPU (`face_clustering.use_gpu`
-in `scoring_config.json`). Die CUDA-Docker-Images bündeln es, sodass
-`8gb`/`12gb`/`16gb`/`24gb`-Container auf der GPU clustern. `legacy` clustert immer auf dem
-Prozessor.
+in `scoring_config.json`). Die Docker-Images enthalten es nicht.
+`legacy` clustert immer auf dem Prozessor.
 
 ## Apple Silicon (Metal/MPS)
 
@@ -946,7 +947,7 @@ Summen pro Profil (Download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb`
 `24gb` 16,18 GB · `24gb` mit Qwen2-VL-Komposition etwa 11,3 GB (nur im kommerziellen Modus, siehe Anmerkung 1; SigLIP 2, Qwen2-VL, Q-ReAlign und die kommerziellen Gesichtsmodelle). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
 Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
-`latest-cuda` 13,1 GB, `latest-cuda-legacy` 13,8 GB
+`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
 ([Bereitstellung › Image-Größe](DEPLOYMENT.md#image-größe)). Komprimierte Downloadgrößen
 sind noch nicht gemessen.
 

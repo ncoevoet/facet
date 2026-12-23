@@ -64,9 +64,9 @@ Database:
 Face Recognition:
   python facet.py --extract-faces-gpu-incremental  # Extract faces for new photos only (requires GPU)
   python facet.py --extract-faces-gpu-force        # Re-extract all faces (requires GPU)
-  python facet.py --cluster-faces-incremental      # Cluster preserving all existing persons
-  python facet.py --cluster-faces-incremental-named  # Cluster preserving only named persons
-  python facet.py --cluster-faces-force            # Full re-cluster, deletes all persons
+  python facet.py --cluster-faces-incremental      # Cluster preserving the existing persons
+  python facet.py --cluster-faces-incremental-named  # Cluster preserving only named persons and those with a manually added face
+  python facet.py --cluster-faces-force            # Full re-cluster, deletes every person without a manually added face
   python facet.py --refill-face-thumbnails-incremental  # Generate missing thumbnails
   python facet.py --refill-face-thumbnails-force   # Regenerate ALL face thumbnails
   python facet.py --recompute-blinks               # Recompute blink detection
@@ -255,9 +255,10 @@ Configuration:
                              '(cheek CIELAB vs skin locus, CIEDE2000; CPU, no model)')
     db_group.add_argument('--upgrade-db', action='store_true',
                         help='Migrate schema + run the full backfill chain '
-                             '(extract-gps, detect-duplicates, recompute-iqa, '
-                             'recompute-saliency, backfill-composition, '
-                             'recompute-burst, recompute-blinks, recompute-average). '
+                             '(extract-gps, recompute-iqa, recompute-saliency, '
+                             'backfill-composition, recompute-face-signals, recompute-blinks, '
+                             'recompute-eyes-expression, recompute-burst, detect-sequences, '
+                             'recompute-average, detect-duplicates). '
                              'Idempotent — re-runs are safe. '
                              'Does NOT run heavy steps like --generate-captions.')
     db_group.add_argument('--compute-recommendations', action='store_true',
@@ -296,11 +297,13 @@ Configuration:
                              "InsightFace, or the permissive YuNet+SFace pipeline in commercial mode; "
                              "named persons are carried over")
     face_group.add_argument('--cluster-faces-incremental', action='store_true',
-                        help='Run HDBSCAN clustering preserving all existing persons')
+                        help='Run HDBSCAN clustering preserving the existing persons')
     face_group.add_argument('--cluster-faces-incremental-named', action='store_true',
-                        help='Run HDBSCAN clustering preserving only named persons (deletes unnamed)')
+                        help='Run HDBSCAN clustering preserving only named persons and those with a manually '
+                             'added face')
     face_group.add_argument('--cluster-faces-force', action='store_true',
-                        help='Full re-clustering, deleting all persons including named ones')
+                        help='Full re-clustering, deleting the existing persons including named ones '
+                             '(manually added faces and their persons stay)')
     face_group.add_argument('--refill-face-thumbnails-incremental', action='store_true',
                         help='Generate thumbnails only for faces missing them')
     face_group.add_argument('--refill-face-thumbnails-force', action='store_true',
@@ -308,7 +311,8 @@ Configuration:
     face_group.add_argument('--recompute-blinks', action='store_true',
                         help='Recompute blink detection using stored landmarks (CPU only, fast)')
     face_group.add_argument('--recompute-eyes-expression', action='store_true',
-                        help='Recompute eyes-open and expression scores from stored landmarks (CPU only, fast)')
+                        help='Recompute the photo-level eyes-open score (main faces) and expression score '
+                             'from the stored faces (CPU only, fast)')
     face_group.add_argument('--recompute-face-signals', action='store_true',
                         help='Backfill per-face eyes-open and smile scores from stored landmarks for '
                              'faces still missing them (CPU only, fast); add --force to rewrite every '
