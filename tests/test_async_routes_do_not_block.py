@@ -480,6 +480,7 @@ async def test_a_slow_ranker_status_does_not_hold_other_requests():
         entered = threading.Event()
         with mock.patch("api.routers.ranker.get_db", lambda: _slow_db(_RANKER_STALL_SECONDS, entered)):
             async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+                await client.get("/health")  # the app's first request also builds the app
                 started = time.monotonic()
                 slow = asyncio.create_task(client.get("/api/ranker/status"))
                 # /health must be sent while the handler is inside its stall, not

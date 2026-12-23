@@ -156,8 +156,7 @@ jobs:
         run: >
           docker build -t facet:ci
           --build-arg BASE_IMAGE=python:3.12-slim
-          --build-arg STRIP_TORCH=0
-          --build-arg INSTALL_CUML=0 .
+          --build-arg STRIP_TORCH=0 .
       - name: Runner CPU (a byte diff between the two reports may be a kernel difference, not a regression)
         run: lscpu | grep -E '^(Vendor ID|Model name|Flags)' | sed -E 's/^(Flags:).*/\1 '"$(grep -ow -m1 -E 'avx512f|avx2' /proc/cpuinfo | sort -u | tr '\n' ' ')"'/'
       - name: Model weights (cached; their hosts answer 504 now and then)

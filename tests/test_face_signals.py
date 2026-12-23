@@ -98,7 +98,7 @@ class TestEyesOpenScore:
 
     def test_closed_eyes_score_low(self):
         assert FaceAnalyzer.compute_eyes_open_score(
-            make_landmarks(eye_open_px=1.0)) == pytest.approx(0.0)
+            make_landmarks(eye_open_px=0.4)) == pytest.approx(0.0)
 
     def test_turned_head_returns_none(self):
         assert FaceAnalyzer.compute_eyes_open_score(

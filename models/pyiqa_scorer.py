@@ -5,7 +5,11 @@ HyperIQA, DBCNN, MUSIQ, and LIQE.
 These models provide excellent quality assessment with low VRAM usage.
 """
 
+import importlib
 import logging
+import threading
+from collections import OrderedDict
+
 import torch
 import numpy as np
 from PIL import Image
@@ -14,6 +18,7 @@ from typing import Any, Optional, TypedDict
 import licensing
 from utils.fast_load import create_pyiqa_metric
 from utils.image_bounds import bound_to_inference_size
+from utils.photo_pixels import PhotoPixels, as_pil
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.pyiqa")
@@ -184,6 +189,57 @@ def _clear_cache(device) -> None:
     clear_device_cache(device)
 
 
+# facexlib rebuilds its face detector's anchor table in a Python loop for every
+# photo, and a camera has only a few photo sizes.
+PRIOR_TABLES_KEPT = 8
+_prior_tables: "OrderedDict[str, torch.Tensor]" = OrderedDict()
+_prior_lock = threading.Lock()
+# Everything PriorBox.forward can read from its instance. Another set of names is a
+# facexlib this cache does not know, and its table is computed as before.
+_PRIOR_FIELDS = frozenset({'min_sizes', 'steps', 'clip', 'image_size', 'feature_maps', 'name'})
+
+
+def _cache_face_priors() -> None:
+    """Keep the anchor tables of facexlib's RetinaFace (TOPIQ NR-Face) per image size.
+
+    Only the name the detector module looks up is rebound, to a subclass; does
+    nothing when facexlib is absent or no longer has that class.
+    """
+    try:
+        retinaface = importlib.import_module('facexlib.detection.retinaface')
+    except ImportError:
+        return
+    found = getattr(retinaface, 'PriorBox', None)
+    if (not isinstance(found, type) or not callable(getattr(found, 'forward', None))
+            or getattr(found, '_facet_cached', False)):
+        return
+    original: Any = found
+
+    class CachedPriorBox(original):
+        _facet_cached = True
+
+        def forward(self):
+            fields = vars(self)
+            if fields.keys() != _PRIOR_FIELDS:
+                return super().forward()
+            key = repr(sorted(fields.items()))
+            with _prior_lock:
+                table = _prior_tables.get(key)
+                if table is not None:
+                    _prior_tables.move_to_end(key)
+            if table is None:
+                table = super().forward()
+                with _prior_lock:
+                    _prior_tables[key] = table
+                    while len(_prior_tables) > PRIOR_TABLES_KEPT:
+                        _prior_tables.popitem(last=False)
+            # A copy (under 1 MB): on a CPU the detector's .to(device) would
+            # otherwise hand out the kept tensor itself.
+            return table.clone()
+
+    setattr(retinaface, 'PriorBox', CachedPriorBox)
+
+
 class PyIQAScorer:
     """Wrapper for pyiqa image quality assessment models."""
 
@@ -238,6 +294,8 @@ class PyIQAScorer:
         _ensure_pyiqa()
 
         self.model = create_pyiqa_metric(pyiqa, self.model_info['pyiqa_id'], torch.device(self.device))
+        if self.model_name == 'topiq_nr_face':
+            _cache_face_priors()
         self.forward_batch = self.MAX_FORWARD_BATCH
         self._loaded = True
 
@@ -286,15 +344,16 @@ class PyIQAScorer:
     # independent of chunk size.
     MAX_FORWARD_BATCH = 4
 
-    def _preprocess_image(self, image: Image.Image) -> torch.Tensor:
-        """Convert PIL image to tensor for pyiqa.
+    def _preprocess_image(self, image: PhotoPixels | Image.Image) -> torch.Tensor:
+        """Convert a photo to the tensor pyiqa takes.
 
         Args:
-            image: PIL Image (RGB)
+            image: ``PhotoPixels`` or PIL image
 
         Returns:
             Tensor of shape (1, 3, H, W), normalized to [0, 1]
         """
+        image = as_pil(image)
         # Convert to RGB if needed
         if image.mode != 'RGB':
             image = image.convert('RGB')
@@ -308,7 +367,7 @@ class PyIQAScorer:
                 image = image.crop(box)
 
         # Convert to tensor: (H, W, C) -> (C, H, W)
-        img_array = np.array(image).astype(np.float32) / 255.0
+        img_array = np.asarray(image).astype(np.float32) / 255.0
         img_tensor = torch.from_numpy(img_array).permute(2, 0, 1)
 
         # Add batch dimension: (C, H, W) -> (1, C, H, W)
@@ -347,11 +406,11 @@ class PyIQAScorer:
         # Clamp final result to valid range
         return max(0.0, min(10.0, result))
 
-    def score_image(self, image: Image.Image) -> float:
+    def score_image(self, image: PhotoPixels | Image.Image) -> float:
         """Score a single image.
 
         Args:
-            image: PIL Image
+            image: ``PhotoPixels`` or PIL image
 
         Returns:
             Quality score normalized to 0-10 as Python float
@@ -405,7 +464,7 @@ class PyIQAScorer:
             return [float(x.item()) if hasattr(x, 'item') else float(x) for x in out]
         raise ValueError(f"unbatchable output type: {type(out)}")
 
-    def _score_one(self, image: Image.Image, skipped: dict, declined: set,
+    def _score_one(self, image: PhotoPixels | Image.Image, skipped: dict, declined: set,
                    position: int) -> Optional[float]:
         """Score one image, or ``None`` when it fails (counted into ``skipped``).
 
@@ -426,12 +485,12 @@ class PyIQAScorer:
         skipped[msg] = skipped.get(msg, 0) + 1
         return None
 
-    def _score_batch_serial(self, images: list[Image.Image], skipped: dict,
+    def _score_batch_serial(self, images: list[PhotoPixels | Image.Image], skipped: dict,
                             declined: set) -> list[Optional[float]]:
         """Per-image scoring; an image that fails yields ``None`` in its slot."""
         return [self._score_one(image, skipped, declined, i) for i, image in enumerate(images)]
 
-    def score_batch(self, images: list[Image.Image]) -> list[Optional[float]]:
+    def score_batch(self, images: list[PhotoPixels | Image.Image]) -> list[Optional[float]]:
         """Score a batch of images, normalized to 0-10.
 
         For batchable models, same-size preprocessed images are stacked into a

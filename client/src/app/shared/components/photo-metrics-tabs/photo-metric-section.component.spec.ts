@@ -84,6 +84,10 @@ describe('exif section rows', () => {
     expect(t).toContain('tooltip.flash_off'); expect(t).toContain('0 EV');
   });
 
+  it('shows no size for a file size of 0 (an edited photo the next scan scores again)', () => {
+    expect(text(render({ camera_model: 'X100V', file_size: 0 }))).not.toContain('tooltip.file_size');
+  });
+
   it('copies the folder path on click and confirms with a toast', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

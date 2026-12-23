@@ -28,7 +28,7 @@
 | 命令 | 说明 |
 |---------|-------------|
 | `python facet.py /path` | 扫描目录（多阶段模式，自动检测 VRAM） |
-| `python facet.py /path --force` | 重新扫描已处理过的文件 |
+| `python facet.py /path --force` | 重新为所有文件评分，包括没有变化的文件 |
 | `python facet.py <file> --ai-edit` | 只为这些导入的 AI 编辑版本评分，把每个放入其原图的连拍组并写入说明；跳过整个照片库的处理步骤（AI 编辑导入会使用） |
 | `python facet.py /path --single-pass` | 一次性加载全部模型；仅限 `legacy`/`8gb`（参见[处理模式](#处理模式)） |
 | `python facet.py /path --pass quality` | 仅运行 TOPIQ 画质评分 |
@@ -50,6 +50,8 @@
 | `python facet.py /path --force-library-lock` | 即使另一个任务持有照片库锁也照常运行。不安全：两个任务同时写入可能丢失结果 |
 
 持续导入时，已经安静了一个完整防抖间隔的路径可在四个间隔后触发扫描（默认 120 秒）。文件变更触发的扫描失败后，无需等新事件，分别在一倍和两倍防抖间隔后重试，仍以连续失败三次为上限。任何扫描开始时仍在等待的照片都会被跳过，稍后再扫描；初始扫描及其重试也是如此。初始扫描失败时也会以同样方式重试，并保留包括 `--force` 在内的初始参数。
+
+**编辑过和被替换的照片。** 扫描会把每个已知文件的大小与已存储的大小比较。如果不同，Facet 会打开该文件，把画面与已存储的缩略图比较。如果只有元数据变了（Lightroom、digiKam 或 Facet 写入的评分或关键词），分数保持不变，只存储新的大小。如果画面变了，照片会重新评分；星级、收藏、相册、手动标签、说明文字、手动设置的地点和日期以及类别覆盖都会保留。无法读取的文件，或最近 10 秒内有改动的文件，留到下一次扫描。如果某个程序向数千个文件写入了元数据，下一次扫描会把每个文件打开一次；您可以停止它，以后再扫描。以下情况不会被发现：字节大小完全相同的另一个画面，以及没有存储大小的照片（`--backfill-exif-meta` 会存储大小，但之后只能发现新的编辑；对于在此之前编辑过的照片，请用 `--force` 扫描其所在文件夹）。RAW 文件只有在显示另一个场景，或增大超过 32 KB（例如扫描时遇到尚未复制完的文件）时才算有变化。`--pass`、`--force-since` 和 `--retry-failed` 不做此检查；`--dry-run` 只统计文件数量。在响应缓慢的驱动器上（例如网络文件夹，或在 Linux 或 Docker 中使用的 Windows 驱动器），扫描可能会对所有文件跳过此检查，并给出提示；编辑后请用 `--force` 扫描该文件夹。
 
 **`--resume`** 还能恢复因崩溃、内存耗尽或断电而被终止的扫描：即状态仍为 `running`、且心跳早于 `processing.scan_stale_seconds`（默认 120）的运行。它沿用该次运行的目录。配合 `--force` 时，会跳过自该次运行开始后已重新评分的文件（配合 `--pass` 时，仅跳过该次运行新增的照片）。若另一次扫描看起来仍在运行，则拒绝启动。
 
@@ -218,7 +220,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --recompute-distortions` | 标注可能的失真（运动模糊、偏色……），并与 `liqe_score` / `noise_sigma` 做相关性分析（仅供参考） |
 | `python facet.py --upgrade-db` | 迁移 schema 并运行完整的回填链（见说明） |
 | `python facet.py --recompute-blinks` | 从已存储的关键点重新计算闭眼检测（CPU，快速） |
-| `python facet.py --recompute-eyes-expression` | 从已存储的关键点重新计算睁眼与表情评分（CPU，快速） |
+| `python facet.py --recompute-eyes-expression` | 根据已存储的人脸重新计算照片级的睁眼评分（主要人脸）与表情评分（CPU，快速；只写入有变化的照片） |
 | `python facet.py --recompute-face-signals` | 从已存储的关键点回填每张人脸的睁眼与微笑评分（CPU，快速） |
 | `python facet.py --recompute-burst` | 重新计算连拍分组（记录 `Burst state: N rows changed`） |
 | `python facet.py --detect-sequences` | 检测包围曝光和全景照片组（每次扫描后运行；见说明） |
@@ -260,7 +262,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--detect-sequences`** 先根据 EXIF 找出包围曝光，再根据缩略图几何关系找出全景，并把每个连拍分组的代表帧移到其基准曝光帧上。它也会在 `--upgrade-db` 中运行。在它运行之前，查看器的**包围曝光**／**全景**／**HDR 全景**选片视图以及 `hide_brackets` / `hide_panoramas` 开关都不起作用。每次运行都会重新标注整个照片库，因此在你剔除旧的代表帧之后，重新运行它（或 `--detect-panoramas`）会选出新的代表帧。
 
-**`--upgrade-db`** 迁移 schema 并运行：extract-gps、detect-duplicates、recompute-iqa、saliency、backfill-composition、burst、blinks、eyes-expression、face-signals、average。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
+**`--upgrade-db`** 迁移 schema 并运行：extract-gps、recompute-iqa、saliency、backfill-composition、face-signals、blinks、eyes-expression、burst、detect-sequences、average、detect-duplicates。它保留人脸已有的睁眼评分：对于旧版本在没有 MediaPipe 的情况下扫描的照片，请先运行 `--recompute-face-signals --force`；它会重新计算每张人脸，同时也会覆盖 MediaPipe 的评分。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
 **`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。
 
@@ -317,7 +319,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 所有档位都会运行显著性；`legacy` 在 CPU 上运行，较慢。`--recompute-saliency` 在照片库所在卷离线时也能运行，且可续跑。显卡（CUDA）和 CPU 每次处理一张照片：在 16 GB 显卡上对 96 张照片实测，每次一张时每张耗时 0.21 秒，预留显存峰值 2.32 GiB；每次四张时为 0.20 秒和 8.06 GiB。Apple 电脑一次最多处理两张；如果某一对照片内存不足，则逐张重新处理。
 
-**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。在 6 核 Ryzen 5 7600X 上，Windows 下每张照片耗时 3.5 秒，使用 PyTorch 时为 15.0 秒（20 张照片）；Linux 下为 5.4 秒，使用 PyTorch 时为 13.2 秒（WSL 2，16 张照片）。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成。Mac 始终使用 PyTorch。
+**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。在 6 核 Ryzen 5 7600X 上，Windows 下每张照片耗时 3.5 秒（20 张照片），Linux 下为 5.4 秒（WSL 2，16 张照片）。副本旁边的第二个文件（593 MB）保存已为处理器准备好的模型，因此在这台电脑上，之后启动时加载模型只需 2.9 秒，而不是 7.9 秒。每次加载都会检查该文件；文件损坏或更换处理器时会重新生成，并且只有磁盘至少有 2 GiB 可用空间时才会写入。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成：Windows 下 9.0 秒，Linux 下 9.4 秒（5 张照片），数值相同。Mac 始终使用 PyTorch。
 
 - **失败的照片**会记录一条 ERROR 且不写入任何内容。从未评分的照片保持 NULL，并会被下一次 `--recompute-saliency` 选中；已有显著性的照片保留其值，即使使用 `--recompute-saliency --force`。完整重新扫描（例如 `python facet.py --force`）则会为其存入 NULL。
 - **没有主体的照片**存入 NULL 的清晰度、位置和分离度，突出程度为 0.0，`subject_bbox` 为 NULL（构图步骤中的 `power_point_score` 也为 NULL）。这是最终结果，不会再次测量。
@@ -357,9 +359,9 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | 为新照片提取人脸（GPU，并行） |
 | `python facet.py --extract-faces-gpu-force` | 重新提取所有照片的人脸；某张照片的人脸只有在其新的检测成功后才会被替换（GPU；已命名人物会保留；商业模式下使用宽松许可的提取器） |
-| `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留所有人物（CPU） |
-| `python facet.py --cluster-faces-incremental-named` | 聚类，仅保留已命名的人物（CPU） |
-| `python facet.py --cluster-faces-force` | 完整重新聚类，删除所有人物（CPU） |
+| `python facet.py --cluster-faces-incremental` | HDBSCAN 聚类，保留已有人物（CPU） |
+| `python facet.py --cluster-faces-incremental-named` | 聚类，仅保留已命名的人物和拥有手动添加人脸的人物（CPU） |
+| `python facet.py --cluster-faces-force` | 完整重新聚类，删除全部人物（拥有手动添加人脸的除外）（CPU） |
 | `python facet.py --suggest-person-merges` | 给出可能的人物合并建议 |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | 使用更严格的阈值 |
 | `python facet.py --refill-face-thumbnails-incremental` | 生成缺失的人脸缩略图（CPU，并行） |

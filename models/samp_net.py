@@ -43,6 +43,7 @@ from PIL import Image
 import licensing
 from models.composition_patterns import COMPOSITION_PATTERNS
 from models.weights import SAMP_NET_DEFAULT_PATH, download_weights, resolve_models_path
+from utils.composition_input import CompositionInput, composition_input
 
 logger = logging.getLogger("facet.samp_net")
 
@@ -50,33 +51,8 @@ WEIGHTS_RELEASE_BASE_URL = "https://github.com/ncoevoet/facet/releases/download/
 SAMPNET_WEIGHTS_URL = f"{WEIGHTS_RELEASE_BASE_URL}/samp_net.pth"
 SAMPNET_WEIGHTS_SHA256 = "d3d02f36967734fd6f0d2770380a04b777b5cd800a9ba68d4ccc9656f6fef603"
 
-_IMAGE_SIZE = 224     # network input
 _FEATURE_SIZE = 7     # its ResNet-18 feature map
 _SALIENCY_SIZE = 56   # the saliency map after two halvings
-# The authors shrink a picture six times before the saliency step; their pictures are about 1024 px.
-# A fixed size gives a photo and its thumbnail the same map.
-_SPECTRUM_LONG_EDGE = 1024 // 6
-
-
-def spectral_saliency(image: Image.Image) -> np.ndarray:
-    """Spectral-residual saliency (Hou and Zhang, 2007) of an RGB image, as the network was trained on.
-
-    Returns a float32 map of ``_IMAGE_SIZE`` squared, clipped at its 95th percentile and scaled to 0-1.
-    """
-    scale = _SPECTRUM_LONG_EDGE / max(image.size)
-    size = [max(1, round(edge * scale)) for edge in image.size]
-    # Large photos shrink in two steps, which is faster; 4 leaves pictures of the authors' size exact.
-    small = image.resize(size, Image.Resampling.BOX, reducing_gap=4.0)
-    spectrum = np.fft.fft2(cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2GRAY))
-    log_amplitude = np.log(np.abs(spectrum) + 1e-6)
-    residual = log_amplitude - cv2.blur(log_amplitude, (3, 3))
-    saliency = np.abs(np.fft.ifft2(np.exp(residual + 1j * np.angle(spectrum)))) ** 2
-    saliency = cv2.resize(cv2.GaussianBlur(saliency, (9, 9), 2.5), (_IMAGE_SIZE, _IMAGE_SIZE))
-    ceiling = np.quantile(saliency, 0.95)
-    if ceiling > 0:
-        saliency = np.minimum(saliency, ceiling)
-        saliency = (saliency - saliency.min()) / ceiling
-    return saliency.astype(np.float32)
 
 
 def _triangle_masks(size: int) -> list[torch.Tensor]:
@@ -240,7 +216,6 @@ class SAMPNetScorer:
         self.device = device if is_device_available(device, torch_module=torch) else 'cpu'
         self.model_path = resolve_models_path(model_path or SAMP_NET_DEFAULT_PATH)
         self.transform = transforms.Compose([
-            transforms.Resize((_IMAGE_SIZE, _IMAGE_SIZE)),
             transforms.ToTensor(),
             transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
         ])
@@ -308,24 +283,26 @@ class SAMPNetScorer:
             raise ValueError(f"Unsupported image type: {type(image)}")
         return image if image.mode == 'RGB' else image.convert('RGB')
 
-    def preprocess(self, image):
-        """The [1, 3, 224, 224] network input of a PIL image, BGR numpy array or file path."""
-        return self.transform(self._to_rgb(image)).unsqueeze(0).to(self.device)
+    def preprocess(self, picture):
+        """The [1, 3, 224, 224] network input of the picture of a ``CompositionInput``."""
+        return self.transform(picture).unsqueeze(0).to(self.device)
 
     def score(self, image) -> dict:
         """``score_batch`` for one image."""
         return self.score_batch([image])[0]
 
     def score_batch(self, images: list) -> list[dict]:
-        """Score PIL images, BGR numpy arrays or file paths.
+        """Score PIL images, BGR numpy arrays, file paths or prepared ``CompositionInput``s.
 
         Returns one dict per image: ``comp_score`` (0-10) and ``pattern`` (the one the network
         weighted most, from ``COMPOSITION_PATTERNS``).
         """
         tensors, maps = [], []
-        for image in map(self._to_rgb, images):
-            tensors.append(self.preprocess(image))
-            maps.append(torch.from_numpy(spectral_saliency(image))[None])
+        for image in images:
+            if not isinstance(image, CompositionInput):
+                image = composition_input(self._to_rgb(image))
+            tensors.append(self.preprocess(image.picture))
+            maps.append(torch.from_numpy(image.saliency)[None])
         with torch.no_grad():
             pattern_weights, shares = self.model(torch.cat(tensors), torch.stack(maps))
         ratings = shares.cpu() @ torch.arange(1.0, 6.0)

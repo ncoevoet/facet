@@ -4,7 +4,7 @@ usage: harness.py RUN_DIR [facet args...]
 env:   PERF_REPO       (required) checkout to run; its facet.py is executed, its modules are imported
        PERF_PROFILE    16gb (default) | 12gb | 8gb   -> FACET_VRAM_PROFILE
        PERF_CHUNK      N: pin the chunk size (auto-tuning resize neutralised, RAM-cache eviction stays live)
-       PERF_PIL_GUARD  1: crc32 of every photo's PIL image before and after every _run_model_pass
+       PERF_PIL_GUARD  1: crc32 of every photo's kept pixels before and after every _run_model_pass
 
 Everything is runtime monkeypatching; no repo file is touched.
 Outputs in RUN_DIR: harness.log, events.json (timed calls), accum.json (any-thread timers),
@@ -233,9 +233,9 @@ GUARD = {'checked_passes': 0, 'mismatches': []}
 def _pil_crcs(images):
     out = {}
     for path, d in images.items():
-        pil = d.get('pil') if isinstance(d, dict) else None
-        if pil is not None:
-            out[path] = zlib.crc32(pil.tobytes())
+        pixels = d.get('pixels') if isinstance(d, dict) else None
+        if pixels is not None:
+            out[path] = zlib.crc32(pixels.rgb)
     return out
 
 

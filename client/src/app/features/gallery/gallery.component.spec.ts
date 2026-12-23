@@ -28,7 +28,7 @@ import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
-import { buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
+import { applyQueryParams, buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
 import { ApiService } from '../../core/services/api.service';
 import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/photo-actions.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -147,7 +147,16 @@ describe('GalleryComponent', () => {
         { id: 'landscape', label: 'Landscape', count: 200 },
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
+      galleryQueryParams: () => buildSyncParams(mockStore.filters(), undefined),
+      applySetScope: vi.fn((scope: Partial<GalleryFilters>) => mockStore.filters.update((f: GalleryFilters) => ({ ...f, ...scope }))),
+      addressKey: vi.fn((params: Record<string, string> = {}) => mockStore.filterKey(applyQueryParams(mockStore.filters(), params))),
       photos: signal([]),
+      listedAlbumId: signal<string | null>(''),
+      clearListing: vi.fn(() => {
+        mockStore.photos.set([]);
+        mockStore.total.set(0);
+        mockStore.hiddenSummary.set({ total: 0, blinks: 0, bursts: 0, duplicates: 0 });
+      }),
       focusedPath: signal<string | null>(null),
       total: signal(0),
       photoTotal: () => mockStore.total(),
@@ -173,6 +182,7 @@ describe('GalleryComponent', () => {
       galleryMode: signal('mosaic'),
       setGalleryMode: vi.fn((mode: string) => mockStore.galleryMode.set(mode)),
       cardWidth: signal(300),
+      thumbnailWidth: signal(300),
       virtualScroll: signal(false),
       setFilterDrawerOpen: vi.fn(),
       loadConfig: vi.fn(() => Promise.resolve(true)),
@@ -394,7 +404,7 @@ describe('GalleryComponent', () => {
     const fixture = TestBed.createComponent(GalleryComponent);
     const desktop = signal(true);
     Object.defineProperty(fixture.componentInstance, 'isDesktop', { value: desktop });
-    fixture.detectChanges();
+    showLoaded(fixture);
     const header = fixture.nativeElement.querySelector('[data-collection-header]') as HTMLElement;
     expect(header.textContent).toContain('4 matching, 2 displayed');
     const status = header.querySelector('[role="status"]');
@@ -411,13 +421,20 @@ describe('GalleryComponent', () => {
     fixture.destroy();
   });
 
+  /** Render the page as it is once its first page has arrived, not the placeholders before that. */
+  function showLoaded(fixture: ComponentFixture<GalleryComponent>): void {
+    fixture.detectChanges();
+    mockStore.initializing.set(false);
+    fixture.detectChanges();
+  }
+
   // Eager, it was checked after every event of the page, and every mounted card with it.
   it('is redrawn for a signal, not for a change nothing announces', () => {
     let matching = 4;
     mockStore.photoTotal = () => matching;
     mockStore.total.set(2);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     const status = () => fixture.nativeElement.querySelector('[data-collection-header] [role="status"]').textContent;
     const shown = status();
     matching = 2;
@@ -427,6 +444,15 @@ describe('GalleryComponent', () => {
     fixture.detectChanges();
     expect(status()).not.toBe(shown);
     fixture.destroy();
+  });
+
+  it('asks for thumbnails of the size the slider rests at, not of the one it passes', () => {
+    const { thumbSize } = TestBed.createComponent(GalleryComponent).componentInstance;
+    mockStore.cardWidth.set(200);
+    mockStore.thumbnailWidth.set(150);
+    expect(thumbSize()).toBe(300);
+    mockStore.thumbnailWidth.set(200);
+    expect(thumbSize()).toBe(400);
   });
 
   describe('collection header stickiness', () => {
@@ -819,7 +845,7 @@ describe('GalleryComponent', () => {
     mockStore.loadError.set(true);
     mockStore.loadErrorKey.set(I18N.similar.no_visual_features);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     const alerts = fixture.nativeElement.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
     expect(alerts[0].textContent).toContain(I18N.similar.no_visual_features);
@@ -830,7 +856,7 @@ describe('GalleryComponent', () => {
   it('falls back to the generic load-error message when the server gave no reason', () => {
     mockStore.loadError.set(true);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain(I18N.gallery.load_error.message);
     fixture.destroy();
   });
@@ -2136,6 +2162,20 @@ describe('GalleryComponent', () => {
       expect(mockStore.loadTypeCounts).toHaveBeenCalled();
     });
 
+    it('restores an opened set whose address carries the hide option as the view before it had it', async () => {
+      mockStore.filters.set({ ...DEFAULT_FILTERS, burst_group_id: '3', hide_bursts: false });
+      mockStore.addressKey.mockReturnValue(mockStore.filterKey());
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
+      routeMock.snapshot.queryParams = { hide_bursts: 'true' };
+
+      await component.ngOnInit();
+
+      expect(mockStore.addressKey).toHaveBeenCalledWith({ hide_bursts: 'true' });
+      expect(mockStore.loadConfig).not.toHaveBeenCalled();
+      expect(mockStore.resumeListingReads).toHaveBeenCalledOnce();
+    });
+
     it('applies the session query on a parameterless `/`, so the nav-icon return keeps filters', async () => {
       routeMock.snapshot.queryParams = {};
       mockStore.readGallerySessionQuery.mockReturnValue({ blinks_only: 'true' });
@@ -2187,6 +2227,171 @@ describe('GalleryComponent', () => {
 
       expect(mockStore.readGallerySessionQuery).not.toHaveBeenCalled();
       expect(mockStore.applySessionQuery).not.toHaveBeenCalled();
+    });
+
+    // The root store outlives the page: the previous view's rows were shown, and clickable, under
+    // the new album until its config and album reads finished.
+    it.each([
+      ['another album', { id: 3 }, '7'],
+      ['an album, opening the plain gallery', { id: 3 }, null],
+      ['the plain gallery, opening an album', null, '7'],
+    ])('drops the listing of %s as soon as the visit starts, before its own load', async (_case, shown, routeAlbum) => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set(shown);
+      mockStore.listedAlbumId.set(String(shown?.id ?? ''));
+      mockStore.photos.set([{ path: '/other-album/a.jpg' }]);
+      mockStore.total.set(586);
+      let releaseConfig!: () => void;
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(resolve => { releaseConfig = () => resolve(true); }));
+
+      const init = component.ngOnInit();
+
+      expect(mockStore.photos()).toEqual([]);
+      expect(mockStore.total()).toBe(0);
+      expect(mockStore.loadPhotos).not.toHaveBeenCalled();
+      releaseConfig();
+      await init;
+      expect(mockStore.loadPhotos).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the listing on a new visit to the same album, and in a view it restores', async () => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? '3' : null));
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set({ id: 3 });
+      mockStore.listedAlbumId.set('3');
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      await component.ngOnInit();
+      expect(mockStore.clearListing).not.toHaveBeenCalled();
+
+      routeMock.snapshot.paramMap.get = vi.fn(() => null);
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
+      await component.ngOnInit();
+      expect(mockStore.clearListing).not.toHaveBeenCalled();
+      expect(mockStore.photos()).toEqual([{ path: '/a.jpg' }]);
+    });
+
+    it.each<[string, string, string | null, string, boolean]>([
+      ['the same album by query', '3', null, '3', true],
+      ['another album by query', '4', null, '3', false],
+      ['the same album by query over another route', '3', '4', '3', true],
+      ['no album (0) over the listed album route', '0', '3', '3', false],
+      ['no album (0) after the plain gallery', '0', null, '', true],
+    ])('opening %s decides on the rows by the album that will load', async (_case, query, routeAlbum, listed, kept) => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+      routeMock.snapshot.queryParams = { album_id: query };
+      mockStore.currentAlbum.set(listed ? { id: +listed } : null);
+      mockStore.listedAlbumId.set(listed);
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toHaveLength(kept ? 1 : 0);
+    });
+
+    it.each<[string, Record<string, string>, boolean]>([
+      ['a person after the plain gallery', { person_id: '5' }, false],
+      ['one day of the timeline after the plain gallery', { date_from: '2026-01-01', date_to: '2026-01-01' }, false],
+      ['the plain gallery again', {}, true],
+    ])('opening %s decides on the rows by the photos asked for', (_case, query, kept) => {
+      routeMock.snapshot.queryParams = query;
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toHaveLength(kept ? 1 : 0);
+    });
+
+    it('drops the rows of a filtered view when Back leads to the wider view it narrowed', () => {
+      const navigation = vi.spyOn(TestBed.inject(Router), 'currentNavigation')
+        .mockReturnValue({ trigger: 'popstate', extras: {}, id: 1, extractedUrl: TestBed.inject(Router).parseUrl('/') } as unknown as ReturnType<Router['currentNavigation']>);
+      const visit = TestBed.runInInjectionContext(() => new GalleryComponent());
+      navigation.mockReturnValue(null);
+      routeMock.snapshot.queryParams = {};
+      mockStore.filters.set({ ...DEFAULT_FILTERS, person_id: '5' });
+      mockStore.photos.set([{ path: '/person-5/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void visit.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
+    it('drops the selection of another account before its rows, so no notice speaks of it', () => {
+      routeMock.snapshot.queryParams = {};
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: 'another account' });
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.clearListing).toHaveBeenCalled();
+      expect(mockStore.clearSelection.mock.invocationCallOrder[0]).toBeLessThan(mockStore.clearListing.mock.invocationCallOrder[0]);
+    });
+
+    it('drops the rows for a set opened from the photo page', () => {
+      history.replaceState({ setScope: { burst_group_id: '3', hide_bursts: false } }, '', '/');
+      routeMock.snapshot.queryParams = {};
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
+    it('drops the rows of an album whose own details could not be read', () => {
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set(null);
+      mockStore.listedAlbumId.set('7');
+      mockStore.photos.set([{ path: '/album-7/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
+    describe('while the first page of a visit is in flight', () => {
+      function renderPending(routeAlbum: string | null, queryParams: Record<string, string> = {}) {
+        routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+        routeMock.snapshot.queryParams = queryParams;
+        mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+        const fixture = TestBed.createComponent(GalleryComponent);
+        fixture.detectChanges();
+        return { fixture, root: fixture.nativeElement as HTMLElement };
+      }
+
+      it('shows the skeleton, not the empty state, a count or an earlier error', () => {
+        mockStore.loadError.set(true);
+        const { fixture, root } = renderPending('7');
+        expect(root.querySelector('[aria-busy="true"] app-photo-skeleton')).not.toBeNull();
+        expect(root.textContent).not.toContain(I18N.gallery.no_photos);
+        expect(root.querySelector('[role="alert"]')).toBeNull();
+        expect(root.querySelector('[data-collection-header] [role="status"]')?.textContent?.trim()).toBe('');
+
+        mockStore.loadError.set(false);
+        mockStore.initializing.set(false);
+        fixture.detectChanges();
+        expect(root.textContent).toContain(I18N.gallery.no_photos);
+        expect(root.querySelector('app-photo-skeleton')).toBeNull();
+      });
+
+      it.each([
+        ['an album route', '7', {}, I18N.gallery.loading_photos],
+        ['an album by query', null, { album_id: '7' }, I18N.gallery.loading_photos],
+        ['the plain gallery', null, {}, I18N.gallery.all_photos],
+      ])('titles %s without naming a view it is not showing', (_case, routeAlbum, query, title) => {
+        const { root } = renderPending(routeAlbum, query as Record<string, string>);
+        expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(title);
+      });
+
+      it('stops saying that it loads once an album whose details could not be read is listed', () => {
+        const { fixture, root } = renderPending('7');
+        mockStore.initializing.set(false);
+        fixture.detectChanges();
+        expect(mockStore.currentAlbum()).toBeNull();
+        expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(I18N.gallery.all_photos);
+      });
+
+      it('keeps the count of a listing it kept for the same album, without placeholders', () => {
+        mockStore.listedAlbumId.set('7');
+        mockStore.photos.set([makePhoto({ path: '/album-7/a.jpg' })]);
+        mockStore.total.set(1);
+        const { root } = renderPending('7');
+        expect(mockStore.initializing()).toBe(true);
+        expect(root.querySelector('[data-collection-header] [role="status"]')?.textContent?.trim()).not.toBe('');
+        expect(root.querySelector('[aria-busy="true"] app-photo-skeleton')).toBeNull();
+      });
     });
 
     it('should show photos and stop initializing when a filter-option request never resolves', async () => {
@@ -2299,13 +2504,13 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_bursts: false,
-      });
+      }, { persist: false });
     });
 
     const CLEARED = { sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '' };
     const STASH = { hide_blinks: true, hide_bursts: true, hide_duplicates: true, hide_brackets: true, hide_panoramas: true };
 
-    it('puts back what a set-bar Show all lifted, keeping the set\'s own restore', () => {
+    it('puts back what opening the set and its Show all lifted, as the view before it had them', () => {
       mockStore.filters.set({ ...DEFAULT_FILTERS, burst_group_id: '161' });
       localStorage.setItem(DISPLAY_OPTIONS_KEY, JSON.stringify({ hide_bursts: true }));
       mockStore.showAllHidden.mockImplementation(() => mockStore.hiddenFiltersStash.set(STASH));
@@ -2316,8 +2521,8 @@ describe('GalleryComponent', () => {
 
       expect(mockStore.showAllHidden).toHaveBeenCalledWith({ persist: false, includeRejected: true });
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
-        ...CLEARED, hide_blinks: true, hide_bursts: true, hide_rejected: true,
-      });
+        ...CLEARED, hide_blinks: true, hide_bursts: false, hide_rejected: true,
+      }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBeNull();
     });
 
@@ -2342,7 +2547,7 @@ describe('GalleryComponent', () => {
       mockStore.filters.set({ ...mockStore.filters(), burst_group_id: '' });
       TestBed.flushEffects();
 
-      expect(mockStore.updateFilters).toHaveBeenCalledWith({ hide_blinks: true, hide_rejected: true });
+      expect(mockStore.updateFilters).toHaveBeenCalledWith({ hide_blinks: true, hide_rejected: true }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBeNull();
     });
 
@@ -2355,7 +2560,7 @@ describe('GalleryComponent', () => {
 
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '', hide_bursts: true,
-      });
+      }, { persist: false });
       expect(mockStore.hiddenFiltersStash()).toBe(stash);
       mockStore.hiddenFiltersStash.set(null);
     });
@@ -2371,7 +2576,7 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_panoramas: false,
-      });
+      }, { persist: false });
     });
 
     it('falls back to true when neither storage nor config supplies a value', () => {
@@ -2382,7 +2587,7 @@ describe('GalleryComponent', () => {
       expect(mockStore.updateFilters).toHaveBeenCalledWith({
         sequence_group_id: '', sequence_kind: '', burst_group_id: '', duplicate_group_id: '',
         hide_duplicates: true,
-      });
+      }, { persist: false });
     });
   });
 
@@ -2579,7 +2784,7 @@ describe('GalleryComponent', () => {
       mockStore.loadError.set(true);
       mockAuth['hasFeature'] = vi.fn(() => false);
       fixture = TestBed.createComponent(GalleryComponent);
-      fixture.detectChanges();
+      showLoaded(fixture);
       const retry = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
         .find(b => b.textContent?.includes(I18N.gallery.load_error.retry));
       expect(retry).toBeTruthy();
@@ -2720,6 +2925,12 @@ describe('GalleryComponent', () => {
       expect(notices!.querySelector('[role="status"]')?.textContent).toContain(I18N.gallery.hidden_banner.message);
       button(html, I18N.gallery.hidden_banner.show_all)?.click();
       expect(mockStore.showAllHidden).toHaveBeenCalled();
+    });
+
+    it('Show all in the notice lifts the hide options for the open set alone', () => {
+      mockStore.filters.set({ ...DEFAULT_FILTERS, hide_blinks: true, burst_group_id: '161' });
+      button(stack(render())!, I18N.gallery.hidden_banner.show_all)!.click();
+      expect(mockStore.showAllHidden).toHaveBeenCalledWith({ persist: false, includeRejected: true });
     });
 
     it('the hidden-photos notice lists only the reasons with a non-zero count', () => {
@@ -4853,7 +5064,7 @@ describe('GalleryComponent', () => {
       it('sizes the end spacer from the measured reach, never below 112px', () => {
         mockLayout(1000, 640);
         const f = render();
-        f.detectChanges();
+        showLoaded(f);
         const spacer = f.nativeElement.querySelector('mat-sidenav-content div[aria-hidden="true"][style*="height"]') as HTMLElement;
         expect(spacer.style.height).toBe('160px');
       });
@@ -5721,7 +5932,7 @@ describe('GalleryComponent', () => {
       scan.openLauncher.mockResolvedValue(launched);
       scan.isRunning.mockResolvedValue(scanRunning);
       fixture = TestBed.createComponent(GalleryComponent);
-      fixture.detectChanges();
+      showLoaded(fixture);
       return { f: fixture, scan };
     }
 
@@ -6962,6 +7173,15 @@ describe('GalleryComponent', () => {
       expect(mockStore.loadConfig.mock.calls.length).toBe(before + 2);
     });
 
+    it('leaves the saved hide option in the address when a tag is searched from an opened set', async () => {
+      mockStore.filters.update((f: GalleryFilters) => ({ ...f, hide_bursts: false }));
+      mockStore.galleryQueryParams = () => buildSyncParams({ ...mockStore.filters(), hide_bursts: true }, undefined);
+      await (gallery as unknown as { navigateTag(choice: { tag: string; scope: 'library' }): Promise<void> }).navigateTag({ tag: 'coast', scope: 'library' });
+      const backDone = firstValueFrom(TestBed.inject(Router).events.pipe(filter(e => e instanceof NavigationEnd)));
+      TestBed.inject(Location).back(); await backDone;
+      expect(new URL(TestBed.inject(Router).url, 'http://fixture').searchParams.get('hide_bursts')).toBe('true');
+    });
+
     it('closes child-owned tooltip menus when the gallery parks', async () => {
       mockStore.filters.update((f: GalleryFilters) => ({ ...f, tooltip_mode: 'click' }));
       harness.detectChanges();
@@ -8191,6 +8411,14 @@ describe('GalleryComponent', () => {
       const measure = vi.spyOn(content, 'measureScrollOffset').mockReturnValue(640);
       openPhoto(1);
       // Detached, the viewport reads 0.
+      measure.mockReturnValue(0);
+      fixture.destroy();
+      expect((mockStore.viewSnapshot() as { scrollTop: number } | null)?.scrollTop).toBe(640);
+    });
+
+    it('snapshots the last scrolled position when the page is destroyed with its DOM already detached', () => {
+      const measure = vi.spyOn(content, 'measureScrollOffset').mockReturnValue(640);
+      (content as unknown as MatSidenavContent).getElementRef().nativeElement.dispatchEvent(new Event('scroll'));
       measure.mockReturnValue(0);
       fixture.destroy();
       expect((mockStore.viewSnapshot() as { scrollTop: number } | null)?.scrollTop).toBe(640);

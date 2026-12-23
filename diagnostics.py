@@ -262,7 +262,7 @@ def _report_openvino():
         except Exception as ex:
             reason = f"OpenVINO is installed but cannot be loaded ({str(ex) or repr(ex)})"
     if reason:
-        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, several times slower")
+        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, which is slower")
     else:
         _ok("OpenVINO", "finds the subject of each photo on this processor")
 
@@ -1076,8 +1076,9 @@ def _report_config_notices(config):
     """
     _section("Config notices")
     try:
-        # The astro-guard notice is doctor-only: it is the operator's choice to keep it off
-        notices = [*config.config_notices(), *config.validate_astro_guard()]
+        # The category notices are doctor-only: keeping the old rule is the operator's choice
+        notices = [*config.config_notices(), *config.validate_astro_guard(),
+                   *config.validate_macro_texture_tag()]
     except Exception as e:
         _warn("Config notices", f"could not evaluate: {e}")
         return

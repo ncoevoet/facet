@@ -32,6 +32,7 @@ from api.model_cache import (
     vlm_accelerator_lock,
     vlm_generate_lock,
     vlm_model,
+    vlm_run,
 )
 
 router = APIRouter(tags=["critique"])
@@ -740,7 +741,7 @@ def _get_vlm_critique(photo, rule_critique, thumbnail_bytes):
             prompt = _build_vlm_prompt(rule_critique, photo)
             img = _load_critique_image(photo['path'], thumbnail_bytes)
 
-            with vlm_generate_lock, vlm_accelerator_lock(tagger):
+            with vlm_generate_lock, vlm_accelerator_lock(tagger), vlm_run(tagger):
                 response = tagger.generate(img, prompt, max_new_tokens=max_new_tokens)
         response = (response or '').strip()
         return response or None
