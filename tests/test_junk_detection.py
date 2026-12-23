@@ -116,7 +116,7 @@ def test_backend_selects_its_thresholds(monkeypatch):
             def numpy(self): return np.ones((len(prompts), 4), dtype=np.float32)
         return _T()
 
-    monkeypatch.setattr('models.junk_classifier.encode_text_prompts', _fake_encode)
+    monkeypatch.setattr('models.tagger.encode_text_prompts', _fake_encode)
 
     class _Cfg:
         def get_junk_sweep_config(self): return {'enabled': True, 'pooling': 'max'}
