@@ -697,7 +697,7 @@ class _Library:
         from db.schema import init_database
         from exiftool.exiftool_batch import get_exif_batch
         init_database(path)
-        self.conn, self.image = sqlite3.connect(path), image
+        self.conn, self.image, self.corrections = sqlite3.connect(path), image, set()
         self.conn.row_factory = sqlite3.Row
         self.conn.execute('INSERT INTO photos(path, filename, date_taken) VALUES (?, ?, ?)',
                           (image, os.path.basename(image), get_exif_batch([image])[image]['date_taken']))
@@ -706,6 +706,7 @@ class _Library:
         from db.camera_dates import record_camera_dates
         row = dict(self.conn.execute('SELECT path, date_taken, date_manually_set FROM photos').fetchone())
         record_camera_dates(self.conn, [row])
+        self.corrections.add(date)
         self.conn.execute('UPDATE photos SET date_taken=?, date_manually_set=1', (date,))
         self.conn.commit()
 
@@ -740,7 +741,8 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
 
     After every step the file still has, in ``exif:DateTimeOriginal`` or
     ``facet:DateTimeOriginalReplaced``, the date another program put there last; its
-    ``photoshop:DateCreated``, IPTC and EXIF dates never change; a refused export changes nothing.
+    ``photoshop:DateCreated`` and EXIF dates never change; a refused export changes nothing; and a
+    correction in the file is only taken out by a library that had it.
     """
     import random
     rng = random.Random(seed_number)
@@ -788,9 +790,17 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
             libraries[libraries.index(library)] = _Library(str(tmp_path / f'{name}{step + 1}.db'), image)
         else:
             before = [_bytes(target) for target in targets]
+            packets = [_read(exiftool, target) for target in targets]
+            corrected = library.conn.execute('SELECT date_manually_set FROM photos').fetchone()[0]
             if not library.export(embed, plain_xml=not embed and rng.random() < 0.4):
                 trail[-1] += ' refused'
                 assert [_bytes(target) for target in targets] == before, trail
+            for target, packet in zip(targets, packets):
+                written = packet.get('XMP-facet:DateTimeOriginalWritten')
+                if written and not corrected and _shown(written) not in library.corrections:
+                    after = _read(exiftool, target)
+                    assert {name: _shown(value) for name, value in after.items()} == {
+                        name: _shown(value) for name, value in packet.items()}, (trail, target)
         check(trail)
     # At the end the library that wrote last resets: the other program's date is back in its own field.
     final = _Library(str(tmp_path / 'final.db'), image)

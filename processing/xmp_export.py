@@ -599,7 +599,9 @@ def _sidecar_dates(sidecar: str) -> TargetDates:
         raise MetadataPreconditionError(f"Cannot read {sidecar}; make it readable before exporting") from ex
 
     def value(name: str | None) -> str | None:
-        for desc in root.iter(f"{{{NS_RDF}}}Description") if name else ():
+        if name is None:
+            return None
+        for desc in root.iter(f"{{{NS_RDF}}}Description"):
             text = (desc.get(name) or desc.findtext(name) or "").strip()
             if text:
                 return text
@@ -627,10 +629,10 @@ def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates(
         desc.set(f"{{{NS_XMP}}}Label", label)
     desc.set(f"{{{NS_XMP}}}MetadataDate", now)
     desc.set(f"{{{NS_FACET}}}ReviewDecision", rating.review_decision())
-    for tag, value in zip(_TARGET_DATE_TAGS, held._replace(**_date_changes(rating, held))):
-        name = _xml_name(tag)
-        if name and value:
-            desc.set(name, value)
+    for tag, date in zip(_TARGET_DATE_TAGS, held._replace(**_date_changes(rating, held))):
+        xml_name = _xml_name(tag)
+        if xml_name and date:
+            desc.set(xml_name, date)
     state = rating.gps_state()
     if state:
         desc.set(f"{{{NS_FACET}}}GPSState", state)
