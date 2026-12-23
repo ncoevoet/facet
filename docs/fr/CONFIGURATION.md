@@ -1434,7 +1434,7 @@ Réglages généraux d'étiquetage. Le modèle d'étiquetage est configuré par 
 | `enabled` | `true` | Activer l'étiquetage |
 | `max_tags` | `5` | Nombre maximal d'étiquettes par photo |
 
-Les vecteurs de texte du vocabulaire d'étiquettes sont conservés dans `pretrained_models/tag_vectors_*.pt` et réutilisés par les scans suivants sur le processeur et les GPU CUDA (pas sur Apple MPS). Facet les recalcule quand le vocabulaire, le tokeniseur, le modèle, le type d'appareil ou la version de `torch`, `open_clip` ou `transformers` change, ou quand un fichier est endommagé ; les fichiers peuvent être supprimés sans risque.
+Les vecteurs de texte du vocabulaire d'étiquettes et des invites des moments narratifs et du nettoyage des indésirables sont conservés dans `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) et réutilisés par les scans suivants sur le processeur et les GPU CUDA (pas sur Apple MPS). Facet les recalcule quand le vocabulaire, les invites, le tokeniseur, le modèle, le type d'appareil ou la version de `torch`, `open_clip` ou `transformers` changent, ou quand un fichier est endommagé ; les fichiers peuvent être supprimés sans risque.
 
 **Remarque :** Le seuil de tag CLIP/SigLIP est `tag_threshold_percent` dans le bloc du profil actif : `models.clip` pour `12gb`/`16gb`/`24gb`, `models.clip_legacy` pour `legacy`/`8gb`. L'ancienne clé `similarity_threshold_percent` n'est plus lue. Si vous l'aviez personnalisée, copiez la valeur dans `tag_threshold_percent` ; le chargement de la configuration et `python facet.py --doctor` signalent l'ancienne clé.
 

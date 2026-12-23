@@ -1433,7 +1433,7 @@ General tagging settings. The tagging model is configured per-profile in `models
 | `enabled` | `true` | Enable tagging |
 | `max_tags` | `5` | Maximum tags per photo |
 
-The text vectors of the tag vocabulary are kept in `pretrained_models/tag_vectors_*.pt` and reused by later scans on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version changes, or a file is damaged; deleting the files is safe.
+The text vectors of the tag vocabulary and of the moment and junk prompts are kept in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`) and reused by later scans on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, prompts, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version changes, or a file is damaged; deleting the files is safe.
 
 
 **Note:** The CLIP/SigLIP tag threshold is `tag_threshold_percent` in the active profile's block: `models.clip` for `12gb`/`16gb`/`24gb`, `models.clip_legacy` for `legacy`/`8gb`. The old `similarity_threshold_percent` key is no longer read. If you customised it, copy the value to `tag_threshold_percent`; the config load and `python facet.py --doctor` flag the old key.

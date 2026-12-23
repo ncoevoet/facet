@@ -13,11 +13,12 @@ from typing import Iterator, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from db.connection import select_in_chunks
 from db.preview_versions import attach_preview_versions_async
 from api.auth import CurrentUser, get_optional_user, require_edition
 from api import organization_capture
 from api.database import get_async_db, get_db
-from api.db_helpers import get_existing_columns, get_on_disk_visibility_clause, get_visibility_clause, select_in_chunks, to_exif_date
+from api.db_helpers import get_existing_columns, get_on_disk_visibility_clause, get_visibility_clause, to_exif_date
 from api.models.discovery import PhotoMapCountResponse, PhotoMapResponse
 from api.logical_collection import read_source_async
 from api.path_validation import resolve_photo_disk_path

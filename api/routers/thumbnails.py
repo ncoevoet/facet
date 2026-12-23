@@ -27,7 +27,7 @@ from api.path_validation import resolve_photo_disk_path
 from api.read_pool import get_read_db
 from db.thumbnails import get_thumbnail as stored_thumbnail, thumbnail_sql
 from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
-from utils.image_transforms import padded_face_bbox
+from utils.image_transforms import padded_face_bbox, rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +137,8 @@ def _encode_nonraw_jpeg(file_path: str, quality: int) -> bytes:
     from utils.image_loading import open_nonraw_image
 
     buf = BytesIO()
-    open_nonraw_image(file_path).save(buf, format="JPEG", quality=quality)
+    img = open_nonraw_image(file_path)
+    img.save(buf, format="JPEG", quality=quality, icc_profile=rgb_profile(img))
     return buf.getvalue()
 
 
@@ -210,7 +211,7 @@ def _render_from_original_cached(file_path: str, mtime: float,
         img = load_viewer_image(file_path, sequence_kind, max_edge=_RENDERED_SIZE)
         # Keep the slot through encoding while the full pixel plane is alive.
         blob = image_transforms.generate_photo_thumbnail(
-            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY)
+            img, _RENDERED_SIZE, _RENDERED_JPEG_QUALITY, keep_profile=True)
         del img
     if not image_transforms.thumbnail_has_signal(blob):
         # A truncated RW2 decodes to an all-zero frame without raising.

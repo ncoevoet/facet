@@ -38,9 +38,6 @@ import sqlite3
 import time
 from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
-from scipy.optimize import minimize
-from scipy.special import expit
-from scipy.stats import binom
 from db import DEFAULT_DB_PATH, get_connection
 from config import ScoringConfig
 from config.percentile_normalizer import PercentileNormalizer
@@ -118,6 +115,8 @@ def _pairwise_objective(w, D, y, rw, w0, lam):
 
     Returns ``(loss, grad)`` for ``scipy.optimize.minimize(..., jac=True)``.
     """
+    from scipy.special import expit  # here, not above: the viewer imports this module at start
+
     k = len(w)
     s = w.sum()
     u = w / s if s > 1e-8 else np.full(k, 1.0 / k)
@@ -159,6 +158,8 @@ def _fit_weights(D, y, rw, w0, lam, starts, maxiter, ftol=1e-6, active=None) -> 
     False) carries no evidence, so it is held at its prior ``w0`` and the
     active columns share what remains.
     """
+    from scipy.optimize import minimize
+
     k = D.shape[-1]
     if active is None:
         active = _active_columns(D)
@@ -691,6 +692,8 @@ class WeightOptimizer:
             - discordant_new / discordant_old: McNemar's b and c
             - p_value, passed, suggest_changes (= passed)
         """
+        from scipy.stats import binom
+
         deferred = deferred_if_external(self.config_path)
         if deferred is not None:
             return deferred
@@ -1106,7 +1109,7 @@ class WeightOptimizer:
             ext = self.cfg.get_extended_iqa_settings()
             valid_metric_keys |= {k for k in ('aesthetic_v25', 'deqa') if ext.get(k)}
             if ('qrealign_percent' in cat_weights
-                    and not resolve_qrealign(config, self.cfg._resolved_vram_profile())):
+                    and not resolve_qrealign(config, self.cfg._resolved_vram_profile)):
                 if cat_weights['qrealign_percent']:
                     logger.warning("Q-ReAlign is off: qrealign_percent of %s is set to 0 (was %s)",
                                    category, cat_weights['qrealign_percent'])

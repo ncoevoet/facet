@@ -12,6 +12,9 @@ viewer's pt-BR locale).
 from typing import Any
 import logging
 
+# Imported for its environment defaults: it keeps transformers' Hub kernels off.
+import utils.device  # noqa: F401
+
 logger = logging.getLogger("facet.caption_translator")
 
 LANG_MODELS = {

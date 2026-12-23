@@ -22,21 +22,26 @@ export function displayLocale(language: string): string {
   return language === 'en' ? 'en-GB' : language;
 }
 
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** The formatter for a locale and options, built once: building one is slow, and lists format many dates. */
+export function cachedDateTimeFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = locale + JSON.stringify(options);
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, options);
+    formatters.set(key, formatter);
+  }
+  return formatter;
+}
 
 /**
  * A date's calendar day as the viewer's language writes it (en `31 Oct 2026`, zh `2026年10月31日`),
  * read in `timeZone` (the browser's own when omitted).
  */
 export function formatDisplayDate(date: Date, language: string, timeZone?: string): string {
-  const locale = displayLocale(language);
-  const key = `${locale}\u0000${timeZone ?? ''}`;
-  let formatter = dateFormatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { timeZone, year: 'numeric', month: 'short', day: 'numeric' });
-    dateFormatters.set(key, formatter);
-  }
-  return formatter.format(date);
+  return cachedDateTimeFormat(displayLocale(language), { timeZone, year: 'numeric', month: 'short', day: 'numeric' })
+    .format(date);
 }
 
 /**

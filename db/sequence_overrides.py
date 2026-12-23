@@ -18,7 +18,7 @@ an unrelated set.
 
 import sqlite3
 
-from db.connection import DEFAULT_DB_PATH, apply_pragmas
+from db.connection import DEFAULT_DB_PATH, apply_pragmas, select_in_chunks
 
 _UPSERT_SQL = """
     INSERT INTO photo_sequence_overrides
@@ -164,7 +164,6 @@ def count_pending_groups(root=None, conn=None, paths=None):
         elif paths is not None:
             if not paths:
                 return 0
-            from api.db_helpers import select_in_chunks
             grouped_keys: set = set()
             ungrouped = 0
             for (key,) in select_in_chunks(

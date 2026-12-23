@@ -16,6 +16,7 @@ from analyzers.image_cache import laplacian_variance
 
 logger = logging.getLogger("facet.face_analyzer")
 
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 from utils.image_transforms import crop_face_with_padding
 from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
@@ -29,7 +30,7 @@ class FaceAnalyzer:
     """Uses InsightFace to detect people and evaluate facial features."""
 
     def __init__(self, device='cuda', min_confidence=0.7, min_face_size=30,
-                 thumbnail_size=128, thumbnail_quality=80, blink_ear_threshold=0.21,
+                 thumbnail_size=128, thumbnail_quality=DEFAULT_FACE_THUMBNAIL_QUALITY, blink_ear_threshold=0.21,
                  min_faces_for_group=4, enable_3d_landmarks=False,
                  enable_blendshapes=False, blendshape_min_crop=192):
         licensing.require('insightface')

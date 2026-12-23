@@ -25,6 +25,7 @@ from api.path_validation import resolve_photo_disk_path
 from api.token_auth import TokenFailureLimiter, require_static_token_throttled
 from api.types import JUNK_NOT_JUNK
 from db.thumbnails import thumbnail_sql
+from utils.image_transforms import rgb_profile
 
 logger = logging.getLogger(__name__)
 
@@ -216,7 +217,7 @@ def _encode_jpeg(pil, max_edge: int) -> bytes:
             (max(1, int(width * scale)), max(1, int(height * scale))), Image.Resampling.LANCZOS
         )
     buf = BytesIO()
-    pil.save(buf, format="JPEG", quality=_JPEG_QUALITY)
+    pil.save(buf, format="JPEG", quality=_JPEG_QUALITY, icc_profile=rgb_profile(pil))
     return buf.getvalue()
 
 

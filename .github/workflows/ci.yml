@@ -221,8 +221,13 @@ jobs:
         # the Chocolatey 13.69.0 package fails its own install script.
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'exiftool.zip'
-          Invoke-WebRequest 'https://sourceforge.net/projects/exiftool/files/exiftool-13.69_64.zip/download' -OutFile $zip -UseBasicParsing -UserAgent 'Wget' -MaximumRetryCount 5 -RetryIntervalSec 15
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04') { throw 'ExifTool download failed its checksum' }
+          # A SourceForge mirror sometimes answers 200 with another file: fetch it again, as after a failed request.
+          foreach ($attempt in 1..5) {
+            Invoke-WebRequest 'https://sourceforge.net/projects/exiftool/files/exiftool-13.69_64.zip/download' -OutFile $zip -UseBasicParsing -UserAgent 'Wget' -MaximumRetryCount 5 -RetryIntervalSec 15
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -eq '76A88A7BC13B0235B2D01F633CFB7964536EA9FE0DBAFC2382A382B7D52D1C04') { break }
+            if ($attempt -eq 5) { throw 'ExifTool download failed its checksum' }
+            Start-Sleep -Seconds 15
+          }
           Expand-Archive $zip $env:RUNNER_TEMP
           $dir = Join-Path $env:RUNNER_TEMP 'exiftool-13.69_64'
           Rename-Item (Join-Path $dir 'exiftool(-k).exe') 'exiftool.exe'

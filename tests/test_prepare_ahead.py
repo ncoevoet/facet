@@ -464,9 +464,10 @@ HIDDEN = {
     "DeQA photo": lambda patch, fails: _ready(DeQAScorer, _predict_mos=fails).score_batch([PHOTO]),
     "remote tagger": lambda patch, fails: _ready(VLMTagger, tag_image=fails)._tag_batch_remote([PHOTO], 5),
     "key of the tag vectors": lambda patch, fails: (
-        patch("models.tagger._tokenize", mock.Mock()), patch("models.tagger._encode_tokens", mock.Mock()),
+        patch("models.tagger._tokenize", mock.Mock()),
+        patch("models.tagger._encode_tokens", lambda *args: torch.zeros(args[-1], 1)),
         patch("models.tagger._vocabulary_key", fails),
-        encode_vocabulary(torch.nn.Module(), "model", "open_clip", "cpu", [])),
+        encode_vocabulary(torch.nn.Module(), "model", "open_clip", "cpu", "tag", [["a"], ["b", "c"]])),
     "reading the tag vectors": lambda patch, fails: (
         patch("torch.load", fails), _read_vectors("a.pt", "key", 1, "cpu")),
     "writing the tag vectors": lambda patch, fails: _write_vectors(

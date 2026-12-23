@@ -349,7 +349,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-这两条命令都使用并行处理以提高速度。人脸提取和缩略图重新生成都会分批保存结果。数据库写入出错时，任务会停止并回滚失败的那一批，此前已提交的批次仍保留在库中。如需继续，提取任务请重新运行 `--extract-faces-gpu-incremental`，缩略图任务请重新运行 `--refill-face-thumbnails-incremental`。
+这两条命令都使用并行处理以提高速度。人脸提取和缩略图重新生成都会分批保存结果。数据库写入出错时，任务会停止并回滚失败的那一批，此前已提交的批次仍保留在库中。如需继续，提取任务请重新运行 `--extract-faces-gpu-incremental`，缺失的缩略图请重新运行 `--refill-face-thumbnails-incremental`。`--refill-face-thumbnails-force` 会从头开始；照片无法读取的人脸保留现有缩略图。RAW 文件如果明显比扫描时小（例如只复制了一半），也视为无法读取。
 
 ## 数据库结构
 
