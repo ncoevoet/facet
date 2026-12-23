@@ -1,5 +1,8 @@
-"""``/image?variant=raw``: the RAW beside a JPEG, under the same access rule as its download."""
+"""``/image?variant=raw``: the RAW beside a photo, under the same access rule as its download."""
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -12,11 +15,11 @@ RENDER = b'\xff\xd8rendered RAW\xff\xd9'
 @pytest.fixture
 def shoot(tmp_path, seed_photos_prefix, monkeypatch):
     """A JPEG with a RAW beside it, a JPEG without, and a RAW that is a photo of its own."""
-    for name in ('pair.jpg', 'pair.CR2', 'alone.jpg', 'own.CR2'):
+    for name in ('pair.jpg', 'pair.CR2', 'alone.jpg', 'own.CR2', 'edit.tif', 'edit.CR2'):
         (tmp_path / name).write_bytes(b'original ' + name.encode())
     monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
     seed_photos_prefix(str(tmp_path) + os.sep, [
-        dict(path=str(tmp_path / name), filename=name) for name in ('pair.jpg', 'alone.jpg', 'own.CR2')])
+        dict(path=str(tmp_path / name), filename=name) for name in ('pair.jpg', 'alone.jpg', 'own.CR2', 'edit.tif')])
     converted = []
 
     def convert(path, *args):
@@ -72,3 +75,38 @@ def test_a_raw_that_cannot_be_converted_says_so_without_naming_the_file(regular_
     monkeypatch.setattr(thumbnails, '_convert_raw_cached', fail)
     response = _image(regular_client, folder / 'pair.jpg', variant='raw')
     assert response.status_code == 500 and str(folder) not in response.text
+
+
+def test_a_raw_beside_a_tiff_is_shown_too(regular_client, shoot):
+    folder, converted = shoot
+    assert _image(regular_client, folder / 'edit.tif', variant='raw').content == RENDER
+    assert converted == ['edit.CR2']
+
+
+def test_requests_for_the_same_raw_at_once_share_one_conversion(regular_client, shoot, monkeypatch):
+    folder, _ = shoot
+    started, release, conversions = threading.Event(), threading.Event(), []
+
+    def convert(path, *args):
+        conversions.append(os.path.basename(path))
+        started.set()
+        assert release.wait(10)
+        return RENDER
+    monkeypatch.setattr(thumbnails, '_convert_raw_cached', convert)
+    joined = threading.Semaphore(0)
+    shared = thumbnails._coalesced_image
+
+    def count(*args):
+        joined.release()
+        return shared(*args)
+    monkeypatch.setattr(thumbnails, '_coalesced_image', count)
+    with ThreadPoolExecutor(3) as pool:
+        answers = [pool.submit(_image, regular_client, folder / 'pair.jpg', variant='raw') for _ in range(3)]
+        assert started.wait(10)
+        for _ in answers:
+            assert joined.acquire(timeout=10)
+        time.sleep(0.2)
+        release.set()
+        assert [answer.result().content for answer in answers] == [RENDER] * 3
+    assert conversions == ['pair.CR2']
+    assert not thumbnails._render_inflight

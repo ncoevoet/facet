@@ -82,7 +82,7 @@ export class ThumbnailSrcsetPipe implements PipeTransform {
   }
 }
 
-/** `raw` asks for the RAW beside a JPEG or HEIF instead of the photo itself; a shared album has no such view. */
+/** `raw` asks for the RAW beside a photo of another format instead of the photo itself; a shared album has no such view. */
 export function imageUrl(path: string, fallbackThumbnail = false, revision?: string | null, scope?: SharedAlbumMediaScope | null, raw = false): string {
   if (scope) return sharedAlbumMediaUrl(scope, 'image', path, undefined, revision);
   const params = new URLSearchParams({ path });

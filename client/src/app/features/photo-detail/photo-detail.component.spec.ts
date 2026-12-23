@@ -14,6 +14,7 @@ import { BehaviorSubject, finalize, Observable, of, Subject, throwError } from '
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { ApplicationRef, Component, computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
+import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
@@ -1483,6 +1484,21 @@ describe('PhotoDetailComponent', () => {
         offerRaw('jpg');
         const page = await openSettled();
         expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('hides the photo itself while a loaded RAW is shown, and pans within the RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        const thumbnail = page.fixture.nativeElement.querySelector('[data-photo-canvas] > img') as HTMLImageElement;
+        const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+        switchTo(page, 'RAW');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        page.settle(3, 'load', 6000, 6000);
+        expect(thumbnail.classList).toContain('opacity-0');
+        expect(zoom.imageSize()).toEqual({ width: 6000, height: 6000 });
+        switchTo(page, 'JPG');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        expect(zoom.imageSize()).toBeNull();
       });
 
       it('hides the face and object boxes over a RAW framed differently from the photo', async () => {

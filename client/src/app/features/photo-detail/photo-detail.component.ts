@@ -320,14 +320,15 @@ function inDetectedSet(photo: Photo): boolean {
         }
         <!-- Image panel -->
         <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="shownRawSize()" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
           <img
             [src]="p.path | thumbnailUrl:240:p.preview_revision"
             [alt]="p.filename"
-            class="w-full h-full max-w-full max-h-full object-contain pointer-events-none select-none"
+            class="w-full h-full max-w-full max-h-full object-contain transition-opacity duration-300 pointer-events-none select-none"
+            [class.opacity-0]="shownRawSize()"
             [style.transform]="zoom.transform()"
           />
           <img
@@ -1079,13 +1080,19 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.showingRaw.set(raw);
   }
 
+  /** The RAW's size while it is on screen. It can be shaped differently from the photo, which is hidden then. */
+  protected readonly shownRawSize = computed(() => {
+    const { width, height } = this.sourceRendition();
+    return this.showingRaw() && this.fullImageLoaded() && width && height ? { width, height } : null;
+  });
+
   /** Face and object boxes are placed on the photo; a RAW framed differently (an in-camera crop) would misplace them. */
   protected readonly overlaysFit = computed(() => {
     const photo = this.photo();
-    const { width, height } = this.sourceRendition();
-    if (!this.showingRaw() || !this.fullImageLoaded() || !width || !height || !photo?.image_width || !photo.image_height) return true;
+    const raw = this.shownRawSize();
+    if (!raw || !photo?.image_width || !photo.image_height) return true;
     const aspect = photo.image_width / photo.image_height;
-    return Math.abs(width / height - aspect) / aspect < 0.01;
+    return Math.abs(raw.width / raw.height - aspect) / aspect < 0.01;
   });
 
   // Social-export crop presets (from viewer config) + which signal frames the crop

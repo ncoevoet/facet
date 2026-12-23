@@ -21526,7 +21526,7 @@ export interface operations {
             query: {
                 path: string;
                 fallback?: string;
-                /** @description 'raw': the RAW beside a JPEG or HEIF, as Facet shows a RAW */
+                /** @description 'raw': the RAW beside a photo of another format, as Facet shows a RAW */
                 variant?: "raw" | null;
             };
             header?: never;
