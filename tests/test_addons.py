@@ -34,10 +34,10 @@ def folder(tmp_path, monkeypatch):
 
 
 def _refusal(folder, name="sky"):
-    with pytest.raises(addons.ManifestError) as caught:
-        addons.read_manifest(name)
+    found = addons.read_manifest(name)
+    assert isinstance(found, addons.Refused)
     assert addons.get_addon(name) is None
-    return str(caught.value)
+    return found.reason
 
 
 class TestManifest:
@@ -67,6 +67,25 @@ class TestManifest:
         assert _refusal(folder)
         usable, refused = addons.list_addons()
         assert usable == [] and [item["folder"] for item in refused] == ["sky"]
+
+    def test_the_reasons_are_our_own_words(self, folder, monkeypatch):
+        """Never the text of a JSON, decoding or OS error, which can quote the file or name a path."""
+        folder("broken", raw=b'{"id": secret}')
+        folder("encoding", raw=b'{"id": "\xff"}')
+        (folder.path / "directory" / "addon.json").mkdir(parents=True)
+        (folder.path / "empty").mkdir()
+        folder("locked")
+        real_open = open
+
+        def refuse_locked(path, *args, **kwargs):
+            if "locked" in str(path):
+                raise PermissionError(13, "Permission denied: secret", str(path))
+            return real_open(path, *args, **kwargs)
+        monkeypatch.setattr(addons, "open", refuse_locked, raising=False)
+        assert {item["folder"]: item["reason"] for item in addons.list_addons()[1]} == {
+            "broken": "addon.json is not valid JSON", "encoding": "addon.json is not UTF-8 text",
+            "directory": "addon.json cannot be read", "empty": "there is no addon.json",
+            "locked": "addon.json cannot be read"}
 
     def test_an_unknown_key_has_no_effect_and_is_named(self, folder):
         folder(start={"argv": ["calc.exe"]})
@@ -373,7 +392,7 @@ class TestRoutes:
         assert body == {
             "addons": [{"id": "sky", "name": "Sky", "version": "1.0", "permissions": ["photos.read"],
                         "ignored_keys": ["start"]}],
-            "refused": [{"folder": "bad", "reason": "addon.json is not valid JSON (line 1)"}]}
+            "refused": [{"folder": "bad", "reason": "addon.json is not valid JSON"}]}
         assert str(folder.path) not in json.dumps(body)
 
     def test_mint_records_the_add_on_and_the_permissions(self, agent_app, folder):

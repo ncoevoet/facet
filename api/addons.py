@@ -41,8 +41,11 @@ PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
 WRITE_PERMISSIONS = frozenset({"gps.write"})
 
 
-class ManifestError(ValueError):
-    """Why a manifest was refused, in words for the person who placed it."""
+@dataclass(frozen=True)
+class Refused:
+    """Why a manifest was refused, for the person who placed it. Always our own words, never an exception's text."""
+
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -72,32 +75,31 @@ def addons_dir() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(DEFAULT_DB_PATH)), "addons")
 
 
-def _text(data: dict, key: str, limit: int) -> str:
-    value = data.get(key)
-    if not isinstance(value, str) or not value.strip() or len(value) > limit or not value.isprintable():
-        raise ManifestError(f"{key} must be printable text of 1 to {limit} characters")
-    return value.strip()
+def _is_text(value: object, limit: int) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and value.isprintable()
 
 
-def _parse(data: object, folder: str) -> Addon:
+def _parse(data: object, folder: str) -> Addon | Refused:
     if not isinstance(data, dict):
-        raise ManifestError("the manifest must be a JSON object")
+        return Refused("the manifest must be a JSON object")
     addon_id = data.get("id")
     if not isinstance(addon_id, str) or not ID_RE.fullmatch(addon_id):
-        raise ManifestError("id must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-', starting with a letter or digit")
+        return Refused("id must be 1 to 64 characters from a-z, 0-9, '.', '_' and '-', starting with a letter or digit")
     if addon_id != folder:
-        raise ManifestError("id must equal the name of the folder")
+        return Refused("id must equal the name of the folder")
     api = data.get("facet_api")
     if not isinstance(api, int) or isinstance(api, bool) or not 1 <= api <= FACET_API:
-        raise ManifestError(f"facet_api must be {FACET_API}, the version this Facet speaks")
+        return Refused(f"facet_api must be {FACET_API}, the version this Facet speaks")
     permissions = data.get("permissions")
     if not isinstance(permissions, list) or not permissions or not all(isinstance(p, str) for p in permissions):
-        raise ManifestError("permissions must be a list with at least one permission")
+        return Refused("permissions must be a list with at least one permission")
     if not set(permissions) <= PERMISSION_TOOLS.keys():
-        raise ManifestError("permissions may only hold " + ", ".join(sorted(PERMISSION_TOOLS)))
+        return Refused("permissions may only hold " + ", ".join(sorted(PERMISSION_TOOLS)))
+    for key, limit in (("name", MAX_NAME_LENGTH), ("version", MAX_VERSION_LENGTH)):
+        if not _is_text(data.get(key), limit):
+            return Refused(f"{key} must be printable text of 1 to {limit} characters")
     ignored = sorted(key[:MAX_NAME_LENGTH] for key in data.keys() - _KEYS if key.isprintable())
-    return Addon(addon_id, _text(data, "name", MAX_NAME_LENGTH), _text(data, "version", MAX_VERSION_LENGTH),
-                 tuple(sorted(set(permissions))), tuple(ignored))
+    return Addon(addon_id, data["name"].strip(), data["version"].strip(), tuple(sorted(set(permissions))), tuple(ignored))
 
 
 def _folders() -> list[str]:
@@ -109,23 +111,25 @@ def _folders() -> list[str]:
         return []
 
 
-def read_manifest(folder: str) -> Addon:
-    """The manifest in ``<add-ons folder>/<folder>``; :class:`ManifestError` says why there is none."""
+def read_manifest(folder: str) -> Addon | Refused:
+    """The manifest in ``<add-ons folder>/<folder>``, or why there is none that can be used."""
     try:
         with open(os.path.join(addons_dir(), folder, MANIFEST_NAME), "rb") as handle:
             raw = handle.read(MAX_MANIFEST_BYTES + 1)
     except FileNotFoundError:
-        raise ManifestError(f"there is no {MANIFEST_NAME}") from None
-    except OSError as ex:
-        raise ManifestError(f"{MANIFEST_NAME} cannot be read ({ex.strerror})") from ex
+        return Refused(f"there is no {MANIFEST_NAME}")
+    except OSError:
+        return Refused(f"{MANIFEST_NAME} cannot be read")
     if len(raw) > MAX_MANIFEST_BYTES:
-        raise ManifestError(f"{MANIFEST_NAME} is larger than {MAX_MANIFEST_BYTES // 1024} KB")
+        return Refused(f"{MANIFEST_NAME} is larger than {MAX_MANIFEST_BYTES // 1024} KB")
     try:
-        data = json.loads(raw.decode("utf-8-sig"))
-    except json.JSONDecodeError as ex:
-        raise ManifestError(f"{MANIFEST_NAME} is not valid JSON (line {ex.lineno})") from ex
-    except (ValueError, RecursionError) as ex:  # not UTF-8, a number too long to read, or nested too deeply
-        raise ManifestError(f"{MANIFEST_NAME} is not valid JSON") from ex
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return Refused(f"{MANIFEST_NAME} is not UTF-8 text")
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):  # broken, a number too long to read, or nested too deeply
+        return Refused(f"{MANIFEST_NAME} is not valid JSON")
     return _parse(data, folder)
 
 
@@ -135,10 +139,8 @@ def get_addon(addon_id: object) -> Optional[Addon]:
         return None
     if addon_id not in _folders():  # Windows and macOS would open the folder "Sky" for "sky"
         return None
-    try:
-        return read_manifest(addon_id)
-    except ManifestError:
-        return None
+    found = read_manifest(addon_id)
+    return found if isinstance(found, Addon) else None
 
 
 def list_addons() -> tuple[list[Addon], list[dict[str, str]]]:
@@ -146,11 +148,12 @@ def list_addons() -> tuple[list[Addon], list[dict[str, str]]]:
     usable: list[Addon] = []
     refused: list[dict[str, str]] = []
     for folder in _folders():
-        try:
-            usable.append(read_manifest(folder))
-        except ManifestError as ex:
+        found = read_manifest(folder)
+        if isinstance(found, Addon):
+            usable.append(found)
+        else:
             # A folder name need not be valid Unicode, and the response has to be.
-            refused.append({"folder": folder.encode("utf-8", "replace").decode("utf-8"), "reason": str(ex)})
+            refused.append({"folder": folder.encode("utf-8", "replace").decode("utf-8"), "reason": found.reason})
     return usable, refused
 
 
