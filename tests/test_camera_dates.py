@@ -490,6 +490,28 @@ def test_corrections_need_edition(regular_client):
     assert regular_client.post('/api/photos/capture_date/apply', json=body).status_code in (401, 403)
 
 
+def test_viewer_export_carries_the_past_corrections(tmp_path):
+    """The viewer reads the same files, so it needs the same list, and rows follow a deleted or moved photo."""
+    from db.schema import init_database
+    from db.maintenance import export_viewer_db
+    src, dest = str(tmp_path / 'src.db'), str(tmp_path / 'dest.db')
+    init_database(src)
+    listed = 'SELECT photo_path, corrected_date FROM photo_date_corrections ORDER BY photo_path'
+    with sqlite3.connect(src) as conn:
+        conn.executemany("INSERT INTO photos(path, filename, date_taken, date_manually_set) VALUES (?, 'x.jpg', ?, 1)",
+                         [('/x.jpg', '2024:01:01 00:01:00'), ('/y.jpg', '2024:01:01 00:02:00')])
+    export_viewer_db(src, dest)
+    with sqlite3.connect(src) as conn:
+        conn.execute("UPDATE photos SET date_taken='2024:01:01 00:00:00', date_manually_set=0")
+        conn.execute("UPDATE photos SET path='/z.jpg' WHERE path='/y.jpg'")
+        assert conn.execute(listed).fetchall() == [('/x.jpg', '2024:01:01 00:01:00'), ('/z.jpg', '2024:01:01 00:02:00')]
+        conn.execute("DELETE FROM photos WHERE path='/z.jpg'")
+        assert conn.execute(listed).fetchall() == [('/x.jpg', '2024:01:01 00:01:00')]
+    export_viewer_db(src, dest)
+    with sqlite3.connect(dest) as conn:
+        assert ('/x.jpg', '2024:01:01 00:01:00') in conn.execute(listed).fetchall()
+
+
 def test_viewer_export_camera_row_follows_the_date(tmp_path):
     from db.schema import init_database
     from db.maintenance import export_viewer_db
