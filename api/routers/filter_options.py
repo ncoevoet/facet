@@ -10,7 +10,7 @@ import math
 import sqlite3
 import threading
 import time
-from typing import Optional
+from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.auth import CurrentUser, get_optional_user, require_authenticated
@@ -70,6 +70,8 @@ async def _prepare_like(conn, needle: str) -> None:
 # reads keep their existing shape for the viewer dropdowns.
 QUERY_MATCH_LIMIT = 500
 
+FolderPrefix = Annotated[Optional[str], Query(max_length=4096)]
+
 
 def _like_needle(query: str) -> str:
     """`query` as a literal-substring LIKE needle ('' when absent), wildcards escaped."""
@@ -93,16 +95,11 @@ def _trim_dropdown_probe(rows: list, cap: int, response: Response) -> list:
 
 
 def _vis_where(user: Optional[CurrentUser], path_prefix: Optional[str] = None):
-    """Return (where_fragment, params) for visibility filtering.
+    """(where_fragment, params) for what this caller may see, inside ``path_prefix`` when set.
 
-    Photos whose file is gone are always left out, so a fully open install
-    gets exactly ``on_disk_where()``. On an access-controlled deployment
-    (multi-user, or a single-user viewer password) an unauthenticated request
-    resolves to (' AND 0=1 ...', []) so it sees nothing; ``get_visibility_clause``
-    owns that carve-out, so this must never short-circuit before calling it.
-
-    ``path_prefix`` narrows the fragment to one folder, on top of visibility, so
-    a folder request never matches the whole-library caches.
+    A fully open install without a folder gets exactly ``on_disk_where()``, the only
+    fragment the whole-library caches answer. A caller who may see nothing gets
+    ``AND 0=1`` from ``get_visibility_clause``: never return before calling it.
     """
     vis, params = on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
     folder_sql, folder_params = folder_filter_clause(path_prefix)
@@ -151,7 +148,7 @@ async def cameras(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load camera options with counts. `query` narrows to camera models containing it."""
@@ -185,7 +182,7 @@ async def lenses(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load lens options with counts. `query` narrows to lens models containing it."""
@@ -225,7 +222,7 @@ async def tags(
     request: Request,
     response: Response,
     query: str = Query("", max_length=100),
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load tag options with counts. `query` narrows to tags containing it.
@@ -390,7 +387,7 @@ async def persons(
     response: Response,
     ids: str = Query("", max_length=4096),
     query: str = Query("", max_length=100),
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load person options with photo counts. `ids` forces specific persons to be included.
@@ -472,7 +469,7 @@ async def persons(
 @router.get("/patterns")
 async def patterns(
     query: str = Query("", max_length=100),
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load composition pattern options with counts. `query` narrows to patterns containing it."""
@@ -579,7 +576,7 @@ async def _store_color_cache(temps, hue_buckets):
 
 @router.get("/colors")
 async def colors(
-    path_prefix: Optional[str] = Query(None, max_length=4096),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Lazy-load colour facets: warm/cool/neutral temps and hue buckets with counts.
