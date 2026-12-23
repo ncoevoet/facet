@@ -21,6 +21,8 @@ from PIL import Image, ImageStat
 import processing.scorer as scorer_mod
 from db import get_connection
 from db.schema import init_database
+from db.thumbnails import save_thumbnails, thumbnail_sql
+from tests.conftest import insert_photo
 
 _SCANNED = '2026-01-01 00:00:00'
 _COLS = ('aesthetic_iaa', 'face_quality_iqa', 'liqe_score')
@@ -50,10 +52,7 @@ def db(tmp_path):
 def _insert(db_path, rows):
     with get_connection(db_path, row_factory=False) as conn:
         for row in rows:
-            cols = list(row)
-            conn.execute(
-                f"INSERT INTO photos ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
-                [row[c] for c in cols])
+            insert_photo(conn, row)
         conn.commit()
 
 
@@ -81,7 +80,7 @@ def _state(db_path):
             "ORDER BY photo_path, model").fetchall()
         # Everything the pass must not touch.
         other = conn.execute(
-            "SELECT path, filename, face_count, scanned_at, thumbnail FROM photos ORDER BY path"
+            f"SELECT path, filename, face_count, scanned_at, {thumbnail_sql()} FROM photos ORDER BY path"
         ).fetchall()
     return scores, declines, other
 
@@ -169,7 +168,7 @@ def _mixed_rows():
 def _seed_mixed(db_path):
     _insert(db_path, _mixed_rows())
     _exec(db_path, "INSERT INTO iqa_declined (photo_path, model, scan_fingerprint) "
-                   "SELECT path, 'topiq_nr_face', scanned_at || '|' || length(thumbnail) "
+                   "SELECT path, 'topiq_nr_face', scanned_at || '|' || thumbnail_bytes "
                    "FROM photos WHERE path = '/p0014.jpg'")
     _exec(db_path, "INSERT INTO iqa_declined (photo_path, model, scan_fingerprint) "
                    "VALUES ('/p0015.jpg', 'topiq_nr_face', 'stale')")
@@ -179,11 +178,11 @@ def _oracle(db_path):
     """Expected end state, computed per image in rowid order with no batching."""
     with get_connection(db_path, row_factory=False) as conn:
         rows = conn.execute(
-            "SELECT path, thumbnail, face_count, aesthetic_iaa, face_quality_iqa, liqe_score, "
-            "scanned_at || '|' || length(thumbnail), "
+            f"SELECT path, {thumbnail_sql()}, face_count, aesthetic_iaa, face_quality_iqa, liqe_score, "
+            "scanned_at || '|' || thumbnail_bytes, "
             "EXISTS (SELECT 1 FROM iqa_declined d WHERE d.photo_path = photos.path "
             "AND d.model = 'topiq_nr_face' "
-            "AND d.scan_fingerprint = photos.scanned_at || '|' || length(photos.thumbnail)) "
+            "AND d.scan_fingerprint = photos.scanned_at || '|' || photos.thumbnail_bytes) "
             "FROM photos ORDER BY rowid").fetchall()
         old_declines = conn.execute(
             "SELECT photo_path, model, scan_fingerprint FROM iqa_declined").fetchall()
@@ -265,9 +264,10 @@ def _build_pending_db(path, n):
     blob = buf.getvalue()
     with get_connection(path, row_factory=False) as conn:
         conn.executemany(
-            "INSERT INTO photos (path, filename, thumbnail, face_count, scanned_at) "
-            "VALUES (?, ?, ?, 1, ?)",
-            ((f'/m{i:06d}.jpg', f'm{i}.jpg', blob, _SCANNED) for i in range(n)))
+            "INSERT INTO photos (path, filename, face_count, scanned_at) "
+            "VALUES (?, ?, 1, ?)",
+            ((f'/m{i:06d}.jpg', f'm{i}.jpg', _SCANNED) for i in range(n)))
+        save_thumbnails(conn, ((f'/m{i:06d}.jpg', blob) for i in range(n)))
         conn.commit()
     return len(blob) * n
 
@@ -344,7 +344,7 @@ def _mid_pass(db_path, sql):
 
 @pytest.mark.parametrize("sql", [
     "DELETE FROM photos WHERE path = '/p0004.jpg'",
-    "UPDATE photos SET thumbnail = NULL WHERE path = '/p0004.jpg'",
+    "DELETE FROM photo_thumbnails WHERE photo_path = '/p0004.jpg'",
 ])
 def test_row_gone_before_its_batch_is_dropped_silently(db, sql):
     _insert(db, [_photo(n) for n in range(1, 6)])

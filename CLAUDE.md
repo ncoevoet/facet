@@ -117,6 +117,8 @@ For the extended IQA tier (optional, `scoring_config.json` `iqa_extended`): `qre
 
 For appearance-based per-face eyes/smile (optional, `scoring_config.json` `face_detection.blendshapes`, ON when installed): `mediapipe==0.10.33`. MUST be installed as `pip install mediapipe==0.10.33 --no-deps` then `pip install absl-py flatbuffers matplotlib` — NEVER a plain `pip install mediapipe`, whose bundled `opencv-contrib-python` would double-install the `cv2` namespace against Facet's `opencv-python`. Never raise the pin: newer wheels, on all three OSes, send usage statistics to Google with no opt-out (google-ai-edge/mediapipe#6291). Degrades silently to the landmark-geometry scores when absent. Model bundle `face_landmarker.task` (~3.6 MiB) auto-downloads to `pretrained_models/`. See [docs/FACE_RECOGNITION.md](docs/FACE_RECOGNITION.md).
 
+For subject detection on the CPU (`requirements.cpu.txt`, installed along with every CPU build of PyTorch; x86-64 Windows and Linux, Python 3.11+, never macOS): `openvino` and `openvino-telemetry`, both pinned exactly. `models/saliency_openvino.py` converts BiRefNet once into `pretrained_models/openvino` and falls back to PyTorch with one warning. Two traps when raising the pins: keep `INFERENCE_PRECISION_HINT` at `f32` (OpenVINO's own bf16 moves the scores), and never go below `openvino-telemetry` 2026.5.0, the first release that honours `OPENVINO_TELEMETRY_OPTOUT` (set in `library_telemetry.py`): `import openvino` alone already reports to Google Analytics.
+
 JPEG XL stills use the existing core `imagecodecs` dependency, including in Docker; no extra package is needed. `utils/jpegxl.py` registers a Pillow opener when `imagecodecs.JPEGXL.available`, checking dimensions before decoding. If that codec is unavailable, `.jxl` drops out of `SCANNABLE_IMAGE_EXTENSIONS` but stays in `WATCHABLE_IMAGE_EXTENSIONS`. Native JXL array decoding does not expose embedded ICC profiles or color encoding; only reconstructed JPEGs currently retain ICC color management for generated previews.
 
 External tool: `exiftool` >= 13.28 (command-line, optional — `exifread` fallback handles all RAW formats; 13.23–13.27 corrupt darktable XMP sidecars so Facet refuses to write with them; the Docker image pins 13.69)
@@ -161,7 +163,7 @@ All profiles additionally run: SAMP-Net (composition), InsightFace (faces), supp
 1. `facet.py` scans directories for JPG/JPEG, HEIF/HEIC/HIF, and RAW files (CR2, CR3, NEF, ARW, RAF, RW2, DNG, ORF, SRW, PEF). A `.hif`/`.heic`/`.heif` carrying NCLX `transfer_characteristics = 16` is HDR PQ and is tone-mapped to SDR sRGB by the shared loader; `.HIF` implies neither Canon nor HDR (Sony writes SDR under it), so nothing may gate on the extension
 2. BatchProcessor processes images with continuous GPU batching (no inter-batch gaps)
 3. Each image gets: CLIP/SigLIP embedding + tags, aesthetic scores (TOPIQ + IAA + LIQE), face analysis, technical metrics, composition pattern, subject saliency
-4. Results stored in SQLite with 640x640 thumbnail BLOBs
+4. Results stored in SQLite, the 640x640 thumbnails in their own table (`photo_thumbnails`)
 5. Post-processing groups images into bursts, flags best-of-burst
 6. `viewer.py` serves the API and Angular SPA with filtering by tag, person, camera, score
 
@@ -259,7 +261,7 @@ than a copy. The semantics you cannot read off a column name:
 - **`date_added`** is set on INSERT and only ever filled afterwards (`DATE_ADDED_KEEP_SET` in
   `processing/scorer.py`), so it survives `--force`, unlike `scanned_at`. NULL means the row
   predates the column and no scan has rewritten it since. There is deliberately no upgrade
-  backfill: any UPDATE of a `photos` row rewrites its inline thumbnail, so a one-column backfill
+  backfill: any UPDATE of a `photos` row rewrites its inline embeddings, so a one-column backfill
   rewrites the whole table.
 - **`channel_clip_shadow_pct` / `channel_clip_highlight_pct`** are per-channel clipping
   percentages (worst of R/G/B), `NULL` until `--backfill-clipping` or a rescan derives
@@ -267,20 +269,26 @@ than a copy. The semantics you cannot read off a column name:
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
   luminance bands 0–30/225–255 and feed `exposure_score`.
-- **BLOB columns** (`thumbnail`, `clip_embedding`, `caption_embedding`, `face_embedding`)
+- **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
+  `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
+  triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
+  current. `photos.thumbnail` stays, always NULL, and two triggers refuse a value in it, which is what
+  stops an older Facet from scanning an upgraded library. `upgrade_library` moves the thumbnails of an
+  older library once, under the library lock and in steps it can go on from after a stop: a command
+  runs it when it takes the lock, the viewer in the background, where `api/library_upgrade.py` answers
+  a progress page and 503s until it is done. A command that takes no lock calls `require_moved`.
+- **BLOB columns** (`clip_embedding`, `caption_embedding`, `face_embedding`)
   must be excluded from any bulk scan — the ranker's inference pass and the viewer DB
   export both do this deliberately. `histogram_data` is the one exception: the viewer DB
   export keeps it (unlike the ranker's inference scan, which still excludes it) because
   `/api/photo/histogram` serves it to the viewer's RGB histogram widget.
-- **Library-wide passes read through covering indexes.** `photos` stores the ~46 KB
-  `thumbnail` BLOB inline, so any full-table read of a column stored after it walks ~13
-  overflow pages per row (the burst pass took 483.0 s cold on a 129,737-photo copy
-  at the previous release). `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
+- **Library-wide passes read through covering indexes.** `photos` stores its
+  embeddings inline, so any full-table read reads about 10 KB per photo. `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
   signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
   unscoped lone-frame pass; an album or date scope reads rows) exist for that; their column lists in `db/schema.py` are the contract, and a
-  test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.48.0 for
-  the panorama read that names `length(thumbnail)`). A new library-wide read must be covered
+  test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.41.2 for
+  the panorama read). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a
   671 MB index made every person assignment costlier).
 - **`user_preferences` holds per-user ratings** in multi-user mode; the `photos` rating
@@ -319,7 +327,7 @@ any of these fails there. The response models enforce the same facts server-side
 int-typed because SQLite has no boolean — Pydantic **coerces**, so declaring either
 as what it means rather than what it is silently rewrites the wire.
 
-Lookup and side tables: `photo_tags`, `faces`, `persons`, `albums`, `album_photos`,
+Lookup and side tables: `photo_thumbnails`, `photo_tags`, `faces`, `persons`, `albums`, `album_photos`,
 `album_client_picks`, `photo_scoring_overrides`, `photo_sequence_overrides`,
 `photo_metadata_edits` (database-local per-account review edit clocks and XMP source receipts; scanner receipts are not copied into viewer databases), `photo_manual_tags`, `photo_stacks` and `photo_stack_members` (an account's private manual stacks: one cover and ordered members per stack, never rewritten by a rescan), `stack_suggestion_dismissals` (an account's skipped stack suggestions: one row per member of the skipped group, matched against the group's exact scoped membership so a skip lifts when the group gains or loses a photo; kept with the photo by the delete and path-update triggers, never exported), `immich_stack_links`, `immich_stack_receipts` and `immich_stack_send_claims` (the durable Immich stack pairing and its per-operation write receipts and admission claims), `saved_places` and `recent_places` (a viewer editor's private named pins and last-assigned points), `photo_file_state` (a photo whose file Facet trashed or moved, or that was marked missing: hidden from the default gallery and culling, row kept so its decisions keep training My Taste; a scan that finds the file again clears it), `panorama_run_cache` (derived data, rebuilt by one panorama pass, not
 merged or exported), `embedding_cache_revision` (derived singleton revision row kept current by triggers on `photos`; see NumPy fallback cache), `location_names`, `comparisons`, `learned_scores`, `weight_optimization_runs`,
@@ -425,7 +433,7 @@ only what reading those two will NOT tell you.
   the taste model, but library-wide reads leave it out. A new count, listing or search goes through
   `api.db_helpers.get_on_disk_visibility_clause`, not bare `get_visibility_clause`.
 - **`iqa_declined` rows are valid only while `scan_fingerprint` equals the photo's current
-  `scanned_at || '|' || length(thumbnail)`.** The full-row save is an UPSERT, which never cascades, so
+  `scanned_at || '|' || thumbnail_bytes`.** The full-row save is an UPSERT, which never cascades, so
   a decline row survives a rescan; the rescan rewrites both fingerprint inputs and so silently
   invalidates every decline for that photo. `--refresh-thumbnails` and `--fix-thumbnail-rotation`
   rewrite the thumbnail but not `scanned_at`, so they delete the photo's rows explicitly. Only

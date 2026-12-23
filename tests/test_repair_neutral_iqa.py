@@ -102,7 +102,7 @@ class TestRepair:
         assert _get(db_path, '/r/a.jpg', *_THREE) == (5.0, 5.0, 5.0)
 
     def test_uses_the_column_indexes(self, db_path):
-        """An index seek, not a BLOB-walking table scan (thumbnail/embedding sit inline)."""
+        """An index seek, not a BLOB-walking table scan (the embeddings sit inline)."""
         conn = sqlite3.connect(db_path)
         for col in _THREE:
             plan = " ".join(r[3] for r in conn.execute(

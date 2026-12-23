@@ -1,17 +1,33 @@
 """Switch off the usage statistics of the libraries Facet runs.
 
 Importing this module sets the environment variables, so it has to come before
-``huggingface_hub`` and ``onnxruntime`` are imported: each reads its own only
-once. An operator's own value is kept. Stdlib only, so it costs nothing to import.
+``huggingface_hub``, ``onnxruntime`` and ``openvino`` are imported: each reads its own only
+once. An operator's own value is kept only when it clearly allows the statistics. Stdlib only, so
+it costs nothing to import.
 """
 
 import logging
 import os
 
+# The opposites of the words both libraries take for an opt-out (1, true, yes, on, in any case).
+# Neither lists words for "off": they send with every other value, even "disabled" or an empty one.
+ALLOWED = ("0", "false", "no", "off")
+
+
+def _opt_out(variable, *allowed):
+    """Set ``variable`` to 1, whatever it holds, unless that is one of ``allowed``."""
+    if os.environ.get(variable, "").lower() not in allowed:
+        os.environ[variable] = "1"
+
+
 # Hugging Face libraries (huggingface_hub, transformers).
-os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+_opt_out("HF_HUB_DISABLE_TELEMETRY", *ALLOWED)
 # ONNX Runtime's uploader on Linux and macOS (official builds, 1.29 and later).
-os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+_opt_out("ORT_DISABLE_TELEMETRY", *ALLOWED)
+# OpenVINO reports every import and model conversion to Google Analytics through its
+# openvino-telemetry package, which reads this since 2026.5.0 (models/saliency_openvino.py
+# refuses an older one). It reads no words: only "1" is an opt-out.
+_opt_out("OPENVINO_TELEMETRY_OPTOUT", "0")
 
 logger = logging.getLogger("facet.library_telemetry")
 

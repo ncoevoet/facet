@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from db.schema import init_database  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FACET_SCRIPT = str(_REPO_ROOT / "facet.py")
@@ -87,9 +88,7 @@ def _seed_db(db_path, rows):
     init_database(db_path)
     conn = sqlite3.connect(db_path)
     for path, text in rows:
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-            (path, path.rsplit("/", 1)[-1], _render(text)))
+        insert_photo(conn, {"path": path, "filename": path.rsplit("/", 1)[-1], "thumbnail": _render(text)})
     conn.commit()
     conn.close()
 
@@ -227,8 +226,7 @@ def test_rerunning_detect_text_skips_already_evaluated_photos(tmp_path):
     conn = sqlite3.connect(db_path)
     conn.execute("UPDATE photos SET ocr_text = 'SENTINEL MARKER' "
                  "WHERE path = '/photos/sign.jpg'")
-    conn.execute("INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-                 ("/photos/new.jpg", "new.jpg", _render(SHOP_TEXT)))
+    insert_photo(conn, {"path": "/photos/new.jpg", "filename": "new.jpg", "thumbnail": _render(SHOP_TEXT)})
     conn.commit()
     conn.close()
 
@@ -258,8 +256,7 @@ def test_full_resolution_reads_the_original_instead_of_the_thumbnail(tmp_path):
     blank = io.BytesIO()
     Image.new("RGB", (640, 427), "white").save(blank, "JPEG", quality=80)
     conn = sqlite3.connect(db_path)
-    conn.execute("INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-                 (str(original), "plate.jpg", blank.getvalue()))
+    insert_photo(conn, {"path": str(original), "filename": "plate.jpg", "thumbnail": blank.getvalue()})
     conn.commit()
     conn.close()
 

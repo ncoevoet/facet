@@ -219,7 +219,7 @@ def _lone_in_burst_sql(conn, logical, user_id, album_id, date_from, date_to, exc
     confirm is ever freed.
 
     Physically the pass reads idx_burst_members alone: every flag it tests is
-    stored after the inline thumbnail. Visibility is not applied to the counted
+    stored after the inline embeddings. Visibility is not applied to the counted
     frames: in multi-user mode it is a path test, a row read per burst frame.
     Counting a frame the caller cannot see can only keep its mate in the burst,
     never offer it twice. A logical source counts its photos, a RAW+JPEG pair

@@ -45,6 +45,11 @@ updates:
       # Held below the limit explained in requirements.txt; raising it is a verified upgrade.
       - dependency-name: "torch"
       - dependency-name: "torchvision"
+      # Subject scores and memory were measured with these exact pins (requirements.cpu.txt and
+      # the cpu extra), and a new version converts the model again in every CPU install. They
+      # move by hand, after comparing the scores with PyTorch's on real photos.
+      - dependency-name: "openvino"
+      - dependency-name: "openvino-telemetry"
       # Majors are a deliberate, verified upgrade — never auto-propose them.
       - dependency-name: "*"
         update-types:

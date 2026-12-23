@@ -13,7 +13,8 @@ import pytest
 import database
 import db.maintenance as maintenance
 from db.schema import init_database
-from tests.conftest import symlink_or_skip
+from db.thumbnails import thumbnail_sql
+from tests.conftest import insert_photo, symlink_or_skip
 
 _PHOTOS = 200
 _BLOB = 20_000
@@ -26,16 +27,15 @@ def library(tmp_path):
     path = str(folder / 'library.db')
     init_database(path)
     with closing(sqlite3.connect(path)) as conn, conn:
-        conn.executemany(
-            'INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)',
-            [(f'/p/{i}.jpg', f'{i}.jpg', os.urandom(_BLOB)) for i in range(_PHOTOS)])
+        for i in range(_PHOTOS):
+            insert_photo(conn, {'path': f'/p/{i}.jpg', 'filename': f'{i}.jpg', 'thumbnail': os.urandom(_BLOB)})
     return path
 
 
 def _snapshot(path):
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
-        return conn.execute('SELECT path, thumbnail FROM photos ORDER BY path').fetchall()
+        return conn.execute(f'SELECT path, {thumbnail_sql()} FROM photos ORDER BY path').fetchall()
 
 
 def _temp_folders(folder):
@@ -140,6 +140,7 @@ def test_vacuum_refuses_without_room_for_two_copies(library, monkeypatch):
 
 def test_vacuum_space_check_ignores_free_pages(library, monkeypatch):
     with closing(sqlite3.connect(library)) as conn, conn:
+        conn.execute('PRAGMA foreign_keys = ON')
         conn.execute("DELETE FROM photos WHERE path != '/p/0.jpg'")
     size = os.path.getsize(library)
     monkeypatch.setattr(maintenance.shutil, 'disk_usage',

@@ -16,6 +16,7 @@ from api.routers.albums import _fetch_album_photos
 from api.routers.comparison import _serve_original
 from api.routers.thumbnails import _image_response, _thumbnail_response
 from api.path_validation import resolve_photo_disk_path
+from db.thumbnails import thumbnail_sql
 
 router = APIRouter()
 _PRIVATE = {'Cache-Control': 'private, no-store'}
@@ -76,7 +77,7 @@ async def _member(album_id: int, token: str, asset_id: str):
         if not result['photos']:
             raise _not_found()
         cursor = await conn.execute(
-            'SELECT path, thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ?',
+            f'SELECT path, {thumbnail_sql()} AS thumbnail, sequence_kind, preview_revision FROM photos WHERE path = ?',
             [path],
         )
         row = await cursor.fetchone()

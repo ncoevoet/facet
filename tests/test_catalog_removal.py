@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import contextmanager
 from unittest import mock
 
+from db.thumbnails import save_thumbnails
+from tests.conftest import insert_photo
 from tests.test_cull import _db, _remaining_paths
 
 
@@ -23,7 +25,7 @@ def test_catalog_removal_erases_stored_previews_even_with_deleted_folder(edition
     keep = str(tmp_path / 'keep.jpg')
     db = _db(tmp_path, [(path, 1), (keep, 0)])
     with _connection(db) as conn:
-        conn.execute('UPDATE photos SET thumbnail = ? WHERE path = ?', (b'private-preview', path))
+        save_thumbnails(conn, [(path, b'private-preview')])
         conn.execute('INSERT INTO photo_tags(photo_path, tag) VALUES (?, ?)', (path, 'private'))
         conn.commit()
     from api.routers import thumbnails
@@ -106,8 +108,9 @@ def test_sequence_siblings_resolve_all_groups_in_one_query(tmp_path):
         ('other', 0, {'sequence_kind': 'bracket', 'sequence_group_id': 2}),
     ])
     with _connection(db) as conn:
-        conn.executemany('INSERT INTO photos(path,filename,sequence_kind,sequence_group_id,thumbnail) VALUES (?,?,?,?,?)',
-                         [(f'unrelated-{i}', f'{i}.jpg', 'bracket', 100 + i, b'inline-thumbnail') for i in range(1000)])
+        for i in range(1000):
+            insert_photo(conn, {'path': f'unrelated-{i}', 'filename': f'{i}.jpg', 'sequence_kind': 'bracket',
+                                'sequence_group_id': 100 + i, 'thumbnail': b'inline-thumbnail'})
         conn.execute('ANALYZE')
         statements = []
         conn.set_trace_callback(statements.append)

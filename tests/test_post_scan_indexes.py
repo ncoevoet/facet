@@ -3,8 +3,7 @@
 Pinned here:
 
 * the exact column list of ``idx_post_scan`` and ``idx_date_asc_cover`` (read back with
-  ``PRAGMA index_xinfo``: the ``length(thumbnail)`` expression column reports ``name=None``),
-  that the viewer's narrower ``idx_gallery_date_asc`` is gone, and that ``panorama_run_cache``
+  ``PRAGMA index_xinfo``), that the viewer's narrower ``idx_gallery_date_asc`` is gone, and that ``panorama_run_cache``
   has its four columns;
 * the build: a library that holds rows, lacks the two indexes and still carries the narrow one
   gets them and loses it, one INFO line per built index, a ``sqlite_stat1`` row for each (the
@@ -39,21 +38,17 @@ from db.schema import init_database
 # * burst read, duplicate read, `_load_photos`: COVERING on every version tested, 3.31.1 through
 #   3.51.0 (a full covering scan on 3.31 to 3.34, a covering seek from 3.35).
 MIN_COVERING_SQLITE = (3, 31, 1)
-# * a read that names the `length(thumbnail)` expression (the panorama run signature):
-#   `SEARCH ... USING INDEX idx_date_asc_cover` (NOT covering: one table-row lookup per row) on
-#   3.41.2 to 3.47.2 and a table SCAN below, COVERING from 3.48.0. The same read WITHOUT the
-#   expression is covering from 3.41.2 (a table SCAN on 3.37.2 and below). 3.48.0 is the first
-#   version tested that covers it and 3.47.2 the last that does not.
+# * the panorama candidate read: COVERING from 3.41.2, a table SCAN on 3.37.2 and below.
 # Plan tests of the later steps skip below the constant that applies to their SQL, with a stated
 # reason, instead of failing: on an older SQLite the indexes cost writes, give no read gain, and
 # leave every result unchanged.
-MIN_COVERING_SQLITE_EXPRESSION = (3, 48, 0)
+MIN_COVERING_SQLITE_PANORAMA = (3, 41, 2)
 
 _V = ("is_blink", "is_burst_lead", "burst_group_id", "is_sequence_lead", "is_duplicate_lead",
       "duplicate_group_id", "sequence_kind", "sequence_ev_offset", "is_rejected")
 
 # Written out in full on purpose: a test that built these from the code's tuples could not
-# catch a drift. ``None`` is the expression column (N3).
+# catch a drift.
 IDX_POST_SCAN = [
     "phash", "date_taken", "aggregate", "face_count", "eyes_open_score", "expression_score",
     "tech_sharpness", "is_burst_lead", "burst_group_id", "duplicate_group_id",
@@ -62,7 +57,7 @@ IDX_POST_SCAN = [
 IDX_DATE_ASC_COVER = [
     "date_taken", "path", *_V, "junk_kind", "camera_model", "focal_length", "f_stop",
     "shutter_speed", "iso", "phash", "shadow_clipped", "highlight_clipped", "scanned_at",
-    "render_version", None,
+    "render_version", "thumbnail_bytes",
 ]
 POST_SCAN = {"idx_post_scan": IDX_POST_SCAN, "idx_date_asc_cover": IDX_DATE_ASC_COVER}
 
@@ -164,15 +159,6 @@ def test_a_fresh_database_has_exactly_the_specified_indexes_and_table(tmp_path):
         pk = {r[1] for r in conn.execute("PRAGMA table_info(panorama_run_cache)") if r[5]}
     assert cols == ["signature", "fingerprint", "segments", "measured_at"]
     assert pk == {"signature"}
-
-
-def test_the_expression_column_is_length_of_the_thumbnail(tmp_path):
-    db_path = str(tmp_path / "expr.db")
-    init_database(db_path)
-    with sqlite3.connect(db_path) as conn:
-        sql, = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE name = 'idx_date_asc_cover'").fetchone()
-    assert sql.rstrip().endswith("length(thumbnail))")
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +400,7 @@ def analyzed_library(tmp_path):
     _populate(db_path, rows=300)
     with sqlite3.connect(db_path) as conn:
         conn.execute("UPDATE photos SET focal_length = 24 + (rowid % 4) * 10, "
-                     "thumbnail = zeroblob(2500)")
+                     "clip_embedding = zeroblob(2500)")
         conn.execute("ANALYZE photos")
         conn.commit()
     return db_path
@@ -437,7 +423,7 @@ def test_every_idx_post_scan_column_is_read_from_the_index_and_one_more_is_not(a
     sqlite3.sqlite_version_info < MIN_COVERING_SQLITE,
     reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
 def test_date_ordered_read_of_the_cover_columns_needs_no_sort_and_no_table(analyzed_library):
-    cols = ", ".join(c for c in IDX_DATE_ASC_COVER if c is not None)
+    cols = ", ".join(IDX_DATE_ASC_COVER)
     sql = f"SELECT {cols} FROM photos WHERE date_taken IS NOT NULL ORDER BY date_taken, path"
     plan = _plan(analyzed_library, sql)
     assert _covered_by(plan, "idx_date_asc_cover"), plan
@@ -447,17 +433,15 @@ def test_date_ordered_read_of_the_cover_columns_needs_no_sort_and_no_table(analy
 
 
 @pytest.mark.skipif(
-    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE_EXPRESSION,
-    reason=(f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE_EXPRESSION}: "
-            "the planner does not treat the length(thumbnail) index term as covering "
-            "(measured: SEARCH USING INDEX, a table lookup per row, from 3.41.2 to 3.47.2)"))
-def test_the_thumbnail_length_expression_is_covered(analyzed_library):
+    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE_PANORAMA,
+    reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE_PANORAMA}")
+def test_the_thumbnail_size_is_covered(analyzed_library):
     sql = ("SELECT path, date_taken, camera_model, focal_length, scanned_at, render_version, "
-           "length(thumbnail) AS thumbnail_bytes FROM photos "
+           "thumbnail_bytes FROM photos "
            "WHERE date_taken IS NOT NULL AND focal_length IS NOT NULL")
     plan = _plan(analyzed_library, sql)
     assert _covered_by(plan, "idx_date_asc_cover"), plan
-    without = _plan(analyzed_library, sql.replace("length(thumbnail)", "length(filename)"))
+    without = _plan(analyzed_library, sql.replace("thumbnail_bytes", "length(filename)"))
     assert not _covered_by(without, "idx_date_asc_cover"), without
 
 
@@ -465,7 +449,7 @@ def test_the_thumbnail_length_expression_is_covered(analyzed_library):
     sqlite3.sqlite_version_info < MIN_COVERING_SQLITE,
     reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
 def test_the_lookalike_pair_reads_seek_indexes_instead_of_the_thumbnail_row(analyzed_library):
-    # These columns sit after the thumbnail BLOB: read through the table they walk the overflow pages.
+    # These columns sit after the embedding: read through the table they walk the overflow pages.
     from api.lookalike_pairs import _REVIEWED_SQL, pair_columns_sql
     plan = _plan(analyzed_library, pair_columns_sql(3).replace('?', 'NULL'))
     assert any("SEARCH photos USING COVERING INDEX idx_date_asc_cover" in line for line in plan), plan
@@ -478,7 +462,7 @@ def test_the_lookalike_pair_reads_seek_indexes_instead_of_the_thumbnail_row(anal
     reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
 def test_the_burst_frame_passes_read_idx_burst_members_alone(analyzed_library, monkeypatch):
     """The burst feed's count and the similar feed's lone-frame pass both group every burst frame;
-    the flags they test sit after the thumbnail, so neither may read a photo row."""
+    the flags they test sit after the embedding, so neither may read a photo row."""
     from api import config
     from api.routers.burst_culling import _count_unreviewed_burst_groups
     from api.similarity_groups import _lone_in_burst_sql

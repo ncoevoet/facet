@@ -22,6 +22,8 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import CurrentUser, get_optional_user
+from db.schema import init_database
+from tests.conftest import insert_photo
 
 _HELPERS = "api.db_helpers"
 _ROUTER = "api.routers.thumbnails"
@@ -57,31 +59,19 @@ def _expect_image(resp, expected: bytes, what: str) -> None:
     assert resp.content == expected, f"{what}: served another row's bytes"
 
 
-_SCHEMA = """
-    CREATE TABLE photos (path TEXT PRIMARY KEY, thumbnail BLOB, sequence_kind TEXT,
-                         preview_revision TEXT, image_width INTEGER, image_height INTEGER);
-    CREATE TABLE persons (id INTEGER PRIMARY KEY, face_thumbnail BLOB,
-                          representative_face_id INTEGER);
-    CREATE TABLE faces (id INTEGER PRIMARY KEY, photo_path TEXT, person_id INTEGER,
-                        face_thumbnail BLOB, bbox_x1 REAL, bbox_y1 REAL,
-                        bbox_x2 REAL, bbox_y2 REAL, confidence REAL,
-                        manual_width INTEGER, manual_height INTEGER);
-"""
-
-
 @pytest.fixture()
 def db_path(tmp_path):
     path = str(tmp_path / "thumbs.db")
+    init_database(path)
     conn = sqlite3.connect(path)
-    conn.executescript(_SCHEMA)
-    conn.executemany("INSERT INTO photos (path, thumbnail) VALUES (?, ?)",
-                     [(ALICE_PHOTO, ALICE_THUMB), (BOB_PHOTO, BOB_THUMB)])
+    for photo_path, thumbnail in ((ALICE_PHOTO, ALICE_THUMB), (BOB_PHOTO, BOB_THUMB)):
+        insert_photo(conn, {"path": photo_path, "filename": photo_path.rsplit("/", 1)[-1], "thumbnail": thumbnail})
     conn.executemany(
-        "INSERT INTO faces (id,photo_path,person_id,face_thumbnail,bbox_x1,bbox_y1,bbox_x2,bbox_y2) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO faces (id,photo_path,face_index,embedding,person_id,face_thumbnail,bbox_x1,bbox_y1,bbox_x2,bbox_y2) VALUES (?, ?, 0, x'00', ?, ?, ?, ?, ?, ?)",
         [(1, ALICE_PHOTO, 1, ALICE_FACE, 0, 0, 10, 10),
          (2, BOB_PHOTO, 2, BOB_FACE, 0, 0, 10, 10)],
     )
-    conn.executemany("INSERT INTO persons VALUES (?, ?, ?)",
+    conn.executemany("INSERT INTO persons (id, face_thumbnail, representative_face_id) VALUES (?, ?, ?)",
                      [(1, ALICE_PERSON, 1), (2, BOB_PERSON, 2)])
     conn.commit()
     conn.close()

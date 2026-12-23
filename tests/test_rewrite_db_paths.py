@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from db.schema import init_database
+from db.thumbnails import get_thumbnail, save_thumbnails
 
 SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'rewrite_db_paths.py'
 SRC = '/data/photos'
@@ -30,6 +31,7 @@ def library(tmp_path):
             ('/data/photos-old/c.jpg', 'c.jpg'),  # shares the prefix text, not the folder
             ('/elsewhere/d.jpg', 'd.jpg'),
         ])
+        save_thumbnails(conn, [('/data/photos/b.jpg', b'thumbnail of b')])
         conn.execute("INSERT INTO faces (photo_path, face_index, embedding) VALUES (?, 0, x'00')",
                      ('/data/photos/2024/trip/a.jpg',))
         album = conn.execute(
@@ -59,6 +61,8 @@ def test_rewrites_every_path_column_under_the_prefix_only(library):
     assert _paths(library, 'SELECT photo_path FROM faces') == [r'\\NAS\Photos\2024\trip\a.jpg']
     assert _paths(library, 'SELECT photo_path FROM album_photos') == [r'\\NAS\Photos\2024\trip\a.jpg']
     assert _paths(library, 'SELECT cover_photo_path FROM albums') == [r'\\NAS\Photos\b.jpg']
+    with sqlite3.connect(library) as conn:
+        assert get_thumbnail(conn, r'\\NAS\Photos\b.jpg') == b'thumbnail of b'
     assert 'integrity: ok' in out
     assert '| foreign keys: 0 violations' in out
     assert out.rstrip().endswith('photos left on old prefix: 0')

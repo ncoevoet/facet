@@ -698,7 +698,7 @@ class TestImage:
 
         mock_conn = mock.MagicMock()
         photo_row = {"path": "/library/photo.cr2", "sequence_kind": None, "preview_revision": None}
-        thumbnail_row = {"thumbnail": jpeg_bytes}
+        thumbnail_row = (jpeg_bytes,)
         mock_conn.execute.side_effect = [
             mock.Mock(fetchone=mock.Mock(return_value=photo_row)),
             mock.Mock(fetchone=mock.Mock(return_value=thumbnail_row)),

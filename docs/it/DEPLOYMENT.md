@@ -546,8 +546,9 @@ lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpost
 
 - **Versioni fissate.** L'immagine si compila da `requirements.lock.txt`, un `pip freeze` di un
   container validato senza `torch`/`torchvision` e `nvidia-*` (li fornisce la base CUDA).
-  Anche `kornia`, richiesto da BiRefNet, è fissato lì. Rigenera dopo un aggiornamento
-  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  Anche `kornia`, richiesto da BiRefNet, è fissato lì; l'immagine CPU aggiunge le due versioni di OpenVINO di
+  `requirements.cpu.txt`. Rigenera dopo un aggiornamento
+  intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
 - **Clustering dei volti su GPU incluso.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permette ai profili GPU
   di eseguire il clustering sulla GPU (`face_clustering.use_gpu="auto"`). `legacy` e gli host senza CUDA
   eseguono il clustering su CPU.
@@ -688,6 +689,30 @@ inutilizzabile).
 > avviso ma non può impedirlo: esegui i lavori sulla libreria da una macchina alla volta. NFS tra
 > client Linux va bene.
 
+### Aggiornamento dalla 1.33 o precedente
+
+Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione o
+`python database.py` che apre un database più vecchio le sposta, una volta sola. Per 127.000 foto
+(15 GB) ci sono voluti 2 min 15 s su un SSD; un disco rigido o un'unità di rete richiedono più tempo.
+
+1. **Ferma tutti i viewer e le scansioni** che usano il database, su ogni macchina.
+2. **Copia il database.** Un Facet precedente non può più scansionare una libreria aggiornata e la mostra
+   senza miniature: per tornare indietro serve quella copia.
+3. Esegui `python database.py`, oppure avvia il nuovo viewer.
+
+- **Spazio su disco:** accanto al database devono essere liberi 30 KB per foto più 256 MB. Con meno,
+  non viene spostata alcuna miniatura e il log indica quanto serve.
+- **Nel frattempo** il viewer mostra una pagina di avanzamento e non risponde ad altro. `/health` riporta
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
+  `progress` in percentuale).
+- **Interrotto?** Il prossimo avvio riprende da lì.
+- **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
+  come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
+  aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:
+  copia prima il database.
+- **I database esportati per il viewer** si aggiornano allo stesso modo, dal proprio viewer o con
+  `python database.py --db <file>`. Fino ad allora un `--export-viewer-db` incrementale li rifiuta.
+
 ### Avvio del viewer e indici della galleria
 
 Il primo avvio dopo un aggiornamento dalla 1.20 costruisce gli indici della galleria mancanti
@@ -713,9 +738,7 @@ Se invece li costruisce il viewer:
 - Con `--workers N`, un worker costruisce e gli altri servono.
 - In Docker, il `start_period` di 30 s dell'healthcheck non richiede modifiche: `/health` risponde durante la costruzione.
 
-Su SQLite precedente alla 3.48.0 (l'immagine CPU include la 3.46.1), il rilevamento dei panorami non può leggere
-dal solo nuovo indice; la sua velocità lì non è stata misurata. Su un SQLite diverso dalla 3.51,
-le foto con timestamp identici possono essere raggruppate in modo diverso al primo passaggio delle raffiche dopo
+Su un SQLite diverso dalla 3.51, le foto con timestamp identici possono essere raggruppate in modo diverso al primo passaggio delle raffiche dopo
 l'aggiornamento (vedi il CHANGELOG).
 
 > **Attenzione:** copia o sostituisci il database solo dopo aver fermato il viewer. Mentre gira,
