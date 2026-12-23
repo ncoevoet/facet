@@ -24,6 +24,7 @@ from typing import Optional, Any
 from PIL import Image
 
 from models.transformers_iqa import TransformersIQAScorer
+from utils.photo_pixels import PhotoPixels, as_pil
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.deqa")
@@ -242,8 +243,8 @@ class DeQAScorer(TransformersIQAScorer):
             logger.warning("DeQA-Score prediction failed: %s", e)
             return None
 
-    def score_image(self, image: Image.Image) -> Optional[float]:
-        """Score a single PIL image, normalized to 0-10.
+    def score_image(self, image: PhotoPixels | Image.Image) -> Optional[float]:
+        """Score a single photo (``PhotoPixels`` or PIL image), normalized to 0-10.
 
         Returns ``None`` if the underlying prediction failed (the column is
         then left NULL); a successful prediction is normalized to 0-10.
@@ -251,13 +252,13 @@ class DeQAScorer(TransformersIQAScorer):
         if not self._loaded:
             self.load()
 
-        raw = self._predict_mos(image)
+        raw = self._predict_mos(as_pil(image))
         if raw is None:
             return None
         return self._normalize_score(raw)
 
-    def score_batch(self, images: list[Image.Image]) -> list[Optional[float]]:
-        """Score a list of PIL images, each normalized to 0-10.
+    def score_batch(self, images: list[PhotoPixels | Image.Image]) -> list[Optional[float]]:
+        """Score a list of photos (``PhotoPixels`` or PIL images), each normalized to 0-10.
 
         DeQA-Score is a VLM with no meaningful tensor batching, so this simply
         loops :meth:`score_image`. A per-image failure yields ``None`` (the

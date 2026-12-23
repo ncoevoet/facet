@@ -908,7 +908,7 @@ def _reinsert_faces(dest_conn, face_insert_cols, face_resync_paths, batch_size):
         )
 
 
-def _downsized_jpeg(jpeg, thumbnail_size):
+def downsized_jpeg(jpeg, thumbnail_size):
     """``jpeg`` at ``thumbnail_size``, or None when it is no larger. Raises OSError or ValueError."""
     from PIL import Image
 
@@ -925,13 +925,13 @@ def _downsized_or_error(jpeg, thumbnail_size):
     # An unreadable picture comes back as a value: pool.map stops at the first
     # exception and would lose the rest of the batch.
     try:
-        return _downsized_jpeg(jpeg, thumbnail_size)
+        return downsized_jpeg(jpeg, thumbnail_size)
     except (OSError, ValueError) as ex:
         return ex
 
 
 def _downsize_batch(pool, jpegs, thumbnail_size):
-    """``_downsized_jpeg`` of each picture, in order; its OSError or ValueError in place of a failed one."""
+    """``downsized_jpeg`` of each picture, in order; its OSError or ValueError in place of a failed one."""
     return pool.map(partial(_downsized_or_error, thumbnail_size=thumbnail_size), jpegs)
 
 

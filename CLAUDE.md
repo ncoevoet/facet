@@ -109,7 +109,7 @@ destructive endpoint's guard removed.
 
 Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
 
-For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA)
+For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
 For vector search (optional): `sqlite-vec>=0.1.6` (enables KNN search in SQLite, replaces in-memory NumPy cache)
 
@@ -288,7 +288,8 @@ than a copy. The semantics you cannot read off a column name:
   embeddings inline, so any full-table read reads about 10 KB per photo. `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
   signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
-  unscoped lone-frame pass; an album or date scope reads rows) exist for that; their column lists in `db/schema.py` are the contract, and a
+  unscoped lone-frame pass; an album or date scope reads rows) and `idx_file_size` (the size check of every
+  scan) exist for that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.41.2 for
   the panorama read). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a
@@ -387,7 +388,7 @@ Two approaches: `--recompute-composition-cpu` (rule-based, fast) and `--recomput
 
 **Database tables:** `faces` (embeddings, thumbnails, bbox) and `persons` (clusters, centroids, names).
 
-**Clustering modes:** `--cluster-faces-incremental` (preserves existing persons) vs `--cluster-faces-force` (full re-cluster). Optional GPU via cuML.
+**Clustering modes:** `--cluster-faces-incremental` (preserves existing persons) vs `--cluster-faces-force` (full re-cluster). `clustering_algorithm: "best"` runs `faces/blocked_hdbscan.py` on the CPU, which must give exactly the labels of the `hdbscan` package. A self-installed cuML runs on the GPU instead, with other groups.
 
 See [docs/FACE_RECOGNITION.md](docs/FACE_RECOGNITION.md) for the complete workflow, thumbnail storage, blink detection, and viewer integration.
 
@@ -435,6 +436,18 @@ only what reading those two will NOT tell you.
   review writer is covered without extra code. What the trigger cannot know is the source:
   a sidecar import must call `record_sidecar_receipt` after its write, or the change reads
   as a local edit and later sidecar imports treat it as newer than the file.
+- **`photos.file_size` is what tells a scan that a file was edited or replaced** (`processing/edited_photos.py`).
+  The scan drops the check for all files when a drive takes too long to tell the sizes (`SIZE_SECONDS_PER_FILE`).
+  A file of another size is compared with its stored thumbnail: the same picture (a metadata write) only gets its
+  size stored, another one is scored again. So a new writer must not store the size of a file whose picture was not
+  scored. One that stores the new thumbnail of such a file, like `POST /api/photos/refresh` and `--refresh-thumbnails`,
+  asks `same_picture` first and stores `file_size = 0`, which tells the next scan to score it; `phash` stays, or the burst pass would leave the
+  photo in a renumbered group. A new column derived from the
+  picture that a rescan does not write belongs in `_FORGET_SQL`. Which photos a scan scores has no part in
+  how names return to new faces: each caller of `replace_photo_faces` (full save, face pass, forced extraction) asks
+  `shows_another_picture` before the row is overwritten, and names go back by face embedding instead of by box if so.
+  A full save whose face pass failed keeps the faces of the old picture beside the new size and thumbnail, so it clears
+  their boxes (`forget_face_places`): a detected face without a box is always compared by embedding.
 - **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
   the taste model, but library-wide reads leave it out. A new count, listing or search goes through
   `api.db_helpers.get_on_disk_visibility_clause`, not bare `get_visibility_clause`.
@@ -539,6 +552,12 @@ only what reading those two will NOT tell you.
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)
   abort the whole viewer inside Metal with no Python traceback. Take a model's own lock first and
   this one second; on CUDA and CPU it is a no-op.
+- **Every model the viewer loads or runs with torch, on any device, does so inside `model_load()` or
+  `model_run()`** (`api/model_cache.py`), taken after `accelerator_lock`. While transformers builds a
+  model it changes the default number type, `torch.linspace` and `tie_weights` for the whole process: a
+  model loading or computing at that moment gives garbled captions and wrong masks, and two overlapping
+  loads leave the change in place until the viewer stops. Nothing inside `model_run()` may load a model
+  (the overlay leaves it when OpenVINO fails, and then loads PyTorch) or take one of these locks.
 - **A cached viewer model is loaded and run inside its `IdleModel.use()`** (`api/model_cache.py`).
   A timer (`performance.viewer_model_idle_minutes`) and every scan started from the viewer drop the
   models nobody is using, so code that keeps a model past its `use()` block keeps its memory too, and

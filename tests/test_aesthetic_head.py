@@ -209,7 +209,7 @@ class TestMultiPassFeedsNormalizedFeatures:
             'preprocess': lambda img: torch.zeros(3, 2, 2),
             'backend': 'open_clip',
         }
-        images = {'a.jpg': {'pil': object()}, 'b.jpg': {'pil': object()}}
+        images = {'a.jpg': {'pixels': object()}, 'b.jpg': {'pixels': object()}}
         results = {'a.jpg': {}, 'b.jpg': {}}
 
         proc._pass_clip(model_dict, images, results)

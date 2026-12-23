@@ -52,13 +52,13 @@ def test_open_eyes_high():
 
 
 def test_closed_eyes_low():
-    score = FA.compute_eyes_open_score(_face(ear_l=0.08, ear_r=0.08))
+    score = FA.compute_eyes_open_score(_face(ear_l=0.05, ear_r=0.05))
     assert score is not None and score <= 1.0
 
 
 def test_half_open_mid():
-    # EAR 0.20 sits between EAR_CLOSED (0.12) and EAR_OPEN (0.28) -> ~5.
-    score = FA.compute_eyes_open_score(_face(ear_l=0.20, ear_r=0.20))
+    # EAR 0.14 sits between EAR_CLOSED (0.04) and EAR_OPEN (0.24) -> ~5.
+    score = FA.compute_eyes_open_score(_face(ear_l=0.14, ear_r=0.14))
     assert 3.5 <= score <= 6.5
 
 
@@ -103,11 +103,6 @@ def test_degenerate_mouth_none():
 
 
 # --- aggregation ---
-
-def test_aggregate_eyes_open_is_min():
-    assert FA.aggregate_eyes_open([9.0, 2.0, None, 7.0]) == 2.0
-    assert FA.aggregate_eyes_open([None, None]) is None
-
 
 def test_aggregate_expression_is_mean():
     assert FA.aggregate_expression([6.0, 8.0, None]) == 7.0

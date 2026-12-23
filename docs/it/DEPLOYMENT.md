@@ -338,8 +338,8 @@ un'immagine `arm64`. Su un NAS ARM o un Raspberry Pi, compila in locale con
 
 **Prevedi il disco:** l'immagine più i modelli che ogni profilo scarica al primo avvio.
 
-- Immagini, decompresse: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~13,1 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~13,8 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
+- Immagini, decompresse: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7,4 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,1 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
   `docker pull` trasferisce meno, compresso.
 - Modelli: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Dimensioni dei download](INSTALLATION.md#dimensioni-dei-download)).
@@ -348,7 +348,7 @@ un'immagine `arm64`. Su un NAS ARM o un Raspberry Pi, compila in locale con
 **Tag con versione.** `:latest`, `:latest-cuda` e `:latest-cuda-legacy` si spostano a ogni
 release. Fissa una versione (`:1.7.2`, `:1.7`, `:1.7.2-cuda`, `:1.7.2-cuda-legacy`, …) su un NAS
 che non vuoi veder cambiare sotto i piedi. Le varianti si compilano da un solo `Dockerfile` tramite gli
-argomenti di build `BASE_IMAGE`, `STRIP_TORCH`, `INSTALL_CUML` e `REQUIREMENTS_LOCK`, impostati in
+argomenti di build `BASE_IMAGE`, `STRIP_TORCH` e `REQUIREMENTS_LOCK`, impostati in
 `.github/workflows/docker-publish.yml`. Un'esecuzione manuale `workflow_dispatch` di quel workflow
 ripubblica `latest` / `latest-cuda` / `latest-cuda-legacy` da `master` senza una release.
 
@@ -556,9 +556,8 @@ docker compose -f docker-compose.yml -f docker-compose.16gb.yml up -d   # o il f
 curl -s localhost:5000/health          # -> ok
 ```
 
-Aggiungi `--build` per compilare dal checkout invece di scaricare. I profili GPU
-(`8gb`/`12gb`/`16gb`/`24gb`) eseguono il clustering dei volti sulla GPU tramite RAPIDS cuML incluso; `legacy`
-lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpostali con
+Aggiungi `--build` per compilare dal checkout invece di scaricare. Tutti i profili
+raggruppano i volti sul processore. Il primo avvio scarica i modelli nei volumi con nome; reimpostali con
 `docker compose down -v`.
 
 ### Immagine riproducibile e autonoma
@@ -569,9 +568,9 @@ lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpost
   Anche `kornia`, richiesto da BiRefNet, è fissato lì; l'immagine CPU aggiunge le due versioni di OpenVINO di
   `requirements.cpu.txt`. Rigenera dopo un aggiornamento
   intenzionale: `docker compose ... exec facet pip freeze --all | grep -ivEf build-tools/docker-lock-excludes.txt > requirements.lock.txt`.
-- **Clustering dei volti su GPU incluso.** RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permette ai profili GPU
-  di eseguire il clustering sulla GPU (`face_clustering.use_gpu="auto"`). `legacy` e gli host senza CUDA
-  eseguono il clustering su CPU.
+- **I volti vengono raggruppati sul processore.** 145.791 volti hanno richiesto circa 8 minuti su un
+  processore desktop a 6 core (Ryzen 5 7600X). Nessuna immagine contiene RAPIDS cuML; per raggruppare sulla GPU serve
+  [una tua installazione conda](INSTALLATION.md#clustering-dei-volti-su-gpu-con-rapids-cuml).
 - **Nessun accoppiamento con l'host.** Le cache dei modelli sono volumi con nome; il container gira come
   utente `facet` senza privilegi.
 - **Contesto di build snello.** `.dockerignore` esclude il materiale locale voluminoso (`conda/`, dataset di esempio,
@@ -582,13 +581,13 @@ lo esegue su CPU. Il primo avvio scarica i modelli nei volumi con nome; reimpost
 Nessuna immagine contiene i pesi dei modelli; vengono scaricati al primo avvio nei volumi con nome
 ([totali per profilo](INSTALLATION.md#dimensioni-dei-download)). Prevedi il disco per entrambi.
 
-| Immagine | Su disco (misurato) | Base |
+| Immagine | Su disco | Base |
 |-------|------|------|
 | `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + PyTorch con wheel CPU |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 13,1 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) + RAPIDS cuML |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 13,8 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) + RAPIDS cuML |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7,4 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,1 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) |
 
-"Su disco" è la dimensione decompressa (`docker images`). `docker pull` trasferisce meno; le dimensioni
+"Su disco" è la dimensione decompressa (`docker images`); le due dimensioni GPU sono calcolate, non misurate. `docker pull` trasferisce meno; le dimensioni
 compresse non sono ancora misurate.
 
 ## Server Linux generico

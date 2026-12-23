@@ -254,13 +254,13 @@ class TestPoseGatedBlink:
 class TestEarMath:
     def test_open_eye_high_ear(self):
         landmarks = _make_eye_landmarks(open_aperture=3.0)
-        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.LEFT_EYE_INDICES)
+        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.BLINK_MARK_INDICES[0])
         # Vertical = 3.0, horizontal = 10.0 → EAR = (3 + 3) / (2 * 10) = 0.3
         assert ear == pytest.approx(0.3, abs=0.01)
 
     def test_closed_eye_low_ear(self):
         landmarks = _make_eye_landmarks(open_aperture=0.4)
-        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.LEFT_EYE_INDICES)
+        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.BLINK_MARK_INDICES[0])
         # 0.4 vertical, 10 horizontal → EAR = 0.04
         assert ear == pytest.approx(0.04, abs=0.005)
 
@@ -271,7 +271,7 @@ class TestEarMath:
         landmarks[41] = (0.0, 2.0)
         landmarks[38] = (0.0, -2.0)
         landmarks[40] = (0.0, 2.0)
-        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.LEFT_EYE_INDICES)
+        ear = FaceAnalyzer.calculate_ear(landmarks, FaceAnalyzer.BLINK_MARK_INDICES[0])
         assert ear == 0.3
 
     def test_compute_avg_ear_averages_two_eyes(self):

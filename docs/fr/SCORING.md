@@ -49,6 +49,8 @@ Sur les profils à étiquetage CLIP (`legacy`/`8gb`, et `12gb`/`16gb`/`24gb` qua
 
 **Astro.** Une photo doit avoir une étiquette astro *et* une luminance moyenne d'au plus 0.30 (`luminance_max`). Une scène lumineuse étiquetée `aurora` ou `stars` n'est pas astro, et une photo sans luminance stockée ne correspond jamais. Si votre `scoring_config.json` a son propre tableau `categories`, ajoutez vous-même `"luminance_max": 0.30` à `astro.filters` ; `python facet.py --doctor` vous prévient quand il manque.
 
+**Macro.** Une photo qui n'a que l'étiquette `texture_macro` n'est pas macro : il lui faut une des autres étiquettes macro. Les taggers à modèle de vision donnent `texture_macro` à la plupart des photos de nourriture et à certaines photos de produits et d'animaux sauvages, qui vont désormais dans leur propre catégorie. Si votre `scoring_config.json` a son propre tableau `categories`, retirez vous-même `texture_macro` de `macro.filters.required_tags`, ou supprimez le tableau ; `python facet.py --doctor` vous prévient quand votre tableau garde l'ancienne règle. Les photos déjà notées changent après `python facet.py --recompute-average` lancé deux fois, qui n'a pas besoin des fichiers originaux.
+
 ## Contextes de notation
 
 Un **contexte de notation** change l'ordre des catégories pour certaines photos sans toucher aux priorités globales. Il promeut quelques catégories en tête et en exclut d'autres. `default` (`promote`/`excluded` vides) ne change rien, et les photos l'utilisent tant que vous n'en attribuez pas un autre.

@@ -28,7 +28,7 @@ Supervisors should interpret the status together with the command that ran.
 | Command | Description |
 |---------|-------------|
 | `python facet.py /path` | Scan a directory (multi-pass, auto VRAM detection) |
-| `python facet.py /path --force` | Re-scan files already processed |
+| `python facet.py /path --force` | Score every file again, also unchanged ones |
 | `python facet.py <file> --ai-edit` | Score only these imported AI edits, put each in its original's burst and caption it; skips the library-wide passes (the AI-edit import runs this) |
 | `python facet.py /path --single-pass` | Load all models at once; `legacy`/`8gb` only (see [Processing Modes](#processing-modes)) |
 | `python facet.py /path --pass quality` | Run TOPIQ quality scoring only |
@@ -50,6 +50,8 @@ Supervisors should interpret the status together with the command that ran.
 | `python facet.py /path --force-library-lock` | Run even though another job holds the library lock. Unsafe: two jobs writing at once can lose results |
 
 During continuous imports, a path that has been quiet for a full debounce interval can trigger a scan after four intervals (120 seconds by default). A failed change-triggered scan retries without new events, after one and then two debounce intervals, up to the existing three-failure limit. Every photo that still waits when a scan starts is left out of it and scanned later; this also holds for the first scan and its retries. A failed initial scan is retried the same way and keeps its initial flags, including `--force`.
+
+**Edited and replaced photos.** A scan compares the size of each known file with the stored one. Where it differs, Facet opens the file and compares the picture with the stored thumbnail. If only the metadata changed (ratings or keywords written by Lightroom, digiKam or Facet), the scores stay and only the new size is stored. If the picture changed, the photo is scored again; ratings, favorites, albums, manual tags, captions, manual places and dates and category overrides stay. A file that cannot be read, or that changed in the last 10 seconds, waits for the next scan. After a program wrote metadata into thousands of files, the next scan opens each of them once; you can stop it and scan again later. Not noticed: another picture of exactly the same size in bytes, and photos without a stored size (`--backfill-exif-meta` stores it, which makes only later edits noticeable; for photos edited before that, scan their folder with `--force`). A RAW file counts as changed only when it shows another scene or grew by more than 32 KB, as when a scan met a half-finished copy. `--pass`, `--force-since` and `--retry-failed` skip this check; `--dry-run` only counts the files. On a drive that answers slowly, such as a network folder or a Windows drive used from Linux or Docker, the scan can skip this check for all files and says so; scan the folder with `--force` after editing.
 
 **`--resume`** also recovers a scan killed by a crash, out-of-memory or power loss: a run still marked `running` whose heartbeat is older than `processing.scan_stale_seconds` (default 120). It reuses that run's directories. With `--force`, it skips files already re-scored since the run started (with `--pass`, only the photos that run added). It refuses to start if another scan looks live.
 
@@ -218,7 +220,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --recompute-distortions` | Label likely distortions (motion blur, color cast, …) and correlate them with `liqe_score` / `noise_sigma` (advisory) |
 | `python facet.py --upgrade-db` | Migrate the schema and run the full backfill chain (see note) |
 | `python facet.py --recompute-blinks` | Recompute blink detection from stored landmarks (CPU, fast) |
-| `python facet.py --recompute-eyes-expression` | Recompute eyes-open + expression scores from stored landmarks (CPU, fast) |
+| `python facet.py --recompute-eyes-expression` | Recompute the photo-level eyes-open score (main faces) and expression score from the stored faces (CPU, fast; writes only the photos that change) |
 | `python facet.py --recompute-face-signals` | Backfill per-face eyes-open + smile scores from stored landmarks (CPU, fast) |
 | `python facet.py --recompute-burst` | Recompute burst groups (logs `Burst state: N rows changed`) |
 | `python facet.py --detect-sequences` | Detect exposure brackets and panoramas (runs after every scan; see note) |
@@ -260,7 +262,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 
 **`--detect-sequences`** finds exposure brackets from EXIF, then panoramas from thumbnail geometry, and moves each burst's lead onto its base exposure. It also runs in `--upgrade-db`. The viewer's **Exposure brackets** / **Panoramas** / **HDR panoramas** culling views and the `hide_brackets` / `hide_panoramas` toggles do nothing until it has run. Each run relabels the whole library, so re-running it (or `--detect-panoramas`) picks a new representative frame after you cull the old one.
 
-**`--upgrade-db`** migrates the schema and runs: extract-gps, detect-duplicates, recompute-iqa, saliency, backfill-composition, burst, blinks, eyes-expression, face-signals, average. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces, and sets their composition scores again with simple rules (`--recompute-composition-gpu` brings SAMP-Net's back); original files are never written. HEIF files it cannot read are retried on the next run.
+**`--upgrade-db`** migrates the schema and runs: extract-gps, recompute-iqa, saliency, backfill-composition, face-signals, blinks, eyes-expression, burst, detect-sequences, average, detect-duplicates. It keeps the eyes-open score a face already has: for photos an older version scanned without MediaPipe, run `--recompute-face-signals --force` first; it recalculates every face and also replaces MediaPipe scores. It is safe to re-run, never replaces a composition value a scan measured, and skips heavy steps like captioning. It also turns back HEIF thumbnails left sideways by pillow-heif 1.6, with their faces, and sets their composition scores again with simple rules (`--recompute-composition-gpu` brings SAMP-Net's back); original files are never written. HEIF files it cannot read are retried on the next run.
 
 **`--recompute-composition-cpu`** replaces SAMP-Net's scores by simple rules that follow people's ratings less well. On a library scored with SAMP-Net, use `--recompute-composition-gpu`.
 
@@ -317,7 +319,7 @@ When a model cannot score a photo:
 
 Saliency runs on every profile; `legacy` runs it on CPU, slower. `--recompute-saliency` works with the library volume offline and is resumable. Graphics cards (CUDA) and the CPU take one photo at a time: on a 16 GB card, over 96 photos, one at a time took 0.21 s per photo with a 2.32 GiB reserved VRAM peak, and four at a time 0.20 s with 8.06 GiB. Apple computers take at most two; a pair that runs out of memory is redone one photo at a time.
 
-**Without a graphics card**, on an x86-64 Windows or Linux PC with AVX2 and Python 3.11 or newer, the model runs on OpenVINO (`requirements.cpu.txt`, part of every CPU install). The first run converts it once (within about 20 seconds on the PC below; Facet then uses up to 4.7 GiB of memory in total) and keeps the copy (467 MB) in `pretrained_models/openvino`; a new model revision, OpenVINO or PyTorch version converts it again. On a 6-core Ryzen 5 7600X, a photo took 3.5 s instead of 15.0 s with PyTorch on Windows (20 photos), and 5.4 s instead of 13.2 s on Linux (WSL 2, 16 photos). If OpenVINO is missing or reports an error, a warning says why and PyTorch does the work. Macs always use PyTorch.
+**Without a graphics card**, on an x86-64 Windows or Linux PC with AVX2 and Python 3.11 or newer, the model runs on OpenVINO (`requirements.cpu.txt`, part of every CPU install). The first run converts it once (within about 20 seconds on the PC below; Facet then uses up to 4.7 GiB of memory in total) and keeps the copy (467 MB) in `pretrained_models/openvino`; a new model revision, OpenVINO or PyTorch version converts it again. On a 6-core Ryzen 5 7600X, a photo took 3.5 s on Windows (20 photos) and 5.4 s on Linux (WSL 2, 16 photos). A second file beside the copy (593 MB) keeps the model prepared for the processor, so a later start loads it in 2.9 s instead of 7.9 s on that PC. The file is checked at every load, made again if it is damaged or the processor changes, and only written when at least 2 GiB are free on the disk. If OpenVINO is missing or reports an error, a warning says why and PyTorch does the work: 9.0 s on Windows and 9.4 s on Linux (5 photos), with the same values. Macs always use PyTorch.
 
 - **A failed photo** is logged as an ERROR and nothing is written. A never-scored photo stays NULL and is picked up by the next `--recompute-saliency`; one that already had saliency keeps its values, even under `--recompute-saliency --force`. A full rescan (for example `python facet.py --force`) stores NULL for it.
 - **A photo with no subject** stores NULL sharpness, placement and separation, prominence 0.0, and a NULL `subject_bbox` (and NULL `power_point_score` from the composition step). This is final; it is not measured again.
@@ -357,9 +359,9 @@ Embeddings power tagging, duplicate detection, similar-photo search and the CLIP
 |---------|-------------|
 | `python facet.py --extract-faces-gpu-incremental` | Extract faces for new photos (GPU, parallel) |
 | `python facet.py --extract-faces-gpu-force` | Re-extract every photo's faces; each photo's faces are replaced only once its new detection succeeded (GPU; named persons are kept; permissive extractor in commercial mode) |
-| `python facet.py --cluster-faces-incremental` | HDBSCAN clustering, keeps all persons (CPU) |
-| `python facet.py --cluster-faces-incremental-named` | Clustering, keeps only named persons (CPU) |
-| `python facet.py --cluster-faces-force` | Full re-clustering, deletes all persons (CPU) |
+| `python facet.py --cluster-faces-incremental` | HDBSCAN clustering, keeps the existing persons (CPU) |
+| `python facet.py --cluster-faces-incremental-named` | Clustering, keeps only named persons and those with a manually added face (CPU) |
+| `python facet.py --cluster-faces-force` | Full re-clustering, deletes every person except those with a manually added face (CPU) |
 | `python facet.py --suggest-person-merges` | Suggest possible person merges |
 | `python facet.py --suggest-person-merges --merge-threshold 0.7` | Use a stricter threshold |
 | `python facet.py --refill-face-thumbnails-incremental` | Generate missing face thumbnails (CPU, parallel) |
