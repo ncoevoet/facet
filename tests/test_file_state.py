@@ -687,6 +687,9 @@ def test_the_scan_pipeline_clears_the_state_of_the_resolved_files_it_walked(tmp_
         def __init__(self, db_path, config_path, multi_pass):
             self.db_path, self.config = db_path, ScoringConfig(config_path, validate=False)
 
+        def filter_unscanned_paths(self, paths):
+            return set(paths)
+
     calls = []
 
     def record(db_path, found_paths, dry_run):

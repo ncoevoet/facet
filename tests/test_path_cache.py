@@ -34,7 +34,7 @@ def counted_resolve(monkeypatch):
 
 
 def test_a_seeded_path_is_answered_without_resolving(tmp_path, fresh_cache, counted_resolve):
-    # The scan walk already resolved every photo: its answer is the only resolve.
+    # The scan walk has settled the string of every photo: nothing resolves it again.
     path_cache.seed_resolved({str(tmp_path / 'a.jpg'): '/walk/resolved/a.jpg'})
     assert cached_resolve(tmp_path / 'a.jpg') == '/walk/resolved/a.jpg'
     assert counted_resolve == []
