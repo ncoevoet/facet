@@ -98,6 +98,16 @@ describe('PhotoLogicalAssetComponent', () => {
     expect(root.querySelectorAll('input[type=checkbox]:checked')).toHaveLength(1);
   });
 
+  it.each(['answer', 'failure'])('reads again after an %s under a rotated credential instead of loading for ever', how => {
+    const { fixture, root } = render();
+    const read = http.expectOne('/api/logical_assets/by-photo?path=/shot.jpg');
+    auth.token = 'rotated';
+    if (how === 'answer') read.flush(context); else read.flush('', { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    http.expectOne('/api/logical_assets/by-photo?path=/shot.jpg').flush(context); fixture.detectChanges();
+    expect(root.querySelectorAll('input[type=checkbox]:checked')).toHaveLength(1);
+  });
+
   it('never retries an uncertain Apply; reloads current state for another deliberate review', () => {
     const { fixture, root, open } = render(); open();
     http.expectOne('/api/logical_assets/by-photo?path=/shot.jpg').flush(context); fixture.detectChanges();

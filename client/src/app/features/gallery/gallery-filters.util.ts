@@ -597,6 +597,12 @@ export function inAlbum(f: Pick<GalleryFilters, 'album_id'>): boolean {
   return !!f.album_id && f.album_id !== '0';
 }
 
+/** The album to open, '' for none: the query (or its filter) wins over the path, and its '0' means no album. */
+export function resolveAlbumId(queryId: string | undefined, routeId: string | null): string {
+  const id = queryId || routeId || '';
+  return id === '0' ? '' : id;
+}
+
 /** The keys of the active (non-default) filters, in a stable order. */
 export function activeFilterKeys(f: GalleryFilters): (keyof GalleryFilters)[] {
   const stringKeys: (keyof GalleryFilters)[] = [...RANGE_AND_SELECT_KEYS, 'similar_to', 'semanticQuery'];

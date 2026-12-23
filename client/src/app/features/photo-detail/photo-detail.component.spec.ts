@@ -785,7 +785,8 @@ describe('PhotoDetailComponent', () => {
     }
     expect(aside.querySelector('details[data-logical-asset]')).toBeNull();
     expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/provenance')).toHaveLength(0);
-    expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/related_files')).toHaveLength(0);
+    // Read up front, once: the section shows only when there is something in it.
+    expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/related_files')).toHaveLength(1);
   });
 
   it('orders the inspector Review, date line, Describe, metric tabs, set, file details and pins Review on wide screens', async () => {
