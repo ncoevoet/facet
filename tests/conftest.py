@@ -991,8 +991,7 @@ def fake_tab(monkeypatch):
         tab.start(wait)
         # The focused tab is the last active one; on Windows the clock moves in steps of 16 ms, and tabs could tie.
         started = time.monotonic()
-        while time.monotonic() == started:
-            time.sleep(0.001)
+        wait_until(lambda: time.monotonic() != started, interval=0.001, message="the clock did not move")
         return tab
 
     yield make
