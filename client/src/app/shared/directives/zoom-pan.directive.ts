@@ -100,7 +100,7 @@ export class ZoomPanDirective {
 
   /** One press of a zoom button or key: 0.25 near Fit, larger the deeper the zoom already is. */
   zoomStep(direction: number): void {
-    this.applyZoom(this.scale() + direction * 0.25 * Math.max(1, Math.floor(this.scale())));
+    this.stepTo(this.scale() + direction * 0.25 * Math.max(1, Math.floor(this.scale())));
   }
 
   /** Actual pixels at the cursor, or back to Fit when the view is zoomed already. */
@@ -118,7 +118,8 @@ export class ZoomPanDirective {
 
   private zoomToActualPixels(scale: number, at?: MouseEvent): void {
     this.applyZoom(scale, at?.clientX, at?.clientY);
-    this.followsActualPixels.set(true);
+    // Without a size the 2x is a stand-in for the actual pixels asked for.
+    this.followsActualPixels.set(!this.imageSize() || this.atActualPixels());
   }
 
   measure(): void {
@@ -137,14 +138,19 @@ export class ZoomPanDirective {
     this.panY.set(0);
   }
 
+  /** A step of a wheel, pinch, button or key: one that would jump over Fit stops there. */
+  private stepTo(raw: number, clientX?: number, clientY?: number): void {
+    // Multiplied steps can also miss Fit by a rounding error.
+    const overFit = (this.scale() - 1) * (raw - 1) < 0 || Math.abs(raw - 1) < 0.001;
+    this.applyZoom(overFit ? 1 : raw, clientX, clientY);
+  }
+
   /** Zooms to `raw`, keeping the point at `clientX/Y` (the panel's centre by default) still. */
   private applyZoom(raw: number, clientX?: number, clientY?: number): void {
     this.followsActualPixels.set(false);
     this.measure();
     const old = this.scale();
-    // A step that would jump over Fit stops there; multiplied steps can also miss it by a rounding error.
-    const target = (old - 1) * (raw - 1) < 0 || Math.abs(raw - 1) < 0.001 ? 1 : raw;
-    const clamped = Math.min(this.maximumScale(), Math.max(MIN_SCALE, target));
+    const clamped = Math.min(this.maximumScale(), Math.max(MIN_SCALE, raw));
     this.scale.set(clamped);
     if (clamped <= 1) {
       this.panX.set(0);
@@ -162,7 +168,7 @@ export class ZoomPanDirective {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
-    this.applyZoom(this.scale() * (e.deltaY > 0 ? 1 / WHEEL_FACTOR : WHEEL_FACTOR), e.clientX, e.clientY);
+    this.stepTo(this.scale() * (e.deltaY > 0 ? 1 / WHEEL_FACTOR : WHEEL_FACTOR), e.clientX, e.clientY);
   }
 
   /** Only the focused canvas owns these keys; nested navigation buttons keep theirs. */
@@ -269,7 +275,7 @@ export class ZoomPanDirective {
         e.touches[0].clientY - e.touches[1].clientY,
       );
       if (this.lastPinchDist > 0) {
-        this.applyZoom(this.scale() * (dist / this.lastPinchDist),
+        this.stepTo(this.scale() * (dist / this.lastPinchDist),
           (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
       }
       this.lastPinchDist = dist;

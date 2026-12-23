@@ -229,6 +229,25 @@ describe('ZoomPanDirective', () => {
       expect(zoom.maximumScale()).toBe(limit);
     });
 
+    it('are reached from below Fit too', () => {
+      wheel(1);
+      expect(zoom.scale()).toBeLessThan(1);
+      zoom.showActualPixels(); fixture.detectChanges();
+      expect(zoom.scale()).toBe(10);
+      expect(zoom.atActualPixels()).toBe(true);
+    });
+
+    it('do not take over a 2x view of a small image when the panel shrinks', () => {
+      fixture.componentInstance.size.set({ width: 300, height: 225 }); fixture.detectChanges();
+      wheel(1);
+      zoom.showActualPixels(); fixture.detectChanges();
+      expect(zoom.scale()).toBe(2);
+      Object.defineProperty(panel, 'clientWidth', { value: 200, configurable: true });
+      Object.defineProperty(panel, 'clientHeight', { value: 150, configurable: true });
+      zoom.measure(); fixture.detectChanges();
+      expect(zoom.scale()).toBe(2);
+    });
+
     it('are reported only while they are shown', () => {
       expect(zoom.atActualPixels()).toBe(false);
       zoom.showActualPixels();
