@@ -17,7 +17,7 @@ Facet 在你自己的机器上运行。挑选与你的情况相符的章节，�
 
 | 你的情况 | 前往 |
 |----------------|-------|
-| Windows、macOS 或 Linux，使用容器 | [使用 Docker 安装](#使用-docker-安装) |
+| Windows、Linux 或 Intel Mac，使用容器 | [使用 Docker 安装](#使用-docker-安装) |
 | Windows、macOS 或 Linux，不使用容器 | [不使用 Docker 安装](#不使用-docker-安装) |
 | 使用 Apple Silicon 的 Mac，不用终端 | [macOS 应用](#macos-应用) |
 | NAS，或一台希望从其他机器访问的服务器 | [部署](DEPLOYMENT.md) |
@@ -320,6 +320,11 @@ docker compose up -d                                             # 用新镜像�
 - 启动时用了一串 `-f`？请给每条命令带上同样的列表，或[在 `.env` 中一次性设好](#更多照片文件夹与本地覆盖)。
 - `git pull` 因为你改过某个 compose 文件（例如它的 `image:` 行）而拒绝执行？依次运行
   `git stash`、`git pull`、`git stash pop`。
+- 扫描日志对某个模型提示 `Permission denied`？之前有命令以 root 运行（直接 `exec`，没有加 `-u facet`），
+  留下了只有 root 能修改的模型文件。把它们交给 `facet`，只需一次：
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux 或 macOS（从克隆安装）。** 先停止查看器，然后运行：
 
@@ -484,8 +489,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 这样文件仍属于你、仍可编辑，而 Facet 的写入也会保持这一状态。其他方案：
-用 `podman unshare chown` 编辑属于容器的文件，或使用 `--userns=keep-id`（或在 compose 中加
-`user:` 覆盖），让容器用户*就是*你。
+用 `podman unshare chown` 编辑属于容器的文件，或在 Podman 中使用
+`--userns=keep-id:uid=1000,gid=1000`，让容器用户*就是*你。
 
 > **警告 — 从较旧的 compose 文件升级。** 早期版本挂载的是
 > `- ./scoring_config.json:/app/scoring_config.json`。随附的 compose 文件已不再
@@ -529,7 +534,8 @@ chmod 664 facet-config/scoring_config.json
 
 - 两个 CUDA 镜像都内置 `onnxruntime-gpu`（1.26.0，CUDA 12）来取代 `onnxruntime`，因此
   人脸检测运行在 GPU 上。CPU 镜像保留 `onnxruntime`。
-- 这三个镜像都只有 `linux/amd64` 版本。在 ARM 上请用 `docker compose build` 本地构建。
+- 这三个镜像都只有 `linux/amd64` 版本。目前还不支持在 ARM 上使用 Docker，本地构建也不行
+  （[原因](DEPLOYMENT.md#运行已发布的镜像)）。在 Apple Silicon Mac 上，请[不使用 Docker 安装](#不使用-docker-安装)。
 - `docker compose build`（或 `up --build`）基于本仓库构建。构建参数：
   `BASE_IMAGE`、`STRIP_TORCH`、`REQUIREMENTS_LOCK`、`ORT_GPU_VERSION`
   （见 `Dockerfile`）。

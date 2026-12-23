@@ -19,7 +19,7 @@ Wählen Sie den, der zu Ihnen passt.
 
 | Ihre Situation | Weiter zu |
 |----------------|-------|
-| Windows, macOS oder Linux, in einem Container | [Installation mit Docker](#installation-mit-docker) |
+| Windows, Linux oder ein Intel-Mac, in einem Container | [Installation mit Docker](#installation-mit-docker) |
 | Windows, macOS oder Linux, ohne Container | [Installation ohne Docker](#installation-ohne-docker) |
 | Ein Mac mit Apple Silicon, ohne Terminal | [macOS-App](#macos-app) |
 | Ein NAS, oder ein Server, den Sie von anderen Rechnern aus erreichen wollen | [Bereitstellung](DEPLOYMENT.md) |
@@ -345,6 +345,12 @@ docker compose up -d                                             # damit neu sta
 - Mit einer `-f`-Liste gestartet? Geben Sie jedem Befehl dieselbe Liste mit, oder [legen Sie sie einmal in `.env` fest](#weitere-fotoordner-und-lokale-überschreibungen).
 - `git pull` verweigert sich, weil Sie eine Compose-Datei bearbeitet haben, zum Beispiel ihre `image:`-Zeile?
   Führen Sie `git stash`, dann `git pull`, dann `git stash pop` aus.
+- Das Scan-Protokoll meldet `Permission denied` für ein Modell? Ein früherer Befehl lief als root (ein
+  einfaches `exec` ohne `-u facet`) und hat Modelldateien hinterlassen, die nur root ändern kann. Übergeben
+  Sie sie einmalig an `facet`:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux oder macOS, aus einem Klon.** Beenden Sie den Viewer und führen Sie dann aus:
 
@@ -522,7 +528,7 @@ chmod 664 facet-config/scoring_config.json
 
 Die Datei bleibt Ihre und bearbeitbar, und Facets Schreibvorgänge erhalten das so.
 Alternativen: `podman unshare chown`, um eine dem Container gehörende Datei zu bearbeiten,
-oder `--userns=keep-id` (bzw. eine `user:`-Angabe im Compose), damit der Container-Benutzer
+oder mit Podman `--userns=keep-id:uid=1000,gid=1000`, damit der Container-Benutzer
 Sie selbst ist.
 
 > **Warnung — Upgrade von einer älteren Compose-Datei.** Frühere Versionen hängten
@@ -570,8 +576,9 @@ Drei Images werden veröffentlicht:
 - Beide CUDA-Images liefern `onnxruntime-gpu` (1.26.0, CUDA 12) anstelle von
   `onnxruntime` mit, sodass die Gesichtserkennung auf der GPU läuft. Das CPU-Image behält
   `onnxruntime`.
-- Alle drei sind ausschließlich `linux/amd64`. Bauen Sie auf ARM lokal mit
-  `docker compose build`.
+- Alle drei sind ausschließlich `linux/amd64`. Docker auf ARM wird noch nicht unterstützt, auch nicht mit
+  einem lokalen Build ([warum](DEPLOYMENT.md#das-veröffentlichte-image-ausführen)). Auf einem Mac mit
+  Apple Silicon [installieren Sie ohne Docker](#installation-ohne-docker).
 - `docker compose build` (oder `up --build`) baut aus diesem Repository. Build-Argumente:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (siehe `Dockerfile`).

@@ -18,7 +18,7 @@ rendimiento. Elige la que te encaje.
 
 | Tu situación | Ve a |
 |----------------|-------|
-| Windows, macOS o Linux, en un contenedor | [Instalar con Docker](#instalar-con-docker) |
+| Windows, Linux o un Mac con Intel, en un contenedor | [Instalar con Docker](#instalar-con-docker) |
 | Windows, macOS o Linux, sin contenedores | [Instalar sin Docker](#instalar-sin-docker) |
 | Un Mac con Apple Silicon, sin terminal | [App para macOS](#app-para-macos) |
 | Un NAS, o un servidor al que quieras acceder desde otras máquinas | [Despliegue](DEPLOYMENT.md) |
@@ -336,6 +336,12 @@ docker compose up -d                                             # reinicia con 
 - ¿Lo iniciaste con una lista de `-f`? Da la misma lista a cada comando, o [defínela una vez en `.env`](#más-carpetas-de-fotos-y-anulaciones-locales).
 - ¿`git pull` se niega porque editaste un archivo compose, por ejemplo su línea `image:`? Ejecuta
   `git stash`, luego `git pull` y luego `git stash pop`.
+- ¿El registro del escaneo indica `Permission denied` para un modelo? Un comando anterior se ejecutó como
+  root (un `exec` simple, sin `-u facet`) y dejó archivos de modelos que solo root puede modificar.
+  Asígnaselos a `facet`, una sola vez:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux o macOS, desde un clon.** Detén el visor y después:
 
@@ -502,8 +508,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 El archivo sigue siendo tuyo y editable, y las escrituras de Facet lo mantienen así. Alternativas:
-`podman unshare chown` para editar un archivo propiedad del contenedor, o `--userns=keep-id` (o un
-`user:` de compose) para que el usuario del contenedor *seas tú*.
+`podman unshare chown` para editar un archivo propiedad del contenedor, o, con Podman,
+`--userns=keep-id:uid=1000,gid=1000` para que el usuario del contenedor *seas tú*.
 
 > **Advertencia — actualización desde un archivo compose antiguo.** Las versiones anteriores montaban
 > `- ./scoring_config.json:/app/scoring_config.json`. El archivo compose incluido ya no lo
@@ -547,7 +553,9 @@ Se publican tres imágenes:
 
 - Las dos imágenes CUDA incluyen `onnxruntime-gpu` (1.26.0, CUDA 12) en lugar de `onnxruntime`, de modo que
   la detección de rostros se ejecuta en la GPU. La imagen de CPU conserva `onnxruntime`.
-- Las tres son únicamente `linux/amd64`. En ARM, compila en local con `docker compose build`.
+- Las tres son únicamente `linux/amd64`. Docker en ARM todavía no es compatible, tampoco con una
+  compilación local ([por qué](DEPLOYMENT.md#ejecutar-la-imagen-publicada)). En un Mac con Apple Silicon,
+  [instala sin Docker](#instalar-sin-docker).
 - `docker compose build` (o `up --build`) compila desde este repositorio. Argumentos de compilación:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (consulta el `Dockerfile`).

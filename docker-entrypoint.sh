@@ -194,9 +194,16 @@ run_as_facet() {
 # DB_PATH ("unable to open database file"). When the container starts as root,
 # take ownership of the writable mounts, then drop privileges to "facet". When
 # already running unprivileged (a `user:` override in compose), just exec.
+#
+# Docker also creates the missing PARENTS of a mount point as root, so both
+# lists name every model volume of docker-compose.yml and each folder above it
+# below $HOME: TOPIQ and LIQE download into ~/.cache/torch/hub, matplotlib keeps
+# its font cache in ~/.cache itself. $HOME belongs to `facet` already, so
+# whatever sits directly below it (.config, .local, .nv) needs no entry.
 if [ "$(id -u)" = '0' ]; then
     mkdir -p /app/data /app/storage /app/pretrained_models /config \
-        /home/facet/.cache/huggingface /home/facet/.insightface
+        /home/facet/.cache /home/facet/.cache/huggingface \
+        /home/facet/.cache/torch /home/facet/.insightface
     seed_config
     # A freshly seeded file (`$SEEDED_NOW` = 1) is root:root the moment
     # `write_seed` creates it, even though /config itself is chowned below —
@@ -253,7 +260,8 @@ if [ "$(id -u)" = '0' ]; then
     # -h so a planted symlink among these names is retargeted rather than
     # followed to whatever it points at.
     chown -h facet:facet /app/data /app/storage /app/pretrained_models /config \
-        /home/facet/.cache/huggingface /home/facet/.insightface 2>/dev/null || true
+        /home/facet/.cache /home/facet/.cache/huggingface \
+        /home/facet/.cache/torch /home/facet/.insightface 2>/dev/null || true
     if [ ! -L "$SEEDED_CONFIG" ]; then
         if [ "${SEEDED_NOW:-0}" = 1 ]; then
             chown facet:facet "$SEEDED_CONFIG" 2>/dev/null || true

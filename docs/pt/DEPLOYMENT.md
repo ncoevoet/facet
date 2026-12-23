@@ -332,9 +332,10 @@ Instale como em [Instalação › Instalar com Docker](INSTALLATION.md#instalar-
 O que segue é apenas o que muda em um NAS.
 
 **As imagens são apenas `linux/amd64` (x86_64).** Isso cobre o hardware NAS x86 (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou Docker comum em Intel/AMD). Não existe
-uma imagem `arm64`. Em um NAS ARM ou um Raspberry Pi, compile localmente com
-`docker compose build`; o arquivo compose mantém `build: .` abaixo da chave `image:` para esse caso.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou Docker comum em Intel/AMD). O Docker em ARM
+ainda não é compatível, e `docker compose build` não resolve: a imagem base padrão não tem versão
+`arm64` e o `hdbscan` não tem wheel ARM para Linux. Em um NAS ARM, pontue em outro computador e rode o
+visualizador [diretamente com Python](#synology-nas-ds420j--série-j).
 
 **Reserve espaço em disco:** a imagem mais os modelos que cada perfil baixa na primeira execução.
 
@@ -706,7 +707,9 @@ inutilizável).
 > **Aviso:** esse bloqueio funciona em **apenas uma máquina**. Em SMB/CIFS (por exemplo, uma estação de trabalho
 > Windows pontuando fotos em um compartilhamento de NAS), cada máquina tem o seu próprio bloqueio. O Facet registra um
 > aviso, mas não pode impedir isso: execute os trabalhos de biblioteca a partir de uma máquina por vez. NFS entre
-> clientes Linux não é afetado.
+> clientes Linux compartilha o bloqueio, mas não o banco de dados: o modo WAL do SQLite, que o Facet usa,
+> exige que todos os processos estejam no [mesmo computador](https://sqlite.org/wal.html). Abra um banco de dados,
+> também no visualizador, a partir de uma máquina por vez.
 
 ### Atualizar a partir da 1.33 ou anterior
 

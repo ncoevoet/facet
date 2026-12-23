@@ -197,7 +197,7 @@ A pontuação estética é baseada em modelos e aproximada; espere ajustar os pe
 
 ## Início Rápido
 
-### Docker (recomendado)
+### Docker (recomendado no Linux, no Windows e em Macs Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

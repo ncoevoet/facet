@@ -197,7 +197,7 @@ Il punteggio estetico è basato su modelli ed è approssimativo; aspettati di do
 
 ## Avvio rapido
 
-### Docker (consigliato)
+### Docker (consigliato su Linux, Windows e Mac Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

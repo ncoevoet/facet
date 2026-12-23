@@ -1544,7 +1544,7 @@ Facet legt Indizes an, die Galerieseiten und Zähler bei großen Bibliotheken sc
 
 - **Einmal im Hintergrund gebaut.** Der erste Viewer-Start nach einem Upgrade baut fehlende Indizes, während der Viewer bereits arbeitet. Bei einer Bibliothek mit 130.000 Fotos brauchte der größte Index 45 bis 55 s zum Bauen und etwa 106 bis 111 MB zusätzliche Datenbankgröße. Während ein Index geschrieben wird, wird das Speichern kurz mit der Meldung „gleich nochmal versuchen“ abgelehnt. Ein Scan mit `python facet.py` oder ein Lauf von `python database.py` baut sie stattdessen zuerst. Siehe [DEPLOYMENT.md](DEPLOYMENT.md#viewer-start-und-die-galerie-indizes) für Schreibvorgänge während des Aufbaus, Herunterfahren, `--workers N` und Docker.
 - **Schreiben wird etwas langsamer**: etwa 0,5 bis 0,7 ms mehr pro Zeile, wenn sich eine von diesen Indizes getragene Spalte ändert.
-- **Zähler-Cache.** Galerie-Zähler werden 5 Minuten zwischengespeichert. Jede Änderung durch einen Prozess auf demselben Host (auch `--detect-junk` und `--recompute-*`) aktualisiert sie. Eine Änderung von einem anderen Rechner über eine Netzwerkfreigabe zeigt sich, wenn der Cache abläuft.
+- **Zähler-Cache.** Galerie-Zähler werden 5 Minuten zwischengespeichert. Jede Änderung durch einen Prozess auf demselben Host (auch `--detect-junk` und `--recompute-*`) aktualisiert sie.
 
 ## API-Endpunkte
 

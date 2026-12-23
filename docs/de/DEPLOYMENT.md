@@ -336,9 +336,10 @@ Installieren Sie wie unter [Installation › Installation mit Docker](INSTALLATI
 Unten steht nur, was sich auf einem NAS unterscheidet.
 
 **Die Images sind ausschließlich `linux/amd64` (x86_64).** Das deckt x86-NAS-Hardware ab (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer oder gewöhnliches Docker auf Intel/AMD). Es gibt
-kein `arm64`-Image. Bauen Sie auf einem ARM-NAS oder einem Raspberry Pi lokal mit
-`docker compose build`; die Compose-Datei behält dafür `build: .` unterhalb des Schlüssels `image:`.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer oder gewöhnliches Docker auf Intel/AMD). Docker auf
+ARM wird noch nicht unterstützt, und `docker compose build` ändert daran nichts: Das Standard-Basis-Image
+gibt es nicht für `arm64`, und `hdbscan` hat kein ARM-Wheel für Linux. Bewerten Sie bei einem ARM-NAS auf einem
+anderen Rechner und führen Sie den Viewer [direkt mit Python](#synology-nas-ds420j--j-serie) aus.
 
 **Planen Sie den Speicherplatz:** das Image plus die Modelle, die jedes Profil beim ersten Lauf herunterlädt.
 
@@ -709,7 +710,9 @@ unbrauchbar ist).
 > **Warnung:** Diese Sperre wirkt **nur auf einer Maschine**. Über SMB/CIFS (z. B. eine Windows-
 > Workstation, die auf eine NAS-Freigabe bewertet) hat jede Maschine ihre eigene Sperre. Facet protokolliert eine
 > Warnung, kann es aber nicht verhindern: Führen Sie Bibliotheksaufträge immer nur von einer Maschine aus. NFS zwischen
-> Linux-Clients ist unproblematisch.
+> Linux-Clients teilt die Sperre, aber nicht die Datenbank: Der WAL-Modus von SQLite, den Facet verwendet,
+> verlangt, dass alle Prozesse auf [demselben Rechner](https://sqlite.org/wal.html) laufen. Öffnen Sie eine Datenbank,
+> auch im Viewer, immer nur von einer Maschine aus.
 
 ### Upgrade von 1.33 oder älter
 

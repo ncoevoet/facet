@@ -325,8 +325,9 @@ CPU 型 NAS 用 `docker compose up -d`，若有 NVIDIA 显卡则用对应配置�
 
 **镜像只有 `linux/amd64`（x86_64）版本。** 这覆盖了 x86 架构的 NAS 硬件（群晖
 Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Portainer 或原生 Docker）。
-没有 `arm64` 镜像。在 ARM 架构的 NAS 或树莓派上，请用
-`docker compose build` 本地构建；为此 compose 文件在 `image:` 键下保留了 `build: .`。
+目前还不支持在 ARM 上使用 Docker，`docker compose build` 也无济于事：默认基础镜像没有
+`arm64` 版本，`hdbscan` 也没有适用于 Linux 的 ARM wheel。如果是 ARM 架构的 NAS，请在另一台电脑上评分，
+然后[直接用 Python](#synology-nasds420j--j-系列) 运行查看器。
 
 **规划好磁盘空间：** 镜像，加上每个配置档首次运行时下载的模型。
 
@@ -697,7 +698,8 @@ photos.yourdomain.com {
 > **警告：** 这把锁**只在一台机器内**有效。通过 SMB/CIFS（例如
 > 一台 Windows 工作站给 NAS 共享上的照片评分）访问时，每台机器各有自己的锁。Facet 会记录一条
 > 警告，但无法阻止这种情况：请一次只从一台机器上运行库任务。Linux 客户端之间的
-> NFS 不受影响。
+> NFS 会共享这把锁，但不能共享数据库：Facet 使用 SQLite 的 WAL 模式，它要求所有进程都在
+> [同一台电脑](https://sqlite.org/wal.html)上。同一个数据库（包括在查看器中）一次只从一台机器打开。
 
 ### 从 1.33 或更早版本升级
 

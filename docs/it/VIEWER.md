@@ -1543,7 +1543,7 @@ Facet aggiunge indici che mantengono veloci pagine e conteggi della galleria sul
 
 - **Costruiti una volta, in background.** Il primo avvio della galleria dopo un aggiornamento costruisce gli indici mancanti mentre la galleria già serve. Su una libreria da 130k foto l'indice più grande ha richiesto da 45 a 55 s per essere costruito e circa 106–111 MB di dimensione aggiuntiva del database. Mentre un indice viene scritto, i salvataggi vengono brevemente rifiutati con un messaggio "riprova tra un momento". Una scansione `python facet.py` o un'esecuzione di `python database.py` li costruisce prima invece. Vedi [DEPLOYMENT.md](DEPLOYMENT.md#avvio-del-viewer-e-indici-della-galleria) per scritture durante la costruzione, spegnimento, `--workers N` e Docker.
 - **Le scritture diventano leggermente più lente**: circa 0,5–0,7 ms in più per riga quando cambia una colonna portata da questi indici.
-- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna. Una modifica fatta da un'altra macchina tramite una condivisione di rete compare quando la cache scade.
+- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna.
 
 ## Endpoint API
 

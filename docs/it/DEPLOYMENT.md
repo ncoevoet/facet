@@ -332,9 +332,10 @@ impostazioni di `.env` e il mount della configurazione sono in
 Qui sotto c'è solo ciò che cambia su un NAS.
 
 **Le immagini sono solo `linux/amd64` (x86_64).** Questo copre l'hardware NAS x86 (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer o Docker semplice su Intel/AMD). Non esiste
-un'immagine `arm64`. Su un NAS ARM o un Raspberry Pi, compila in locale con
-`docker compose build`; il file compose mantiene `build: .` sotto la chiave `image:` per questo scopo.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer o Docker semplice su Intel/AMD). Docker su ARM
+non è ancora supportato, e `docker compose build` non risolve: l'immagine di base predefinita non ha
+una versione `arm64` e `hdbscan` non ha una wheel ARM per Linux. Con un NAS ARM, esegui lo scoring su un
+altro computer e avvia il viewer [direttamente con Python](#nas-synology-ds420j--serie-j).
 
 **Prevedi il disco:** l'immagine più i modelli che ogni profilo scarica al primo avvio.
 
@@ -706,7 +707,9 @@ inutilizzabile).
 > **Attenzione:** questo lock funziona **su una sola macchina**. Su SMB/CIFS (ad es. una
 > workstation Windows che esegue lo scoring su una condivisione NAS), ogni macchina ha il proprio lock. Facet registra un
 > avviso ma non può impedirlo: esegui i lavori sulla libreria da una macchina alla volta. NFS tra
-> client Linux va bene.
+> client Linux condivide il lock, ma non il database: la modalità WAL di SQLite, che Facet usa, richiede che
+> tutti i processi siano sullo [stesso computer](https://sqlite.org/wal.html). Apri un database, anche nel viewer,
+> da una macchina alla volta.
 
 ### Aggiornamento dalla 1.33 o precedente
 

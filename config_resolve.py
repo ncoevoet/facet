@@ -590,7 +590,7 @@ def _warn_ownership_not_preserved(path, destination):
         "it for writing. The file is being replaced, so it will now belong to "
         "uid %s and its previous owner may no longer be able to edit it. Fix it "
         "with `podman unshare chown %s:%s %s`, run the container with "
-        "--userns=keep-id, or make the file group-writable by the container "
+        "--userns=keep-id:uid=1000,gid=1000, or make the file group-writable by the container "
         "user.",
         path, destination.st_uid, destination.st_gid, _process_uid(),
         _process_uid(), destination.st_uid, destination.st_gid, path,

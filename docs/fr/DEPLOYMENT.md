@@ -332,9 +332,10 @@ réglages `.env` et le montage de la configuration sont dans
 Ce qui suit ne couvre que ce qui diffère sur un NAS.
 
 **Les images sont uniquement en `linux/amd64` (x86_64).** Cela couvre le matériel NAS x86 (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou un Docker classique sur Intel/AMD). Il n'existe
-pas d'image `arm64`. Sur un NAS ARM ou un Raspberry Pi, compilez localement avec
-`docker compose build` ; le fichier compose conserve `build: .` sous la clé `image:` pour cela.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou un Docker classique sur Intel/AMD). Docker sur
+ARM n'est pas encore pris en charge, et `docker compose build` n'y change rien : l'image de base par
+défaut n'a pas de version `arm64` et `hdbscan` n'a pas de wheel ARM pour Linux. Sur un NAS ARM, scorez sur
+un autre ordinateur et lancez la galerie [directement avec Python](#nas-synology-ds420j--série-j).
 
 **Prévoyez l'espace disque :** l'image plus les modèles que chaque profil télécharge au premier lancement.
 
@@ -706,7 +707,9 @@ inutilisable).
 > **Avertissement :** ce verrou ne fonctionne que sur **une seule machine**. Via SMB/CIFS (par ex. un poste
 > Windows qui score vers un partage NAS), chaque machine a son propre verrou. Facet journalise un
 > avertissement mais ne peut pas l'empêcher : lancez les travaux de bibliothèque depuis une seule machine à la fois. NFS entre
-> clients Linux n'est pas concerné.
+> clients Linux partage le verrou, mais pas la base de données : le mode WAL de SQLite, que Facet utilise,
+> exige que tous les processus soient sur [le même ordinateur](https://sqlite.org/wal.html). N'ouvrez une base,
+> y compris dans la galerie, que depuis une seule machine à la fois.
 
 ### Mise à niveau depuis la 1.33 ou une version antérieure
 

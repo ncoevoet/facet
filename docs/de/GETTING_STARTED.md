@@ -12,8 +12,8 @@ aussortieren, verschlagworten, exportieren — und verweist für die Details jew
 
 ### 1. Einen Installationsweg wählen
 
-Docker ist der kürzeste Weg unter Windows, macOS und Linux; eine native Installation ist für
-alle, die auf Container verzichten möchten. [Welche Installation passt zu mir?](INSTALLATION.md#welche-installation-passt-zu-mir)
+Docker ist der kürzeste Weg unter Windows, Linux und auf Intel-Macs; eine native Installation ist für
+Macs mit Apple Silicon und für alle, die auf Container verzichten möchten. [Welche Installation passt zu mir?](INSTALLATION.md#welche-installation-passt-zu-mir)
 enthält die Tabelle.
 
 Zwei Dinge bereiten bei Containern häufig Probleme:

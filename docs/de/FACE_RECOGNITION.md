@@ -267,7 +267,7 @@ MediaPipe ist optional, und die macOS-App enthält es nicht.
 
 Facet legt 0.10.33 fest, weil neuere Wheels (Windows, macOS und Linux) Nutzungsstatistiken an Google senden und sich das nicht abstellen lässt ([MediaPipe-Issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)); aktualisieren Sie es daher nicht.
 
-**Docker.** Jedes nach v1.33.1 veröffentlichte x86_64-Image liefert MediaPipe 0.10.33 mit den benötigten GLES/EGL-Bibliotheken mit. Es ist nichts zu installieren. Ein lokaler ARM-Build (`docker compose build`) lässt es aus, weil die festgelegte Version 0.10.33 kein aarch64-Wheel hat; diese Builds verwenden die Landmarken-Geometrie.
+**Docker.** Jedes nach v1.33.1 veröffentlichte x86_64-Image liefert MediaPipe 0.10.33 mit den benötigten GLES/EGL-Bibliotheken mit. Es ist nichts zu installieren.
 
 **Native Installation.** Installieren Sie es **ohne** das gebündelte
 `opencv-contrib-python`, das mit Facets `opencv-python` kollidieren würde (beide

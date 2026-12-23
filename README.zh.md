@@ -197,7 +197,7 @@ Facet 会为本地照片库评分、排序和选片，并提供一个照片库�
 
 ## 快速开始
 
-### Docker（推荐）
+### Docker（推荐用于 Linux、Windows 和 Intel Mac）
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

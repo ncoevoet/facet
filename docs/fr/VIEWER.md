@@ -1543,7 +1543,7 @@ Facet ajoute des index qui gardent rapides les pages et compteurs de la galerie 
 
 - **Construits une fois, en arrière-plan.** Le premier démarrage de la visionneuse après une mise à jour construit les index manquants alors qu'elle sert déjà. Sur une bibliothèque de 130k photos, le plus gros index a pris 45 à 55 s à construire et environ 106 à 111 Mo de taille de base de données supplémentaire. Pendant l'écriture d'un index, les enregistrements sont brièvement refusés avec un message « réessayez dans un instant ». Un scan `python facet.py` ou une exécution de `python database.py` les construit d'abord à la place. Voir [DEPLOYMENT.md](DEPLOYMENT.md#démarrage-de-la-visionneuse-et-index-de-la-galerie) pour les écritures pendant la construction, l'arrêt, `--workers N` et Docker.
 - **Les écritures deviennent légèrement plus lentes** : environ 0,5 à 0,7 ms de plus par ligne quand une colonne portée par ces index change.
-- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit. Un changement fait depuis une autre machine via un partage réseau apparaît à l'expiration du cache.
+- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit.
 
 ## Points d'accès API
 

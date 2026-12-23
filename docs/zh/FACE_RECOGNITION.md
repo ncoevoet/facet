@@ -265,7 +265,7 @@ MediaPipe 是可选的（macOS 应用不包含它）。
 
 Facet 固定使用 0.10.33，因为更新版本的 wheel（Windows、macOS 和 Linux）会向 Google 发送使用统计数据，且无法关闭（[MediaPipe issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)），请勿升级。
 
-**Docker。**v1.33.1 之后发布的每个 x86_64 镜像都自带 MediaPipe 0.10.33，以及它所需的 GLES/EGL 库，无需安装。ARM 本地构建（`docker compose build`）会跳过它，因为固定的 0.10.33 没有 aarch64 wheel；这类构建使用关键点几何。
+**Docker。**v1.33.1 之后发布的每个 x86_64 镜像都自带 MediaPipe 0.10.33，以及它所需的 GLES/EGL 库，无需安装。
 
 **原生安装。**请在不安装其捆绑的
 `opencv-contrib-python` 的前提下安装，否则会在 Facet 的 `opencv-python`

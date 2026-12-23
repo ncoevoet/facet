@@ -12,8 +12,8 @@ exportar — y enlaza a los detalles de cada uno.
 
 ### 1. Elige una forma de instalar
 
-Docker es la ruta más corta en Windows, macOS y Linux; una instalación nativa es para quien
-prefiere no usar contenedores. [¿Qué instalación me conviene?](INSTALLATION.md#qué-instalación-me-conviene)
+Docker es la ruta más corta en Windows, Linux y los Mac con Intel; una instalación nativa es para los Mac
+con Apple Silicon y para quien prefiere no usar contenedores. [¿Qué instalación me conviene?](INSTALLATION.md#qué-instalación-me-conviene)
 incluye la tabla.
 
 Dos cosas hacen tropezar a la gente con los contenedores:

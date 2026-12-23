@@ -1541,7 +1541,7 @@ O Facet adiciona índices que mantêm rápidas as páginas e contagens da galeri
 
 - **Criados uma vez, em segundo plano.** A primeira inicialização do visualizador após uma atualização cria os índices que faltam enquanto ele já atende. Em uma biblioteca de 130 mil fotos, o maior índice levou de 45 a 55 s para ser criado e cerca de 106 a 111 MB de tamanho extra do banco de dados. Enquanto um índice é escrito, as gravações são brevemente recusadas com a mensagem "tente de novo em instantes". Uma varredura `python facet.py` ou uma execução de `python database.py` os cria antes. Veja [DEPLOYMENT.md](DEPLOYMENT.md#início-do-visualizador-e-índices-da-galeria) para gravações durante a criação, desligamento, `--workers N` e Docker.
 - **As gravações ficam um pouco mais lentas**: cerca de 0,5 a 0,7 ms a mais por linha quando muda uma coluna que esses índices carregam.
-- **Cache de contagem.** As contagens da galeria ficam em cache por 5 minutos. Qualquer mudança vinda de um processo no mesmo host (inclusive `--detect-junk` e `--recompute-*`) as atualiza. Uma mudança feita de outra máquina por um compartilhamento de rede aparece quando o cache expira.
+- **Cache de contagem.** As contagens da galeria ficam em cache por 5 minutos. Qualquer mudança vinda de um processo no mesmo host (inclusive `--detect-junk` e `--recompute-*`) as atualiza.
 
 ## Endpoints da API
 

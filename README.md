@@ -197,7 +197,7 @@ The aesthetic score is model-based and approximate; expect to tune the weights t
 
 ## Quick Start
 
-### Docker (recommended)
+### Docker (recommended on Linux, Windows and Intel Macs)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

@@ -332,9 +332,10 @@ Install as in [Installation › Install with Docker](INSTALLATION.md#install-wit
 Below is only what differs on a NAS.
 
 **The images are `linux/amd64` (x86_64) only.** That covers x86 NAS hardware (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer or plain Docker on Intel/AMD). There is
-no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
-`docker compose build`; the compose file keeps `build: .` under the `image:` key for this.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer or plain Docker on Intel/AMD). Docker on
+ARM is not supported yet, and `docker compose build` does not help: the default base image
+has no `arm64` version and `hdbscan` has no ARM wheel for Linux. On an ARM NAS, score on
+another computer and run the viewer [directly with Python](#synology-nas-ds420j--j-series).
 
 **Budget the disk:** the image plus the models each profile downloads on first run.
 
@@ -705,7 +706,9 @@ unusable).
 > **Warning:** this lock works on **one machine only**. Over SMB/CIFS (e.g. a Windows
 > workstation scoring onto a NAS share), each machine has its own lock. Facet logs a
 > warning but cannot prevent it: run library jobs from one machine at a time. NFS between
-> Linux clients is fine.
+> Linux clients shares the lock, but not the database: SQLite's WAL mode, which Facet uses, needs
+> every process on [the same computer](https://sqlite.org/wal.html). Open a database, in the
+> viewer too, from one machine at a time.
 
 ### Upgrading from 1.33 or earlier
 

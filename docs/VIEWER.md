@@ -1545,7 +1545,7 @@ Facet adds indexes that keep gallery pages and counts fast on large libraries. O
 
 - **Built once, in the background.** The first viewer start after an upgrade builds missing indexes while the viewer already serves. On a 130k-photo library the largest index took 45 to 55 s to build and about 106 to 111 MB of extra database size. While an index is written, saves are briefly refused with a "try again in a moment" message. A `python facet.py` scan or `python database.py` run builds them first instead. See [DEPLOYMENT.md](DEPLOYMENT.md#viewer-start-and-the-gallery-indexes) for writes during the build, shutdown, `--workers N` and Docker.
 - **Writes get slightly slower**: about 0.5 to 0.7 ms more per row when a column these indexes carry changes.
-- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them. A change made from another machine over a network share shows up when the cache expires.
+- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them.
 
 ## API Endpoints
 
