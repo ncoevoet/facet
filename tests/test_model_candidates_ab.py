@@ -2745,6 +2745,7 @@ def test_each_minicpm_unit_loads_with_its_own_slice_count(monkeypatch, unit, sli
 
 
 def test_minicpm_tags_come_from_the_answer_alone(monkeypatch):
+    pytest.importorskip("transformers")
     from models import vlm_tagger
     monkeypatch.setattr(vlm_tagger, "torch", types.SimpleNamespace(no_grad=contextlib.nullcontext))
     seen, decoded = {}, []
