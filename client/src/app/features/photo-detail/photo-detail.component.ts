@@ -36,7 +36,8 @@ import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { PhotoDetailBase } from '../../shared/directives/photo-detail-base.directive';
 import type { Size } from '../../shared/directives/zoom-math';
 import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
-import { CanvasBox, PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
+import { PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
+import { CanvasBox, measureBox, sameBox } from '../../shared/utils/canvas-box';
 import { RENDERED_THUMBNAIL_EDGE, STORED_THUMBNAIL_EDGE, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import type { DisplayedRendition } from '../gallery/synced-zoom.component';
 import { PhotoObjectLayerComponent } from './photo-object-layer.component';
@@ -834,9 +835,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (this.fullImageLoaded() && source.width && source.height) return { width: source.width, height: source.height };
     return photo?.image_width && photo.image_height ? { width: photo.image_width, height: photo.image_height } : null;
   });
-  private readonly canvasBox = signal<CanvasBox | null>(null, {
-    equal: (a, b) => a?.width === b?.width && a?.height === b?.height && a?.dpr === b?.dpr,
-  });
+  private readonly canvasBox = signal<CanvasBox | null>(null, { equal: sameBox });
   private readonly photoPath = computed(() => this.photo()?.path ?? null);
   // Both latches belong to one photo: they clear when the path changes.
   protected readonly originalRequested = linkedSignal({ source: this.photoPath, computation: () => false });
@@ -870,7 +869,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private readonly canvasEffect = effect(onCleanup => {
     const element = this.photoCanvas()?.nativeElement;
     if (!element) return;
-    const measure = () => this.canvasBox.set({ width: element.clientWidth, height: element.clientHeight, dpr: window.devicePixelRatio || 1 });
+    const measure = () => this.canvasBox.set(measureBox(element));
     untracked(measure);
     window.addEventListener('resize', measure);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);

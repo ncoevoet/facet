@@ -9,7 +9,7 @@ export interface Size {
 }
 
 /** Fraction of its pixel size at which an `object-contain` image is drawn in the box, 0 when unknown. */
-function fitFactor(image: Size | null, box: Size): number {
+export function fitFactor(image: Size | null, box: Size): number {
   if (!image?.width || !image.height || !box.width || !box.height) return 0;
   return Math.min(box.width / image.width, box.height / image.height);
 }

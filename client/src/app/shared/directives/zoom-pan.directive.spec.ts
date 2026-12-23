@@ -35,6 +35,20 @@ describe('ZoomPanDirective', () => {
     fixture.detectChanges();
   };
 
+  const sizePanel = (width: number, height: number) => {
+    Object.defineProperty(panel, 'clientWidth', { value: width, configurable: true });
+    Object.defineProperty(panel, 'clientHeight', { value: height, configurable: true });
+    panel.getBoundingClientRect = () => new DOMRect(0, 0, width, height);
+  };
+
+  /** jsdom has no Touch: the handlers only read the points. */
+  const touch = (type: string, ...points: [number, number][]) => {
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'touches', { value: points.map(([clientX, clientY]) => ({ clientX, clientY })) });
+    panel.dispatchEvent(event);
+    fixture.detectChanges();
+  };
+
   beforeEach(() => {
     TestBed.configureTestingModule({ imports: [ZoomHostComponent] });
     fixture = TestBed.createComponent(ZoomHostComponent);
@@ -186,9 +200,7 @@ describe('ZoomPanDirective', () => {
 
     beforeEach(() => {
       zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
-      Object.defineProperty(panel, 'clientWidth', { value: 400, configurable: true });
-      Object.defineProperty(panel, 'clientHeight', { value: 300, configurable: true });
-      panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+      sizePanel(400, 300);
       vi.stubGlobal('devicePixelRatio', 1);
       fixture.componentInstance.size.set({ width: 4000, height: 3000 }); fixture.detectChanges();
     });
@@ -242,10 +254,49 @@ describe('ZoomPanDirective', () => {
       wheel(1);
       zoom.showActualPixels(); fixture.detectChanges();
       expect(zoom.scale()).toBe(2);
-      Object.defineProperty(panel, 'clientWidth', { value: 200, configurable: true });
-      Object.defineProperty(panel, 'clientHeight', { value: 150, configurable: true });
+      sizePanel(200, 150);
       zoom.measure(); fixture.detectChanges();
       expect(zoom.scale()).toBe(2);
+    });
+
+    it('are not reported at Fit, and 2x stays reachable, when the image is as large as the panel', () => {
+      fixture.componentInstance.size.set({ width: 400, height: 300 }); fixture.detectChanges();
+      zoom.measure();
+      expect(zoom.atActualPixels()).toBe(false);
+      zoom.showActualPixels();
+      expect(zoom.scale()).toBe(2);
+    });
+
+    it('let go of the 2x stand-in once the size shows a small image', () => {
+      fixture.componentInstance.size.set(null); fixture.detectChanges();
+      zoom.showActualPixels(); fixture.detectChanges();
+      fixture.componentInstance.size.set({ width: 300, height: 225 }); fixture.detectChanges();
+      expect(zoom.scale()).toBe(2);
+      sizePanel(200, 150);
+      zoom.measure(); fixture.detectChanges();
+      expect(zoom.scale()).toBe(2);
+    });
+
+    it('a step in does not zoom out after the panel grew and lowered the limit', () => {
+      for (let i = 0; i < 60; i++) wheel(-1);
+      expect(zoom.scale()).toBe(40);
+      sizePanel(800, 600);
+      wheel(-1);
+      expect(zoom.maximumScale()).toBe(20);
+      expect(zoom.scale()).toBe(40);
+      wheel(1);
+      expect(zoom.scale()).toBeCloseTo(40 / 1.15, 9);
+    });
+
+    it('take larger button steps the deeper the zoom is', () => {
+      zoom.zoomStep(4);
+      expect(zoom.scale()).toBe(2);
+      zoom.zoomStep(1);
+      expect(zoom.scale()).toBe(2.5);
+      zoom.zoomStep(3);
+      expect(zoom.scale()).toBe(4);
+      zoom.zoomStep(1);
+      expect(zoom.scale()).toBe(5);
     });
 
     it('are reported only while they are shown', () => {
@@ -273,14 +324,12 @@ describe('ZoomPanDirective', () => {
 
     it('stay when the panel changes size, but not after another zoom', () => {
       zoom.showActualPixels(); fixture.detectChanges();
-      Object.defineProperty(panel, 'clientWidth', { value: 800, configurable: true });
-      Object.defineProperty(panel, 'clientHeight', { value: 600, configurable: true });
+      sizePanel(800, 600);
       zoom.measure(); fixture.detectChanges();
       expect(zoom.scale()).toBe(5);
       // Close to the image's own size, then past it: never a jump to 2x, never below Fit.
       for (const [width, scale] of [[3900, 4000 / 3900], [4400, 4000 / 3900]]) {
-        Object.defineProperty(panel, 'clientWidth', { value: width, configurable: true });
-        Object.defineProperty(panel, 'clientHeight', { value: width * 0.75, configurable: true });
+        sizePanel(width, width * 0.75);
         zoom.measure(); fixture.detectChanges();
         expect(zoom.scale()).toBeCloseTo(scale, 9);
       }
@@ -293,9 +342,7 @@ describe('ZoomPanDirective', () => {
 
   it('keeps the point under the cursor still while the wheel zooms, and returns to an exact Fit', () => {
     const zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
-    Object.defineProperty(panel, 'clientWidth', { value: 400 });
-    Object.defineProperty(panel, 'clientHeight', { value: 300 });
-    panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    sizePanel(400, 300);
     for (let i = 0; i < 6; i++) wheel(-1, { clientX: 300, clientY: 150 });
     expect(100 / zoom.scale() - zoom.panX()).toBeCloseTo(100, 9);
     for (let i = 0; i < 6; i++) wheel(1);
@@ -310,9 +357,7 @@ describe('ZoomPanDirective', () => {
 
     beforeEach(() => {
       zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
-      Object.defineProperty(panel, 'clientWidth', { value: 1200 });
-      Object.defineProperty(panel, 'clientHeight', { value: 400 });
-      panel.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 400);
+      sizePanel(1200, 400);
       // Drawn 600 wide at Fit, 300 to each side of the centre.
       Object.defineProperty(img, 'naturalWidth', { value: 600 });
       Object.defineProperty(img, 'naturalHeight', { value: 400 });
@@ -369,18 +414,57 @@ describe('ZoomPanDirective', () => {
 
   it('carries on a drag from the new view when the wheel zooms during it', () => {
     const zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
-    Object.defineProperty(panel, 'clientWidth', { value: 400 });
-    Object.defineProperty(panel, 'clientHeight', { value: 300 });
-    panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    sizePanel(400, 300);
     for (let i = 0; i < 6; i++) wheel(-1, { clientX: 200, clientY: 150 });
     pointer('pointerdown', 200, 150);
     pointer('pointermove', 230, 150);
-    wheel(-1, { clientX: 230, clientY: 150 });
+    // Around another point than the one dragged, so the pan moves under the drag.
+    wheel(-1, { clientX: 300, clientY: 150 });
     const pan = zoom.panX();
     pointer('pointermove', 230, 150);
     expect(zoom.panX()).toBeCloseTo(pan, 9);
     pointer('pointermove', 240, 150);
     expect(zoom.panX()).toBeCloseTo(pan + 10 / zoom.scale(), 9);
+  });
+
+  describe('with two fingers', () => {
+    let zoom: ZoomPanDirective;
+    /** The image point under a panel position, in fitted-image pixels from its centre. */
+    const under = (x: number, y: number) =>
+      [(x - 200) / zoom.scale() - zoom.panX(), (y - 150) / zoom.scale() - zoom.panY()];
+
+    beforeEach(() => {
+      zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+      sizePanel(400, 300);
+    });
+
+    it('zooms around the midpoint of a pinch and carries that point with the fingers', () => {
+      touch('touchstart', [210, 150], [310, 150]);
+      const point = under(260, 150);
+      touch('touchmove', [160, 150], [360, 150]);
+      expect(zoom.scale()).toBe(2);
+      expect(under(260, 150)[0]).toBeCloseTo(point[0], 9);
+      touch('touchmove', [190, 170], [390, 170]);
+      expect(under(290, 170)[0]).toBeCloseTo(point[0], 9);
+      expect(under(290, 170)[1]).toBeCloseTo(point[1], 9);
+    });
+
+    it('takes the point under the new midpoint when another pair of fingers carries on', () => {
+      touch('touchstart', [150, 150], [250, 150]);
+      touch('touchmove', [50, 150], [350, 150]);
+      touch('touchend', [50, 150], [350, 150]);
+      // The first move of the new pair only measures it.
+      touch('touchmove', [250, 150], [350, 150]);
+      const point = under(300, 150);
+      touch('touchmove', [250, 150], [350, 150]);
+      expect(under(300, 150)[0]).toBeCloseTo(point[0], 9);
+    });
+
+    it.each([[300, 0.25], [300, 0.1], [600, 0.25]])('starts to zoom from Fit with fingers %s px apart spreading %s px a move', (apart, step) => {
+      touch('touchstart', [50, 150], [50 + apart, 150]);
+      for (let move = 1; move * step <= 100; move++) touch('touchmove', [50, 150], [50 + apart + move * step, 150]);
+      expect(zoom.scale()).toBeCloseTo((apart + 100) / apart, 2);
+    });
   });
 
   it('resets on a double-click while zoomed and when the bound value changes', () => {

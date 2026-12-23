@@ -1442,7 +1442,7 @@ describe('PhotoDetailComponent', () => {
     it('goes to actual pixels from the 1:1 button and Z, asking for the original, and Z fits the photo again', () => {
       const page = open();
       const button = (page.fixture.nativeElement as HTMLElement).querySelector('[data-rendition-actual]')!;
-      expect(button.getAttribute('aria-pressed')).toBe('false');
+      expect(button.getAttribute('aria-current')).toBeNull();
       const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
       const pressZ = () => {
         const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
@@ -1453,10 +1453,10 @@ describe('PhotoDetailComponent', () => {
       page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
       expect(scale()).toBeGreaterThan(1);
       expect(page.requested()[1]).toBe(original('/a.jpg'));
-      expect(button.getAttribute('aria-pressed')).toBe('true');
+      expect(button.getAttribute('aria-current')).toBe('true');
       expect(pressZ().defaultPrevented).toBe(true);
       expect(scale()).toBe(1);
-      expect(button.getAttribute('aria-pressed')).toBe('false');
+      expect(button.getAttribute('aria-current')).toBeNull();
       pressZ();
       expect(scale()).toBeGreaterThan(1);
       const keymap = TestBed.inject(KeyboardMappingService);
@@ -1466,6 +1466,52 @@ describe('PhotoDetailComponent', () => {
         pressZ();
         expect(scale()).toBe(zoomed);
       } finally { keymap.resetAll(); }
+    });
+
+    function atOneToOne() {
+      const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!;
+      const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+      const update = () => { page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges(); };
+      button.click(); update();
+      expect(zoom.scale()).toBeCloseTo(6000 / 900, 9);
+      return { ...page, button, zoom, update };
+    }
+
+    it('takes actual pixels from the decoded original once it is there', () => {
+      const page = atOneToOne();
+      page.settle(3, 'load', 3000, 2000);
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(3000 / 900, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('stays at actual pixels when the picture area changes size', () => {
+      const page = atOneToOne();
+      box = { width: 1200, height: 800 };
+      window.dispatchEvent(new Event('resize'));
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(6000 / 1200, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('leaves Z alone in a text field, with a modifier, on key repeat and under a dialog', () => {
+      const page = atOneToOne();
+      const zoomed = page.zoom.scale();
+      const field = document.body.appendChild(document.createElement('input'));
+      const press = (init: KeyboardEventInit = {}, target: EventTarget = document) => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true, ...init });
+        target.dispatchEvent(event); page.update();
+        expect(event.defaultPrevented).toBe(false);
+        expect(page.zoom.scale()).toBe(zoomed);
+      };
+      try {
+        press({}, field);
+        for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) press(modifiers);
+        press({ repeat: true });
+        mockDialog.openDialogs.push({});
+        press();
+      } finally { field.remove(); }
     });
 
     it.each([

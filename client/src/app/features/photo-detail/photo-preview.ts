@@ -1,11 +1,6 @@
 import { RENDERED_THUMBNAIL_EDGE } from '../../shared/pipes/thumbnail-url.pipe';
 import { abortImage } from '../../shared/utils/abort-image';
-
-export interface CanvasBox {
-  width: number;
-  height: number;
-  dpr: number;
-}
+import type { CanvasBox } from '../../shared/utils/canvas-box';
 
 export interface PreviewedPhoto {
   path: string;
