@@ -48,6 +48,7 @@ class ExportMetadata(BaseModel):
     is_rejected: bool
     is_kept: bool
     date_taken: str | None
+    date_taken_camera: str | None = None
     date_manually_set: bool
     gps_manually_set: bool
     gps_latitude: float | None

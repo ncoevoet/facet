@@ -11,7 +11,14 @@ Originals are never modified unless you ask for embedding: `--embed-originals` o
 Manual locations and review decisions travel only when you export metadata in the viewer or run `--export-sidecars`.
 
 - **GPS** uses `exif:GPSLatitude` / `exif:GPSLongitude`. Only manually set locations are exported, so scanned GPS never replaces the file's GPS. `--embed-originals` also writes EXIF GPS into supported originals. Clearing a location exports an explicit clear; a missing field never clears a location on import.
-- **Capture date.** A corrected date is exported as `exif:DateTimeOriginal` (and as EXIF `DateTimeOriginal` with `--embed-originals`). After **Use file date**, the next export removes it from the sidecar, but leaves alone a date another editor wrote.
+- **Capture date.** A corrected date is exported as `exif:DateTimeOriginal`, with `facet:DateState` `set`, and as `photoshop:DateCreated` with the same date and time where the file has none. With `--embed-originals` it goes into the original's XMP only: the EXIF `DateTimeOriginal` is the camera's time and is never overwritten.
+  - **The camera time travels along.** `facet:CameraDateTimeOriginal` holds it and `facet:TimeCorrection` the correction. An uncorrected photo gets neither, and its sidecar is left as it is.
+  - **Another program's dates are kept.** A `DateCreated` Facet did not write is never changed or removed: for a scan it can be the only true date. An `exif:DateTimeOriginal` that a correction replaces is kept in `facet:DateTimeOriginalReplaced`. Facet knows its own values by `facet:DateCreatedWritten` and `facet:DateTimeOriginalWritten`; a date that no longer equals them was set by another program and counts as that program's.
+  - **Use file date** undoes it: the next export removes the corrected dates and puts the replaced one back. For a file without an EXIF `DateTimeOriginal`, **Use file date** and a rescan skip the date Facet embedded and take the date it replaced, then the recorded camera time, then `CreateDate`.
+  - **An unreadable sidecar is not replaced.** The export of that photo fails, because the sidecar may hold such a date.
+  - **All these times are local walltime with the zone unknown.** Facet stores no zone, so it writes no `exif:OffsetTimeOriginal`.
+  - **Files written by earlier versions.** `--embed-originals` used to overwrite the EXIF `DateTimeOriginal`. The camera's time is gone from such a file, and **Use file date** reads the corrected time.
+- **Which time other editors show.** For an original whose EXIF still holds the camera time, programs that let EXIF win over XMP show the camera time, not the correction. A program that wants the corrected time reads `exif:DateTimeOriginal` while `facet:DateState` is `set`. To move the correction into another editor, apply the same shift there.
 - **Keep and reject.** Keep is independent of stars and favorites. Rejecting clears Keep, stars and favorite.
 
 Facet's own XMP namespace, `https://github.com/ncoevoet/facet/ns/1.0/`, adds:
@@ -21,6 +28,10 @@ Facet's own XMP namespace, `https://github.com/ncoevoet/facet/ns/1.0/`, adds:
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | Facet's review decision |
 | `facet:GPSState` | `set`, `cleared` | Whether Facet set or cleared the location |
 | `facet:DateState` | `set` | The sidecar capture date came from Facet |
+| `facet:DateTimeOriginalWritten`, `facet:DateCreatedWritten` | ISO walltime, e.g. `2024-12-20T21:03:10` | The value Facet wrote to `exif:DateTimeOriginal` and to `photoshop:DateCreated` |
+| `facet:DateTimeOriginalReplaced` | The replaced value as it was | Another program's `exif:DateTimeOriginal` that a corrected date took the place of |
+| `facet:CameraDateTimeOriginal` | ISO walltime, e.g. `2024-12-20T21:00:10`; a stored value that is not a full walltime is written as stored | The camera's own capture time of a corrected photo |
+| `facet:TimeCorrection` | `+3m`, `-9h41m`, `+1d2h5s` | Corrected time minus camera time, in days, hours, minutes and seconds |
 | `facet:KeywordState` | JSON (`version` 1; `owned`, `deleted`, `ai`, `manual` lists) | Which keywords Facet wrote |
 | `facet:RegionOwner` | `Facet` | The MWG face regions Facet wrote |
 

@@ -128,6 +128,14 @@ async def attach_capture_times_async(conn, photos: list[dict]) -> None:
         photo.update(_row_capture_times(photo, recorded))
 
 
+def attach_capture_times(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    """Synchronous :func:`attach_capture_times_async` for export rows (plain dicts)."""
+    corrected = [row['path'] for row in rows if row.get('date_manually_set')]
+    recorded = camera_dates(conn, corrected) if corrected else {}
+    for row in rows:
+        row.update(_row_capture_times(row, recorded))
+
+
 def _row_capture_times(row: Mapping[str, Any], recorded: Mapping[str, str | None]) -> dict[str, Any]:
     if 'date_manually_set' not in row:
         return dict(EMPTY)

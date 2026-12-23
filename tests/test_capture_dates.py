@@ -227,7 +227,7 @@ def test_preview_does_not_take_write_lock(edition_client, seed_photos_prefix):
             conn.rollback()
 
 
-def test_explicit_export_preserves_original_until_embed(tmp_path):
+def test_explicit_export_keeps_the_original_camera_time(tmp_path):
     import json
     import shutil
     import subprocess
@@ -248,7 +248,8 @@ def test_explicit_export_preserves_original_until_embed(tmp_path):
     assert packet['XMP-exif:DateTimeOriginal'] == '2024:02:29 01:02:03'
     write_metadata(str(image), rating, embed_original=True)
     result = json.loads(subprocess.check_output([exe, '-json', '-EXIF:DateTimeOriginal', '-EXIF:CreateDate', '-EXIF:OffsetTimeOriginal', '-EXIF:SubSecTimeOriginal', '-XMP-exif:DateTimeOriginal', '-G1', str(image)]))[0]
-    assert result['ExifIFD:DateTimeOriginal'] == '2024:02:29 01:02:03'
+    # The original's EXIF DateTimeOriginal is the camera's time: the corrected time goes to the XMP only.
+    assert result['ExifIFD:DateTimeOriginal'] == '2000:01:01 00:00:00'
     assert result['XMP-exif:DateTimeOriginal'] == '2024:02:29 01:02:03'
     assert result['ExifIFD:CreateDate'] == '2001:01:01 00:00:00'
     assert result['ExifIFD:OffsetTimeOriginal'] == '+02:00'

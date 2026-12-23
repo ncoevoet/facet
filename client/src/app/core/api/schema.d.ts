@@ -7660,6 +7660,8 @@ export interface components {
             date_manually_set: boolean;
             /** Date Taken */
             date_taken: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Face Regions Supported */
             face_regions_supported: boolean;
             /** Gps Latitude */

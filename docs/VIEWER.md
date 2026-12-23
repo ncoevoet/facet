@@ -1608,7 +1608,7 @@ Fix a wrong camera clock. In edition mode, choose **Correct capture date** from 
 - Corrected dates survive rescans and incremental viewer database exports.
 - **Use file date** removes the correction and rereads the file. No file date means an unknown capture date.
 - A shift adds to the time a photo has now. When some selected photos already carry a correction, the preview says how many, because the shift adds to their earlier correction. An exact time typed for one photo replaces its time, so it shows no such note.
-- Applying a correction never writes the original or changes its file time. XMP export writes `exif:DateTimeOriginal`; **Write metadata to file** also updates EXIF `DateTimeOriginal` in supported formats.
+- Applying a correction never writes the original or changes its file time. XMP export writes `exif:DateTimeOriginal`, with the camera time and the correction beside it; **Write metadata to file** puts them in the file's XMP and leaves its EXIF `DateTimeOriginal`, the camera's time, alone. A date another program wrote is kept, and comes back after **Use file date** (see [INTEROP.md](INTEROP.md)).
 - All capture times are local walltime with the zone unknown.
 - Burst and sequence groups are not recomputed; rerun detection if you need regrouping.
 

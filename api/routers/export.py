@@ -300,6 +300,8 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
     result = {row["path"]: dict(row) for row in rows}
     if not include_metadata:
         return result
+    from db.camera_dates import attach_capture_times
+    attach_capture_times(conn, list(result.values()))
     from db.manual_tags import enrich_effective_tags, load_manual_tags_map
     from db.keyword_hierarchy import HierarchyError, load_hierarchy_map
     manual = load_manual_tags_map(conn, list(result))

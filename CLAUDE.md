@@ -425,7 +425,9 @@ only what reading those two will NOT tell you.
   The camera's own time of a corrected photo lives in the `photo_camera_dates` side table
   (`db/camera_dates.py`): written before the first correction, never by a later one (a rescan
   only fills a missing row); the correction is derived on read, never stored, so a history undo
-  cannot leave it stale.
+  cannot leave it stale. An export never writes an original's EXIF `DateTimeOriginal`. It changes or
+  removes `photoshop:DateCreated` only while it equals `facet:DateCreatedWritten`, and keeps an
+  `exif:DateTimeOriginal` it replaces in `facet:DateTimeOriginalReplaced` until the reset.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
   `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the
