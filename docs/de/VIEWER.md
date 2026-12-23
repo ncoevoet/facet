@@ -1649,3 +1649,4 @@ Lesen Sie die Metadaten eines Fotos neu ein und bauen Sie seine Vorschau ohne vo
 - Es wird abgelehnt, solange ein anderer Bibliotheksauftrag läuft; versuchen Sie es später erneut.
 - Jedes Foto wird einzeln gespeichert; ein erneuter Versuch verarbeitet die Fehlschläge.
 - Bis zum nächsten erneuten Scan verwenden Histogramme die neue Vorschau, und die Farbähnlichkeitssuche überspringt das Foto.
+- Hat sich das Bild selbst geändert, bewertet der nächste Scan seines Ordners das Foto neu. Bis dahin wird keine Dateigröße angezeigt.

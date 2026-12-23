@@ -1650,3 +1650,4 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.
 - Until the next rescan, histograms use the new preview and colour-similarity search skips the photo.
+- If the picture itself changed, the next scan of its folder scores the photo again. Until then no file size is shown.

@@ -907,7 +907,7 @@ def _reinsert_faces(dest_conn, face_insert_cols, face_resync_paths, batch_size):
         )
 
 
-def _downsized_jpeg(jpeg, thumbnail_size):
+def downsized_jpeg(jpeg, thumbnail_size):
     """``jpeg`` at ``thumbnail_size``, or None when it is no larger. Raises OSError or ValueError."""
     from PIL import Image
 
@@ -933,7 +933,7 @@ def _downsize_face_thumbnails(dest_conn, face_resync_paths, thumbnail_size, batc
         updates = []
         for face_id, thumb_bytes in rows:
             try:
-                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                smaller = downsized_jpeg(thumb_bytes, thumbnail_size)
                 if smaller:
                     updates.append((smaller, face_id))
                     face_resized += 1
@@ -1042,7 +1042,7 @@ def _thumbnail_digest(blob):
 
 def _downsized_thumbnail(path, thumb_bytes, thumbnail_size):
     try:
-        return _downsized_jpeg(thumb_bytes, thumbnail_size) or thumb_bytes
+        return downsized_jpeg(thumb_bytes, thumbnail_size) or thumb_bytes
     except (OSError, ValueError) as ex:
         # Publishing a new photo with NULL here would make the next
         # incremental run skip it forever. Roll back, then retry
@@ -1712,7 +1712,7 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
         updates = []
         for path, thumb_bytes in rows:
             try:
-                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                smaller = downsized_jpeg(thumb_bytes, thumbnail_size)
                 if smaller:
                     updates.append((path, smaller))
                     resized += 1
@@ -1752,7 +1752,7 @@ def _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db):
             if thumb_bytes is None:
                 continue
             try:
-                smaller = _downsized_jpeg(thumb_bytes, thumbnail_size)
+                smaller = downsized_jpeg(thumb_bytes, thumbnail_size)
                 if smaller:
                     updates.append((smaller, face_id))
                     face_resized += 1

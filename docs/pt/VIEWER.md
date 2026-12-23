@@ -1646,3 +1646,4 @@ Releia os metadados de uma foto e reconstrua a sua pré-visualização sem uma n
 - É recusado enquanto outro trabalho da biblioteca está em execução; tente mais tarde.
 - Cada foto é salva separadamente; tentar de novo processa as que falharam.
 - Até a próxima nova varredura, os histogramas usam a nova pré-visualização e a busca por similaridade de cor ignora a foto.
+- Se a própria imagem mudou, a próxima varredura da pasta pontua a foto novamente. Até lá, nenhum tamanho de arquivo é exibido.

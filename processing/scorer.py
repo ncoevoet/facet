@@ -1166,6 +1166,9 @@ _NO_AESTHETIC_HEAD_ERROR = (
 class Facet:
     """Core engine for scoring photos and maintaining the persistent database."""
 
+    # Stored paths whose picture this scan found changed; see processing.edited_photos.
+    edited_paths: frozenset[str] | set[str] = frozenset()
+
     def __init__(self, db_path='photo_scores_pro.db', config_path=None, lightweight=False, multi_pass=False):
         """
         Initialize the photo scorer.
@@ -3092,13 +3095,15 @@ class Facet:
             # A photo whose face analysis failed (face_details is None) keeps its
             # stored faces: unknown is not "lost all its faces".
             # Named persons keep their faces across the replacement: the new rows
-            # are re-attached by box overlap (db.person_carry_over).
+            # are re-attached by box overlap, or by embedding on an edited photo
+            # (db.person_carry_over).
             replace_photo_faces(
                 conn,
                 [res['path'] for res in results
                  if not ('face_details' in res and res['face_details'] is None)],
                 face_records, FACES_UPSERT_SQL,
-                defer_centroids=self._pending_centroid_persons, review_states=review_states)
+                defer_centroids=self._pending_centroid_persons, review_states=review_states,
+                edited_paths=self.edited_paths)
 
             # Sync clip embeddings to photos_vec for vector search
             vec_records = [
