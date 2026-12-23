@@ -337,7 +337,7 @@ def _load_text_encoder(mps_deadline=None):
 
     clip_config = _resolve_clip_config()
 
-    from utils.device import get_device
+    from utils.device import clear_device_cache, get_device
     device = get_device()
     backend = clip_config.get('backend', 'open_clip')
     model_name = clip_config.get('model_name')
@@ -345,16 +345,11 @@ def _load_text_encoder(mps_deadline=None):
     wait = _MPS_WAIT_SECONDS if mps_deadline is None else max(0, mps_deadline - time.monotonic())
     with accelerator_lock(device, wait):
         if backend == 'transformers':
-            # Deliberately fp32 and NOT routed through utils.siglip
-            # (which loads fp16 on CUDA): this is the text-only query encoder, it
-            # lives for the API process outside the scan's VRAM planner, and it
-            # must be re-measured against search ranking before it is ever moved
-            # onto the shared helper. The single-site test in
-            # tests/test_siglip_loader.py allow-lists this file for that reason.
-            from transformers import AutoModel
+            # The text half only, as the scan loads it, but in fp32: moving search
+            # to the scan's fp16 needs its ranking measured again first.
+            from utils.siglip import load_siglip_text_encoder
             logger.info(f"Loading SigLIP text encoder: {model_name}")
-            model = AutoModel.from_pretrained(model_name, dtype=torch.float32).to(device)
-            model.eval()
+            model = load_siglip_text_encoder(model_name, device, dtype=torch.float32)
             _text_encoder = {
                 'backend': 'transformers',
                 'model': model,
@@ -367,6 +362,10 @@ def _load_text_encoder(mps_deadline=None):
             logger.info(f"Loading CLIP text encoder: {model_name}")
             model, _, _ = open_clip.create_model_and_transforms(model_name, pretrained=pretrained, device=device)
             model.eval()
+            # A query only uses the text half. Dropped after the load rather than
+            # built on the CPU first, which would hold model and checkpoint in RAM.
+            del model.visual
+            clear_device_cache(device)
             _text_encoder = {
                 'backend': 'open_clip',
                 'model': model,

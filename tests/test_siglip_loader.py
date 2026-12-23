@@ -1,5 +1,6 @@
 """The shared SigLIP loaders: one tower each, fp16 only on CUDA, and every site uses them."""
 
+import json
 import logging
 import os
 import shutil
@@ -66,6 +67,16 @@ def test_cuda_requests_fp16(monkeypatch, load, tower, method):
     monkeypatch.setitem(sys.modules, 'transformers', fake)
     assert load('m', 'cuda').device == 'cuda'
     assert loads[0][2]['dtype'] is torch.float16
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda', 'mps'])
+def test_a_dtype_given_to_the_text_loader_wins(monkeypatch, device):
+    fake, loads = _fake_transformers()
+    monkeypatch.setitem(sys.modules, 'transformers', fake)
+    monkeypatch.setitem(sys.modules, 'torch', None)  # nothing to look up: no import
+    wanted = object()
+    load_siglip_text_encoder('m', device, dtype=wanted)
+    assert loads[0][2]['dtype'] is wanted
 
 
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
@@ -139,6 +150,61 @@ def test_the_text_tower_encodes_exactly_like_the_full_model(checkpoint):
     with torch.no_grad():
         assert torch.equal(_pooled(tower.get_text_features(**texts)),
                            _pooled(full.get_text_features(**texts)))
+
+
+def _search_encoder(monkeypatch, config):
+    """What ``/api/search`` loads for ``config``, on the CPU."""
+    from api.routers import search
+    monkeypatch.setattr(search, '_text_encoder', None)
+    monkeypatch.setattr(search, '_resolve_clip_config', lambda: config)
+    monkeypatch.setattr('utils.device.get_device', lambda: 'cpu')
+    return search._load_text_encoder()['model']
+
+
+def test_search_encodes_an_fp16_checkpoint_like_the_full_fp32_model(checkpoint, tmp_path,
+                                                                    monkeypatch):
+    """The published weights are fp16; search widens them to fp32 and loads no image half."""
+    import torch
+    import transformers
+    path, _, _, texts = checkpoint
+    stored = str(tmp_path / 'fp16')
+    transformers.AutoModel.from_pretrained(path, dtype=torch.float16).save_pretrained(stored)
+    full = transformers.AutoModel.from_pretrained(stored, dtype=torch.float32).eval()
+    model = _search_encoder(monkeypatch, {'backend': 'transformers', 'model_name': stored})
+    with torch.no_grad():
+        features = _pooled(model.get_text_features(**texts))
+        assert features.dtype == torch.float32
+        assert torch.equal(features, _pooled(full.get_text_features(**texts)))
+    assert not [name for name, _ in model.named_parameters() if name.startswith('vision')]
+    assert sum(p.nbytes for p in model.parameters()) == sum(
+        p.nbytes for p in full.text_model.parameters())
+
+
+def test_search_drops_the_image_half_of_an_open_clip_model(tmp_path, monkeypatch):
+    torch = pytest.importorskip('torch')
+    open_clip = pytest.importorskip('open_clip')
+    name = 'facet-tiny-clip'
+    (tmp_path / f'{name}.json').write_text(json.dumps({
+        'embed_dim': 16,
+        'vision_cfg': {'image_size': 32, 'layers': 1, 'width': 64, 'patch_size': 16},
+        'text_cfg': {'context_length': 8, 'vocab_size': 64, 'width': 16, 'heads': 2,
+                     'layers': 2},
+    }))
+    open_clip.add_model_config(tmp_path / f'{name}.json')
+    torch.manual_seed(0)
+    full = open_clip.create_model(name)
+    weights = str(tmp_path / 'weights.pt')
+    torch.save(full.state_dict(), weights)
+    full = open_clip.create_model(name, pretrained=weights).eval()
+
+    model = _search_encoder(monkeypatch, {'backend': 'open_clip', 'model_name': name,
+                                          'pretrained': weights})
+
+    tokens = torch.randint(1, 64, (5, 8))
+    with torch.no_grad():
+        assert torch.equal(model.encode_text(tokens), full.encode_text(tokens))
+    assert not hasattr(model, 'visual')
+    assert not [n for n, _ in model.named_parameters() if n.startswith('visual')]
 
 
 def test_the_two_towers_share_the_full_model_between_them(checkpoint):
@@ -215,8 +281,6 @@ def test_loader_keeps_hub_kernels_off(module, user_value, expected):
 # Every file allowed to call ``AutoModel.from_pretrained`` for SigLIP itself.
 # Anything else must go through the loaders of ``utils.siglip``.
 SIGLIP_DIRECT_LOAD_ALLOW_LIST = [
-    # text-only query encoder, deliberately fp32 (see the comment there)
-    'api/routers/search.py',
     # the shared loaders themselves
     'utils/siglip.py',
 ]
