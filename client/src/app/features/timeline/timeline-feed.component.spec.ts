@@ -231,7 +231,7 @@ describe('Timeline photo feed', () => {
     const navigate = vi.spyOn(v.router, 'navigate');
     v.root.querySelector<HTMLAnchorElement>('section [data-timeline-photos] a')!.click(); await v.settle();
     expect(v.router.url).toBe('/photo?path=%2Ffirst.jpg');
-    expect(TestBed.inject(TimelineFeedCache).adjacent('/first.jpg', 1)).toBe('/second.jpg');
+    expect(TestBed.inject(TimelineFeedCache).adjacent('/first.jpg', 1)?.path).toBe('/second.jpg');
     expect(navigate).toHaveBeenCalledWith(['/photo'], expect.objectContaining({ state: expect.objectContaining({ photoOrigin: 'timeline' }) })); v.dispose();
   });
 

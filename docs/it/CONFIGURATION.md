@@ -885,7 +885,7 @@ Aumentare `bright` schiarisce ogni rendering. Le metriche di esposizione si spos
 Una foto il cui `sequence_kind` è `bracket` o `hdr_panorama` viene mostrata senza anteprima della fotocamera e senza guadagno `bright`. Entrambi taglierebbero le alte luci che stai valutando in un bracketing. Un `panorama` semplice non è interessato.
 
 Dove si applica:
-- `/image` (vista dettaglio, lente di confronto, lente di selezione), renderizzato al volo.
+- `/image` (vista dettaglio ingrandita, lente di confronto, lente di selezione) e `/thumbnail?size=1920` (vista dettaglio adattata), renderizzati al volo.
 - Le schede della galleria e la griglia di confronto, dopo `--refresh-thumbnails`.
 - `GET /api/download` con `type=original`.
 
@@ -907,7 +907,7 @@ Solo due cose aggiornano le miniature memorizzate:
 - **Una nuova scansione** riscrive la miniatura e l'istogramma, e marca sempre `1`.
 - **`--refresh-thumbnails`** riscrive le miniature RAW e marca `1` o `2` in base al `sequence_kind` attuale. Ricostruisce ogni riga, quindi rieseguilo dopo una modifica di `bright` o un passaggio di `--detect-sequences`.
 
-La vista dettaglio (`/image`) è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
+La vista dettaglio è sempre aggiornata; la griglia della galleria cambia solo dopo una delle due operazioni sopra.
 
 La galleria mostra un banner rimovibile che conta le foto ancora sul rendering precedente. Può restare indietro fino a un'ora; `python database.py --refresh-stats` lo aggiorna subito.
 
