@@ -2502,7 +2502,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.store.viewSnapshot.set(null);
     if (!snap || snap.photoSession !== this.photoSession || !this.store.photos().length) return false;
     if (snap.albumId !== this.route.snapshot.paramMap.get('albumId')) return false;
-    const candidate = applyQueryParams(this.store.filters(), this.route.snapshot.queryParams);
+    const candidate = this.store.filtersFromUrl(this.route.snapshot.queryParams);
     if (snap.filterKey !== this.store.filterKey(candidate)) return false;
     afterNextRender(() => {
       this.scrollContent()?.scrollTo({ top: snap.scrollTop });

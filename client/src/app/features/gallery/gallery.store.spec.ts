@@ -1937,6 +1937,44 @@ describe('GalleryStore', () => {
       expect(f.hide_panoramas).toBe(true);
     });
 
+    describe('the toggle it releases', () => {
+      const KEY = 'facet_display_options';
+      const saved = () => JSON.parse(localStorage.getItem(KEY)!) as Record<string, unknown>;
+      const openBurst = () => store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+      beforeEach(() => {
+        localStorage.setItem(KEY, JSON.stringify({ hide_bursts: true }));
+        store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: true });
+        routerNavigate.mockClear();
+      });
+      afterEach(() => localStorage.removeItem(KEY));
+
+      it('stays out of the saved preferences, the URL and the session query', async () => {
+        await openBurst();
+        await store.updateFilter('hide_details', false);
+
+        expect(store.filters().hide_bursts).toBe(false);
+        expect(saved()).toMatchObject({ hide_bursts: true, hide_details: false });
+        expect(routerNavigate.mock.calls.at(-1)![1].queryParams).toMatchObject({ hide_bursts: 'true' });
+        expect(JSON.parse(sessionStorage.getItem('facet_gallery_session_query')!)).toMatchObject({ hide_bursts: 'true' });
+      });
+
+      it('is put back when the set is left, unless it was changed by hand', async () => {
+        await openBurst();
+        expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
+
+        await openBurst();
+        await store.updateFilter('hide_bursts', false);
+        expect(store.takeTransientRestore()).toEqual({});
+        expect(saved()['hide_bursts']).toBe(false);
+      });
+
+      it('stays released when the open view is read back from its URL', async () => {
+        await openBurst();
+        const back = store.filtersFromUrl({ hide_bursts: 'true', sort: 'date_taken' });
+        expect(back).toMatchObject({ burst_group_id: '3', hide_bursts: false, sort: 'date_taken' });
+      });
+    });
+
     it('does nothing for a photo with no such group', async () => {
       const before = store.filters();
 

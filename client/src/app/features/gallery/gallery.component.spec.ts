@@ -28,7 +28,7 @@ import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
-import { buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
+import { applyQueryParams, buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
 import { ApiService } from '../../core/services/api.service';
 import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/photo-actions.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -147,6 +147,7 @@ describe('GalleryComponent', () => {
         { id: 'landscape', label: 'Landscape', count: 200 },
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
+      filtersFromUrl: (params: Record<string, string>) => applyQueryParams(mockStore.filters(), params),
       photos: signal([]),
       focusedPath: signal<string | null>(null),
       total: signal(0),
