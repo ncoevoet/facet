@@ -93,6 +93,8 @@ export interface HiddenSummary {
   rejected?: number;
 }
 
+const EMPTY_HIDDEN_SUMMARY: HiddenSummary = { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 };
+
 export interface PhotosResponse {
   photos: Photo[];
   total: number;
@@ -578,10 +580,12 @@ export class GalleryStore {
   /** Forget the listing another view left behind. Rows, both totals, the hidden-photos summary and the
    *  selection go together, so no count, notice or batch action of the old view outlives its rows. */
   clearListing(): void {
+    // A page of the old view still on its way would put its rows back.
+    this.cancelListingReads();
     this.dropSelection();
     this.photos.set([]);
     this.setTotals({ total: 0 });
-    this.hiddenSummary.set({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+    this.hiddenSummary.set(EMPTY_HIDDEN_SUMMARY);
   }
 
   readonly loading = signal(false);
@@ -633,7 +637,7 @@ export class GalleryStore {
   readonly virtualScroll = signal(localSettings.getItem('facet_virtual_scroll') !== 'off');
 
   // Hidden-photo summary (populated from /photos response)
-  readonly hiddenSummary = signal<HiddenSummary>({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+  readonly hiddenSummary = signal<HiddenSummary>(EMPTY_HIDDEN_SUMMARY);
 
   /** The gallery's EFFECTIVE hide-toggle state as explicit '1'/'0' wire strings —
    *  see buildViewFilterParams. Consumers that fetch independently of the gallery
@@ -1370,7 +1374,7 @@ export class GalleryStore {
         this.setTotals({ total: rows.length });
         this.hasMore.set(false);
         this.pinnedMissing.set(missing);
-        this.hiddenSummary.set({ total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+        this.hiddenSummary.set(EMPTY_HIDDEN_SUMMARY);
         return;
       }
 
@@ -1398,9 +1402,7 @@ export class GalleryStore {
       }
       this.setTotals(res);
       this.hasMore.set(res.has_more);
-      this.hiddenSummary.set(
-        res.hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 },
-      );
+      this.hiddenSummary.set(res.hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
       void this.fetchKeeperHints(res.photos.map(p => p.path));
     } catch {
       if (!fresh()) return;
@@ -1605,9 +1607,7 @@ export class GalleryStore {
       this.photos.set(rows);
       this.setTotals(last);
       this.hasMore.set(last.has_more);
-      this.hiddenSummary.set(
-        pages[0].hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 },
-      );
+      this.hiddenSummary.set(pages[0].hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
       void this.fetchKeeperHints(rows.map(p => p.path));
       return;
     }
@@ -2809,7 +2809,7 @@ export class GalleryStore {
         this.filters.update(current => ({ ...current, page }));
         this.setTotals(res);
         this.hasMore.set(res.has_more);
-        this.hiddenSummary.set(res.hidden_summary ?? { total: 0, blinks: 0, bursts: 0, duplicates: 0, brackets: 0, panoramas: 0 });
+        this.hiddenSummary.set(res.hidden_summary ?? EMPTY_HIDDEN_SUMMARY);
         void this.fetchKeeperHints(res.photos.map(photo => photo.path));
       } catch {
         if (!current()) return;

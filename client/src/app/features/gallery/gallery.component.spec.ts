@@ -2261,6 +2261,49 @@ describe('GalleryComponent', () => {
       expect(mockStore.photos()).toHaveLength(kept ? 1 : 0);
     });
 
+    it.each<[string, Record<string, string>, boolean]>([
+      ['a person after the plain gallery', { person_id: '5' }, false],
+      ['one day of the timeline after the plain gallery', { date_from: '2026-01-01', date_to: '2026-01-01' }, false],
+      ['the plain gallery again', {}, true],
+    ])('opening %s decides on the rows by the photos asked for', (_case, query, kept) => {
+      routeMock.snapshot.queryParams = query;
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toHaveLength(kept ? 1 : 0);
+    });
+
+    it('drops the rows of a filtered view when Back leads to the wider view it narrowed', () => {
+      const navigation = vi.spyOn(TestBed.inject(Router), 'currentNavigation')
+        .mockReturnValue({ trigger: 'popstate', extras: {}, id: 1, extractedUrl: TestBed.inject(Router).parseUrl('/') } as unknown as ReturnType<Router['currentNavigation']>);
+      const visit = TestBed.runInInjectionContext(() => new GalleryComponent());
+      navigation.mockReturnValue(null);
+      routeMock.snapshot.queryParams = {};
+      mockStore.filters.set({ ...DEFAULT_FILTERS, person_id: '5' });
+      mockStore.photos.set([{ path: '/person-5/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void visit.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
+    it('drops the selection of another account before its rows, so no notice speaks of it', () => {
+      routeMock.snapshot.queryParams = {};
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: 'another account' });
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.clearListing).toHaveBeenCalled();
+      expect(mockStore.clearSelection.mock.invocationCallOrder[0]).toBeLessThan(mockStore.clearListing.mock.invocationCallOrder[0]);
+    });
+
+    it('drops the rows for a set opened from the photo page', () => {
+      history.replaceState({ setScope: { burst_group_id: '3', hide_bursts: false } }, '', '/');
+      routeMock.snapshot.queryParams = {};
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+      void component.ngOnInit();
+      expect(mockStore.photos()).toEqual([]);
+    });
+
     it('drops the rows of an album whose own details could not be read', () => {
       routeMock.snapshot.queryParams = {};
       mockStore.currentAlbum.set(null);
@@ -2303,6 +2346,24 @@ describe('GalleryComponent', () => {
       ])('titles %s without naming a view it is not showing', (_case, routeAlbum, query, title) => {
         const { root } = renderPending(routeAlbum, query as Record<string, string>);
         expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(title);
+      });
+
+      it('stops saying that it loads once an album whose details could not be read is listed', () => {
+        const { fixture, root } = renderPending('7');
+        mockStore.initializing.set(false);
+        fixture.detectChanges();
+        expect(mockStore.currentAlbum()).toBeNull();
+        expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(I18N.gallery.all_photos);
+      });
+
+      it('keeps the count of a listing it kept for the same album, without placeholders', () => {
+        mockStore.listedAlbumId.set('7');
+        mockStore.photos.set([makePhoto({ path: '/album-7/a.jpg' })]);
+        mockStore.total.set(1);
+        const { root } = renderPending('7');
+        expect(mockStore.initializing()).toBe(true);
+        expect(root.querySelector('[data-collection-header] [role="status"]')?.textContent?.trim()).not.toBe('');
+        expect(root.querySelector('[aria-busy="true"] app-photo-skeleton')).toBeNull();
       });
     });
 

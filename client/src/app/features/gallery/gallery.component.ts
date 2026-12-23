@@ -86,7 +86,7 @@ import {
 } from './gallery-rows.util';
 import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
-import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum } from './gallery-filters.util';
+import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum, resolveAlbumId } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
@@ -2156,11 +2156,19 @@ export class GalleryComponent implements OnInit, OnDestroy {
     || this.i18n.t(this.firstPagePending() && this.targetAlbumId()
       ? I18N.gallery.loading_photos : I18N.gallery.all_photos));
 
-  /** The album this address opens, '' for none: the query wins over the path, and its '0' means no album. */
+  /** The album this address opens, '' for none. */
   private targetAlbumId(): string {
     const { queryParams, paramMap } = this.route.snapshot;
-    const id = queryParams['album_id'] || paramMap.get('albumId') || '';
-    return id === '0' ? '' : id;
+    return resolveAlbumId(queryParams['album_id'], paramMap.get('albumId'));
+  }
+
+  /** Whether this address lists other photos than the ones the store still holds. */
+  private opensAnotherListing(): boolean {
+    if (this.store.listedAlbumId() !== this.targetAlbumId()) return true;
+    const shown = this.store.filters();
+    // The album is compared above, where a path, a query and '0' name it in different ways.
+    const asked = { ...applyQueryParams(shown, this.route.snapshot.queryParams), album_id: shown.album_id };
+    return this.store.filterKey(asked) !== this.store.filterKey();
   }
 
   async ngOnInit(): Promise<void> {
@@ -2176,9 +2184,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const previousView = this.store.viewSnapshot();
     if (previousView && previousView.photoSession !== this.photoSession) {
       this.store.viewSnapshot.set(null);
-      this.store.photos.set([]);
-      this.store.total.set(0);
+      // Without a word: the notice would tell this account about another one's selection.
       this.store.clearSelection();
+      this.store.clearListing();
     }
     // Read (and clear) BEFORE tryRestoreView: a scoped "open this set" request
     // means the user wants that new scoped view, never a resumed previous one.
@@ -2198,8 +2206,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (this.revisit) this.store.viewSnapshot.set(null);
     if (!setScope && !this.revisit && this.tryRestoreView()) return;
     // The root store still holds the rows of the view shown last. This visit reloads them, but only
-    // after the config and album reads: until then they would show, and open, under another album.
-    if (this.store.listedAlbumId() !== this.targetAlbumId()) this.store.clearListing();
+    // after the config and album reads: until then they would show, and open, under another view.
+    // Back can lead to a wider view, whose address no longer names the filter to drop.
+    if (setScope || this.revisit || this.opensAnotherListing()) this.store.clearListing();
     // Reset album state to avoid stale singleton data; loadConfig() resets filters from scratch
     this.store.currentAlbum.set(null);
     this.store.initializing.set(true);
@@ -2225,8 +2234,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         this.store.filters.update(current => ({ ...current, ...setScope }));
       }
       // Set album_id from route path param (for /album/:albumId route)
-      const albumId = this.store.filters().album_id === '0' ? null
-        : this.store.filters().album_id || this.route.snapshot.paramMap.get('albumId');
+      const albumId = resolveAlbumId(this.store.filters().album_id, routeAlbumId);
       if (albumId) {
         try {
           const album = await firstValueFrom(this.albumService.get(+albumId).pipe(takeUntilDestroyed(this.destroyRef)));
