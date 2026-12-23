@@ -26,6 +26,8 @@ describe('album dialogs and cancelled navigation', () => {
   const owner = signal('owner');
   let enterGuard: () => Subject<boolean>;
   let closed: Subject<unknown>;
+  /** Read when a dialog is first injected; MatDialog gives a dialog opened without data `null`. */
+  let dialogData: unknown;
 
   beforeEach(async () => {
     decision = new Subject<boolean>();
@@ -33,6 +35,7 @@ describe('album dialogs and cancelled navigation', () => {
     close = vi.fn(value => { closed.next(value); closed.complete(); });
     owner.set('owner');
     enterGuard = vi.fn(() => decision);
+    dialogData = { albumId: 1, albumName: 'Trip', album: { id: 1, name: 'Trip', description: '' } };
     TestBed.configureTestingModule({ providers: [
       provideRouter([{ path: 'albums', component: Page }, { path: 'away', component: Page, canActivate: [() => enterGuard()] }]),
       provideHttpClient(), provideHttpClientTesting(),
@@ -40,7 +43,7 @@ describe('album dialogs and cancelled navigation', () => {
       { provide: UserActivityJournal, useValue: { record: vi.fn() } },
       { provide: MatDialogRef, useValue: { close } },
       { provide: MatDialog, useValue: { open: () => ({ afterClosed: () => closed }) } },
-      { provide: MAT_DIALOG_DATA, useValue: { albumId: 1, albumName: 'Trip', album: { id: 1, name: 'Trip', description: '' } } },
+      { provide: MAT_DIALOG_DATA, useFactory: () => dialogData },
       { provide: MatSnackBar, useValue: { open: vi.fn() } },
       { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
       CreateAlbumDialogComponent, EditAlbumDialogComponent, ClientPicksDialogComponent, AlbumsComponent,
@@ -52,6 +55,7 @@ describe('album dialogs and cancelled navigation', () => {
   afterEach(() => http.verify());
 
   it('keeps an in-flight create locked until cancellation, then handles its success once', async () => {
+    dialogData = null;
     const dialog = TestBed.inject(CreateAlbumDialogComponent);
     dialog.name = 'Trip';
     const save = dialog.save();
@@ -89,6 +93,7 @@ describe('album dialogs and cancelled navigation', () => {
   });
 
   it('refreshes the enclosing list once when create succeeds through a cancelled navigation', async () => {
+    dialogData = null;
     const albums = TestBed.inject(AlbumsComponent) as any;
     TestBed.tick();
     const initialList = http.expectOne(req => req.url === '/api/albums' && req.method === 'GET');

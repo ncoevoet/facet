@@ -287,8 +287,8 @@ def test_regular_album_pages_through_equal_scores_in_path_order(direction, seed_
     assert _paged_names(edition_client, album_id, direction) == sorted(_tie_names())
 
 
-@pytest.mark.parametrize("kind", ["smart", "regular"])
-def test_album_page_statement_ends_in_a_path_tiebreak(kind, seed_photos_prefix, make_album,
+@pytest.mark.parametrize("kind, tiebreak", [("smart", "path ASC"), ("regular", "photos.path ASC")])
+def test_album_page_statement_ends_in_a_path_tiebreak(kind, tiebreak, seed_photos_prefix, make_album,
                                                       edition_client, monkeypatch):
     # The regular album's join scans ``album_photos`` through its (album_id, photo_path)
     # unique index, which hands ties over in path order by accident, so the behavioural
@@ -316,7 +316,7 @@ def test_album_page_statement_ends_in_a_path_tiebreak(kind, seed_photos_prefix, 
     pages = [s for s in statements if "ORDER BY" in s and "LIMIT" in s]
     assert len(pages) == 1, statements
     order_by = pages[0].split("ORDER BY", 1)[1].split("LIMIT", 1)[0].strip()
-    assert order_by == "aggregate DESC, photos.path ASC", order_by
+    assert order_by == f"aggregate DESC, {tiebreak}", order_by
 
 
 def test_album_ties_are_ordered_by_score_first_then_path(seed_photos_prefix, make_album, edition_client):

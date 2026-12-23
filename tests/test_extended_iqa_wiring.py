@@ -209,14 +209,12 @@ def test_recompute_iqa_labels_a_metal_run_and_keeps_one_model_per_pass(
     from db import get_connection
     from db.schema import init_database
     from processing.scorer import Facet
+    from tests.conftest import insert_photo
 
     db = str(tmp_path / "iqa.db")
     init_database(db)
     with get_connection(db) as conn:
-        conn.execute(
-            "INSERT INTO photos (path, filename, thumbnail) VALUES (?, ?, ?)",
-            ("/p.jpg", "p.jpg", b"thumb"),
-        )
+        insert_photo(conn, {"path": "/p.jpg", "filename": "p.jpg", "thumbnail": b"thumb"})
         conn.commit()
 
     monkeypatch.setattr(mm.ModelManager, "detect_vram", staticmethod(lambda: 0.0))

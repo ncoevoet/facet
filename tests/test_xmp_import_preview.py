@@ -638,7 +638,7 @@ def test_readonly_preview_of_release_schema_without_keep_columns(tmp_path, monke
         packet.write(packet_path, encoding='utf-8')
         if per_user:
             conn.execute('INSERT INTO user_preferences(user_id,photo_path,star_rating) VALUES (?,?,0)', ('alice', str(path)))
-        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name GLOB 'metadata_review_*' OR name GLOB 'organization_*' OR name GLOB 'logical_*')").fetchall():
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name GLOB 'metadata_review_*' OR name GLOB 'organization_*' OR name GLOB 'logical_*' OR name GLOB 'photo_thumbnails_*')").fetchall():
             conn.execute('DROP TRIGGER "' + trigger.replace('"', '""') + '"')
         conn.execute('DROP TABLE photo_metadata_edits')
         for table in ('photos', 'user_preferences'):
@@ -660,8 +660,9 @@ def test_readonly_preview_of_release_schema_without_keep_columns(tmp_path, monke
         assert db.read_bytes() == before
         if not per_user:
             result = _run_facet('--db', str(db), '--import-sidecars', str(path), '--dry-run')
-            assert result.returncode == 0, result.stderr
-            assert json.loads(result.stdout)['entries'][0]['changes']['star_rating']['after'] == 5
+            assert result.returncode == 1
+            assert 'needs a one-time upgrade first' in result.stderr
+            assert 'Traceback' not in result.stderr
             assert db.read_bytes() == before
 
 

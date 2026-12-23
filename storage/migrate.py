@@ -3,6 +3,7 @@
 import logging
 
 from db import get_connection
+from db.thumbnails import save_thumbnails, thumbnail_sql
 from storage import FilesystemStorage
 
 logger = logging.getLogger("facet.storage.migrate")
@@ -14,7 +15,7 @@ def migrate_to_filesystem(db_path: str, fs_path: str) -> int:
 
     with get_connection(db_path, row_factory=False) as conn:
         cursor = conn.execute(
-            "SELECT path, thumbnail, clip_embedding FROM photos WHERE thumbnail IS NOT NULL"
+            f"SELECT path, {thumbnail_sql()}, clip_embedding FROM photos WHERE thumbnail_bytes IS NOT NULL"
         )
         count = 0
         for photo_path, thumb, embed in cursor:
@@ -39,10 +40,7 @@ def migrate_to_database(db_path: str, fs_path: str) -> int:
         for (photo_path,) in cursor:
             thumb = fs.get_thumbnail(photo_path)
             if thumb:
-                conn.execute(
-                    "UPDATE photos SET thumbnail = ? WHERE path = ?",
-                    (thumb, photo_path),
-                )
+                save_thumbnails(conn, [(photo_path, thumb)])
                 count += 1
             embed = fs.get_embedding(photo_path)
             if embed:

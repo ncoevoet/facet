@@ -1441,6 +1441,8 @@ Allgemeine Verschlagwortungseinstellungen. Das Verschlagwortungsmodell wird pro 
 | `enabled` | `true` | Verschlagwortung aktivieren |
 | `max_tags` | `5` | Maximale Anzahl Tags pro Foto |
 
+Die Textvektoren des Tag-Vokabulars werden in `pretrained_models/tag_vectors_*.pt` gespeichert und von späteren Scans auf der CPU und auf CUDA-GPUs wiederverwendet (nicht auf Apple MPS). Facet berechnet sie neu, wenn sich Vokabular, Tokenizer, Modell, Gerätetyp oder die Version von `torch`, `open_clip` oder `transformers` ändern oder eine Datei beschädigt ist; die Dateien dürfen gelöscht werden.
+
 **Hinweis:** Die Tag-Schwelle für CLIP/SigLIP ist `tag_threshold_percent` im Block des aktiven Profils: `models.clip` für `12gb`/`16gb`/`24gb`, `models.clip_legacy` für `legacy`/`8gb`. Der alte Schlüssel `similarity_threshold_percent` wird nicht mehr gelesen. Haben Sie ihn angepasst, übernehmen Sie den Wert nach `tag_threshold_percent`; das Laden der Konfiguration und `python facet.py --doctor` weisen auf den alten Schlüssel hin.
 
 Am Ende eines Scans wird der Verschlagwortungsschritt (mit einer Logzeile) übersprungen, wenn `enabled` auf `false` steht oder kein Foto zugleich ein Embedding und eine leere Tag-Liste hat. Fotos, auf die nie ein Tag zutrifft, bleiben ausstehend; das Modell wird daher weiterhin bei jedem Scan geladen. `python tag_existing.py` (mit oder ohne `--force`) und `python facet.py --tag-untagged` laufen immer.

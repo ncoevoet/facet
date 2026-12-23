@@ -23,6 +23,7 @@ from unittest import mock
 import pytest
 from PIL import Image
 
+from db.schema import init_database
 from processing.portfolio_export import PortfolioOptions, export_portfolio
 
 _PORTFOLIO_MODULE = "api.routers.portfolio"
@@ -229,18 +230,16 @@ def _db_cm(db_path):
 def _seed_db(tmp_path, photos, album_user_id=None, album_id=1):
     """photos: list of (path, caption). Builds albums + album_photos + photos."""
     db = str(tmp_path / "portfolio.db")
+    init_database(db)
     conn = sqlite3.connect(db)
-    conn.execute("CREATE TABLE albums (id INTEGER PRIMARY KEY, name TEXT, description TEXT, user_id TEXT)")
-    conn.execute("CREATE TABLE album_photos (album_id INTEGER, photo_path TEXT, position INTEGER)")
-    conn.execute("CREATE TABLE photos (path TEXT PRIMARY KEY, caption TEXT, date_taken TEXT, thumbnail BLOB)")
     conn.execute(
         "INSERT INTO albums (id, name, description, user_id) VALUES (?, ?, ?, ?)",
         (album_id, "Trip", "Best of", album_user_id),
     )
     for pos, (path, caption) in enumerate(photos):
         conn.execute(
-            "INSERT INTO photos (path, caption, date_taken, thumbnail) VALUES (?, ?, ?, ?)",
-            (path, caption, "2025-01-01", None),
+            "INSERT INTO photos (path, filename, caption, date_taken) VALUES (?, ?, ?, ?)",
+            (path, os.path.basename(path), caption, "2025-01-01"),
         )
         conn.execute(
             "INSERT INTO album_photos (album_id, photo_path, position) VALUES (?, ?, ?)",

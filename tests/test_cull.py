@@ -18,6 +18,7 @@ from unittest import mock
 import pytest
 
 from db.schema import init_database
+from db.thumbnails import save_thumbnails
 from api.routers import gallery as gallery_module
 
 _EXPORT_MODULE = "api.routers.export"
@@ -269,7 +270,7 @@ class TestCullApply:
         Image.new('RGB', (20, 20), 'red').save(buffer, format='JPEG')
         blob = buffer.getvalue()
         with sqlite3.connect(db) as conn:
-            conn.execute('UPDATE photos SET thumbnail=? WHERE path=?', (blob, stored))
+            save_thumbnails(conn, [(stored, blob)])
         with (
             mock.patch(f'{_EXPORT_MODULE}.get_db', _db_cm(db)),
             mock.patch('api.routers.thumbnails.get_read_db', _db_cm(db)),

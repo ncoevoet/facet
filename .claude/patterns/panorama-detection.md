@@ -51,7 +51,7 @@ Measuring every run costs **~7 min on a 126k library**, which `--watch` would ot
 per settled batch. What is cached is the detector's **raw** answer for a run (before
 overrides), one row per run in the `panorama_run_cache` side table, keyed by a SHA-256 of the
 run's members' `path, date_taken, camera_model, focal_length, f_stop, shutter_speed, iso,
-scanned_at, render_version` and the stored thumbnail's byte length (`length(thumbnail)`, read
+scanned_at, render_version` and the stored thumbnail's byte length (`thumbnail_bytes`, read
 from `idx_date_asc_cover`, never the BLOB). A row also carries the settings fingerprint —
 the geometry-affecting thresholds plus `_MATCHER_ID` and `_DETECTOR_REV` — so editing a
 threshold, changing the matcher, or bumping `_DETECTOR_REV` (do, whenever a change to

@@ -77,17 +77,29 @@ class GalleryIndexStatus(BaseModel):
     total: int
 
 
+class LibraryUpgradeStatus(BaseModel):
+    """The one-time upgrade of a library from an older release (api/schema_startup.py).
+
+    Any state but ``ready``: the other routes answer 503 ``library_busy``. ``waiting`` for
+    another job to end, ``no_space`` and ``failed`` are tried again without a restart.
+    ``progress`` is a percentage, absent in a worker process that does not run the upgrade.
+    """
+    state: Literal['ready', 'waiting', 'running', 'no_space', 'failed']
+    progress: int | None
+
+
 class HealthResponse(BaseModel):
     status: Literal['ok']
     gallery_indexes: GalleryIndexStatus
+    library_upgrade: LibraryUpgradeStatus
 
 
 @router.get(LIVENESS_PATH, response_model=HealthResponse)
 def health():
-    """Liveness check — confirms the process is running, and reports the gallery
-    index build that follows an upgrade (in-process state, no database access)."""
-    from api.schema_startup import index_build_status
-    return {"status": "ok", "gallery_indexes": index_build_status()}
+    """Liveness check — confirms the process is running, and reports the library upgrade
+    and the gallery index build that follow an update (in-process state, no database access)."""
+    from api.schema_startup import index_build_status, library_upgrade_status
+    return {"status": "ok", "gallery_indexes": index_build_status(), "library_upgrade": library_upgrade_status()}
 
 
 async def _vector_readiness(conn) -> Literal["ok", "unpopulated", "not_indexed", "unavailable"]:

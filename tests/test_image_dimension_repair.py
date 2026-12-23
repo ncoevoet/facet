@@ -20,19 +20,10 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.db_helpers import THUMBNAIL_DIMS_REPAIRED_KEY, repair_thumbnail_dimensions
+from db.schema import init_database
+from tests.conftest import insert_photo
 
 _MODULE = "api.db_helpers"
-
-# `thumbnail` is here because the scan must never name it: `photos` carries the
-# thumbnail and embedding BLOBs inline, so a bulk scan that selected them would
-# pull the whole library through memory.
-_SCHEMA = """
-    CREATE TABLE photos (path TEXT PRIMARY KEY, image_width INTEGER, image_height INTEGER,
-                         image_aspect REAL, thumbnail BLOB);
-    CREATE TABLE faces (photo_path TEXT, face_index INTEGER,
-                        bbox_x1 REAL, bbox_y1 REAL, bbox_x2 REAL, bbox_y2 REAL);
-    CREATE TABLE stats_cache (key TEXT PRIMARY KEY, value TEXT, updated_at REAL);
-"""
 
 # A 3:2 frame as the backfill recorded it (640px long edge) and the box an
 # InsightFace pass wrote for the same photo, in original 6000x4000 pixels.
@@ -43,18 +34,21 @@ PORTRAIT_THUMB_W, PORTRAIT_THUMB_H = 427, 640
 ORIGINAL_PIXEL_BOX = (1200, 900, 1600, 1300)
 
 
+def _add_face(conn, path, index, box):
+    conn.execute("INSERT INTO faces (photo_path, face_index, embedding, bbox_x1, bbox_y1, bbox_x2, bbox_y2) "
+                 "VALUES (?, ?, x'00', ?, ?, ?, ?)", (path, index, box[0], box[1], box[2], box[3]))
+
+
 def _seed(tmp_path, rows, name="dims.db"):
     """Seed ``[(path, width, height, [face boxes])]`` into a scratch DB."""
     db = str(tmp_path / name)
+    init_database(db)
     conn = sqlite3.connect(db)
-    conn.executescript(_SCHEMA)
     for path, width, height, faces in rows:
-        conn.execute(
-            "INSERT INTO photos (path, image_width, image_height, thumbnail) "
-            "VALUES (?, ?, ?, ?)", (path, width, height, b"\xff\xd8jpeg"))
+        insert_photo(conn, {"path": path, "image_width": width, "image_height": height,
+                            "thumbnail": b"\xff\xd8jpeg"})
         for index, box in enumerate(faces):
-            conn.execute("INSERT INTO faces VALUES (?, ?, ?, ?, ?, ?)",
-                         (path, index, box[0], box[1], box[2], box[3]))
+            _add_face(conn, path, index, box)
     conn.commit()
     conn.close()
     return db
@@ -109,11 +103,9 @@ def _insert(db, path, width, height, box):
     """Add one more row to an already-seeded DB."""
     conn = sqlite3.connect(db)
     try:
-        conn.execute(
-            "INSERT INTO photos (path, image_width, image_height, thumbnail) "
-            "VALUES (?, ?, ?, ?)", (path, width, height, b"\xff\xd8jpeg"))
-        conn.execute("INSERT INTO faces VALUES (?, ?, ?, ?, ?, ?)",
-                     (path, 0, box[0], box[1], box[2], box[3]))
+        insert_photo(conn, {"path": path, "image_width": width, "image_height": height,
+                            "thumbnail": b"\xff\xd8jpeg"})
+        _add_face(conn, path, 0, box)
         conn.commit()
     finally:
         conn.close()

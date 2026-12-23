@@ -880,7 +880,7 @@ Klicken Sie auf eine Kapselkarte, um eine Diashow zu starten:
 - **Automatische Verkettung** — Endet eine Kapsel, zeigt eine Karte die nächste vorab
 - **Mischen & Fortsetzen** — Fotos werden gemischt; Ihre Position wird pro Kapsel gemerkt
 - **Adaptive Gruppierung** — Hochformatfotos werden nebeneinander gezeigt, um den Bildschirm zu füllen
-- **Als Album speichern** — Jede Kapsel als Album behalten
+- **Als Album speichern** — Jede Kapsel als Album behalten: Ein Dialog fragt nach dem Namen und schlägt den angezeigten Titel vor
 - **Steuerung** — Leertaste pausiert und setzt fort, ← → blättern zurück und vor, F schaltet den Vollbildmodus um und Esc schließt. Bewegen Sie den Zeiger, um die untere Leiste einzublenden: Der Schieberegler darin stellt 1–15 Sekunden pro Foto ein (eine Folie mit nebeneinander gezeigten Hochformatfotos dauert so lange pro Foto). Der Browser merkt sich die Dauer für jede Diashow, auch für die der Galerie und geteilter Alben.
 
 ### Aktualität

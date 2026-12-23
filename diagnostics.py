@@ -252,6 +252,23 @@ def _report_mediapipe_runtime(config_path, cfg=None):
               "Docker/Debian/Ubuntu: apt-get install libgles2 libegl1; see docs/FACE_RECOGNITION.md")
 
 
+def _report_openvino():
+    """On a PC that scans on its processor, say whether OpenVINO or the slower PyTorch finds the subject."""
+    from models import saliency_openvino
+    if not saliency_openvino.applies('cpu'):
+        return
+    reason = saliency_openvino.why_not()
+    if not reason:
+        try:
+            import openvino  # noqa: F401  (library_telemetry has switched its usage statistics off)
+        except Exception as ex:
+            reason = f"OpenVINO is installed but cannot be loaded ({str(ex) or repr(ex)})"
+    if reason:
+        _warn("OpenVINO", f"{reason} — PyTorch finds the subject of each photo instead, several times slower")
+    else:
+        _ok("OpenVINO", "finds the subject of each photo on this processor")
+
+
 def _warn_face_model_mismatch(db_path, active_model):
     """Warn when stored face embeddings come from a model other than the active one."""
     from db.embedding_space import face_model_mismatch_message, mismatched_face_models
@@ -940,6 +957,12 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
         _report_mediapipe_runtime(config_path, resolved_cfg)
     except Exception as e:
         _warn("MediaPipe runtime", f"check failed unexpectedly: {e}")
+
+    if torch is not None and selected_device == 'cpu':
+        try:
+            _report_openvino()
+        except Exception as e:
+            _warn("OpenVINO", f"check failed unexpectedly: {e}")
 
     # exiftool
     exiftool_path = shutil.which('exiftool')

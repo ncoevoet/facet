@@ -565,8 +565,9 @@ agrupa na CPU. A primeira execução baixa os modelos para os volumes nomeados; 
 
 - **Versões fixadas.** A imagem é compilada a partir de `requirements.lock.txt`, um `pip freeze` de um
   contêiner validado sem `torch`/`torchvision` e `nvidia-*` (a base CUDA os fornece).
-  O `kornia`, exigido pelo BiRefNet, também está fixado ali. Regenere após uma atualização
-  intencional: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton)' > requirements.lock.txt`.
+  O `kornia`, exigido pelo BiRefNet, também está fixado ali; a imagem de CPU acrescenta as duas versões do
+  OpenVINO de `requirements.cpu.txt`. Regenere após uma atualização
+  intencional: `docker compose ... exec facet pip freeze --all | grep -ivE '^(pip|wheel|torch|torchvision|nvidia-|triton|openvino)' > requirements.lock.txt`.
 - **Agrupamento de rostos em GPU embutido.** O RAPIDS cuML (`cuml-cu12`, ~5,75 GB) permite que os perfis de GPU
   agrupem na GPU (`face_clustering.use_gpu="auto"`). O `legacy`, e hosts sem CUDA,
   agrupam na CPU.
@@ -707,6 +708,29 @@ inutilizável).
 > aviso, mas não pode impedir isso: execute os trabalhos de biblioteca a partir de uma máquina por vez. NFS entre
 > clientes Linux não é afetado.
 
+### Atualizar a partir da 1.33 ou anterior
+
+As miniaturas têm agora a sua própria tabela. A primeira inicialização do visualizador, varredura ou
+`python database.py` que abre um banco de dados mais antigo as move, uma única vez. Com 127.000 fotos
+(15 GB) isso levou 2 min 15 s em um SSD; um disco rígido ou uma unidade de rede leva mais tempo.
+
+1. **Pare todos os visualizadores e varreduras** que usam o banco de dados, em todas as máquinas.
+2. **Copie o banco de dados.** Um Facet mais antigo não consegue mais varrer uma biblioteca atualizada e a mostra
+   sem miniaturas; para voltar atrás é preciso essa cópia.
+3. Execute `python database.py` ou inicie o novo visualizador.
+
+- **Espaço em disco:** ao lado do banco de dados devem estar livres 30 KB por foto mais 256 MB. Com menos,
+  nenhuma miniatura é movida e o log diz quanto é necessário.
+- **Enquanto isso**, o visualizador mostra uma página de progresso e não responde a mais nada. `/health` informa
+  `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` ou `ready`;
+  `progress` em porcentagem).
+- **Foi interrompido?** A inicialização seguinte continua dali.
+- **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
+  dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
+  A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.
+- **Os bancos de dados exportados para o visualizador** são atualizados da mesma forma, pelo próprio visualizador
+  ou com `python database.py --db <arquivo>`. Até lá, um `--export-viewer-db` incremental os recusa.
+
 ### Início do visualizador e índices da galeria
 
 A primeira inicialização após uma atualização da 1.20 cria os índices da galeria que faltam
@@ -732,9 +756,7 @@ Se for o visualizador a criá-los:
 - Com `--workers N`, um worker cria e os outros atendem.
 - No Docker, o `start_period` de 30 s do healthcheck não precisa de alteração: `/health` responde durante a criação.
 
-Em um SQLite anterior à 3.48.0 (a imagem de CPU inclui a 3.46.1), a detecção de panorâmicas não consegue ler
-apenas a partir do novo índice; a sua velocidade ali não foi medida. Em um SQLite que não seja o 3.51,
-fotos com carimbos de data/hora idênticos podem ser agrupadas de forma diferente na primeira passagem de burst após
+Em um SQLite que não seja o 3.51, fotos com carimbos de data/hora idênticos podem ser agrupadas de forma diferente na primeira passagem de burst após
 a atualização (veja o CHANGELOG).
 
 > **Aviso:** copie ou substitua o banco de dados somente depois de parar o visualizador. Enquanto ele roda,

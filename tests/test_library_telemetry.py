@@ -19,11 +19,11 @@ REPO = Path(__file__).resolve().parent.parent
 PROBE = """
 import importlib, json, os, sys
 
-WATCHED = {"torch", "transformers", "huggingface_hub", "onnxruntime", "insightface", "open_clip", "pyiqa"}
+WATCHED = {"torch", "transformers", "huggingface_hub", "onnxruntime", "openvino", "insightface", "open_clip", "pyiqa"}
 
 
 def report():
-    print(json.dumps([os.environ.get("HF_HUB_DISABLE_TELEMETRY"), os.environ.get("ORT_DISABLE_TELEMETRY")]))
+    print(json.dumps([os.environ.get(name) for name in sys.argv[2:]]))
     sys.stdout.flush()
 
 
@@ -39,6 +39,8 @@ importlib.import_module(sys.argv[1])
 report()
 """
 
+SWITCHES = ("HF_HUB_DISABLE_TELEMETRY", "ORT_DISABLE_TELEMETRY", "OPENVINO_TELEMETRY_OPTOUT")
+
 ENTRY_POINTS = [
     "facet", "viewer", "database", "calibrate", "tag_existing", "validate_db", "diagnostics",
     "api", "db", "config", "utils", "models",
@@ -46,22 +48,32 @@ ENTRY_POINTS = [
 
 
 def _probe(module, **operator):
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("HF_HUB_DISABLE_TELEMETRY", "ORT_DISABLE_TELEMETRY")}
+    env = {k: v for k, v in os.environ.items() if k not in SWITCHES}
     env.update(operator)
-    done = subprocess.run([sys.executable, "-c", PROBE, module], cwd=REPO, env=env,
+    done = subprocess.run([sys.executable, "-c", PROBE, module, *SWITCHES], cwd=REPO, env=env,
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
 @pytest.mark.parametrize("module", ENTRY_POINTS)
-def test_entry_point_sets_both_variables_before_the_libraries(module):
-    assert _probe(module) == ["1", "1"]
+def test_entry_point_sets_every_variable_before_the_libraries(module):
+    assert _probe(module) == ["1", "1", "1"]
 
 
 def test_an_operators_own_value_is_kept():
-    assert _probe("facet", HF_HUB_DISABLE_TELEMETRY="0", ORT_DISABLE_TELEMETRY="0") == ["0", "0"]
+    assert _probe("facet", **dict.fromkeys(SWITCHES, "0")) == ["0", "0", "0"]
+
+
+@pytest.mark.parametrize("value", ["false", "OFF", "no"])
+def test_a_word_that_allows_the_statistics_is_kept_where_words_are_read(value):
+    assert _probe("library_telemetry", **dict.fromkeys(SWITCHES, value)) == [value, value, "1"]
+
+
+@pytest.mark.parametrize("value", ["1", "true", "yes", "", "disabled"])
+def test_every_other_value_becomes_the_opt_out_all_three_understand(value):
+    """Hugging Face and ONNX Runtime send with an empty value or "disabled", OpenVINO even with "true"."""
+    assert _probe("library_telemetry", **dict.fromkeys(SWITCHES, value)) == ["1", "1", "1"]
 
 
 @pytest.fixture

@@ -556,6 +556,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. 其余依赖一次性装完，让 pip 解算整张依赖图
 pip install -r requirements.txt -r requirements.restricted.txt
+# 没有显卡（x86-64 Windows 或 Linux）：再加装 OpenVINO，主体检测会快得多：
+# pip install -r requirements.cpu.txt
 
 # 4. 仅 CUDA，在第 3 步之后：换成 GPU 版 ONNX Runtime（与你的 PyTorch CUDA 构建匹配）
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -594,7 +596,7 @@ python -c "import torch, cv2, fastapi, insightface, open_clip, pyiqa, numpy, sci
 
 1. 除非设置了 `--skip-client`，先检查 Node.js 24.15.0+（24.x）和 npm，然后找到一个 Python 3.10+ 并创建 `venv`；
 2. 检测操作系统和 GPU（Apple Silicon → Metal，否则用 `nvidia-smi` → 匹配的 CUDA 构建）；
-3. 安装 PyTorch、`requirements.txt`、`transformers` 和 `accelerate`；
+3. 安装 PyTorch、`requirements.txt`、`transformers` 和 `accelerate`；使用 CPU 版 PyTorch 时还会安装 `requirements.cpu.txt`；
 4. 换上对应的 [ONNX Runtime](#用于人脸检测的-onnx-runtime) 和
    [headless 版 OpenCV](#opencv-headless-版本)；
 5. 检查 `exiftool`，构建 Angular 客户端，并验证每一处导入（任何一处失败时以状态码 1 退出）。
@@ -900,6 +902,7 @@ SAMP-Net 权重来自
 | `rawpy` | RAW 解码（CR2/CR3/NEF/ARW/……），已包含在 `requirements.txt` 中 | 跳过 RAW 文件 |
 | `cuml`、`cupy` | GPU 人脸聚类（conda + CUDA） | 聚类通过 `hdbscan` 在 CPU 上运行（默认） |
 | `onnxruntime-gpu` | GPU 人脸检测，**替换** `onnxruntime`（[详情](#用于人脸检测的-onnx-runtime)） | 使用 CPU 版 `onnxruntime`（较慢） |
+| `openvino` | 没有显卡时大幅加快主体检测（x86-64 Windows 和 Linux，AVX2，Python 3.11+）：`pip install -r requirements.cpu.txt`（[详情](COMMANDS.md#主体显著性)） | 使用 PyTorch（较慢） |
 | `aesthetic-predictor-v2-5` | `aesthetic_v25` 评分器（`pip install -e .[iqa-extended]`，`iqa_extended.aesthetic_v25`，默认关闭）。**已弃用**（AGPL-3.0，自 2024-12-18 起无人维护）；建议改用 `qrealign`，它不需要额外软件包 | `aesthetic_v25` 不可用 |
 | `darktable-cli`（系统） | 从查看器导出 RAW/darktable 配置文件 | 只提供原图/内嵌图下载 |
 | `exiftool`（系统） | 最佳的 EXIF/GPS 提取 | 回退到 `exifread`，再回退到 PIL |

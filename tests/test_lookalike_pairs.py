@@ -39,8 +39,8 @@ def pairs(conn):
     return compute_lookalike_pairs(conn, None)
 
 
-def test_the_candidate_scan_reads_no_column_stored_after_the_thumbnail(conn):
-    # On a migrated library these sit after the thumbnail BLOB; the candidate read must not select them.
+def test_the_candidate_scan_reads_no_column_stored_after_the_embedding(conn):
+    # On a migrated library these sit after the embedding BLOB; the candidate read must not select them.
     add(conn, 'a.jpg', vector(1, 0, 0), phash=SAME_HASH, date_taken='2026:10:01 10:00:00')
     add(conn, 'b.jpg', vector(1, 0.01, 0), phash=SAME_HASH)
     statements = []

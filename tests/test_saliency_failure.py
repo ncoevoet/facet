@@ -11,6 +11,7 @@ pytest.importorskip("imagehash")
 pytest.importorskip("cv2")
 
 from db import get_connection  # noqa: E402
+from tests.conftest import insert_photo  # noqa: E402
 from tests import test_single_pass_preserves as _sp  # noqa: E402
 from processing.multi_pass import (  # noqa: E402
     SALIENCY_FAILED_KEY, SALIENCY_PASS_COLUMNS,
@@ -145,8 +146,7 @@ def recompute_db(seeded):
         conn.execute("UPDATE photos SET subject_sharpness=7.0, subject_prominence=5.0, "
                      "subject_placement=6.0, bg_separation=4.0, "
                      "subject_bbox='[0.1, 0.1, 0.9, 0.9]' WHERE path=?", (path,))
-        conn.execute("INSERT INTO photos (path, filename, thumbnail) VALUES ('/x/never.jpg', "
-                     "'never.jpg', x'00')")
+        insert_photo(conn, {'path': '/x/never.jpg', 'filename': 'never.jpg', 'thumbnail': b'\x00'})
         conn.commit()
     return path, db
 
@@ -198,8 +198,7 @@ def test_recompute_selection_skips_a_no_subject_photo(recompute_db):
     import facet as facet_cli
     _, db = recompute_db
     with get_connection(db, row_factory=False) as conn:
-        conn.execute("INSERT INTO photos (path, filename, thumbnail) VALUES "
-                     "('/x/nosubject.jpg', 'nosubject.jpg', x'00')")
+        insert_photo(conn, {'path': '/x/nosubject.jpg', 'filename': 'nosubject.jpg', 'thumbnail': b'\x00'})
         facet_cli._flush_saliency_batch(
             conn, _Scorer([dict(_NO_SUBJECT)]), ['/x/nosubject.jpg'], [object()], [object()])
         conn.commit()
@@ -210,8 +209,7 @@ def test_recompute_selection_skips_a_no_subject_photo(recompute_db):
 def test_recompute_selection_keeps_never_scored_and_pre_bbox_rows(recompute_db):
     path, db = recompute_db
     with get_connection(db, row_factory=False) as conn:
-        conn.execute("INSERT INTO photos (path, filename, thumbnail) VALUES "
-                     "('/x/prebbox.jpg', 'prebbox.jpg', x'00')")
+        insert_photo(conn, {'path': '/x/prebbox.jpg', 'filename': 'prebbox.jpg', 'thumbnail': b'\x00'})
         conn.execute("UPDATE photos SET subject_sharpness=6.0, subject_prominence=4.0, "
                      "subject_placement=5.0, bg_separation=3.0, subject_bbox=NULL "
                      "WHERE path='/x/prebbox.jpg'")
@@ -227,9 +225,9 @@ def test_recompute_selection_rewrites_a_pre_184_neutral_no_subject_row_once(reco
     import facet as facet_cli
     _, db = recompute_db
     with get_connection(db, row_factory=False) as conn:
-        conn.execute("INSERT INTO photos (path, filename, thumbnail, subject_sharpness, "
-                     "subject_prominence, subject_placement, bg_separation) VALUES "
-                     "('/x/legacy.jpg', 'legacy.jpg', x'00', 5.0, 0.0, 5.0, 5.0)")
+        insert_photo(conn, {'path': '/x/legacy.jpg', 'filename': 'legacy.jpg', 'thumbnail': b'\x00',
+                            'subject_sharpness': 5.0, 'subject_prominence': 0.0,
+                            'subject_placement': 5.0, 'bg_separation': 5.0})
         conn.commit()
     assert '/x/legacy.jpg' in _selected_paths(db)
     with get_connection(db, row_factory=False) as conn:
@@ -243,7 +241,7 @@ def test_recompute_selection_rewrites_a_pre_184_neutral_no_subject_row_once(reco
 def test_recompute_selection_force_takes_every_thumbnail(recompute_db):
     import facet as facet_cli
     path, db = recompute_db
-    assert facet_cli._saliency_recompute_where(True) == "thumbnail IS NOT NULL"
+    assert facet_cli._saliency_recompute_where(True) == "thumbnail_bytes IS NOT NULL"
     with get_connection(db, row_factory=False) as conn:
         all_paths = {r[0] for r in conn.execute(
             f"SELECT path FROM photos WHERE {facet_cli._saliency_recompute_where(True)}")}

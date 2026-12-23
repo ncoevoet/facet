@@ -148,6 +148,8 @@ COMPONENTS: dict[str, Component] = {c.id: c for c in (
        'https://huggingface.co/Qwen/Qwen3.5-4B', 'tagging (24gb)'),
     _c('birefnet', 'BiRefNet_dynamic', 'weights', 'MIT', 'MIT', 'yes',
        'https://huggingface.co/ZhengPeng7/BiRefNet_dynamic', 'subject saliency'),
+    _c('openvino', 'OpenVINO', 'package', 'Apache-2.0', '-', 'yes',
+       'https://github.com/openvinotoolkit/openvino', 'runs BiRefNet on x86-64 CPUs (Windows, Linux)'),
     # --- aesthetic / composition ---
     _c('clip_mlp_head', 'CLIP-MLP aesthetic head (LAION)', 'weights', 'Apache-2.0',
        'No licence stated; trained on AVA', 'unclear',

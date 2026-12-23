@@ -22,6 +22,7 @@ from api.database import get_async_db, get_db, run_sync
 from api.inflight import GenerationInterrupted, InflightGate
 from api.db_helpers import _side_table_available, get_existing_columns, get_visibility_clause
 from api.models.media import MediaCritiqueResponse
+from db.thumbnails import GET_THUMBNAIL_SQL
 from api.model_cache import (
     get_or_load_vlm_tagger,
     resolve_vlm_config,
@@ -579,7 +580,7 @@ async def _generate_vlm_critique(conn, photo, result, lang, refresh):
     source = 'cached'
 
     if not text:
-        cur = await conn.execute("SELECT thumbnail FROM photos WHERE path = ?", [path])
+        cur = await conn.execute(GET_THUMBNAIL_SQL, [path])
         row = await cur.fetchone()
         await cur.close()
         thumbnail = row['thumbnail'] if row else None

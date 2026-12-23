@@ -1431,7 +1431,8 @@ def _generate_seeded(conn, capsule_config, min_aggregate, vis, user_id):
             "similar": "capsules.seeded_similar_title",
             "person": "capsules.seeded_person_title",
             "tag": "capsules.seeded_tag_title",
-            "location": "capsules.seeded_location_title",
+            "location": ("capsules.seeded_location_place_title" if axis_params.get('place')
+                         else "capsules.seeded_location_title"),
             "mood": "capsules.seeded_mood_title",
         }
         title_map = {

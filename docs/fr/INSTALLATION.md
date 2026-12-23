@@ -581,6 +581,8 @@ pip install "torch<2.16" "torchvision<0.30" --index-url https://download.pytorch
 
 # 3. Installer le reste en une seule fois, pour que pip résolve tout le graphe
 pip install -r requirements.txt -r requirements.restricted.txt
+# Sans carte graphique (x86-64, Windows ou Linux) : ajoutez aussi OpenVINO, pour détecter le sujet bien plus vite :
+# pip install -r requirements.cpu.txt
 
 # 4. CUDA uniquement, APRÈS l'étape 3 : installer l'ONNX Runtime GPU (selon votre build CUDA de PyTorch)
 pip uninstall -y onnxruntime onnxruntime-gpu
@@ -619,7 +621,7 @@ Des erreurs ? Consultez [Résoudre les conflits de dépendances](#résoudre-les
 
 1. vérifie Node.js 24.15.0+ (24.x) et npm, sauf avec `--skip-client`, puis repère un Python 3.10+ et crée le `venv` ;
 2. détecte l'OS et le GPU (Apple Silicon → Metal, sinon `nvidia-smi` → build CUDA correspondant) ;
-3. installe PyTorch, `requirements.txt`, `transformers` et `accelerate` ;
+3. installe PyTorch, `requirements.txt`, `transformers` et `accelerate`, plus `requirements.cpu.txt` avec la version CPU de PyTorch ;
 4. met en place le bon [ONNX Runtime](#onnx-runtime-pour-la-détection-de-visages) et le
    [build headless d'OpenCV](#opencv-en-build-headless) ;
 5. vérifie la présence d'`exiftool`, compile le client Angular et vérifie chaque import (code de sortie 1 si l'un échoue).
@@ -932,6 +934,7 @@ Chacun débloque une fonctionnalité ; sans lui, la fonctionnalité est ignoré
 | `rawpy` | Décodage RAW (CR2/CR3/NEF/ARW/…), déjà dans `requirements.txt` | Les fichiers RAW sont ignorés |
 | `cuml`, `cupy` | Regroupement de visages sur GPU (conda + CUDA) | Regroupement sur CPU via `hdbscan` (par défaut) |
 | `onnxruntime-gpu` | Détection de visages sur GPU, **à la place de** `onnxruntime` ([détails](#onnx-runtime-pour-la-détection-de-visages)) | `onnxruntime` sur CPU (plus lent) |
+| `openvino` | Détection du sujet bien plus rapide sans carte graphique (x86-64, Windows et Linux, AVX2, Python 3.11+) : `pip install -r requirements.cpu.txt` ([détails](COMMANDS.md#saillance-du-sujet)) | PyTorch (plus lent) |
 | `aesthetic-predictor-v2-5` | Évaluateur `aesthetic_v25` (`pip install -e .[iqa-extended]`, `iqa_extended.aesthetic_v25`, désactivé par défaut). **Déprécié** (AGPL-3.0, sans maintenance depuis le 2024-12-18) ; préférez `qrealign`, qui ne nécessite aucun paquet supplémentaire | `aesthetic_v25` indisponible |
 | `darktable-cli` (système) | Export RAW/profil darktable depuis la galerie | Seul le téléchargement original/intégré est proposé |
 | `exiftool` (système) | Meilleure extraction EXIF/GPS | Repli sur `exifread`, puis PIL |

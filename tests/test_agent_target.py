@@ -14,6 +14,7 @@ from PIL import Image
 
 from api import config as api_config
 from api.agent.target import view_filters
+from db.thumbnails import save_thumbnails
 from tests.conftest import _TEST_DB_FILE, AGENT_DIR, intercept_internal_call
 from tests import test_agent_write
 
@@ -531,7 +532,7 @@ class TestReadToolsTakeTheSelection:
         shot = BytesIO()
         Image.new("RGB", (32, 24), (200, 30, 30)).save(shot, format="JPEG")
         conn = sqlite3.connect(_TEST_DB_FILE.name)
-        conn.execute("UPDATE photos SET thumbnail = ? WHERE path = ?", (shot.getvalue(), PATHS[5]))
+        save_thumbnails(conn, [(PATHS[5], shot.getvalue())])
         conn.commit()
         conn.close()
         env, token, _ = setup(paths_selection(PATHS[5:6]))

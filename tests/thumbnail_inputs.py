@@ -19,6 +19,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
+from db.thumbnails import get_thumbnail
 from utils import image_loading
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -213,11 +214,10 @@ def make_facet(db_path):
 
 
 def stored_thumbnail(db_path, path):
+    path = Path(path).as_posix()
     conn = sqlite3.connect(db_path)
     try:
-        blob, version = conn.execute(
-            "SELECT thumbnail, render_version FROM photos WHERE path = ?",
-            (Path(path).as_posix(),)).fetchone()
+        version = conn.execute("SELECT render_version FROM photos WHERE path = ?", (path,)).fetchone()[0]
+        return hashlib.sha256(get_thumbnail(conn, path)).hexdigest(), version
     finally:
         conn.close()
-    return hashlib.sha256(blob).hexdigest(), version
