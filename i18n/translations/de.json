@@ -4164,7 +4164,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Fotostapel",
     "limits_title": "Was der Verlauf wiederherstellen kann",
-    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen. Das kurz verfügbare Rückgängig ist separat und auf seine Momentaufnahme beschränkt.",
+    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen.",
     "reload": "Verlauf neu laden",
     "preview_action": "Wiederherstellen…",
     "restore_preview": "Setzt dieses Foto auf seine früheren Werte zurück. Wurde es seitdem geändert, wird nichts wiederhergestellt.",

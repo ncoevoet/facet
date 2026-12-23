@@ -4074,6 +4074,49 @@ describe('GalleryStore optimistic mutations', () => {
     expect(store.photos()[0]).toMatchObject({ is_kept: true, is_rejected: false, is_favorite: true, star_rating: 4 });
   });
 
+  it('reports the history entry of a batch sent in one request, and none for a split one', async () => {
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    expect((await store.batchReview(['/a.jpg'], 'kept'))?.undoEntryId).toBe(7);
+    apiPost.mockReturnValue(of({ count: 1 }));
+    expect((await store.batchReview(['/a.jpg'], 'undecided'))?.undoEntryId).toBeUndefined();
+    apiPost.mockReturnValue(of({ count: 1000, undo_entry_id: 8 }));
+    const split = await store.batchReview(Array.from({ length: 1001 }, (_, i) => `/p${i}.jpg`), 'kept');
+    expect(split?.undoEntryId).toBeUndefined();
+  });
+
+  it('undoes a batch by reverting its history entry, never by writing the old values back', async () => {
+    store.photos.set([makePhoto({ path: '/a.jpg', is_kept: true, is_favorite: true, star_rating: 4 })]);
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    const result = await store.batchReject(['/a.jpg']);
+    const restored = vi.fn();
+    store.organizationRestored$.subscribe(restored);
+    apiPost.mockClear();
+    apiPost.mockReturnValue(of({ changed: 1, paths: ['/a.jpg'] }));
+    await store.revertBatch(7, result!.snapshot);
+    expect(apiPost.mock.calls.filter(([url]) => url !== '/photos/keeper_hints')).toEqual([['/organization_history/7/revert', {}]]);
+    expect(store.photos()[0]).toMatchObject({ is_kept: true, is_rejected: false, is_favorite: true, star_rating: 4 });
+    expect(restored).toHaveBeenCalledOnce();
+  });
+
+  it('restores only the photos the revert names: the batch did not change the others', async () => {
+    store.photos.set([makePhoto({ path: '/a.jpg', star_rating: 4 }), makePhoto({ path: '/b.jpg', star_rating: 1 })]);
+    apiPost.mockReturnValue(of({ count: 2, undo_entry_id: 7 }));
+    const result = await store.batchRating(['/a.jpg', '/b.jpg'], 5);
+    const record = vi.spyOn(TestBed.inject(UserActivityJournal), 'record');
+    apiPost.mockReturnValue(of({ changed: 1, paths: ['/a.jpg'] }));
+    await store.revertBatch(7, result!.snapshot);
+    expect(store.photos().map(p => p.star_rating)).toEqual([4, 5]);
+    expect(record).toHaveBeenCalledExactlyOnceWith('review', ['/a.jpg'], 'undo');
+  });
+
+  it('leaves the photos alone when the server refuses to revert the batch', async () => {
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    const result = await store.batchReview(['/a.jpg'], 'kept');
+    apiPost.mockReturnValue(throwError(() => ({ status: 409 })));
+    await expect(store.revertBatch(7, result!.snapshot)).rejects.toEqual({ status: 409 });
+    expect(store.photos()[0].is_kept).toBe(true);
+  });
+
   it('single-photo review never targets the selected whole view', async () => {
     store.selectionScope.set('view');
     await store.batchReview(['/a.jpg'], 'kept', false);

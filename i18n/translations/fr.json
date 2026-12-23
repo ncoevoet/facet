@@ -4164,7 +4164,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pile de photos",
     "limits_title": "Ce que l’historique peut restaurer",
-    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici. L’annulation immédiate est distincte et limitée à son instantané.",
+    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici.",
     "reload": "Recharger l’historique",
     "preview_action": "Restaurer…",
     "restore_preview": "Remet cette photo à ses valeurs précédentes. Si elle a changé depuis, rien n’est restauré.",

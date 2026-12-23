@@ -5332,6 +5332,27 @@ describe('GalleryComponent', () => {
       expect(mockStore.restoreSelection).not.toHaveBeenCalled();
     });
 
+    it.each(['rating', 'reject', 'favorite', 'review'] as const)('Undo after a batch %s reverts its history entry', async action => {
+      const result = { snapshot: new Map([['/a.jpg', { ...snap, is_kept: false }]]), targeted: 1, count: 1, undoEntryId: 7 };
+      mockStore.selectedPaths.set(new Set(['/a.jpg'])); mockStore.selectionCount.set(1);
+      mockStore.photos.set([{ path: '/a.jpg', filename: 'a.jpg', star_rating: 4 }]);
+      mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
+      mockStore.restoreRatingSnapshot = vi.fn();
+      const actions = component.selectionActions;
+      if (action === 'rating') {
+        mockStore.batchRatingPaths = vi.fn().mockResolvedValue(result);
+        (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(2), close: vi.fn() });
+        await actions.batchRate(2);
+      } else if (action === 'reject') { mockStore.batchReject.mockResolvedValue(result); await actions.batchReject(); }
+      else if (action === 'favorite') { mockStore.batchFavorite.mockResolvedValue(result); await actions.batchFavorite(); }
+      else { mockStore.batchReview = vi.fn().mockResolvedValue(result); await actions.batchReview('kept'); }
+      await undoRegister.mock.calls[0][0].undo();
+      expect(mockStore.revertBatch).toHaveBeenCalledWith(7, result.snapshot);
+      expect(mockStore.restoreSnapshot).not.toHaveBeenCalled();
+      expect(mockStore.restoreRatingSnapshot).not.toHaveBeenCalled();
+      expect([...mockStore.restoreSelection.mock.calls[0][0]]).toEqual(['/a.jpg']);
+    });
+
     it('offers undo when the snapshot covers every photo the action touched', async () => {
       mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
       mockStore.selectionCount.set(2);

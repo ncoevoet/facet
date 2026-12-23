@@ -17,12 +17,12 @@ def test_keep_reset_and_reject(edition_client, seed_photos_prefix, target):
     scope = {"photo_paths": paths} if target == "paths" else {"filters": {"camera": "ReviewCam"}}
     response = edition_client.post("/api/photos/batch_review", json={**scope, "exclude": [paths[1]], "decision": "kept"})
     assert response.status_code == 200, response.text
-    assert response.json() == {"success": True, "count": 1}
+    assert response.json().items() >= {"success": True, "count": 1}.items()
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         assert conn.execute("SELECT is_kept, is_rejected, is_favorite, star_rating FROM photos WHERE path=?", [paths[0]]).fetchone() == (1, 0, 1, 4)
         assert conn.execute("SELECT is_rejected FROM photos WHERE path=?", [paths[1]]).fetchone() == (1,)
     response = edition_client.post("/api/photos/batch_review", json={"photo_paths": paths[:1], "decision": "undecided"})
-    assert response.json() == {"success": True, "count": 1}
+    assert response.json().items() >= {"success": True, "count": 1}.items()
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         assert conn.execute("SELECT is_kept, is_rejected, is_favorite, star_rating FROM photos WHERE path=?", [paths[0]]).fetchone() == (0, 0, 1, 4)
     edition_client.post("/api/photos/batch_review", json={"photo_paths": paths[:1], "decision": "kept"})
@@ -146,7 +146,7 @@ def test_review_is_per_user(edition_client, seed_photos_prefix, monkeypatch, dec
         conn.execute("INSERT INTO user_preferences(user_id, photo_path, is_kept) VALUES('bob', ?, 1)", [visible])
     scope = {"photo_paths": [visible, hidden, prefix + "missing.jpg"]} if target == "paths" else {"filters": {"camera": "ReviewUserCam"}}
     response = edition_client.post("/api/photos/batch_review", json={**scope, "decision": decision})
-    assert response.json() == {"success": True, "count": 1}
+    assert response.json().items() >= {"success": True, "count": 1}.items()
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         assert conn.execute("SELECT is_kept, is_rejected, star_rating, is_favorite FROM user_preferences WHERE user_id='test' AND photo_path=?", [visible]).fetchone() == (int(decision == "kept"), int(decision == "rejected"), 0 if decision == "rejected" else 5, 0 if decision == "rejected" else 1)
         assert conn.execute("SELECT is_kept FROM user_preferences WHERE user_id='bob' AND photo_path=?", [visible]).fetchone() == (1,)
@@ -195,8 +195,7 @@ def test_review_rejection_clears_rating_and_favorite(edition_client, seed_photos
     scope = {"photo_paths": [path]} if target == "paths" else {"filters": {"camera": "ReviewRestoreCam"}}
     response = edition_client.post("/api/photos/batch_review", json={**scope, "decision": "rejected"})
     payload = response.json()
-    if target == 'paths':
-        assert isinstance(payload.pop('undo_entry_id'), int)
+    assert isinstance(payload.pop('undo_entry_id'), int)
     assert payload == {"success": True, "count": 1}
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         assert conn.execute("SELECT is_kept, is_rejected, is_favorite, star_rating FROM photos WHERE path=?", [path]).fetchone() == (0, 1, 0, 0)

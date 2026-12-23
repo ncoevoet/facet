@@ -4164,7 +4164,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila di foto",
     "limits_title": "Cosa può ripristinare la cronologia",
-    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui. Annulla rapido è separato e limitato alla propria istantanea.",
+    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui.",
     "reload": "Ricarica cronologia",
     "preview_action": "Ripristina…",
     "restore_preview": "Riporta questa foto ai valori precedenti. Se è cambiata nel frattempo, non viene ripristinato nulla.",

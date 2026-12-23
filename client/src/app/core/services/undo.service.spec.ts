@@ -353,6 +353,13 @@ describe('UndoService', () => {
     expect(snackOpen).toHaveBeenCalledWith('undo.restored', '', expect.anything());
   });
 
+  it.each([[409, 'organization_history.conflict'], [404, 'organization_history.unavailable'], [500, 'undo.restore_failed']] as const)('says why an Undo refused with %i did not restore', async (status, message) => {
+    service.register({ labelKey: 'x', undo: () => Promise.reject({ status }) });
+    refs[0].onAction.next();
+    await new Promise(resolve => setTimeout(resolve));
+    expect(snackOpen).toHaveBeenLastCalledWith(message, '', { duration: 3000 });
+  });
+
   it('preempting a pending command surfaces its failed commit', async () => {
     const failing = vi.fn(() => Promise.reject(new Error('boom')));
     const undo = vi.fn(() => Promise.resolve());

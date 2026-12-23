@@ -120,7 +120,7 @@ class BatchUpdateResponse(BaseModel):
 
 
 class BatchReviewResponse(BatchUpdateResponse):
-    undo_entry_id: int | None = Field(default=None, description="Revision-protected review Undo receipt for a changed single-photo Reject.")
+    undo_entry_id: int | None = Field(default=None, description="Organization history entry this write recorded, to revert as its Undo. Absent when nothing changed or the write needed several entries.")
 
 
 class BatchReviewRequest(BatchPhotoRequest):
@@ -1010,8 +1010,7 @@ def _batch_update(body: BatchPhotoRequest, user: CurrentUser, sql: BatchWriteSql
             _stats_cache.clear()
             _invalidate_culling_groups_cache()
             result = {'success': True, 'count': count}
-            if (isinstance(body, BatchReviewRequest) and body.decision == 'rejected'
-                    and body.filters is None and len(body.photo_paths or ()) == 1 and len(entries) == 1):
+            if len(entries) == 1:
                 result['undo_entry_id'] = entries[0]
             return result
         except HTTPException:

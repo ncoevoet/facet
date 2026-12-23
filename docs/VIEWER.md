@@ -1299,8 +1299,8 @@ Use **Copy image** to copy a PNG rendition of the photo for pasting into another
 
 Batch favorite/reject/rating changes and deferred culling confirms show a snackbar with **Undo** for ~7 seconds. `Ctrl+Z` / `Cmd+Z` presses it while it is showing; in a text field the key keeps its usual meaning. It also cancels a culling decision that is still counting down, the newest first. With neither, the key undoes from the [Organization history](#organization-history) instead.
 
-- Batch flag changes apply at once and are undone by reversing them (up to 500 photos).
-- Rating Undo restores only stars, preserving other flags. It requires a complete observed snapshot of at most 500 photos and checks locally known later changes; it is not the server-conflict-aware history operation.
+- Batch flag changes apply at once. **Undo** is offered for up to 500 photos.
+- Undo of a batch change restores its [Organization history](#organization-history) entry, all or nothing. It is refused, and nothing is written, when one of the photos changed since. `Ctrl+Shift+Z` / `Cmd+Shift+Z` redoes it.
 - Culling confirms are deferred: the group disappears at once, but nothing is saved until the undo window ends.
 - Cancelling that deferred confirm prevents its write; it is not an Undo after the write has committed.
 - [Manual tag](#manual-tags) edits are not undoable.
@@ -1617,13 +1617,13 @@ Review recent edits across the library and restore earlier values. In edition mo
 
 - **What is recorded:** GPS, capture dates, review decisions, stars, favorites and manual stacks. Not manual tags, files or face recognition.
 - GPS and capture dates are shared library values. Review decisions, stars and favorites are your own.
-- The short Undo and assistant activity list are separate.
+- The assistant activity list is separate.
 - **Limits.** The latest **50 entries per account**, each up to **1000 photos and 1 MiB** of values. Larger filtered review actions are split into parts; a restore covers one part. A stack replacement can cover up to 2000 photos in one entry.
 - History survives restarts and incremental viewer database updates. A fresh/full viewer export starts empty. It does not sync to another database.
 - **Restore is all or nothing.** It is refused if any photo's value changed since, even if changed back. Another account's private review edit does not block yours. Rescans, imports and Undo can also invalidate older entries. Changes undone from the history do not count: after undoing a later change, an earlier change to the same photos can still be restored, and redone again. The exception is a grouped RAW/JPEG pair, and photos reviewed in one batch with it: only their newest change can be restored.
 - An entry is hidden when one of its photos is deleted or no longer visible to you.
 - A restore adds its own entry and marks the original as restored.
-- **Keyboard undo and redo.** In edition mode, with no Undo snackbar showing and no culling decision counting down, `Ctrl+Z` / `Cmd+Z` restores the newest change that can still be restored. Entries added by an undo are skipped. `Ctrl+Shift+Z` / `Cmd+Shift+Z` puts back the last undone change. A change still being saved is saved first; if that fails, nothing is undone. A new change ends the redo chain, and `Ctrl+Shift+Z` does nothing while an Undo snackbar is showing or a culling decision is counting down. An entry split into parts is undone one part per key press. A conflict shows "Photos changed since this action" and writes nothing; the next press skips that entry. The gallery refreshes after each restore. A short Undo that writes the earlier values back (batch flags, ratings) is itself a new entry, so a further `Ctrl+Z` reverts that write. In read-only mode the keys do nothing.
+- **Keyboard undo and redo.** In edition mode, with no Undo snackbar showing and no culling decision counting down, `Ctrl+Z` / `Cmd+Z` restores the newest change that can still be restored. Entries added by an undo are skipped. `Ctrl+Shift+Z` / `Cmd+Shift+Z` puts back the last undone change. A change still being saved is saved first; if that fails, nothing is undone. A new change ends the redo chain, and `Ctrl+Shift+Z` does nothing while an Undo snackbar is showing or a culling decision is counting down. An entry split into parts is undone one part per key press. A conflict shows "Photos changed since this action" and writes nothing; the next press skips that entry. The gallery refreshes after each restore. Pressing **Undo** on the snackbar of a batch or stack change counts as an undo here too: a further `Ctrl+Z` goes on to the change before it, and `Ctrl+Shift+Z` puts the undone change back. In read-only mode the keys do nothing.
 
 ### Processing and receipts
 

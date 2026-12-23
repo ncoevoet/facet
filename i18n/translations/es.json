@@ -4164,7 +4164,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila de fotos",
     "limits_title": "Qué puede restaurar el historial",
-    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos. La acción breve Deshacer es independiente y se limita a su captura.",
+    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos.",
     "reload": "Recargar historial",
     "preview_action": "Restaurar…",
     "restore_preview": "Devuelve esta foto a sus valores anteriores. Si ha cambiado desde entonces, no se restaura nada.",

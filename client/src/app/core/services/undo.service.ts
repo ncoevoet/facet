@@ -1,6 +1,7 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { I18nService } from './i18n.service';
+import { REVERT_ERROR_BY_STATUS } from './organization-history';
 import { I18N } from '../i18n/keys';
 import { isImeOrRepeat, isRedoChord, isUndoChord, isUndoContextBlocked } from '../../shared/utils/keyboard';
 
@@ -129,7 +130,10 @@ export class UndoService {
       if (this.pendingCommit === cmd.commit) this.pendingCommit = null;
       this.track(cmd.undo())
         .then(() => this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 }))
-        .catch(() => this.snackBar.open(this.i18n.t(I18N.undo.restore_failed), '', { duration: 3000 }));
+        .catch((error: { status?: number } | undefined) => {
+          const refusal = REVERT_ERROR_BY_STATUS[error?.status ?? 0];
+          this.snackBar.open(this.i18n.t(refusal ? I18N.organization_history[refusal] : I18N.undo.restore_failed), '', { duration: 3000 });
+        });
     });
 
     ref.afterDismissed().subscribe(() => {

@@ -4164,7 +4164,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pilha de fotos",
     "limits_title": "O que o histórico pode restaurar",
-    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui. A ação breve Desfazer é independente e limita-se à sua captura.",
+    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui.",
     "reload": "Recarregar histórico",
     "preview_action": "Restaurar…",
     "restore_preview": "Repõe os valores anteriores desta foto. Se tiver mudado desde então, nada é restaurado.",

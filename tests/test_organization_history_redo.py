@@ -88,6 +88,53 @@ def test_review_revert_in_user_scope_records_undo(edition_client, seed_photos_pr
     assert [(e['kind'], e['origin']) for e in _entries(edition_client)] == [('review', 'undo'), ('review', 'action')]
 
 
+@pytest.mark.parametrize('target', ['paths', 'filters'])
+@pytest.mark.parametrize('route,body,changed', [
+    ('batch_rating', {'rating': 2}, (2, 0, 0, 0)),
+    ('batch_favorite', {}, (4, 1, 0, 0)),
+    ('batch_reject', {}, (0, 0, 1, 0)),
+    ('batch_review', {'decision': 'kept'}, (4, 0, 0, 1)),
+    ('batch_review', {'decision': 'rejected'}, (0, 0, 1, 0)),
+])
+def test_a_batch_names_its_entry_so_its_own_undo_counts_as_an_undo(edition_client, seed_photos_prefix, target, route, body, changed):
+    prefix = '/history-redo/batch/'
+    paths = [prefix + name for name in ('a.jpg', 'b.jpg')]
+    seed_photos_prefix(prefix, [dict(path=p, filename=p[-5:], camera_model='HistoryRedoCam', star_rating=0) for p in paths])
+
+    def flags():
+        with get_db() as conn:
+            return [tuple(r) for r in conn.execute(
+                'SELECT star_rating,is_favorite,is_rejected,is_kept FROM photos WHERE path LIKE ? ORDER BY path', (prefix + '%',))]
+    assert edition_client.post('/api/photos/batch_rating', json=dict(photo_paths=paths, rating=4)).status_code == 200
+    earlier = _entries(edition_client)[0]['id']
+
+    scope = dict(photo_paths=paths) if target == 'paths' else dict(filters=dict(camera='HistoryRedoCam'))
+    entry = edition_client.post(f'/api/photos/{route}', json={**scope, **body}).json()['undo_entry_id']
+    assert entry == _entries(edition_client)[0]['id'] and entry != earlier
+    assert flags() == [changed] * 2
+    assert edition_client.post(f'/api/organization_history/{entry}/revert').status_code == 200
+    assert flags() == [(4, 0, 0, 0)] * 2
+    undo = _entries(edition_client)[0]
+    assert undo['origin'] == 'undo'
+
+    # Redo brings the batch back, and undoing it again leaves the change before it next in line.
+    assert edition_client.post(f"/api/organization_history/{undo['id']}/revert").status_code == 200
+    assert flags() == [changed] * 2
+    assert edition_client.post(f"/api/organization_history/{_entries(edition_client)[0]['id']}/revert").status_code == 200
+    target_entry = next(e for e in _entries(edition_client) if not e['reverted'] and e['origin'] != 'undo')
+    assert target_entry['id'] == earlier
+    assert edition_client.post(f'/api/organization_history/{earlier}/revert').status_code == 200
+    assert flags() == [(0, 0, 0, 0)] * 2
+
+
+def test_a_batch_that_changes_nothing_names_no_entry(edition_client, seed_photos_prefix):
+    path = '/history-redo/same.jpg'
+    seed_photos_prefix('/history-redo/', [dict(path=path, filename='same.jpg', star_rating=2)])
+    result = edition_client.post('/api/photos/batch_rating', json=dict(photo_paths=[path], rating=2)).json()
+    assert result == {'success': True, 'count': 1}
+    assert _entries(edition_client) == []
+
+
 def test_upgrade_adds_origin_and_reads_old_entries_as_actions(tmp_path):
     from db.organization_history import init_schema
     database = str(tmp_path / 'old.db')
