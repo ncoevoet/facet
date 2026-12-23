@@ -25,6 +25,7 @@ from starlette.responses import StreamingResponse
 
 from api.auth import EDITION_PASSWORD_KEY, CurrentUser, _is_open_install, _match_password_generations, _trusted_local_editing_enabled, create_access_token, decode_access_token, require_edition, require_scan_access, scan_access_refusal, scan_feature_enabled, trusted_local_for
 from api.config import VIEWER_CONFIG, FACET_SCRIPT, _CONFIG_PATH, get_all_scan_directories, get_user_directories, invalidate_stats_cache, is_multi_user_enabled, server_scoring_config, _photo_types_cache, _photo_types_lock
+from api.model_cache import release_models_for_scan
 from api.models.scan import (
     ScanRunHistoryResponse,
     ScanJobRecordResponse,
@@ -226,6 +227,7 @@ def _spawn_scan(cmd, directories, cleanup=None, *, kind=JOB_KIND_SCAN, job_id=No
     from processing.scan_state import VIEWER_JOB_ID_ENV
     env[VIEWER_JOB_ID_ENV] = job_id
     ready = threading.Event()
+    release_models_for_scan()
     started_at = time.time()  # Before the spawn: no record of this scan can be older.
     proc = None
 

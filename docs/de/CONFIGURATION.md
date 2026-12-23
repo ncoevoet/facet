@@ -1994,7 +1994,8 @@ Performance-Einstellungen der Datenbank.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -2005,6 +2006,7 @@ Performance-Einstellungen der Datenbank.
 | `cache_size_mb` | `128` | SQLite-Cache-Größe |
 | `wal_checkpoint_minutes` | `30` | Optional (nicht in der ausgelieferten Datei). Minuten zwischen den Hintergrund-WAL-Checkpoints des Viewers; `0` deaktiviert sie |
 | `slow_request_ms` | `1000` | Viewer-API-Anfragen protokollieren, die langsamer als dieser Wert sind (WARNING, `SLOW`-Marker); `0` deaktiviert |
+| `viewer_model_idle_minutes` | `30` | Minuten ohne Nutzung, nach denen der Viewer ein für Suche, Bildbeschreibungen, Kritiken oder das Motiv-Overlay geladenes Modell verwirft und dessen Speicher freigibt. Ein im Viewer gestarteter Scan verwirft die ungenutzten sofort. Die nächste Nutzung lädt das Modell erneut (einige Sekunden). `0` behält alle Modelle geladen, auch beim Start eines Scans. Bei mehreren `--workers` hält jeder Prozess eigene Modelle, und ein Scan gibt nur die des Prozesses frei, der ihn startet |
 
 Der periodische Checkpoint (`PRAGMA wal_checkpoint(TRUNCATE)`) hält die WAL-Datei bei langlaufenden Installationen klein; ein Checkpoint läuft auch beim sauberen Herunterfahren.
 

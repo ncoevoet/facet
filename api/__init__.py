@@ -504,6 +504,9 @@ async def lifespan(app: FastAPI):
         wal_thread.start()
         logger.info("WAL checkpoint thread enabled (every %d min)", wal_minutes)
 
+    from api.model_cache import start_idle_model_release
+    end_idle_model_release = start_idle_model_release()
+
     # Expose the WAL thread reference so /metrics can report whether it died.
     app.state.wal_thread = wal_thread
 
@@ -520,6 +523,7 @@ async def lifespan(app: FastAPI):
     # First: the index build holds the write lock for minutes per index, which every
     # shutdown step below that writes (rating flush, checkpoint) would wait on.
     index_build.stop(INDEX_BUILD_STOP_TIMEOUT_SECONDS)
+    end_idle_model_release()
     if wal_stop is not None:
         wal_stop.set()
     if wal_thread is not None:

@@ -1984,7 +1984,8 @@ Ajustes de rendimiento de la base de datos.
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1995,6 +1996,7 @@ Ajustes de rendimiento de la base de datos.
 | `cache_size_mb` | `128` | Tamaño de la caché de SQLite |
 | `wal_checkpoint_minutes` | `30` | Opcional (ausente en el archivo incluido). Minutos entre los checkpoints WAL en segundo plano del visor; `0` los desactiva |
 | `slow_request_ms` | `1000` | Registra las solicitudes de la API del visor más lentas que esto (WARNING, marcador `SLOW`); `0` lo desactiva |
+| `viewer_model_idle_minutes` | `30` | Minutos sin uso tras los cuales el visor descarta un modelo cargado para la búsqueda, las descripciones, las críticas o la capa del sujeto, y libera su memoria. Iniciar un escaneo desde el visor descarta de inmediato los que no se usan. El siguiente uso vuelve a cargar el modelo (unos segundos). `0` mantiene todos los modelos cargados, también al iniciar un escaneo. Con varios `--workers`, cada proceso tiene sus propios modelos y un escaneo solo libera los del proceso que lo inicia |
 
 El checkpoint periódico (`PRAGMA wal_checkpoint(TRUNCATE)`) mantiene pequeño el archivo WAL en instalaciones de larga duración; también se ejecuta un checkpoint en un cierre limpio.
 

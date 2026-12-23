@@ -2,14 +2,18 @@
 Lazy-loaded model cache for the API server.
 
 Keeps heavy GPU models (VLM tagger) loaded across requests to avoid
-repeated load/unload cycles. Models are loaded on first use. Also hosts
+repeated load/unload cycles. Models are loaded on first use and given back
+once idle, or when a scan starts from the viewer (``IdleModel``); only the
+caption translator, which runs on the CPU, stays loaded. Also hosts
 the shared VLM config resolution and the inference lock that serializes
 concurrent generate() calls on the single cached model instance.
 """
 
 import contextlib
+import gc
 import logging
 import threading
+import time
 
 from models.caption_translator import LANG_MODELS
 
@@ -67,6 +71,112 @@ def accelerator_lock(device, timeout=None):
 def vlm_accelerator_lock(tagger):
     """``accelerator_lock`` for a VLM tagger; a remote backend runs nothing locally."""
     return accelerator_lock(None if tagger.backend is not None else tagger.device)
+
+
+class IdleModel:
+    """A cached model that is given back once nobody has used it for a while.
+
+    Everything that loads or runs the model does so inside ``use()``. ``release``
+    refuses while anyone is in there and holds off newcomers, so it needs no
+    other lock of the model's. ``device`` tells where the model sits (None when
+    there is nothing to give back) and ``drop`` forgets it.
+    """
+
+    def __init__(self, name, device, drop):
+        self.name = name
+        self._device = device
+        self._drop = drop
+        self._lock = threading.Lock()
+        self._users = 0
+        self._last_use = 0.0
+
+    @contextlib.contextmanager
+    def use(self):
+        with self._lock:
+            self._users += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._users -= 1
+                self._last_use = time.monotonic()
+
+    def release(self, unused_seconds=0):
+        """Give the model's memory back if it was unused that long; never waits for a busy one."""
+        with self._lock:
+            device = self._device()
+            if device is None or self._users or time.monotonic() - self._last_use < unused_seconds:
+                return False
+            from utils.device import clear_device_cache
+            from utils.system_memory import release_freed_heap
+            try:
+                with accelerator_lock(device, timeout=0):
+                    self._drop()
+                    # A model holds reference cycles: without this its weights outlive
+                    # the last name for them, and the cache has nothing to give back.
+                    gc.collect()
+                    clear_device_cache(device)
+            except AcceleratorBusy:
+                return False
+            # A model on the CPU was freed into the process's own heap, which keeps it.
+            release_freed_heap()
+        logger.info("Released the idle %s (%s)", self.name, device)
+        return True
+
+
+_idle_models: list[IdleModel] = []
+_IDLE_CHECK_SECONDS = 60
+
+
+def register_idle_model(name, device, drop):
+    """An ``IdleModel`` that the idle timer and a starting scan empty."""
+    model = IdleModel(name, device, drop)
+    _idle_models.append(model)
+    return model
+
+
+def release_idle_models(unused_seconds=0):
+    """Release every registered model unused for that long."""
+    for model in _idle_models:
+        try:
+            model.release(unused_seconds)
+        except Exception:
+            logger.warning("Could not release the idle %s", model.name, exc_info=True)
+
+
+def _model_idle_minutes():
+    from api.config import _FULL_CONFIG, config_number
+
+    return config_number(_FULL_CONFIG.get('performance', {}) or {}, 'viewer_model_idle_minutes',
+                         default=30, name='performance.viewer_model_idle_minutes')
+
+
+def release_models_for_scan():
+    """Leave the memory of the viewer's unused models to a scan about to start."""
+    if _model_idle_minutes() > 0:
+        release_idle_models()
+
+
+def start_idle_model_release():
+    """Release idle models on a timer; returns the call that ends it."""
+    minutes = _model_idle_minutes()
+    if minutes <= 0:
+        return lambda: None
+    stop = threading.Event()
+
+    def _loop():
+        while not stop.wait(_IDLE_CHECK_SECONDS):
+            release_idle_models(minutes * 60)
+
+    thread = threading.Thread(target=_loop, daemon=True, name="idle-model-release")
+    thread.start()
+
+    def _end():
+        stop.set()
+        thread.join(timeout=5.0)
+
+    return _end
+
 
 SUPPORTED_TRANSLATION_LANGS = frozenset(LANG_MODELS)
 
@@ -152,8 +262,9 @@ def translate_text(text, target_lang):
 def get_or_load_saliency_scorer():
     """Get or lazily load the BiRefNet saliency scorer singleton for the API.
 
-    Loaded once and reused across requests (the overlay endpoint runs it on the
-    stored 640px thumbnail, so per-request cost is trivial once the model is in).
+    Reused across requests (the overlay endpoint runs it on the stored 640px
+    thumbnail, so per-request cost is trivial once the model is in) until it has
+    been idle for a while. Load and run it inside ``saliency_model.use()``.
     """
     global _saliency_scorer
     if _saliency_scorer is not None:
@@ -173,6 +284,16 @@ def get_or_load_saliency_scorer():
         return _saliency_scorer
 
 
+def _drop_saliency_scorer():
+    global _saliency_scorer
+    scorer, _saliency_scorer = _saliency_scorer, None
+    scorer.unload()
+
+
+saliency_model = register_idle_model(
+    'saliency model', lambda: _saliency_scorer and _saliency_scorer.device, _drop_saliency_scorer)
+
+
 def get_or_load_vlm_tagger(vlm_config):
     """Get or lazily load the VLM tagger singleton.
 
@@ -181,9 +302,10 @@ def get_or_load_vlm_tagger(vlm_config):
 
     Returns:
         A loaded VLMTagger instance ready for ``.generate()`` calls. Callers
-        must hold ``vlm_generate_lock`` and then ``vlm_accelerator_lock(tagger)``
-        around ``.generate()`` — the cache lock only guards loading, not
-        inference.
+        stay inside ``vlm_model.use()`` from this call to the last
+        ``.generate()``, and hold ``vlm_generate_lock`` and then
+        ``vlm_accelerator_lock(tagger)`` around ``.generate()`` — the cache lock
+        only guards loading, not inference.
     """
     global _vlm_tagger
     if _vlm_tagger is not None:
@@ -209,6 +331,20 @@ def get_or_load_vlm_tagger(vlm_config):
         _vlm_tagger = tagger
         logger.info("VLM tagger loaded and cached for API use")
         return _vlm_tagger
+
+
+def _vlm_device():
+    """Where the VLM tagger sits, None when none is loaded or a remote backend runs it."""
+    return _vlm_tagger.device if _vlm_tagger is not None and _vlm_tagger.backend is None else None
+
+
+def _drop_vlm_tagger():
+    global _vlm_tagger
+    tagger, _vlm_tagger = _vlm_tagger, None
+    tagger.unload()
+
+
+vlm_model = register_idle_model('vision model', _vlm_device, _drop_vlm_tagger)
 
 
 def get_or_load_caption_translator(target_lang):

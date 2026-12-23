@@ -1979,7 +1979,8 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
   "performance": {
     "mmap_size_mb": 2048,
     "cache_size_mb": 128,
-    "slow_request_ms": 1000
+    "slow_request_ms": 1000,
+    "viewer_model_idle_minutes": 30
   }
 }
 ```
@@ -1990,6 +1991,7 @@ Facet 会检查每一个请求。只有同时满足以下所有条件的请求�
 | `cache_size_mb` | `128` | SQLite 缓存大小 |
 | `wal_checkpoint_minutes` | `30` | 可选（随附文件中没有）。查看器后台 WAL 检查点之间的间隔（分钟）；`0` 表示禁用 |
 | `slow_request_ms` | `1000` | 查看器 API 请求耗时超过这么多毫秒时记入日志（WARNING 级别，带 `SLOW` 标记）；`0` 表示禁用 |
+| `viewer_model_idle_minutes` | `30` | 查看器为搜索、图片说明、点评或主体叠加层加载的模型，闲置超过这么多分钟后即被卸载并释放内存。从查看器启动扫描时，会立即卸载未在使用的模型。下次使用时重新加载（几秒钟）。`0` 表示始终保留所有模型，启动扫描时也不例外。使用多个 `--workers` 时，每个进程各有自己的模型，扫描只会释放启动它的那个进程的模型 |
 
 周期性检查点（`PRAGMA wal_checkpoint(TRUNCATE)`）可让长期运行的安装保持较小的 WAL 文件；正常关闭时也会执行一次检查点。
 

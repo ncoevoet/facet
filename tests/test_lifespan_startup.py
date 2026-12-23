@@ -598,3 +598,14 @@ def test_shutdown_closes_sentinels_before_the_final_checkpoint(tmp_path):
         with TestClient(create_app()):
             assert calls == []
     assert calls == ["close_sentinels", "checkpoint"]
+
+
+def test_the_idle_model_timer_lives_as_long_as_the_server(tmp_path):
+    def timers():
+        return [t for t in threading.enumerate() if t.name == "idle-model-release"]
+
+    before = timers()
+    with _patched_server(_make_db(tmp_path)):
+        with TestClient(create_app()):
+            assert len(timers()) == len(before) + 1
+        assert timers() == before
