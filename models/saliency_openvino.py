@@ -1,11 +1,11 @@
-"""BiRefNet on OpenVINO: finds the subject several times faster than PyTorch on a processor.
+"""BiRefNet on OpenVINO: finds the subject faster than PyTorch on a processor.
 
 Only for x86-64 Windows and Linux PCs scanning without a graphics card. The PyTorch model is
 converted once and the copy is kept in ``pretrained_models/openvino``, in a folder named after
 everything it depends on, so a change to any of it converts again. Preparing that copy for the
 processor takes OpenVINO several seconds at every load, so the result is kept inside the copy's
 folder as well. When anything goes wrong here, :class:`~models.saliency_scorer.SaliencyScorer`
-carries on with the PyTorch model.
+carries on with the PyTorch model, which :mod:`models.birefnet_cpu` makes cheaper.
 """
 
 import contextlib
@@ -84,7 +84,7 @@ def give_up(reason) -> None:
     """Use PyTorch for the rest of this process, and say why once."""
     global _gave_up
     if not _gave_up:
-        logger.warning("Finding subjects with PyTorch, several times slower than with OpenVINO: %s",
+        logger.warning("Finding subjects with PyTorch, slower than with OpenVINO: %s",
                        str(reason) or repr(reason))
     _gave_up = True
 
@@ -143,8 +143,8 @@ def _convert(read_torch_model, resolution, folder):
     """Write the converted model to ``folder``, which only appears once it is complete.
 
     There is no check for free memory: a run that converts and then finds subjects peaks at
-    4.7 GiB for the whole process (working set, measured), and one with PyTorch, the only
-    alternative, at 5.2 GiB.
+    4.7 GiB for the whole process (working set, measured). That is 0.4 to 0.7 GiB more than one
+    with PyTorch, but only once for each model and library version.
     """
     import openvino
 
@@ -152,7 +152,7 @@ def _convert(read_torch_model, resolution, folder):
     with _unfinished_folder(folder.parent) as unfinished:
         images = torch.zeros(1, 3, resolution, resolution)
         model = read_torch_model()
-        _fold_last_layer(getattr(model, "decoder", None))
+        fold_last_layer(getattr(model, "decoder", None))
         with torch.no_grad():
             exported = torch.export.export(_SubjectMap(model).eval(), (images,), strict=False)
             # Without its size here, OpenVINO prepares for any photo size and needs 0.45 GiB more.
@@ -219,7 +219,7 @@ def _make_writable(blob):
             blob.chmod(0o644)
 
 
-def _fold_last_layer(decoder):
+def fold_last_layer(decoder):
     """Apply the decoder's last layer before its last upsampling instead of after it.
 
     The last layer mixes the upsampled features with the detail features of ``ipt_blk1`` into one

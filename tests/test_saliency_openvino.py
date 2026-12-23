@@ -965,7 +965,7 @@ def test_folding_the_last_layer_keeps_the_result():
     model, image = _SmallBiRefNet().eval(), torch.rand(1, 3, SIDE, SIDE)
     with torch.no_grad():
         before = model(image)[-1]
-        saliency_openvino._fold_last_layer(model.decoder)
+        saliency_openvino.fold_last_layer(model.decoder)
         after = model(image)[-1]
     assert model.decoder.decoder_block1[-1].out_channels == 1
     assert torch.allclose(before, after, atol=1e-5)
