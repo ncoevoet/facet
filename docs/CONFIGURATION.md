@@ -413,8 +413,8 @@ Controls exposure analysis and clipping detection.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Flag if > 15% pixels pure black |
-| `highlight_clip_threshold_percent` | `10` | Flag if > 10% pixels pure white |
+| `shadow_clip_threshold_percent` | `15` | Flag if > 15% of the pixels are very dark (luminance below 30 on the 0–255 scale) |
+| `highlight_clip_threshold_percent` | `10` | Flag if > 10% of the pixels are very bright (luminance 225 or above) |
 | `silhouette_detection` | `true` | When `true`, a photo flagged `is_silhouette` skips the clipping penalty in its aggregate score. The flag itself is not configurable: it comes from a fixed, face-aware rule (see [SCORING.md](SCORING.md)) |
 
 ---
@@ -1528,7 +1528,7 @@ Thresholds for `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Warn if quality weight ≤ this |
 | `correlation_dominant_threshold` | `0.5` | "Dominant signal" warning |
 | `category_min_samples` | `50` | Minimum photos per category |
-| `category_imbalance_threshold` | `0.5` | Score gap warning |
+| `category_imbalance_threshold` | `0.5` | List the categories whose average score is further than this from the mean (information only, never applied) |
 | `score_clustering_std_threshold` | `1.0` | Warn if std dev < this |
 | `top_score_threshold` | `8.5` | Warn if max aggregate < this |
 | `exposure_avg_threshold` | `8.0` | Warn if avg exposure > this |
@@ -1790,7 +1790,7 @@ Notes:
 - A user's own histogram choice is stored in `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) and wins over these defaults. The two settings are independent.
 - The **Hover** and **Click** bubbles show no histogram.
 
-**Clipping is measured per channel, at exactly bin 0 and bin 255.** It is stored in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` as the worst channel's share of pixels. This differs from the `shadow_clipped` / `highlight_clipped` flags, which cover luminance bands 0–30 and 225–255 and feed `exposure_score`.
+**Clipping is measured per channel, at exactly bin 0 and bin 255.** It is stored in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` as the worst channel's share of pixels. This differs from the `shadow_clipped` / `highlight_clipped` flags, which cover luminance bands 0–29 and 225–255 and feed `exposure_score`.
 
 **`NULL` means unknown, never clean.** A photo with an older stored histogram has no channel data, so it gets no badge and matches neither side of the gallery filter. `python facet.py --backfill-clipping` fills the columns from the stored histograms; it decodes no images and can be resumed.
 

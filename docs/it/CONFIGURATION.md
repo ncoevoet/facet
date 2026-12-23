@@ -413,8 +413,8 @@ Controlla l'analisi dell'esposizione e il rilevamento del clipping.
 
 | Impostazione | Predefinito | Descrizione |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Segnala se > 15% dei pixel è nero puro |
-| `highlight_clip_threshold_percent` | `10` | Segnala se > 10% dei pixel è bianco puro |
+| `shadow_clip_threshold_percent` | `15` | Segnala se > 15% dei pixel è molto scuro (luminanza inferiore a 30 sulla scala 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Segnala se > 10% dei pixel è molto chiaro (luminanza di 225 o più) |
 | `silhouette_detection` | `true` | Se `true`, una foto contrassegnata `is_silhouette` salta la penalità di clipping nel suo punteggio aggregato. Il flag in sé non è configurabile: deriva da una regola fissa basata sul volto (vedi [SCORING.md](SCORING.md)) |
 
 ---
@@ -1532,7 +1532,7 @@ Soglie per `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Avvisa se il peso della qualità è ≤ a questo valore |
 | `correlation_dominant_threshold` | `0.5` | Avviso di "segnale dominante" |
 | `category_min_samples` | `50` | Foto minime per categoria |
-| `category_imbalance_threshold` | `0.5` | Avviso di divario di punteggio |
+| `category_imbalance_threshold` | `0.5` | Elenca le categorie il cui punteggio medio dista dalla media generale più di questo valore (solo a titolo informativo, mai applicato) |
 | `score_clustering_std_threshold` | `1.0` | Avvisa se la dev. standard è < a questo valore |
 | `top_score_threshold` | `8.5` | Avvisa se l'aggregato massimo è < a questo valore |
 | `exposure_avg_threshold` | `8.0` | Avvisa se l'esposizione media è > a questo valore |
@@ -1794,7 +1794,7 @@ Note:
 - La scelta dell'istogramma di un utente è memorizzata in `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) e prevale su questi predefiniti. Le due impostazioni sono indipendenti.
 - Le bolle **Hover** e **Click** non mostrano alcun istogramma.
 
-**Il clipping è misurato per canale, esattamente ai bin 0 e 255.** È memorizzato in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` come quota di pixel del peggior canale. Differisce dai flag `shadow_clipped` / `highlight_clipped`, che coprono le bande di luminanza 0–30 e 225–255 e alimentano `exposure_score`.
+**Il clipping è misurato per canale, esattamente ai bin 0 e 255.** È memorizzato in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` come quota di pixel del peggior canale. Differisce dai flag `shadow_clipped` / `highlight_clipped`, che coprono le bande di luminanza 0–29 e 225–255 e alimentano `exposure_score`.
 
 **`NULL` significa sconosciuto, mai pulito.** Una foto con un istogramma memorizzato più vecchio non ha dati di canale, quindi non riceve alcun badge e non corrisponde a nessun lato del filtro della galleria. `python facet.py --backfill-clipping` riempie le colonne dagli istogrammi memorizzati; non decodifica immagini e può essere ripreso.
 

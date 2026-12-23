@@ -243,7 +243,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 | `python facet.py --repair-neutral-iqa` | Clear the fake neutral 5.0 IQA scores stored before 1.20 (see note) |
 | `python facet.py --compute-recommendations` | Analyze the database and show a scoring summary |
 | `python facet.py --compute-recommendations --verbose` | Show detailed statistics |
-| `python facet.py --compute-recommendations --apply-recommendations` | Auto-apply scoring fixes |
+| `python facet.py --compute-recommendations --apply-recommendations` | Auto-apply scoring fixes; what is information only, such as the category averages, is not applied |
 | `python facet.py --compute-recommendations --simulate` | Preview projected changes |
 
 **`--dry-run`** previews scans, `--import-sidecars`, `--detect-moments` / `--recompute-moments`, `--detect-junk` / `--recompute-junk`, `--recompute-silhouette` and `--immich-sync`. Stored-data previews open the existing database read-only and do not migrate its schema or change its journal mode. Other commands that write the database, config, exports or reports refuse `--dry-run` with exit code 2 before dispatch; this includes GPS extraction/rescanning, model recomputation/training, face clustering, recommendations and sidecar exports. Run those commands without `--dry-run` only when you intend to apply them. `--auto-cull` has its own preview-by-default workflow below.

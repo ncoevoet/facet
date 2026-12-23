@@ -243,7 +243,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 | `python facet.py --repair-neutral-iqa` | Cancella i falsi punteggi IQA neutri di 5,0 memorizzati prima della 1.20 (vedi nota) |
 | `python facet.py --compute-recommendations` | Analizza il database e mostra un riepilogo dei punteggi |
 | `python facet.py --compute-recommendations --verbose` | Mostra statistiche dettagliate |
-| `python facet.py --compute-recommendations --apply-recommendations` | Applica automaticamente le correzioni dei punteggi |
+| `python facet.py --compute-recommendations --apply-recommendations` | Applica automaticamente le correzioni dei punteggi; ciò che è solo informativo, come le medie per categoria, non viene applicato |
 | `python facet.py --compute-recommendations --simulate` | Visualizza in anteprima le modifiche previste |
 
 **`--dry-run`** non ha un'anteprima per questi comandi che riscrivono il database: ognuno lo rifiuta con codice di uscita 2 invece di scrivere comunque: `--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.

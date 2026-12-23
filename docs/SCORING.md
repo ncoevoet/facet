@@ -275,7 +275,7 @@ Retry rules for each command: [Supplementary Quality Models](COMMANDS.md#supplem
 
 - Fill it with `python scripts/compute_aesthetic_clip.py --db <path>`.
 - Benchmark with `python scripts/benchmark_aesthetic.py --db <path> --ava AVA.txt --photo-dir <dir>`.
-- AVA SRCC ≈ 0.52 on the 500-photo `ava_test/` set (vs 0.94 for `aesthetic_iaa`). Use it as a cheap pre-filter or when TOPIQ-IAA is unavailable.
+- AVA SRCC ≈ 0.52 on the 500-photo `ava_test/` set. `aesthetic_iaa` reaches 0.94 there, but 458 of these photos were in its training data: on the other 42 it reaches 0.69, and its published figure for the AVA test photos is [0.79](https://github.com/chaofengc/IQA-PyTorch/blob/main/tests/IAA_benchmark_results.csv). Use `aesthetic_clip` as a cheap pre-filter or when TOPIQ-IAA is unavailable.
 
 ## Category Tags (CLIP Vocabulary)
 
@@ -352,6 +352,9 @@ Shows:
 - Score distributions per category
 - Weight correlation analysis
 - Suggested adjustments
+- Categories whose average is far from the mean, as information only
+
+An average does not show that a category is scored wrongly: its photos may really be weaker or stronger. To move a whole category, edit its `modifiers.bonus`.
 
 #### 2. Adjust Weights
 

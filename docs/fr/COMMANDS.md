@@ -243,7 +243,7 @@ Ces commandes mettent à jour des métriques ou dérivent de nouvelles données 
 | `python facet.py --repair-neutral-iqa` | Efface les faux scores IQA neutres de 5,0 stockés avant la 1.20 (voir la note) |
 | `python facet.py --compute-recommendations` | Analyse la base de données et affiche un résumé de notation |
 | `python facet.py --compute-recommendations --verbose` | Affiche des statistiques détaillées |
-| `python facet.py --compute-recommendations --apply-recommendations` | Applique automatiquement les correctifs de notation |
+| `python facet.py --compute-recommendations --apply-recommendations` | Applique automatiquement les correctifs de notation ; ce qui est donné à titre d'information, comme les moyennes par catégorie, n'est pas appliqué |
 | `python facet.py --compute-recommendations --simulate` | Prévisualise les changements projetés |
 
 **`--dry-run`** n'a pas d'aperçu pour ces commandes qui réécrivent la base ; chacune le refuse avec le code de sortie 2 au lieu d'écrire quand même : `--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.

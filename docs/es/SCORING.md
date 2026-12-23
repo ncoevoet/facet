@@ -275,7 +275,7 @@ Reglas de reintento de cada comando: [Modelos de calidad complementarios](COMMAN
 
 - Rellénala con `python scripts/compute_aesthetic_clip.py --db <path>`.
 - Evalúa el rendimiento con `python scripts/benchmark_aesthetic.py --db <path> --ava AVA.txt --photo-dir <dir>`.
-- SRCC con AVA ≈ 0.52 en el conjunto `ava_test/` de 500 fotos (frente a 0.94 de `aesthetic_iaa`). Úsala como prefiltro barato o cuando TOPIQ-IAA no esté disponible.
+- SRCC con AVA ≈ 0.52 en el conjunto `ava_test/` de 500 fotos. `aesthetic_iaa` alcanza 0.94 ahí, pero 458 de esas fotos estaban en sus datos de entrenamiento: en las otras 42 alcanza 0.69, y su cifra publicada para las fotos de prueba de AVA es [0.79](https://github.com/chaofengc/IQA-PyTorch/blob/main/tests/IAA_benchmark_results.csv). Usa `aesthetic_clip` como prefiltro barato o cuando TOPIQ-IAA no esté disponible.
 
 ## Etiquetas de categoría (vocabulario CLIP)
 
@@ -352,6 +352,9 @@ Muestra:
 - Distribuciones de puntuación por categoría
 - Análisis de correlación de pesos
 - Ajustes sugeridos
+- Categorías cuya media está lejos de la media general, solo a título informativo
+
+Una media no demuestra que una categoría esté mal puntuada: sus fotos pueden ser realmente más flojas o mejores. Para mover una categoría entera, edita su `modifiers.bonus`.
 
 #### 2. Ajustar los pesos
 

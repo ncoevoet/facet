@@ -31,7 +31,7 @@ HISTOGRAM_BLOB_SIZE = HISTOGRAM_BINS * len(HISTOGRAM_CHANNELS) * 2
 # "Clipped" is the pixel that reached the end of the scale and lost its value:
 # exactly bin 0 or exactly bin 255, never a band around them. That is a
 # different measurement from ``photos.shadow_clipped`` /
-# ``highlight_clipped``, which are binary flags over the luminance bands 0-30
+# ``highlight_clipped``, which are binary flags over the luminance bands 0-29
 # and 225-255 and feed exposure_score and redundant-bracket culling. The two
 # must not be read as versions of each other.
 SHADOW_CLIP_BIN = 0

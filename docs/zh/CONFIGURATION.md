@@ -412,8 +412,8 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | 纯黑像素 > 15% 时标记 |
-| `highlight_clip_threshold_percent` | `10` | 纯白像素 > 10% 时标记 |
+| `shadow_clip_threshold_percent` | `15` | 很暗的像素（亮度低于 30，范围 0–255）> 15% 时标记 |
+| `highlight_clip_threshold_percent` | `10` | 很亮的像素（亮度达到或高于 225）> 10% 时标记 |
 | `silhouette_detection` | `true` | 为 `true` 时，被标记为 `is_silhouette` 的照片在综合评分中跳过溢出裁切扣分。该标志本身不可配置：它来自一条基于人脸的固定规则（参见 [SCORING.md](SCORING.md)） |
 
 ---
@@ -1525,7 +1525,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `quality_weight_threshold_percent` | `10` | 画质权重 ≤ 此值时发出警告 |
 | `correlation_dominant_threshold` | `0.5` | “主导信号”警告 |
 | `category_min_samples` | `50` | 每个类别最少的照片数 |
-| `category_imbalance_threshold` | `0.5` | 评分差距警告 |
+| `category_imbalance_threshold` | `0.5` | 列出平均分与总体平均值相差超过此值的类别（仅供参考，从不应用） |
 | `score_clustering_std_threshold` | `1.0` | 标准差小于此值时发出警告 |
 | `top_score_threshold` | `8.5` | 最高聚合分低于此值时发出警告 |
 | `exposure_avg_threshold` | `8.0` | 平均曝光评分高于此值时发出警告 |
@@ -1787,7 +1787,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 - 用户自己的直方图选择存在 `localStorage`（`facet_histogram_mode`、`facet_histogram_mode_tooltip`）中，并优先于这些默认值。这两项设置相互独立。
 - **悬停**和**点击**气泡不显示直方图。
 
-**溢出是按通道、恰好在第 0 格和第 255 格上测量的。** 它以最差通道的像素百分比存储在 `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` 中。这与 `shadow_clipped` / `highlight_clipped` 标志不同，后者覆盖 0–30 和 225–255 的亮度带，并参与 `exposure_score`。
+**溢出是按通道、恰好在第 0 格和第 255 格上测量的。** 它以最差通道的像素百分比存储在 `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` 中。这与 `shadow_clipped` / `highlight_clipped` 标志不同，后者覆盖 0–29 和 225–255 的亮度带，并参与 `exposure_score`。
 
 **`NULL` 表示未知，绝不表示干净。** 如果一张照片存储的直方图较旧，它就没有通道数据，因此既不带角标，也不匹配照片库筛选的任何一侧。`python facet.py --backfill-clipping` 会根据已存储的直方图填充这些列；它不解码任何图像，并且可以续跑。
 

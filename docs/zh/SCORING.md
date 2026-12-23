@@ -274,7 +274,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 - 用 `python scripts/compute_aesthetic_clip.py --db <path>` 填充。
 - 用 `python scripts/benchmark_aesthetic.py --db <path> --ava AVA.txt --photo-dir <dir>` 做基准测试。
-- 在 500 张照片的 `ava_test/` 集合上，AVA SRCC ≈ 0.52（`aesthetic_iaa` 为 0.94）。可用作低成本的预筛选，或在 TOPIQ-IAA 不可用时使用。
+- 在 500 张照片的 `ava_test/` 集合上，AVA SRCC ≈ 0.52。`aesthetic_iaa` 在该集合上达到 0.94，但其中 458 张照片属于它的训练数据：在其余 42 张上为 0.69，其在 AVA 测试照片上公布的数值为 [0.79](https://github.com/chaofengc/IQA-PyTorch/blob/main/tests/IAA_benchmark_results.csv)。`aesthetic_clip` 可用作低成本的预筛选，或在 TOPIQ-IAA 不可用时使用。
 
 ## 类别标签（CLIP 词表）
 
@@ -351,6 +351,9 @@ python facet.py --compute-recommendations
 - 各类别的评分分布
 - 权重相关性分析
 - 建议的调整
+- 平均分远离总体平均值的类别，仅供参考
+
+平均分并不能说明某个类别评分有误：它的照片可能确实更弱或更好。若要整体移动某个类别，请编辑其 `modifiers.bonus`。
 
 #### 2. 调整权重
 

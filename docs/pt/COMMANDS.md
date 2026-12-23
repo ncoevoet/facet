@@ -243,7 +243,7 @@ Estes comandos atualizam métricas ou derivam novos dados sem reexecutar todo o 
 | `python facet.py --repair-neutral-iqa` | Limpa as falsas pontuações IQA neutras de 5.0 armazenadas antes da 1.20 (veja a nota) |
 | `python facet.py --compute-recommendations` | Analisa o banco de dados e mostra um resumo da pontuação |
 | `python facet.py --compute-recommendations --verbose` | Mostra estatísticas detalhadas |
-| `python facet.py --compute-recommendations --apply-recommendations` | Aplica automaticamente as correções de pontuação |
+| `python facet.py --compute-recommendations --apply-recommendations` | Aplica automaticamente as correções de pontuação; o que é apenas informativo, como as médias por categoria, não é aplicado |
 | `python facet.py --compute-recommendations --simulate` | Pré-visualiza as alterações projetadas |
 
 **`--dry-run`** não tem prévia para estes comandos que reescrevem o banco de dados; cada um o recusa com o código de saída 2 em vez de gravar mesmo assim: `--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.

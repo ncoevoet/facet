@@ -243,7 +243,7 @@ Diese Befehle aktualisieren Metriken oder leiten neue Daten ab, ohne die vollst�
 | `python facet.py --repair-neutral-iqa` | Die vor 1.20 gespeicherten falschen neutralen 5.0-IQA-Scores löschen (siehe Hinweis) |
 | `python facet.py --compute-recommendations` | Datenbank analysieren, Bewertungszusammenfassung anzeigen |
 | `python facet.py --compute-recommendations --verbose` | Detaillierte Statistiken anzeigen |
-| `python facet.py --compute-recommendations --apply-recommendations` | Bewertungskorrekturen automatisch anwenden |
+| `python facet.py --compute-recommendations --apply-recommendations` | Bewertungskorrekturen automatisch anwenden; reine Informationen wie die Kategoriedurchschnitte werden nicht angewendet |
 | `python facet.py --compute-recommendations --simulate` | Voraussichtliche Änderungen vorab anzeigen |
 
 **`--dry-run`** hat für diese Befehle, die die Datenbank umschreiben, keine Vorschau; jeder lehnt es mit Exit-Code 2 ab, statt trotzdem zu schreiben: `--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`.

@@ -107,7 +107,7 @@ PHOTOS_COLUMNS = [
     # Share of pixels that reached the end of the scale, in the worst of R/G/B:
     # exactly bin 0 and exactly bin 255 of the stored histogram, as a percentage
     # (0-100). A DIFFERENT measurement from the two flags above, which are
-    # binary and cover the luminance bands 0-30 / 225-255.
+    # binary and cover the luminance bands 0-29 / 225-255.
     #
     # NULL means unknown, never clean: a row whose histogram_data is still a
     # legacy 1024-byte luminance-only blob has no per-channel data to derive

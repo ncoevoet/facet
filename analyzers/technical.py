@@ -194,7 +194,7 @@ class TechnicalAnalyzer:
 
     @staticmethod
     def get_exposure_score(image_cv):
-        """Detects over/underexposure by checking for 'clipped' (pure black/white) pixels."""
+        """Detects over/underexposure by checking for 'clipped' (almost black or white) pixels."""
         gray = cv2.cvtColor(image_cv, cv2.COLOR_BGR2GRAY)
         total_pixels = gray.size
         black_clipped = np.sum(gray <= 5) / total_pixels
@@ -255,7 +255,7 @@ class TechnicalAnalyzer:
         mean_luminance = mean_val / 255.0
 
         # Shadow/Highlight Clipping Detection
-        # Shadow clipping: significant mass in bins 0-30
+        # Shadow clipping: significant mass in bins 0-29
         shadow_mass = np.sum(hist_normalized[:30])
         shadow_clipped = 1 if shadow_mass > shadow_threshold else 0
 

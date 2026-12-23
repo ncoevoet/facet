@@ -243,7 +243,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --repair-neutral-iqa` | 清除 1.20 之前存入的虚假中性 5.0 IQA 评分（见说明） |
 | `python facet.py --compute-recommendations` | 分析数据库并显示评分摘要 |
 | `python facet.py --compute-recommendations --verbose` | 显示详细统计信息 |
-| `python facet.py --compute-recommendations --apply-recommendations` | 自动应用评分修正 |
+| `python facet.py --compute-recommendations --apply-recommendations` | 自动应用评分修正；仅供参考的内容（例如各类别的平均分）不会应用 |
 | `python facet.py --compute-recommendations --simulate` | 预览预计产生的变化 |
 
 **`--dry-run`** 对以下改写数据库的命令没有预览，因此它们会以退出码 2 拒绝该选项，而不是照样写入：`--backfill-clipping`, `--backfill-exif-meta`, `--backfill-focal-35mm`, `--cluster-faces-force`, `--generate-captions`, `--recompute-average`, `--recompute-colors`, `--recompute-distortions`, `--recompute-form`, `--recompute-skin-tone`, `--recompute-tags`, `--recompute-text`, `--repair-int-columns`, `--repair-neutral-iqa`, `--upgrade-db`。

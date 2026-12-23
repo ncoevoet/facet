@@ -411,8 +411,8 @@ Steuert die Belichtungsanalyse und die Erkennung von Beschnitt (Clipping).
 
 | Einstellung | Standard | Beschreibung |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Markieren, wenn > 15 % der Pixel reines Schwarz sind |
-| `highlight_clip_threshold_percent` | `10` | Markieren, wenn > 10 % der Pixel reines Weiß sind |
+| `shadow_clip_threshold_percent` | `15` | Markieren, wenn > 15 % der Pixel sehr dunkel sind (Luminanz unter 30 auf der Skala 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Markieren, wenn > 10 % der Pixel sehr hell sind (Luminanz ab 225) |
 | `silhouette_detection` | `true` | Bei `true` überspringt ein Foto mit gesetztem `is_silhouette` die Clipping-Strafe in seiner Gesamtwertung. Das Flag selbst ist nicht konfigurierbar: Es stammt aus einer festen, gesichtsbezogenen Regel (siehe [SCORING.md](SCORING.md)) |
 
 ---
@@ -1536,7 +1536,7 @@ Schwellenwerte für `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Warnen, wenn das Qualitätsgewicht ≤ diesem Wert ist |
 | `correlation_dominant_threshold` | `0.5` | Warnung „dominantes Signal“ |
 | `category_min_samples` | `50` | Mindestanzahl an Fotos pro Kategorie |
-| `category_imbalance_threshold` | `0.5` | Warnung bei Bewertungsabstand |
+| `category_imbalance_threshold` | `0.5` | Kategorien nennen, deren Durchschnittswertung weiter als dieser Wert vom Mittel entfernt ist (nur zur Information, wird nie angewendet) |
 | `score_clustering_std_threshold` | `1.0` | Warnen, wenn die Standardabweichung < diesem Wert ist |
 | `top_score_threshold` | `8.5` | Warnen, wenn das maximale Aggregate < diesem Wert ist |
 | `exposure_avg_threshold` | `8.0` | Warnen, wenn die durchschnittliche Belichtung > diesem Wert ist |
@@ -1800,7 +1800,7 @@ Hinweise:
 - Die eigene Histogramm-Wahl eines Nutzers liegt in `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) und hat Vorrang vor diesen Standardwerten. Die beiden Einstellungen sind unabhängig.
 - Die Blasen **Hover** und **Klick** zeigen kein Histogramm.
 
-**Beschnitt wird pro Kanal gemessen, exakt bei Bin 0 und Bin 255.** Er steht in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` als Anteil der Pixel des schlechtesten Kanals. Das unterscheidet sich von den Flags `shadow_clipped` / `highlight_clipped`, die die Luminanzbänder 0–30 und 225–255 abdecken und in `exposure_score` einfließen.
+**Beschnitt wird pro Kanal gemessen, exakt bei Bin 0 und Bin 255.** Er steht in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` als Anteil der Pixel des schlechtesten Kanals. Das unterscheidet sich von den Flags `shadow_clipped` / `highlight_clipped`, die die Luminanzbänder 0–29 und 225–255 abdecken und in `exposure_score` einfließen.
 
 **`NULL` bedeutet unbekannt, niemals sauber.** Ein Foto mit einem älteren gespeicherten Histogramm hat keine Kanaldaten; es erhält daher kein Badge und passt auf keine Seite des Galerie-Filters. `python facet.py --backfill-clipping` füllt die Spalten aus den gespeicherten Histogrammen; es dekodiert keine Bilder und lässt sich fortsetzen.
 

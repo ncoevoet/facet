@@ -264,7 +264,8 @@ Configuration:
     db_group.add_argument('--compute-recommendations', action='store_true',
                         help='Analyze database and show scoring recommendations')
     db_group.add_argument('--apply-recommendations', action='store_true',
-                        help='Apply scoring recommendations to config (requires --compute-recommendations)')
+                        help='Apply scoring recommendations to config, except those that are information only, such as '
+                             'the category averages (requires --compute-recommendations)')
     db_group.add_argument('--simulate', action='store_true',
                         help='Preview projected score changes without modifying config (use with --compute-recommendations)')
     db_group.add_argument('--verbose', '-v', action='store_true',

@@ -269,7 +269,7 @@ than a copy. The semantics you cannot read off a column name:
   them from a stored histogram — `NULL` means *unknown*, never *clean*, so the row
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
-  luminance bands 0–30/225–255 and feed `exposure_score`.
+  luminance bands 0–29/225–255 and feed `exposure_score`.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`

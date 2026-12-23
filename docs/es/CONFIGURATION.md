@@ -413,8 +413,8 @@ Controla el análisis de exposición y la detección de recortes.
 
 | Ajuste | Por defecto | Descripción |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Señala si > 15 % de los píxeles son negro puro |
-| `highlight_clip_threshold_percent` | `10` | Señala si > 10 % de los píxeles son blanco puro |
+| `shadow_clip_threshold_percent` | `15` | Señala si > 15 % de los píxeles son muy oscuros (luminancia inferior a 30 en la escala 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Señala si > 10 % de los píxeles son muy claros (luminancia de 225 o más) |
 | `silhouette_detection` | `true` | Con `true`, una foto marcada `is_silhouette` omite la penalización por recorte en su puntuación agregada. El indicador en sí no es configurable: sale de una regla fija basada en el rostro (ver [SCORING.md](SCORING.md)) |
 
 ---
@@ -1530,7 +1530,7 @@ Umbrales para `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Advertir si el peso de calidad ≤ esto |
 | `correlation_dominant_threshold` | `0.5` | Advertencia de "señal dominante" |
 | `category_min_samples` | `50` | Fotos mínimas por categoría |
-| `category_imbalance_threshold` | `0.5` | Advertencia de brecha de puntuación |
+| `category_imbalance_threshold` | `0.5` | Lista las categorías cuya puntuación media se aleja de la media general más que este valor (solo informativo, nunca se aplica) |
 | `score_clustering_std_threshold` | `1.0` | Advertir si la desviación estándar < esto |
 | `top_score_threshold` | `8.5` | Advertir si el agregado máximo < esto |
 | `exposure_avg_threshold` | `8.0` | Advertir si la exposición media > esto |
@@ -1792,7 +1792,7 @@ Notas:
 - La elección de histograma de cada usuario se guarda en `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) y prevalece sobre estos valores. Los dos ajustes son independientes.
 - Las burbujas **Hover** y **Clic** no muestran histograma.
 
-**El recorte se mide por canal, exactamente en los bins 0 y 255.** Se almacena en `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` como el porcentaje de píxeles del peor canal. Es distinto de los indicadores `shadow_clipped` / `highlight_clipped`, que cubren las bandas de luminancia 0–30 y 225–255 y alimentan `exposure_score`.
+**El recorte se mide por canal, exactamente en los bins 0 y 255.** Se almacena en `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` como el porcentaje de píxeles del peor canal. Es distinto de los indicadores `shadow_clipped` / `highlight_clipped`, que cubren las bandas de luminancia 0–29 y 225–255 y alimentan `exposure_score`.
 
 **`NULL` significa desconocido, nunca limpio.** Una foto con un histograma almacenado anterior no tiene datos de canal, así que no lleva insignia y no coincide con ningún lado del filtro de la galería. `python facet.py --backfill-clipping` rellena las columnas a partir de los histogramas almacenados; no descodifica imágenes y es reanudable.
 
