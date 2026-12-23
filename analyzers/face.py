@@ -17,6 +17,7 @@ from analyzers.image_cache import laplacian_variance
 logger = logging.getLogger("facet.face_analyzer")
 
 from utils.image_transforms import crop_face_with_padding
+from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
@@ -84,6 +85,7 @@ class FaceAnalyzer:
             self.available = True
         except Exception as e:
             licensing.reraise_if_refused()
+            note_error(e)
             logger.warning("InsightFace not available: %s", e)
         if self.available and device == 'cuda':
             self._warn_if_sessions_on_cpu()

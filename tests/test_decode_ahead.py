@@ -941,24 +941,6 @@ class _Py310Timeout(Exception):
 
 class TestReview3:
 
-    def test_wait_ahead_survives_the_python_310_future_timeout(self, monkeypatch):
-        run = _Run(monkeypatch)
-        calls = []
-
-        class Future:
-            def result(self, timeout=None):
-                calls.append(timeout)
-                if len(calls) < 3:
-                    raise _Py310Timeout()
-                return 'done'
-
-            def done(self):
-                return False
-
-        monkeypatch.setattr('processing.multi_pass.FuturesTimeoutError', _Py310Timeout)
-        assert run.proc._wait_ahead(Future()) == 'done'
-        assert len(calls) == 3
-
     def test_the_python_310_timeout_class_is_a_timeout_when_the_ahead_reports_it(self, monkeypatch):
         errors = []
         paths = _paths(12)

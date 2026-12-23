@@ -8,6 +8,7 @@ import math
 from io import BytesIO
 
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil_full
+from utils.prepare_ahead import note_error
 
 
 def _ensure_pil():
@@ -183,5 +184,6 @@ def crop_face_with_padding(img, bbox, padding=0.3, size=128, quality=80, use_cv2
             face_crop.save(buf, format="JPEG", quality=quality)
             return buf.getvalue()
 
-    except Exception:
+    except Exception as ex:
+        note_error(ex)
         return None

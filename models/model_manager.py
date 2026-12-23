@@ -13,6 +13,7 @@ from typing import Dict, List
 import licensing
 from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
 from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import note_error
 from utils.system_memory import BYTES_PER_GB
 
 logger = logging.getLogger("facet.models")
@@ -821,6 +822,7 @@ class ModelManager:
             return model
         except Exception as e:
             licensing.reraise_if_refused()
+            note_error(e)
             logger.warning("Failed to restore %s from cache: %s", model_name, e)
             del model
             import gc
@@ -993,7 +995,14 @@ class ModelManager:
         else:
             logger.warning("Unknown model: %s", model_name)
             return None
-        return self._load_fast(model_name, loader)
+
+        def noted():
+            model = loader()
+            if model is None:  # the loaders hide why, so every failed load counts as a lack of memory
+                note_error(MemoryError(f"{model_name} did not load"))
+            return model
+
+        return self._load_fast(model_name, noted)
 
     def _load_fast(self, model_name: str, loader):
         """Run ``loader`` without the work a warm install does not need.

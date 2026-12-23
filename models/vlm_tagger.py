@@ -7,8 +7,10 @@ vocabulary, with true batched inference, spelling-tolerant tag matching, and
 logprob confidence scores.
 """
 
+import functools
 import logging
-from typing import List, Dict, Any, Optional
+import threading
+from typing import Callable, List, Dict, Any, Optional
 import math
 import re
 import unicodedata
@@ -16,8 +18,13 @@ import PIL.Image
 
 from utils.device import clear_device_cache, is_out_of_memory_error
 from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import AheadGate, PrepareAhead, note_error
 
 logger = logging.getLogger("facet.vlm_tagger")
+
+# Families whose photos Facet caps with ``max_pixels``. Qwen2.5-VL converts a whole batch at full
+# size, so its batches are never prepared ahead (see utils.prepare_ahead.extra_bytes).
+CAPPED_FAMILIES = ('qwen3', 'qwen3_5')
 
 # Every tag in the config vocabulary is one or two words. A candidate longer than
 # this is a sentence, not a tag, so it is dropped rather than snake-cased whole.
@@ -152,6 +159,11 @@ class VLMTagger:
         self.backend = backend
         self.model: Any = None
         self.processor: Any = None
+        # Preparing sets the tokenizer's padding, so only one thread prepares at a time: the
+        # worker of tag_batch, or a photo-by-photo retry. Decoding only reads the tokenizer,
+        # and must not wait for the worker: _TagsFinal decodes while the model generates.
+        self._prepare_lock = threading.Lock()
+        self.ahead_gate: Optional[AheadGate] = None  # set by a scan; see PrepareAhead
         from utils.device import get_device
         self.device = get_device()
 
@@ -294,7 +306,7 @@ Tags:"""
 
         # Qwen3/Qwen3.5 support max_pixels to control VRAM during inference
         processor_kwargs = {'trust_remote_code': True}
-        if self.family in ('qwen3', 'qwen3_5'):
+        if self.family in CAPPED_FAMILIES:
             max_pixels = self.model_config.get('max_pixels', 512 * 28 * 28)
             processor_kwargs['max_pixels'] = max_pixels
 
@@ -350,10 +362,21 @@ Tags:"""
 
         _ensure_imports()
 
-        inputs = self._single_image_inputs(image, prompt)
-        stop = {}
-        if stop_after_tags:
-            stop = self._tag_stop_kwargs(inputs["input_ids"].shape[1], stop_after_tags)
+        def take_inputs():
+            with self._prepare_lock:
+                return self._single_image_inputs(image, prompt)
+
+        return self._generate_texts(take_inputs, max_new_tokens, stop_after_tags)[0]
+
+    def _generate_texts(self, take_inputs: Callable[[], Dict[str, Any]], max_new_tokens: int,
+                        stop_after_tags: Optional[int]) -> List[str]:
+        """Run the model on the CPU inputs ``take_inputs()`` gives: one generated text per row.
+
+        The inputs are taken here so that no caller keeps the CPU copy while the model runs.
+        """
+        inputs = self._on_device(take_inputs())
+        prompt_len = inputs["input_ids"].shape[1]
+        stop = self._tag_stop_kwargs(prompt_len, stop_after_tags) if stop_after_tags else {}
 
         with torch.no_grad():
             output_ids = self.model.generate(
@@ -363,13 +386,13 @@ Tags:"""
                 **stop,
             )
 
-        generated_ids = [
-            out[len(inp):]
-            for inp, out in zip(inputs["input_ids"], output_ids)
-        ]
-        return self.processor.batch_decode(
-            generated_ids, skip_special_tokens=True
-        )[0]
+        return [self.processor.decode(ids[prompt_len:], skip_special_tokens=True)
+                for ids in output_ids]
+
+    def _on_device(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """``inputs`` on the model's device. Never called from the preparation worker."""
+        return {k: v.to(self.model.device) if hasattr(v, 'to') else v
+                for k, v in inputs.items()}
 
     def _tag_stop_kwargs(self, prompt_len: int, max_tags: int) -> Dict[str, Any]:
         """generate() arguments that end each row of a tag request on its own."""
@@ -377,7 +400,7 @@ Tags:"""
         return {'stopping_criteria': StoppingCriteriaList([_TagsFinal(self, prompt_len, max_tags)])}
 
     def _single_image_inputs(self, image: 'PIL.Image.Image', prompt: str) -> Dict[str, Any]:
-        """Build one image + prompt chat turn as model inputs on the model's device."""
+        """Build one image + prompt chat turn as model inputs, on the CPU."""
         messages = [
             {
                 "role": "user",
@@ -409,8 +432,7 @@ Tags:"""
                 padding=True,
             )
 
-        return {k: v.to(self.model.device) if hasattr(v, 'to') else v
-                for k, v in inputs.items()}
+        return dict(inputs)
 
     def tag_batch(self, images: List[PIL.Image.Image], max_tags: int = 5) -> List[List[str]]:
         """
@@ -419,6 +441,8 @@ Tags:"""
         Processes images in sub-batches of vlm_batch_size. Qwen2.5-VL batches
         natively via processor(text=[...], images=[...], padding=True). Qwen3-VL
         processes individually then pads. Falls back to sequential on OOM.
+        In a CUDA scan the next sub-batch of Qwen3-VL / Qwen3.5 is prepared while the
+        current one generates.
 
         Args:
             images: List of PIL Images to tag
@@ -437,26 +461,37 @@ Tags:"""
 
         device = str(self.model.device)
         results = []
-        for i in range(0, len(images), self.batch_size):
-            sub_batch = images[i:i + self.batch_size]
+        sub_batches = [images[i:i + self.batch_size]
+                       for i in range(0, len(images), self.batch_size)]
+        gate = self.ahead_gate if self.family in CAPPED_FAMILIES else None
+        with PrepareAhead(sub_batches, self._prepare_inputs, device=device, gate=gate) as ahead:
+            for i, sub_batch in enumerate(sub_batches):
+                try:
+                    batch_results = self._tag_sub_batch(functools.partial(ahead.take, i), max_tags)
+                    results.extend(batch_results)
+                except RuntimeError as ex:
+                    if not is_out_of_memory_error(ex):
+                        raise
+                    note_error(ex)
+                    logger.warning("OOM on batch of %d, falling back to sequential...", len(sub_batch))
+                    clear_device_cache(device)
+                    results.extend(self._tag_one_by_one(sub_batch, max_tags, device))
+
+        return results
+
+    def _tag_one_by_one(self, images: List[PIL.Image.Image], max_tags: int,
+                        device: str) -> List[List[str]]:
+        """Tag the images of a batch that ran out of memory; one that does not fit alone gets no tags."""
+        results = []
+        for image in images:
             try:
-                batch_results = self._tag_sub_batch(sub_batch, max_tags)
-                results.extend(batch_results)
+                results.append(self.tag_image(image, max_tags))
             except RuntimeError as ex:
                 if not is_out_of_memory_error(ex):
                     raise
-                logger.warning("OOM on batch of %d, falling back to sequential...", len(sub_batch))
+                logger.warning("OOM on single image, skipping...")
                 clear_device_cache(device)
-                for img in sub_batch:
-                    try:
-                        results.append(self.tag_image(img, max_tags))
-                    except RuntimeError as img_ex:
-                        if not is_out_of_memory_error(img_ex):
-                            raise
-                        logger.warning("OOM on single image, skipping...")
-                        clear_device_cache(device)
-                        results.append([])
-
+                results.append([])
         return results
 
     def _tag_batch_remote(self, images: List[PIL.Image.Image], max_tags: int) -> List[List[str]]:
@@ -470,30 +505,34 @@ Tags:"""
             try:
                 results.append(self.tag_image(image, max_tags))
             except Exception as ex:
+                note_error(ex)
                 logger.warning("Remote VLM tagging failed for one image: %s", ex)
                 results.append([])
         return results
 
-    def _tag_sub_batch(self, images: List[PIL.Image.Image], max_tags: int) -> List[List[str]]:
-        """Process a sub-batch of images through the model.
+    def _tag_sub_batch(self, take_inputs: Callable[[], Dict[str, Any]],
+                       max_tags: int) -> List[List[str]]:
+        """Run the model on one sub-batch; ``take_inputs()`` gives its ``_prepare_inputs``."""
+        texts = self._generate_texts(take_inputs, self.model_config.get('max_new_tokens', 100),
+                                     max_tags)
+        return [self._parse_tags(text, max_tags) for text in texts]
+
+    def _prepare_inputs(self, images: List[PIL.Image.Image]) -> Dict[str, Any]:
+        """The model inputs of one sub-batch, on the CPU; may run on the preparation worker.
 
         Qwen2.5 supports native batching via processor(text=[...], images=[...]).
         Qwen3 processes inputs individually then pads manually.
         """
-        if len(images) == 1:
-            return [self.tag_image(images[0], max_tags)]
-
         prompt = self._build_prompt()
-        max_new_tokens = self.model_config.get('max_new_tokens', 100)
+        with self._prepare_lock:
+            if len(images) == 1:
+                return self._single_image_inputs(images[0], prompt)
+            if self.family == 'qwen2_5':
+                return self._prepare_qwen2_5(images, prompt)
+            return self._prepare_qwen3(images, prompt)
 
-        if self.family == 'qwen2_5':
-            return self._batch_qwen2_5(images, prompt, max_new_tokens, max_tags)
-        else:
-            return self._batch_qwen3(images, prompt, max_new_tokens, max_tags)
-
-    def _batch_qwen2_5(self, images: List[PIL.Image.Image], prompt: str,
-                        max_new_tokens: int, max_tags: int) -> List[List[str]]:
-        """Batch inference for Qwen2.5-VL using native processor batching."""
+    def _prepare_qwen2_5(self, images: List[PIL.Image.Image], prompt: str) -> Dict[str, Any]:
+        """Inputs of several images for Qwen2.5-VL using native processor batching."""
         texts = []
         for _ in images:
             messages = [
@@ -521,28 +560,10 @@ Tags:"""
             )
         finally:
             self.processor.tokenizer.padding_side = original_padding_side
-        inputs = {k: v.to(self.model.device) if hasattr(v, 'to') else v
-                  for k, v in inputs.items()}
+        return dict(inputs)
 
-        with torch.no_grad():
-            output_ids = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-                **self._tag_stop_kwargs(inputs['input_ids'].shape[1], max_tags),
-            )
-
-        results = []
-        for idx in range(len(images)):
-            generated = output_ids[idx][inputs['input_ids'].shape[1]:]
-            text = self.processor.decode(generated, skip_special_tokens=True)
-            results.append(self._parse_tags(text, max_tags))
-
-        return results
-
-    def _batch_qwen3(self, images: List[PIL.Image.Image], prompt: str,
-                      max_new_tokens: int, max_tags: int) -> List[List[str]]:
-        """Batch inference for Qwen3-VL by processing individually then padding."""
+    def _prepare_qwen3(self, images: List[PIL.Image.Image], prompt: str) -> Dict[str, Any]:
+        """Inputs of several images for Qwen3-VL by processing individually then padding."""
         all_inputs = []
         for image in images:
             messages = [
@@ -592,7 +613,7 @@ Tags:"""
                     ], dim=1))
                 else:
                     rows.append(tensor)
-            batched[key] = torch.cat(rows, dim=0).to(self.model.device)
+            batched[key] = torch.cat(rows, dim=0)
 
         # Remaining keys are vision inputs (e.g. pixel_values) — concatenate on dim 0
         for key in all_inputs[0]:
@@ -600,23 +621,8 @@ Tags:"""
                 continue
             tensors = [inp[key] for inp in all_inputs if key in inp]
             if tensors and hasattr(tensors[0], 'to'):
-                batched[key] = torch.cat(tensors, dim=0).to(self.model.device)
-
-        with torch.no_grad():
-            output_ids = self.model.generate(
-                **batched,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-                **self._tag_stop_kwargs(max_len, max_tags),
-            )
-
-        results = []
-        for idx in range(len(images)):
-            generated = output_ids[idx][max_len:]
-            text = self.processor.decode(generated, skip_special_tokens=True)
-            results.append(self._parse_tags(text, max_tags))
-
-        return results
+                batched[key] = torch.cat(tensors, dim=0)
+        return batched
 
     def _parse_tags(self, text: str, max_tags: int) -> List[str]:
         """
@@ -705,7 +711,7 @@ Tags:"""
         prompt = self._build_prompt()
         max_new_tokens = self.model_config.get('max_new_tokens', 100)
 
-        inputs = self._single_image_inputs(image, prompt)
+        inputs = self._on_device(self._single_image_inputs(image, prompt))
 
         with torch.no_grad():
             outputs = self.model.generate(

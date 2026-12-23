@@ -43,6 +43,7 @@ from processing.progress import emit_progress
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
+from utils.prepare_ahead import note_error
 from utils.selection import LEAD_SCORE_COLUMNS_SQL
 
 
@@ -2861,8 +2862,8 @@ class Facet:
                 return result
         except ImportError:
             pass
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 2. Fallback to subprocess ExifTool (Best for CR3/RAW)
         import subprocess
@@ -2876,8 +2877,8 @@ class Facet:
 
             if exif_data['camera_model']:
                 return _sanitize_exif_numeric(exif_data)
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 3. Fallback to exifread (works with DNG, ARW, and most RAW formats)
         try:
@@ -2934,8 +2935,8 @@ class Facet:
                 clamp_exif_domains(exif_data)
                 if exif_data['camera_model']:
                     return _sanitize_exif_numeric(exif_data)
-        except Exception:
-            pass
+        except Exception as e:
+            note_error(e)
 
         # 4. Fallback to Pillow (JPEG and TIFF/DNG via modern getexif API)
         try:
@@ -2977,6 +2978,7 @@ class Facet:
                     elif decoded in ('Artist', 'Copyright'):
                         exif_data[decoded.lower()] = clean_exif_text(str(value))
         except Exception as e:
+            note_error(e)
             logger.warning("EXIF extraction failed for %s: %s", image_path, e)
         exif_data['file_size'] = _stat_size(image_path)
         clamp_exif_domains(exif_data)

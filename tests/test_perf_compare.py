@@ -315,7 +315,7 @@ def test_missing_database_file_is_invalid(pair, tmp_path):
 
 # ----------------------------------------------------------------------------- columns compared by default
 DOCUMENTED_EXCLUDED = {
-    'photos': {'scanned_at'},
+    'photos': {'scanned_at', 'date_added'},
     'faces': {'id'},
     'scan_failures': {'scan_run_id', 'timestamp'},
     'photo_tags': set(),

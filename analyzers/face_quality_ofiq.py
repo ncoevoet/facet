@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 from models.weights import PRETRAINED_MODELS_DIR, download_weights
+from utils.prepare_ahead import note_error
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ class OFIQScorer:
                             _fetch_models(self.data_root)
                         self._engine = self._module.OFIQ(str(self.data_root))
                     except Exception as exc:
+                        note_error(exc)
                         self._setup_failed = True  # do not retry once per face
                         log.warning("OFIQ setup failed, face_quality_iqa stays NULL: %s", exc)
         return self._engine
@@ -103,6 +105,7 @@ class OFIQScorer:
             with self._lock:
                 raw = engine.scalar_quality(rgb)
         except Exception as exc:  # FaceDetectionError and other QualityError: no score
+            note_error(exc)
             log.debug("OFIQ scoring failed: %s", exc)
             return None
         if raw is None:

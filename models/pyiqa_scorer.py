@@ -13,6 +13,7 @@ from typing import Any, Optional, TypedDict
 
 import licensing
 from utils.image_bounds import bound_to_inference_size
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.pyiqa")
 
@@ -170,7 +171,9 @@ def _is_expected_skip(msg: str) -> bool:
 
 
 def _is_oom(e: BaseException) -> bool:
+    """Whether ``e``, just caught by the scorer, is a GPU out-of-memory error; it is also noted for the scan."""
     from utils.device import is_out_of_memory_error
+    note_error(e)
     return is_out_of_memory_error(e)
 
 

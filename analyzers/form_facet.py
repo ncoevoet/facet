@@ -32,6 +32,7 @@ import threading
 import numpy as np
 
 from metric_columns import FORM_METRIC_COLUMNS
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.form_facet")
 
@@ -306,6 +307,7 @@ def compute_form_metrics(pil_image):
             'form_fractal': _fractal_dimension(energy),
             'color_harmony': _color_harmony(hsv),
         }
-    except Exception:
+    except Exception as ex:
+        note_error(ex)
         logger.debug("Form facet extraction failed", exc_info=True)
         return none_result

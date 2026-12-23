@@ -24,6 +24,7 @@ from typing import Optional, Any
 from PIL import Image
 
 from models.transformers_iqa import TransformersIQAScorer
+from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.deqa")
 
@@ -237,6 +238,7 @@ class DeQAScorer(TransformersIQAScorer):
                     return None
                 return float(logits.flatten()[0].item())
         except Exception as e:  # noqa: BLE001 — never crash the scan on a bad forward
+            note_error(e)
             logger.warning("DeQA-Score prediction failed: %s", e)
             return None
 
@@ -272,6 +274,7 @@ class DeQAScorer(TransformersIQAScorer):
             try:
                 scores.append(self.score_image(im))
             except Exception as e:  # noqa: BLE001 — defensive per-image fallback
+                note_error(e)
                 logger.warning("DeQA-Score skipped an image: %s", e)
                 scores.append(None)
         return scores

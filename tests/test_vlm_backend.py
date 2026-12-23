@@ -325,8 +325,7 @@ class TestBatchQwen25Padding:
         tagger.processor = _FakeQwen25Processor(captured_padding_sides, seq_len, batch_size)
         tagger.model = _FakeQwen25Model(seq_len, batch_size, new_tokens)
 
-        results = tagger._batch_qwen2_5(
-            [_image(), _image()], prompt="Tags:", max_new_tokens=new_tokens, max_tags=5)
+        results = tagger.tag_batch([_image(), _image()], max_tags=5)
 
         assert captured_padding_sides == ["left"]
         assert tagger.processor.tokenizer.padding_side == "right"
@@ -397,8 +396,7 @@ def _run_batch_qwen3(extra_token_keys, family="qwen3_5"):
     tagger.processor = _FakeQwen3Processor(
         seq_lens=(5, 8), patch_counts=(4, 6), extra_token_keys=extra_token_keys)
     tagger.model = _FakeQwen3Model(new_tokens=3)
-    results = tagger._batch_qwen3(
-        [_image(), _image()], prompt="Tags:", max_new_tokens=3, max_tags=5)
+    results = tagger.tag_batch([_image(), _image()], max_tags=5)
     return tagger, results
 
 
