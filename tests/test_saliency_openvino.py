@@ -1,5 +1,6 @@
 """BiRefNet on OpenVINO: when it is used, what is kept of the conversion, and PyTorch taking over."""
 
+import io
 import logging
 import os
 import sys
@@ -21,9 +22,12 @@ pytest.importorskip("transformers")
 from torch import nn  # noqa: E402
 
 import diagnostics  # noqa: E402
+from api import model_cache  # noqa: E402
+from api.routers import saliency  # noqa: E402
 from models import saliency_openvino  # noqa: E402
 from models.saliency_openvino import MODEL_FILE, UNFINISHED_KEPT_SECONDS, UNFINISHED_PREFIX  # noqa: E402
 from models.saliency_scorer import SaliencyScorer  # noqa: E402
+from tests.conftest import wait_until  # noqa: E402
 
 SIDE = 32
 #: What PyTorch 2.16 removed from torch.jit, as far as a conversion could want it.
@@ -352,6 +356,44 @@ def test_requests_that_fail_together_load_pytorch_once(pc):
     for thread in threads:
         thread.join()
     assert len(attempts) == 1 and answers == ["torch"] * 4
+
+
+def test_two_overlays_that_lose_openvino_together_both_show_the_mask_of_pytorch(pc, monkeypatch):
+    """The viewer: no model loads while one computes, and the second overlay waits for the first one's."""
+    computing, read_model = model_cache._Computing(), SaliencyScorer._read_model
+
+    def built(scorer):  # As transformers does it.
+        with computing.build():
+            return read_model(scorer)
+
+    def fails(_step):
+        wait_until(lambda: len(computing._running) == 2)
+        raise RuntimeError("injected infer error")
+
+    def overlay():
+        saliency._render_overlay.cache_clear()
+        return saliency._render_overlay(thumbnail.getvalue())
+
+    monkeypatch.setattr(model_cache, "_computing", computing)
+    monkeypatch.setattr(model_cache, "_announce_builds", lambda: True)
+    monkeypatch.setattr(model_cache, "_saliency_scorer", None)
+    monkeypatch.setattr("utils.device.get_device", lambda: "cpu")
+    monkeypatch.setattr(SaliencyScorer, "DEFAULT_RESOLUTION", SIDE)
+    monkeypatch.setattr(SaliencyScorer, "_read_model", built)
+    thumbnail = io.BytesIO()
+    _photos(1)[0][0].save(thumbnail, "JPEG")
+    by_openvino = overlay()
+    monkeypatch.setattr(pc.openvino, "_step", fails)
+
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(overlay()), daemon=True) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    by_pytorch = overlay()
+    assert answers == [by_pytorch] * 2 and by_pytorch != by_openvino
+    assert len(pc.torch_models) == 2, "one to convert, one to run"
 
 
 def test_a_later_photo_tries_again_when_pytorch_could_not_load(pc):

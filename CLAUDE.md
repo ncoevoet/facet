@@ -538,6 +538,12 @@ only what reading those two will NOT tell you.
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)
   abort the whole viewer inside Metal with no Python traceback. Take a model's own lock first and
   this one second; on CUDA and CPU it is a no-op.
+- **Every model the viewer loads or runs with torch, on any device, does so inside `model_load()` or
+  `model_run()`** (`api/model_cache.py`), taken after `accelerator_lock`. While transformers builds a
+  model it changes the default number type, `torch.linspace` and `tie_weights` for the whole process: a
+  model loading or computing at that moment gives garbled captions and wrong masks, and two overlapping
+  loads leave the change in place until the viewer stops. Nothing inside `model_run()` may load a model
+  (the overlay leaves it when OpenVINO fails, and then loads PyTorch) or take one of these locks.
 - **A cached viewer model is loaded and run inside its `IdleModel.use()`** (`api/model_cache.py`).
   A timer (`performance.viewer_model_idle_minutes`) and every scan started from the viewer drop the
   models nobody is using, so code that keeps a model past its `use()` block keeps its memory too, and

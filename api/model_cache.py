@@ -5,8 +5,10 @@ Keeps heavy GPU models (VLM tagger) loaded across requests to avoid
 repeated load/unload cycles. Models are loaded on first use and given back
 once idle, or when a scan starts from the viewer (``IdleModel``); only the
 caption translator, which runs on the CPU, stays loaded. Also hosts
-the shared VLM config resolution and the inference lock that serializes
-concurrent generate() calls on the single cached model instance.
+the shared VLM config resolution, the inference lock that serializes
+concurrent generate() calls on the single cached model instance, and the
+rules for what may load and compute at the same time (``model_load``,
+``model_run``).
 """
 
 import contextlib
@@ -41,7 +43,7 @@ _mps_lock = threading.Lock()
 
 
 class AcceleratorBusy(TimeoutError):
-    """The MPS lock was not free within the caller's ``timeout``."""
+    """Another model was loading or computing for longer than the caller may wait."""
 
 
 @contextlib.contextmanager
@@ -71,6 +73,138 @@ def accelerator_lock(device, timeout=None):
 def vlm_accelerator_lock(tagger):
     """``accelerator_lock`` for a VLM tagger; a remote backend runs nothing locally."""
     return accelerator_lock(None if tagger.backend is not None else tagger.device)
+
+
+def _seconds_left(deadline):
+    """Until ``deadline`` on the clock of ``time.monotonic``; 0 once it has passed, None without one."""
+    return None if deadline is None else max(0, deadline - time.monotonic())
+
+
+class _Computing:
+    """Any number of models compute at once, or one is being built.
+
+    While transformers builds a model it changes settings of the whole process: the
+    default number type, ``torch.linspace``, ``PreTrainedModel.tie_weights``. A model
+    that computes meanwhile gets wrong numbers.
+    """
+
+    #: A build that waits for a long caption lets newcomers, such as a search, go first for this long.
+    PATIENCE_SECONDS = 10
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._running = set()
+        self._builder = None
+        self._build_due = None
+
+    def _may_run(self):
+        return self._builder is None and (self._build_due is None or time.monotonic() < self._build_due)
+
+    @contextlib.contextmanager
+    def run(self):
+        me = threading.get_ident()
+        with self._changed:
+            self._changed.wait_for(self._may_run)
+            self._running.add(me)
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._running.remove(me)
+                self._changed.notify_all()
+
+    @contextlib.contextmanager
+    def build(self, deadline=None):
+        """Compute nothing else in here; ``AcceleratorBusy`` at ``deadline`` (None waits as long as it takes)."""
+        me = threading.get_ident()
+        if self._builder == me:  # A model builds the models it consists of.
+            yield
+            return
+        if me in self._running:
+            raise RuntimeError("A model that is computing cannot load another one: it would wait for itself")
+        with self._changed:
+            self._build_due = time.monotonic() + self.PATIENCE_SECONDS
+            try:
+                if not self._changed.wait_for(lambda: self._builder is None and not self._running,
+                                              _seconds_left(deadline)):
+                    raise AcceleratorBusy("Another model is computing")
+                self._builder = me
+            finally:
+                self._build_due = None
+                self._changed.notify_all()
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._builder = None
+                self._changed.notify_all()
+
+
+_computing = _Computing()
+_load_lock = threading.Lock()
+_load_deadline = None
+_builds_announced = False
+
+
+def _announce_builds():
+    """Have every model that transformers builds in this process do so inside ``_computing.build``.
+
+    False when this transformers offers no such place.
+    """
+    global _builds_announced
+    if _builds_announced:
+        return True
+    try:
+        from transformers import PreTrainedModel
+        contexts = PreTrainedModel.get_init_context.__func__
+    except ImportError:
+        return True  # Then transformers builds nothing either.
+    except AttributeError:
+        logger.warning("This transformers version does not tell when it builds a model: "
+                       "searches and captions wait while another model loads")
+        return False
+
+    def get_init_context(cls, *args, **kwargs):
+        return [_computing.build(_load_deadline), *contexts(cls, *args, **kwargs)]
+
+    PreTrainedModel.get_init_context = classmethod(get_init_context)
+    _builds_announced = True
+    return True
+
+
+@contextlib.contextmanager
+def model_load(deadline=None, transformers=True):
+    """Load a model in here, on whatever device: one at a time, and nothing computes while it is built.
+
+    Two loads that overlap spoil each other's model, and can leave the process with
+    the settings of ``_Computing`` changed for good. Reading or downloading the
+    weights holds up other loads only. Take the model's own lock first, then
+    ``accelerator_lock``, then this one. ``AcceleratorBusy`` when another load or a
+    computing model is still in the way at ``deadline`` (``time.monotonic``); None
+    waits as long as it takes. ``transformers=False`` for a loader that builds
+    without that library, which is then not imported either.
+    """
+    global _load_deadline
+    if not _load_lock.acquire(timeout=-1 if deadline is None else _seconds_left(deadline)):
+        raise AcceleratorBusy("Another model is loading")
+    try:
+        _load_deadline = deadline
+        whole_load = transformers and not _announce_builds()
+        with _computing.build(deadline) if whole_load else contextlib.nullcontext():
+            yield
+    finally:
+        _load_deadline = None
+        _load_lock.release()
+
+
+def model_run():
+    """Let a loaded model compute in here, on whatever device. Load nothing inside, and take none of the locks above."""
+    return _computing.run()
+
+
+def vlm_run(tagger):
+    """``model_run`` for a VLM tagger; a remote backend computes elsewhere."""
+    return contextlib.nullcontext() if tagger.backend is not None else model_run()
 
 
 class IdleModel:
@@ -253,31 +387,34 @@ def translate_text(text, target_lang):
     """Translate ``text`` via the cached MarianMT translator; None on failure."""
     try:
         translator = get_or_load_caption_translator(target_lang)
-        return translator.translate(text)
+        with model_run():
+            return translator.translate(text)
     except Exception:
         logger.exception("Translation failed for lang=%s", target_lang)
         return None
 
 
-def get_or_load_saliency_scorer():
+def get_or_load_saliency_scorer(failed=None):
     """Get or lazily load the BiRefNet saliency scorer singleton for the API.
 
     Reused across requests (the overlay endpoint runs it on the stored 640px
     thumbnail, so per-request cost is trivial once the model is in) until it has
     been idle for a while. Load and run it inside ``saliency_model.use()``.
+    ``failed`` is a scorer that raised ``OpenVINOFailed``: another one takes its place.
     """
     global _saliency_scorer
-    if _saliency_scorer is not None:
+    if _saliency_scorer not in (None, failed):
         return _saliency_scorer
 
     with _saliency_lock:
-        if _saliency_scorer is not None:
+        if _saliency_scorer not in (None, failed):
             return _saliency_scorer
 
         from models.saliency_scorer import SaliencyScorer
 
         scorer = SaliencyScorer()
-        with accelerator_lock(scorer.device):
+        scorer.switches_itself = False  # It would load a model inside ``model_run``.
+        with accelerator_lock(scorer.device), model_load():
             scorer.load()
         _saliency_scorer = scorer
         logger.info("Saliency scorer loaded and cached for API use")
@@ -303,9 +440,9 @@ def get_or_load_vlm_tagger(vlm_config):
     Returns:
         A loaded VLMTagger instance ready for ``.generate()`` calls. Callers
         stay inside ``vlm_model.use()`` from this call to the last
-        ``.generate()``, and hold ``vlm_generate_lock`` and then
-        ``vlm_accelerator_lock(tagger)`` around ``.generate()`` — the cache lock
-        only guards loading, not inference.
+        ``.generate()``, and hold ``vlm_generate_lock``, then
+        ``vlm_accelerator_lock(tagger)`` and then ``vlm_run(tagger)`` around
+        ``.generate()`` — the cache lock only guards loading, not inference.
     """
     global _vlm_tagger
     if _vlm_tagger is not None:
@@ -326,7 +463,7 @@ def get_or_load_vlm_tagger(vlm_config):
             return _vlm_tagger
 
         tagger = VLMTagger(vlm_config)
-        with accelerator_lock(tagger.device):
+        with accelerator_lock(tagger.device), model_load():
             tagger.load()
         _vlm_tagger = tagger
         logger.info("VLM tagger loaded and cached for API use")
@@ -351,7 +488,8 @@ def get_or_load_caption_translator(target_lang):
     """Get or lazily load the CaptionTranslator singleton.
 
     If the requested language differs from the cached translator's language,
-    the old translator is unloaded and a new one is created.
+    a new translator replaces it. The old one is only forgotten, not unloaded: a
+    request that still translates with it would otherwise load it again.
 
     Args:
         target_lang: Target language code (fr, de, es, it).
@@ -367,13 +505,13 @@ def get_or_load_caption_translator(target_lang):
         if _caption_translator is not None and _caption_translator.target_lang == target_lang:
             return _caption_translator
 
-        if _caption_translator is not None:
-            _caption_translator.unload()
+        _caption_translator = None
 
         from models.caption_translator import CaptionTranslator
 
         translator = CaptionTranslator(target_lang)
-        translator.load()
+        with model_load():
+            translator.load()
         _caption_translator = translator
         logger.info("Caption translator loaded for %s", target_lang)
         return _caption_translator
