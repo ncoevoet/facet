@@ -201,8 +201,10 @@ Die Ästhetikwertung ist modellbasiert und ungefähr; rechnen Sie damit, die Gew
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet
-cp .env.example .env      # .env öffnen und PHOTOS_DIR auf Ihren Fotoordner setzen
-docker compose up -d      # danach http://localhost:5000 öffnen
+cp .env.example .env                                              # .env öffnen und PHOTOS_DIR auf Ihren Fotoordner setzen
+docker compose up -d --wait                                       # Facet starten
+docker compose exec -u facet facet python facet.py /data/photos   # Fotos bewerten, danach http://localhost:5000 öffnen
+docker compose logs facet                                         # zeigt das Passwort zum Entsperren der Bearbeitung
 ```
 
 Haben Sie eine NVIDIA-Karte? Verwenden Sie den Block für ihre Größe in

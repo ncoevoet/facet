@@ -603,6 +603,8 @@ Wählt aus, welche Modelle je VRAM-Profil verwendet werden.
 | `qwen3_5_2b.vlm_batch_size` | `4` | Bilder pro VLM-Inferenz-Batch |
 | `qwen3_5_4b.model_path` | `"Qwen/Qwen3.5-4B"` | Verschlagwortungsmodell für das Profil 24gb |
 | `qwen3_5_4b.vlm_batch_size` | `2` | Bilder pro VLM-Inferenz-Batch |
+| `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen2.5-vl-7b"` setzt (`vlm_batch_size` `2`). Veraltet: bevorzugen Sie `qwen3.5-2b` oder `qwen3.5-4b` |
+| `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen3-vl-2b"` setzt (`vlm_batch_size` `4`). Ebenfalls veraltet |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet-Saliency-Modell |
 | `saliency.resolution` | `1024` | Inferenzauflösung |
 | `saliency.mask_threshold` | `0.3` | Sigmoid-Schwellenwert für die binäre Subjektmaske |
@@ -746,6 +748,9 @@ Einstellungen für die GPU-Batch-Verarbeitung und den Multi-Pass-Modus.
 | `raw_decode_concurrency` | `0` (auto) | Maximale gleichzeitige RAW-Dekodierungen; automatisch aus CPU/RAM bemessen (1–4), `1` = vollständig serialisiert |
 | `raw_decode_timeout_seconds` | `120` | Abbruch einer hängenden RAW-Dekodierung nach dieser Verzögerung (`0` = deaktiviert); der Scan bricht nach wiederholten Hängern schnell ab |
 | `exif_prefetch` | `true` | Single-Pass-Modus: EXIF im Hintergrund vorab laden, statt den GPU-Thread zu blockieren |
+| `bytes_per_photo_estimate` | `256000` | Speicherplatz, den ein Scan je neuem Foto reserviert. Ein Scan startet nicht, wenn auf dem Laufwerk der Datenbank weniger frei ist; `--force-low-space` überspringt die Prüfung |
+| `disk_safety_margin` | `1.2` | Faktor, der auf diese Schätzung angewendet wird |
+| `scan_stale_seconds` | `120` | Ein erfasster Scan, der so lange kein Lebenszeichen gegeben hat, gilt als abgestürzt, sodass `--resume` ihn übernehmen darf |
 | **auto_tuning** | | |
 | `enabled` | `true` | Auto-Tuning aktivieren |
 | `monitor_interval_seconds` | `5` | Intervall der Ressourcenprüfung |
@@ -1721,6 +1726,7 @@ Anzeige und Verhalten der Web-Galerie.
 | `security_headers.content_security_policy` | _(SPA-sicherer Standard)_ | Content-Security-Policy-Header; `""` deaktiviert ihn, oder geben Sie eine strengere Policy an |
 | `security_headers.hsts` | `false` | `Strict-Transport-Security` senden. Nur aktivieren, wenn der Viewer über HTTPS ausgeliefert wird. |
 | **Sonstiges** | | |
+| `scan_directories` | `[]` | Ordner, die der Browser scannen kann, und die Wurzeln, in die Exporte schreiben dürfen. Ist die Liste gesetzt, antwortet der Viewer für ein Foto außerhalb davon mit 404. Verwenden Sie in Docker die Pfade im Container. Im Mehrbenutzermodus ist die Liste `users.<name>.directories`. Siehe [Scan auslösen](VIEWER.md#scan-auslösen) |
 | `cache_ttl_seconds` | `3600` | TTL der In-Memory-Statistik-/Abfrage-Caches; halten Sie sie länger als eine vollständige Statistikberechnung (kann Minuten dauern); ein nicht analysierbarer oder nicht endlicher Wert fällt mit einer Warnung auf `3600` zurück, `0` oder ein negativer Wert lässt Einträge sofort ablaufen |
 | `notification_duration_ms` | `2000` | Dauer der Toast-Benachrichtigung |
 | `moment_confidence_min` | `0` | Moment-Labels unterhalb dieser Konfidenz (0–1) erscheinen abgeblendet mit „(uncertain)“; `0` = nie abblenden |
@@ -2345,6 +2351,16 @@ Im externen Modus:
 
 Ein fehlerhafter `auto_retrain`-Block, ein anderes `backend` als `"native"` oder `"external"` oder eine nicht lesbare Konfiguration wählt den externen Modus und protokolliert eine Warnung. Eine gültige Konfiguration ohne `backend`-Schlüssel verwendet den nativen Modus.
 
+### Ausgangspunkt für „Mein Geschmack“
+
+`piaa_prior` startet „Mein Geschmack“ mit einem an vielen Personen trainierten Geschmacksmodell statt bei null. Es ist ausgeschaltet: In unserem Test sagte es nicht besser voraus als ein Start nur mit Ihren eigenen Entscheidungen.
+
+| Einstellung | Standard | Beschreibung |
+|---------|---------|-------------|
+| `piaa_prior.enabled` | `false` | Das Ausgangsmodell verwenden |
+| `piaa_prior.shrinkage_k` | `10` | Bei dieser Anzahl von Vergleichen zählen Ihre Entscheidungen und das Ausgangsmodell gleich viel |
+| `piaa_prior.models_dir` | `"pretrained_models"` | Ordner, der `piaa_prior_<dim>.npz` enthält |
+
 ## Genre-spezifische Aussortier-Profile
 
 Genre-Vorlagen, die alle Aussortier-Regler in einem Klick setzen, über eine Auswahl in der Culling-Dunkelkammer. Sport behält nur das schärfste Bild einer langen Serie; Hochzeiten behalten mehr Varianten und verlangen offene Augen; Konzerte lockern die Augen-/Ausdruck-Schwellen; Tierwelt entfernt den Gesichtsfilter.
@@ -2550,6 +2566,28 @@ Album-Export (`POST /api/albums/{id}/export`, Modi `copy`/`symlink`) und In-Ordn
 **Fehlersuche bei „Zugriff verweigert“.** Die Web-Oberfläche zeigt einen allgemeinen „Zugriff verweigert“-Hinweis. Um den Grund zu sehen, öffnen Sie den Netzwerk-Tab des Browsers, suchen die fehlgeschlagene Anfrage an `/api/cull/apply` oder `/api/albums/{id}/export` und lesen das Feld `detail`: entweder diese Allowlist oder eine abgelaufene Bearbeitungssitzung. Ein echter Dateisystem-Rechtefehler sieht anders aus: Die Anfrage gelingt, die `errors`-Anzahl in der Antwort ist ungleich null, und das Server-Log enthält einen Traceback pro Datei. Siehe [Deployment — Pfadsemantik im Container](DEPLOYMENT.md#pfadsemantik-im-container) für den Container-Fall.
 
 Siehe [Web-Viewer — In Ordner aussortieren](VIEWER.md#in-ordner-aussortieren) und [Web-Viewer — Editor-Export](VIEWER.md#editor-export).
+
+## Von der Wertung zu Sternen
+
+Der Sidecar-Export und das Lightroom-Manifest können die Wertung eines Fotos in Sterne umwandeln. Standardmäßig aus: Nur die von Ihnen vergebenen Bewertungen werden geschrieben.
+
+```json
+{
+  "xmp_export": {
+    "score_to_rating": {
+      "enabled": false,
+      "thresholds": [9.0, 8.0, 7.0, 5.5],
+      "only_when_unrated": true
+    }
+  }
+}
+```
+
+| Einstellung | Standard | Beschreibung |
+|---------|---------|-------------|
+| `enabled` | `false` | Aus der Wertung `aggregate` berechnete Sterne schreiben |
+| `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Niedrigste Wertung für 5, 4, 3 und 2 Sterne. Unterhalb der letzten bleibt das Foto ohne Sterne |
+| `only_when_unrated` | `true` | Ein Foto überspringen, das Sie bewertet, als Favorit markiert, behalten oder abgelehnt haben; bei `false` ersetzt die Wertung Ihre Sterne |
 
 ## Social-Export
 

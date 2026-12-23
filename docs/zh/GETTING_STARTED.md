@@ -8,22 +8,7 @@
 
 ## 开始之前
 
-### 1. 设置编辑密码
-
-全新安装默认为**只读**。要进行编辑（评分、选片、人脸、相册、标签、扫描），
-请在 `scoring_config.json` 中设置 `viewer.edition_password` 并重启查看器（配置不会热重载）。
-
-使用随附的 `docker-compose.yml` 时，镜像会在首次启动时生成一个密码并只打印一次：
-
-```bash
-docker compose logs facet
-```
-
-然后在图库中以编辑者身份登录。详情见：[单用户模式](VIEWER.md#单用户模式默认)和[可修改的 Docker 设置](INSTALLATION.md#可修改的-docker-设置)。
-
-![编辑者登录](../screenshots/getting-started-edition-login.jpg)
-
-### 2. 选择安装方式
+### 1. 选择安装方式
 
 Docker 是 Windows、macOS 和 Linux 上最快捷的途径；原生安装则适合不想使用容器的用户。
 [我该选哪种安装方式？](INSTALLATION.md#我该选哪种安装方式)中有对比表。
@@ -37,13 +22,31 @@ Docker 是 Windows、macOS 和 Linux 上最快捷的途径；原生安装则适�
 - **路径是容器内的路径，而非宿主机路径。** 你扫描的是 `/data/photos`，
   而不是 `~/Pictures`。参见[容器路径语义](DEPLOYMENT.md#容器路径语义)。
 
-### 3. 没有 GPU？没问题
+### 2. 没有 GPU？大部分功能照常可用
 
-一切功能都能在仅有处理器的 CPU `legacy` 配置档下运行，只是速度较慢。参见[没有显卡](INSTALLATION.md#没有显卡)和[哪种配置档适合我的硬件？](INSTALLATION.md#哪种配置档适合我的硬件)。
+在仅用处理器的 CPU `legacy` 配置档下，评分、人脸、选片、相册、标签和搜索都能使用，只是速度较慢。
+有三项功能需要 12 GB 或以上显存的显卡，或一台[远程服务器](CONFIGURATION.md#vlm-后端)：
+生成图片说明、生成文字点评，以及由视觉模型选取标签。参见[没有显卡](INSTALLATION.md#没有显卡)和
+[哪种配置档适合我的硬件？](INSTALLATION.md#哪种配置档适合我的硬件)。
 
-### 4. 留意内存
+### 3. 留意内存
 
 在较大的配置档下，设置了内存上限的容器可能在扫描途中被终止。设置上限之前请先查看[容器内存限制](DEPLOYMENT.md#容器内存限制)；在 Mac 上请参见 [Mac 上的内存](INSTALLATION.md#mac-上的内存)。
+
+### 4. 设置编辑密码
+
+全新安装默认为**只读**。要进行编辑（评分、选片、人脸、相册、标签、扫描），
+请在 `scoring_config.json` 中设置 `viewer.edition_password` 并重启查看器（配置不会热重载）。
+
+使用随附的 `docker-compose.yml` 时，镜像会在首次启动时生成一个密码并只打印一次：
+
+```bash
+docker compose logs facet
+```
+
+然后在图库中以编辑者身份登录。详情见：[单用户模式](VIEWER.md#单用户模式默认)和[可修改的 Docker 设置](INSTALLATION.md#可修改的-docker-设置)。
+
+![编辑者登录](../screenshots/getting-started-edition-login.jpg)
 
 ## 工作流程
 
