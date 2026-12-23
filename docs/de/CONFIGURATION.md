@@ -993,6 +993,8 @@ Gruppiert ähnliche Fotos, die in schneller Folge aufgenommen wurden.
 | `rapid_burst_seconds` | `0.4` | Fotos innerhalb dieser Zeit werden automatisch gruppiert |
 | `embedding_cosine_threshold` | `0.0` | Optional (nicht in der ausgelieferten Datei). Ein Serienbild-Kandidat wird nur aufgenommen, wenn der CLIP/SigLIP-Kosinus des Paars >= diesem Wert ist (`0.0` = deaktiviert). Ein Paar, bei dem ein Foto kein Embedding hat oder die Breiten abweichen, wird allein per pHash gruppiert. Lädt beim Gruppieren alle Embeddings in den Speicher (etwa `4 x dim` Byte pro Foto, bei 100.000 Fotos mit SigLIP rund 460 MB) |
 
+Eine Serie geht nach bis zu zwei nicht passenden Fotos weiter: Ein einzelnes abweichendes Bild teilt sie nicht, und zwei abwechselnd fotografierte Motive ergeben zwei Gruppen. Der nächste Scan, der neue Fotos speichert, wendet dies auch auf Fotos an, die schon in der Bibliothek sind; `python facet.py --recompute-burst` tut das jederzeit, ohne die Originale.
+
 ---
 
 ## Update-Benachrichtigungen

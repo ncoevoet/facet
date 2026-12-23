@@ -3,6 +3,7 @@ Facet scoring engine.
 
 Facet class and supporting functions extracted from facet.py.
 """
+from collections import deque
 from collections.abc import Iterable, Iterator
 from typing import Any
 import array
@@ -3254,6 +3255,11 @@ _BURST_ROWS_SQL = (
 )
 
 
+# A frame joins the series of one of this many frames before it. With 1, one odd frame ends a
+# series; the further back, the more often two different scenes are joined.
+_SERIES_LOOK_BACK = 3
+
+
 def _ai_edits_by_original(conn, photos):
     """``{original rowid: [edit rows]}`` over ``photos`` (the rows that take part in grouping).
 
@@ -3397,10 +3403,15 @@ def process_bursts(db_path, config_path=None):
             if photo_date is None:
                 return False
 
-            for b in burst:
+            # Newest frame first, and stop once this frame and all before it are too old to match:
+            # a long series is not walked in full.
+            window = max(rapid_seconds, time_limit * 60)
+            for b in reversed(burst):
                 b_date = b['_date']
                 if b_date is None:
                     continue
+                if (photo_date - b['_newest']).total_seconds() > window:
+                    break
 
                 time_diff = abs((photo_date - b_date).total_seconds())
 
@@ -3455,20 +3466,27 @@ def process_bursts(db_path, config_path=None):
                 })
             return grouped
 
-        current_burst = [photos[0]]
+        # Bursts that can still grow, in the order of their first frame, which numbers the groups.
+        open_bursts = deque()
+        # The burst of each of the last frames, newest last; a burst in none of them is complete.
+        recent = deque(maxlen=_SERIES_LOOK_BACK)
         group_id = 0
-        for i in range(1, len(photos)):
-            if is_similar_to_burst(photos[i], current_burst, max_hamming_distance, time_window_minutes, rapid_burst_seconds):
-                current_burst.append(photos[i])
-            else:
-                # Finalize previous burst
-                if current_burst:
-                    if finalize_burst(current_burst, group_id):
-                        group_id += 1
-                current_burst = [photos[i]]
-
-        # Handle final burst
-        last_grouped = bool(current_burst) and finalize_burst(current_burst, group_id)
+        for photo in photos:
+            candidates = {id(burst): burst for burst in reversed(recent)}.values()
+            home = next((burst for burst in candidates if is_similar_to_burst(
+                photo, burst, max_hamming_distance, time_window_minutes, rapid_burst_seconds)), None)
+            if home is None:
+                home = []
+                open_bursts.append(home)
+            # The latest date in the burst so far. Not simply this frame's: the order is that of the
+            # date texts, and "2024-05-01" sorts before every "2024:..." date of the same year.
+            photo['_newest'] = max(photo['_date'], home[-1]['_newest']) if home else photo['_date']
+            home.append(photo)
+            recent.append(home)
+            while not any(open_bursts[0] is burst for burst in recent):
+                group_id += finalize_burst(open_bursts.popleft(), group_id)
+        for burst in open_bursts:
+            group_id += finalize_burst(burst, group_id)
 
         # Write only what differs from the stored pair. A row that left a group is written
         # with burst_group_id = NULL explicitly; there is no blanket reset.
@@ -3484,7 +3502,7 @@ def process_bursts(db_path, config_path=None):
             )
         conn.commit()
         logger.info("Burst state: %d rows changed", len(changes))
-        logger.info("Assigned %d burst groups", group_id + 1 if last_grouped else group_id)
+        logger.info("Assigned %d burst groups", group_id)
 
     from db.file_state import reassign_gone_leads
     reassign_gone_leads(db_path)

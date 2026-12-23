@@ -486,7 +486,7 @@ Campi della risposta e codici di stato: [API.md](../API.md).
 - **Nascondi occhi chiusi** — nasconde le foto con occhi chiusi rilevati
 - **Solo occhi chiusi / Solo duplicati** — mostra solo le foto con occhi chiusi, o ogni membro di ciascun gruppo di duplicati. Gli interruttori di nascondimento sono sospesi per quella vista.
 - **Mostra solo scartate** — elenca solo le tue foto scartate. Elaborale con seleziona-tutto e **Scarta in cartella**, o con **Cestina tutte le foto scartate (nel cestino del sistema)** in Selezione. Entrambi limitano l'ambito del filtro a 10.000 foto; restringi per data o album per averne di più, e disattiva i filtri che nascondono i gruppi per includere ogni fotogramma scartato. Disattivato mentre è selezionato uno stato di revisione.
-- **Migliore della raffica** — mostra solo la foto con il punteggio più alto di ogni raffica
+- **Migliore della raffica** — mostra solo la foto con il punteggio più alto di ogni raffica. Restano visibili anche l'esposizione di base di un bracket e il fotogramma centrale di un panorama, anche con **Nascondi duplicati**.
 - **Migliore del bracketing** — mostra solo l'esposizione di base di ogni bracket. **Attivo per impostazione predefinita.** Indipendente da Migliore della raffica, perché il capofila di raffica di un bracket non è sempre la sua esposizione di base.
 - **Migliore del panorama** — mostra solo il fotogramma centrale di ogni serie panorama o panorama HDR. **Attivo per impostazione predefinita.**
 - **Scorrimento infinito** — le foto si caricano mentre scorri
