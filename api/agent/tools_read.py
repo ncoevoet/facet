@@ -77,10 +77,9 @@ _FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(_known_type)]],
 _FILTER_FIELDS["color_temp"] = (Optional[Literal[COLOR_TEMPS]], None)
 _FILTER_FIELDS["quality_tier"] = (Optional[Literal[QUALITY_TIERS]], None)
 _FILTER_FIELDS["file_type"] = (Optional[Annotated[str, AfterValidator(_known_file_types)]], Field(
-    default=None, description=f"Comma-separated file formats, any of them: {', '.join(FILE_TYPES)}."))
+    default=None, description=f"Any of, comma-separated: {', '.join(FILE_TYPES)}."))
 _FILTER_FIELDS["raw_companion"] = (Optional[Literal[RAW_COMPANION_VALUES]], Field(
-    default=None, description="yes: a JPEG or HEIF with a same-name RAW beside it; no: checked and none. "
-    "A photo not yet checked matches neither."))
+    default=None, description="A same-name RAW beside a JPEG or HEIF."))
 _FILTER_FIELDS["date_from"] = _FILTER_FIELDS["date_to"] = (
     Optional[Annotated[str, AfterValidator(to_day_granularity)]], None)
 _FILTER_FIELDS["gps_lat"] = (Optional[Annotated[float, Field(ge=-90, le=90)]], None)
