@@ -288,11 +288,12 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         <header #collectionHeader data-collection-header class="sticky top-0 z-40 @container border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] px-2 md:px-4">
           <div data-collection-bar class="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 bg-[var(--mat-sys-surface-container)] px-2 py-2 md:-mx-4 md:px-4 @min-[480px]:@max-[639px]:grid @min-[480px]:@max-[639px]:grid-cols-[minmax(0,1fr)_auto]">
           <div class="min-w-40 flex-1 @min-[960px]:max-w-52 @min-[960px]:min-w-32 @min-[960px]:basis-0 @min-[1280px]:max-w-64 @min-[480px]:@max-[639px]:col-start-1 @min-[480px]:@max-[639px]:col-span-2 @min-[480px]:@max-[639px]:row-start-1 @min-[480px]:@max-[639px]:pr-48">
-          <h1 class="m-0 min-w-0 text-lg font-medium leading-6 text-[var(--mat-sys-on-surface)] truncate" [title]="store.currentAlbum()?.name || (I18N.gallery.all_photos | translate)">
-            {{ store.currentAlbum()?.name || (I18N.gallery.all_photos | translate) }}
+          <h1 class="m-0 min-w-0 text-lg font-medium leading-6 text-[var(--mat-sys-on-surface)] truncate" [title]="collectionTitle()">
+            {{ collectionTitle() }}
           </h1>
           <p role="status" class="m-0 text-xs leading-5 tabular-nums text-[var(--mat-sys-on-surface-variant)]">
-            @if (!pinned() && store.photoTotal() !== store.total()) {
+            @if (firstPagePending()) {
+            } @else if (!pinned() && store.photoTotal() !== store.total()) {
               {{ I18N.gallery.collection_totals_compact | translate:{ photos: store.photoTotal(), items: store.total() } }}
             } @else {
               {{ (pinned() ? store.total() : store.photoTotal()) | pluralKey:I18N.gallery.photo_count_one:I18N.gallery.photo_count | translate:{ count: pinned() ? store.total() : store.photoTotal() } }}
@@ -630,7 +631,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         }
 
         <!-- Loading skeletons -->
-        @if (store.loading()) {
+        @if (store.loading() || firstPagePending()) {
           <div role="status" [attr.aria-label]="I18N.gallery.loading_photos | translate" aria-busy="true">
             @if (!store.photos().length) {
               <div
@@ -652,7 +653,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         }
 
         <!-- Load error state -->
-        @if (!store.loading() && store.loadError()) {
+        @if (!store.loading() && !firstPagePending() && store.loadError()) {
           <div class="flex flex-col items-center justify-center gap-4 p-16" role="alert">
             <mat-icon class="!text-6xl !w-16 !h-16 text-[var(--mat-sys-error)]">cloud_off</mat-icon>
             @if (store.loadErrorKey(); as key) {
@@ -668,7 +669,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         }
 
         <!-- Empty state -->
-        @if (!store.loading() && !store.loadError() && store.photos().length === 0 && store.total() === 0) {
+        @if (!store.loading() && !firstPagePending() && !store.loadError() && store.photos().length === 0 && store.total() === 0) {
           <div class="flex flex-col items-center justify-center gap-4 p-16 @max-[639px]:px-4">
             <mat-icon class="!text-6xl !w-16 !h-16 opacity-60">photo_library</mat-icon>
             <p class="text-lg opacity-60">{{ I18N.gallery.no_photos | translate }}</p>
@@ -2148,6 +2149,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** This visit is still reading its scope or its first page: nothing to show yet, which is not "no photos". */
+  protected readonly firstPagePending = computed(() => this.store.initializing() && !this.store.photos().length);
+  /** The album's name; while an album route is still reading it, a neutral title rather than the plain gallery's. */
+  protected readonly collectionTitle = computed(() => this.store.currentAlbum()?.name
+    || this.i18n.t(this.firstPagePending() && this.route.snapshot.paramMap.get('albumId')
+      ? I18N.gallery.loading_photos : I18N.gallery.all_photos));
+
   async ngOnInit(): Promise<void> {
     this.store.galleryMounts.update(n => n + 1);
     const mount = this.store.galleryMounts();
@@ -2182,6 +2190,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const routeAlbumId = this.route.snapshot.paramMap.get('albumId');
     if (this.revisit) this.store.viewSnapshot.set(null);
     if (!setScope && !this.revisit && this.tryRestoreView()) return;
+    // The root store still holds the rows of the view shown last. This visit reloads them, but only
+    // after the config and album reads: until then they would show, and open, under another album.
+    if (String(this.store.currentAlbum()?.id ?? '') !== (routeAlbumId ?? '')) this.store.clearListing();
     // Reset album state to avoid stale singleton data; loadConfig() resets filters from scratch
     this.store.currentAlbum.set(null);
     this.store.initializing.set(true);

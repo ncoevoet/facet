@@ -148,6 +148,11 @@ describe('GalleryComponent', () => {
         { id: 'macro', label: 'Macro', count: 50 },
       ]),
       photos: signal([]),
+      clearListing: vi.fn(() => {
+        mockStore.photos.set([]);
+        mockStore.total.set(0);
+        mockStore.hiddenSummary.set({ total: 0, blinks: 0, bursts: 0, duplicates: 0 });
+      }),
       focusedPath: signal<string | null>(null),
       total: signal(0),
       photoTotal: () => mockStore.total(),
@@ -394,7 +399,7 @@ describe('GalleryComponent', () => {
     const fixture = TestBed.createComponent(GalleryComponent);
     const desktop = signal(true);
     Object.defineProperty(fixture.componentInstance, 'isDesktop', { value: desktop });
-    fixture.detectChanges();
+    showLoaded(fixture);
     const header = fixture.nativeElement.querySelector('[data-collection-header]') as HTMLElement;
     expect(header.textContent).toContain('4 matching, 2 displayed');
     const status = header.querySelector('[role="status"]');
@@ -411,13 +416,20 @@ describe('GalleryComponent', () => {
     fixture.destroy();
   });
 
+  /** Render the page as it is once its first page has arrived, not the placeholders before that. */
+  function showLoaded(fixture: ComponentFixture<GalleryComponent>): void {
+    fixture.detectChanges();
+    mockStore.initializing.set(false);
+    fixture.detectChanges();
+  }
+
   // Eager, it was checked after every event of the page, and every mounted card with it.
   it('is redrawn for a signal, not for a change nothing announces', () => {
     let matching = 4;
     mockStore.photoTotal = () => matching;
     mockStore.total.set(2);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     const status = () => fixture.nativeElement.querySelector('[data-collection-header] [role="status"]').textContent;
     const shown = status();
     matching = 2;
@@ -819,7 +831,7 @@ describe('GalleryComponent', () => {
     mockStore.loadError.set(true);
     mockStore.loadErrorKey.set(I18N.similar.no_visual_features);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     const alerts = fixture.nativeElement.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
     expect(alerts[0].textContent).toContain(I18N.similar.no_visual_features);
@@ -830,7 +842,7 @@ describe('GalleryComponent', () => {
   it('falls back to the generic load-error message when the server gave no reason', () => {
     mockStore.loadError.set(true);
     const fixture = TestBed.createComponent(GalleryComponent);
-    fixture.detectChanges();
+    showLoaded(fixture);
     expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain(I18N.gallery.load_error.message);
     fixture.destroy();
   });
@@ -2189,6 +2201,80 @@ describe('GalleryComponent', () => {
       expect(mockStore.applySessionQuery).not.toHaveBeenCalled();
     });
 
+    // The root store outlives the page: the previous view's rows were shown, and clickable, under
+    // the new album until its config and album reads finished.
+    it.each([
+      ['another album', { id: 3 }, '7'],
+      ['an album, opening the plain gallery', { id: 3 }, null],
+      ['the plain gallery, opening an album', null, '7'],
+    ])('drops the listing of %s as soon as the visit starts, before its own load', async (_case, shown, routeAlbum) => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set(shown);
+      mockStore.photos.set([{ path: '/other-album/a.jpg' }]);
+      mockStore.total.set(586);
+      let releaseConfig!: () => void;
+      mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(resolve => { releaseConfig = () => resolve(true); }));
+
+      const init = component.ngOnInit();
+
+      expect(mockStore.photos()).toEqual([]);
+      expect(mockStore.total()).toBe(0);
+      expect(mockStore.loadPhotos).not.toHaveBeenCalled();
+      releaseConfig();
+      await init;
+      expect(mockStore.loadPhotos).toHaveBeenCalledOnce();
+    });
+
+    it('keeps the listing on a new visit to the same album, and in a view it restores', async () => {
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? '3' : null));
+      routeMock.snapshot.queryParams = {};
+      mockStore.currentAlbum.set({ id: 3 });
+      mockStore.photos.set([{ path: '/a.jpg' }]);
+      await component.ngOnInit();
+      expect(mockStore.clearListing).not.toHaveBeenCalled();
+
+      routeMock.snapshot.paramMap.get = vi.fn(() => null);
+      mockStore.viewSnapshot.set({ scrollTop: 0, albumId: null, filterKey: mockStore.filterKey(), photoSession: privateImageSessionKey() });
+      await component.ngOnInit();
+      expect(mockStore.clearListing).not.toHaveBeenCalled();
+      expect(mockStore.photos()).toEqual([{ path: '/a.jpg' }]);
+    });
+
+    describe('while the first page of a visit is in flight', () => {
+      function renderPending(routeAlbum: string | null) {
+        routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? routeAlbum : null));
+        routeMock.snapshot.queryParams = {};
+        mockStore.loadConfig.mockImplementation(() => new Promise<boolean>(() => {}));
+        const fixture = TestBed.createComponent(GalleryComponent);
+        fixture.detectChanges();
+        return { fixture, root: fixture.nativeElement as HTMLElement };
+      }
+
+      it('shows the skeleton, not the empty state, a count or an earlier error', () => {
+        mockStore.loadError.set(true);
+        const { fixture, root } = renderPending('7');
+        expect(root.querySelector('[aria-busy="true"] app-photo-skeleton')).not.toBeNull();
+        expect(root.textContent).not.toContain(I18N.gallery.no_photos);
+        expect(root.querySelector('[role="alert"]')).toBeNull();
+        expect(root.querySelector('[data-collection-header] [role="status"]')?.textContent?.trim()).toBe('');
+
+        mockStore.loadError.set(false);
+        mockStore.initializing.set(false);
+        fixture.detectChanges();
+        expect(root.textContent).toContain(I18N.gallery.no_photos);
+        expect(root.querySelector('app-photo-skeleton')).toBeNull();
+      });
+
+      it.each([
+        ['an album route', '7', I18N.gallery.loading_photos],
+        ['the plain gallery', null, I18N.gallery.all_photos],
+      ])('titles %s without naming a view it is not showing', (_case, routeAlbum, title) => {
+        const { root } = renderPending(routeAlbum);
+        expect(root.querySelector('[data-collection-header] h1')?.textContent?.trim()).toBe(title);
+      });
+    });
+
     it('should show photos and stop initializing when a filter-option request never resolves', async () => {
       mockStore.loadFilterOptions.mockImplementation(() => new Promise<void>(() => {}));
       mockStore.loadPhotos.mockImplementation(() => {
@@ -2579,7 +2665,7 @@ describe('GalleryComponent', () => {
       mockStore.loadError.set(true);
       mockAuth['hasFeature'] = vi.fn(() => false);
       fixture = TestBed.createComponent(GalleryComponent);
-      fixture.detectChanges();
+      showLoaded(fixture);
       const retry = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
         .find(b => b.textContent?.includes(I18N.gallery.load_error.retry));
       expect(retry).toBeTruthy();
@@ -4853,7 +4939,7 @@ describe('GalleryComponent', () => {
       it('sizes the end spacer from the measured reach, never below 112px', () => {
         mockLayout(1000, 640);
         const f = render();
-        f.detectChanges();
+        showLoaded(f);
         const spacer = f.nativeElement.querySelector('mat-sidenav-content div[aria-hidden="true"][style*="height"]') as HTMLElement;
         expect(spacer.style.height).toBe('160px');
       });
@@ -5721,7 +5807,7 @@ describe('GalleryComponent', () => {
       scan.openLauncher.mockResolvedValue(launched);
       scan.isRunning.mockResolvedValue(scanRunning);
       fixture = TestBed.createComponent(GalleryComponent);
-      fixture.detectChanges();
+      showLoaded(fixture);
       return { f: fixture, scan };
     }
 
