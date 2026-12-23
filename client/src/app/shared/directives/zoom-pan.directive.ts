@@ -1,5 +1,5 @@
 import { DestroyRef, Directive, ElementRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { Size, actualPixelsScale, maximumScale, panForAnchor } from './zoom-math';
+import { Size, actualPixelsScale, maximumScale, panToPoint, pointAt } from './zoom-math';
 
 const MIN_SCALE = 0.5;
 const WHEEL_FACTOR = 1.15;
@@ -7,6 +7,11 @@ const WHEEL_FACTOR = 1.15;
 const SMALL_IMAGE_SCALE = 2;
 /** Scales closer than this share look the same. */
 const SAME_SCALE = 0.005;
+/** A cursor this close (px) to where a wheel zoom began has not moved on to another point. */
+const SAME_POINT = 4;
+
+/** The image point a wheel or pinch zooms around, and the view its last step left. */
+interface Grip { x: number; y: number; pointX: number; pointY: number; scale: number; panX: number; panY: number }
 
 /**
  * Wheel / pinch zoom and drag-to-pan for an image panel; double-click switches
@@ -22,6 +27,9 @@ const SAME_SCALE = 0.005;
   selector: '[appZoomPan]',
   exportAs: 'zoomPan',
   host: {
+    // A press must start a pan: not a text selection, nor the browser's drag of one.
+    class: 'select-none',
+    '(dragstart)': '$event.preventDefault()',
     '[class.cursor-grabbing]': 'isPanning()',
     '[class.touch-none]': 'scale() > 1',
     '(dblclick)': 'toggleActualPixels($event)',
@@ -68,6 +76,7 @@ export class ZoomPanDirective {
   private panOriginX = 0;
   private panOriginY = 0;
   private lastPinchDist = 0;
+  private grip: Grip | null = null;
   /** Last known position of every pointer that is down; a pinch puts two here. */
   private readonly pointers = new Map<number, { x: number; y: number }>();
   private panPointerId: number | null = null;
@@ -103,9 +112,9 @@ export class ZoomPanDirective {
     this.stepTo(this.scale() + direction * 0.25 * Math.max(1, Math.floor(this.scale())));
   }
 
-  /** Actual pixels at the cursor, or back to Fit when the view is zoomed already. */
+  /** Actual pixels at the cursor, or back to Fit when the view is zoomed in already. */
   toggleActualPixels(at?: MouseEvent): void {
-    if (this.scale() === 1) this.showActualPixels(at);
+    if (this.scale() <= 1) this.showActualPixels(at);
     else this.reset();
   }
 
@@ -124,6 +133,7 @@ export class ZoomPanDirective {
 
   measure(): void {
     const el = this.host.nativeElement;
+    if (el.clientWidth !== this.box().width || el.clientHeight !== this.box().height) this.grip = null;
     this.box.set({ width: el.clientWidth, height: el.clientHeight, dpr: window.devicePixelRatio || 1 });
   }
 
@@ -139,14 +149,18 @@ export class ZoomPanDirective {
   }
 
   /** A step of a wheel, pinch, button or key: one that would jump over Fit stops there. */
-  private stepTo(raw: number, clientX?: number, clientY?: number): void {
+  private stepTo(raw: number, clientX?: number, clientY?: number, pinch = false): void {
     // Multiplied steps can also miss Fit by a rounding error.
     const overFit = (this.scale() - 1) * (raw - 1) < 0 || Math.abs(raw - 1) < 0.001;
-    this.applyZoom(overFit ? 1 : raw, clientX, clientY);
+    this.applyZoom(overFit ? 1 : raw, clientX, clientY, pinch);
   }
 
-  /** Zooms to `raw`, keeping the point at `clientX/Y` (the panel's centre by default) still. */
-  private applyZoom(raw: number, clientX?: number, clientY?: number): void {
+  /**
+   * Zooms to `raw`, keeping the point at `clientX/Y` (the panel's centre by default) still.
+   * An axis on which the image still fits stays centred, so the point drifts there at first. The point is
+   * therefore remembered from step to step, and is back under the cursor once the image reaches that far.
+   */
+  private applyZoom(raw: number, clientX?: number, clientY?: number, pinch = false): void {
     this.followsActualPixels.set(false);
     this.measure();
     const old = this.scale();
@@ -155,11 +169,20 @@ export class ZoomPanDirective {
     if (clamped <= 1) {
       this.panX.set(0);
       this.panY.set(0);
+      this.grip = null;
     } else {
       const rect = this.host.nativeElement.getBoundingClientRect();
-      const offsetX = clientX === undefined ? 0 : clientX - rect.left - rect.width / 2;
-      const offsetY = clientY === undefined ? 0 : clientY - rect.top - rect.height / 2;
-      this.applyPan(panForAnchor(offsetX, old, this.panX(), clamped), panForAnchor(offsetY, old, this.panY(), clamped));
+      const centreX = rect.left + rect.width / 2, centreY = rect.top + rect.height / 2;
+      let x = clientX ?? centreX, y = clientY ?? centreY;
+      const last = this.grip;
+      const goesOn = !!last && last.scale === old && last.panX === this.panX() && last.panY === this.panY()
+        && (pinch || Math.hypot(x - last.x, y - last.y) <= SAME_POINT);
+      // Fingers carry the point along; a cursor that only trembled still means the first place.
+      if (goesOn && !pinch) ({ x, y } = last);
+      const pointX = goesOn ? last.pointX : pointAt(x - centreX, old, this.panX());
+      const pointY = goesOn ? last.pointY : pointAt(y - centreY, old, this.panY());
+      this.applyPan(panToPoint(pointX, x - centreX, clamped), panToPoint(pointY, y - centreY, clamped));
+      this.grip = { x, y, pointX, pointY, scale: clamped, panX: this.panX(), panY: this.panY() };
     }
     // A drag in progress carries on from the new view, not from where it started.
     const held = this.panPointerId === null ? undefined : this.pointers.get(this.panPointerId);
@@ -260,6 +283,7 @@ export class ZoomPanDirective {
 
   protected onTouchStart(e: TouchEvent): void {
     if (e.touches.length === 2) {
+      this.grip = null;
       this.lastPinchDist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY,
@@ -276,7 +300,7 @@ export class ZoomPanDirective {
       );
       if (this.lastPinchDist > 0) {
         this.stepTo(this.scale() * (dist / this.lastPinchDist),
-          (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2);
+          (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2, true);
       }
       this.lastPinchDist = dist;
     }

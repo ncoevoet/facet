@@ -229,10 +229,10 @@ describe('ZoomPanDirective', () => {
       expect(zoom.maximumScale()).toBe(limit);
     });
 
-    it('are reached from below Fit too', () => {
+    it.each(['showActualPixels', 'toggleActualPixels'] as const)('are reached from below Fit too (%s)', action => {
       wheel(1);
       expect(zoom.scale()).toBeLessThan(1);
-      zoom.showActualPixels(); fixture.detectChanges();
+      zoom[action](); fixture.detectChanges();
       expect(zoom.scale()).toBe(10);
       expect(zoom.atActualPixels()).toBe(true);
     });
@@ -301,6 +301,57 @@ describe('ZoomPanDirective', () => {
     for (let i = 0; i < 6; i++) wheel(1);
     expect(zoom.scale()).toBe(1);
     expect(img.style.transform).toBe('');
+  });
+
+  describe('in a panel wider than the image', () => {
+    let zoom: ZoomPanDirective;
+    /** Where the image point first seen at `offset` from the centre is drawn now. */
+    const drawnAt = (offset: number, axis: 'panX' | 'panY') => zoom.scale() * (offset + zoom[axis]());
+
+    beforeEach(() => {
+      zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+      Object.defineProperty(panel, 'clientWidth', { value: 1200 });
+      Object.defineProperty(panel, 'clientHeight', { value: 400 });
+      panel.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 400);
+      // Drawn 600 wide at Fit, 300 to each side of the centre.
+      Object.defineProperty(img, 'naturalWidth', { value: 600 });
+      Object.defineProperty(img, 'naturalHeight', { value: 400 });
+    });
+
+    it('stays centred while that side fits, and brings the point back under the cursor once the image reaches it', () => {
+      const at = { clientX: 750, clientY: 120 }; // 150 right of the centre, 80 above it
+      while (zoom.scale() * 1.2 < 2) {
+        wheel(-1, at);
+        expect(zoom.panX()).toBe(0);
+        expect(drawnAt(-80, 'panY')).toBeCloseTo(-80, 9);
+      }
+      // Reached at (600 - 150) / (300 - 150) = 3 times Fit.
+      while (zoom.scale() < 3) wheel(-1, at);
+      expect(drawnAt(150, 'panX')).toBeCloseTo(150, 9);
+      while (zoom.scale() > 2) wheel(1, at);
+      while (zoom.scale() < 3) wheel(-1, { clientX: 752, clientY: 121 });
+      expect(drawnAt(150, 'panX')).toBeCloseTo(150, 9);
+      expect(drawnAt(-80, 'panY')).toBeCloseTo(-80, 9);
+    });
+
+    it('zooms around the point now under the cursor after the cursor or the view has moved', () => {
+      for (let i = 0; i < 12; i++) wheel(-1, { clientX: 750, clientY: 200 });
+      const under = () => (300 / zoom.scale()) - zoom.panX();
+      const moved = under();
+      wheel(-1, { clientX: 900, clientY: 200 });
+      expect(under()).toBeCloseTo(moved, 9);
+      pointer('pointerdown', 0, 0); pointer('pointermove', 90, 0); pointer('pointerup', 90, 0);
+      const panned = under();
+      wheel(1, { clientX: 900, clientY: 200 });
+      expect(under()).toBeCloseTo(panned, 9);
+    });
+  });
+
+  it('keeps a press for panning: no text selection starts, and no native drag', () => {
+    expect(panel.classList).toContain('select-none');
+    const drag = new Event('dragstart', { bubbles: true, cancelable: true });
+    img.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
   });
 
   it('stops at Fit when a step from any scale would jump over it, in both directions', () => {

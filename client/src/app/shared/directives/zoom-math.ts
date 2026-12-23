@@ -25,10 +25,14 @@ export function maximumScale(image: Size | null, box: Size, devicePixelRatio: nu
   return Math.max(MIN_MAXIMUM_SCALE, MAX_PIXEL_RATIO * (actualPixelsScale(image, box, devicePixelRatio) ?? 0));
 }
 
-/**
- * The pan that keeps the image point under the cursor still while the scale changes.
- * `offset` is the cursor's distance from the panel centre; an image point `q` is drawn at `scale * (q + pan)`.
- */
-export function panForAnchor(offset: number, oldScale: number, oldPan: number, newScale: number): number {
-  return offset / newScale - offset / oldScale + oldPan;
+// On each axis an image point is drawn at `scale * (point + pan)` from the panel centre; `offset` is that distance.
+
+/** The image point drawn at `offset`. */
+export function pointAt(offset: number, scale: number, pan: number): number {
+  return offset / scale - pan;
+}
+
+/** The pan that draws the image point at `offset`. */
+export function panToPoint(point: number, offset: number, scale: number): number {
+  return offset / scale - point;
 }

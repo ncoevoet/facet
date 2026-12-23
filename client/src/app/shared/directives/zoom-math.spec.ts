@@ -1,4 +1,4 @@
-import { actualPixelsScale, maximumScale, panForAnchor } from './zoom-math';
+import { actualPixelsScale, maximumScale, panToPoint, pointAt } from './zoom-math';
 
 describe('zoom math', () => {
   const large = { width: 9000, height: 6000 };
@@ -21,7 +21,9 @@ describe('zoom math', () => {
   });
 
   it('keeps the image point under the cursor still', () => {
-    const pan = panForAnchor(200, 1.5, -20, 6);
-    expect(200 / 6 - pan).toBeCloseTo(200 / 1.5 + 20, 9);
+    const point = pointAt(200, 1.5, -20);
+    const pan = panToPoint(point, 200, 6);
+    expect(6 * (point + pan)).toBeCloseTo(200, 9);
+    expect(pointAt(200, 6, pan)).toBeCloseTo(point, 9);
   });
 });
