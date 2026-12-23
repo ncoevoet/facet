@@ -785,7 +785,8 @@ describe('PhotoDetailComponent', () => {
     }
     expect(aside.querySelector('details[data-logical-asset]')).toBeNull();
     expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/provenance')).toHaveLength(0);
-    expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/related_files')).toHaveLength(0);
+    // Read up front, once: the section shows only when there is something in it.
+    expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/related_files')).toHaveLength(1);
   });
 
   it('shows the corrected time with its offset and keeps the camera time on a second line', async () => {
@@ -3430,6 +3431,17 @@ describe('PhotoDetailComponent', () => {
       expect(mockRouter.navigate).toHaveBeenCalledWith(['/'], { info: GALLERY_REVISIT, queryParams: expect.objectContaining({
         album_id: '7', camera: '', min_score: '', blinks_only: 'false', sort_direction: 'DESC',
       }) });
+    });
+
+    it('keeps the saved hide option when refining from a photo of an opened set', () => {
+      history.replaceState({ photo: samplePhoto }, '', location.href);
+      createComponent(store => {
+        store.filters.update(f => ({ ...f, hide_bursts: true }));
+        void store.scopeToSet(makePhoto({ path: samplePhoto.path, burst_group_id: 4 }), 'burst');
+        expect(store.filters().hide_bursts).toBe(false);
+      });
+      component.navigateTag('birds', 'collection');
+      expect(mockRouter.navigate).toHaveBeenLastCalledWith(['/'], { info: GALLERY_REVISIT, queryParams: expect.objectContaining({ hide_bursts: 'true' }) });
     });
 
     it('refines the originating album and date constraints using a literal tag', () => {

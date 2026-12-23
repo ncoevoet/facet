@@ -75,6 +75,29 @@ describe('GalleryReuseStrategy', () => {
     expect(destroyed).toBe(0);
   });
 
+  it('does not show a set opened from a photo in place of the gallery before that photo', async () => {
+    await TestBed.inject(Router).navigate(['/'], { state: { setScope: { burst_group_id: '3' } } });
+    const set = harness.routeDebugElement!.componentInstance;
+    await back();
+    await back();
+    expect(TestBed.inject(Router).url).toBe('/');
+    expect(harness.routeDebugElement!.componentInstance).toBeInstanceOf(GalleryStub);
+    expect(harness.routeDebugElement!.componentInstance).not.toBe(set);
+  });
+
+  it('returns to such a set from a photo opened in it, more than once', async () => {
+    await TestBed.inject(Router).navigate(['/'], { state: { setScope: { burst_group_id: '3' } } });
+    const set = harness.routeDebugElement!.componentInstance;
+    for (const path of ['b', 'c']) {
+      await harness.navigateByUrl(`/photo?path=${path}.jpg`);
+      await back();
+      expect(harness.routeDebugElement!.componentInstance).toBe(set);
+    }
+    await back();
+    await back();
+    expect(harness.routeDebugElement!.componentInstance).not.toBe(set);
+  });
+
   it('starts a fresh gallery for an explicit recent collection without changing ordinary photo Back reuse', async () => {
     await back();
     gallery.page = 4;

@@ -126,6 +126,38 @@ describe('tag pivots through actual gallery, photo, menus, Router and HTTP', () 
     expect(obsoletePages).toHaveLength(0);
   });
 
+  it.each(['a sidebar change', 'an order change'] as const)('puts Hide bursts back after a set opened from the photo page (%s)', async how => {
+    history.replaceState({ setScope: { burst_group_id: '3', duplicate_group_id: '', sequence_group_id: '', sequence_kind: '', hide_bursts: false } }, '', location.href);
+    await harness.navigateByUrl('/album/2', GalleryComponent);
+    const albumStarted = requested('/api/albums/2');
+    http.expectOne('/api/config').flush(config);
+    await albumStarted;
+    const started = requested('/api/photos');
+    http.expectOne('/api/albums/2').flush({ ...album, id: 2 });
+    await started;
+    expect((await flushPage()).params.get('burst_group_id')).toBe('3');
+    expect(store.filters().hide_bursts).toBe(false);
+
+    const changed = requested('/api/photos');
+    void store.updateFilters(how === 'an order change' ? { sort_direction: 'DESC' } : { burst_group_id: '' });
+    await changed;
+    if (how === 'an order change') {
+      http.expectOne(request => request.url === '/api/photos')
+        .flush({ photos: [photo], total: 1, page: 1, per_page: 64, total_pages: 1, has_more: false });
+      await render();
+      expect(store.filters().hide_bursts).toBe(false);
+      expect(store.galleryQueryParams()['hide_bursts']).toBe('true');
+      return;
+    }
+    const restored = requested('/api/photos');
+    TestBed.tick(); harness.detectChanges();
+    expect(store.filters().hide_bursts).toBe(true);
+    await restored;
+    http.match(request => request.url === '/api/photos').filter(request => !request.cancelled)
+      .forEach(request => request.flush({ photos: [], total: 0, page: 1, per_page: 64, total_pages: 1, has_more: false }));
+    await render();
+  });
+
   it.each(['ready', 'config-ready', 'early-back', 'page-started', 'failed-page', 'identity', 'destroy'] as const)('defers parked initialization and preserves its lifecycle (%s)', async outcome => {
     vi.spyOn(MatSidenavContent.prototype, 'scrollTo').mockImplementation(function (this: MatSidenavContent, options) {
       if (options.top !== undefined) this.getElementRef().nativeElement.scrollTop = options.top;

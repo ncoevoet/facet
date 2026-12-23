@@ -297,6 +297,9 @@ Schreibwerkzeuge stehen in derselben `/mcp`-Liste wie die Lesewerkzeuge. Jedes l
 | `list_changes` | `edition` | Die letzten Änderungen, die sich rückgängig machen lassen, neueste zuerst | 50 Einträge |
 | `undo_change` | `edition` | Macht eine davon rückgängig | 1 Eintrag |
 | `set_caption` | `edition` | Setzt die Bildunterschrift eines Fotos (Set-Semantik; eine unveränderte kommt als `already` zurück) | 1 Foto, 2000 Zeichen |
+| `get_annotations` | `readonly` | Die für ein Foto gespeicherten Plugin-Overlays (alle Plugins oder nur `source`): standardmäßig eine Zusammenfassung ohne Geometrie (Quelle, Titel, Legende, Rahmen, Gruppen mit Elementzahl, Bereiche), über `viewer.mcp.max_bytes` gekürzt und mit `truncated: true` markiert; `summary: false` liefert die Payloads, über derselben Grenze abgelehnt als `too_large` | 1 Foto |
+| `set_annotations` | `edition` | Speichert oder ersetzt das Overlay eines Plugins für ein Foto (Payload v1, siehe API.md); `source` ist Pflicht | 1 Foto, 512 KB |
+| `clear_annotations` | `edition` | Entfernt das Overlay eines Plugins von einem Foto (`removed: false`, wenn keines vorhanden war); `source` ist Pflicht | 1 Foto |
 | `export_metadata` | `edition` | Schreibt XMP-Sidecars neben die Dateien | 100 Pfade, oder `filters`, oder `target` |
 | `junk_list` | `readonly` | Listet Kandidaten der Ausschuss-Suche, optional nur einer `kind`; `show: true` öffnet `/junk` für diese `kind` | 100 pro Seite |
 | `junk_reject` | `edition` | Lehnt Ausschuss-Kandidaten ab (wie `batch_set_rejected`) | 1000 Pfade, oder `target: "selection"` (nur auf der Galerieseite) |
