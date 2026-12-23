@@ -778,7 +778,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                   {{ I18N.gallery.hidden_banner.message | translate:{ n: store.hiddenSummary().total } }}
                   @if (hiddenReasons()) { ({{ hiddenReasons() }}) }
                 </span>
-                <button mat-button class="!min-w-0" (click)="store.showAllHidden()">
+                <button mat-button class="!min-w-0" (click)="setScopeKind() ? showWholeSet() : store.showAllHidden()">
                   {{ I18N.gallery.hidden_banner.show_all | translate }}
                 </button>
                 <ng-container *ngTemplateOutlet="noticeClose; context: { $implicit: 'hidden' }" />
@@ -1856,11 +1856,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     };
     const stored = loadDisplayOptionsFromStorage();
     const defaults = this.store.config()?.defaults;
-    // A Show all pressed on the set bar was for the set alone: leaving puts back the options it
-    // lifted, each only while still at its lifted value, so a toggle the user turned back on
-    // in the meantime is never overwritten (the rule canRestoreHidden applies).
-    Object.assign(updates, this.endSetShowAll(), { [own]: stored[own] ?? (defaults?.[own] ?? true) });
-    void this.store.updateFilters(updates);
+    // Opening the set and its Show all lifted options for the set alone: leaving puts them back,
+    // each only while still at its lifted value, so a toggle the user turned back on in the
+    // meantime is never overwritten (the rule canRestoreHidden applies). Nothing of it is saved.
+    Object.assign(updates, { [own]: stored[own] ?? (defaults?.[own] ?? true) }, this.endSetShowAll());
+    void this.store.updateFilters(updates, { persist: false });
   }
 
   private readonly rootFontSize = signal(16);
@@ -1883,7 +1883,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (this.setScopeKind()) return;
     untracked(() => {
       const restore = this.endSetShowAll();
-      if (Object.keys(restore).length > 0) void this.store.updateFilters(restore);
+      if (Object.keys(restore).length > 0) void this.store.updateFilters(restore, { persist: false });
     });
   });
 
@@ -2201,7 +2201,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       // URL: sequence_group_id is renumbered on every detection pass, so a
       // bookmarked/shared/reloaded link must never resolve to a different set.
       if (setScope) {
-        this.store.filters.update(current => ({ ...current, ...setScope }));
+        this.store.openOnSet(setScope);
       }
       // Set album_id from route path param (for /album/:albumId route)
       const albumId = this.store.filters().album_id === '0' ? null

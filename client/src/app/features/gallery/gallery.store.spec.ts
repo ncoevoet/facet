@@ -22,7 +22,7 @@ import {
 } from './gallery.store';
 import { Photo } from '../../shared/models/photo.model';
 import { makePhoto } from '../../../testing/photo.fixture';
-import { applyQueryParams, applySavedAlbumFilters, buildSyncParams, CARD_WIDTH_KEY, DISPLAY_OPTIONS_KEY, GALLERY_MODE_KEY } from './gallery-filters.util';
+import { applyQueryParams, applySavedAlbumFilters, buildSyncParams, CARD_WIDTH_KEY, DISPLAY_OPTIONS_KEY, GALLERY_MODE_KEY, GALLERY_SESSION_QUERY_KEY } from './gallery-filters.util';
 import { PersonAssignmentHistoryService } from '../../core/services/person-assignment-history.service';
 import type { Mock } from 'vitest';
 
@@ -1938,7 +1938,7 @@ describe('GalleryStore', () => {
     });
 
     describe('the toggle it releases', () => {
-      const KEY = 'facet_display_options';
+      const KEY = DISPLAY_OPTIONS_KEY;
       const saved = () => JSON.parse(localStorage.getItem(KEY)!) as Record<string, unknown>;
       const openBurst = () => store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
       beforeEach(() => {
@@ -1955,7 +1955,15 @@ describe('GalleryStore', () => {
         expect(store.filters().hide_bursts).toBe(false);
         expect(saved()).toMatchObject({ hide_bursts: true, hide_details: false });
         expect(routerNavigate.mock.calls.at(-1)![1].queryParams).toMatchObject({ hide_bursts: 'true' });
-        expect(JSON.parse(sessionStorage.getItem('facet_gallery_session_query')!)).toMatchObject({ hide_bursts: 'true' });
+        expect(JSON.parse(sessionStorage.getItem(GALLERY_SESSION_QUERY_KEY)!)).toMatchObject({ hide_bursts: 'true' });
+      });
+
+      it('stays out of them as well when the page opens on the set, as it does from the photo page', async () => {
+        store.openOnSet({ burst_group_id: '3', hide_bursts: false });
+        expect(store.filters()).toMatchObject({ burst_group_id: '3', hide_bursts: false });
+        await store.updateFilter('hide_details', false);
+        expect(saved()).toMatchObject({ hide_bursts: true, hide_details: false });
+        expect(store.takeTransientRestore()).toEqual({ hide_bursts: true });
       });
 
       it('is put back when the set is left, unless it was changed by hand', async () => {
@@ -1972,6 +1980,30 @@ describe('GalleryStore', () => {
         await openBurst();
         const back = store.filtersFromUrl({ hide_bursts: 'true', sort: 'date_taken' });
         expect(back).toMatchObject({ burst_group_id: '3', hide_bursts: false, sort: 'date_taken' });
+      });
+
+      it('gives a view opened from a link its own value back, and leaves the saved one alone', async () => {
+        store.filters.set({ ...DEFAULT_FILTERS, hide_bursts: false });
+        await openBurst();
+        expect(store.galleryQueryParams()).toMatchObject({ hide_bursts: 'false' });
+        await store.updateFilter('hide_details', false);
+        expect(saved()['hide_bursts']).toBe(true);
+
+        await store.updateFilters({ burst_group_id: '', ...store.takeTransientRestore() }, { persist: false });
+        expect(store.filters().hide_bursts).toBe(false);
+        expect(store.galleryQueryParams()).toMatchObject({ hide_bursts: 'false' });
+        expect(saved()['hide_bursts']).toBe(true);
+      });
+
+      it('is forgotten when another page replaces the filters', async () => {
+        await openBurst();
+        apiGet.mockReturnValue(of(makeConfig()));
+        Object.assign(queryParams, { hide_bursts: 'false' });
+        await store.loadConfig();
+
+        expect(store.filters().hide_bursts).toBe(false);
+        expect(store.galleryQueryParams()).toMatchObject({ hide_bursts: 'false' });
+        expect(store.takeTransientRestore()).toEqual({});
       });
     });
 
@@ -2283,6 +2315,18 @@ describe('gallery session query (nav-icon return)', () => {
           hide_panoramas: true, hide_rejected: true,
         });
         expect(store.takeTransientRestore()).toEqual({});
+      });
+
+      it('Restore inside the opened set keeps the option its opening released out of the saved preferences', async () => {
+        store.restoreHidden();
+        await store.updateFilters(store.takeTransientRestore(), { persist: false });
+        await store.scopeToSet({ path: '/a.jpg', burst_group_id: 3 } as never, 'burst');
+        store.showAllHidden({ persist: false, includeRejected: true });
+        store.restoreHidden();
+
+        expect(store.filters()).toMatchObject({ hide_bursts: false, hide_blinks: true });
+        expect(saved()['hide_bursts']).toBe(true);
+        expect(store.takeTransientRestore()).toEqual({ hide_bursts: true, hide_rejected: true });
       });
 
       it('an option the user turns on meanwhile is saved as chosen and not restored over', async () => {
