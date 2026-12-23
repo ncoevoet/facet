@@ -383,7 +383,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -391,7 +391,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
-| `iso_sharpness_compensation` | `true` | 减轻高 ISO 的清晰度扣分 |
+| `iso_sharpness_compensation` | `false` | ISO 超过 800 后，每翻一倍为技术清晰度加 0.5 分。默认关闭：噪点本身已经会抬高测得的清晰度，再加分可能使噪点多且模糊的照片排在干净清晰的照片之上。更改后请运行 `python facet.py --recompute-average`；不需要原始文件 |
 | `aperture_isolation_boost` | `true` | 为大光圈（f/1.4-f/2.8）提升主体分离度 |
 
 ---

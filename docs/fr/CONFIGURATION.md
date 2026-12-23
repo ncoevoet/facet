@@ -383,7 +383,7 @@ Ajustements de notation automatiques fondés sur les réglages de l'appareil.
 ```json
 {
   "exif_adjustments": {
-    "iso_sharpness_compensation": true,
+    "iso_sharpness_compensation": false,
     "aperture_isolation_boost": true
   }
 }
@@ -391,7 +391,7 @@ Ajustements de notation automatiques fondés sur les réglages de l'appareil.
 
 | Réglage | Défaut | Description |
 |---------|--------|-------------|
-| `iso_sharpness_compensation` | `true` | Réduit la pénalité de netteté pour les ISO élevés |
+| `iso_sharpness_compensation` | `false` | Ajoute 0,5 point de netteté technique à chaque doublement de l'ISO au-delà de 800. Désactivé par défaut : le bruit augmente déjà la netteté mesurée, et cet ajout peut donc placer une photo bruitée et floue au-dessus d'une photo propre et nette. Après un changement, lancez `python facet.py --recompute-average` ; les fichiers originaux ne sont pas nécessaires |
 | `aperture_isolation_boost` | `true` | Renforce l'isolation pour les grandes ouvertures (f/1.4-f/2.8) |
 
 ---
