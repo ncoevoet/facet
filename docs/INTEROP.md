@@ -47,7 +47,7 @@ Other rules:
 
 Facet exports `IMG_1234.CR2.xmp` next to `IMG_1234.CR2` (darktable's full-filename convention). Lightroom Classic and Capture One usually use `IMG_1234.xmp` for proprietary RAW. Export names never change.
 
-For JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` writes into the file instead. GIF/WebP/BMP/AVIF/JPEG XL and proprietary RAW still need a sidecar with matching naming. Keywords and the caption are also copied to the older IPTC fields. Text with letters outside Western European (Cyrillic, Chinese and so on) goes there as UTF-8 when the file's IPTC block declares UTF-8 or holds only plain ASCII. When the block holds older accented text, such a keyword or caption stays in XMP only, so neither the old text nor the new one is damaged.
+For JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` writes into the file instead. GIF/WebP/BMP/AVIF/JPEG XL and proprietary RAW still need a sidecar with matching naming. Keywords and the caption are also copied to the older IPTC fields. Text with letters outside Western European (Cyrillic, Chinese and so on) goes there as UTF-8 when the file's IPTC block declares UTF-8 or holds only plain ASCII outside the keywords and caption that the export replaces. When another field holds older accented text, such a keyword or caption stays in XMP only and the IPTC caption is emptied, so neither the old text nor the new one is damaged and no older caption contradicts the new one.
 
 On import, choose the naming with `--import-sidecars --sidecar-naming full|basename|auto`:
 
@@ -173,7 +173,7 @@ Lightroom's value wins for every field in a record. The import reports `matched`
 ### Conflict rules
 
 - **Tags and keywords merge by default.** Exports add Facet keywords; `--reconcile-keywords` also removes stale Facet-owned names. Imports add manual tags and never replace AI tags. See [Manual tags and XMP keywords](#manual-tags-and-xmp-keywords).
-- **Multi-user** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): ratings go to Alice's own ratings (`user_preferences`) instead of the global ones. Keywords are always global: manual tags are shared.
+- **Multi-user** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): ratings go to Alice's own ratings (`user_preferences`) instead of the global ones. Keywords are always global: manual tags are shared. The sidecar is one file per photo for every account. An account that imports takes the stars, label and decision another account exported for a photo it never reviewed itself, and the newer of the two for a photo both reviewed.
 - Imported keywords are stored in `photo_manual_tags`, which tag filters read directly. No `python database.py --migrate-tags` is needed after `--import-sidecars`.
 
 ## Capture One

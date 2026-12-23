@@ -47,7 +47,7 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 
 Facet 在 `IMG_1234.CR2` 旁导出 `IMG_1234.CR2.xmp`（darktable 的完整文件名约定）。Lightroom Classic 和 Capture One 通常为专有 RAW 使用 `IMG_1234.xmp`。导出文件名永远不会改变。
 
-对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。关键词和说明也会复制到较旧的 IPTC 字段。含有西欧以外文字（西里尔文、中文等）的文本，在文件的 IPTC 块声明了 UTF-8 或只含纯 ASCII 时，以 UTF-8 写入其中。如果该块含有较旧的带重音文本，这样的关键词或说明只保留在 XMP 中，旧文本和新文本都不会被损坏。
+对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。关键词和说明也会复制到较旧的 IPTC 字段。含有西欧以外文字（西里尔文、中文等）的文本，在文件的 IPTC 块声明了 UTF-8 或在导出所替换的关键词和说明之外只含纯 ASCII 时，以 UTF-8 写入其中。如果其他字段含有较旧的带重音文本，这样的关键词或说明只保留在 XMP 中，IPTC 说明会被清空，旧文本和新文本都不会被损坏，也不会有旧说明与新说明相矛盾。
 
 导入时，用 `--import-sidecars --sidecar-naming full|basename|auto` 选择命名方式：
 
@@ -173,7 +173,7 @@ Facet 的星级为 0 表示“没有意见”，永远不会被写出。
 ### 冲突规则
 
 - **标签和关键字默认合并。** 导出会添加 Facet 关键字；`--reconcile-keywords` 还会移除过时的、属于 Facet 的名称。导入会添加手动标签，不会替换 AI 标签。见[手动标签与 XMP 关键字](#手动标签与-xmp-关键字)。
-- **多用户**（`--export-sidecars --user alice` / `--import-sidecars --user alice`）：星级写入 Alice 自己的评分（`user_preferences`），而不是全局评分。关键字始终是全局的：手动标签由所有用户共享。
+- **多用户**（`--export-sidecars --user alice` / `--import-sidecars --user alice`）：星级写入 Alice 自己的评分（`user_preferences`），而不是全局评分。关键字始终是全局的：手动标签由所有用户共享。sidecar 是每张照片一个文件，所有账户共用。执行导入的账户，对于自己从未审阅过的照片，会采用另一个账户导出的星级、标签和决定；对于双方都审阅过的照片，则采用两者中较新的一个。
 - 导入的关键字存放在 `photo_manual_tags` 中，标签筛选直接读取该表，因此 `--import-sidecars` 之后无需运行 `python database.py --migrate-tags`。
 
 ## Capture One

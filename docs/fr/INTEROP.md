@@ -47,7 +47,7 @@ Autres règles :
 
 Facet exporte `IMG_1234.CR2.xmp` à côté de `IMG_1234.CR2` (convention de nom complet de darktable). Lightroom Classic et Capture One utilisent généralement `IMG_1234.xmp` pour les RAW propriétaires. Les noms d'export ne changent jamais.
 
-Pour JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` écrit plutôt dans le fichier. GIF/WebP/BMP/AVIF/JPEG XL et les RAW propriétaires nécessitent toujours un sidecar au nommage compatible. Les mots-clés et la légende sont aussi copiés dans les anciens champs IPTC. Un texte contenant des lettres hors d'Europe occidentale (cyrillique, chinois, etc.) y est écrit en UTF-8 lorsque le bloc IPTC du fichier déclare l'UTF-8 ou ne contient que de l'ASCII. Lorsque le bloc contient un texte accentué plus ancien, ce mot-clé ou cette légende reste uniquement dans XMP, de sorte que ni l'ancien texte ni le nouveau ne sont abîmés.
+Pour JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` écrit plutôt dans le fichier. GIF/WebP/BMP/AVIF/JPEG XL et les RAW propriétaires nécessitent toujours un sidecar au nommage compatible. Les mots-clés et la légende sont aussi copiés dans les anciens champs IPTC. Un texte contenant des lettres hors d'Europe occidentale (cyrillique, chinois, etc.) y est écrit en UTF-8 lorsque le bloc IPTC du fichier déclare l'UTF-8 ou ne contient que de l'ASCII en dehors des mots-clés et de la légende que l'export remplace. Lorsqu'un autre champ contient un texte accentué plus ancien, ce mot-clé ou cette légende reste uniquement dans XMP et la légende IPTC est vidée, de sorte que ni l'ancien texte ni le nouveau ne sont abîmés et qu'aucune ancienne légende ne contredit la nouvelle.
 
 À l'import, choisissez le nommage avec `--import-sidecars --sidecar-naming full|basename|auto` :
 
@@ -173,7 +173,7 @@ La valeur de Lightroom l'emporte pour chaque champ d'un enregistrement. L'import
 ### Règles de conflit
 
 - **Les tags et mots-clés fusionnent par défaut.** Les exports ajoutent les mots-clés Facet ; `--reconcile-keywords` retire aussi les noms obsolètes appartenant à Facet. Les imports ajoutent des tags manuels sans jamais remplacer les tags IA. Voir [Tags manuels et mots-clés XMP](#tags-manuels-et-mots-clés-xmp).
-- **Multi-utilisateurs** (`--export-sidecars --user alice` / `--import-sidecars --user alice`) : les notes vont dans les notes propres à Alice (`user_preferences`) plutôt que dans les notes globales. Les mots-clés sont toujours globaux : les tags manuels sont partagés.
+- **Multi-utilisateurs** (`--export-sidecars --user alice` / `--import-sidecars --user alice`) : les notes vont dans les notes propres à Alice (`user_preferences`) plutôt que dans les notes globales. Les mots-clés sont toujours globaux : les tags manuels sont partagés. Le sidecar est un seul fichier par photo pour tous les comptes. Un compte qui importe prend les étoiles, le libellé et la décision qu'un autre compte a exportés pour une photo qu'il n'a jamais revue lui-même, et la plus récente des deux pour une photo que les deux ont revue.
 - Les mots-clés importés sont stockés dans `photo_manual_tags`, que les filtres de tags lisent directement. `python database.py --migrate-tags` n'est pas nécessaire après `--import-sidecars`.
 
 ## Capture One

@@ -1153,11 +1153,12 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
     return [exe, "-config", config, "-q", "-m", "-overwrite_original", *tag_args, target]
 
 
-def _iptc_takes_any_text(target: str, exe: str, *, timeout: int) -> bool | None:
-    """True when the file declares UTF-8 for IPTC, None when it can be declared, else False.
+def _iptc_takes_any_text(target: str, exe: str, *, replaced: set[str], timeout: int) -> bool:
+    """Whether the file's IPTC block declares UTF-8, or can.
 
     Declaring it changes how every text already in the block is read, so it is
-    safe only while that text is plain ASCII, the same bytes either way.
+    safe only while that text is plain ASCII, the same bytes either way. The
+    fields in ``replaced`` are written anew: what they hold now does not count.
     """
     try:
         result = run_exiftool_process(
@@ -1167,10 +1168,10 @@ def _iptc_takes_any_text(target: str, exe: str, *, timeout: int) -> bool | None:
         record = _exiftool_record(result.stdout)
     except (OSError, subprocess.TimeoutExpired, RuntimeError):
         return False
-    record.pop('SourceFile', None)
     if record.get('CodedCharacterSet') == _IPTC_UTF8:
         return True
-    return None if json.dumps(record, ensure_ascii=False).isascii() else False
+    staying = [value for name, value in record.items() if name != 'SourceFile' and name not in replaced]
+    return json.dumps(staying, ensure_ascii=False).isascii()
 
 
 def _iptc_text_args(tag_args: list[str], target: str, exe: str, *, timeout: int) -> list[str]:
@@ -1178,16 +1179,24 @@ def _iptc_text_args(tag_args: list[str], target: str, exe: str, *, timeout: int)
 
     ExifTool writes IPTC as Latin unless the block declares UTF-8, and turns
     every other letter into ``?``. Such a value is written only where UTF-8 is
-    or can be declared; elsewhere it is left out of IPTC and stays in XMP.
+    or can be declared; elsewhere it stays in XMP and its IPTC field is emptied,
+    so no older value of that field contradicts XMP.
     """
     beyond = [arg for arg in tag_args
               if arg.startswith(_IPTC_ARG) and _as_iptc_latin(arg) != arg]
     if not beyond:
         return tag_args
-    declared = _iptc_takes_any_text(target, exe, timeout=timeout)
-    if declared is None:
+    replaced = {arg[len(_IPTC_ARG):].partition("=")[0] for arg in tag_args if arg.startswith(_IPTC_ARG)}
+    if _iptc_takes_any_text(target, exe, replaced=replaced, timeout=timeout):
         return [*tag_args, f"{_IPTC_ARG}CodedCharacterSet={_IPTC_UTF8}"]
-    return tag_args if declared else [arg for arg in tag_args if arg not in beyond]
+    kept: list[str] = []
+    for arg in tag_args:
+        emptied = arg.partition("=")[0] + "="
+        if arg not in beyond:
+            kept.append(arg)
+        elif emptied not in tag_args and emptied not in kept:
+            kept.append(emptied)
+    return kept
 
 
 def _remove_stale_temp(target: str, timeout: int) -> None:
@@ -1195,9 +1204,12 @@ def _remove_stale_temp(target: str, timeout: int) -> None:
 
     ExifTool refuses a target whose ``_exiftool_tmp`` file exists, so every later
     export of that photo failed. A run of ours is stopped after ``timeout``
-    seconds: an older file belongs to no running one.
+    seconds: an older file belongs to no running one. Without its target it is
+    the only copy ExifTool left and blocks nothing, so it stays.
     """
     temp = target + _EXIFTOOL_TEMP_SUFFIX
+    if not os.path.lexists(target):
+        return
     try:
         status = os.lstat(temp)
         if stat.S_ISREG(status.st_mode) and time.time() - status.st_mtime > timeout:

@@ -14,8 +14,8 @@ from PIL import Image
 
 from processing import xmp_export
 from processing.xmp_export import (
-    XmpRating, _iptc_text_args, _remove_stale_temp, _undamaged_iptc, exiftool_available, exiftool_defective_version,
-    write_metadata,
+    XmpRating, _iptc_takes_any_text, _iptc_text_args, _remove_stale_temp, _undamaged_iptc, exiftool_available,
+    exiftool_defective_version, write_metadata,
 )
 
 NAMES = ['北京湖', 'Москва', 'café']
@@ -57,23 +57,43 @@ class TestWhichTextGoesToIptc:
 
     def _args(self, monkeypatch, answer):
         asked = []
-        monkeypatch.setattr(xmp_export, '_iptc_takes_any_text', lambda *a, **k: asked.append(a) or answer)
+        monkeypatch.setattr(xmp_export, '_iptc_takes_any_text', lambda *a, **k: asked.append(k) or answer)
         return _iptc_text_args(list(self.ARGS), 'p.jpg', 'exiftool', timeout=5), asked
 
-    def test_a_block_that_declares_utf8_takes_everything(self, monkeypatch):
-        assert self._args(monkeypatch, True)[0] == self.ARGS
-
-    def test_a_block_of_plain_text_is_declared_utf8(self, monkeypatch):
-        assert self._args(monkeypatch, None)[0] == [*self.ARGS, '-IPTC:CodedCharacterSet=UTF8']
+    def test_a_block_that_takes_any_text_is_declared_utf8(self, monkeypatch):
+        args, asked = self._args(monkeypatch, True)
+        assert args == [*self.ARGS, '-IPTC:CodedCharacterSet=UTF8']
+        assert asked == [{'replaced': {'Keywords', 'Caption-Abstract'}, 'timeout': 5}]
 
     def test_a_block_with_older_latin_text_takes_only_what_latin_holds(self, monkeypatch):
         assert self._args(monkeypatch, False)[0] == [
-            '-XMP-dc:Subject=Москва', '-IPTC:Keywords=', '-IPTC:Keywords=café']
+            '-XMP-dc:Subject=Москва', '-IPTC:Keywords=', '-IPTC:Keywords=café', '-IPTC:Caption-Abstract=']
 
     def test_text_that_latin_holds_asks_nothing(self, monkeypatch):
         monkeypatch.setattr(xmp_export, '_iptc_takes_any_text', lambda *a, **k: pytest.fail('read for nothing'))
         args = ['-IPTC:Keywords=', '-IPTC:Keywords=café €', '-XMP-dc:Subject=Москва']
         assert _iptc_text_args(list(args), 'p.jpg', 'exiftool', timeout=5) == args
+
+
+class TestABlockThatCannotBeRead:
+    @pytest.mark.parametrize('answer', [
+        subprocess.CompletedProcess([], 1, '', 'no'), subprocess.CompletedProcess([], 0, '[{"Error": "x"}]', ''),
+        subprocess.CompletedProcess([], 0, 'not json', ''), subprocess.TimeoutExpired('exiftool', 5), OSError('gone')])
+    def test_it_is_never_declared_utf8(self, monkeypatch, answer):
+        def run(*args, **kwargs):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(xmp_export, 'run_exiftool_process', run)
+        monkeypatch.setattr(xmp_export, '_exiftool_config', lambda: 'config')
+        assert _iptc_takes_any_text('p.jpg', 'exiftool', replaced=set(), timeout=5) is False
+
+    def test_what_the_write_replaces_does_not_count(self, monkeypatch):
+        block = '[{"SourceFile": "Été/p.jpg", "Keywords": ["café"], "Caption-Abstract": "Été", "By-line": "Jose"}]'
+        monkeypatch.setattr(xmp_export, 'run_exiftool_process', lambda *a, **k: subprocess.CompletedProcess([], 0, block, ''))
+        monkeypatch.setattr(xmp_export, '_exiftool_config', lambda: 'config')
+        assert _iptc_takes_any_text('p.jpg', 'exiftool', replaced={'Keywords', 'Caption-Abstract'}, timeout=5) is True
+        assert _iptc_takes_any_text('p.jpg', 'exiftool', replaced={'Keywords'}, timeout=5) is False
 
 
 @needs_exiftool
@@ -98,6 +118,26 @@ class TestEmbeddedText:
         assert iptc['Keywords'] == 'café' and 'Caption-Abstract' not in iptc
         assert _read(photo, '-XMP-dc:Subject')['Subject'] == NAMES
 
+    def test_a_caption_latin_cannot_hold_takes_the_older_one_out(self, photo):
+        _set(photo, '-IPTC:By-line=José Muñoz', '-IPTC:Caption-Abstract=Old caption')
+        _embed(photo, caption='Озеро')
+        iptc = _read(photo, '-IPTC:all', '-XMP-dc:Description')
+        assert 'Caption-Abstract' not in iptc and iptc['Description'] == 'Озеро' and iptc['By-line'] == 'José Muñoz'
+
+    def test_an_accented_name_of_an_earlier_export_keeps_no_other_out(self, photo):
+        _embed(photo, tags=['café'], caption='Été à la plage')
+        _embed(photo, tags=['café', 'Москва'], caption='Озеро')
+        iptc = _read(photo, '-IPTC:all')
+        assert iptc['Keywords'] == ['café', 'Москва'] and iptc['Caption-Abstract'] == 'Озеро'
+        assert iptc['CodedCharacterSet'] == 'UTF8'
+
+    def test_a_photo_under_an_accented_folder_takes_them(self, tmp_path):
+        os.mkdir(tmp_path / 'Été')
+        path = str(tmp_path / 'Été' / 'p.jpg')
+        Image.new('RGB', (16, 16), 'red').save(path)
+        _embed(path, tags=NAMES)
+        assert _read(path, '-IPTC:Keywords')['Keywords'] == NAMES
+
     def test_a_block_that_declares_utf8_takes_them(self, photo):
         _set(photo, '-IPTC:CodedCharacterSet=UTF8', '-IPTC:By-line=José Muñoz')
         _embed(photo, tags=NAMES)
@@ -109,7 +149,7 @@ class TestEmbeddedText:
         assert _read(photo, '-IPTC:Keywords')['Keywords'] == ['???', '??????', 'café']
         _embed(photo, tags=NAMES)
         assert _read(photo, '-XMP-dc:Subject')['Subject'] == NAMES
-        assert _read(photo, '-IPTC:Keywords')['Keywords'] == 'café'
+        assert _read(photo, '-IPTC:Keywords')['Keywords'] == NAMES
 
     def test_a_second_export_changes_nothing(self, photo):
         _embed(photo, tags=NAMES)
@@ -120,6 +160,9 @@ class TestEmbeddedText:
 
 class TestLeftoverTemporaryFile:
     def _leftover(self, target, age):
+        if not os.path.exists(target):
+            with open(target, 'wb') as handle:
+                handle.write(b'the file')
         temp = target + '_exiftool_tmp'
         with open(temp, 'wb') as handle:
             handle.write(b'half a file')
@@ -137,12 +180,22 @@ class TestLeftoverTemporaryFile:
         _remove_stale_temp(str(tmp_path / 'p.jpg'), 60)
         assert os.path.exists(temp)
 
+    def test_the_only_copy_exiftool_left_stays(self, tmp_path):
+        temp = self._leftover(str(tmp_path / 'p.jpg.xmp'), 3600)
+        os.remove(tmp_path / 'p.jpg.xmp')
+        _remove_stale_temp(str(tmp_path / 'p.jpg.xmp'), 60)
+        assert os.path.exists(temp)
+
     def test_a_folder_or_a_link_of_that_name_stays(self, tmp_path):
         os.mkdir(tmp_path / 'a.jpg_exiftool_tmp')
-        os.symlink(tmp_path / 'kept', tmp_path / 'b.jpg_exiftool_tmp')
+        old = self._leftover(str(tmp_path / 'kept'), 3600)
+        os.symlink(old, tmp_path / 'b.jpg_exiftool_tmp')
+        for name in ('a.jpg', 'b.jpg'):
+            (tmp_path / name).write_bytes(b'the file')
         for name in ('a.jpg', 'b.jpg', 'none.jpg'):
             _remove_stale_temp(str(tmp_path / name), 0)
         assert os.path.isdir(tmp_path / 'a.jpg_exiftool_tmp') and os.path.islink(tmp_path / 'b.jpg_exiftool_tmp')
+        assert os.path.exists(old)
 
     @needs_exiftool
     @pytest.mark.parametrize('embed', [False, True])
