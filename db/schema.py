@@ -648,6 +648,20 @@ PHOTO_MANUAL_TAGS_INDEXES = [
     ('idx_photo_manual_tags_tag', 'photo_manual_tags', 'tag'),
 ]
 
+# Album tags: manual tags the user marked as organisation (event, part of an
+# event, photographer) rather than content. One row per tag, library-wide: the
+# kind belongs to the tag, not to one photo's copy of it. The photo rows stay in
+# photo_manual_tags, so the tag filter, export and sidecars are unchanged. The
+# registry says where a tag is shown (the album's Set and Photographer filters and
+# the tag picker's album group, not the photo page's tags), and it gates the
+# album_tags gallery parameter, the facets and the tag dropdown: only a tag listed
+# here is matched or counted by the first two and left out of the third.
+ALBUM_TAGS_COLUMNS = [
+    ('tag', 'TEXT PRIMARY KEY'),
+    ('created_by', 'TEXT'),
+    ('created_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
 # User-marked objects: a labelled box on a photo (e.g. "cake"), for search and for
 # assistants to know which region is meant. Never a face: nothing in face detection,
 # clustering or persons reads this table. Box corners are normalised to the upright
@@ -1322,6 +1336,7 @@ _MIGRATED_TABLES = [
     ('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS),
     ('photo_tags', PHOTO_TAGS_COLUMNS),
     ('photo_manual_tags', PHOTO_MANUAL_TAGS_COLUMNS),
+    ('album_tags', ALBUM_TAGS_COLUMNS),
     ('photo_objects', PHOTO_OBJECTS_COLUMNS),
     ('photo_annotations', PHOTO_ANNOTATIONS_COLUMNS),
     ('photo_ai_edits', PHOTO_AI_EDITS_COLUMNS),
@@ -1590,6 +1605,9 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             PHOTO_MANUAL_TAGS_COLUMNS,
             constraints=['PRIMARY KEY (photo_path, tag)']
         ))
+        # Create album_tags (which manual tags are organisation, not content)
+        conn.execute(_build_create_table_sql('album_tags', ALBUM_TAGS_COLUMNS))
+
         from db.keyword_hierarchy import create_keyword_hierarchy_schema
         create_keyword_hierarchy_schema(conn)
 

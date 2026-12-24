@@ -70,6 +70,9 @@ describe('GalleryFilterSidebarComponent', () => {
       cameras: signal([]),
       lenses: signal([]),
       tags: signal([]),
+      albumTags: signal<{ value: string; count: number }[]>([]),
+      selectedTagIsAlbumTag: signal(false),
+      tagsRevision: signal(0),
       persons: signal([]),
       types: signal([]), patterns: signal([]), colorTemps: signal([]), hueBuckets: signal([]),
       compositionPatterns: signal([]),
@@ -122,6 +125,20 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(component.patternOptions()).toEqual([{ value: 'cross', count: null }]);
       expect(component.colorTempOptions()).toEqual([{ value: 'warm', count: null }]);
       expect(component.hueOptions()).toEqual([{ value: 'red', count: null }]);
+    });
+
+    it('keeps a chosen album tag in its own group, not in the content tags too', () => {
+      const store = (component as any).store;
+      store.shownTags.set([{ value: 'beach', count: 3 }]);
+      store.shownAlbumTags.set([{ value: 'club/fair', count: 2 }]);
+      store.selectedTagIsAlbumTag.set(true);
+      select({ path_prefix: '/trip/', tag: 'club/fair' });
+      expect(component.albumTagOptions()).toEqual([{ value: 'club/fair', count: 2 }]);
+      expect(component.tagOptions()).toEqual([{ value: 'beach', count: 3 }]);
+
+      select({ tag: 'club/picnic' });
+      expect(component.albumTagOptions()).toEqual([{ value: 'club/fair', count: 2 }, { value: 'club/picnic', count: null }]);
+      expect(component.tagOptions()).toEqual([{ value: 'beach', count: 3 }]);
     });
 
     it('adds nothing to the lists without a folder', () => {
@@ -1682,6 +1699,63 @@ describe('GalleryFilterSidebarComponent', () => {
       expect(hint.textContent).toContain(edition ? 'gallery.faces_need_names_hint' : 'gallery.faces_need_names_readonly_hint');
       const input = fixture.nativeElement.querySelector('input[aria-describedby="face-naming-hint"]');
       expect(input).toBeTruthy();
+    });
+
+    describe('Tag filter', () => {
+      const store = () => TestBed.inject(GalleryStore) as unknown as Record<string, WritableSignal<unknown>>;
+      const tagField = () => (Array.from(fixture.nativeElement.querySelectorAll('mat-form-field')) as HTMLElement[])
+        .find(field => ['gallery.tag', 'album_tags.label'].includes(field.querySelector('mat-label')?.textContent?.trim() ?? ''));
+      const texts = (root: ParentNode) => Array.from(root.querySelectorAll('mat-option')).map(o => o.textContent!.replace(/\s+/g, ' ').trim());
+      const openTags = () => {
+        const select = fixture.debugElement.queryAll(By.directive(MatSelect))
+          .find(debug => tagField()!.contains(debug.nativeElement))!.injector.get(MatSelect);
+        select.open();
+        fixture.detectChanges();
+        return { select, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
+      };
+
+      it('lists album tags and content tags in a group each, in the order the arrow keys follow', () => {
+        store()['albumTags'].set([{ value: 'club/fair', count: 9 }, { value: 'photographer[lee]', count: 4 }]);
+        store()['tags'].set([{ value: 'beach', count: 3 }]);
+        showTab('find');
+        expect(tagField()!.querySelector('mat-label')!.textContent).toContain('gallery.tag');
+        const { select, overlay } = openTags();
+        expect(texts(overlay.querySelector('[data-testid="album-tag-group"]')!)).toEqual(['club/fair (9)', 'photographer[lee] (4)']);
+        expect(texts(overlay.querySelector('[data-testid="content-tag-group"]')!)).toEqual(['beach (3)']);
+        expect(texts(overlay)).toEqual(['gallery.all', 'club/fair (9)', 'photographer[lee] (4)', 'beach (3)']);
+        expect(select.options.map(o => o.value)).toEqual(['', 'club/fair', 'photographer[lee]', 'beach']);
+        overlay.querySelectorAll<HTMLElement>('mat-option')[2].click();
+        expect(mockStore['updateFilter']).toHaveBeenLastCalledWith('tag', 'photographer[lee]');
+      });
+
+      it('stays a plain list without album tags, and stays there with album tags only', () => {
+        store()['tags'].set([{ value: 'beach', count: 3 }]);
+        showTab('find');
+        const { select, overlay } = openTags();
+        expect(overlay.querySelector('mat-optgroup')).toBeNull();
+        expect(texts(overlay)).toEqual(['gallery.all', 'beach (3)']);
+        expect(select.options.map(o => o.value)).toEqual(['', 'beach']);
+        select.close();
+
+        store()['tags'].set([]);
+        fixture.detectChanges();
+        expect(tagField()).toBeUndefined();
+        store()['albumTags'].set([{ value: 'club/fair', count: 9 }]);
+        fixture.detectChanges();
+        expect(texts(openTags().overlay)).toEqual(['gallery.all', 'club/fair (9)']);
+      });
+
+      it('names the field after a chosen album tag', async () => {
+        store()['albumTags'].set([{ value: 'club/fair', count: 9 }]);
+        store()['selectedTagIsAlbumTag'].set(true);
+        TestBed.inject(GalleryStore).filters.update(filters => ({ ...filters, tag: 'club/fair' }));
+        showTab('find');
+        expect(tagField()!.querySelector('mat-label')!.textContent).toContain('album_tags.label');
+        // The select shows its first value one microtask after it is built.
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(tagField()!.querySelector('.mat-mdc-select-value')!.textContent).toContain('club/fair');
+      });
     });
 
     it('closes its select overlay when the gallery parks', () => {

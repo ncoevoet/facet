@@ -482,13 +482,14 @@ export class GallerySelectionActions {
       const selected = new Set(paths);
       const repaired = new WeakSet<ManualTagsDialogResult>();
       const repair = async (result: ManualTagsDialogResult): Promise<void> => {
-        if (this.auth.identity() !== owner || repaired.has(result) || !result.confirmedCount && !result.uncertain) return;
+        if (this.auth.identity() !== owner || repaired.has(result) || !result.confirmedCount && !result.albumTagChanged && !result.uncertain) return;
         repaired.add(result);
         // Tag/text membership may gain offscreen rows. The store retains parked
         // repair debt and respects the currently authorized view without selection reset.
         const filters = this.store.filters();
         const membershipMayChange = this.store.pinnedPaths() === null
-          && (viewScoped || !!filters.tag || !!filters.tag_groups || !!filters.search || !!this.store.currentAlbum()?.is_smart);
+          && (viewScoped || result.albumTagChanged || !!filters.album_set || !!filters.photographer || !!filters.tag || !!filters.tag_groups || !!filters.search || !!this.store.currentAlbum()?.is_smart);
+        void this.store.reloadTagOptions();
         await this.store.refreshPaths(membershipMayChange ? null : paths);
       };
       const data: ManualTagsDialogData = {
@@ -496,6 +497,7 @@ export class GallerySelectionActions {
         fromWholeView: viewScoped,
         count: paths.length,
         observation: observeManualTags(this.store.photos().filter(photo => selected.has(photo.path))),
+        albumTags: this.store.albumTags().map(tag => tag.value),
         onSettled: result => { void repair(result); },
       };
       const loadedAction = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
@@ -508,11 +510,13 @@ export class GallerySelectionActions {
       const written = await firstValueFrom(ref.afterClosed());
       // An accepted operation can finish after navigation parked this gallery.
       // Queue its repair debt for the same principal; never restore old selection.
-      if (!written || this.auth.identity() !== owner || !written.confirmedCount && !written.uncertain) return;
-      this.journal.record('tags', paths, { ...written, count: written.confirmedCount });
+      if (!written || this.auth.identity() !== owner || !written.confirmedCount && !written.albumTagChanged && !written.uncertain) return;
+      if (written.action !== 'mark') this.journal.record('tags', paths, { ...written, count: written.confirmedCount });
       // Tags are not undoable, so the toast carries no Undo action.
       if (written.confirmedCount) {
         this.snackBar.open(this.i18n.t(written.confirmedCount === 1 ? I18N.manual_tags.batch.applied : I18N.manual_tags.batch.applied_plural, { count: written.confirmedCount }), '', { duration: 3000 });
+      } else if (written.albumTagChanged) {
+        this.snackBar.open(this.i18n.t(I18N.album_tags.mark_updated), '', { duration: 3000 });
       }
       await repair(written);
     } finally { liveness.dispose(); }

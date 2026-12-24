@@ -3667,6 +3667,20 @@
     "error": "Could not update the tag. Check it and try again.",
     "already_present": "This tag is already on the photo."
   },
+  "album_tags": {
+    "group": "Album tags",
+    "content_group": "Content tags",
+    "label": "Album tag",
+    "set_label": "Set",
+    "photographer_label": "Photographer",
+    "mark_hint": "Used to organise albums (event, part, photographer). Applies to this tag on every photo and keeps it off the photo page.",
+    "mark_preview": "“{tag}” becomes an album tag on every photo that carries it.",
+    "unmark_preview": "“{tag}” stops being an album tag and shows as a normal tag again.",
+    "mark_only": "Change only the mark",
+    "mark_updated": "Album tag mark updated",
+    "ai_name": "This name is also an automatic tag that says what photos show, so it cannot be an album tag. Nothing was changed. Choose another name.",
+    "added": "Added as an album tag. Album tags are not listed here."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Scoring category",

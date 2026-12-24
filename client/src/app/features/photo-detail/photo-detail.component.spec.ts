@@ -3525,6 +3525,31 @@ describe('PhotoDetailComponent', () => {
       expect(stored().manual_tags).toEqual(['alpha', 'trip']);
     });
 
+    it('addManualTag says where an album tag went instead of listing it', async () => {
+      mockApi.put.mockReturnValue(of({ success: true, tag: 'club/fair', skipped_existing: false, album_tag: true }));
+      seed();
+      const open = vi.spyOn(component.snackBar, 'open');
+
+      await component.addManualTag(base, 'club/fair');
+
+      expect(component.photo().manual_tags).toEqual(['trip']);
+      expect(open).toHaveBeenCalledWith('album_tags.added', '', { duration: 4000 });
+    });
+
+    it('addManualTag puts an album tag on the gallery row, where Edit tags reads it', async () => {
+      mockApi.put.mockReturnValue(of({ success: true, tag: 'club/fair', skipped_existing: false, album_tag: true }));
+      seed();
+      component.store.photos.set([{ ...base, album_tags: ['photographer[lee]'] }]);
+      const reload = vi.spyOn(component.store, 'reloadTagOptions').mockResolvedValue(undefined);
+
+      await component.addManualTag(base, 'club/fair');
+      await component.addManualTag(base, 'club/fair');
+
+      expect(stored().album_tags).toEqual(['club/fair', 'photographer[lee]']);
+      expect(reload).toHaveBeenCalledTimes(2);
+      expect(stored().manual_tags).toEqual(['trip']);
+    });
+
     it('addManualTag adds no chip when the server reports the tag already present as a manual tag', async () => {
       mockApi.put.mockReturnValue(of({ success: true, tag: 'trip', skipped_existing: true }));
       seed();

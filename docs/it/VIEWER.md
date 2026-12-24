@@ -522,6 +522,18 @@ I tag manuali sono tag che digiti tu, conservati accanto ai tag IA. Sono memoriz
 - **Tag importati.** `--import-sidecars` memorizza come tag manuali con origine `xmp` le parole chiave sconosciute dei sidecar (non tag IA, non nomi di persone).
 - **Legati al percorso del file.** Spostare o rinominare un file ne fa perdere i tag manuali.
 
+#### Tag album
+
+Un tag manuale può dire **che cosa mostra la foto** (`barca`, `tramonto`) oppure **come sono organizzate le tue foto**: l'evento, una sua parte, chi l'ha scattata (`club/fiera/apertura`, `photographer[lee]`). Contrassegna il secondo tipo come **tag album** e Facet lo propone dove cerchi le foto, invece di elencarlo insieme al contenuto della foto.
+
+- **Contrassegnare.** Seleziona le foto, apri **Modifica tag**, digita il tag, spunta **Tag album** e scegli **Aggiungi**; l'anteprima dice che cosa cambierà. **Cambia solo il contrassegno** contrassegna un tag o toglie il contrassegno senza aggiungerlo alle foto selezionate: per annullare un contrassegno, digita il tag, togli la spunta e scegli questa opzione. Il contrassegno appartiene al tag, non alla foto: vale per l'intera libreria e per tutti gli utenti. Un nome che è anche un tag IA non può essere contrassegnato. Il filtro dei tag, la ricerca, i sidecar e le esportazioni trattano un tag album come qualsiasi tag manuale.
+- **Pagina della foto.** L'elenco dei tag della foto, le schede della galleria e i tooltip non mostrano i tag album. **Modifica tag** continua a elencarli e a rimuoverli.
+- **Parte e Fotografo.** All'interno di un album, il pannello **Contenuto** della barra laterale offre altri due elenchi, costruiti dai tag album presenti sulle sue foto. **Parte** contiene l'ultimo livello di ogni tag, per esempio *apertura (100)*, *stand (400)*, *concerto (500)*. **Fotografo** contiene i nomi scritti come `photographer[<nome>]`. I due si combinano: *apertura* e *lee* mostra le foto dell'apertura scattate da lee. I conteggi seguono gli altri filtri, ma non la scelta fatta nell'altro di questi due elenchi. Un elenco con una sola voce non viene mostrato, a meno che non stia filtrando. Gli elenchi non vengono mostrati durante una ricerca semantica.
+- **Non salvati.** Parte e Fotografo sono una vista interna all'album. Non vengono salvati nelle regole di un album intelligente, e un album si apre senza di essi.
+- **Elenco dei tag.** Il filtro **Tag** mostra i tag album in un gruppo a parte, così non tolgono posto agli altri tag.
+- **Nomi.** `/` separa i livelli (`gruppo/evento/parte`). Un tag che nell'album ha livelli più profondi, come l'evento stesso, non viene proposto come parte, e nemmeno un livello sotto un fotografo (`photographer[kim]/telefono`).
+- **Rinominare.** Un tag album rinominato nel gestore delle parole chiave resta un tag album. Se viene unito a un nome che esiste già, prende il tipo di quel nome.
+
 ## Panorami e bracket di esposizione
 
 I fotogrammi di un panorama sono pensati per essere uniti in un'unica immagine e quelli di un bracket per essere fusi; non sono scatti in concorrenza. Il solo rilevamento delle raffiche li raggrupperebbe e ne nasconderebbe tutti tranne uno, quindi Facet rileva queste serie separatamente.

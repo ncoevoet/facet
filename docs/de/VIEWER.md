@@ -523,6 +523,18 @@ Manuelle Tags sind Tags, die Sie selbst eingeben und die neben den KI-Tags stehe
 - **Importierte Tags.** `--import-sidecars` speichert unbekannte Sidecar-Stichwörter (keine KI-Tags, keine Personennamen) als manuelle Tags mit der Quelle `xmp`.
 - **An den Dateipfad gebunden.** Eine verschobene oder umbenannte Datei verliert ihre manuellen Tags.
 
+#### Album-Tags
+
+Ein manuelles Tag kann sagen, **was das Foto zeigt** (`boot`, `sonnenuntergang`), oder **wie Ihre Fotos geordnet sind**: das Ereignis, ein Teil davon, wer es aufgenommen hat (`verein/messe/eröffnung`, `photographer[lee]`). Markieren Sie die zweite Art als **Album-Tag**, dann bietet Facet sie dort an, wo Sie nach Fotos suchen, statt sie beim Inhalt des Fotos aufzulisten.
+
+- **Markieren.** Wählen Sie Fotos aus, öffnen Sie **Schlagwörter bearbeiten**, geben Sie das Tag ein, setzen Sie den Haken bei **Album-Tag** und wählen Sie **Hinzufügen**; die Vorschau zeigt, was sich ändert. **Nur die Markierung ändern** markiert ein Tag oder hebt die Markierung auf, ohne es den ausgewählten Fotos hinzuzufügen: Um eine Markierung aufzuheben, geben Sie das Tag ein, entfernen den Haken und wählen diese Option. Die Markierung gehört zum Tag, nicht zum Foto: Sie gilt für die gesamte Bibliothek und für alle Benutzer. Ein Name, der auch ein KI-Tag ist, kann nicht markiert werden. Der Tag-Filter, die Suche, Sidecars und Exporte behandeln ein Album-Tag wie jedes andere manuelle Tag.
+- **Fotoseite.** Die Tag-Liste des Fotos, die Galeriekarten und die Foto-Tooltips lassen Album-Tags weg. **Schlagwörter bearbeiten** listet sie weiterhin auf und entfernt sie.
+- **Teil und Fotograf.** Innerhalb eines Albums bietet der Bereich **Inhalt** der Seitenleiste zwei weitere Listen, gebildet aus den Album-Tags, die die Fotos des Albums tragen. **Teil** enthält die letzte Ebene jedes Tags, zum Beispiel *eröffnung (100)*, *stände (400)*, *konzert (500)*. **Fotograf** enthält die Namen, die als `photographer[<name>]` geschrieben sind. Beide lassen sich kombinieren: *eröffnung* und *lee* zeigt die Fotos, die lee bei der Eröffnung aufgenommen hat. Die Anzahlen folgen den anderen Filtern, nicht aber der Auswahl in der jeweils anderen dieser beiden Listen. Eine Liste mit nur einem Eintrag wird nicht angezeigt, außer sie filtert gerade. Während einer semantischen Suche werden die Listen nicht angezeigt.
+- **Nicht gespeichert.** Teil und Fotograf sind eine Ansicht innerhalb des Albums. Sie werden nicht in den Regeln eines intelligenten Albums gespeichert, und beim Öffnen eines Albums sind sie nicht gesetzt.
+- **Tag-Liste.** Der Filter **Tag** zeigt Album-Tags in einer eigenen Gruppe, damit sie den anderen Tags keine Plätze wegnehmen.
+- **Benennung.** `/` trennt Ebenen (`gruppe/ereignis/teil`). Ein Tag, das im Album tiefere Ebenen hat, etwa das Ereignis selbst, wird nicht als Teil angeboten, ebenso wenig eine Ebene unter einem Fotografen (`photographer[kim]/handy`).
+- **Umbenennen.** Ein Album-Tag, das in der Schlagwortverwaltung umbenannt wird, bleibt ein Album-Tag. Wird es in einen bereits vorhandenen Namen zusammengeführt, übernimmt es dessen Art.
+
 ## Panoramen und Belichtungsreihen
 
 Die Aufnahmen eines Panoramas sollen zusammengefügt und die einer Belichtungsreihe verschmolzen werden; sie sind keine konkurrierenden Versionen. Allein die Serienbild-Erkennung würde sie gruppieren und alle bis auf eine ausblenden, daher erkennt Facet diese Sets getrennt.

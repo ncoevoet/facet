@@ -67,6 +67,10 @@ export interface GalleryFilters {
   tag: string;
   tag_groups: string;
   keyword_branch: string;
+  /** An album's set (`club/fair/opening`): a view inside the album, never saved into it. */
+  album_set: string;
+  /** An album's photographer (`photographer[lee]`): a view inside the album, never saved into it. */
+  photographer: string;
   score_presence: string;
   person_id: string;
   person_match: 'all' | 'any';
@@ -294,9 +298,12 @@ export function seededSearchThreshold(searchThresholdDefault: number | null | un
     : '';
 }
 
+/** The filters that only exist inside an album: they never leave it, and no album stores them. */
+export const ALBUM_VIEW_KEYS = ['album_set', 'photographer'] as const;
+
 /** Keys excluded when building smart album filter JSON (display-only, ephemeral, or handled separately). */
-export const SMART_ALBUM_EXCLUDE_KEYS = new Set([
-  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id',
+export const SMART_ALBUM_EXCLUDE_KEYS = new Set<string>([
+  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id', ...ALBUM_VIEW_KEYS,
   'similar_to', 'similarity_mode', 'min_similarity',
   'hide_details', 'tooltip_mode', 'panel_activation', 'tile_fit', 'hide_blinks', 'hide_bursts',
   'hide_duplicates', 'hide_brackets', 'hide_panoramas', 'hide_rejected',
@@ -328,7 +335,8 @@ export function applySavedAlbumFilters(current: GalleryFilters, savedJson: strin
   if (saved.score_presence !== undefined && !parseScorePresence(saved.score_presence)) throw new Error('Invalid measurement policies');
   if (saved.keyword_branch !== undefined && (typeof saved.keyword_branch !== 'string'
     || (saved.keyword_branch !== '' && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(saved.keyword_branch)))) throw new Error('Invalid keyword branch identity');
-  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved), album_id: albumId };
+  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved),
+    ...Object.fromEntries(ALBUM_VIEW_KEYS.map(key => [key, ''])), album_id: albumId };
 }
 
 /** The store's mutual-exclusion rule: "hide rejected" and "favourites only" cannot both hold, so
@@ -396,7 +404,7 @@ export function setScopePatch(
 
 /** Common string-typed filter keys shared across URL sync, API params, and filter counting. */
 export const RANGE_AND_SELECT_KEYS: (keyof GalleryFilters)[] = [
-  'type', 'camera', 'lens', 'tag', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
+  'type', 'camera', 'lens', 'tag', 'album_set', 'photographer', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
   'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status', 'file_state',
   'min_score', 'max_score', 'min_aesthetic', 'max_aesthetic',
   'min_quality_score', 'max_quality_score', 'min_topiq', 'max_topiq',
@@ -437,6 +445,8 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   tag: '',
   tag_groups: '',
   keyword_branch: '',
+  album_set: '',
+  photographer: '',
   score_presence: '',
   person_id: '',
   person_match: 'all',
@@ -849,6 +859,12 @@ export function buildApiParams(
     if (f.search_threshold && f.search_threshold !== seededSearchThreshold(searchThresholdDefault))
       params['semantic_threshold'] = +f.search_threshold / 100;
   }
+
+  // The album's Set and Photographer pull-downs narrow together: the server's
+  // `album_tags` requires every one (`require_tags` would match any).
+  for (const key of ALBUM_VIEW_KEYS) delete params[key];
+  const albumTags = ALBUM_VIEW_KEYS.map(key => f[key]).filter(Boolean);
+  if (albumTags.length) params['album_tags'] = albumTags.join(',');
 
   // Smart albums apply their filters directly — don't send album_id
   // (server would do an empty album_photos JOIN otherwise).

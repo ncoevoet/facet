@@ -3682,6 +3682,20 @@ export interface I18nKeys {
     readonly error: "manual_tags.error";
     readonly already_present: "manual_tags.already_present";
   };
+  readonly album_tags: {
+    readonly group: "album_tags.group";
+    readonly content_group: "album_tags.content_group";
+    readonly label: "album_tags.label";
+    readonly set_label: "album_tags.set_label";
+    readonly photographer_label: "album_tags.photographer_label";
+    readonly mark_hint: "album_tags.mark_hint";
+    readonly mark_preview: "album_tags.mark_preview";
+    readonly unmark_preview: "album_tags.unmark_preview";
+    readonly mark_only: "album_tags.mark_only";
+    readonly mark_updated: "album_tags.mark_updated";
+    readonly ai_name: "album_tags.ai_name";
+    readonly added: "album_tags.added";
+  };
   readonly photo: {
     readonly category_override: {
       readonly menu_tooltip: "photo.category_override.menu_tooltip";
@@ -7808,6 +7822,18 @@ captured_view_scope
 applied
 applied_plural
 empty_state}}
+album_tags{group
+content_group
+label
+set_label
+photographer_label
+mark_hint
+mark_preview
+unmark_preview
+mark_only
+mark_updated
+ai_name
+added}
 photo{category_override{menu_tooltip
 set_action
 clear_action

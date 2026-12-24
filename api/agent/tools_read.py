@@ -21,7 +21,7 @@ from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
     CATEGORY_NAMES, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber,
-    FilterTrue, FilterValue, RowId, SortColumn, OPTIONAL_TAB_ID, configured_type, hidden_tools, known_type, over_mcp, person_ids,
+    FilterTrue, FilterValue, RowId, SortColumn, OPTIONAL_TAB_ID, album_tag_rows, configured_type, hidden_tools, known_type, over_mcp, person_ids,
     refuse_reversed_dates, register_tool,
     unavailable_tools,
 )
@@ -128,8 +128,8 @@ DERIVED_FIELDS = tuple(camera_dates.EMPTY)
 # Row keys are accepted as no-ops so an agent that lists them is not refused.
 ACCEPTED_FIELDS = (*PHOTO_FIELDS, *DERIVED_FIELDS, *COMPACT_KEYS, *TRIMMED_KEYS)
 MetricField: Any = operator.getitem(Literal, ACCEPTED_FIELDS)
-SHOW_DESCRIPTION = ("true (default): after a successful first-page search, the same query is applied to "
-                    "the user's open Facet tab. false only for intermediate probes and counts.")
+SHOW_DESCRIPTION = ("true (default) applies the same query to the user's open Facet tab; false only for "
+                    "intermediate probes and counts.")
 SHOW_LIST_DESCRIPTION = ("false (default): true opens the page in the user's open Facet tab with exactly this "
                          "query (an empty query clears the page's search). Pass true when the user asks to see the list.")
 READ_SELECTION_RULE = ('Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of {what}, to use exactly what '
@@ -138,9 +138,9 @@ SelectionTarget = Optional[Literal["selection"]]
 FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any photo column except the image data). "
                       "Rows already carry camera, lens, aperture, shutter, ISO, focal length and "
                       "is_monochrome, so ask only for what is missing. date_taken is the effective capture "
-                      "time (hand-corrected when date_manually_set is 1); date_taken_camera is the camera's own "
-                      "time; time_correction is the correction as text such as +3m or -9h41m and time_correction_seconds the same "
-                      "in seconds. All are local walltimes with the zone unknown.")
+                      "time (hand-corrected when date_manually_set is 1), date_taken_camera the camera's own; "
+                      "time_correction is the correction as text (+3m, -9h41m), time_correction_seconds in "
+                      "seconds. All are local walltimes, zone unknown.")
 # Built by subscripting at runtime: pydantic reads the enum from it, and mypy never has to
 # accept a variable inside a type expression.
 FIELDS_ANNOTATION: Any = operator.getitem(Annotated, (
@@ -150,9 +150,9 @@ SHOW_RULE = over_mcp(
     "never ask whether to open or show it, and report `shown_in_tab` (applied, or the reason "
     "it was not). The last shown search is what the user sees; use show=false only for "
     "intermediate probes, counts, or a search that feeds `expected_count` of a write tool. "
-    "Showing replaces the tab's filters, leaves /culling only when the user has no unconfirmed "
-    "decisions there (otherwise it is refused: reason `unsaved_decisions`) and /photo, and resets a view-scope "
-    "selection; on /compare it is refused (reason `comparison_open`) and while a dialog, bottom sheet or slideshow is open (reason `modal_open`). A page after the first and "
+    "Showing replaces the tab's filters, leaves /photo and /culling and resets a view-scope selection. It is "
+    "refused with unconfirmed decisions on /culling (`unsaved_decisions`), on /compare (`comparison_open`) and "
+    "while a dialog, bottom sheet or slideshow is open (`modal_open`). A page after the first and "
     "an empty result are not shown.",
     "The call shows nothing in the tab: when the user should see the photos, pass their paths to `ui_show_photos`.")
 
@@ -560,7 +560,14 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                 timeout=settings["call_timeout_s"])
             if not upstream["ok"]:
                 return upstream
-            data, truncated = _trim_options(upstream["data"], needle)
+            data = upstream["data"]
+            if kind == "tags":
+                # The tags route leaves album tags out, but the `tag` filter takes them.
+                album = await client.call(grant, "album_tags", timeout=settings["call_timeout_s"])
+                if not album["ok"]:
+                    return album
+                data = {**(data or {}), "album_tags": album_tag_rows(album["data"], needle)}
+            data, truncated = _trim_options(data, needle)
             return ok(data, **({"truncated": True} if truncated or upstream.get("truncated") else {}))
         return await run_tool(ctx, "filter_options", handler)
 
@@ -802,7 +809,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         "says when this photo cannot be compared at all. " + SHOW_RULE)
     add(filter_options, "filter_options",
         "List the vocabulary a filter accepts (cameras, lenses, tags, persons, patterns, "
-        "categories, narrative_moments, junk_kinds, metric_ranges). `query` narrows the "
+        "categories, narrative_moments, junk_kinds, metric_ranges). kind='tags' also lists `album_tags`, "
+        "the tags that say how photos are organised (event, part, photographer); the `tag` filter takes both. "
+        "`query` narrows the "
         "listed vocabulary to entries containing it, applied upstream where the route "
         "serves one (every kind except junk_kinds and metric_ranges). With `query`, "
         "`truncated` is true when more visible cameras, lenses, tags or persons match than the "

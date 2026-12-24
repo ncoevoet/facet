@@ -18,6 +18,8 @@ class ManualTagResponse(BaseModel):
     success: bool
     tag: str
     skipped_existing: bool = False
+    # The tag is an album tag (``album_tags``), so photo payloads list it there and not in ``manual_tags``.
+    album_tag: bool = False
 
 
 class ManualTagDeleteResponse(BaseModel):
