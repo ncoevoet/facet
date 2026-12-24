@@ -165,6 +165,76 @@ def test_a_burst_with_duplicates_shows_one_frame_however_often_the_passes_run(co
     assert take_writes(conn) == []
 
 
+def _cull(conn, keep, reject, accounts):
+    """Confirm one burst in Culling. Without user accounts the decision is in ``photos``."""
+    from api.routers.burst_culling import _mark_burst_reviewed
+
+    _mark_burst_reviewed(conn, keep, reject)
+    marks = [(int(path in keep), int(path in reject), path) for path in (*keep, *reject)]
+    if accounts:
+        conn.executemany("INSERT INTO user_preferences (user_id, is_kept, is_rejected, photo_path) "
+                         "VALUES ('alice', ?, ?, ?)", marks)
+    else:
+        conn.executemany('UPDATE photos SET is_kept = ?, is_rejected = ? WHERE path = ?', marks)
+    conn.commit()
+
+
+_SERIES = [('a', 0, 7, 6000), ('b', 0x3ff, 6, 6000), ('c', 0xffc00, 5, 6000)]
+
+
+@pytest.mark.parametrize('accounts', [False, True], ids=['one user', 'accounts'], indirect=True)
+@pytest.mark.parametrize('order', ['burst first', 'duplicates first'])
+@pytest.mark.parametrize('frames, keep', [
+    pytest.param(_SERIES, ['b'], id='not the best frame'),
+    pytest.param(_SERIES, ['b', 'c'], id='two frames'),
+    pytest.param([('best', 0, 7, 6000), ('copy', 1, 6, 6000)], ['copy'], id='a copy of the best frame'),
+    pytest.param([('best', 0, 7, 6000), ('small', 1, 6, 1500)], ['small'], id='a small copy of the best frame'),
+])
+def test_the_photos_kept_in_culling_stay_visible_however_often_the_passes_run(
+        conn, quiet_plugins, order, accounts, frames, keep):
+    from processing.scorer import process_bursts
+    from utils.duplicate import detect_duplicates
+
+    for name, phash, aggregate, width in frames:
+        _photo(conn, f'/lib/{name}.jpg', phash=f'{phash:016x}', aggregate=aggregate,
+               image_width=width, image_height=width * 2 // 3)
+    conn.commit()
+    passes = (process_bursts, detect_duplicates) if order == 'burst first' else (detect_duplicates, process_bursts)
+    kept = {f'/lib/{name}.jpg' for name in keep}
+    process_bursts(_db_path(conn), defaults_path())
+    _cull(conn, sorted(kept), [f'/lib/{name}.jpg' for name, *_ in frames if name not in keep], accounts)
+
+    for _ in range(2):
+        for detect in passes:
+            detect(_db_path(conn), defaults_path())
+        assert _default_view(conn, HIDE_BURSTS_SQL) == kept
+        assert _default_view(conn, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL) == kept
+
+
+@pytest.mark.parametrize('kind', ['burst', 'duplicate'])
+@pytest.mark.parametrize('rejected, lead', [(['a'], 'b'), (['a', 'b'], 'c'), (['a', 'b', 'c'], 'a')])
+def test_a_rejected_photo_leads_only_a_group_that_is_rejected_as_a_whole(conn, quiet_plugins, kind, rejected, lead):
+    from processing.scorer import process_bursts
+    from utils.duplicate import detect_duplicates
+
+    for name, _phash, aggregate, width in _SERIES:
+        _photo(conn, f'/lib/{name}.jpg', phash=_PHASH, aggregate=aggregate, image_width=width,
+               image_height=width * 2 // 3, is_rejected=int(name in rejected))
+    conn.commit()
+    (process_bursts if kind == 'burst' else detect_duplicates)(_db_path(conn), defaults_path())
+    assert [path for (path,) in conn.execute(f'SELECT path FROM photos WHERE is_{kind}_lead = 1')] == [f'/lib/{lead}.jpg']
+
+
+@pytest.mark.parametrize('accounts', [False, True], ids=['one user', 'accounts'], indirect=True)
+def test_a_trashed_duplicate_lead_hands_over_to_the_copy_kept_in_culling(conn, accounts):
+    for path, aggregate, burst in (('/lib/kept.jpg', 6, 3), ('/lib/rejected.jpg', 7, 3), ('/lib/lead.jpg', 8, None)):
+        _photo(conn, path, phash=_PHASH, aggregate=aggregate, image_width=6000, image_height=4000,
+               duplicate_group_id=7, is_duplicate_lead=int(burst is None), burst_group_id=burst)
+    _cull(conn, ['/lib/kept.jpg'], ['/lib/rejected.jpg'], accounts)
+    file_state.mark_gone(conn, [('/lib/lead.jpg', FileState.TRASHED, None)])
+    assert _default_view(conn, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL) == {'/lib/kept.jpg'}
+
+
 @pytest.mark.parametrize('scope, bound, lead', [('1=1', (), '/lib/b.jpg'), ('path != ?', ('/lib/small.jpg',), '/lib/small.jpg')])
 def test_a_new_duplicate_lead_takes_its_burst_from_the_copy_it_hides(conn, scope, bound, lead):
     """The gone photo led only the duplicates: it is in no burst, so the burst still has its lead."""

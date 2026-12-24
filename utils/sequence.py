@@ -46,10 +46,10 @@ from collections.abc import Iterable, Iterator, Set
 from datetime import datetime
 from itertools import chain, groupby
 
-from db.connection import apply_pragmas
+from db.connection import accounts_in_use, apply_pragmas
 from db.sequence_overrides import get_sequence_overrides
 from utils.date_utils import parse_date
-from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_burst_lead
+from utils.selection import lead_columns_sql, pick_burst_lead
 
 logger = logging.getLogger("facet.sequence")
 
@@ -356,7 +356,7 @@ def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: boo
             columns = 'burst_group_id, path'
             order = 'ABS(COALESCE(sequence_ev_offset, 0)), path'
         else:
-            columns = f'burst_group_id, path, {LEAD_SCORE_COLUMNS_SQL}'
+            columns = f'burst_group_id, path, {lead_columns_sql(accounts_in_use())}'
             order = 'date_taken, path'
         members = conn.execute(
             f"SELECT {columns} FROM photos WHERE burst_group_id IN ({marks}) "

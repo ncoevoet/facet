@@ -236,12 +236,14 @@ def _repick_group_leads(conn, pick, group_col, lead_col, groups, removed, extra_
     """Hand each group's gone lead over to a survivor: ``preferred[group]`` when it
     survives, which then becomes the group's only lead, else the one ``pick`` chooses
     unless a survivor already leads. Returns the new leads."""
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL
+    from db.connection import accounts_in_use
+    from utils.selection import lead_columns_sql
 
+    columns = lead_columns_sql(accounts_in_use())
     new_leads = []
     for group, dead_paths in groups.items():
         cur = conn.execute(
-            f"SELECT path, {lead_col}, image_width, image_height, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
+            f"SELECT path, {lead_col}, image_width, image_height, {columns} FROM photos "
             f"WHERE {group_col} = ? {extra_sql} AND {visibility_sql} AND {on_disk_sql(correlated=True)}",
             (group, *visibility_params),
         )

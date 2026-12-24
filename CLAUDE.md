@@ -568,6 +568,14 @@ only what reading those two will NOT tell you.
   frames, burst members (similar / scene members only when grouped, best effort; scene only under
   `--cull-group-by scene`), earlier-culled and favourited / star-rated / kept photos; `--copy-keepers` copies every
   non-rejected in-scope frame with its same-stem RAW / sidecar companions, never a rejected one's.
+- **The lead of a burst or duplicate group follows what was decided about its photos.**
+  `utils/selection.py` prefers kept photos, then unrejected ones, then the score; every pass and join picks
+  through it. `decisions_sql(accounts)` says whose decisions count: with user accounts a photo that one of them
+  kept, and no rejection; without them only the marks of the photo's own row. The names come from
+  `accounts_in_use()` in a pass and `get_account_names()` in the viewer, so the marks that removed accounts left
+  behind count nowhere. A new writer of culling decisions ends with
+  `follow_decisions` (`api/db_helpers.py`), once for the whole action, as the confirms, the sweep and undo do:
+  the gallery hides rejected photos and all but the leads, so a rejected lead hides its group.
 - **Every model the viewer runs on MPS takes `api.model_cache.accelerator_lock(device)`** around
   both its load and its inference. PyTorch's MPS backend is not thread-safe and all models share the
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)

@@ -1,6 +1,7 @@
 """Tests for culling-decision label capture (comparison.comparison_manager.record_culling_pairs)
 and the comparisons.source schema migration."""
 
+import contextlib
 import sqlite3
 
 import pytest
@@ -146,6 +147,26 @@ class TestSourceColumnMigration:
 
 
 class TestCullingEndpointRecordsPairs:
+    @pytest.mark.parametrize("url, body", [
+        ("/api/burst-groups/select", {"burst_id": 992}),
+        ("/api/similar-groups/select", {"paths": ["/culldup/kept.jpg", "/culldup/best.jpg"]}),
+    ])
+    def test_the_kept_copy_shows_at_once_in_place_of_the_rejected_one(
+            self, edition_client, seed_photos_prefix, url, body):
+        import os
+        seed_photos_prefix("/culldup/", [
+            {"path": f"/culldup/{name}.jpg", "filename": f"{name}.jpg", "phash": "ffff0000ffff0000", "aggregate": score,
+             "burst_group_id": 992, "is_burst_lead": lead, "duplicate_group_id": 992, "is_duplicate_lead": lead}
+            for name, score, lead in (("kept", 6.0, 0), ("best", 7.0, 1))
+        ])
+        resp = edition_client.post(url, json={**body, "keep_paths": ["/culldup/kept.jpg"]})
+        assert resp.status_code == 200, resp.text
+
+        with contextlib.closing(sqlite3.connect(os.environ["DB_PATH"])) as conn:
+            leads = conn.execute("SELECT path, is_burst_lead, is_duplicate_lead FROM photos "
+                                 "WHERE path LIKE '/culldup/%' ORDER BY path").fetchall()
+        assert leads == [("/culldup/best.jpg", 0, 0), ("/culldup/kept.jpg", 1, 1)]
+
     def test_burst_select_creates_culling_comparisons(self, edition_client, seed_photos_prefix):
         """POST /api/burst-groups/select derives comparison rows from the decision."""
         import os

@@ -27,7 +27,7 @@ from api.config import (
     _existing_columns_cache, _existing_columns_lock,
     _photo_tags_available, _photo_tags_lock, PHOTO_TAGS_CACHE_TTL,
     _count_cache, _count_cache_lock, COUNT_CACHE_TTL,
-    is_multi_user_enabled, get_user_directories, _FULL_CONFIG, VIEWER_CONFIG,
+    get_account_names, is_multi_user_enabled, get_user_directories, _FULL_CONFIG, VIEWER_CONFIG,
     config_load_failed, server_scoring_config, invalidate_stats_cache,
 )
 from api import database as _database
@@ -42,12 +42,14 @@ from db.file_state import (
     path_on_disk_sql,
 )
 from db.schema import table_exists
+from db.stacks import visibility_chunk_size
 from db.person_centroids import recompute_person_centroid
 from db.problems import BUSY_MESSAGES
 from db.manual_tags import TAG_SEPARATOR, escape_like, normalize_manual_tag, ManualTagError
 from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
 from utils.panorama import KINDS as PANORAMA_KINDS
+from utils.selection import lead_columns_sql, pick_burst_leads, pick_duplicate_lead
 from utils.sequence import BRACKET as BRACKET_KIND
 
 logger = logging.getLogger("facet.api.db_helpers")
@@ -332,8 +334,56 @@ def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
     return added
 
 
-def commit_culling_decision(conn, user_id, added):
-    """Commit a culling confirm, then nudge the retrain with the ``added`` pairs it recorded."""
+def follow_decisions(conn, paths, user_id):
+    """Re-pick the leads of the bursts and duplicate groups of ``paths``, whose decisions were just written or undone.
+
+    The gallery hides rejected photos and all but the leads of a group: a photo kept in place of its group's lead
+    would not show before the next burst or duplicate pass. Follows the rule of those passes, with the rejections of
+    this account. Leaves alone a group led by a photo the account cannot see and one with nothing but frames of
+    brackets and panoramas. Does not commit.
+    """
+    from api.logical_culling import read_culling_labels
+
+    visibility, params = get_visibility_clause(user_id)
+    columns = lead_columns_sql(get_account_names())
+    paths = set(paths)
+    # A decision about a joined photo is one about all its files, which may be in different groups.
+    paths.update([path for (path,) in select_in_chunks(
+        conn, "SELECT o.photo_path FROM logical_asset_members m JOIN logical_asset_members o ON o.asset_id = m.asset_id "
+              "WHERE m.photo_path IN ({placeholders})", paths)])
+    # The duplicates first: ``pick_burst_leads`` reads their leads. Each in the order of its pass, because
+    # ``pick_lead`` takes the first of equal photos.
+    for group, lead, order, pick in (
+            ('duplicate_group_id', 'is_duplicate_lead', 'path', lambda photos: [pick_duplicate_lead(photos)]),
+            ('burst_group_id', 'is_burst_lead', 'date_taken IS NOT NULL, date_taken, rowid DESC', pick_burst_leads)):
+        groups = {number for (number,) in select_in_chunks(
+            conn, f"SELECT {group} FROM photos WHERE path IN ({{placeholders}}) AND {group} IS NOT NULL", paths)}
+        members = {}
+        for row in select_in_chunks(
+                conn, f"SELECT path, {group} AS number, {lead} AS was_lead, ({visibility}) AS visible, "
+                      f"{NOT_IN_KEEP_WHOLE_SET_SQL} AS on_its_own, image_width, image_height, {columns} "
+                      f"FROM photos WHERE {group} IN ({{placeholders}}) AND phash IS NOT NULL "
+                      f"AND {on_disk_sql(correlated=True)} ORDER BY {order}",
+                groups, before=params, chunk=visibility_chunk_size(len(params))):
+            members.setdefault(row['number'], []).append(dict(row))
+        labels = read_culling_labels(conn, user_id, [p['path'] for photos in members.values() for p in photos])
+        changes = []
+        for photos in members.values():
+            if not any(p['on_its_own'] for p in photos) or any(p['was_lead'] and not p['visible'] for p in photos):
+                continue
+            photos = [p for p in photos if p['visible']]
+            for p in photos:
+                p['rejected'] = labels[p['path']].rejected
+            leads = {p['path'] for p in pick(photos)} if photos else ()
+            changes += [(int(p['path'] in leads), p['path']) for p in photos if bool(p['was_lead']) != (p['path'] in leads)]
+        conn.executemany(f'UPDATE photos SET {lead} = ? WHERE path = ?', changes)
+        paths.update(path for _is_lead, path in changes)
+
+
+def commit_culling_decision(conn, user_id, added, paths):
+    """Settle who leads the groups of the decided ``paths`` and commit a culling confirm, then nudge the retrain with
+    the ``added`` pairs it recorded."""
+    follow_decisions(conn, paths, user_id)
     conn.commit()
     trigger_auto_retrain(DEFAULT_DB_PATH, user_id, added, conn=conn)
 

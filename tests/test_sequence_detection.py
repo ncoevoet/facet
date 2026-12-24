@@ -1239,6 +1239,33 @@ def test_a_lapsed_bracket_is_not_led_by_a_hidden_duplicate(tmp_path):
         assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b0.jpg']
 
 
+def test_a_lapsed_bracket_is_not_led_by_a_rejected_frame(tmp_path):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'lapsed.db'
+    _seed(db, _bracket_rows())
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("UPDATE photos SET is_rejected = (path != '/b0.jpg')")
+        _promote_bracket_leads(conn, {1})
+        assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b0.jpg']
+
+
+@pytest.mark.parametrize('accounts', [False, True], ids=['one user', 'accounts'], indirect=True)
+def test_a_lapsed_bracket_is_led_by_the_frame_kept_in_culling(tmp_path, accounts):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'lapsed.db'
+    _seed(db, _bracket_rows())
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        by_an_account, by_the_one_user = ('/b2.jpg', '/b1.jpg') if accounts else ('/b1.jpg', '/b2.jpg')
+        conn.execute("INSERT INTO user_preferences (user_id, is_kept, photo_path) VALUES ('alice', 1, ?)", (by_an_account,))
+        conn.execute("UPDATE photos SET is_kept = 1 WHERE path = ?", (by_the_one_user,))
+        _promote_bracket_leads(conn, {1})
+        assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b2.jpg']
+
+
 def test_a_disqualified_ladder_releases_frames_but_does_not_start_a_new_tail(monkeypatch):
     import utils.sequence as module
 

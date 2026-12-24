@@ -32,7 +32,7 @@ from config import ScoringConfig
 from config_resolve import defaults_path
 from db.schema import init_database
 from processing import scorer as scorer_module
-from processing.scorer import _BURST_ROWS_SQL, process_bursts
+from processing.scorer import _BURST_ROWS_SQL, _REVIEWED_ROWS_SQL, _decided_rows_sql, process_bursts
 from tests._post_scan_reference_burst import head_order_plan, reference_bursts
 from tests.test_post_scan_indexes import MIN_COVERING_SQLITE
 
@@ -472,6 +472,16 @@ def test_burst_read_is_a_covering_scan_of_idx_post_scan(tmp_path):
     control = _main_scan(_plan(db_path, _BURST_ROWS_SQL))
     assert control and "idx_post_scan" not in control[0], control
     assert "COVERING INDEX" not in control[0], control
+
+
+@pytest.mark.parametrize("sql", [_REVIEWED_ROWS_SQL, _decided_rows_sql([]), _decided_rows_sql(['alice'])],
+                         ids=["reviewed", "one user", "accounts"])
+def test_the_decisions_are_read_from_an_index(tmp_path, sql):
+    db_path = str(tmp_path / "burst.db")
+    _build_library(db_path, 1, with_faces=False, with_learned=False)
+    [scan] = _main_scan(_plan(db_path, sql))
+    assert "COVERING INDEX" in scan
+
 
 
 def test_head_burst_statement_still_plans_the_pinned_order(tmp_path):

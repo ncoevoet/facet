@@ -32,7 +32,7 @@ from api.subject_bbox import parse_subject_bbox
 from api.db_helpers import (
     get_visibility_clause, paginate, is_multi_user_enabled, get_photos_from_clause,
     get_preference_columns,
-    trigger_auto_retrain, commit_culling_decision, record_culling_decision, set_photos_rejected, set_photos_kept,
+    trigger_auto_retrain, commit_culling_decision, follow_decisions, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
     scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
     is_file_state_available, on_disk_where,
@@ -837,7 +837,7 @@ def select_burst_photos(
                     conn, keep_paths, reject_paths, sequence_members,
                     user_id=user_id, group_type='burst', record=not user.is_agent_request,
                 )
-            commit_culling_decision(conn, user_id, added)
+            commit_culling_decision(conn, user_id, added, decided)
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}
 
@@ -958,7 +958,7 @@ def select_similar_photos(
             # is_rejected, so without this DELETE the cache may show kept
             # photos as still-unreviewed for up to the 1h TTL.
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'similarity_groups_%'")
-            commit_culling_decision(conn, user_id, added)
+            commit_culling_decision(conn, user_id, added, group_paths)
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}
 
@@ -2118,6 +2118,8 @@ def _confirm_sequence_group(body, user, kind):
                 _mark_similarity_reviewed(conn, keep_paths + reject_paths, vis_sql, vis_params)
             set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
             set_photos_kept(conn, keep_paths, user_id, agent=bool(user and user.is_agent_request))
+        # A frame may lead a burst or a duplicate group with ordinary photos in it.
+        follow_decisions(conn, in_set, user_id)
         conn.commit()
     _invalidate_culling_groups_cache()
     return {
@@ -3253,6 +3255,7 @@ def run_auto_cull(conn, db_path, user_id, *, group_by, strictness, min_keep,
                 )
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'scenes_%'")
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'similarity_groups_%'")
+        follow_decisions(conn, result.keep_paths + result.reject_paths, user_id)
         conn.commit()
         _invalidate_culling_groups_cache()
         trigger_auto_retrain(db_path, user_id, result.total_pairs, conn=conn)
@@ -3536,6 +3539,7 @@ def reject_standalone_below(conn, user_id, scope, min_score, exclude_paths, dry_
         with organization_capture.action(conn, user_id):
             for i in range(0, len(paths), _STANDALONE_REJECT_CHUNK):
                 set_photos_rejected(conn, paths[i:i + _STANDALONE_REJECT_CHUNK], user_id)
+        follow_decisions(conn, paths, user_id)
         conn.commit()
     return paths
 

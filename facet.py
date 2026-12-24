@@ -87,7 +87,7 @@ from contextlib import closing
 from pathlib import Path
 from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
-from db.connection import read_only_uri, select_in_chunks
+from db.connection import read_only_uri, select_in_chunks, use_command_config
 from db.problems import database_problem, exit_on_database_problem
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
@@ -109,6 +109,7 @@ except ImportError:
 import licensing
 from config import ScoringConfig, PercentileNormalizer
 from config.scoring_config import resolve_scoring_config_path
+from config_resolve import has_accounts
 from metric_columns import JSON_LEGACY_SCORE_COLUMNS, JSON_SCORE_COLUMNS
 from utils.image_loading import (
     RAW_EXTENSIONS, HEIF_EXTENSIONS, JPEG_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS,
@@ -128,15 +129,6 @@ from utils.network_files import SMB_FILESYSTEMS, filesystem_type
 # ============================================
 # EXECUTION
 # ============================================
-def _is_multi_user(config):
-    """Whether ``config`` configures more than the single ``shared_directories``
-    reserved key -- mirrors ``api.config.is_multi_user_enabled``'s body but
-    takes an explicit config dict, for CLI call sites that already loaded one.
-    """
-    users = config.get('users', {})
-    return any(k != 'shared_directories' for k in users)
-
-
 def _autotune_superadmin_allowed(config, username):
     """Whether the operator may run --auto-tune-categories.
 
@@ -145,7 +137,7 @@ def _autotune_superadmin_allowed(config, username):
     (identified by --user). Single-user mode is always allowed — the local
     operator is the admin.
     """
-    if not _is_multi_user(config):
+    if not has_accounts(config):
         return True
     urec = config.get('users', {}).get(username) if username else None
     return isinstance(urec, dict) and urec.get('role') == 'superadmin'
@@ -3014,7 +3006,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
     if not os.path.exists(args.db):
         logger.error("Database not found: %s", args.db)
         exit(ERROR_EXIT_CODE)
-    multi_user = _is_multi_user(ScoringConfig(args.config, validate=False).config)
+    multi_user = has_accounts(ScoringConfig(args.config, validate=False).config)
     if multi_user and not args.user:
         logger.error("Multi-user install: --auto-cull requires --user NAME to know whose "
                      "rejections to write.")
@@ -3234,6 +3226,7 @@ def main():
 
     parser = cli_args.build_parser()
     args = parser.parse_args()
+    use_command_config(resolve_scoring_config_path(args.config))
     cli_args.validate_face_labels(parser, args)
     if args.dry_run:
         for flag in MUTATING_NO_DRY_RUN_FLAGS:
@@ -4978,7 +4971,7 @@ def main():
         )
 
         cfg = ScoringConfig(args.config, validate=False).config
-        multi_user = _is_multi_user(cfg)
+        multi_user = has_accounts(cfg)
         if multi_user and not args.user:
             logger.error(
                 "Multi-user install: --import-lightroom requires --user NAME "

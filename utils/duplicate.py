@@ -10,8 +10,8 @@ import logging
 import sqlite3
 import numpy as np
 
-from db.connection import apply_pragmas, get_connection, select_in_chunks
-from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_duplicate_lead
+from db.connection import accounts_in_use, apply_pragmas, get_connection, select_in_chunks
+from utils.selection import LEAD_SCORE_COLUMNS_SQL, decisions_sql, pick_duplicate_lead
 from utils.union_find import UnionFind as _UnionFind
 
 logger = logging.getLogger("facet.duplicate")
@@ -254,19 +254,22 @@ def detect_duplicates(db_path, config_path=None):
         logger.info("Found %d duplicate groups (%d photos total)",
                     len(dup_groups), sum(len(m) for m in dup_groups.values()))
 
-        # Read here for the group members only: the sizes are not in ``idx_post_scan``.
+        # Read here for the group members only: ``idx_post_scan`` holds neither the sizes nor the decisions.
         with get_connection(db_path, row_factory=False) as conn:
             gone = gone_paths(conn)
-            for path, width, height in select_in_chunks(
-                    conn, "SELECT path, image_width, image_height FROM photos WHERE path IN ({placeholders})",
+            for path, width, height, kept, rejected in select_in_chunks(
+                    conn, f"SELECT path, image_width, image_height, {decisions_sql(accounts_in_use())} FROM photos "
+                          "WHERE path IN ({placeholders})",
                     [paths[idx] for members in dup_groups.values() for idx in members]):
-                lead_data[index_of[path]].update(image_width=width, image_height=height)
+                lead_data[index_of[path]].update(image_width=width, image_height=height, kept=kept,
+                                                 rejected=rejected)
 
         group_id = 1
         for _root, members in sorted(dup_groups.items()):
             # Composite best-of among the full-size copies: aggregate dominates, eyes-open /
-            # expression / sharpness break near-ties toward the better keeper frame. A photo whose
-            # file is gone leads only a group with no file left.
+            # expression / sharpness break near-ties toward the better keeper frame. A copy kept in
+            # Culling goes first and a rejected one last. A photo whose file is gone leads only a
+            # group with no file left.
             on_disk = [idx for idx in members if paths[idx] not in gone]
             lead = pick_duplicate_lead([lead_data[idx] for idx in on_disk or members])['path']
 

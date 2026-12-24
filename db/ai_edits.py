@@ -118,15 +118,18 @@ def join_ai_edits_to_original_sets(conn, edit_paths) -> int:
 
     An edit is a version of its original, so there is nothing to detect: it joins the
     original's burst, or starts one with the original when the original stands alone. The
-    lead is then chosen by ``pick_burst_lead``, the rule the burst pass applies, so an edit that
-    scores best leads and the next full scan (which keeps the edit in this burst) agrees.
+    lead is then chosen by ``pick_burst_leads``, the rule the burst pass applies, so an edit that
+    scores best leads, unless the burst was culled already, and the next full scan (which keeps
+    the edit in this burst) agrees.
     The edit takes the original's tags when its own scoring produced none. A photo without
     a phash takes no part in bursts (the burst pass leaves it alone), so such a pair keeps
     the tags but is not grouped: a group id given to it would outlive the next pass and be
     handed to an unrelated burst. Returns how many edits were placed. Does not commit."""
+    from db.connection import accounts_in_use
     from db.tags import write_photo_tags
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_burst_lead
+    from utils.selection import lead_columns_sql, pick_burst_leads
 
+    columns = lead_columns_sql(accounts_in_use())
     placed = 0
     for edit_path in edit_paths:
         row = conn.execute(
@@ -146,11 +149,11 @@ def join_ai_edits_to_original_sets(conn, edit_paths) -> int:
             conn.execute("UPDATE photos SET burst_group_id = ? WHERE path = ?", (group, original))
         conn.execute("UPDATE photos SET burst_group_id = ? WHERE path = ?", (group, edit_path))
         # phash rows only: a phash-less row keeps whatever stale group id it carries.
-        cur = conn.execute(f"SELECT path, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
+        cur = conn.execute(f"SELECT path, {columns} FROM photos "
                            "WHERE burst_group_id = ? AND phash IS NOT NULL", (group,))
         names = [d[0] for d in cur.description]
-        lead = pick_burst_lead([dict(zip(names, r)) for r in cur.fetchall()])['path']
-        conn.execute("UPDATE photos SET is_burst_lead = (path = ?) WHERE burst_group_id = ? AND phash IS NOT NULL",
-                     (lead, group))
+        leads = [p['path'] for p in pick_burst_leads([dict(zip(names, r)) for r in cur.fetchall()])]
+        conn.execute(f"UPDATE photos SET is_burst_lead = (path IN ({','.join('?' * len(leads))})) "
+                     "WHERE burst_group_id = ? AND phash IS NOT NULL", (*leads, group))
         placed += 1
     return placed

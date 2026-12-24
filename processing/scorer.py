@@ -51,7 +51,7 @@ from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
 from utils.prepare_ahead import note_error
-from utils.selection import LEAD_SCORE_COLUMNS_SQL
+from utils.selection import LEAD_SCORE_COLUMNS_SQL, decisions_sql, maybe_decided_sql
 
 
 # The histogram's 256 levels on a 0-1 scale.
@@ -3332,6 +3332,14 @@ _BURST_ROWS_SQL = (
     + LEAD_SCORE_COLUMNS_SQL + " FROM photos"
 )
 
+# The decisions, which ``idx_post_scan`` does not hold: ``idx_burst_reviewed`` and ``idx_review_progress`` answer
+# these two. A photo row is only read for joined files.
+_REVIEWED_ROWS_SQL = "SELECT rowid FROM photos WHERE burst_reviewed = 1"
+
+
+def _decided_rows_sql(accounts):
+    return f"SELECT rowid, {decisions_sql(accounts)} FROM photos WHERE {maybe_decided_sql(accounts)}"
+
 
 # A frame joins the series of one of this many frames before it. With 1, one odd frame ends a
 # series; the further back, the more often two different scenes are joined.
@@ -3374,6 +3382,7 @@ def process_bursts(db_path, config_path=None):
     rows whose ``(is_burst_lead, burst_group_id)`` pair differs from the stored one, so a
     second run on an unchanged library writes nothing. Rows without a phash take no part in
     grouping: they are standalone (``is_burst_lead = 1``) and keep their ``burst_group_id``.
+    The photos kept when a burst was culled stay its leads.
     """
     # Load burst detection settings from config
     config = ScoringConfig(config_path)
@@ -3393,13 +3402,17 @@ def process_bursts(db_path, config_path=None):
         f", cosine>={embedding_cosine_threshold:.2f}" if embedding_cosine_threshold > 0 else "",
     )
 
+    from db.connection import accounts_in_use
     from db.file_state import gone_paths, reassign_gone_leads
     from utils.date_utils import parse_date
-    from utils.selection import pick_burst_lead
+    from utils.selection import pick_burst_lead, pick_burst_leads
 
     with get_connection(db_path) as conn:
         rows = conn.execute(_BURST_ROWS_SQL).fetchall()
         gone = gone_paths(conn)
+        reviewed = {rid for (rid,) in conn.execute(_REVIEWED_ROWS_SQL)}
+        decided = {rid: (kept, rejected) for rid, kept, rejected
+                   in conn.execute(_decided_rows_sql(accounts_in_use()))}
 
         # Photos without phash are not part of burst detection.
         photos = [dict(r) for r in rows if r['phash'] is not None]
@@ -3418,6 +3431,8 @@ def process_bursts(db_path, config_path=None):
         # Parsed once per photo, not once per pair.
         for p in photos:
             p['_date'] = parse_date(p['date_taken'])
+            p['burst_reviewed'] = p['rid'] in reviewed
+            p['kept'], p['rejected'] = decided.get(p['rid'], (0, 0))
 
         # An imported AI edit is a version of its original, not a frame to detect: it is taken
         # out of the time-ordered grouping (where an edit's changed phash, or a date unlike its
@@ -3531,14 +3546,13 @@ def process_bursts(db_path, config_path=None):
             # Composite best-of: aggregate dominates, eyes-open / expression /
             # sharpness break near-ties toward the better keeper frame. A photo whose file is
             # gone leads only a burst with no file left.
-            winner = pick_burst_lead([p for p in burst if p['path'] not in gone] or burst)
+            on_disk = [p for p in burst if p['path'] not in gone] or burst
+            winner = pick_burst_lead(on_disk)
+            leads = {p['rid'] for p in pick_burst_leads(on_disk)}
             grouped = len(burst) >= 2
-            group_value = burst_id if grouped else None
-            wanted[winner['rid']] = (1, group_value)
+            for p in burst:
+                wanted[p['rid']] = (1 if p['rid'] in leads else 0, burst_id if grouped else None)
             if grouped:
-                for p in burst:
-                    if p is not winner:
-                        wanted[p['rid']] = (0, group_value)
                 burst_groups_for_emit.append({
                     'burst_group_id': burst_id,
                     'photo_count': len(burst),

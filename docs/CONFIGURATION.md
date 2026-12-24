@@ -1183,7 +1183,7 @@ Finds duplicate photos across the whole library: photos with nearly the same pHa
 | `prefilter_hamming` | `6` | Optional (not in the shipped file). Hamming gate for candidates when both photos have embeddings (at least the strict gate). A copy that was saved again, resized or converted differs by 0 to 2 bits from its original. A higher value also finds more cropped or framed versions, but hides different photos of one series |
 | `embedding_cosine_threshold` | `0.90` | Optional (not in the shipped file). A candidate merges only when SigLIP/CLIP cosine >= this |
 
-- `python facet.py --detect-duplicates` detects and groups duplicates. The photo that stays visible is the best-scored one among those with at least 90 % of the pixels of the largest, so a small copy does not hide its original. A stored size of at most 640 pixels on the long side counts as unknown and excludes no photo. The marks in your library stay as they are until it runs again.
+- `python facet.py --detect-duplicates` detects and groups duplicates. The photo that stays visible is the best-scored one among those with at least 90 % of the pixels of the largest, so a small copy does not hide its original. A copy you kept in Culling goes first, and a rejected one comes last (with user accounts, only kept copies count). A stored size of at most 640 pixels on the long side counts as unknown and excludes no photo. The marks in your library stay as they are until it runs again.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` evaluates the cosine gate: with a labels JSON it prints precision/recall, otherwise the candidate-cosine distribution and how many strict-pHash matches the gate rejects.
 
 ---

@@ -628,6 +628,7 @@ class TestTheReviewOfAnEditorsSidecar:
 
     def test_an_unreadable_rating_of_the_editor_changes_nothing(self, library):
         library.write_sidecar('abc')
+        os.utime(library.sidecar, (1, 1))
         export_sidecars(library.conn)
         library.rate(star_rating=3)
         library.conn.execute('DELETE FROM photo_metadata_edits')
