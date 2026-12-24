@@ -108,6 +108,9 @@ jobs:
           SCOPE: ${{ needs.changes.outputs.scope }}
           FACET_TEST_SHARD: ${{ needs.changes.outputs.scope == 'full' && format('{0}/4', matrix.shard) || '' }}
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.dat
+          # Line coverage through sys.monitoring, faster than the default tracer on 3.12. It cannot
+          # measure per-test contexts, nor branches before Python 3.14: drop this if either is turned on.
+          COVERAGE_CORE: sysmon
         run: |
           if [ "$SCOPE" = "full" ]; then
             # --timeout mirrors the Windows shard: one hung test without an

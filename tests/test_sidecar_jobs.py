@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import types
+from uuid import uuid4
 
 import pytest
 
@@ -95,7 +96,6 @@ def test_failed_worker_releases_lock_and_retains_confirmed_counts(library):
 
 
 def test_dead_receipt_is_interrupted_without_trusting_a_recycled_pid(library):
-    from uuid import uuid4
     job_id = str(uuid4())
     path = jobs._path(library, job_id)
     state = {'id': job_id, 'owner': 'alice', 'state': 'running', 'started_at': 0,
@@ -123,15 +123,19 @@ def _poll_during(library, job_id, disturb):
     return outcome[0]
 
 
-@pytest.fixture
-def finished_job(library):
-    from uuid import uuid4
+def _receipt(library, owner='alice', started_at=0):
+    """The ID and the path of a stored receipt of a finished export."""
     job_id = str(uuid4())
     path = jobs._path(library, job_id)
-    jobs._write(path, {'id': job_id, 'owner': 'alice', 'state': 'completed', 'started_at': 0,
+    jobs._write(path, {'id': job_id, 'owner': owner, 'state': 'completed', 'started_at': started_at,
                        'total': 1, 'processed': 1, 'written': 1, 'skipped': 0, 'errors': 0,
                        'first_error': None, 'retry': []})
     return job_id, path
+
+
+@pytest.fixture
+def finished_job(library):
+    return _receipt(library)
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
@@ -155,35 +159,200 @@ def test_status_survives_the_receipt_being_republished(library, finished_job, mo
     assert result['id'] == job_id
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
-def test_status_survives_the_receipt_being_briefly_held_exclusively(library, finished_job):
+@pytest.fixture
+def hold():
+    """Open a file so that others can do only what ``share`` allows, as a virus scanner does; the returned call lets it go."""
     import ctypes
     from ctypes import wintypes
 
-    job_id, path = finished_job
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
     kernel.CreateFileW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    # GENERIC_READ with share mode 0: every other open, ReadFile's own included, is refused.
-    held = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
-    assert held != wintypes.HANDLE(-1).value
+    held = []
+
+    def release():
+        while held:
+            kernel.CloseHandle(held.pop())
+
+    def take(path, share=0):
+        handle = kernel.CreateFileW(str(path), 0x80000000, share, None, 3, 0x80, None)
+        assert handle != wintypes.HANDLE(-1).value
+        held.append(handle)
+        return release
+
+    yield take
+    release()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+@pytest.mark.parametrize('seconds', [0.02, 0.4])
+def test_status_survives_the_receipt_being_held_exclusively(library, finished_job, hold, seconds):
+    job_id, path = finished_job
+    release = hold(path)
 
     def release_after_a_gap(poller):
         try:
             poller.start()
-            time.sleep(0.02)
+            time.sleep(seconds)
         finally:
-            kernel.CloseHandle(held)
+            release()
 
     result = _poll_during(library, job_id, release_after_a_gap)
     assert not isinstance(result, BaseException), result
     assert result['id'] == job_id
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+def test_a_receipt_that_stays_held_is_busy_and_not_missing(library, finished_job, hold, edition_client, monkeypatch):
+    from api import database
+
+    monkeypatch.setattr(database, 'DEFAULT_DB_PATH', library)
+    monkeypatch.setattr(jobs, '_RECEIPT_LOCKED_SECONDS', 0.1)
+    job_id, path = finished_job
+    jobs._write(path, {**jobs._read(path), 'owner': 'test'})
+    route = '/api/export/sidecar_jobs'
+    release = hold(path)
+    for answer in edition_client.get(f'{route}/{job_id}'), edition_client.post(f'{route}/{job_id}/cancel'):
+        assert (answer.status_code, answer.json()['detail']) == (503, 'library_busy')
+        assert answer.headers['Retry-After'] and answer.headers['Cache-Control'] == 'no-store'
+    release()
+    assert edition_client.get(f'{route}/{job_id}').json()['id'] == job_id
+
+
+def test_a_missing_receipt_gets_its_full_delay_after_a_refusal():
+    codes = iter([32] * 6 + [1175] * 6 + [2] * 3)
+
+    def attempt():
+        code = next(codes, None)
+        if code:
+            error = OSError()
+            error.winerror = code
+            raise error
+        return 'opened'
+
+    assert jobs._wait_for_receipt(attempt) == 'opened'
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+@pytest.mark.parametrize('share', [0, 3], ids=['nobody else may open it', 'others may read and write it'])
+def test_a_receipt_held_during_a_progress_write_does_not_stop_the_export(library, hold, share):
+    job_id = str(uuid4())
+
+    def work(photo):
+        if photo == 'second':
+            threading.Timer(0.15, hold(jobs._path(library, job_id), share)).start()
+        return {'written': 1, 'skipped': 0, 'errors': 0}
+
+    jobs.start(library, 'alice', ['first', 'second', 'third'], work, job_id=job_id)
+    result = _done(library, job_id)
+    assert (result['state'], result['processed']) == ('completed', 3)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+@pytest.mark.parametrize('share', [0, 3], ids=['nobody else may open it', 'others may read and write it'])
+def test_a_receipt_held_while_a_photo_is_written_does_not_delay_the_export(library, hold, monkeypatch, share):
+    job_id, releases, waits, released = str(uuid4()), [], [], threading.Event()
+
+    def sleep(seconds):
+        if not released.is_set():
+            waits.append(seconds)
+        time.sleep(seconds)
+
+    monkeypatch.setattr(jobs, 'time', types.SimpleNamespace(time=time.time, sleep=sleep))
+
+    def work(photo):
+        if photo == 'second':
+            releases.append(hold(jobs._path(library, job_id), share))
+        elif photo == 'fourth':
+            releases.pop()()
+            released.set()
+        return {'written': 1, 'skipped': 0, 'errors': 0}
+
+    jobs.start(library, 'alice', ['first', 'second', 'third', 'fourth'], work, job_id=job_id)
+    assert released.wait(10)
+    result = _done(library, job_id)
+    assert (result['state'], result['processed'], result['written']) == ('completed', 4, 4)
+    assert not releases and not waits
+
+
+def test_a_progress_write_that_fails_for_another_reason_stops_the_export(library, monkeypatch):
+    replace, full, seen = jobs._replace_receipt, [OSError(28, 'No space left on device')], []
+
+    def replace_or_fail(*args):
+        if seen and full:
+            raise full.pop()
+        replace(*args)
+
+    def work(photo):
+        seen.append(photo)
+        return {'written': 1, 'skipped': 0, 'errors': 0}
+
+    monkeypatch.setattr(jobs, '_replace_receipt', replace_or_fail)
+    result = _done(library, jobs.start(library, 'alice', ['first', 'second'], work)['id'])
+    assert (result['state'], result['first_error_code'], seen) == ('failed', 'stopped', ['first'])
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+def test_a_leftover_of_a_held_progress_write_goes_with_the_next_export(library, hold):
+    folder = jobs._directory(library)
+    held, left = folder / 'held.tmp', folder / 'left.tmp'
+    for path in (held, left):
+        path.write_text('{}', encoding='utf-8')
+    release = hold(held)
+    jobs._prune(library, 'alice')
+    assert [path.name for path in folder.glob('*.tmp')] == ['held.tmp']
+    release()
+    jobs._prune(library, 'alice')
+    assert not list(folder.glob('*.tmp'))
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+def test_a_list_waits_once_for_all_held_receipts(library, finished_job, hold, monkeypatch):
+    waits = []
+    monkeypatch.setattr(jobs, 'time', types.SimpleNamespace(time=time.time, sleep=waits.append))
+    for _ in range(3):
+        hold(_receipt(library)[1])
+    assert [row['id'] for row in jobs.recent(library, 'alice')] == [finished_job[0]]
+    assert sum(waits) == pytest.approx(jobs._RECEIPT_LOCKED_SECONDS, abs=2 * jobs._RECEIPT_RETRY_SECONDS)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+@pytest.mark.parametrize('share', [0, 3], ids=['nobody else may open it', 'others may read and write it'])
+def test_prune_leaves_a_held_receipt_and_removes_the_others(library, hold, monkeypatch, share):
+    monkeypatch.setattr(jobs, '_RECEIPT_LOCKED_SECONDS', 0.05)
+    paths = [_receipt(library, started_at=index)[1] for index in range(22)]
+    hold(paths[0], share)
+    jobs._prune(library, 'alice')
+    assert [path for path in paths if not path.exists()] == paths[1:3]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='receipt retry exists on Windows only')
+@pytest.mark.parametrize('owner', ['alice', 'bob'])
+def test_recent_leaves_out_a_held_receipt(library, finished_job, hold, monkeypatch, owner):
+    monkeypatch.setattr(jobs, '_RECEIPT_LOCKED_SECONDS', 0.05)
+    hold(_receipt(library, owner)[1])
+    assert [row['id'] for row in jobs.recent(library, 'alice')] == [finished_job[0]]
+
+
+def test_recent_leaves_out_a_receipt_that_is_taken_after_the_first_look(library, finished_job, monkeypatch):
+    def busy(*args):
+        raise jobs.ReceiptBusy()
+    monkeypatch.setattr(jobs, 'status', busy)
+    assert jobs.recent(library, 'alice') == []
+
+
+def test_a_retry_preview_of_a_busy_receipt_says_busy(edition_client, monkeypatch):
+    def busy(*args):
+        raise jobs.ReceiptBusy()
+    monkeypatch.setattr(jobs, 'retry_preview_scope', busy)
+    answer = edition_client.post('/api/export/preview', json={
+        'paths': ['/a.jpg'], 'mode': 'sidecars', 'source_job': '11111111-1111-4111-8111-111111111111'})
+    assert (answer.status_code, answer.json()['detail']) == (503, 'library_busy')
+
+
 def test_prune_retains_twenty_receipts_and_other_principals(library):
-    from uuid import uuid4
     for owner in ('alice', 'bob'):
         for index in range(25):
             job_id = str(uuid4())
@@ -376,7 +545,6 @@ def test_numeric_string_progress_is_not_used_for_retry_arithmetic(library):
 
 @pytest.mark.parametrize('bad_id', [{}, 'not-a-uuid', None])
 def test_invalid_receipt_id_is_skipped_before_history_tiebreak(library, bad_id):
-    from uuid import uuid4
     healthy = jobs.start(library, 'alice', [], lambda path: None)
     _done(library, healthy['id'])
     valid = jobs._read(jobs._path(library, healthy['id']))
@@ -388,7 +556,6 @@ def test_invalid_receipt_id_is_skipped_before_history_tiebreak(library, bad_id):
 
 
 def test_receipt_identity_must_match_the_requested_filename(library):
-    from uuid import uuid4
     state = jobs.start(library, 'alice', [], lambda path: None)
     _done(library, state['id'])
     path = jobs._path(library, state['id'])

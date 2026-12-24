@@ -240,7 +240,8 @@
     "folder": "文件夹",
     "copy_folder": "复制文件夹路径",
     "artist": "作者",
-    "copyright": "版权"
+    "copyright": "版权",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "将元数据写入文件",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "你的星级评分（0–5）。",
         "quality_tier": "由汇总分得出的质量等级：优秀、良好、一般或较差。",
         "color_temp": "照片整体的色偏：暖、冷或中性。",
-        "hue_bucket": "照片的主色调，归入八个色系。"
+        "hue_bucket": "照片的主色调，归入八个色系。",
+        "file_type": "照片的文件格式，根据扩展名判断。可多选，显示其中任意一种。",
+        "raw_companion": "同一文件夹中有同名 RAW 的 JPEG 和 HEIF 照片（扫描只评分 JPEG/HEIF，跳过该 RAW）。尚未检查的照片两种选项都不匹配，直到重新扫描其文件夹或运行 --backfill-raw-companions。"
       },
       "count_scope": "计数的含义",
       "count_scope_options": "相机、镜头、标签、人物、构图和颜色计数表示整个可访问图库中的照片频次，不会随当前搜索、文件夹、相册或其他筛选缩小。",
@@ -1599,6 +1602,18 @@
       "warm": "暖色调",
       "cool": "冷色调",
       "neutral": "中性"
+    },
+    "file_type": "文件类型",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "其他"
+    },
+    "raw_companion": "有 RAW 配对文件",
+    "raw_companions": {
+      "yes": "是",
+      "no": "否"
     },
     "hue": "色相",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "全部合并",
     "find_more_merge_named_title": "合并 {name}？",
     "find_more_merge_named_message": "{name} 的全部 {count} 张面孔将移到 {target}，{name} 将被删除。合并无法撤销。",
+    "find_more_merge_takes_name_message": "{name} 的全部 {count} 张面孔将移到这里，此人物将使用名称 {name}。合并无法撤销。",
     "find_more_merge_error": "无法合并该分组",
     "find_more_none_closest": "没有与 {name} 相似的面孔（最接近：{percent}%）。",
     "find_more_try_loose": "试试宽松",
@@ -3423,6 +3439,8 @@
     "load_failed": "地图照片加载失败。平移或缩放即可重试。"
   },
   "photo_detail": {
+    "actual_pixels": "缩放到实际像素 (1:1)",
+    "file_shown": "显示的文件",
     "retry_face_boxes": "重试加载人脸框",
     "retry_object_boxes": "重试加载物体框",
     "copy_image": "复制图像",
@@ -3641,6 +3659,20 @@
     "error": "无法更新标签，请检查后重试。",
     "already_present": "照片已有此标签。"
   },
+  "album_tags": {
+    "group": "相册标签",
+    "content_group": "内容标签",
+    "label": "相册标签",
+    "set_label": "部分",
+    "photographer_label": "摄影师",
+    "mark_hint": "用于整理相册（活动、环节、摄影师）。对所有照片上的此标签生效，且不在照片页面显示。",
+    "mark_preview": "“{tag}”将在所有带有它的照片上成为相册标签。",
+    "unmark_preview": "“{tag}”不再是相册标签，将重新作为普通标签显示。",
+    "mark_only": "仅更改标记",
+    "mark_updated": "相册标签标记已更新",
+    "ai_name": "此名称也是描述照片内容的自动标签，因此不能作为相册标签。未做任何更改。请换一个名称。",
+    "added": "已添加为相册标签。相册标签不在此处显示。"
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "评分类别",
@@ -3748,7 +3780,11 @@
   "undo": {
     "action": "撤销",
     "restored": "操作已撤销",
-    "restore_failed": "无法撤销"
+    "restore_failed": "无法撤销",
+    "history_undone": "已撤销：{kind} · 照片：{count}",
+    "history_redone": "已重做：{kind} · 照片：{count}",
+    "history_nothing_to_undo": "历史记录中没有可撤销的更改",
+    "history_nothing_to_redo": "历史记录中没有可重做的更改"
   },
   "cull": {
     "file_preview": {
@@ -3852,7 +3888,9 @@
     "key_reserved": "该按键为保留按键",
     "stack": "堆叠所选照片（仅限编辑权限）",
     "quick_stack": "快速堆叠所选照片（已有堆叠成员将打开编辑器）",
-    "undo": "撤销（撤销提示条显示期间）",
+    "actual_pixels": "缩放到实际像素，或恢复适应窗格",
+    "undo": "撤销（显示撤销栏时执行其操作，选片决定仍在倒计时时取消该决定，否则撤销历史记录中的最新更改）",
+    "redo": "重做最近一次从历史记录撤销的更改",
     "unassigned": "未分配",
     "stack_hint": "堆叠照片（{key}）",
     "keymap_title": "自定义快捷键"
@@ -4051,6 +4089,8 @@
       "remove_tags": "已移除标签",
       "restore_weight_snapshot": "已恢复评分权重",
       "set_caption": "已设置说明",
+      "set_annotations": "已保存叠加层",
+      "clear_annotations": "已清除叠加层",
       "set_favorite": "已更改收藏",
       "set_rating": "已评分",
       "set_rejected": "已拒绝",
@@ -4167,7 +4207,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "照片堆叠",
     "limits_title": "历史记录可恢复的内容",
-    "limits": "最多保存此账户最近 50 条记录。支持审核字段、位置、拍摄日期和手动堆叠。此处不能撤销手动标签、导出和文件移动。即时撤销独立于历史记录，且仅限于其自身快照。",
+    "limits": "最多保存此账户最近 50 条记录。支持审核字段、位置、拍摄日期和手动堆叠。此处不能撤销手动标签、导出和文件移动。",
     "reload": "重新加载历史记录",
     "preview_action": "恢复…",
     "restore_preview": "将这张照片恢复为之前的值。如果之后有过更改，则不会恢复任何内容。",
@@ -4540,5 +4580,17 @@
     "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
     "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
     "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"
+  },
+  "photo_annotations": {
+    "title": "标注",
+    "show": "显示标注",
+    "hide": "隐藏标注",
+    "retry": "重试加载标注",
+    "other_shape": "这些标注是为其他宽高比的图片制作的，因此不会绘制在此照片上。",
+    "shown_count": "显示 {shown} / {total}",
+    "show_scores": "显示分数",
+    "show_members": "显示成员",
+    "score": "分数",
+    "reset": "恢复插件默认设置"
   }
 }

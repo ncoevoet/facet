@@ -200,7 +200,8 @@ export class KeywordCatalogComponent {
       try {
         if (refresh && this.auth.identity() === owner && this.auth.token === token) {
           const filters = this.store.filters();
-          const membership = !!filters.tag || !!filters.tag_groups || !!filters.search || !!this.store.currentAlbum()?.is_smart;
+          const membership = !!filters.album_set || !!filters.photographer || !!filters.tag || !!filters.tag_groups || !!filters.search || !!this.store.currentAlbum()?.is_smart;
+          void this.store.reloadTagOptions();
           await this.store.refreshPaths(membership ? null : plan.paths);
         }
         if (refresh && guard.current() && !this.uncertain()) await this.load();

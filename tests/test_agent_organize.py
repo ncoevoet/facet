@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.conftest import AGENT_DIR, agent_db, intercept_internal_call, wait_until
+from api.routers import albums
+from tests.conftest import AGENT_DIR, agent_db, intercept_internal_call, second_writer_answers, wait_until
 
 PREFIX = AGENT_DIR + "organize/"
 P = [PREFIX + f"{name}.jpg" for name in "abcd"]
@@ -209,7 +210,7 @@ class TestAlbums:
     def test_a_filter_nobody_can_read_is_never_dropped(self, edition, tool, args):
         """The gallery ignores such a value, so the call would reach every photo."""
         for filters in ({"album_id": "My album"}, {"album_id": 2 ** 63}, {"min_rating": 6}, {"min_iso": "high"},
-                        {"quality_tier": "best"}, {"type": "no such type"}, {"date_to": "yesterday"},
+                        {"quality_tier": "best"}, {"file_type": "jpeg,bogus"}, {"raw_companion": "maybe"}, {"type": "no such type"}, {"date_to": "yesterday"},
                         {"gps_lat": 1.0, "gps_lng": 2.0}, {"is_monochrome": False}, {"is_silhouette": "0"},
                         {"no_gps": False}, {"no_capture_date": "false"}, {"faces_need_names": 0},
                         {"manual_faces_need_review": False},
@@ -265,6 +266,24 @@ class TestAlbums:
         assert refused["error"] == "confirmation_required"
         assert edition.call("delete_album", album_id=album)["data"]["album"] == before["album"]
         assert agent_db("SELECT COUNT(*) FROM albums WHERE id = ?", album) == [(1,)]
+
+    def test_a_client_pick_made_during_the_delete_stops_it(self, edition, album, monkeypatch):
+        confirm = edition.call("delete_album", album_id=album)["data"]["confirm"]
+
+        def pick_first(tool, kwargs):
+            if tool == "delete_album":
+                agent_db("INSERT INTO album_client_picks(album_id, photo_path, picked) VALUES (?, ?, 1)", album, P[0])
+
+        intercept_internal_call(monkeypatch, pick_first)
+        assert edition.call("delete_album", album_id=album, dry_run=False, confirm=confirm)["error"] == "confirmation_required"
+        assert agent_db("SELECT COUNT(*) FROM albums WHERE id = ?", album) == [(1,)]
+        assert agent_db("SELECT COUNT(*) FROM album_photos WHERE album_id = ?", album) == [(2,)]
+
+    def test_nothing_can_be_written_between_the_check_and_the_delete(self, edition, album, monkeypatch):
+        confirm = edition.call("delete_album", album_id=album)["data"]["confirm"]
+        answers = second_writer_answers(monkeypatch, albums, "_album_digest")
+        assert edition.call("delete_album", album_id=album, dry_run=False, confirm=confirm)["ok"]
+        assert answers == ["free", "database is locked"]  # the assistant's own read, then the check of the delete
 
     def test_another_accounts_album_is_out_of_reach(self, agent_app, album):
         env = agent_app("multi", allow_destructive=True)

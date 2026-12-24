@@ -240,7 +240,8 @@
     "folder": "Pasta",
     "copy_folder": "Copiar o caminho da pasta",
     "artist": "Artista",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Gravar metadados no arquivo",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "A sua avaliação em estrelas (0–5).",
         "quality_tier": "Nível de qualidade derivado da pontuação agregada: excelente, boa, razoável ou fraca.",
         "color_temp": "Dominante de cor geral da foto: quente, fria ou neutra.",
-        "hue_bucket": "Tom dominante da foto, agrupado em oito famílias de cor."
+        "hue_bucket": "Tom dominante da foto, agrupado em oito famílias de cor.",
+        "file_type": "O formato do arquivo, lido a partir da extensão. Escolha vários para mostrar qualquer um deles.",
+        "raw_companion": "Fotos JPEG e HEIF com um RAW de mesmo nome na mesma pasta (a análise pontua só o JPEG/HEIF e ignora esse RAW). Fotos ainda não verificadas não correspondem a nenhuma opção até a pasta ser analisada de novo ou --backfill-raw-companions ser executado."
       },
       "count_scope": "O que significam as contagens",
       "count_scope_options": "As contagens de câmara, objetiva, etiqueta, pessoa, composição e cor são frequências de fotos em toda a biblioteca acessível. Não se restringem à pesquisa, pasta, álbum ou outros filtros atuais.",
@@ -1599,6 +1602,18 @@
       "warm": "Quente",
       "cool": "Fria",
       "neutral": "Neutra"
+    },
+    "file_type": "Tipo de arquivo",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Outro"
+    },
+    "raw_companion": "Com RAW associado",
+    "raw_companions": {
+      "yes": "Sim",
+      "no": "Não"
     },
     "hue": "Matiz",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "Mesclar tudo",
     "find_more_merge_named_title": "Mesclar {name}?",
     "find_more_merge_named_message": "Os {count} rostos de {name} passam para {target} e {name} é removido. Uma mesclagem não pode ser desfeita.",
+    "find_more_merge_takes_name_message": "Os {count} rostos de {name} passam para cá e esta pessoa recebe o nome {name}. Uma mesclagem não pode ser desfeita.",
     "find_more_merge_error": "Não foi possível mesclar o grupo",
     "find_more_none_closest": "Nenhum rosto se parece com {name} (o mais próximo: {percent}%).",
     "find_more_try_loose": "Tentar Amplo",
@@ -3423,6 +3439,8 @@
     "load_failed": "Não foi possível carregar as fotos do mapa. Mova ou amplie para tentar de novo."
   },
   "photo_detail": {
+    "actual_pixels": "Ampliar para píxeis reais (1:1)",
+    "file_shown": "Ficheiro apresentado",
     "retry_face_boxes": "Voltar a carregar as caixas dos rostos",
     "retry_object_boxes": "Voltar a carregar as caixas dos objetos",
     "copy_image": "Copiar imagem",
@@ -3641,6 +3659,20 @@
     "error": "Não foi possível alterar a etiqueta. Verifique-a e tente novamente.",
     "already_present": "Esta etiqueta já está na foto."
   },
+  "album_tags": {
+    "group": "Tags de álbum",
+    "content_group": "Tags de conteúdo",
+    "label": "Tag de álbum",
+    "set_label": "Parte",
+    "photographer_label": "Fotógrafo",
+    "mark_hint": "Serve para organizar álbuns (evento, parte, fotógrafo). Aplica-se a esta tag em todas as fotos e retira-a da página da foto.",
+    "mark_preview": "“{tag}” passa a ser uma tag de álbum em todas as fotos que a têm.",
+    "unmark_preview": "“{tag}” deixa de ser uma tag de álbum e volta a aparecer como tag normal.",
+    "mark_only": "Alterar só a marca",
+    "mark_updated": "Marca de tag de álbum atualizada",
+    "ai_name": "Este nome também é uma tag automática que diz o que as fotos mostram, por isso não pode ser uma tag de álbum. Nada foi alterado. Escolha outro nome.",
+    "added": "Adicionada como tag de álbum. As tags de álbum não são mostradas aqui."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Categoria de pontuação",
@@ -3748,7 +3780,11 @@
   "undo": {
     "action": "Desfazer",
     "restored": "Ação desfeita",
-    "restore_failed": "Não foi possível desfazer"
+    "restore_failed": "Não foi possível desfazer",
+    "history_undone": "Desfeito: {kind} · Fotos: {count}",
+    "history_redone": "Refeito: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "Nada para desfazer no histórico",
+    "history_nothing_to_redo": "Nada para refazer no histórico"
   },
   "cull": {
     "file_preview": {
@@ -3852,7 +3888,9 @@
     "key_reserved": "Essa tecla é reservada",
     "stack": "Empilhar fotos selecionadas (apenas edição)",
     "quick_stack": "Empilhar rapidamente a seleção (pilhas existentes abrem o editor)",
-    "undo": "Desfazer (enquanto a barra Desfazer estiver visível)",
+    "actual_pixels": "Ampliar para píxeis reais ou voltar a Ajustar",
+    "undo": "Desfazer (a ação da barra Desfazer, uma decisão de seleção em contagem regressiva ou, se não houver, a última alteração do histórico)",
+    "redo": "Refazer a última alteração desfeita a partir do histórico",
     "unassigned": "Não atribuído",
     "stack_hint": "Empilhar fotos ({key})",
     "keymap_title": "Personalizar atalhos"
@@ -4051,6 +4089,8 @@
       "remove_tags": "Etiquetas removidas",
       "restore_weight_snapshot": "Pesos restaurados",
       "set_caption": "Legenda definida",
+      "set_annotations": "Sobreposição salva",
+      "clear_annotations": "Sobreposição removida",
       "set_favorite": "Favoritos alterados",
       "set_rating": "Avaliação",
       "set_rejected": "Rejeição",
@@ -4167,7 +4207,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pilha de fotos",
     "limits_title": "O que o histórico pode restaurar",
-    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui. A ação breve Desfazer é independente e limita-se à sua captura.",
+    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui.",
     "reload": "Recarregar histórico",
     "preview_action": "Restaurar…",
     "restore_preview": "Repõe os valores anteriores desta foto. Se tiver mudado desde então, nada é restaurado.",
@@ -4540,5 +4580,17 @@
     "waiting": "Outra tarefa do Facet está a usar a biblioteca. A atualização começará quando ela terminar.",
     "no_space": "Não há espaço livre suficiente em disco junto da base de dados. Liberte espaço: o Facet tenta de novo a cada 30 segundos. O registo indica quanto é necessário.",
     "failed": "A atualização falhou. O Facet tenta de novo a cada 30 segundos. O registo indica a causa."
+  },
+  "photo_annotations": {
+    "title": "Anotações",
+    "show": "Mostrar anotações",
+    "hide": "Ocultar anotações",
+    "retry": "Voltar a carregar as anotações",
+    "other_shape": "Feitas para uma imagem com outra proporção, por isso não são desenhadas nesta foto.",
+    "shown_count": "{shown} de {total} visíveis",
+    "show_scores": "Mostrar pontuações",
+    "show_members": "Mostrar membros",
+    "score": "Pontuação",
+    "reset": "Repor os valores predefinidos do plugin"
   }
 }

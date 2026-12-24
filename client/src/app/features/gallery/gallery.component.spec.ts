@@ -27,6 +27,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { injectLazyAction } from '../../core/services/lazy-action';
 import { MatSidenav, MatSidenavContainer, MatSidenavContent } from '@angular/material/sidenav';
 import { LiveAnnouncer } from '@angular/cdk/a11y';
+import { AssistantChangeBatch, AssistantChangesService } from '../../core/agent/assistant-changes.service';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
 import { applyQueryParams, buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
 import { ApiService } from '../../core/services/api.service';
@@ -90,7 +91,7 @@ describe('GalleryComponent', () => {
 
    
   let mockStore: any;
-  let mockApi: { thumbnailUrl: Mock; post: Mock; downloadUrl: Mock; getRaw: Mock };
+  let mockApi: { thumbnailUrl: Mock; post: Mock; downloadUrl: Mock; getFile: Mock; get: Mock };
   let mockAuth: Record<string, unknown>;
   // `translations` and `lang` are only read once the real template renders:
   // the translate pipe subscribes to the bundle even when `t` is stubbed.
@@ -102,11 +103,79 @@ describe('GalleryComponent', () => {
   };
   let routeMock: { snapshot: { paramMap: { get: Mock }; queryParams: Record<string, string> } };
   let outletMock: { attachEvents: Subject<unknown>; detachEvents: Subject<unknown> };
+  let assistantBatches: Subject<AssistantChangeBatch>;
 
   it('clears its slideshow state when the gallery is destroyed', () => {
     mockStore.slideshowActive.set(true);
     component.ngOnDestroy();
     expect(mockStore.slideshowActive()).toBe(false);
+  });
+
+  describe('an album the assistant deleted', () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve));
+    let navigate: Mock;
+    let get: Mock;
+
+    beforeEach(() => {
+      navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true) as unknown as Mock;
+      get = TestBed.inject(AlbumService).get as unknown as Mock;
+      get.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+      mockStore.currentAlbum.set({ id: 8, name: 'Trip' });
+    });
+
+    it('leaves its page for the album list', async () => {
+      assistantBatches.next({ paths: null });
+      await flush();
+      expect(get).toHaveBeenCalledWith(8);
+      expect(navigate).toHaveBeenCalledWith(['/albums'], { replaceUrl: true });
+    });
+
+    it.each([
+      ['the album still exists', () => get.mockReturnValue(of({ id: 8 })), null],
+      ['the server is busy', () => get.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 503 }))), null],
+      ['no album is open', () => mockStore.currentAlbum.set(null), null],
+      ['the change names its photos', () => undefined, ['/a.jpg']],
+    ])('stays when %s', async (_name, arrange, paths) => {
+      arrange();
+      assistantBatches.next({ paths });
+      await flush();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('leaves on return when the change came while another page was open', async () => {
+      outletMock.detachEvents.next(component);
+      assistantBatches.next({ paths: null });
+      await flush();
+      expect(navigate).not.toHaveBeenCalled();
+      outletMock.attachEvents.next(component);
+      await flush();
+      expect(navigate).toHaveBeenCalledWith(['/albums'], { replaceUrl: true });
+    });
+
+    describe('and the answer comes late', () => {
+      const answerAfter = async (change: () => void) => {
+        const answer = new Subject<never>();
+        get.mockReturnValueOnce(answer);
+        assistantBatches.next({ paths: null });
+        change();
+        answer.error(new HttpErrorResponse({ status: 404 }));
+        await flush();
+      };
+
+      it('stays when the user opened another album meanwhile', async () => {
+        await answerAfter(() => mockStore.currentAlbum.set({ id: 9, name: 'Other' }));
+        expect(navigate).not.toHaveBeenCalled();
+      });
+
+      it('waits for the return when the user opened another page meanwhile', async () => {
+        await answerAfter(() => outletMock.detachEvents.next(component));
+        expect(navigate).not.toHaveBeenCalled();
+        outletMock.attachEvents.next(component);
+        await flush();
+        expect(get).toHaveBeenCalledTimes(2);
+        expect(navigate).toHaveBeenCalledExactlyOnceWith(['/albums'], { replaceUrl: true });
+      });
+    });
   });
 
   it('releases a stale side-drawer inset for mobile or a closed desktop drawer', () => {
@@ -170,6 +239,9 @@ describe('GalleryComponent', () => {
       cameras: signal([]),
       lenses: signal([]),
       tags: signal([]),
+      albumTags: signal([]),
+      selectedTagIsAlbumTag: signal(false),
+      tagsRevision: signal(0),
       persons: signal([]),
       config: signal(null),
       activeFilterCount: signal(0),
@@ -187,6 +259,7 @@ describe('GalleryComponent', () => {
       setFilterDrawerOpen: vi.fn(),
       loadConfig: vi.fn(() => Promise.resolve(true)),
       loadFilterOptions: vi.fn(() => Promise.resolve()),
+      reloadTagOptions: vi.fn(() => Promise.resolve()),
       loadTypeCounts: vi.fn(() => Promise.resolve()),
       loadPhotos: vi.fn(() => Promise.resolve()),
       reloadPhotos: vi.fn(() => Promise.resolve()),
@@ -217,7 +290,6 @@ describe('GalleryComponent', () => {
       invertSelection: vi.fn(),
       clearSelection: vi.fn(),
       restoreSelection: vi.fn(),
-      restoreSnapshot: vi.fn(() => Promise.resolve()),
       countInView: vi.fn(() => Promise.resolve(650)),
       pathsInView: vi.fn(() => Promise.resolve([] as string[])),
       filterPayload: vi.fn(() => ({ page: '1' })),
@@ -267,7 +339,8 @@ describe('GalleryComponent', () => {
       thumbnailUrl: vi.fn((path: string) => `/thumbnail?path=${path}`),
       post: vi.fn(() => of({ success: true, overridden: 0, skipped: 0, kind: null })),
       downloadUrl: vi.fn((path: string) => `/download?path=${path}`),
-      getRaw: vi.fn(() => of(new Blob(['x']))),
+      getFile: vi.fn(() => of({ blob: new Blob(['x']), name: null })),
+      get: vi.fn(() => of({ tags: [] })),
     };
 
     const authStatus = signal<{ user_id: string }>({ user_id: "editor" });
@@ -293,6 +366,7 @@ describe('GalleryComponent', () => {
 
     routeMock = { snapshot: { paramMap: { get: vi.fn(() => null) }, queryParams: {} } };
     outletMock = { attachEvents: new Subject(), detachEvents: new Subject() };
+    assistantBatches = new Subject();
 
     await TestBed.configureTestingModule({
       imports: [GalleryComponent],
@@ -312,6 +386,7 @@ describe('GalleryComponent', () => {
             addPhotos: vi.fn(() => of({ added: 0 })),
           },
         },
+        { provide: AssistantChangesService, useValue: { batch$: assistantBatches } },
         { provide: ActivatedRoute, useValue: routeMock },
         { provide: ScanService, useValue: { canLaunch: signal(false), openLauncher: vi.fn(() => Promise.resolve(false)),
           isRunning: vi.fn(() => Promise.resolve(false)) } },
@@ -354,7 +429,7 @@ describe('GalleryComponent', () => {
     expect(ref.close).toHaveBeenCalled(); expect(mockStore.batchRatingPaths).not.toHaveBeenCalled();
   });
 
-  it('applies captured rating membership and wires rating-only Undo while preserving a newer selection', async () => {
+  it('applies captured rating membership and wires its Undo while preserving a newer selection', async () => {
     (mockAuth['isEdition'] as Mock).mockReturnValue(true);
     const paths = ['/rating-a.jpg', '/rating-b.jpg'];
     mockStore.selectedPaths.set(new Set(paths)); mockStore.selectionCount.set(2);
@@ -362,9 +437,9 @@ describe('GalleryComponent', () => {
     const snapshot = new Map(paths.map((path, index) => [path, {
       is_favorite: false, is_rejected: false, is_kept: false, star_rating: index * 4,
     }]));
-    let completeWrite!: (result: { snapshot: typeof snapshot; targeted: number; count: number }) => void;
+    let completeWrite!: (result: { snapshot: typeof snapshot; targeted: number; count: number; undoEntryId: number }) => void;
     mockStore.batchRatingPaths = vi.fn(() => new Promise(resolve => { completeWrite = resolve; }));
-    mockStore.restoreRatingSnapshot = vi.fn().mockResolvedValue(true);
+    mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
     const register = vi.spyOn(TestBed.inject(UndoService), 'register').mockImplementation(() => {});
     const closed = new Subject<number | undefined>();
     const open = TestBed.inject(MatDialog).open as Mock;
@@ -380,7 +455,7 @@ describe('GalleryComponent', () => {
     closed.next(3); closed.complete();
     await vi.waitFor(() => expect(mockStore.batchRatingPaths).toHaveBeenCalledWith(paths, 3));
     mockStore.selectedPaths.set(new Set(['/newer.jpg'])); mockStore.selectionCount.set(1);
-    completeWrite({ snapshot, targeted: 2, count: 2 }); await operation;
+    completeWrite({ snapshot, targeted: 2, count: 2, undoEntryId: 7 }); await operation;
 
     expect(mockStore.selectedPaths()).toEqual(new Set(['/newer.jpg']));
     expect(mockStore.clearSelection).not.toHaveBeenCalled();
@@ -388,9 +463,8 @@ describe('GalleryComponent', () => {
       labelKey: 'gallery.selection.batch_rated', labelParams: { count: 2, rating: 3 },
     }));
     await register.mock.calls[0][0].undo();
-    expect(mockStore.restoreRatingSnapshot).toHaveBeenCalledWith(snapshot, 3);
+    expect(mockStore.revertBatch).toHaveBeenCalledWith(7, snapshot);
     expect([...mockStore.restoreSelection.mock.calls[0][0]]).toEqual(paths);
-    expect(mockStore.restoreSnapshot).not.toHaveBeenCalled();
   });
 
   it('owns matching/group counts and shows exact item totals for an assistant-pinned list', () => {
@@ -5533,21 +5607,58 @@ describe('GalleryComponent', () => {
 
     it.each(['kept', 'undecided'] as const)('offers Undo for a single %s decision without changing selection', async decision => {
       const snapshot = new Map([['/a.jpg', { ...snap, is_kept: false }]]);
-      mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot, targeted: 1, count: 1 });
-      mockStore.restoreSnapshot.mockResolvedValue(undefined);
+      mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot, targeted: 1, count: 1, undoEntryId: 7 });
+      mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
       await component.selectionActions.reviewSingle('/a.jpg', decision);
       expect(mockStore.batchReview).toHaveBeenCalledWith(['/a.jpg'], decision, false);
       expect(undoRegister).toHaveBeenCalledWith(expect.objectContaining({ labelKey: 'review.updated', labelParams: { count: 1 } }));
       await undoRegister.mock.calls[0][0].undo();
-      expect(mockStore.restoreSnapshot).toHaveBeenCalledWith(snapshot);
+      expect(mockStore.revertBatch).toHaveBeenCalledWith(7, snapshot);
       expect(mockStore.restoreSelection).not.toHaveBeenCalled();
+    });
+
+    type Batch = 'rating' | 'reject' | 'favorite' | 'review' | 'single decision' | 'whole view';
+    /** Runs one batch action on the only loaded photo, which the snapshot covers. */
+    const runBatch = async (action: Batch, undoEntryId?: number) => {
+      const result = { snapshot: new Map([['/a.jpg', { ...snap, is_kept: false }]]), targeted: 1, count: 1, undoEntryId };
+      mockStore.selectedPaths.set(new Set(['/a.jpg'])); mockStore.selectionCount.set(1);
+      mockStore.photos.set([{ path: '/a.jpg', filename: 'a.jpg', star_rating: 4 }]);
+      mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
+      for (const write of ['batchRatingPaths', 'batchReject', 'batchFavorite', 'batchReview']) mockStore[write] = vi.fn().mockResolvedValue(result);
+      (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(action === 'rating' ? 2 : true), close: vi.fn() });
+      const actions = component.selectionActions;
+      if (action === 'whole view') {
+        mockStore.viewScopeSelected.set(true); mockStore.selectionScope.set('view');
+        mockStore.countInView.mockResolvedValue(1);
+      }
+      await {
+        'rating': () => actions.batchRate(2), 'favorite': () => actions.batchFavorite(), 'review': () => actions.batchReview('kept'),
+        'single decision': () => actions.reviewSingle('/a.jpg', 'kept'), 'reject': reject, 'whole view': reject,
+      }[action]();
+      return result;
+    };
+
+    it.each(['rating', 'reject', 'favorite', 'review', 'whole view'] as const)('Undo after a batch %s reverts its history entry', async action => {
+      const result = await runBatch(action, 7);
+      expect(undoRegister).toHaveBeenCalledWith(expect.objectContaining({ entryId: 7 }));
+      await undoRegister.mock.calls[0][0].undo();
+      expect(mockStore.revertBatch).toHaveBeenCalledWith(7, result.snapshot);
+      expect([...mockStore.restoreSelection.mock.calls[0][0]]).toEqual(['/a.jpg']);
+    });
+
+    // Without an entry the server changed nothing, or split the change: the values on
+    // screen before the action may be older than the server's, so no Undo may write them.
+    it.each(['rating', 'reject', 'favorite', 'review', 'single decision', 'whole view'] as const)('offers no Undo after a %s the server returned no history entry for', async action => {
+      await runBatch(action);
+      expect(undoRegister).not.toHaveBeenCalled();
+      expect(snackOpen.mock.calls.filter(call => call[1] === '' && call[2]?.duration <= 3000)).toHaveLength(1);
     });
 
     it('offers undo when the snapshot covers every photo the action touched', async () => {
       mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
       mockStore.selectionCount.set(2);
       mockStore.batchReject.mockResolvedValue({
-        snapshot: new Map([['/a.jpg', snap], ['/b.jpg', snap]]), targeted: 2, count: 2,
+        snapshot: new Map([['/a.jpg', snap], ['/b.jpg', snap]]), targeted: 2, count: 2, undoEntryId: 7,
       });
 
       await reject();
@@ -5566,6 +5677,7 @@ describe('GalleryComponent', () => {
         snapshot: new Map(paths.slice(0, 64).map(path => [path, snap])),
         targeted: 5000,
         count: 5000,
+        undoEntryId: 7,
       });
 
       await reject();
@@ -5574,13 +5686,13 @@ describe('GalleryComponent', () => {
       expect(snackOpen.mock.calls.some(c => c[0] === 'gallery.selection.batch_rejected')).toBe(true);
     });
 
-    it('withholds undo for a whole-view action, whose snapshot can never cover it', async () => {
+    it('withholds undo for a whole-view action that reaches past the loaded photos', async () => {
       mockStore.viewScopeSelected.set(true);
       mockStore.selectionScope.set('view');
       mockStore.selectionCount.set(650);
       (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(true) });
       mockStore.batchReject.mockResolvedValue({
-        snapshot: new Map([['/a.jpg', snap]]), targeted: 650, count: 650,
+        snapshot: new Map([['/a.jpg', snap]]), targeted: 650, count: 650, undoEntryId: 7,
       });
 
       await reject();
@@ -5714,7 +5826,7 @@ describe('GalleryComponent', () => {
       expect(dialog.open).toHaveBeenCalled();
       expect((dialog.open as Mock).mock.calls[0][1].data.message)
         .toBe('gallery.selection.download_confirm_message');
-      expect(mockApi.getRaw).not.toHaveBeenCalled();
+      expect(mockApi.getFile).not.toHaveBeenCalled();
     });
 
     it('downloads once an oversized selection is confirmed', async () => {
@@ -5724,7 +5836,7 @@ describe('GalleryComponent', () => {
 
       await download();
 
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
     });
 
     it('passes the type and profile to each URL and names each file by its basename', async () => {
@@ -5739,7 +5851,7 @@ describe('GalleryComponent', () => {
 
       expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/b/x.jpg', 'darktable', 'web');
       expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/c/y.jpg', 'darktable', 'web');
-      expect(mockApi.getRaw.mock.calls.map(call => call[0])).toEqual(['/download?path=/a/b/x.jpg', '/download?path=/a/c/y.jpg']);
+      expect(mockApi.getFile.mock.calls.map(call => call[0])).toEqual(['/download?path=/a/b/x.jpg', '/download?path=/a/c/y.jpg']);
       expect(saved).toEqual(['x.jpg', 'y.jpg']);
       created.mockRestore(); revoked.mockRestore(); click.mockRestore();
     });
@@ -5751,7 +5863,7 @@ describe('GalleryComponent', () => {
       await download();
 
       expect(dialog.open).not.toHaveBeenCalled();
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
     });
   });
 
@@ -5835,7 +5947,7 @@ describe('GalleryComponent', () => {
         await download();
 
         expect(mockStore.pathsInView).toHaveBeenCalled();
-        expect(mockApi.getRaw).toHaveBeenCalled();
+        expect(mockApi.getFile).toHaveBeenCalled();
       });
 
       it('downloads nothing when the view cannot be resolved to paths', async () => {
@@ -5843,7 +5955,7 @@ describe('GalleryComponent', () => {
 
         await download();
 
-        expect(mockApi.getRaw).not.toHaveBeenCalled();
+        expect(mockApi.getFile).not.toHaveBeenCalled();
       });
 
       // The download already confirms in its own words, against the count it
@@ -5864,7 +5976,7 @@ describe('GalleryComponent', () => {
 
         await download();
 
-        expect(mockApi.getRaw).not.toHaveBeenCalled();
+        expect(mockApi.getFile).not.toHaveBeenCalled();
       });
     });
 

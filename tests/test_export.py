@@ -639,7 +639,8 @@ def test_multi_user_export_carries_each_users_own_keep_decision(tmp_path, monkey
     })
     with sqlite3.connect(db) as conn:
         conn.execute("INSERT INTO user_preferences(user_id,photo_path,is_kept) VALUES ('alice',?,1)", (path,))
-    expected = {'alice': 'kept', 'bob': 'undecided'}
+    # Bob never reviewed the photo, so his export states no decision at all.
+    expected = {'alice': 'kept', 'bob': None}
     with _db_cm(db)() as conn:
         for user, decision in expected.items():
             assert _write_sidecars_for_paths(conn, [path], user, True)['written'] == 1

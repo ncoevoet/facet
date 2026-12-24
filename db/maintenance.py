@@ -477,13 +477,16 @@ def _backup_snapshots(db_path, base_dir):
 
     Covers both the current `.backup-<ts>` (dash) and legacy `.backup.<ts>`
     (dot) naming, sorted by mtime so the two timestamp schemes still prune by
-    age rather than by lexical order of their differing separators.
+    age rather than by lexical order of their differing separators. The files SQLite
+    leaves beside a snapshot that was opened are not snapshots.
     """
     prefix = glob.escape(os.path.join(base_dir, os.path.basename(db_path)))
     patterns = (f"{prefix}.backup-*", f"{prefix}.backup.*")
     snapshots = []
     for pat in patterns:
         for path in glob.glob(pat):
+            if path.endswith(_SQLITE_COMPANION_SUFFIXES):
+                continue
             try:
                 snapshots.append((os.path.getmtime(path), path))
             except FileNotFoundError:
@@ -492,15 +495,17 @@ def _backup_snapshots(db_path, base_dir):
 
 
 def _rotate_backups(previous, keep):
-    """Remove the oldest entries from the list captured before publication."""
+    """Remove the oldest entries of the list captured before publication, with their SQLite companions."""
     excess = previous[:-keep] if keep > 0 else previous
     for old in excess:
-        try:
-            os.remove(old)
-        except FileNotFoundError:
-            pass  # Another completed backup already removed this snapshot.
-        except OSError as ex:
-            logger.warning("Could not remove old backup %s: %s", old, ex)
+        for path in (old, *(old + suffix for suffix in _SQLITE_COMPANION_SUFFIXES)):
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass  # No such companion, or another completed backup already removed it.
+            except OSError as ex:
+                logger.warning("Could not remove old backup %s: %s", path, ex)
+                break  # A snapshot that stays may need its WAL.
 
 
 def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbose=True):
@@ -1388,6 +1393,15 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
+    # --- Merge album_tags (which manual tags are organisation; additive only) ---
+    # Same contract: a tag marked on either side stays marked. No photo guard,
+    # the registry is keyed by tag alone.
+    if 'album_tags' in dest_tables and 'album_tags' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.album_tags (tag, created_by, created_at) "
+            "SELECT tag, created_by, created_at FROM src.album_tags"
+        )
+
     # Use the attached source snapshot for imported marks. Local viewer marks
     # win even if the source changes its status or restores the original.
     if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:
@@ -1450,6 +1464,24 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             if verbose:
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_objects").fetchone()[0]
                 logger.info("  Merged marked objects (%d rows)", count)
+
+    # --- Merge photo_annotations (plugin overlays; one row per photo and source) ---
+    # The scan side is where plugins write, so a source row replaces the destination's
+    # row of the same (photo, source) when it is at least as new (a plugin re-run lands on
+    # the viewer deployment); a row that exists only on the viewer side is kept. The photo
+    # guard keeps an orphan source row from tripping the FK.
+    if 'photo_annotations' in dest_tables and 'photo_annotations' in src_tables:
+        dest_conn.execute(
+            "INSERT INTO main.photo_annotations (photo_path, source, payload, created_at) "
+            "SELECT photo_path, source, payload, created_at FROM src.photo_annotations "
+            "WHERE photo_path IN (SELECT path FROM main.photos) "
+            "ON CONFLICT(photo_path, source) DO UPDATE SET "
+            "payload = excluded.payload, created_at = excluded.created_at "
+            "WHERE COALESCE(excluded.created_at, '') >= COALESCE(photo_annotations.created_at, '')"
+        )
+        if verbose:
+            count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_annotations").fetchone()[0]
+            logger.info("  Merged photo annotations (%d rows)", count)
 
     if hierarchy_sync is not None:
         try:

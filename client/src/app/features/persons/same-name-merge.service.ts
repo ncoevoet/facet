@@ -9,6 +9,7 @@ import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { PersonThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { isUnnamedPerson } from '../../shared/utils/person-name';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 import type { components } from '../../core/api/schema';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
@@ -35,9 +36,11 @@ export interface SameNameMergeDialogData {
   persons: SameNamePerson[];
 }
 
-/** The candidate that survives a merge of ``group``: the most faces, the first on a tie. */
-export function mergeTarget<T extends { face_count: number }>(group: readonly T[]): T | null {
-  return group.length === 0 ? null : group.reduce((best, p) => (p.face_count > best.face_count ? p : best));
+/** The candidate that survives a merge of ``group``: a named one before an unnamed one, then the most faces, the first on a tie. */
+export function mergeTarget<T extends { name?: string | null; face_count: number }>(group: readonly T[]): T | null {
+  const named = group.filter((p) => !isUnnamedPerson(p.name));
+  const candidates = named.length > 0 ? named : group;
+  return candidates.length === 0 ? null : candidates.reduce((best, p) => (p.face_count > best.face_count ? p : best));
 }
 
 /** One pair of ``POST /api/persons/merge_batch``. */
@@ -182,7 +185,7 @@ export class SameNameMergeService {
     if (!Array.isArray(picked) || picked.length < 2) return { status: 'declined' };
 
     const chosen = new Set<number>(picked);
-    const group = [person, ...sameName].filter((p) => chosen.has(p.id));
+    const group = [{ ...person, name }, ...sameName].filter((p) => chosen.has(p.id));
     const target = mergeTarget(group) as { id: number };
     const merges = group.filter((p) => p.id !== target.id).map((p) => ({ source_id: p.id, target_id: target.id }));
     try {

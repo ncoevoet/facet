@@ -22,7 +22,7 @@ from db.manual_faces import apply_review_states, is_current
 from db.render_version import render_version_for
 from db.thumbnails import save_thumbnails, thumbnail_sql
 from exiftool.exiftool_batch import EXIF_META_COLUMNS, get_exif_batch
-from processing.edited_photos import same_picture
+from processing.edited_photos import raw_is_cut_short, same_picture
 from utils.capture_dates import format_capture_date, parse_capture_date
 from utils.image_loading import RAW_EXTENSIONS, load_image_from_path
 from utils.image_transforms import generate_photo_thumbnail, thumbnail_has_signal
@@ -96,6 +96,9 @@ def _refresh(path, user):
         # A new size and another picture: its scores are of the old one.
         edited = before['file_size'] not in (None, size) and not same_picture(
             before, disk, size, (width, height), thumbnail)
+        # Its smaller size would let a face extraction read the cut picture.
+        if not edited and before['file_size'] is not None and raw_is_cut_short(disk, size, before['file_size']):
+            raise ValueError(f'{disk} is smaller than when it was scanned but shows the same picture')
         invalidate_path(disk)
         review_states = {(row['id'], row['manual_source']): is_current(disk, row['manual_source'], verify_pixels=True) for row in marks}
     # Outside the render slot: an exiftool subprocess holds no pixel plane.

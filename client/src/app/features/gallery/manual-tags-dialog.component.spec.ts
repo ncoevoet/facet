@@ -14,7 +14,7 @@ import { ManualTagsDialogComponent, ManualTagsDialogScope } from './manual-tags-
 describe('ManualTagsDialogComponent', () => {
   let component: ManualTagsDialogComponent;
   let mockDialogRef: { close: Mock; beforeClosed: () => Subject<unknown>; disableClose?: boolean };
-  let mockApi: { post: Mock };
+  let mockApi: { post: Mock; put: Mock; delete: Mock };
   let settled: Mock;
   let closing: Subject<unknown>;
   let navigation: Subject<NavigationStart>;
@@ -31,7 +31,7 @@ describe('ManualTagsDialogComponent', () => {
     navigation = new Subject<NavigationStart>();
     settled = vi.fn();
     mockDialogRef = { close: vi.fn(() => closing.next(undefined)), beforeClosed: () => closing };
-    mockApi = { post: vi.fn(() => of({ success: true, count: 2 })) };
+    mockApi = { post: vi.fn(() => of({ success: true, count: 2 })), put: vi.fn(() => of({})), delete: vi.fn(() => of({})) };
     TestBed.configureTestingModule({
       providers: [
         ManualTagsDialogComponent,
@@ -56,6 +56,102 @@ describe('ManualTagsDialogComponent', () => {
     expect(mockApi.post).toHaveBeenCalledExactlyOnceWith('/photos/batch_manual_tags', {
       photo_paths: ['/a.jpg', '/b.jpg'], action: 'replace', tags: ['trip', 'family'],
     });
+  });
+
+  it('marks an added tag as an album tag, also when every photo already had it', async () => {
+    create(pathData); mockApi.post.mockReturnValue(of({ count: 0 }));
+    component.tag.set('club/fair'); component.albumTag.set(true); component.preview('add');
+    expect(component.plan()?.albumTag).toBe(true);
+    await component.apply();
+    expect(mockApi.put).toHaveBeenCalledExactlyOnceWith('/album_tags', { tag: 'club/fair' });
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ confirmedCount: 0, albumTagChanged: true }));
+  });
+
+  it('starts the box as the typed tag stands and unmarks it when cleared', async () => {
+    create({ ...pathData, albumTags: ['club/fair'] });
+    component.tag.set(' Club/Fair ');
+    expect(component.albumTag()).toBe(true);
+    component.preview('add');
+    expect(component.plan()?.albumTag).toBeUndefined();
+    component.edit(); component.albumTag.set(false); component.preview('add');
+    await component.apply();
+    expect(mockApi.delete).toHaveBeenCalledExactlyOnceWith('/album_tags', { tag: 'Club/Fair' });
+    expect(mockApi.put).not.toHaveBeenCalled();
+  });
+
+  it('writes no photo until the mark is stored, and does not send a stored mark again', async () => {
+    create(pathData); mockApi.put.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })));
+    component.tag.set('club/fair'); component.albumTag.set(true); component.preview('add');
+    await component.apply();
+    expect(component.failed()).toBe(true);
+    expect(mockApi.post).not.toHaveBeenCalled();
+    mockApi.post.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })));
+    await component.apply();
+    await component.apply();
+    expect(mockApi.put).toHaveBeenCalledTimes(2);
+    expect(mockApi.post).toHaveBeenCalledTimes(2);
+    expect(mockDialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ confirmedCount: 2, albumTagChanged: true }));
+  });
+
+  it('says why a name that is also an AI tag is refused, and leaves the photos alone', async () => {
+    create(pathData);
+    const view = TestBed.createComponent(ManualTagsDialogComponent);
+    component = view.componentInstance;
+    mockApi.put.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));
+    component.tag.set('boat'); component.albumTag.set(true); component.preview('add');
+    await component.apply();
+    view.detectChanges();
+    expect(view.nativeElement.querySelector('[role="alert"]').textContent).toContain('album_tags.ai_name');
+    expect(mockApi.post).not.toHaveBeenCalled();
+    component.edit();
+    expect(component.plan()).toBeNull();
+  });
+
+  it('unmarks a tag without adding it to the photos', async () => {
+    create({ ...pathData, albumTags: ['club/fair'] });
+    component.tag.set('club/fair'); component.preview('mark');
+    expect(component.plan()).toBeNull();
+    component.albumTag.set(false); component.preview('mark');
+    await component.apply();
+    expect(mockApi.delete).toHaveBeenCalledExactlyOnceWith('/album_tags', { tag: 'club/fair' });
+    expect(mockApi.post).not.toHaveBeenCalled();
+    expect(mockDialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ action: 'mark', confirmedCount: 0, albumTagChanged: true }));
+  });
+
+  it('ticks the Album tag box and changes only the mark from the rendered controls', async () => {
+    create(pathData);
+    const view = TestBed.createComponent(ManualTagsDialogComponent);
+    component = view.componentInstance;
+    const root = view.nativeElement as HTMLElement;
+    const type = (value: string) => {
+      const input = root.querySelector('textarea')!;
+      input.value = value; input.dispatchEvent(new Event('input')); view.detectChanges();
+    };
+    const box = () => root.querySelector<HTMLInputElement>('[data-testid="album-tag-toggle"] input');
+    const markOnly = () => root.querySelector<HTMLButtonElement>('[data-mark-only]');
+    view.detectChanges();
+    expect(box()).toBeNull();
+
+    type('club/fair');
+    expect(box()!.checked).toBe(false);
+    expect(root.querySelector('#' + box()!.getAttribute('aria-describedby'))!.textContent).toContain('album_tags.mark_hint');
+    expect(markOnly()).toBeNull();
+    box()!.click(); view.detectChanges();
+    expect(markOnly()).not.toBeNull();
+
+    type('club/fair\ntrip');
+    expect(box()).toBeNull();
+    expect(markOnly()).toBeNull();
+
+    // Typing on keeps the tick.
+    type('club/fair');
+    expect(box()!.checked).toBe(true);
+    markOnly()!.click(); view.detectChanges();
+    expect(root.querySelector('[data-album-tag-preview]')!.textContent).toContain('album_tags.mark_preview club/fair');
+    root.querySelector<HTMLButtonElement>('[data-apply-tags]')!.click();
+    await view.whenStable();
+    expect(mockApi.put).toHaveBeenCalledExactlyOnceWith('/album_tags', { tag: 'club/fair' });
+    expect(mockApi.post).not.toHaveBeenCalled();
   });
 
   it('requires an explicit clear preview and does not send ignored tag values', async () => {
@@ -141,7 +237,7 @@ describe('ManualTagsDialogComponent', () => {
 
     expect(mockApi.post).toHaveBeenCalledWith('/photos/batch_manual_tags',
       { photo_paths: ['/a.jpg', '/b.jpg'], tag: 'trip', action: 'add' });
-    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 2, action: 'add', tag: 'trip', incomplete: false, uncertain: false });
+    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 2, albumTagChanged: false, action: 'add', tag: 'trip', incomplete: false, uncertain: false });
     expect(component.saving()).toBe(false);
   });
 
@@ -177,7 +273,7 @@ describe('ManualTagsDialogComponent', () => {
 
     expect(mockApi.post).toHaveBeenCalledTimes(3);
     expect(mockApi.post.mock.calls[2][1].photo_paths).toHaveLength(500);
-    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 6, action: 'add', tag: 'trip', incomplete: false, uncertain: false });
+    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 6, albumTagChanged: false, action: 'add', tag: 'trip', incomplete: false, uncertain: false });
   });
 
   it('does nothing for a blank tag', async () => {
@@ -241,7 +337,7 @@ describe('ManualTagsDialogComponent', () => {
     component.cancel();
 
     expect(component.failed()).toBe(true);
-    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 1000, action: 'add', tag: 'trip', incomplete: true, uncertain: true });
+    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 1000, albumTagChanged: false, action: 'add', tag: 'trip', incomplete: true, uncertain: true });
   });
 
   it('cancel with nothing committed closes with no result', () => {
@@ -281,7 +377,7 @@ describe('ManualTagsDialogComponent', () => {
     await component.apply();
     expect(mockApi.post).toHaveBeenCalledTimes(3);
     expect(mockApi.post.mock.calls[2][1]).toEqual({ photo_paths: Array.from({ length: 500 }, (_, i) => `/p${i + 1000}.jpg`), tag: 'trip', action: 'add' });
-    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 1500, tag: 'trip', action: 'add', incomplete: false, uncertain: true });
+    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 1500, albumTagChanged: false, tag: 'trip', action: 'add', incomplete: false, uncertain: true });
   });
 
   it('blocks close during a request and stops later chunks after an identity change', async () => {
@@ -311,7 +407,7 @@ describe('ManualTagsDialogComponent', () => {
     response.next({ count: 1000 });
     await pending;
     expect(mockApi.post).toHaveBeenCalledTimes(1);
-    expect(settled).toHaveBeenCalledExactlyOnceWith({ confirmedCount: 1000, tag: 'trip', action: 'add', incomplete: true, uncertain: false });
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ confirmedCount: 1000, albumTagChanged: false, tag: 'trip', action: 'add', incomplete: true, uncertain: false });
   });
 
   it('latches permission loss until the sent request settles even after unlocking again', async () => {
@@ -326,7 +422,7 @@ describe('ManualTagsDialogComponent', () => {
     response.next({ count: 1000 });
     await pending; TestBed.flushEffects();
     expect(mockApi.post).toHaveBeenCalledTimes(1);
-    const receipt = { confirmedCount: 1000, tag: 'trip', action: 'add', incomplete: true, uncertain: false };
+    const receipt = { confirmedCount: 1000, albumTagChanged: false, tag: 'trip', action: 'add', incomplete: true, uncertain: false };
     expect(settled).toHaveBeenCalledExactlyOnceWith(receipt);
     expect(mockDialogRef.close).toHaveBeenCalledWith(receipt);
   });
@@ -340,7 +436,7 @@ describe('ManualTagsDialogComponent', () => {
     edition.set(false); TestBed.flushEffects();
     response.error(new HttpErrorResponse({ status: 0 }));
     await pending; TestBed.flushEffects();
-    const receipt = { confirmedCount: 0, tag: 'trip', action: 'add', incomplete: true, uncertain: true };
+    const receipt = { confirmedCount: 0, albumTagChanged: false, tag: 'trip', action: 'add', incomplete: true, uncertain: true };
     expect(settled).toHaveBeenCalledExactlyOnceWith(receipt);
     expect(mockDialogRef.close).toHaveBeenCalledWith(receipt);
   });
@@ -349,7 +445,7 @@ describe('ManualTagsDialogComponent', () => {
     create(pathData); component.tag.set('trip'); component.preview('add');
     mockApi.post.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
     await component.apply(); component.cancel();
-    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 0, tag: 'trip', action: 'add', incomplete: true, uncertain: true });
+    expect(mockDialogRef.close).toHaveBeenCalledWith({ confirmedCount: 0, albumTagChanged: false, tag: 'trip', action: 'add', incomplete: true, uncertain: true });
   });
 
   it('summarizes common and partial manual tags without counting a duplicate twice', () => {

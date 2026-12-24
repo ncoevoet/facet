@@ -240,7 +240,8 @@
     "folder": "Cartella",
     "copy_folder": "Copia il percorso della cartella",
     "artist": "Artista",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Scrivi i metadati nel file",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "La tua valutazione a stelle (0–5).",
         "quality_tier": "Livello di qualità derivato dal punteggio aggregato: eccellente, buono, discreto o scarso.",
         "color_temp": "Dominante cromatica complessiva della foto: calda, fredda o neutra.",
-        "hue_bucket": "Tonalità dominante della foto, raggruppata in otto famiglie di colori."
+        "hue_bucket": "Tonalità dominante della foto, raggruppata in otto famiglie di colori.",
+        "file_type": "Il formato del file, letto dalla sua estensione. Scegline più di uno per mostrarli tutti.",
+        "raw_companion": "Foto JPEG e HEIF con un RAW con lo stesso nome nella stessa cartella (la scansione valuta solo il JPEG/HEIF e salta quel RAW). Le foto non ancora controllate non corrispondono a nessuna scelta finché la cartella non viene scansionata di nuovo o non si esegue --backfill-raw-companions."
       },
       "count_scope": "Significato dei conteggi",
       "count_scope_options": "I conteggi di fotocamera, obiettivo, tag, persona, composizione e colore sono frequenze fotografiche nell’intera raccolta accessibile. Non si restringono con la ricerca, cartella, album o altri filtri attuali.",
@@ -1599,6 +1602,18 @@
       "warm": "Calda",
       "cool": "Fredda",
       "neutral": "Neutra"
+    },
+    "file_type": "Tipo di file",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Altro"
+    },
+    "raw_companion": "Con RAW associato",
+    "raw_companions": {
+      "yes": "Sì",
+      "no": "No"
     },
     "hue": "Tonalità",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "Unisci tutto",
     "find_more_merge_named_title": "Unire {name}?",
     "find_more_merge_named_message": "Tutti i {count} volti di {name} passano a {target} e {name} viene rimosso. Un’unione non può essere annullata.",
+    "find_more_merge_takes_name_message": "Tutti i {count} volti di {name} passano qui e questa persona prende il nome {name}. Un’unione non può essere annullata.",
     "find_more_merge_error": "Impossibile unire il gruppo",
     "find_more_none_closest": "Nessun volto somiglia a {name} (il più vicino: {percent}%).",
     "find_more_try_loose": "Prova Ampio",
@@ -3423,6 +3439,8 @@
     "load_failed": "Impossibile caricare le foto della mappa. Sposta o ingrandisci per riprovare."
   },
   "photo_detail": {
+    "actual_pixels": "Ingrandisci ai pixel reali (1:1)",
+    "file_shown": "File mostrato",
     "retry_face_boxes": "Riprova a caricare i riquadri dei volti",
     "retry_object_boxes": "Riprova a caricare i riquadri degli oggetti",
     "copy_image": "Copia immagine",
@@ -3641,6 +3659,20 @@
     "error": "Impossibile modificare il tag. Controllalo e riprova.",
     "already_present": "Questo tag è già presente sulla foto."
   },
+  "album_tags": {
+    "group": "Tag album",
+    "content_group": "Tag di contenuto",
+    "label": "Tag album",
+    "set_label": "Parte",
+    "photographer_label": "Fotografo",
+    "mark_hint": "Serve a organizzare gli album (evento, parte, fotografo). Vale per questo tag su tutte le foto e lo toglie dalla pagina della foto.",
+    "mark_preview": "«{tag}» diventa un tag album su tutte le foto che lo hanno.",
+    "unmark_preview": "«{tag}» non è più un tag album e torna a essere mostrato come un tag normale.",
+    "mark_only": "Cambia solo il contrassegno",
+    "mark_updated": "Contrassegno del tag album aggiornato",
+    "ai_name": "Questo nome è anche un tag automatico che dice cosa mostrano le foto, quindi non può essere un tag album. Non è stato modificato nulla. Scegli un altro nome.",
+    "added": "Aggiunto come tag album. I tag album non sono elencati qui."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Categoria di valutazione",
@@ -3748,7 +3780,11 @@
   "undo": {
     "action": "Annulla",
     "restored": "Azione annullata",
-    "restore_failed": "Impossibile annullare"
+    "restore_failed": "Impossibile annullare",
+    "history_undone": "Annullato: {kind} · Foto: {count}",
+    "history_redone": "Ripetuto: {kind} · Foto: {count}",
+    "history_nothing_to_undo": "Niente da annullare nella cronologia",
+    "history_nothing_to_redo": "Niente da ripetere nella cronologia"
   },
   "cull": {
     "file_preview": {
@@ -3852,7 +3888,9 @@
     "key_reserved": "Questo tasto è riservato",
     "stack": "Impila le foto selezionate (solo modifica)",
     "quick_stack": "Impila rapidamente la selezione (le pile esistenti aprono l’editor)",
-    "undo": "Annulla (mentre è visibile la barra Annulla)",
+    "actual_pixels": "Ingrandisci ai pixel reali o torna ad Adatta",
+    "undo": "Annulla (l’azione della barra Annulla o una decisione di selezione con il conto alla rovescia in corso, altrimenti l’ultima modifica della cronologia)",
+    "redo": "Ripeti l’ultima modifica annullata dalla cronologia",
     "unassigned": "Non assegnato",
     "stack_hint": "Impila foto ({key})",
     "keymap_title": "Personalizza le scorciatoie"
@@ -4051,6 +4089,8 @@
       "remove_tags": "Tag rimossi",
       "restore_weight_snapshot": "Pesi ripristinati",
       "set_caption": "Didascalia impostata",
+      "set_annotations": "Overlay salvato",
+      "clear_annotations": "Overlay rimosso",
       "set_favorite": "Preferiti modificati",
       "set_rating": "Valutazione",
       "set_rejected": "Scarto",
@@ -4167,7 +4207,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila di foto",
     "limits_title": "Cosa può ripristinare la cronologia",
-    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui. Annulla rapido è separato e limitato alla propria istantanea.",
+    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui.",
     "reload": "Ricarica cronologia",
     "preview_action": "Ripristina…",
     "restore_preview": "Riporta questa foto ai valori precedenti. Se è cambiata nel frattempo, non viene ripristinato nulla.",
@@ -4540,5 +4580,17 @@
     "waiting": "Un’altra attività di Facet sta usando la libreria. L’aggiornamento inizierà quando sarà terminata.",
     "no_space": "Non c’è abbastanza spazio libero su disco accanto al database. Libera spazio: Facet riprova ogni 30 secondi. Il log indica quanto ne serve.",
     "failed": "L’aggiornamento non è riuscito. Facet riprova ogni 30 secondi. Il log indica la causa."
+  },
+  "photo_annotations": {
+    "title": "Annotazioni",
+    "show": "Mostra annotazioni",
+    "hide": "Nascondi annotazioni",
+    "retry": "Riprova a caricare le annotazioni",
+    "other_shape": "Create per un'immagine di proporzioni diverse, quindi non vengono disegnate su questa foto.",
+    "shown_count": "{shown} di {total} visibili",
+    "show_scores": "Mostra punteggi",
+    "show_members": "Mostra membri",
+    "score": "Punteggio",
+    "reset": "Ripristina i valori predefiniti del plugin"
   }
 }

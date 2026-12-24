@@ -22,7 +22,7 @@ import numpy as np
 
 from analyzers.face_blendshapes import CROP_PADDING, crop_face_region, get_blendshape_scorer
 from analyzers.face_quality_ofiq import get_ofiq_scorer
-from analyzers.main_faces import face_details_eyes_open, no_faces_result
+from analyzers.main_faces import face_details_eyes_open, no_faces_result, unknown_faces_result
 from models.weights import (
     SFACE_WEIGHTS_FILENAME,
     SFACE_WEIGHTS_SHA256,
@@ -84,19 +84,7 @@ def _zero_result(max_confidence=0):
 
 
 def _unknown_result():
-    """Faces UNKNOWN (not absent): the metrics are NULL, never a measured zero.
-
-    ``face_details`` None tells the save to keep the stored faces (an empty list
-    would delete them and write ``face_count=0``); the per-face metrics are None
-    so the scorer reads them as neutral instead of "no face quality / not blinking".
-    """
-    result = _zero_result()
-    result.update({
-        'face_quality': None, 'eye_sharpness': None, 'face_sharpness': None,
-        'raw_eye_sharpness': None, 'is_blink': None, 'max_face_confidence': None,
-        'face_details': None,
-    })
-    return result
+    return {**unknown_faces_result(), 'face_quality_iqa': None}
 
 
 def _create_detector(model_path, input_size, score_threshold, nms, top_k):

@@ -30,6 +30,11 @@ export function isUndoChord(event: KeyboardEvent): boolean {
   return event.key.toLowerCase() === 'z' && event.ctrlKey !== event.metaKey && !event.shiftKey && !event.altKey;
 }
 
+/** True for Ctrl+Shift+Z or Cmd+Shift+Z (Ctrl or Cmd, never both), without Alt. */
+export function isRedoChord(event: KeyboardEvent): boolean {
+  return event.key.toLowerCase() === 'z' && event.ctrlKey !== event.metaKey && event.shiftKey && !event.altKey;
+}
+
 const DIALOG_HOSTS = 'mat-dialog-container, mat-bottom-sheet-container';
 
 /** True when focus is in a typing context or a dialog / bottom sheet is open, whatever modifiers are held. */

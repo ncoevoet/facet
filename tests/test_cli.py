@@ -233,7 +233,7 @@ class TestHelpSmoke:
         # eventually starts uvicorn — argparse short-circuits.
         result = _run(str(REPO_ROOT / 'viewer.py'), '--help')
         assert result.returncode == 0
-        for flag in ('--port', '--host', '--production', '--workers'):
+        for flag in ('--port', '--host', '--workers', '--reload', '--production'):
             assert flag in result.stdout
 
 

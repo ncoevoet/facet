@@ -5,6 +5,7 @@ all SQL writers; local means the writer is unknown, never a guessed actor.
 """
 from contextlib import contextmanager
 
+from db.connection import select_in_chunks
 from db.schema import table_exists
 
 REVIEW_FIELDS = ('star_rating', 'is_favorite', 'is_rejected', 'is_kept')
@@ -46,6 +47,18 @@ def review_edit_state(conn, path, user_id, *, has_table=None):
         return {}
     return {row['field']: dict(row) for row in conn.execute(
         'SELECT * FROM photo_metadata_edits WHERE photo_path=? AND user_id=?', (path, user_id or ''))}
+
+
+def reviewed_fields(conn, rows, user_id):
+    """The review fields ``user_id`` has reviewed, by path of ``rows``: a value now, or an edit
+    time left by one that was cleared. ``rows`` carry that account's own values."""
+    reviewed = {row['path']: {field for field in REVIEW_FIELDS if row[field]} for row in rows}
+    if reviewed and table_exists(conn, 'photo_metadata_edits'):
+        for path, field in select_in_chunks(
+                conn, 'SELECT photo_path, field FROM photo_metadata_edits '
+                      'WHERE photo_path IN ({placeholders}) AND user_id=?', list(reviewed), after=[user_id or '']):
+            reviewed[path].add(field)
+    return reviewed
 
 
 def record_sidecar_receipt(conn, path, user_id, fields, sidecar, source_at):

@@ -31,14 +31,18 @@ locking them out of editing it from the host without root.
 
 import json
 import os
+import re
+import shlex
 import stat
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
-ENTRYPOINT = Path(__file__).resolve().parent.parent / "docker-entrypoint.sh"
+REPO = Path(__file__).resolve().parent.parent
+ENTRYPOINT = REPO / "docker-entrypoint.sh"
+HOME = PurePosixPath("/home/facet")
 
 
 def _mode_of(path):
@@ -251,8 +255,8 @@ def _stub_bin(tmp_path, id_groups):
     """A PATH dir of stubs that lets the ROOT branch run on a non-root host.
 
     ``id`` claims uid 0, primary gid 1000 for ``facet`` and ``id_groups`` for
-    ``-G``; ``mkdir`` is inert (the branch names absolute host paths); ``chown``
-    and ``setpriv`` append their arguments to a log. ``setpriv``'s exit status is
+    ``-G``; ``mkdir``, ``chown`` and ``setpriv`` only append their arguments to a
+    log (the branch names absolute host paths). ``setpriv``'s exit status is
     ``$STUB_SETPRIV_RC``. There is deliberately no ``gosu``.
     """
     bin_dir = tmp_path / "stubbin"
@@ -266,7 +270,7 @@ def _stub_bin(tmp_path, id_groups):
             f"  -G) echo '{id_groups}' ;;\n"
             "esac\n"
         ),
-        "mkdir": "exit 0\n",
+        "mkdir": f'echo "mkdir $*" >> "{log}"\n',
         "chown": f'echo "chown $*" >> "{log}"\n',
         "setpriv": f'echo "setpriv $*" >> "{log}"\nexit "${{STUB_SETPRIV_RC:-0}}"\n',
     }
@@ -343,3 +347,57 @@ class TestDropPrivileges:
         assert f"chown facet:facet {seeded}" in calls, calls
         assert len([c for c in calls if c.startswith("setpriv")]) == 1, calls
         assert "cannot read" not in result.stderr
+
+
+def _model_volumes():
+    """Where docker-compose.yml mounts its named volumes."""
+    compose = (REPO / "docker-compose.yml").read_text(encoding="utf-8")
+    volumes = {PurePosixPath(p) for p in re.findall(r"^ +- facet-[\w-]+:(/\S+)$", compose, re.M)}
+    assert HOME / ".cache/torch" in volumes, volumes
+    return volumes
+
+
+def _model_folders():
+    """The model volumes and every folder above one below ``$HOME``.
+
+    Docker creates the missing parents of a mount point as root, so a parent needs
+    the same owner as the volume.
+    """
+    volumes = _model_volumes()
+    return volumes | {p for v in volumes for p in v.parents if HOME in p.parents}
+
+
+class TestModelFolders:
+    """The runtime user can download into every model volume of a new install."""
+
+    def test_entrypoint_creates_and_hands_over_each_folder(self, tmp_path):
+        _, calls = _run_root_branch(tmp_path, "0")
+        mkdir = next(c.split() for c in calls if c.startswith("mkdir"))
+        chown = next(c.split() for c in calls if c.startswith("chown"))
+        folders = {str(p) for p in _model_folders()}
+        assert folders <= set(mkdir), folders - set(mkdir)
+        assert folders <= set(chown), folders - set(chown)
+
+    def test_entrypoint_chown_is_not_recursive(self, tmp_path):
+        """Issue #127: rootless Podman maps a recursive chown onto the operator's files."""
+        _, calls = _run_root_branch(tmp_path, "0")
+        options = [w for c in calls if c.startswith("chown") for w in c.split()[1:] if w[0] == "-"]
+        assert options == ["-h"], calls
+
+    def test_image_ships_each_folder_owned_by_facet(self):
+        """A new named volume takes the owner of the image folder it covers."""
+        dockerfile = (REPO / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+        create_user = next(
+            line for line in dockerfile.splitlines() if line.startswith("RUN") and "useradd" in line
+        )
+        commands = [shlex.split(c) for c in create_user.split("&&")]
+        made = {PurePosixPath(w) for c in commands if c[:2] == ["mkdir", "-p"] for w in c[2:]}
+        owned = {
+            PurePosixPath(w)
+            for c in commands
+            if c[:3] == ["chown", "-R", "facet:facet"]
+            for w in c[3:]
+        }
+        assert _model_volumes() <= made, _model_volumes() - made
+        not_owned = {f for f in _model_folders() if not owned & {f, *f.parents}}
+        assert not not_owned, not_owned

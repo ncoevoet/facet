@@ -267,7 +267,7 @@ MediaPipe ist optional, und die macOS-App enthält es nicht.
 
 Facet legt 0.10.33 fest, weil neuere Wheels (Windows, macOS und Linux) Nutzungsstatistiken an Google senden und sich das nicht abstellen lässt ([MediaPipe-Issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)); aktualisieren Sie es daher nicht.
 
-**Docker.** Jedes nach v1.33.1 veröffentlichte x86_64-Image liefert MediaPipe 0.10.33 mit den benötigten GLES/EGL-Bibliotheken mit. Es ist nichts zu installieren. Ein lokaler ARM-Build (`docker compose build`) lässt es aus, weil die festgelegte Version 0.10.33 kein aarch64-Wheel hat; diese Builds verwenden die Landmarken-Geometrie.
+**Docker.** Jedes nach v1.33.1 veröffentlichte x86_64-Image liefert MediaPipe 0.10.33 mit den benötigten GLES/EGL-Bibliotheken mit. Es ist nichts zu installieren.
 
 **Native Installation.** Installieren Sie es **ohne** das gebündelte
 `opencv-contrib-python`, das mit Facets `opencv-python` kollidieren würde (beide
@@ -468,7 +468,7 @@ Zugriff über `/merge-suggestions` oder die Schaltfläche „Zusammenführungsvo
 - Zeigt Paare von Personen, deren Gesichter ähnlich aussehen
 - **Schieberegler für den Schwellenwert** — Ähnlichkeitsgrenze (niedriger = mehr Vorschläge)
 - **Ein-Klick-Zusammenführung** — ein vorgeschlagenes Paar zusammenführen
-- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen
+- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen. Eine benannte Person bleibt vor einer unbenannten erhalten, sonst die mit mehr Gesichtern
 
 ### Foto-Karten
 
@@ -490,7 +490,7 @@ AdaFace (besseres Clustering unscharfer oder spontaner Gesichter) ist **noch nic
   - `--cluster-faces-force` löscht alle Gesicht→Person-Zuordnungen und alle Personen, auch benannte, unabhängig vom Modell. Nur manuell hinzugefügte Gesichter und ihre Personen bleiben.
   - Um eine Bibliothek auf das aktive Modell umzustellen, führen Sie `--extract-faces-gpu-force` aus (im kommerziellen Modus der permissive Extraktor; benannte Personen bleiben erhalten), danach `--cluster-faces-incremental`.
 - **Warnungen.** Ein Scan warnt, wenn gespeicherte Gesichter ein anderes als das aktive Modell verwenden, und `--doctor` meldet es ebenfalls. Im kommerziellen Modus listet `--doctor` auf, was ein Scan tatsächlich lädt (YuNet, SFace, Q-ReAlign sowie OFIQ, wenn `python-ofiq` installiert ist). Auf CUDA warnt ein Scan einmal, wenn InsightFace auf der CPU läuft; siehe den ONNX-Runtime-Abschnitt von `--doctor` und [Installation › ONNX Runtime für die Gesichtserkennung](INSTALLATION.md#onnx-runtime-für-die-gesichtserkennung).
-- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise. Wurde das Bild selbst bearbeitet oder ersetzt (die Datei hat eine andere Größe als gespeichert und zeigt etwas anderes), vergleichen beide die Gesichter selbst statt ihrer Position, und ein Gesicht ohne klare Übereinstimmung wartet auf den nächsten Clustering-Lauf.
+- **Benannte Personen überleben die Neu-Extraktion.** `--extract-faces-gpu-force` gibt jedes neu erkannte Gesicht an die benannte Person zurück, deren alte Gesichts-Box es überlappt (IoU >= 0,5, eins zu eins). Nicht zugeordnete Gesichter warten auf den nächsten Clustering-Lauf. Die Zuordnung wandert in derselben Transaktion wie die Gesichter, ein abgebrochener Lauf verliert also keine. Das erneute Scannen eines Fotos erhält benannte Personen auf dieselbe Weise. Wurde das Bild selbst bearbeitet oder ersetzt (die Datei hat eine andere Größe als gespeichert und zeigt etwas anderes), vergleichen beide die Gesichter selbst statt ihrer Position, und ein Gesicht ohne klare Übereinstimmung wartet auf den nächsten Clustering-Lauf. Die Vorschläge, die Sie unter **Zuordnungen prüfen** abgelehnt haben (**Nicht** *Name*), und das Bild, das Sie für eine Person gewählt haben, gehen nach denselben Regeln auf das neue Gesicht über; ohne Übereinstimmung entfallen sie. Nach einem Wechsel des Gesichtsmodells behält eine Gruppe ohne Namen ihr Bild nicht, auch wenn ihr Gesicht wiedergefunden wird.
 - **Unbekannt ist nicht null.** Ohne MediaPipe kann der permissive Analyzer Augen, Lächeln und Blinzeln nicht messen, daher werden sie als NULL gespeichert; Blink-Filter und -Abzüge behandeln NULL als „kein Blinzeln“. Schlägt der Gesichtsdurchlauf eines Fotos fehl, sind `face_count`, `face_ratio` und `is_group_portrait` NULL, und seine gespeicherten Gesichter bleiben erhalten, ohne ihre Position im Bild, wenn dieses bearbeitet oder ersetzt wurde; es wird bis zum erneuten Scan als ohne Gesicht bewertet.
 
 ## Fehlerbehebung

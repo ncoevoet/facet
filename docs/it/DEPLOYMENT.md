@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Installa le dipendenze (solo viewer)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Esporta il database leggero
@@ -200,18 +200,20 @@ Questo crea `photo_scores_viewer.db`, che:
 - parte con elenchi vuoti di luoghi salvati e posizioni recenti; i luoghi privati della macchina di scoring non vengono copiati;
 - di solito trasforma un database da 14GB in uno da ~4-5GB.
 
+Aggiorna Facet sul NAS prima che riceva un'esportazione della 1.34 o successiva: un visualizzatore più vecchio mostra quell'esportazione senza le miniature delle foto finché non viene aggiornato.
+
 Le esportazioni sono incrementali: vengono sincronizzate solo le foto nuove e modificate. Per una ricostruzione completa:
 
 ```bash
 python database.py --export-viewer-db --force-export
 ```
 
-> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali, segni di cestino e di spostamento e luoghi privati salvati o recenti impostati nel
+> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali, overlay dei plugin, contrassegni dei tag album, segni di cestino e di spostamento e luoghi privati salvati o recenti impostati nel
 > viewer sul NAS. Solo un'esportazione incrementale li conserva.
 
 **Completamento e nuovo tentativo.** Un'esportazione completa viene preparata in una directory temporanea riservata al proprietario accanto alla destinazione, ripulita dallo stato privato della sorgente, compattata e controllata per la coerenza di SQLite e delle chiavi esterne prima della pubblicazione. Un nuovo output compare solo quando è pronto. La sostituzione di un output esistente usa la transazione di backup di SQLite, preservandone l'inode per i lettori aperti e le connessioni WAL; in caso di errore resta il database precedente. Un output esistente che SQLite non riesce ad aprire, perché non è un database o è danneggiato, viene sostituito come file. I nuovi output e gli snapshot di backup richiedono un filesystem che supporti gli hard link. In caso contrario il comando fallisce senza pubblicare un file parziale; scegli una directory di output compatibile.
 
-Un'esportazione incrementale aggiorna prima lo schema della destinazione, poi sincronizza un unico snapshot della sorgente in un'unica transazione della destinazione. Le miniature delle nuove foto vengono ridimensionate e l'integrità della destinazione viene controllata prima che la transazione inizi, così le scritture del visualizzatore attendono solo mentre le modifiche vengono applicate. Una sincronizzazione dei dati fallita o interrotta annulla insieme le modifiche a foto, volti, tag, vettori e ricevute di revisione; l'aggiornamento dello schema può rimanere. Correggi la causa segnalata ed esegui di nuovo lo stesso comando. Una miniatura danneggiata di una nuova foto è un errore: ripararla nella sorgente e riprovare genera anche la sua miniatura. Le miniature esistenti restano invariate. Le modifiche di revisione, i tag manuali e i luoghi salvati/recenti della destinazione restano locali e vengono conservati dalla sincronizzazione incrementale.
+Un'esportazione incrementale non parte (codice di uscita 1, nessun file modificato) finché uno dei due database ha ancora bisogno dell'[aggiornamento dalla 1.33 o precedente](#aggiornamento-dalla-133-o-precedente). Altrimenti aggiorna prima lo schema della destinazione, poi sincronizza un unico snapshot della sorgente in un'unica transazione della destinazione. Le miniature delle nuove foto vengono ridimensionate e l'integrità della destinazione viene controllata prima che la transazione inizi, così le scritture del visualizzatore attendono solo mentre le modifiche vengono applicate. Una sincronizzazione dei dati fallita o interrotta annulla insieme le modifiche a foto, volti, tag, vettori e ricevute di revisione; l'aggiornamento dello schema può rimanere. Correggi la causa segnalata ed esegui di nuovo lo stesso comando. Una miniatura danneggiata di una nuova foto è un errore: ripararla nella sorgente e riprovare genera anche la sua miniatura. Le miniature esistenti restano invariate. Le modifiche di revisione, i tag manuali e i luoghi salvati/recenti della destinazione restano locali e vengono conservati dalla sincronizzazione incrementale.
 
 I percorsi di output sono nomi di file letterali, inclusi i nomi che iniziano con `file:` sui filesystem che li supportano; i parametri URI di SQLite non sono accettati.
 
@@ -229,6 +231,16 @@ scoring per questo.
 - Un tag aggiunto sul NAS non viene mai copiato indietro; aggiungilo anche sulla macchina di scoring.
 - Un tag rimosso sulla macchina di scoring resta sul NAS fino a `--force-export`.
 - Il limite di 50 tag per foto non viene applicato nell'unione, quindi una foto può superarlo.
+- I contrassegni dei [tag album](VIEWER.md#tag-album) funzionano allo stesso modo. Per rimuoverne uno, togli il contrassegno dal tag su
+  entrambe le macchine, oppure sulla macchina di scoring prima di un `--force-export`.
+
+**Overlay dei plugin.** L'esportazione include gli [overlay](../../plugins/examples/README.md#photo-annotations) che i plugin salvano per le foto
+(`photo_annotations`). Un'esportazione incrementale li unisce:
+
+- Se entrambi i lati hanno un overlay dello stesso plugin per una foto, resta il più recente.
+- Un overlay salvato solo sul NAS resta lì. Non viene mai copiato indietro.
+- Un overlay rimosso sul NAS ritorna se il database di scoring lo ha ancora.
+- Un overlay rimosso sulla macchina di scoring resta sul NAS fino a `--force-export`.
 
 ### Sincronizza i file
 
@@ -332,14 +344,15 @@ impostazioni di `.env` e il mount della configurazione sono in
 Qui sotto c'è solo ciò che cambia su un NAS.
 
 **Le immagini sono solo `linux/amd64` (x86_64).** Questo copre l'hardware NAS x86 (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer o Docker semplice su Intel/AMD). Non esiste
-un'immagine `arm64`. Su un NAS ARM o un Raspberry Pi, compila in locale con
-`docker compose build`; il file compose mantiene `build: .` sotto la chiave `image:` per questo scopo.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer o Docker semplice su Intel/AMD). Docker su ARM
+non è ancora supportato, e `docker compose build` non risolve: l'immagine di base predefinita non ha
+una versione `arm64` e `hdbscan` non ha una wheel ARM per Linux. Con un NAS ARM, esegui lo scoring su un
+altro computer e avvia il viewer [direttamente con Python](#nas-synology-ds420j--serie-j).
 
 **Prevedi il disco:** l'immagine più i modelli che ogni profilo scarica al primo avvio.
 
-- Immagini, decompresse: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7,4 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,1 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
+- Immagini, decompresse: CPU ~3,63 GB, `latest-cuda` (`sm_75`-`sm_120`) ~10,5 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,8 GB ([Dimensione dell'immagine](#dimensione-dellimmagine)).
   `docker pull` trasferisce meno, compresso.
 - Modelli: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Dimensioni dei download](INSTALLATION.md#dimensioni-dei-download)).
@@ -373,7 +386,7 @@ RUN npx ng build
 
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
 COPY analyzers/ analyzers/
 COPY api/ api/
@@ -583,11 +596,11 @@ Nessuna immagine contiene i pesi dei modelli; vengono scaricati al primo avvio n
 
 | Immagine | Su disco | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + PyTorch con wheel CPU |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7,4 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,1 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,63 GB | `python:3.12-slim` + PyTorch con wheel CPU |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 10,5 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, da Turing a Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,8 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, da Maxwell a Hopper) |
 
-"Su disco" è la dimensione decompressa (`docker images`); le due dimensioni GPU sono calcolate, non misurate. `docker pull` trasferisce meno; le dimensioni
+"Su disco" è la dimensione decompressa (`docker images`). `docker pull` trasferisce meno; le dimensioni
 compresse non sono ancora misurate.
 
 ## Server Linux generico
@@ -595,14 +608,14 @@ compresse non sono ancora misurate.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
 Oppure usa il wrapper (1 worker per impostazione predefinita; `--workers N` per averne di più):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 Il ponte delle schede degli agenti richiede `--workers 1` (vedi
@@ -706,7 +719,9 @@ inutilizzabile).
 > **Attenzione:** questo lock funziona **su una sola macchina**. Su SMB/CIFS (ad es. una
 > workstation Windows che esegue lo scoring su una condivisione NAS), ogni macchina ha il proprio lock. Facet registra un
 > avviso ma non può impedirlo: esegui i lavori sulla libreria da una macchina alla volta. NFS tra
-> client Linux va bene.
+> client Linux condivide il lock, ma non il database: la modalità WAL di SQLite, che Facet usa, richiede che
+> tutti i processi siano sullo [stesso computer](https://sqlite.org/wal.html). Apri un database, anche nel viewer,
+> da una macchina alla volta.
 
 ### Aggiornamento dalla 1.33 o precedente
 
@@ -716,7 +731,7 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
 
 1. **Ferma tutti i viewer e le scansioni** che usano il database, su ogni macchina.
 2. **Copia il database.** Un Facet precedente non può più scansionare una libreria aggiornata e la mostra
-   senza miniature: per tornare indietro serve quella copia.
+   senza miniature: per tornare indietro serve quella copia ([come ripristinarla](INSTALLATION.md#aggiornamento)).
 3. Esegui `python database.py`, oppure avvia il nuovo viewer.
 
 - **Spazio su disco:** accanto al database devono essere liberi 30 KB per foto più 256 MB. Con meno,
@@ -728,6 +743,7 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
 - **Schemi di composizione:** lo stesso passaggio rinomina `global`, `horizontal`, `vertical` e `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nelle foto e negli album intelligenti.
   Correggi tu un segnalibro con un vecchio nome: ora non trova alcuna foto.
+- **I punteggi di composizione** delle foto già valutate restano invariati finché non esegui `python facet.py --recompute-composition-gpu` e poi `python facet.py --recompute-average`. Il primo comando non richiede le foto originali. Non serve una scheda grafica; senza è solo più lento.
 - **Le anteprime** (`--dry-run`) non spostano mai le miniature. Quelle dei lavori su foto già nel database,
   come `--detect-junk` o `--import-sidecars`, si fermano con uno più vecchio e chiedono prima questo
   aggiornamento. L'anteprima di una scansione aggiunge comunque le colonne, le tabelle e gli indici mancanti:

@@ -20,7 +20,7 @@ Esc torna tramite cronologia da una foto aperta nella galleria, mantenendo il co
 
 - [Avvio della galleria](#avvio-della-galleria) · [Autenticazione](#autenticazione) · [Opzioni di filtraggio](#opzioni-di-filtraggio) · [Ordinamento](#ordinamento) · [Decisioni di revisione](#decisioni-di-revisione) · [Funzionalità della galleria](#funzionalità-della-galleria)
 - [Panorami e bracket di esposizione](#panorami-e-bracket-di-esposizione)
-- [Gestione delle persone](#gestione-delle-persone) · [Avvio scansione](#avvio-scansione) · [Ricerca semantica](#ricerca-semantica) · [Album](#album)
+- [Gestione delle persone](#gestione-delle-persone) · [Annotazioni delle foto](#annotazioni-delle-foto) · [Avvio scansione](#avvio-scansione) · [Ricerca semantica](#ricerca-semantica) · [Album](#album)
 - [Critica IA](#critica-ia) · [Didascalie IA](#didascalie-ia-gpu-12gb16gb24gb-edition) · [Ricordi ("In questo giorno")](#ricordi-in-questo-giorno) · [Vista cronologia](#vista-cronologia) · [Vista mappa](#vista-mappa) · [Capsule](#capsule)
 - [Vista cartelle](#vista-cartelle) · [Finestra filtro GPS](#finestra-filtro-gps) · [Suggerimenti di unione](#suggerimenti-di-unione) · [Esportazione per editor](#esportazione-per-editor) · [Download](#download) · [Selezione](#selezione) · [Pulizia degli scarti](#pulizia-degli-scarti) · [Modalità di confronto a coppie](#modalità-di-confronto-a-coppie)
 - [Statistiche EXIF](#statistiche-exif) · [Scorciatoie da tastiera](#scorciatoie-da-tastiera-galleria) · [Annulla](#annulla) · [Progressive Web App](#progressive-web-app) · [Mobile](#mobile) · [Cornice digitale / Chiosco](#cornice-digitale--chiosco) · [Caricamento automatico dal telefono](#caricamento-automatico-dal-telefono)
@@ -41,10 +41,10 @@ python viewer.py
 
 Serve l'API e l'app Angular precompilata su un'unica porta.
 
-Per un throughput più alto, usa la modalità produzione (Uvicorn, senza ricaricamento automatico). Aggiungi `--workers N` per scalare (predefinito 1):
+Per un throughput più alto, aggiungi `--workers N` (predefinito 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Sviluppo
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Esegui separatamente il server API e il server di sviluppo Angular:
 
 ```bash
-# Terminale 1: server API
-python viewer.py
+# Terminale 1: server API, riavviato dopo ogni modifica a un file .py
+python viewer.py --reload
 # API disponibile su http://localhost:5000
 
 # Terminale 2: server di sviluppo Angular con hot reload
@@ -184,6 +184,8 @@ Nella scheda Revisione, la decisione e ogni gruppo (ad esempio Duplicati) è una
 | **Tipo di foto** | Migliori scelte, Ritratti, Persone nella scena, Paesaggi, Architettura, Natura, Animali, Arte e statue, Bianco e nero, Poca luce, Silhouette, Macro, Astrofotografia, Street, Lunga esposizione, Aerea e drone, Concerti |
 | **Livello di qualità** | Buona (6+), Ottima (7+), Eccellente (8+), Migliore (9+) |
 | **Fotocamera e obiettivo** | Filtro basato sull'attrezzatura |
+| **Tipo di file** | JPEG, RAW, HEIF o altro, in base all'estensione del file; scegline più di uno per mostrarli tutti (nel pannello Attrezzatura) |
+| **Con RAW associato** | Sì / No: le foto JPEG e HEIF con un RAW con lo stesso nome nella stessa cartella. La scansione valuta solo il JPEG/HEIF e salta quel RAW, quindi è così che si trovano gli scatti che hai anche in RAW. La scheda EXIF del pannello di dettaglio indica il nome del file RAW; con più account utente dice solo Sì. Un link condiviso non riceve né l'uno né l'altro, e un link di condivisione non può filtrare per RAW associato. Come nell'abbinamento fatto dalla scansione, il nome viene confrontato senza distinguere maiuscole e minuscole (`img_1.jpg` e `IMG_1.ARW`). Su un file system che le distingue, come in Linux, il download del RAW dalla pagina della foto richiede le stesse maiuscole e minuscole nel nome, quindi può non trovare una coppia di questo tipo. Una foto non ancora controllata non corrisponde a nessuna delle due risposte. In una libreria che hai già, il filtro non trova nulla finché non scansioni di nuovo le cartelle o non esegui una volta `python facet.py --backfill-raw-companions` |
 | **Persona** | Filtra per persona riconosciuta |
 | **Categoria** | Filtra per categoria di foto |
 
@@ -397,7 +399,11 @@ L’indicatore di posizione sull’immagine identifica la raccolta. Le sezioni e
 
 Sul telefono il nome ha una riga a larghezza piena, con al massimo due righe di testo. I nomi molto lunghi conservano inizio e suffisso distintivo. Le letture strette mantengono visibile il tipo di immagine; le dimensioni che non entrano restano disponibili agli screen reader. Caricamento ed errori restano visibili. Preferiti, zoom e icone dell’intestazione hanno bersagli di almeno 44 pixel con puntatori grossolani.
 
+La pagina di una foto ingrandisce fino al 400% dei pixel reali della foto (almeno 5× la dimensione adattata). Il pulsante **1:1** accanto ad **Adatta**, un doppio clic o `Z` mostra i pixel reali, un pixel dell’immagine per ogni pixel dello schermo, e il pulsante resta illuminato finché sono visibili, tranne che con Adatta; un doppio clic ingrandisce nel punto indicato, e un secondo doppio clic o `Z` torna ad Adatta. La rotellina e il pizzico ingrandiscono intorno al cursore o alle dita. In una direzione in cui la foto è più piccola del riquadro, resta centrata finché è abbastanza grande da raggiungere quel punto. Una foto che Adatta mostra già a dimensione piena passa invece a 2×. Se hai assegnato `Z` a un’altra azione in **Personalizza le scorciatoie**, il tasto resta a quell’azione.
+
 Metti a fuoco l’immagine: +/− regola lo zoom, le frecce spostano l’immagine ingrandita e Home la adatta. Quando è adattata, la pagina mostra un rendering fino a 1920 px; l’immagine a piena risoluzione si carica ingrandendo, o subito su uno schermo che può mostrare più pixel e per un GIF, WebP o AVIF, che può essere animato. Su uno schermo HDR, l’immagine a piena risoluzione di un JPEG sostituisce il rendering appena è caricata. Quando è adattata, le frecce riprendono la navigazione; Tab esce dall’immagine. Viene annunciato un solo nome durante i cambi di resa. Le miniature della pila evidenziano il membro attivo e usano nomi di file anziché percorsi del server. La raccolta ha un solo arresto Tab; `↑`/`↓`, Home e Fine aprono la foto raggiunta. Sul telefono restano visibili l’inizio e il suffisso distintivo dei nomi lunghi. I controlli di revisione vengono per primi; data di scatto e categoria li seguono, con un’etichetta esplicita per la data mancante. **Analisi** nell’intestazione e **Perché questo punteggio?** sulla riga del punteggio IA aprono entrambi la spiegazione del punteggio. I tag lunghi vanno a capo nel pannello. Le letture compatte mantengono il tipo di immagine; le dimensioni nascoste restano disponibili agli screen reader.
+
+Quando accanto a una foto di un altro formato (JPEG, HEIF, TIFF, PNG e così via) c’è un RAW con lo stesso nome, un selettore nell’angolo in alto a destra dell’immagine (**JPG | RAW**, con il formato della foto per primo) mostra l’uno o l’altro file. Il RAW appare come Facet mostra qualsiasi RAW: l’anteprima a dimensione piena della fotocamera se il file ne contiene una, altrimenti una conversione, secondo le impostazioni di [Decodifica RAW](CONFIGURATION.md#decodifica-raw). Ogni foto si apre sul proprio file. Con la foto ingrandita, il selettore mantiene in vista la stessa parte dell’immagine (una foto ritagliata in seguito in un editor può spostarsi), e il limite dello zoom e **1:1** seguono i pixel del file mostrato. I riquadri di volti e oggetti e le annotazioni di un plugin si nascondono sopra un RAW inquadrato diversamente dalla foto, per esempio dopo un ritaglio nella fotocamera. Anche il menu **Scarica** della pagina della foto offre il file RAW. Con più account il RAW è offerto solo quando è esso stesso una foto della libreria che l’account può vedere.
 
 Nell’ispezione ingrandita i trascinamenti tattili spostano l’immagine; Adatta ripristina lo scorrimento della pagina. I limiti seguono l’immagine adattata in ogni direzione per raggiungere tutti i bordi ad alto ingrandimento e rispettare i limiti riducendo lo zoom. Didascalie e nomi lunghi vanno a capo nel pannello.
 
@@ -522,6 +528,18 @@ I tag manuali sono tag che digiti tu, conservati accanto ai tag IA. Sono memoriz
 - **Tag importati.** `--import-sidecars` memorizza come tag manuali con origine `xmp` le parole chiave sconosciute dei sidecar (non tag IA, non nomi di persone).
 - **Legati al percorso del file.** Spostare o rinominare un file ne fa perdere i tag manuali.
 
+#### Tag album
+
+Un tag manuale può dire **che cosa mostra la foto** (`barca`, `tramonto`) oppure **come sono organizzate le tue foto**: l'evento, una sua parte, chi l'ha scattata (`club/fiera/apertura`, `photographer[lee]`). Contrassegna il secondo tipo come **tag album** e Facet lo propone dove cerchi le foto, invece di elencarlo insieme al contenuto della foto.
+
+- **Contrassegnare.** Seleziona le foto, apri **Modifica tag**, digita il tag, spunta **Tag album** e scegli **Aggiungi**; l'anteprima dice che cosa cambierà. **Cambia solo il contrassegno** contrassegna un tag o toglie il contrassegno senza aggiungerlo alle foto selezionate: per annullare un contrassegno, digita il tag, togli la spunta e scegli questa opzione. Il contrassegno appartiene al tag, non alla foto: vale per l'intera libreria e per tutti gli utenti. Un nome che è anche un tag IA non può essere contrassegnato. Il filtro dei tag, la ricerca, i sidecar e le esportazioni trattano un tag album come qualsiasi tag manuale.
+- **Pagina della foto.** L'elenco dei tag della foto, le schede della galleria e i tooltip non mostrano i tag album. **Modifica tag** continua a elencarli e a rimuoverli.
+- **Parte e Fotografo.** All'interno di un album, il pannello **Contenuto** della barra laterale offre altri due elenchi, costruiti dai tag album presenti sulle sue foto. **Parte** contiene l'ultimo livello di ogni tag, per esempio *apertura (100)*, *stand (400)*, *concerto (500)*. **Fotografo** contiene i nomi scritti come `photographer[<nome>]`. I due si combinano: *apertura* e *lee* mostra le foto dell'apertura scattate da lee. I conteggi seguono gli altri filtri, ma non la scelta fatta nell'altro di questi due elenchi. Un elenco con una sola voce non viene mostrato, a meno che non stia filtrando. Gli elenchi non vengono mostrati durante una ricerca semantica.
+- **Non salvati.** Parte e Fotografo sono una vista interna all'album. Non vengono salvati nelle regole di un album intelligente, e un album si apre senza di essi.
+- **Elenco dei tag.** Il filtro **Tag** mostra i tag album in un gruppo a parte, così non tolgono posto agli altri tag.
+- **Nomi.** `/` separa i livelli (`gruppo/evento/parte`). Un tag che nell'album ha livelli più profondi, come l'evento stesso, non viene proposto come parte, e nemmeno un livello sotto un fotografo (`photographer[kim]/telefono`).
+- **Rinominare.** Un tag album rinominato nel gestore delle parole chiave resta un tag album. Se viene unito a un nome che esiste già, prende il tipo di quel nome.
+
 ## Panorami e bracket di esposizione
 
 I fotogrammi di un panorama sono pensati per essere uniti in un'unica immagine e quelli di un bracket per essere fusi; non sono scatti in concorrenza. Il solo rilevamento delle raffiche li raggrupperebbe e ne nasconderebbe tutti tranne uno, quindi Facet rileva queste serie separatamente.
@@ -583,7 +601,7 @@ Aprila dal pulsante nell'intestazione o da `/persons`:
 
 ### Volti sulla foto
 
-Nella vista foto compare un riquadro attorno a ogni volto rilevato mentre il puntatore è sulla foto, e passando su un volto se ne vede il nome (riquadro rosso: non ancora nominato). I riquadri seguono zoom e spostamento, e trascinare o fare doppio clic su un volto continua a spostare la vista o a reimpostare lo zoom. Il riquadro di un volto senza nome è anche tratteggiato, per non affidarsi al solo colore, e ogni riquadro ha un contorno scuro per restare visibile su qualsiasi sfondo. A meno che i riquadri siano su **Disattivato**, da tastiera Tab passa da un volto all'altro, ognuno annunciato con il suo nome (o come volto sconosciuto), e Invio o Spazio ne apre il menu. Su uno schermo touch, un tocco apre il menu di un volto solo mentre i riquadri sono mostrati (i riquadri sono su **Sempre**, oppure, tranne che su **Disattivato**, il volto è della persona su cui è filtrata la galleria); altrimenti toccare la foto non fa nulla al volto. In modalità modifica, un clic su un volto apre un menu: **Cambia persona…** (o **Dai un nome a questo volto…**) per scegliere una persona esistente o scrivere un nuovo nome, **Trova altri volti di …** per quella persona e **Non è …** per staccare solo quel volto da quella persona (`POST /api/face/{id}/unassign`); gli altri suoi volti nella foto restano suoi. I volti le cui dimensioni salvate non sono affidabili non vengono disegnati. I riquadri vengono da `GET /api/photo/faces`, che restituisce il `box` di ogni volto normalizzato all'inquadratura. Ogni volto che appartiene a una persona, con o senza nome, offre anche **Vedi tutte le foto di …** (o **Vedi tutte le foto di questo gruppo**), che apre la galleria filtrata su quella persona; funziona anche in sola lettura. Un pulsante della barra fa passare i riquadri fra tre stati, ricordati per browser: **Disattivato** (nessun riquadro, e i volti non si possono cliccare né raggiungere da tastiera), **Al passaggio** (il predefinito, come descritto sopra) e **Sempre** (tutti i riquadri e i nomi restano visibili). Se la galleria è filtrata su una persona, i suoi volti restano incorniciati con un tratto più spesso, a meno che i riquadri siano su **Disattivato**. **Usa come foto di …** rende il volto cliccato la foto della scheda; una persona che riceve volti senza avere una foto prende automaticamente il più affidabile. Nella galleria ogni persona selezionata ha un bordo colorato nel chip e contorni dei volti corrispondenti sulle miniature. **Visualizzazione → Mostra contorni dei volti** nasconde o ripristina i contorni senza cambiare i filtri; la scelta resta memorizzata nel browser. Nell'elenco **Persone** del pannello destro, un clic sull'avatar di una persona apre lo stesso menu di un clic sul riquadro di quel volto, anche con i riquadri su **Disattivato**; **Vedi tutte le foto di …** in quel menu apre la galleria.
+Nella vista foto compare un riquadro attorno a ogni volto rilevato mentre il puntatore è sulla foto, e passando su un volto se ne vede il nome (riquadro rosso: non ancora nominato). I riquadri seguono zoom e spostamento, e trascinare o fare doppio clic su un volto continua a spostare la vista o a ingrandire. Il riquadro di un volto senza nome è anche tratteggiato, per non affidarsi al solo colore, e ogni riquadro ha un contorno scuro per restare visibile su qualsiasi sfondo. A meno che i riquadri siano su **Disattivato**, da tastiera Tab passa da un volto all'altro, ognuno annunciato con il suo nome (o come volto sconosciuto), e Invio o Spazio ne apre il menu. Su uno schermo touch, un tocco apre il menu di un volto solo mentre i riquadri sono mostrati (i riquadri sono su **Sempre**, oppure, tranne che su **Disattivato**, il volto è della persona su cui è filtrata la galleria); altrimenti toccare la foto non fa nulla al volto. In modalità modifica, un clic su un volto apre un menu: **Cambia persona…** (o **Dai un nome a questo volto…**) per scegliere una persona esistente o scrivere un nuovo nome, **Trova altri volti di …** per quella persona e **Non è …** per staccare solo quel volto da quella persona (`POST /api/face/{id}/unassign`); gli altri suoi volti nella foto restano suoi. I volti le cui dimensioni salvate non sono affidabili non vengono disegnati. I riquadri vengono da `GET /api/photo/faces`, che restituisce il `box` di ogni volto normalizzato all'inquadratura. Ogni volto che appartiene a una persona, con o senza nome, offre anche **Vedi tutte le foto di …** (o **Vedi tutte le foto di questo gruppo**), che apre la galleria filtrata su quella persona; funziona anche in sola lettura. Un pulsante della barra fa passare i riquadri fra tre stati, ricordati per browser: **Disattivato** (nessun riquadro, e i volti non si possono cliccare né raggiungere da tastiera), **Al passaggio** (il predefinito, come descritto sopra) e **Sempre** (tutti i riquadri e i nomi restano visibili). Se la galleria è filtrata su una persona, i suoi volti restano incorniciati con un tratto più spesso, a meno che i riquadri siano su **Disattivato**. **Usa come foto di …** rende il volto cliccato la foto della scheda; una persona che riceve volti senza avere una foto prende automaticamente il più affidabile. Nella galleria ogni persona selezionata ha un bordo colorato nel chip e contorni dei volti corrispondenti sulle miniature. **Visualizzazione → Mostra contorni dei volti** nasconde o ripristina i contorni senza cambiare i filtri; la scelta resta memorizzata nel browser. Nell'elenco **Persone** del pannello destro, un clic sull'avatar di una persona apre lo stesso menu di un clic sul riquadro di quel volto, anche con i riquadri su **Disattivato**; **Vedi tutte le foto di …** in quel menu apre la galleria.
 
 Per una pubblicità o un rilevamento errato, apri il menu del riquadro del volto e scegli **Ignora questo rilevamento**. Solo quel rilevamento viene rimosso dai riquadri, dalle persone e dal riconoscimento; la foto e i punteggi non cambiano. **Annulla** è disponibile per 10 secondi. La correzione persiste durante l’estrazione se corrispondono immagine originale e modello di riconoscimento. Un’immagine sostituita o un percorso ricollegato senza verifica non vengono esclusi. Ignorare un gruppo di persone resta un’azione separata.
 
@@ -604,11 +622,22 @@ Salvare, modificare o rimuovere un volto manuale aggiorna i riquadri e le person
 - Le marcature eliminate restano eliminate durante la sincronizzazione successiva.
 - Le modifiche risiedono nel database della libreria; originali e sidecar non vengono toccati.
 
-> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La normale sincronizzazione incrementale le mantiene.
+> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La sincronizzazione incrementale mantiene le marcature manuali e la maggior parte delle altre modifiche, ma prende dalla sorgente le persone (nomi, unioni, persone nascoste) e le didascalie ([dettagli](COMMANDS.md#manutenzione-del-database)).
 
 L'impostazione legacy `viewer.performance.face_cache_size` viene ignorata e si può rimuovere.
 
 **Oggetti.** Lo stesso editor può segnare invece un oggetto: scegli **Oggetto**, disegna il rettangolo, scrivi un'etichetta (per esempio «torta di compleanno») e salva. Gli oggetti appaiono come rettangoli blu con etichetta sulla foto, la ricerca della galleria li trova per etichetta e gli assistenti possono leggerli (`GET /api/photo/objects`, o il campo `objects` dello strumento `get_photo`) per sapere quale zona si intende. I segni li disegni sempre tu, non vengono mai rilevati automaticamente: indicano a un assistente dove intervenire, per esempio un rettangolo con l'etichetta «rimuovi» su una di tre bottiglie in una foto. Un oggetto non è mai un volto: non tocca rilevamento, raggruppamento, persone né punteggi dei volti. Se non si caricano i riquadri dei volti e degli oggetti, ciascun livello ha un proprio pulsante con etichetta sulla foto per riprovare. Riprovare su un livello non ricarica l’altro. Il pulsante per i volti non compare quando i riquadri dei volti sono disattivati.
+
+## Annotazioni delle foto
+
+Un plugin può salvare etichette per ciò che si trova in una foto, per esempio le stelle e i pianeti trovati da un plate solver. Quando la foto aperta ne ha, la pagina della foto può disegnarle sopra l'immagine.
+
+- **Attivarle.** Un pulsante a forma di etichetta compare nella barra degli strumenti della pagina della foto (nel menu **Altro** su un telefono). Mostra o nasconde le annotazioni. Questo browser ricorda la scelta per tutte le foto annotate. All'inizio le annotazioni sono nascoste.
+- **Cosa si vede.** I punti hanno un piccolo anello, le regioni un cerchio, le figure le loro linee. Ogni gruppo ha il proprio colore di etichetta. Il disegno segue lo zoom e lo spostamento. Punta un marcatore, o toccalo su uno schermo tattile, per leggere gruppo, punteggio e valori. Con la tastiera, Tab va a un marcatore; da lì Sinistra e Destra scorrono tutti i marcatori in orizzontale, Su e Giù dall'alto in basso, e Inizio e Fine vanno al primo e all'ultimo. Le frecce tornano a scorrere le foto quando lasci i marcatori. Quando due etichette si sovrapporrebbero, viene scritta solo quella con il punteggio più alto; l'altra compare quando punti il suo marcatore o lo raggiungi con le frecce. Le annotazioni create per un'immagine di proporzioni diverse non vengono disegnate, e il pannello dei dettagli lo segnala.
+- **Filtri.** Finché le annotazioni sono visibili, il pannello dei dettagli ha un blocco per plugin: una casella per gruppo, un cursore per il punteggio minimo da mostrare e un cursore per ogni valore offerto dal plugin (per esempio la magnitudine più debole). Un elemento senza quel valore resta visibile. **Mostra punteggi** aggiunge il punteggio a ogni etichetta. **Mostra membri** mostra anche le parti di una figura, come le stelle di una costellazione, che sono nascoste mentre la figura stessa è visibile.
+- **Valori predefiniti.** Ogni plugin imposta i valori iniziali. Le tue modifiche si applicano subito e questo browser le ricorda per plugin. Il pulsante di ripristino cancella anche ciò che questo browser ha salvato e torna ai valori del plugin.
+
+Come un plugin salva le annotazioni: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Avvio scansione
 
@@ -959,7 +988,7 @@ Scarica le foto dal dettaglio foto o dalla barra di selezione. Il menu di downlo
 - **darktable** (`darktable`) — il RAW collegato convertito con un profilo darktable con nome. Ripiega sull'originale se non c'è un RAW collegato.
 - **RAW** (`raw`) — il file RAW collegato così com'è. Non disponibile negli album condivisi.
 
-Un nuovo file RAW associato può impiegare fino a cinque minuti per comparire in questo menu.
+Un nuovo file RAW associato può impiegare fino a cinque minuti per comparire in questo menu e nel selettore JPG | RAW della pagina della foto.
 
 Il download di più foto selezionate — nella galleria o in un album condiviso — mostra una notifica con il conteggio in corso, una barra di avanzamento e **Annulla**, poi un messaggio quando l'ultimo file è salvato. Una foto non riuscita (errore di rendering darktable, file non più presente su disco) viene saltata e conteggiata, e le altre continuano a scaricarsi. Una connessione o una sessione persa, oppure tre errori consecutivi (un link di condivisione revocato, un server non raggiungibile), interrompono il download. Il messaggio finale attende che sparisca un'offerta di **Annulla** ancora visibile invece di sostituirla.
 
@@ -1277,7 +1306,8 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 | `/` | Porta il focus sulla ricerca della raccolta; la mostra prima sugli schermi stretti |
 | `S` | Apre l'editor delle pile per la selezione esplicita (modalità di modifica; rimappabile, può restare non assegnato) |
 | `Ctrl+Maiusc+S` / `Cmd+Maiusc+S` | Impila subito la selezione esplicita non impilata nell’ordine di selezione, con la prima foto come copertina (modalità di modifica; i membri di pile esistenti aprono l’editor) |
-| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica finché la sua snackbar [Annulla](#annulla) è visibile (ogni pagina; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica: preme la snackbar [Annulla](#annulla) finché è visibile o annulla una decisione di selezione con il conto alla rovescia in corso, a meno che dopo non siano state valutate, contrassegnate o impilate foto; altrimenti ripristina la modifica più recente della [Cronologia delle modifiche](#cronologia-delle-modifiche) che si può ancora ripristinare (ogni pagina; la cronologia solo in modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Ripete l'ultima modifica annullata dalla [Cronologia delle modifiche](#cronologia-delle-modifiche) (ogni pagina, modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
 | `B` | Mostra / nasconde la barra laterale dei filtri |
 | `V` | Alterna i layout a griglia, mosaico ed elenco |
 | `?` | Mostra il riferimento delle scorciatoie da tastiera (ogni pagina; anche nel menu utente → Aiuto) |
@@ -1290,14 +1320,14 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 
 **Nella pagina della foto**, `1`–`5`, il tasto preferito e il tasto rifiuta (`F` e `X` per impostazione predefinita; anche `0` rifiuta) agiscono sulla foto aperta, in modalità di modifica con `viewer.features.show_rating_controls` attivo. Valutazioni e preferiti mantengono la foto attuale. Conserva/Rifiuta in una coda di revisione della galleria aggiorna la coda e apre la prossima foto disponibile, oppure torna alla galleria se non ne restano. Le foto della cronologia non avanzano in questo modo. Usa `←` `→` per navigare manualmente (fuori dalla Cronologia scorrono prima il gruppo o la pila della foto aperta), oppure `↑` `↓` sugli schermi larghi. Il riferimento `?` li elenca sotto *Photo view*.
 
-Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra app. Vengono copiati i pixel, non il file originale o i suoi metadati; usa Scarica per l’originale. Gli appunti richiedono un browser compatibile e una connessione sicura.
+Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra app. Vengono copiati i pixel, non il file originale o i suoi metadati; usa Scarica per l’originale. Mentre è mostrato il RAW, viene copiata la versione del RAW. Gli appunti richiedono un browser compatibile e una connessione sicura.
 
 ## Annulla
 
-Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale.
+Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale. Annulla anche una decisione di selezione con il conto alla rovescia in corso, a partire dalla più recente. Se dopo sono state valutate, contrassegnate o impilate foto, il tasto annulla prima queste modifiche dalla [Cronologia delle modifiche](#cronologia-delle-modifiche). Senza snackbar né conto alla rovescia, annulla sempre dalla cronologia.
 
-- Le modifiche di gruppo ai flag si applicano subito e si annullano invertendole (fino a 500 foto).
-- Annullare una valutazione ripristina solo le stelle, conservando gli altri flag. Richiede un’istantanea osservata completa di al massimo 500 foto e controlla le modifiche successive note localmente; non è il ripristino della cronologia che verifica i conflitti sul server.
+- Le modifiche di gruppo ai flag si applicano subito. **Annulla** viene proposto fino a 500 foto, e non se la modifica di gruppo non ha cambiato nulla.
+- Annullare una modifica di gruppo ripristina la sua voce nella [Cronologia delle modifiche](#cronologia-delle-modifiche), tutto o niente. Viene rifiutato, senza scrivere nulla, se una delle foto è cambiata da allora. `Ctrl+Shift+Z` / `Cmd+Shift+Z` la ripete.
 - Le conferme di selezione sono differite: il gruppo sparisce subito, ma nulla viene salvato finché la finestra di annullamento non termina.
 - Annullare quella conferma differita ne impedisce la scrittura; non è un annullamento dopo che la scrittura è stata confermata.
 - Le modifiche ai [tag manuali](#tag-manuali) non sono annullabili.
@@ -1320,7 +1350,7 @@ Sugli schermi piccoli la barra di selezione fluttuante mostra pulsanti touch per
 
 Cornici fotografiche smart, dashboard Home Assistant e display in stile ImmichFrame / Immich-Kiosk possono prelevare i tuoi scatti migliori senza accedere. Non c'è **alcuna interfaccia client**: i dispositivi chiamano gli endpoint con un **token di cornice** di lunga durata dal blocco di configurazione `frame`. Con `frame.tokens` vuoto (il valore predefinito), la funzione è disattivata e ogni endpoint restituisce 404.
 
-- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
+- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse, come quelle nel cestino, spostate o scomparse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
 - **Varietà.** Le foto sono un campione casuale ponderato per punteggio, così vedi scatti buoni diversi invece delle stesse poche.
 - **Nessun percorso di file.** Ogni foto è indirizzata da un id opaco firmato, così chi ha un token non può sapere dove stanno i tuoi file né sfogliare altre righe.
 
@@ -1543,7 +1573,7 @@ Facet aggiunge indici che mantengono veloci pagine e conteggi della galleria sul
 
 - **Costruiti una volta, in background.** Il primo avvio della galleria dopo un aggiornamento costruisce gli indici mancanti mentre la galleria già serve. Su una libreria da 130k foto l'indice più grande ha richiesto da 45 a 55 s per essere costruito e circa 106–111 MB di dimensione aggiuntiva del database. Mentre un indice viene scritto, i salvataggi vengono brevemente rifiutati con un messaggio "riprova tra un momento". Una scansione `python facet.py` o un'esecuzione di `python database.py` li costruisce prima invece. Vedi [DEPLOYMENT.md](DEPLOYMENT.md#avvio-del-viewer-e-indici-della-galleria) per scritture durante la costruzione, spegnimento, `--workers N` e Docker.
 - **Le scritture diventano leggermente più lente**: circa 0,5–0,7 ms in più per riga quando cambia una colonna portata da questi indici.
-- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna. Una modifica fatta da un'altra macchina tramite una condivisione di rete compare quando la cache scade.
+- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna.
 
 ## Endpoint API
 
@@ -1618,12 +1648,13 @@ Esamina e ripristina le modifiche recenti in tutta la libreria. In modalità di 
 
 - **Che cosa viene registrato:** GPS, date di scatto, decisioni di revisione, stelle, preferiti e pile manuali. Non tag manuali, file né riconoscimento dei volti.
 - GPS e date di scatto sono valori condivisi della libreria. Decisioni di revisione, stelle e preferiti sono tuoi.
-- Il breve Annulla e l'elenco di attività dell'assistente sono separati.
+- L'elenco di attività dell'assistente è separato.
 - **Limiti.** Le ultime **50 voci per account**, ciascuna fino a **1000 foto e 1 MiB** di valori. Le azioni di revisione filtrate più grandi vengono divise in parti; il ripristino ripristina una parte. Una sostituzione di pila può coprire fino a 2000 foto in una voce.
 - La cronologia sopravvive a riavvii e aggiornamenti incrementali del database della galleria. Un'esportazione nuova/completa della galleria parte vuota. Non si sincronizza con un altro database.
-- **Il ripristino è tutto o niente.** Viene rifiutato se il valore di una qualsiasi foto è cambiato da allora, anche se è stato rimesso com'era. La modifica privata di revisione di un altro account non blocca la tua. Anche nuove scansioni, importazioni e Annulla possono invalidare voci più vecchie.
+- **Il ripristino è tutto o niente.** Viene rifiutato se il valore di una qualsiasi foto è cambiato da allora, anche se è stato rimesso com'era. La modifica privata di revisione di un altro account non blocca la tua. Anche nuove scansioni, importazioni e Annulla possono invalidare voci più vecchie. Le modifiche annullate dalla cronologia non contano: dopo aver annullato una modifica più recente, una modifica più vecchia delle stesse foto si può ancora ripristinare e poi ripetere. L’eccezione è una coppia RAW/JPEG raggruppata, con le foto revisionate nello stesso lotto: si può ripristinare solo la loro modifica più recente.
 - Una voce è nascosta quando una delle sue foto viene eliminata o non è più visibile a te.
 - Un ripristino aggiunge una propria voce e segna l'originale come ripristinato.
+- **Annulla e ripeti da tastiera.** In modalità di modifica, `Ctrl+Z` / `Cmd+Z` ripristina la modifica più recente che si può ancora ripristinare. Una snackbar Annulla visibile o una decisione di selezione con il conto alla rovescia in corso viene prima, a meno che dopo non siano state valutate, contrassegnate o impilate foto. Le voci aggiunte da un annullamento vengono saltate. `Ctrl+Shift+Z` / `Cmd+Shift+Z` rimette l'ultima modifica annullata. Una modifica in corso di salvataggio viene salvata prima; se il salvataggio non riesce, non viene annullato nulla. Una nuova modifica chiude la catena del ripeti, e `Ctrl+Shift+Z` non fa nulla mentre è visibile una snackbar Annulla o è in corso il conto alla rovescia di una decisione di selezione. Una voce suddivisa in parti viene annullata una parte per pressione. Un conflitto mostra «Alcune foto sono cambiate dopo questa azione» e non scrive nulla; la pressione successiva salta quella voce. La galleria si aggiorna dopo ogni ripristino. Anche **Annulla** nella snackbar di una modifica di gruppo o di una pila conta qui: un altro `Ctrl+Z` passa alla modifica precedente e `Ctrl+Shift+Z` rimette la modifica annullata. In sola lettura i tasti non fanno nulla.
 
 ### Elaborazione e ricevute
 
@@ -1648,6 +1679,7 @@ Rileggi i metadati di una foto e ricostruisci la sua anteprima senza una nuova s
 
 - Fino a 100 foto selezionate; le selezioni dell'intera vista non sono supportate.
 - I valori di origine mancanti non cancellano quelli memorizzati. Senza `exiftool`, viene aggiornata solo l'anteprima.
+- Un file RAW che ha perso più di 8 KB dalla scansione ma mostra la stessa immagine non viene aggiornato: probabilmente è stato troncato da una copia interrotta. Copialo di nuovo. Se un programma ha ridotto il file completo, scansiona la sua cartella con `--force`.
 - GPS e date manuali vengono mantenuti.
 - Viene rifiutato mentre è in corso un altro lavoro sulla libreria; riprova più tardi.
 - Ogni foto viene salvata separatamente; il nuovo tentativo elabora i fallimenti.

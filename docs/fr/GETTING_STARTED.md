@@ -12,8 +12,8 @@ taguer, exporter — et renvoie vers les détails de chacune.
 
 ### 1. Choisir un mode d'installation
 
-Docker est la voie la plus courte sous Windows, macOS et Linux ; l'installation native
-s'adresse à ceux qui préfèrent se passer de conteneurs. [Quelle installation me convient ?](INSTALLATION.md#quelle-installation-me-convient)
+Docker est la voie la plus courte sous Windows, Linux et sur un Mac Intel ; l'installation native
+s'adresse aux Mac Apple Silicon et à ceux qui préfèrent se passer de conteneurs. [Quelle installation me convient ?](INSTALLATION.md#quelle-installation-me-convient)
 contient le tableau.
 
 Deux points piègent souvent avec les conteneurs :

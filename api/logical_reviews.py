@@ -129,6 +129,13 @@ async def attach_async(conn, photos, user_id):
             photo['logical_review'] = state
 
 
+def reject_patch(patch, values):
+    """A reject's ``patch`` without the stars and favourite a group does not have: clearing those would count as a
+    review of them, which an export writes."""
+    return {field: value for field, value in patch.items()
+            if value or values[field] or field not in ('star_rating', 'is_favorite')}
+
+
 def apply_path(conn, path, user, action, rating=None):
     """Adapt direct review commands to logical authority in the caller's write lock.
 
@@ -158,7 +165,7 @@ def apply_path(conn, path, user, action, rating=None):
         enabled = int(not values['is_rejected'])
         patch = {'is_rejected': enabled, 'is_kept': 0}
         if enabled:
-            patch.update(star_rating=0, is_favorite=0)
+            patch = reject_patch({**patch, 'star_rating': 0, 'is_favorite': 0}, values)
         response = {'success': True, 'is_rejected': bool(enabled), 'is_kept': False if enabled else None,
                     'star_rating': 0 if enabled else None, 'is_favorite': False if enabled else None}
     else:

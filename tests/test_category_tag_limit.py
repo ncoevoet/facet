@@ -17,6 +17,7 @@ pytest.importorskip("imagehash")
 from api.routers.critique import _build_category_reason
 from calibrate import _analyze_tag_filters, query_facet_db
 from config import ScoringConfig
+from config.category_filter import CategoryFilter, photo_tag_sets
 from config.percentile_normalizer import PercentileNormalizer
 from config_resolve import defaults_path
 from db.ai_edits import join_ai_edits_to_original_sets
@@ -29,6 +30,7 @@ CLIP = "ViT-L-14"
 SIGLIP = "google/siglip2-so400m-patch16-naflex"
 # "aerial" comes before "landscape" in the shipped order, so it wins wherever it counts.
 TAGS = "landscape,mountain,aerial,valley,travel"
+NEEDS_ALL = {"required_tags": ["landscape", "valley"], "tag_match_mode": "all"}
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +46,19 @@ def cfg():
 ])
 def test_the_first_two_clip_tags_decide(cfg, tag_model, tags, expected):
     assert Facet._determine_photo_category({"tags": tags, "tag_model": tag_model}, cfg) == expected
+
+
+def test_a_category_that_needs_all_its_tags_reads_the_whole_list():
+    photo = {"tags": TAGS, "tag_model": CLIP}
+    needs_all = {"required_tags": ["landscape", "mountain", "valley"], "tag_match_mode": "all"}
+    for filters, expected in [
+            (needs_all, True),
+            (needs_all | {"required_tags": ["landscape", "macro"]}, False),
+            (needs_all | {"excluded_tags": ["aerial"]}, True),  # a weak guess excludes nothing
+            (needs_all | {"excluded_tags": ["mountain"]}, False)]:
+        category = CategoryFilter(filters)
+        assert category.matches(photo) is expected
+        assert category.compile({})([], photo_tag_sets(TAGS, CLIP)) is expected
 
 
 def test_recompute_average_applies_the_rule(tmp_path):
@@ -108,6 +123,26 @@ def test_the_category_reason_names_only_the_deciding_tags(cfg):
     assert [d["tags"] for d in details if d["key"] == "tags"] == [["landscape", "mountain"]]
 
 
+def test_the_category_reason_of_an_all_tags_category_names_every_tag(cfg, monkeypatch):
+    monkeypatch.setattr(cfg, "get_category_config", lambda name: {"filters": NEEDS_ALL})
+    details = _build_category_reason({"tags": TAGS, "tag_model": CLIP}, "landscape", cfg)["details"]
+    assert [d["tags"] for d in details if d["key"] == "tags"] == [["landscape", "valley"]]
+
+
+@pytest.mark.parametrize("required, missing", [(["landscape", "valley"], []), (["landscape", "macro"], [["macro"]])])
+def test_the_filter_help_reads_the_whole_list_for_an_all_tags_category(
+        edition_client, seed_photos_prefix, monkeypatch, required, missing):
+    target = {"name": "calm", "filters": NEEDS_ALL | {"required_tags": required}}
+    monkeypatch.setattr("api.routers.comparison.server_scoring_config",
+                        lambda: SimpleNamespace(get_categories=lambda: [target]))
+    path = "/tag_limit/c.jpg"
+    seed_photos_prefix("/tag_limit/", [{"path": path, "filename": "c.jpg", "category": "landscape",
+                                        "tags": TAGS, "tag_model": CLIP, "mean_luminance": 0.5}])
+    data = edition_client.post("/api/comparison/suggest_filters",
+                               json={"path": path, "target_category": "calm"}).json()
+    assert [c["missing"] for c in data["conflicts"] if c["filter"] == "required_tags"] == missing
+
+
 def test_the_filter_help_reports_a_tag_that_does_not_count(edition_client, seed_photos_prefix):
     path = "/tag_limit/a.jpg"
     seed_photos_prefix("/tag_limit/", [{"path": path, "filename": "a.jpg", "category": "landscape",
@@ -150,6 +185,15 @@ def test_calibration_reads_the_deciding_tags(two_photos, caplog):
         assert "Missing required tags" not in caplog.text
         _analyze_tag_filters("aerial", [], photos, {"required_tags": ["aerial"]})
     assert "Missing required tags: 1/2 (50%)" in caplog.text
+
+
+def test_calibration_reads_the_whole_list_for_an_all_tags_category(two_photos, caplog):
+    photos = query_facet_db(two_photos, include_extra=True)
+    with caplog.at_level(logging.INFO):
+        _analyze_tag_filters("calm", [], photos, NEEDS_ALL)
+        assert "Missing required tags" not in caplog.text
+        _analyze_tag_filters("calm", [], photos, NEEDS_ALL | {"required_tags": ["landscape", "macro"]})
+    assert "Missing required tags: 2/2 (100%)" in caplog.text
 
 
 def test_the_tag_statistics_count_the_deciding_tags(two_photos, cfg, caplog):

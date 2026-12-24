@@ -46,6 +46,38 @@ _TORCH_TOO_NEW = (2, 16)
 _TORCH_PACKAGES = '"torch<2.16" "torchvision<0.30"'
 
 
+# The SQLite releases with the fix for the WAL-reset bug: the first one, and the maintenance
+# releases of two older series (https://www.sqlite.org/wal.html#walresetbug).
+_SQLITE_WAL_FIX = (3, 51, 3)
+_SQLITE_WAL_FIX_BACKPORTS = ((3, 44, 6), (3, 50, 7))
+
+
+def _sqlite_may_lose_pages(version):
+    """True when a ``sqlite3.sqlite_version_info`` is older than the fix for the WAL-reset bug.
+
+    "May", because Linux distributions add the fix without changing the number.
+    """
+    backported = any(version[:2] == fix[:2] and version >= fix for fix in _SQLITE_WAL_FIX_BACKPORTS)
+    return version < _SQLITE_WAL_FIX and not backported
+
+
+def _report_sqlite():
+    """Name Python's SQLite, with a hint and the way to a newer one when it may have the WAL-reset bug."""
+    version = sqlite3.sqlite_version
+    if not _sqlite_may_lose_pages(sqlite3.sqlite_version_info):
+        _ok("SQLite", version)
+        return
+    if os.path.isdir(os.path.join(sys.base_prefix, "conda-meta")):
+        advice = 'To update it: conda install "sqlite>=3.51.3"'
+    elif sys.platform == "linux":
+        advice = "Your distribution's updates may bring the fix, without a new version number"
+    else:
+        advice = ("A new Python 3.12 from uv has the fix: uv python install 3.12 --upgrade, then set up "
+                  "Facet's environment again with it")
+    _info("SQLite", f"{version} may have a rare fault that can damage the database when two programs "
+                    f"write to it at the same moment. {advice}")
+
+
 def _torch_is_too_new(version):
     """True when a ``torch.__version__`` string is at or above ``_TORCH_TOO_NEW``."""
     from utils.version import parse_version
@@ -736,6 +768,7 @@ def run_doctor(config_path=None, db_path=None, simulate_gpu=None, simulate_vram=
     # --- Python / Platform ---
     _section("Python / Platform")
     _ok("Python", sys.version.split('\n')[0])
+    _report_sqlite()
     _ok("Platform", platform.platform())
 
     # --- Facet version ---

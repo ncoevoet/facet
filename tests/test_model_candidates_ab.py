@@ -2768,7 +2768,7 @@ def test_minicpm_tags_come_from_the_answer_alone(monkeypatch):
     config = mc.build_tier_config("16gb")
     tagger = mc.minicpm_tagger(mc.vlm_settings(config, "minicpm_v4_7_1b"), config, 1)
     tagger.processor, tagger.model = Processor(), Model()
-    assert tagger._tag_sub_batch(["a", "b"], 5) == [["pier", "dusk"], ["cat"]]
+    assert tagger.tag_batch(["a", "b"], 5) == [["pier", "dusk"], ["cat"]]
     assert decoded == [[7], [8]] and seen["do_sample"] is False and seen["max_new_tokens"] == 100
     assert len(seen["stopping_criteria"]) == 1
 

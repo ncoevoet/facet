@@ -9,6 +9,7 @@
 #   - pytest-xdist: the shards themselves.
 # hdbscan is pinned at its lock-file version because it is the reference of a test:
 # faces/blocked_hdbscan.py must give the labels of the version users get.
+# OpenCV has the limit of requirements.txt, so the tests do not run on a release users do not get.
 # The versions are the ones verified against the suite. Everything else
 # resolves freely, exactly as the unpinned install it replaces did.
 #
@@ -28,7 +29,7 @@ numpy
 scipy
 scikit-learn
 hdbscan==0.8.44
-opencv-python-headless
+opencv-python-headless>=4.8.0,<5
 tqdm
 aiosqlite
 sqlite-vec

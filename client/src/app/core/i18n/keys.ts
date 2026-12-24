@@ -281,6 +281,7 @@ export interface I18nKeys {
     readonly copy_folder: "tooltip.copy_folder";
     readonly artist: "tooltip.artist";
     readonly copyright: "tooltip.copyright";
+    readonly raw_companion: "tooltip.raw_companion";
   };
   readonly photoCard: {
     readonly embed_to_file: "photoCard.embed_to_file";
@@ -1561,6 +1562,8 @@ export interface I18nKeys {
         readonly quality_tier: "gallery.sidebar.metric_help.quality_tier";
         readonly color_temp: "gallery.sidebar.metric_help.color_temp";
         readonly hue_bucket: "gallery.sidebar.metric_help.hue_bucket";
+        readonly file_type: "gallery.sidebar.metric_help.file_type";
+        readonly raw_companion: "gallery.sidebar.metric_help.raw_companion";
       };
       readonly pins: {
         readonly title: "gallery.sidebar.pins.title";
@@ -1640,6 +1643,18 @@ export interface I18nKeys {
       readonly warm: "gallery.color_temps.warm";
       readonly cool: "gallery.color_temps.cool";
       readonly neutral: "gallery.color_temps.neutral";
+    };
+    readonly file_type: "gallery.file_type";
+    readonly file_types: {
+      readonly jpeg: "gallery.file_types.jpeg";
+      readonly raw: "gallery.file_types.raw";
+      readonly heif: "gallery.file_types.heif";
+      readonly other: "gallery.file_types.other";
+    };
+    readonly raw_companion: "gallery.raw_companion";
+    readonly raw_companions: {
+      readonly yes: "gallery.raw_companions.yes";
+      readonly no: "gallery.raw_companions.no";
     };
     readonly hue: "gallery.hue";
     readonly hue_buckets: {
@@ -2416,6 +2431,7 @@ export interface I18nKeys {
     readonly find_more_merge_all: "persons.find_more_merge_all";
     readonly find_more_merge_named_title: "persons.find_more_merge_named_title";
     readonly find_more_merge_named_message: "persons.find_more_merge_named_message";
+    readonly find_more_merge_takes_name_message: "persons.find_more_merge_takes_name_message";
     readonly find_more_merge_error: "persons.find_more_merge_error";
     readonly find_more_none_closest: "persons.find_more_none_closest";
     readonly find_more_try_loose: "persons.find_more_try_loose";
@@ -3463,6 +3479,8 @@ export interface I18nKeys {
     readonly load_failed: "map.load_failed";
   };
   readonly photo_detail: {
+    readonly actual_pixels: "photo_detail.actual_pixels";
+    readonly file_shown: "photo_detail.file_shown";
     readonly retry_face_boxes: "photo_detail.retry_face_boxes";
     readonly retry_object_boxes: "photo_detail.retry_object_boxes";
     readonly copy_image: "photo_detail.copy_image";
@@ -3681,6 +3699,20 @@ export interface I18nKeys {
     readonly error: "manual_tags.error";
     readonly already_present: "manual_tags.already_present";
   };
+  readonly album_tags: {
+    readonly group: "album_tags.group";
+    readonly content_group: "album_tags.content_group";
+    readonly label: "album_tags.label";
+    readonly set_label: "album_tags.set_label";
+    readonly photographer_label: "album_tags.photographer_label";
+    readonly mark_hint: "album_tags.mark_hint";
+    readonly mark_preview: "album_tags.mark_preview";
+    readonly unmark_preview: "album_tags.unmark_preview";
+    readonly mark_only: "album_tags.mark_only";
+    readonly mark_updated: "album_tags.mark_updated";
+    readonly ai_name: "album_tags.ai_name";
+    readonly added: "album_tags.added";
+  };
   readonly photo: {
     readonly category_override: {
       readonly menu_tooltip: "photo.category_override.menu_tooltip";
@@ -3789,6 +3821,10 @@ export interface I18nKeys {
     readonly action: "undo.action";
     readonly restored: "undo.restored";
     readonly restore_failed: "undo.restore_failed";
+    readonly history_undone: "undo.history_undone";
+    readonly history_redone: "undo.history_redone";
+    readonly history_nothing_to_undo: "undo.history_nothing_to_undo";
+    readonly history_nothing_to_redo: "undo.history_nothing_to_redo";
   };
   readonly cull: {
     readonly file_preview: {
@@ -3892,7 +3928,9 @@ export interface I18nKeys {
     readonly key_reserved: "shortcuts.key_reserved";
     readonly stack: "shortcuts.stack";
     readonly quick_stack: "shortcuts.quick_stack";
+    readonly actual_pixels: "shortcuts.actual_pixels";
     readonly undo: "shortcuts.undo";
+    readonly redo: "shortcuts.redo";
     readonly unassigned: "shortcuts.unassigned";
     readonly stack_hint: "shortcuts.stack_hint";
     readonly keymap_title: "shortcuts.keymap_title";
@@ -4091,6 +4129,8 @@ export interface I18nKeys {
       readonly remove_tags: "assistant_activity.tools.remove_tags";
       readonly restore_weight_snapshot: "assistant_activity.tools.restore_weight_snapshot";
       readonly set_caption: "assistant_activity.tools.set_caption";
+      readonly set_annotations: "assistant_activity.tools.set_annotations";
+      readonly clear_annotations: "assistant_activity.tools.clear_annotations";
       readonly set_favorite: "assistant_activity.tools.set_favorite";
       readonly set_rating: "assistant_activity.tools.set_rating";
       readonly set_rejected: "assistant_activity.tools.set_rejected";
@@ -4556,6 +4596,18 @@ export interface I18nKeys {
     readonly no_space: "library_upgrade.no_space";
     readonly failed: "library_upgrade.failed";
   };
+  readonly photo_annotations: {
+    readonly title: "photo_annotations.title";
+    readonly show: "photo_annotations.show";
+    readonly hide: "photo_annotations.hide";
+    readonly retry: "photo_annotations.retry";
+    readonly other_shape: "photo_annotations.other_shape";
+    readonly shown_count: "photo_annotations.shown_count";
+    readonly show_scores: "photo_annotations.show_scores";
+    readonly show_members: "photo_annotations.show_members";
+    readonly score: "photo_annotations.score";
+    readonly reset: "photo_annotations.reset";
+  };
 }
 
 const TREE = `
@@ -4798,7 +4850,8 @@ file_size
 folder
 copy_folder
 artist
-copyright}
+copyright
+raw_companion}
 photoCard{embed_to_file
 duplicate_set
 burst_set
@@ -5658,6 +5711,8 @@ use_this_folder
 loading_photos
 quality_tier
 color_temp
+file_type
+raw_companion
 hue
 moment_confidence_range
 channel_clip_highlight_range
@@ -5980,7 +6035,9 @@ focal_range
 star_rating_range
 quality_tier
 color_temp
-hue_bucket}
+hue_bucket
+file_type
+raw_companion}
 pins{title
 hint
 add
@@ -5998,6 +6055,12 @@ poor}
 color_temps{warm
 cool
 neutral}
+file_types{jpeg
+raw
+heif
+other}
+raw_companions{yes
+no}
 hue_buckets{red
 orange
 yellow
@@ -6676,6 +6739,7 @@ find_more_alike
 find_more_merge_all
 find_more_merge_named_title
 find_more_merge_named_message
+find_more_merge_takes_name_message
 find_more_merge_error
 find_more_none_closest
 find_more_try_loose
@@ -7613,7 +7677,9 @@ basemap
 basemap_osm
 basemap_custom
 load_failed}
-photo_detail{retry_face_boxes
+photo_detail{actual_pixels
+file_shown
+retry_face_boxes
 retry_object_boxes
 copy_image
 copy_image_done
@@ -7806,6 +7872,18 @@ captured_view_scope
 applied
 applied_plural
 empty_state}}
+album_tags{group
+content_group
+label
+set_label
+photographer_label
+mark_hint
+mark_preview
+unmark_preview
+mark_only
+mark_updated
+ai_name
+added}
 photo{category_override{menu_tooltip
 set_action
 clear_action
@@ -7896,7 +7974,11 @@ color_label
 hierarchical_keywords}}
 undo{action
 restored
-restore_failed}
+restore_failed
+history_undone
+history_redone
+history_nothing_to_undo
+history_nothing_to_redo}
 cull{action
 title
 selected
@@ -7992,7 +8074,9 @@ key_in_use
 key_reserved
 stack
 quick_stack
+actual_pixels
 undo
+redo
 unassigned
 stack_hint
 keymap_title}
@@ -8154,6 +8238,8 @@ recompute_scores
 remove_tags
 restore_weight_snapshot
 set_caption
+set_annotations
+clear_annotations
 set_favorite
 set_rating
 set_rejected
@@ -8568,7 +8654,17 @@ library_upgrade{intro
 running
 waiting
 no_space
-failed}`;
+failed}
+photo_annotations{title
+show
+hide
+retry
+other_shape
+shown_count
+show_scores
+show_members
+score
+reset}`;
 
 function expand(tree: string): I18nKeys {
   const root: Record<string, unknown> = {};

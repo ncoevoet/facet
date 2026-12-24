@@ -74,10 +74,18 @@ export class TagGroupsComponent {
   protected readonly groups = computed(() => parseTagQuery(this.store.filters().tag_groups));
   protected readonly rows = computed(() => TAG_QUERY_GROUPS.map(id => ({ id, label: I18N.gallery.tag_groups[id], tags: this.groups()?.[id] ?? [] })));
   protected readonly total = computed(() => this.rows().reduce((sum, row) => sum + row.tags.length, 0));
+  /** Both kinds of tag, the most used first; a name that is both keeps its larger count. */
+  private readonly tags = computed((): FilterOption[] => {
+    const byName = new Map<string, FilterOption>();
+    for (const tag of [...this.store.shownAlbumTags(), ...this.store.shownTags()].sort((a, b) => b.count - a.count)) {
+      if (!byName.has(tag.value)) byName.set(tag.value, tag);
+    }
+    return [...byName.values()];
+  });
   protected readonly suggestions = computed((): Record<TagQueryGroup, FilterOption[]> => {
     const groups = this.groups();
     const drafts = this.drafts();
-    const tags = this.store.shownTags();
+    const tags = this.tags();
     return Object.fromEntries(TAG_QUERY_GROUPS.map(id => {
       const query = drafts[id].trim().toLowerCase();
       const taken = new Set(groups?.[id] ?? []);

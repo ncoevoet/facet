@@ -5,6 +5,7 @@ import sys
 from io import BytesIO
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -100,6 +101,27 @@ def test_a_refresh_leaves_an_edit_for_the_next_scan(edition_client, seed_photos_
     os.utime(path, (1e9, 1e9))
     assert os.path.getsize(path) == scored['file_size']
     assert edited_photos(library, {path: scored['file_size']}) == ({path} if edited else set())
+
+
+@pytest.mark.parametrize('edited', [False, True])
+def test_a_raw_cut_short_is_not_refreshed(edition_client, seed_photos_prefix, tmp_path, monkeypatch, edited):
+    """Another picture under its name is an edit, which the next scan scores again."""
+    path = str(tmp_path / 'image.cr2')
+    (tmp_path / 'image.cr2').write_bytes(b'x' * 70_000)
+    scenes = np.random.default_rng(0).integers(0, 255, (2, 8, 8, 3), dtype=np.uint8)
+    scored, other = (Image.fromarray(scene).resize((240, 160)) for scene in scenes)
+    shown = other if edited else scored
+    seed_photos_prefix(str(tmp_path) + os.sep, [
+        dict(path=path, filename='image.cr2', file_size=100_000, thumbnail=generate_photo_thumbnail(scored))])
+    before = _row(path)
+    monkeypatch.setattr(photo_refresh, 'load_image_from_path', lambda disk: (shown.copy(), None))
+    monkeypatch.setattr(photo_refresh, 'load_viewer_image', lambda *args, **options: shown.copy())
+    answer = edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()
+    if edited:
+        assert (answer['refreshed'], _row(path)['file_size']) == ([path], 0)
+    else:
+        assert answer == {'refreshed': [], 'failed': [{'path': path, 'reason': 'failed'}]}
+        assert _row(path) == before
 
 
 def test_a_viewer_only_install_refreshes_a_photo_of_another_size(edition_client, seed_photos_prefix, tmp_path, monkeypatch):

@@ -17,6 +17,7 @@ from PIL import Image
 torch = pytest.importorskip("torch")
 pytest.importorskip("cv2")
 
+from analyzers.main_faces import unknown_faces_result  # noqa: E402
 from config.scoring_config import ScoringConfig  # noqa: E402
 from config_resolve import defaults_path  # noqa: E402
 from db.schema import init_database  # noqa: E402
@@ -159,6 +160,15 @@ class TestBatchProcessorE2E:
         scorer.face_analyzer.analyze_faces = lambda img_cv: analyze(img_cv) | {"eyes_open_score": 3.5}
         _make_processor(scorer).process_files(_tiny_jpegs(tmp_path, 1), show_metrics=False)
         assert [r["eyes_open_score"] for r in scorer.saved] == [3.5]
+
+    @pytest.mark.timeout(30)
+    def test_a_photo_with_unknown_faces_is_saved_and_keeps_its_stored_ones(self, tmp_path):
+        scorer = FakeScorer(tmp_path)
+        scorer.face_analyzer.analyze_faces = lambda img_cv: unknown_faces_result()
+        _make_processor(scorer).process_files(_tiny_jpegs(tmp_path, 1), show_metrics=False)
+        keys = ("face_details", "face_quality", "raw_eye_sharpness", "face_count", "face_ratio",
+                "is_group_portrait", "is_blink", "face_confidence")
+        assert [{key: r[key] for key in keys} for r in scorer.saved] == [dict.fromkeys(keys)]
 
     @pytest.mark.timeout(30)
     def test_process_stream_counts_every_saved_photo(self, tmp_path):

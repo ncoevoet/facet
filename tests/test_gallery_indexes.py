@@ -58,6 +58,7 @@ EXPECTED_REGISTRY = {
         f"date_taken ASC, path, {_C}, camera_model, focal_length, f_stop, shutter_speed, iso, "
         "phash, shadow_clipped, highlight_clipped, scanned_at, render_version, thumbnail_bytes",
     'idx_gallery_category': f"category, aggregate DESC, path, {_C}",
+    'idx_gallery_raw_companion': f"raw_companion, aggregate DESC, path, {_C}",
     'idx_gallery_camera': f"camera_model, aggregate DESC, path, {_C}, lens_model",
     'idx_star_rating_path': "star_rating DESC, path",
     'idx_gallery_iaa_asc': f"(aesthetic_iaa IS NULL), aesthetic_iaa, path, {_C}",
@@ -990,6 +991,21 @@ def test_a_deferred_start_on_an_unanalyzed_library_leaves_plans_on_the_gallery_i
     assert _gallery_cover_read(plans["summary"]), plans["summary"]
     assert _uses(plans["page"], "idx_gallery_aggregate"), plans["page"]
     assert not _temp_sort(plans["page"]), plans["page"]
+
+
+@pytest.mark.parametrize("folder", ["/idx", "/idx/none"])
+@pytest.mark.parametrize("name", ["cameras", "lenses", "patterns", "colors"])
+def test_a_folder_list_never_reads_the_photo_rows(gallery, traced, sparse_db, name, folder):
+    """These run at every folder change: comparing ``photos.path`` row by row reads the whole library."""
+    client = gallery(sparse_db)
+    traced.clear()
+    response = client.get(f"/api/filter_options/{name}", params={"path_prefix": folder})
+    assert response.status_code == 200, response.text
+    statements = [s for s in traced if " FROM photos" in s]
+    assert len(statements) == (2 if name == "colors" else 1), traced
+    for statement in statements:
+        reads = [line for line in _plan(sparse_db, statement) if " photos " in line or " p " in line]
+        assert len(reads) == 2 and all("COVERING INDEX" in line for line in reads), reads
 
 
 @pytest.mark.skipif(sqlite3.sqlite_version_info < (3, 31, 1),

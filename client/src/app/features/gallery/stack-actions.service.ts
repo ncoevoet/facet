@@ -33,7 +33,7 @@ export class StackActionsService {
    * when the caller or the account lapsed while the request was in flight.
    */
   async commit(request: Observable<StackMutation | StackRegroupMutation>, commit: StackCommit): Promise<boolean> {
-    const result = await firstValueFrom(request);
+    const result = await this.undo.track(firstValueFrom(request));
     if (!this.stacks.isLive(commit.live ?? commit.session)) return false;
     if ('changed' in result && !result.changed) return true;
     const paths = 'affected_paths' in result ? result.affected_paths : commit.paths;
@@ -42,7 +42,7 @@ export class StackActionsService {
     const entryId = result.undo?.entry_id;
     if (entryId !== undefined) {
       this.undo.register({
-        labelKey: commit.labelKey, labelParams: commit.labelParams,
+        labelKey: commit.labelKey, labelParams: commit.labelParams, entryId,
         // A snackbar outlives the page and the account that made the stack.
         undo: async () => {
           this.stacks.assertLive(commit.session);

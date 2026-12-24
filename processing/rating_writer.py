@@ -89,18 +89,14 @@ def upsert_rating_state(conn, photo_path, user_id, *,
 
     sets = []
     params = []
-    if star_rating is not UNSET:
-        sets.append("star_rating = ?")
-        params.append(int(star_rating))
-    if is_favorite is not UNSET:
-        sets.append("is_favorite = ?")
-        params.append(int(bool(is_favorite)))
-    if is_rejected is not UNSET:
-        sets.append("is_rejected = ?")
-        params.append(int(bool(is_rejected)))
-    if is_kept is not UNSET:
-        sets.append("is_kept = ?")
-        params.append(int(bool(is_kept)))
+    for column, value in (("star_rating", star_rating), ("is_favorite", is_favorite),
+                          ("is_rejected", is_rejected), ("is_kept", is_kept)):
+        if value is UNSET:
+            continue
+        # MIN keeps NULL: a zero for a field nobody reviewed is no review of it.
+        sets.append(f"{column} = ?" if value else f"{column} = MIN({column}, 0)")
+        if value:
+            params.append(int(value) if column == "star_rating" else 1)
     if not sets:
         return
     params.append(photo_path)

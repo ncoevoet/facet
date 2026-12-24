@@ -265,7 +265,7 @@ MediaPipe est optionnel, et l'application macOS ne l'inclut pas.
 
 Facet fige la version 0.10.33 parce que les wheels plus récents (Windows, macOS et Linux) envoient des statistiques d'utilisation à Google et qu'on ne peut pas l'en empêcher ([ticket MediaPipe 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)) : ne le mettez pas à jour.
 
-**Docker.** Chaque image x86_64 publiée après la v1.33.1 embarque MediaPipe 0.10.33 avec les bibliothèques GLES/EGL dont il a besoin. Rien à installer. Un build local ARM (`docker compose build`) l'omet, car la version figée 0.10.33 n'a pas de wheel aarch64 ; ces builds utilisent la géométrie des points de repère.
+**Docker.** Chaque image x86_64 publiée après la v1.33.1 embarque MediaPipe 0.10.33 avec les bibliothèques GLES/EGL dont il a besoin. Rien à installer.
 
 **Installation native.** Installez-le **sans** son `opencv-contrib-python` embarqué,
 qui entrerait en conflit avec l'`opencv-python` de Facet (les deux fournissent `cv2`) :
@@ -456,7 +456,7 @@ Accès via `/merge-suggestions` ou le bouton « Suggestions de fusion » de la
 - Présente des paires de personnes dont les visages se ressemblent
 - **Curseur de seuil** — seuil de similarité (plus bas = plus de suggestions)
 - **Fusion en un clic** — fusionne une paire suggérée
-- **Fusion par lot** — fusionne plusieurs suggestions à la fois
+- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages
 
 ### Cartes de photos
 
@@ -478,7 +478,7 @@ AdaFace (meilleur regroupement des visages flous ou candides) n'est **pas encore
   - `--cluster-faces-force` efface toutes les affectations de visages et supprime toutes les personnes, nommées comprises, quel que soit le modèle. Seuls restent les visages ajoutés à la main et leurs personnes.
   - Pour faire passer une bibliothèque au modèle actif, lancez `--extract-faces-gpu-force` (extracteur permissif en mode commercial ; les personnes nommées sont conservées), puis `--cluster-faces-incremental`.
 - **Avertissements.** Un scan avertit quand des visages stockés utilisent un autre modèle que l'actif, et `--doctor` le signale aussi. En mode commercial, `--doctor` liste ce qu'un scan charge réellement (YuNet, SFace, Q-ReAlign, plus OFIQ lorsque `python-ofiq` est installé). Sur CUDA, un scan avertit une fois quand InsightFace tourne sur le CPU ; voir la section ONNX Runtime de `--doctor` et [Installation › ONNX Runtime pour la détection de visages](INSTALLATION.md#onnx-runtime-pour-la-détection-de-visages).
-- **Les personnes nommées survivent à la ré-extraction.** `--extract-faces-gpu-force` rend chaque visage re-détecté à la personne nommée dont l'ancienne boîte de visage le recouvre (IoU >= 0,5, un pour un). Les visages sans correspondance attendent le prochain regroupement. L'attribution est déplacée dans la même transaction que les visages : une exécution arrêtée n'en perd aucune. Rescanner une photo conserve ses personnes nommées de la même façon. Si l'image d'une photo a été retouchée ou remplacée (le fichier a une autre taille que celle enregistrée et montre autre chose), les deux comparent les visages eux-mêmes au lieu de leur position, et un visage sans correspondance nette attend le prochain regroupement.
+- **Les personnes nommées survivent à la ré-extraction.** `--extract-faces-gpu-force` rend chaque visage re-détecté à la personne nommée dont l'ancienne boîte de visage le recouvre (IoU >= 0,5, un pour un). Les visages sans correspondance attendent le prochain regroupement. L'attribution est déplacée dans la même transaction que les visages : une exécution arrêtée n'en perd aucune. Rescanner une photo conserve ses personnes nommées de la même façon. Si l'image d'une photo a été retouchée ou remplacée (le fichier a une autre taille que celle enregistrée et montre autre chose), les deux comparent les visages eux-mêmes au lieu de leur position, et un visage sans correspondance nette attend le prochain regroupement. Les suggestions que vous avez refusées dans **Examiner les correspondances** (**Pas** *nom*) et la photo que vous avez choisie pour une personne passent au nouveau visage selon les mêmes règles ; sans correspondance, elles sont abandonnées. Après un changement de modèle de visages, un groupe sans nom ne garde pas sa photo, même si son visage est retrouvé.
 - **Inconnu n'est pas zéro.** Sans MediaPipe, l'analyseur permissif ne peut pas mesurer les yeux, le sourire ni les clignements, ils sont donc stockés à NULL ; les filtres et pénalités de clignement traitent NULL comme « pas un clignement ». Si la passe visages d'une photo échoue, `face_count`, `face_ratio` et `is_group_portrait` sont NULL et ses visages stockés sont conservés, sans leur position dans l'image si celle-ci a été retouchée ou remplacée ; elle est notée comme sans visage jusqu'à son prochain scan.
 
 ## Dépannage

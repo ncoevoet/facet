@@ -20,7 +20,7 @@ L’en-tête de collection reste visible pendant le défilement, avec recherche,
 
 - [Démarrer la visionneuse](#démarrer-la-visionneuse) · [Authentification](#authentification) · [Options de filtrage](#options-de-filtrage) · [Tri](#tri) · [Décisions de tri](#décisions-de-tri) · [Fonctionnalités de la galerie](#fonctionnalités-de-la-galerie)
 - [Panoramas et bracketings d'exposition](#panoramas-et-bracketings-dexposition)
-- [Gestion des personnes](#gestion-des-personnes) · [Déclenchement d'un scan](#déclenchement-dun-scan) · [Recherche sémantique](#recherche-sémantique) · [Albums](#albums)
+- [Gestion des personnes](#gestion-des-personnes) · [Annotations de photos](#annotations-de-photos) · [Déclenchement d'un scan](#déclenchement-dun-scan) · [Recherche sémantique](#recherche-sémantique) · [Albums](#albums)
 - [Critique IA](#critique-ia) · [Légendage IA](#légendage-ia-gpu-12gb16gb24gb-edition) · [Souvenirs (« Ce jour-là »)](#souvenirs-ce-jour-là) · [Vue Chronologie](#vue-chronologie) · [Vue Carte](#vue-carte) · [Capsules](#capsules)
 - [Vue Dossiers](#vue-dossiers) · [Boîte de dialogue Filtre GPS](#boîte-de-dialogue-filtre-gps) · [Suggestions de fusion](#suggestions-de-fusion) · [Export vers éditeur](#export-vers-éditeur) · [Téléchargement](#téléchargement) · [Tri sélectif](#tri-sélectif) · [Nettoyage des indésirables](#nettoyage-des-indésirables) · [Mode de comparaison par paires](#mode-de-comparaison-par-paires)
 - [Statistiques EXIF](#statistiques-exif) · [Raccourcis clavier](#raccourcis-clavier-galerie) · [Annuler](#annuler) · [Application web progressive](#application-web-progressive) · [Mobile](#mobile) · [Cadre photo / Kiosque](#cadre-photo--kiosque) · [Envoi automatique depuis le téléphone](#envoi-automatique-depuis-le-téléphone)
@@ -41,10 +41,10 @@ python viewer.py
 
 Cela sert l'API et l'application Angular pré-compilée sur un seul port.
 
-Pour un débit plus élevé, lancez le mode production (Uvicorn, sans rechargement automatique). Ajoutez `--workers N` pour monter en charge (1 par défaut) :
+Pour un débit plus élevé, ajoutez `--workers N` (1 par défaut) :
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Développement
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Lancez séparément le serveur d'API et le serveur de développement Angular :
 
 ```bash
-# Terminal 1 : serveur d'API
-python viewer.py
+# Terminal 1 : serveur d'API, relancé après chaque modification d'un fichier .py
+python viewer.py --reload
 # API disponible sur http://localhost:5000
 
 # Terminal 2 : serveur de développement Angular avec rechargement à chaud
@@ -184,6 +184,8 @@ Dans la fenêtre Tri, la décision et chaque série (par exemple Doublons) est u
 | **Type de photo** | Coups de cœur, Portraits, Personnes en scène, Paysages, Architecture, Nature, Animaux, Art & statues, Noir & blanc, Faible luminosité, Silhouettes, Macro, Astrophotographie, Rue, Pose longue, Aérien & drone, Concerts |
 | **Niveau de qualité** | Bon (6+), Très bon (7+), Excellent (8+), Meilleur (9+) |
 | **Appareil & objectif** | Filtrage basé sur l'équipement |
+| **Type de fichier** | JPEG, RAW, HEIF ou autre, d'après l'extension du fichier ; choisissez-en plusieurs pour afficher l'un ou l'autre (dans le panneau Équipement) |
+| **Avec RAW associé** | Oui / Non : les photos JPEG et HEIF accompagnées d'un RAW du même nom dans le même dossier. L'analyse ne note que le JPEG/HEIF et ignore ce RAW ; ce filtre permet donc de retrouver les prises de vue que vous avez aussi en RAW. L'onglet EXIF du panneau de détail nomme le fichier RAW ; avec plusieurs comptes utilisateur, il indique seulement Oui. Un lien partagé ne reçoit ni l'un ni l'autre, et un lien de partage ne permet pas de filtrer par RAW associé. Comme pour l'appariement fait par l'analyse, le nom est comparé sans tenir compte de la casse (`img_1.jpg` et `IMG_1.ARW`). Sur un système de fichiers sensible à la casse, comme sous Linux, le téléchargement du RAW depuis la page photo exige la même casse dans le nom et peut donc manquer une telle paire. Une photo pas encore vérifiée ne correspond à aucune des deux réponses. Dans une bibliothèque existante, le filtre ne trouve rien tant que vous n'avez pas réanalysé vos dossiers ou lancé une fois `python facet.py --backfill-raw-companions` |
 | **Personne** | Filtrer par personne reconnue |
 | **Catégorie** | Filtrer par catégorie de photo |
 
@@ -397,7 +399,11 @@ L’indicateur de position sur l’image identifie la collection. Les sections r
 
 Sur téléphone, le nom du fichier occupe sa propre ligne pleine largeur, sur deux lignes au maximum. Les noms très longs gardent leur début et leur fin distinctive. L’indicateur étroit conserve le type d’image visible ; les dimensions qui ne tiennent pas restent accessibles aux lecteurs d’écran. Les textes de chargement et d’erreur restent visibles. Favori, zoom et icônes d’en-tête offrent des cibles d’au moins 44 pixels avec un pointeur grossier.
 
+La page d’une photo zoome jusqu’à 400 % des pixels réels de la photo (au moins 5× la taille ajustée). Le bouton **1:1** à côté d’**Ajuster**, un double-clic ou `Z` affiche les pixels réels, un pixel de l’image pour un pixel de l’écran, et le bouton reste allumé tant qu’ils sont affichés, sauf à la vue ajustée ; un double-clic zoome à l’endroit visé, et un second double-clic ou `Z` revient à la vue ajustée. La molette et le pincement zooment autour du curseur ou de vos doigts. Dans une direction où la photo est plus petite que le panneau, elle reste centrée jusqu’à être assez grande pour atteindre ce point. Une photo que la vue ajustée montre déjà en taille réelle passe à 2×. Si vous avez attribué `Z` à une autre action dans **Personnaliser les raccourcis**, cette action la garde.
+
 Focalisez l’image : +/− zoome, les flèches déplacent l’image agrandie et Début l’ajuste. À la taille ajustée, la page montre un rendu jusqu’à 1920 px ; l’image en taille réelle se charge au zoom, ou tout de suite sur un écran qui peut afficher plus de pixels et pour un GIF, WebP ou AVIF, qui peut être animé. Sur un écran HDR, l’image en taille réelle d’un JPEG remplace le rendu dès qu’elle est chargée. À la taille ajustée, les flèches reprennent la navigation ; Tab quitte l’image. Un seul nom d’image est annoncé lors des changements de rendu. Les miniatures de pile marquent le membre actif et utilisent le nom du fichier, sans chemin serveur. La collection n’a qu’un arrêt Tab ; `↑`/`↓`, Début et Fin ouvrent la photo atteinte. Sur téléphone, le début et la fin distinctive des noms longs restent visibles. Les commandes de révision viennent en premier ; la date de prise de vue et la catégorie les suivent, avec une mention explicite de date manquante. **Analyse** dans l’en-tête et **Pourquoi ce score ?** sur la ligne du score IA ouvrent tous deux l’explication du score. Les étiquettes longues passent à la ligne. Les petits indicateurs gardent le type d’image ; les dimensions masquées restent accessibles aux lecteurs d’écran.
+
+Quand un RAW du même nom se trouve à côté d’une photo d’un autre format (JPEG, HEIF, TIFF, PNG, etc.), un sélecteur dans le coin supérieur droit de l’image (**JPG | RAW**, le format propre de la photo en premier) affiche l’un ou l’autre fichier. Le RAW a l’apparence que Facet donne à tout RAW : l’aperçu pleine taille de l’appareil quand le fichier en contient un, sinon une conversion, selon les réglages de [Décodage RAW](CONFIGURATION.md#décodage-raw). Chaque photo s’ouvre sur son propre fichier. En vue agrandie, le sélecteur garde la même partie de l’image à l’écran (une photo recadrée ensuite dans un éditeur peut se décaler), et la limite de zoom et **1:1** suivent les pixels du fichier affiché. Les cadres des visages et des objets, ainsi que les annotations d’un plugin, se masquent sur un RAW cadré différemment de la photo, par exemple après un recadrage dans l’appareil. Le menu **Télécharger** de la page de la photo propose aussi le fichier RAW. Avec plusieurs comptes, le RAW n’est proposé que s’il est lui-même une photo de la bibliothèque que le compte peut voir.
 
 L’inspection agrandie réserve les gestes tactiles au déplacement de l’image ; Ajuster rétablit le défilement de la page. Les limites suivent l’image ajustée dans chaque direction pour atteindre tous les bords à fort grossissement et rester dans les limites au dézoom. Les légendes et noms longs passent à la ligne dans le panneau.
 
@@ -522,6 +528,18 @@ Les tags manuels sont des tags que vous saisissez vous-même, conservés à côt
 - **Tags importés.** `--import-sidecars` stocke les mots-clés de sidecar inconnus (ni tags IA, ni noms de personnes) comme tags manuels avec la source `xmp`.
 - **Liés au chemin du fichier.** Déplacer ou renommer un fichier lui fait perdre ses tags manuels.
 
+#### Tags d'album
+
+Un tag manuel peut dire **ce que montre la photo** (`bateau`, `coucher de soleil`) ou **comment vos photos sont organisées** : l'événement, une partie de celui-ci, qui l'a prise (`club/foire/ouverture`, `photographer[lee]`). Marquez ceux de la seconde catégorie comme **tags d'album** : Facet les propose alors là où vous cherchez des photos, au lieu de les lister avec le contenu de la photo.
+
+- **Marquage.** Sélectionnez des photos, ouvrez **Modifier les mots-clés**, saisissez le tag, cochez **Tag d'album** et choisissez **Ajouter** ; l'aperçu indique ce qui va changer. **Changer seulement la marque** marque ou démarque un tag sans l'ajouter aux photos sélectionnées : pour annuler une marque, saisissez le tag, décochez la case et choisissez cette option. La marque appartient au tag, pas à la photo : elle s'applique à toute la bibliothèque, pour tous les utilisateurs. Un nom qui est aussi un tag IA ne peut pas être marqué. Le filtre de tags, la recherche, les sidecars et les exports traitent un tag d'album comme n'importe quel tag manuel.
+- **Page de la photo.** La liste des tags de la photo, les cartes de la galerie et les infobulles laissent de côté les tags d'album. **Modifier les mots-clés** les liste et les retire toujours.
+- **Partie et Photographe.** Dans un album, le panneau **Contenu** de la barre latérale propose deux listes de plus, construites à partir des tags d'album que portent ses photos. **Partie** contient le dernier niveau de chaque tag, par exemple *ouverture (100)*, *stands (400)*, *concert (500)*. **Photographe** contient les noms écrits sous la forme `photographer[<nom>]`. Les deux se combinent : *ouverture* et *lee* affiche les photos de l'ouverture prises par lee. Les nombres suivent les autres filtres, mais pas le choix fait dans l'autre de ces deux listes. Une liste qui n'a qu'une entrée n'est pas affichée, sauf si elle filtre. Ces listes ne s'affichent pas pendant une recherche sémantique.
+- **Non enregistrées.** Partie et Photographe sont une vue à l'intérieur de l'album. Elles ne sont pas enregistrées dans les règles d'un album intelligent, et un album s'ouvre sans elles.
+- **Liste des tags.** Le filtre **Tag** affiche les tags d'album dans un groupe à part, pour qu'ils ne prennent pas la place des autres tags.
+- **Nommage.** `/` sépare les niveaux (`groupe/événement/partie`). Un tag qui a des niveaux plus profonds dans l'album, comme l'événement lui-même, n'est pas proposé comme partie, pas plus qu'un niveau placé sous un photographe (`photographer[kim]/téléphone`).
+- **Renommage.** Un tag d'album renommé dans le gestionnaire de mots-clés reste un tag d'album. Fusionné dans un nom qui existe déjà, il prend le type de ce nom.
+
 ## Panoramas et bracketings d'exposition
 
 Les vues d'un panorama sont destinées à être assemblées et celles d'un bracketing à être fusionnées ; ce ne sont pas des prises concurrentes. La seule détection de rafales les regrouperait et n'en laisserait qu'une visible, donc Facet détecte ces séries séparément.
@@ -583,7 +601,7 @@ Ouvrez-la depuis le bouton de l'en-tête ou `/persons` :
 
 ### Visages sur la photo
 
-Dans la vue photo, un cadre apparaît autour de chaque visage détecté quand le pointeur survole la photo, et survoler un visage affiche son nom (cadre rouge : pas encore nommé). Les cadres suivent le zoom et le déplacement, et faire glisser ou double-cliquer sur un visage continue de déplacer la vue ou de réinitialiser le zoom. Le cadre d'un visage sans nom est en plus en pointillés, pour ne pas reposer sur la seule couleur, et chaque cadre a un contour sombre pour rester visible sur tout fond. Sauf si les cadres sont sur **Désactivé**, au clavier, Tab passe d'un visage à l'autre, chacun annoncé par son nom (ou comme visage inconnu), et Entrée ou Espace ouvre son menu. Sur un écran tactile, un appui n'ouvre le menu d'un visage que lorsque les cadres sont affichés (cadres sur **Toujours**, ou, hors **Désactivé**, visage de la personne sur laquelle la galerie est filtrée) ; sinon, toucher la photo ne fait rien au visage. En mode édition, cliquer sur un visage ouvre un menu : **Changer de personne…** (ou **Nommer ce visage…**) pour choisir une personne existante ou saisir un nouveau nom, **Trouver d'autres visages de …** pour cette personne, et **Pas …** pour détacher ce seul visage de cette personne (`POST /api/face/{id}/unassign`) ; ses autres visages sur la photo lui restent attribués. Les visages dont les dimensions enregistrées ne sont pas fiables ne sont pas dessinés. Les cadres viennent de `GET /api/photo/faces`, qui renvoie le `box` de chaque visage normalisé au cadre. Tout visage rattaché à une personne, nommée ou non, propose aussi **Voir toutes les photos de …** (ou **Voir toutes les photos de ce groupe**), qui ouvre la galerie filtrée sur cette personne ; cette action fonctionne aussi en lecture seule. Un bouton de la barre d'outils fait passer les cadres par trois états, mémorisés par navigateur : **Désactivé** (aucun cadre, et les visages ne peuvent être ni cliqués ni atteints au clavier), **Au survol** (par défaut, comme décrit ci-dessus) et **Toujours** (tous les cadres et noms restent affichés). Quand la galerie est filtrée sur une personne, ses visages restent encadrés d'un trait plus épais, sauf si les cadres sont sur **Désactivé**. **Utiliser comme photo de …** fait du visage cliqué la photo de la carte ; une personne qui reçoit des visages sans avoir de photo prend automatiquement le plus fiable. Dans la galerie, chaque personne sélectionnée a une bordure de pastille colorée et des cadres de visage assortis sur les vignettes. **Affichage → Afficher les contours des visages** masque ou rétablit ces cadres sans changer les filtres ; ce choix est mémorisé dans le navigateur. Dans la liste **Personnes** du panneau de droite, cliquer sur l'avatar d'une personne ouvre le même menu que cliquer sur le cadre de ce visage, même quand les cadres sont sur **Désactivé** ; **Voir toutes les photos de …** dans ce menu ouvre la galerie.
+Dans la vue photo, un cadre apparaît autour de chaque visage détecté quand le pointeur survole la photo, et survoler un visage affiche son nom (cadre rouge : pas encore nommé). Les cadres suivent le zoom et le déplacement, et faire glisser ou double-cliquer sur un visage continue de déplacer la vue ou de zoomer. Le cadre d'un visage sans nom est en plus en pointillés, pour ne pas reposer sur la seule couleur, et chaque cadre a un contour sombre pour rester visible sur tout fond. Sauf si les cadres sont sur **Désactivé**, au clavier, Tab passe d'un visage à l'autre, chacun annoncé par son nom (ou comme visage inconnu), et Entrée ou Espace ouvre son menu. Sur un écran tactile, un appui n'ouvre le menu d'un visage que lorsque les cadres sont affichés (cadres sur **Toujours**, ou, hors **Désactivé**, visage de la personne sur laquelle la galerie est filtrée) ; sinon, toucher la photo ne fait rien au visage. En mode édition, cliquer sur un visage ouvre un menu : **Changer de personne…** (ou **Nommer ce visage…**) pour choisir une personne existante ou saisir un nouveau nom, **Trouver d'autres visages de …** pour cette personne, et **Pas …** pour détacher ce seul visage de cette personne (`POST /api/face/{id}/unassign`) ; ses autres visages sur la photo lui restent attribués. Les visages dont les dimensions enregistrées ne sont pas fiables ne sont pas dessinés. Les cadres viennent de `GET /api/photo/faces`, qui renvoie le `box` de chaque visage normalisé au cadre. Tout visage rattaché à une personne, nommée ou non, propose aussi **Voir toutes les photos de …** (ou **Voir toutes les photos de ce groupe**), qui ouvre la galerie filtrée sur cette personne ; cette action fonctionne aussi en lecture seule. Un bouton de la barre d'outils fait passer les cadres par trois états, mémorisés par navigateur : **Désactivé** (aucun cadre, et les visages ne peuvent être ni cliqués ni atteints au clavier), **Au survol** (par défaut, comme décrit ci-dessus) et **Toujours** (tous les cadres et noms restent affichés). Quand la galerie est filtrée sur une personne, ses visages restent encadrés d'un trait plus épais, sauf si les cadres sont sur **Désactivé**. **Utiliser comme photo de …** fait du visage cliqué la photo de la carte ; une personne qui reçoit des visages sans avoir de photo prend automatiquement le plus fiable. Dans la galerie, chaque personne sélectionnée a une bordure de pastille colorée et des cadres de visage assortis sur les vignettes. **Affichage → Afficher les contours des visages** masque ou rétablit ces cadres sans changer les filtres ; ce choix est mémorisé dans le navigateur. Dans la liste **Personnes** du panneau de droite, cliquer sur l'avatar d'une personne ouvre le même menu que cliquer sur le cadre de ce visage, même quand les cadres sont sur **Désactivé** ; **Voir toutes les photos de …** dans ce menu ouvre la galerie.
 
 Pour une publicité ou une fausse détection, ouvrez le menu du cadre du visage et choisissez **Ignorer cette détection**. Seule cette détection est retirée des cadres, des personnes et de la reconnaissance ; la photo et ses scores restent inchangés. **Annuler** est proposé pendant 10 secondes. La correction persiste lors de l’extraction si l’image originale et le modèle de reconnaissance correspondent. Une image remplacée ou un chemin réassocié sans vérification n’est pas masqué. Ignorer un groupe de personnes reste une action distincte.
 
@@ -604,11 +622,22 @@ Enregistrer, modifier ou supprimer un visage manuel actualise les cadres et les 
 - Les marques supprimées restent supprimées lors des synchronisations suivantes.
 - Les changements vivent dans la base de données de la bibliothèque ; les originaux et les sidecars ne sont pas touchés.
 
-> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale normale les conserve.
+> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale conserve les marques manuelles et la plupart des autres modifications, mais reprend de la source les personnes (noms, fusions, personnes masquées) et les légendes ([détails](COMMANDS.md#maintenance-de-la-base-de-données)).
 
 L'ancien réglage `viewer.performance.face_cache_size` est ignoré et peut être retiré.
 
 **Objets.** Le même éditeur peut marquer un objet à la place : choisissez **Objet**, tracez le rectangle, saisissez un libellé (par exemple « gâteau d'anniversaire ») et enregistrez. Les objets s'affichent en rectangles bleus légendés sur la photo, la recherche de la galerie les trouve par leur libellé, et les assistants peuvent les lire (`GET /api/photo/objects`, ou le champ `objects` de l'outil `get_photo`) pour savoir quelle zone est visée. Les marques sont toujours tracées par vous, jamais détectées automatiquement : elles indiquent à un assistant où agir, par exemple un rectangle libellé « supprimer » sur l'une des trois bouteilles d'une photo. Un objet n'est jamais un visage : il ne touche ni la détection, ni le regroupement, ni les personnes, ni les scores de visage. Si les calques de visages et d’objets ne se chargent pas, chacun a sur la photo son propre bouton de relance, avec un libellé distinct. Réessayer l’un ne recharge pas l’autre. Le bouton de nouvel essai des visages est masqué lorsque les cadres de visages sont désactivés.
+
+## Annotations de photos
+
+Un plugin peut enregistrer des libellés pour ce que contient une photo, par exemple les étoiles et les planètes trouvées par une résolution astrométrique. Quand la photo ouverte en a, la page photo peut les dessiner par-dessus l'image.
+
+- **Les activer.** Un bouton en forme d'étiquette apparaît dans la barre d'outils de la page photo (dans le menu **Plus** sur un téléphone). Il affiche ou masque les annotations. Ce navigateur retient le choix pour toutes les photos annotées. Les annotations sont masquées au départ.
+- **Ce que vous voyez.** Les points reçoivent un petit anneau, les régions un cercle, les figures leurs lignes. Chaque groupe a sa propre couleur de libellé. Le dessin suit le zoom et le déplacement. Pointez un repère, ou touchez-le sur un écran tactile, pour lire son groupe, son score et ses valeurs. Au clavier, Tab atteint un repère ; de là, Gauche et Droite parcourent tous les repères en travers de l'image, Haut et Bas de haut en bas, et Début et Fin vont au premier et au dernier. Les flèches font de nouveau défiler les photos une fois les repères quittés. Quand deux libellés se chevaucheraient, seul celui au score le plus élevé est écrit ; l'autre apparaît quand vous pointez son repère ou que vous l'atteignez avec les flèches. Les annotations créées pour une image d'un autre format ne sont pas dessinées, et le panneau de détails le signale.
+- **Filtres.** Tant que les annotations sont affichées, le panneau de détails a un bloc par plugin : une case à cocher par groupe, un curseur pour le score minimal à afficher et un curseur pour chaque valeur proposée par le plugin (par exemple la magnitude la plus faible). Un élément sans cette valeur reste visible. **Afficher les scores** ajoute le score à chaque libellé. **Afficher les membres** montre aussi les parties d'une figure, comme les étoiles d'une constellation, qui sont masquées tant que la figure elle-même est affichée.
+- **Valeurs par défaut.** Chaque plugin fixe les valeurs de départ. Vos changements s'appliquent aussitôt, ce navigateur les retient par plugin. Le bouton de réinitialisation efface aussi ce que ce navigateur a enregistré et revient aux valeurs du plugin.
+
+Comment un plugin enregistre des annotations : [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Déclenchement d'un scan
 
@@ -959,7 +988,7 @@ Téléchargez des photos depuis le détail de la photo ou la barre de sélection
 - **darktable** (`darktable`) — le RAW compagnon converti avec un profil darktable nommé. Se rabat sur l'original s'il n'y a pas de RAW compagnon.
 - **RAW** (`raw`) — le fichier RAW compagnon tel quel. Non disponible dans les albums partagés.
 
-Un fichier RAW associé nouvellement ajouté peut mettre jusqu’à cinq minutes à apparaître dans ce menu.
+Un fichier RAW associé nouvellement ajouté peut mettre jusqu’à cinq minutes à apparaître dans ce menu, et dans le sélecteur JPG | RAW de la page de la photo.
 
 Le téléchargement de plusieurs photos sélectionnées — dans la galerie ou un album partagé — affiche une notification avec le compteur en cours, une barre de progression et **Annuler**, puis un message une fois le dernier fichier enregistré. Une photo en échec (erreur de rendu darktable, fichier disparu du disque) est ignorée et comptée, et les autres continuent de se télécharger. Une connexion ou une session perdue, ou trois échecs d’affilée (un lien de partage révoqué, un serveur hors service), arrêtent le lot. Le message final attend qu’une offre **Annuler** encore affichée disparaisse au lieu de la remplacer.
 
@@ -1277,7 +1306,8 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 | `/` | Place le focus dans la recherche de la collection ; l’affiche d’abord sur un écran étroit |
 | `S` | Ouvre l'éditeur de piles pour la sélection explicite (mode édition ; réassignable, peut rester non assignée) |
 | `Ctrl+Maj+S` / `Cmd+Maj+S` | Empile aussitôt la sélection explicite non empilée dans l’ordre de sélection, la première photo servant de couverture (mode édition ; les membres de piles existantes ouvrent l’éditeur) |
-| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification tant que sa barre de notification [Annuler](#annuler) est affichée (toutes les pages ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification : actionne la barre de notification [Annuler](#annuler) tant qu’elle est affichée ou annule une décision de tri dont le compte à rebours est en cours, sauf si vous avez noté, marqué ou empilé des photos depuis ; sinon, restaure la modification la plus récente de l’[Historique des modifications](#historique-des-modifications) qui peut encore l’être (toutes les pages ; l’historique en mode édition uniquement ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rétablit la dernière modification annulée depuis l’[Historique des modifications](#historique-des-modifications) (toutes les pages, mode édition ; pas dans les champs de texte ni les dialogues) |
 | `B` | Affiche / masque la barre latérale de filtres |
 | `V` | Parcourt les dispositions grille, mosaïque et liste |
 | `?` | Affiche la référence des raccourcis clavier (sur chaque page ; aussi dans menu utilisateur → Aide) |
@@ -1290,14 +1320,14 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 
 **Sur la page de photo**, `1`–`5`, la touche de favori et la touche de rejet (`F` et `X` par défaut ; `0` rejette aussi) agissent sur la photo ouverte, en mode édition avec `viewer.features.show_rating_controls` activé. Les notes et favoris restent sur la photo actuelle. Conserver/Rejeter dans une file de révision de la galerie actualise la file et ouvre la prochaine photo disponible, ou revient à la galerie s’il n’en reste aucune. Les photos de la chronologie n’avancent pas ainsi. Utilisez `←` `→` pour naviguer manuellement (hors chronologie, ils parcourent d’abord le groupe ou la pile de la photo ouverte), ou `↑` `↓` sur grand écran. La référence `?` les liste sous *Vue photo*.
 
-Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre application. Les pixels sont copiés, pas le fichier original ni ses métadonnées ; utilisez Télécharger pour obtenir l’original. Le presse-papiers nécessite un navigateur compatible et une connexion sécurisée.
+Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre application. Les pixels sont copiés, pas le fichier original ni ses métadonnées ; utilisez Télécharger pour obtenir l’original. Quand le RAW est affiché, c’est le rendu du RAW qui est copié. Le presse-papiers nécessite un navigateur compatible et une connexion sécurisée.
 
 ## Annuler
 
-Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel.
+Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel. Elle annule aussi une décision de tri dont le compte à rebours est en cours, la plus récente d’abord. Si vous avez noté, marqué ou empilé des photos depuis, la touche annule d’abord ces modifications depuis l’[Historique des modifications](#historique-des-modifications). Sans barre ni compte à rebours, elle annule aussi depuis l’historique.
 
-- Les changements groupés d’indicateurs s’appliquent aussitôt et s’annulent en les inversant (jusqu’à 500 photos).
-- L’annulation d’une note rétablit uniquement les étoiles, en préservant les autres indicateurs. Elle exige un instantané observé complet d’au plus 500 photos et vérifie les changements ultérieurs connus localement ; il ne s’agit pas de l’opération d’historique qui vérifie les conflits côté serveur.
+- Les changements groupés d’indicateurs s’appliquent aussitôt. **Annuler** est proposé jusqu’à 500 photos, et pas si le changement groupé n’a rien modifié.
+- Annuler un changement groupé restaure son entrée de l’[Historique des modifications](#historique-des-modifications), tout ou rien. L’annulation est refusée, sans rien écrire, si l’une des photos a changé depuis. `Ctrl+Shift+Z` / `Cmd+Shift+Z` rétablit le changement.
 - Les confirmations de tri sont différées : le groupe disparaît aussitôt, mais rien n’est enregistré avant la fin de la fenêtre d’annulation.
 - Annuler cette confirmation différée empêche son écriture ; ce n’est pas une annulation après validation de l’écriture.
 - Les modifications de [tags manuels](#tags-manuels) ne sont pas annulables.
@@ -1320,7 +1350,7 @@ Sur petits écrans, la barre de sélection flottante affiche des boutons tactile
 
 Les cadres photo connectés, les tableaux de bord Home Assistant et les affichages de type ImmichFrame / Immich-Kiosk peuvent récupérer vos meilleures prises sans connexion. Il n'y a **aucune interface client** : les appareils appellent les points d'accès avec un **jeton de cadre** de longue durée issu du bloc de configuration `frame`. Avec `frame.tokens` vide (la valeur par défaut), la fonctionnalité est désactivée et chaque point d'accès renvoie 404.
 
-- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
+- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues, tout comme celles mises à la corbeille, déplacées ou disparues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
 - **Variété.** Les photos sont un échantillon aléatoire pondéré par le score, pour que vous voyiez de bonnes prises différentes plutôt que toujours les mêmes.
 - **Aucun chemin de fichier.** Chaque photo est adressée par un identifiant signé opaque, si bien qu'un détenteur de jeton ne peut pas savoir où se trouvent vos fichiers ni parcourir d'autres lignes.
 
@@ -1543,7 +1573,7 @@ Facet ajoute des index qui gardent rapides les pages et compteurs de la galerie 
 
 - **Construits une fois, en arrière-plan.** Le premier démarrage de la visionneuse après une mise à jour construit les index manquants alors qu'elle sert déjà. Sur une bibliothèque de 130k photos, le plus gros index a pris 45 à 55 s à construire et environ 106 à 111 Mo de taille de base de données supplémentaire. Pendant l'écriture d'un index, les enregistrements sont brièvement refusés avec un message « réessayez dans un instant ». Un scan `python facet.py` ou une exécution de `python database.py` les construit d'abord à la place. Voir [DEPLOYMENT.md](DEPLOYMENT.md#démarrage-de-la-visionneuse-et-index-de-la-galerie) pour les écritures pendant la construction, l'arrêt, `--workers N` et Docker.
 - **Les écritures deviennent légèrement plus lentes** : environ 0,5 à 0,7 ms de plus par ligne quand une colonne portée par ces index change.
-- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit. Un changement fait depuis une autre machine via un partage réseau apparaît à l'expiration du cache.
+- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit.
 
 ## Points d'accès API
 
@@ -1618,12 +1648,13 @@ Passez en revue et restaurez vos modifications récentes dans toute la biblioth�
 
 - **Ce qui est enregistré :** GPS, dates de prise de vue, décisions de tri, étoiles, favoris et piles manuelles. Pas les tags manuels, les fichiers ni la reconnaissance de visages.
 - Le GPS et les dates de prise de vue sont des valeurs partagées de la bibliothèque. Les décisions de tri, étoiles et favoris sont les vôtres.
-- Le court Annuler et la liste d'activité de l'assistant sont distincts.
+- La liste d'activité de l'assistant est distincte.
 - **Limites.** Les **50 dernières entrées par compte**, chacune jusqu'à **1000 photos et 1 Mio** de valeurs. Les actions de revue filtrées plus grandes sont scindées en parties ; une restauration en couvre une. Un remplacement de pile peut couvrir jusqu'à 2000 photos en une entrée.
 - L'historique survit aux redémarrages et aux mises à jour incrémentales de la base de données de la visionneuse. Un export de visionneuse neuf/complet repart vide. Il ne se synchronise pas vers une autre base de données.
-- **La restauration est tout ou rien.** Elle est refusée si la valeur d'une photo a changé depuis, même si elle est revenue en arrière. La modification de revue privée d'un autre compte ne bloque pas la vôtre. Les rescans, imports et Annuler peuvent aussi invalider des entrées plus anciennes.
+- **La restauration est tout ou rien.** Elle est refusée si la valeur d'une photo a changé depuis, même si elle est revenue en arrière. La modification de revue privée d'un autre compte ne bloque pas la vôtre. Les rescans, imports et Annuler peuvent aussi invalider des entrées plus anciennes. Les modifications annulées depuis l’historique ne comptent pas : après avoir annulé une modification plus récente, une modification plus ancienne des mêmes photos peut encore être restaurée, puis rétablie. Seule exception : pour une paire RAW/JPEG regroupée, et les photos revues dans le même lot qu’elle, seule la modification la plus récente peut être restaurée.
 - Une entrée est masquée quand l'une de ses photos est supprimée ou n'est plus visible pour vous.
 - Une restauration ajoute sa propre entrée et marque l'originale comme restaurée.
+- **Annuler et rétablir au clavier.** En mode édition, `Ctrl+Z` / `Cmd+Z` restaure la modification la plus récente qui peut encore l’être. Une barre Annuler affichée ou une décision de tri en compte à rebours passe d’abord, sauf si vous avez noté, marqué ou empilé des photos depuis. Les entrées ajoutées par une annulation sont ignorées. `Ctrl+Shift+Z` / `Cmd+Shift+Z` remet la dernière modification annulée. Une modification en cours d’enregistrement est d’abord enregistrée ; si cela échoue, rien n’est annulé. Une nouvelle modification met fin à la chaîne de rétablissement, et `Ctrl+Shift+Z` ne fait rien tant qu’une barre Annuler est affichée ou qu’une décision de tri est en compte à rebours. Une entrée scindée en parties est annulée une partie par appui. Un conflit affiche « Des photos ont changé depuis cette action » et n’écrit rien ; l’appui suivant ignore cette entrée. La galerie se rafraîchit après chaque restauration. **Annuler** dans la barre d’un changement groupé ou d’une pile compte aussi ici : un nouveau `Ctrl+Z` passe à la modification précédente, et `Ctrl+Shift+Z` remet la modification annulée. En lecture seule, les touches ne font rien.
 
 ### Traitement et reçus
 
@@ -1648,6 +1679,7 @@ Relisez les métadonnées d'une photo et reconstruisez son aperçu sans rescan c
 
 - Jusqu'à 100 photos sélectionnées ; les sélections de toute la vue ne sont pas prises en charge.
 - Les valeurs sources manquantes n'effacent pas les valeurs stockées. Sans `exiftool`, seul l'aperçu est rafraîchi.
+- Un fichier RAW qui a perdu plus de 8 Ko depuis son analyse mais montre la même image n'est pas rafraîchi : il a probablement été tronqué par une copie interrompue. Copiez-le à nouveau. Si un programme a réduit le fichier complet, analysez son dossier avec `--force`.
 - Le GPS et les dates manuels sont conservés.
 - Refusé tant qu'un autre travail de bibliothèque s'exécute ; réessayez plus tard.
 - Chaque photo est enregistrée séparément ; un nouvel essai traite les échecs.

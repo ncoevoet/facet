@@ -240,7 +240,8 @@
     "folder": "Ordner",
     "copy_folder": "Ordnerpfad kopieren",
     "artist": "Künstler",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Metadaten in Datei schreiben",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "Ihre Sternebewertung (0–5).",
         "quality_tier": "Qualitätsstufe, abgeleitet vom Aggregatwert: ausgezeichnet, gut, mittel oder schwach.",
         "color_temp": "Gesamter Farbstich des Fotos: warm, kühl oder neutral.",
-        "hue_bucket": "Vorherrschender Farbton des Fotos, in acht Farbfamilien gruppiert."
+        "hue_bucket": "Vorherrschender Farbton des Fotos, in acht Farbfamilien gruppiert.",
+        "file_type": "Das Dateiformat des Fotos, aus der Dateiendung gelesen. Wählen Sie mehrere, um jedes davon anzuzeigen.",
+        "raw_companion": "JPEG- und HEIF-Fotos mit einer gleichnamigen RAW-Datei im selben Ordner (der Scan bewertet nur JPEG/HEIF und überspringt diese RAW). Noch nicht geprüfte Fotos passen zu keiner Auswahl, bis ihr Ordner erneut gescannt oder --backfill-raw-companions ausgeführt wird."
       },
       "count_scope": "Bedeutung der Anzahlen",
       "count_scope_options": "Die Anzahlen für Kamera, Objektiv, Schlagwort, Person, Komposition und Farbe sind Fotohäufigkeiten in Ihrer zugänglichen Bibliothek. Sie werden durch die aktuelle Suche, den Ordner, das Album oder andere Filter nicht eingeschränkt.",
@@ -1599,6 +1602,18 @@
       "warm": "Warm",
       "cool": "Kühl",
       "neutral": "Neutral"
+    },
+    "file_type": "Dateityp",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Andere"
+    },
+    "raw_companion": "Mit RAW-Begleitdatei",
+    "raw_companions": {
+      "yes": "Ja",
+      "no": "Nein"
     },
     "hue": "Farbton",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "Alle zusammenführen",
     "find_more_merge_named_title": "{name} zusammenführen?",
     "find_more_merge_named_message": "Alle {count} Gesichter von {name} gehen zu {target}, und {name} wird entfernt. Eine Zusammenführung lässt sich nicht rückgängig machen.",
+    "find_more_merge_takes_name_message": "Alle {count} Gesichter von {name} kommen hierher, und diese Person erhält den Namen {name}. Eine Zusammenführung lässt sich nicht rückgängig machen.",
     "find_more_merge_error": "Die Gruppe konnte nicht zusammengeführt werden",
     "find_more_none_closest": "Keine Gesichter ähneln {name} (am nächsten: {percent} %).",
     "find_more_try_loose": "Locker versuchen",
@@ -3423,6 +3439,8 @@
     "load_failed": "Kartenfotos konnten nicht geladen werden. Schwenken oder zoomen zum Wiederholen."
   },
   "photo_detail": {
+    "actual_pixels": "Auf tatsächliche Pixel zoomen (1:1)",
+    "file_shown": "Angezeigte Datei",
     "retry_face_boxes": "Gesichtsrahmen erneut laden",
     "retry_object_boxes": "Objektrahmen erneut laden",
     "copy_image": "Bild kopieren",
@@ -3641,6 +3659,20 @@
     "error": "Das Schlagwort konnte nicht geändert werden. Bitte prüfen und erneut versuchen.",
     "already_present": "Dieser Tag ist bereits am Foto vorhanden."
   },
+  "album_tags": {
+    "group": "Album-Tags",
+    "content_group": "Inhalts-Tags",
+    "label": "Album-Tag",
+    "set_label": "Teil",
+    "photographer_label": "Fotograf",
+    "mark_hint": "Dient zum Ordnen von Alben (Ereignis, Teil, Fotograf). Gilt für diesen Tag auf allen Fotos und blendet ihn auf der Fotoseite aus.",
+    "mark_preview": "„{tag}“ wird auf allen Fotos, die ihn tragen, zum Album-Tag.",
+    "unmark_preview": "„{tag}“ ist kein Album-Tag mehr und wird wieder normal angezeigt.",
+    "mark_only": "Nur die Markierung ändern",
+    "mark_updated": "Album-Tag-Markierung aktualisiert",
+    "ai_name": "Dieser Name ist auch ein automatischer Tag, der beschreibt, was Fotos zeigen. Er kann deshalb kein Album-Tag sein. Es wurde nichts geändert. Wählen Sie einen anderen Namen.",
+    "added": "Als Album-Tag hinzugefügt. Album-Tags werden hier nicht angezeigt."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Bewertungskategorie",
@@ -3748,7 +3780,11 @@
   "undo": {
     "action": "Rückgängig",
     "restored": "Aktion rückgängig gemacht",
-    "restore_failed": "Rückgängig machen fehlgeschlagen"
+    "restore_failed": "Rückgängig machen fehlgeschlagen",
+    "history_undone": "Rückgängig gemacht: {kind} · Fotos: {count}",
+    "history_redone": "Wiederhergestellt: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "Im Verlauf gibt es nichts rückgängig zu machen",
+    "history_nothing_to_redo": "Im Verlauf gibt es nichts wiederherzustellen"
   },
   "cull": {
     "file_preview": {
@@ -3852,7 +3888,9 @@
     "key_reserved": "Diese Taste ist reserviert",
     "stack": "Ausgewählte Fotos stapeln (nur mit Bearbeitungsrechten)",
     "quick_stack": "Auswahl schnell stapeln (vorhandene Stapel öffnen den Editor)",
-    "undo": "Rückgängig (solange die Rückgängig-Leiste angezeigt wird)",
+    "actual_pixels": "Auf tatsächliche Pixel zoomen oder zurück zum Einpassen",
+    "undo": "Rückgängig (die Aktion der Rückgängig-Leiste oder eine Aussortier-Entscheidung im Countdown, sonst die letzte Änderung im Verlauf)",
+    "redo": "Die zuletzt aus dem Verlauf rückgängig gemachte Änderung wiederherstellen",
     "unassigned": "Nicht zugewiesen",
     "stack_hint": "Fotos stapeln ({key})",
     "keymap_title": "Tastenkürzel anpassen"
@@ -4051,6 +4089,8 @@
       "remove_tags": "Tags entfernt",
       "restore_weight_snapshot": "Gewichtungen wiederhergestellt",
       "set_caption": "Beschriftung gesetzt",
+      "set_annotations": "Overlay gespeichert",
+      "clear_annotations": "Overlay entfernt",
       "set_favorite": "Favoriten geändert",
       "set_rating": "Bewertet",
       "set_rejected": "Abgelehnt",
@@ -4167,7 +4207,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Fotostapel",
     "limits_title": "Was der Verlauf wiederherstellen kann",
-    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen. Das kurz verfügbare Rückgängig ist separat und auf seine Momentaufnahme beschränkt.",
+    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen.",
     "reload": "Verlauf neu laden",
     "preview_action": "Wiederherstellen…",
     "restore_preview": "Setzt dieses Foto auf seine früheren Werte zurück. Wurde es seitdem geändert, wird nichts wiederhergestellt.",
@@ -4540,5 +4580,17 @@
     "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
     "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
     "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."
+  },
+  "photo_annotations": {
+    "title": "Anmerkungen",
+    "show": "Anmerkungen anzeigen",
+    "hide": "Anmerkungen ausblenden",
+    "retry": "Anmerkungen erneut laden",
+    "other_shape": "Für ein Bild mit anderem Seitenverhältnis erstellt, daher werden sie auf diesem Foto nicht gezeichnet.",
+    "shown_count": "{shown} von {total} angezeigt",
+    "show_scores": "Werte anzeigen",
+    "show_members": "Mitglieder anzeigen",
+    "score": "Wert",
+    "reset": "Auf die Standardwerte des Plugins zurücksetzen"
   }
 }

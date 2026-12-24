@@ -28,6 +28,8 @@ import {
   DISPLAY_OPTIONS_KEY,
   TOOLTIP_MODES,
   PANEL_ACTIVATIONS,
+  FILE_TYPES,
+  fileTypeTokens,
   resolveAlbumId,
 } from './gallery-filters.util';
 
@@ -112,6 +114,29 @@ describe('countActiveFilters', () => {
     expect(countActiveFilters(filters({
       sequence_kind: 'bracket', sequence_group_id: '1', burst_group_id: '5', duplicate_group_id: '9',
     }))).toBe(0);
+  });
+});
+
+describe('album Set and Photographer pull-downs', () => {
+  it('send both as one album_tags list, never as their own keys', () => {
+    const p = buildApiParams(filters({ album_set: 'club/fair/opening', photographer: 'photographer[lee]' }), false, undefined);
+    expect(p['album_tags']).toBe('club/fair/opening,photographer[lee]');
+    expect(p).not.toHaveProperty('album_set');
+    expect(p).not.toHaveProperty('photographer');
+    expect(buildApiParams(filters({ photographer: 'photographer[kim]' }), false, undefined)['album_tags']).toBe('photographer[kim]');
+    expect(buildApiParams(filters(), false, undefined)).not.toHaveProperty('album_tags');
+  });
+  it('are never saved into an album, and opening an album clears them', () => {
+    const json = JSON.parse(smartAlbumFilterJson(filters({ album_set: 'club/fair/opening', photographer: 'photographer[lee]', camera: 'Canon' })));
+    expect(json).toMatchObject({ camera: 'Canon' });
+    expect(json).not.toHaveProperty('album_set');
+    expect(json).not.toHaveProperty('photographer');
+    const opened = applySavedAlbumFilters(filters({ album_set: 'a/b', photographer: 'photographer[x]' }), '{}', '7');
+    expect([opened.album_set, opened.photographer, opened.album_id]).toEqual(['', '', '7']);
+  });
+  it('ride in the URL', () => {
+    const f = applyQueryParams(DEFAULT_FILTERS, { album_set: 'club/fair/stalls', photographer: 'photographer[lee]' });
+    expect([f.album_set, f.photographer]).toEqual(['club/fair/stalls', 'photographer[lee]']);
   });
 });
 
@@ -491,6 +516,51 @@ describe('per-channel clipping filters', () => {
   it('is absent from the defaults, so it never filters until asked for', () => {
     expect(DEFAULT_FILTERS.min_channel_clip_highlight).toBe('');
     expect(buildApiParams(DEFAULT_FILTERS, false, undefined)['min_channel_clip_highlight']).toBeUndefined();
+  });
+});
+
+describe('file type and RAW companion filters', () => {
+  const FT = { file_type: 'jpeg,raw', raw_companion: 'yes' };
+
+  it('lists the four server file types', () => {
+    expect([...FILE_TYPES]).toEqual(['jpeg', 'raw', 'heif', 'other']);
+  });
+
+  it('reads a value as the server does: any letter case, spaces around the commas, no empty or double entry', () => {
+    expect(fileTypeTokens(' raw, JPEG,,Raw')).toEqual(['raw', 'jpeg']);
+    for (const none of ['', ' , ', null, undefined]) expect(fileTypeTokens(none)).toEqual([]);
+  });
+
+  it('reaches the API as the comma list and yes/no', () => {
+    const p = buildApiParams(filters(FT), false, undefined);
+    expect(p['file_type']).toBe('jpeg,raw');
+    expect(p['raw_companion']).toBe('yes');
+  });
+
+  it('round-trips through the URL', () => {
+    const synced = buildSyncParams(filters(FT), undefined);
+    expect(synced['file_type']).toBe('jpeg,raw');
+    const restored = applyQueryParams(DEFAULT_FILTERS, synced);
+    expect(restored.file_type).toBe('jpeg,raw');
+    expect(restored.raw_companion).toBe('yes');
+  });
+
+  it('is saved in a smart album and restored from it', () => {
+    const json = smartAlbumFilterJson(filters({ ...FT, tag: 'plate-solved' }));
+    expect(JSON.parse(json)).toMatchObject({ file_type: 'jpeg,raw', raw_companion: 'yes', tag: 'plate-solved' });
+    const reopened = applySavedAlbumFilters(DEFAULT_FILTERS, json, '7');
+    expect(reopened.file_type).toBe('jpeg,raw');
+    expect(reopened.raw_companion).toBe('yes');
+  });
+
+  it('counts each control once on the badge and is off by default', () => {
+    expect(countActiveFilters(filters(FT))).toBe(2);
+    expect(buildApiParams(DEFAULT_FILTERS, false, undefined)['file_type']).toBeUndefined();
+  });
+
+  it('is a key the server accepts', () => {
+    expect(serverFilterKeys).toContain('file_type');
+    expect(serverFilterKeys).toContain('raw_companion');
   });
 });
 

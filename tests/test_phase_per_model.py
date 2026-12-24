@@ -3,15 +3,32 @@
 Every model pass here is a ``time.sleep`` of a known length, so the expected number is the sleep.
 """
 import logging
+import sys
 import time
+import types
 
 import pytest
 
 pytest.importorskip("torch")
 
+from processing import multi_pass  # noqa: E402
+from tests import _phase_support  # noqa: E402
 from tests._phase_support import FakeModelManager, make_processor  # noqa: E402
 
 PASS_S = {"clip": 0.05, "topiq": 0.10}
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """Time that passes only in ``sleep``: on a busy PC a real one of 50 ms took 60."""
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    fake = types.SimpleNamespace(**{**vars(time), 'perf_counter': lambda: now[0], 'sleep': sleep})
+    for module in (multi_pass, _phase_support, sys.modules[__name__]):
+        monkeypatch.setattr(module, 'time', fake)
 
 
 def _run_chunk(monkeypatch, fake_pass, groups=(("clip", "topiq"),), manager=None):

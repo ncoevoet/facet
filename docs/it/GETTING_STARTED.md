@@ -12,8 +12,8 @@ esportare — e rimanda ai dettagli di ciascuno.
 
 ### 1. Scegli un metodo di installazione
 
-Docker è la via più breve su Windows, macOS e Linux; l'installazione nativa è per chi
-preferisce non usare i container. [Quale installazione fa per me?](INSTALLATION.md#quale-installazione-fa-per-me)
+Docker è la via più breve su Windows, Linux e i Mac Intel; l'installazione nativa è per i Mac con
+Apple Silicon e per chi preferisce non usare i container. [Quale installazione fa per me?](INSTALLATION.md#quale-installazione-fa-per-me)
 contiene la tabella.
 
 Due cose mettono in difficoltà con i container:

@@ -2,7 +2,7 @@ import { inject, Pipe, PipeTransform } from '@angular/core';
 import { i18nKeys } from '../../core/i18n/keys';
 import { I18nService } from '../../core/services/i18n.service';
 import { formatCaptureDate } from '../../shared/utils/date-format';
-import { DEFAULT_FILTERS } from './gallery-filters.util';
+import { DEFAULT_FILTERS, fileTypeLabels } from './gallery-filters.util';
 import { GalleryStore } from './gallery.store';
 
 @Pipe({ name: 'albumRuleValue', pure: false })
@@ -22,6 +22,7 @@ export class AlbumRuleValuePipe implements PipeTransform {
         persons.find(person => String(person.id) === id)?.name || this.i18n.t(I18N.albums.rules.person_fallback, { id })).join(', ');
     }
     if (key === 'date_from' || key === 'date_to') return formatCaptureDate(value, this.i18n.locale());
+    if (key === 'file_type') return fileTypeLabels(value, type => this.i18n.t(type));
     const enumKeys: Record<string, string> = {
       sort: `sort_options.${value}`, sort_direction: value === 'ASC' ? I18N.gallery.sort_asc : value === 'DESC' ? I18N.gallery.sort_desc : '',
       review_status: `gallery.sidebar.review.values.${value}`,
@@ -29,6 +30,7 @@ export class AlbumRuleValuePipe implements PipeTransform {
       person_match: `gallery.people_match.${value}`, composition_pattern: `composition_patterns.${value}`,
       sequence_override: `gallery.sequence_override.${value}`, color_temp: `gallery.color_temps.${value}`,
       hue_bucket: `gallery.hue_buckets.${value}`, quality_tier: `gallery.quality_tiers.${value}`,
+      raw_companion: `gallery.raw_companions.${value}`,
     };
     const translationKey = enumKeys[key];
     if (!translationKey) return value;

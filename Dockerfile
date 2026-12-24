@@ -255,12 +255,16 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 # never chowned at all — loses write access for XMP sidecar export and
 # /api/cull/apply. Freeing 1000 first is a no-op on the two bases that have
 # nobody there; on Ubuntu the distro user owns only its own 4-file home.
+# The model folders docker-compose.yml mounts exist here, owned by facet, because
+# a NEW named volume takes the owner of the image folder it covers. Without them
+# it would be root's, and a `user:` override skips the entrypoint's chown.
 RUN if getent passwd 1000 >/dev/null; then userdel --remove "$(getent passwd 1000 | cut -d: -f1)"; fi \
     && if getent group 1000 >/dev/null; then groupdel "$(getent group 1000 | cut -d: -f1)"; fi \
     && groupadd --gid 1000 facet \
     && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash facet \
-    && mkdir -p /app/data \
-    && chown -R facet:facet /app \
+    && mkdir -p /app/data /app/pretrained_models /home/facet/.cache/huggingface \
+        /home/facet/.cache/torch /home/facet/.insightface \
+    && chown -R facet:facet /app /home/facet/.cache /home/facet/.insightface \
     && sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod +x /usr/local/bin/docker-entrypoint.sh
 
@@ -286,4 +290,4 @@ EXPOSE 5000
 # Entrypoint fixes ownership of the writable bind mounts (created root-owned by
 # the Docker daemon) then drops to the unprivileged "facet" user.
 ENTRYPOINT ["docker-entrypoint.sh"]
-CMD ["python", "viewer.py", "--production"]
+CMD ["python", "viewer.py"]

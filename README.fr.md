@@ -149,7 +149,7 @@ Survolez n'importe quelle photo pour afficher le détail du score et les donnée
 - **PWA installable** — manifeste d'application web + service worker : installation sur l'écran d'accueil, coque d'application hors ligne
 - **Galerie virtualisée** — n'affiche qu'une poignée de nœuds DOM quelle que soit la taille de la bibliothèque, pour un défilement rapide même au-delà de 100 000 photos
 - **Analyses reprenables** — les analyses interrompues reprennent (`--resume`), les fichiers en échec sont suivis et réessayables (`--retry-failed`), la progression est diffusée vers l'interface web
-- **7 langues dans l'interface** — l'interface est disponible en anglais, français, allemand, espagnol, italien, portugais brésilien et chinois simplifié (简体中文) ; la documentation est disponible dans les sept langues
+- **9 langues dans l'interface** — l'interface est disponible en anglais, français, allemand, espagnol, italien, portugais brésilien, chinois simplifié (简体中文), japonais (日本語) et coréen (한국어) ; la documentation est disponible dans les sept premières
 - **Multi-utilisateur** — répertoires, notes et accès par rôle propres à chaque utilisateur
 - **Plugins et webhooks** — actions personnalisées déclenchées sur les événements d'évaluation
 - **Analyse depuis l'interface web** — déclenchez des analyses depuis le navigateur (superadmin en mode multi-utilisateurs ; accès édition sur une installation mono-utilisateur dotée d'un mot de passe d'édition)
@@ -197,7 +197,7 @@ Le score esthétique repose sur un modèle et reste approximatif ; attendez-vou
 
 ## Démarrage rapide
 
-### Docker (recommandé)
+### Docker (recommandé sous Linux, Windows et sur Mac Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

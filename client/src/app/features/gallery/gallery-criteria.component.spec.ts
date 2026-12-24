@@ -17,7 +17,7 @@ function createCriteria(edition = false) {
  const filtersSignal=signal<GalleryFilters>({...DEFAULT_FILTERS});
  const personsSignal=signal<{id:number;name:string|null}[]>([]);
  const folderPersonsSignal=signal<{id:number;name:string|null}[]>([]);
- const mockStore={filters:filtersSignal, persons:personsSignal, knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
+ const mockStore={filters:filtersSignal, persons:personsSignal, selectedTagIsAlbumTag:signal(false), knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
  const mockRouter={events:navigation,navigate:vi.fn(),navigateByUrl:vi.fn()};
  const authStatus=signal<object|null>(null);
  const api = { get: vi.fn(() => of([])), post: vi.fn(() => of({})) };
@@ -208,6 +208,17 @@ describe('activeFilterChips', () => {;
       const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'tag');
       expect(chip).toBeDefined();
       expect(chip?.value).toBe('nature');
+      expect(chip?.labelKey).toBe('gallery.tag');
+    });
+
+    it('names an album tag as one, and shows Set and Photographer by their short names', () => {
+      const { app, filtersSignal, mockStore } = createCriteria();
+      mockStore.selectedTagIsAlbumTag.set(true);
+      filtersSignal.set({ ...DEFAULT_FILTERS, tag: 'club/fair/opening', album_set: 'club/fair/stalls', photographer: 'photographer[lee]' });
+      const chips = (app as any).activeFilterChips();
+      expect(chips.find((c: any) => c.id === 'tag')?.labelKey).toBe('album_tags.label');
+      expect(chips.find((c: any) => c.id === 'album_set')).toMatchObject({ labelKey: 'album_tags.set_label', value: 'stalls', clearKeys: ['album_set'] });
+      expect(chips.find((c: any) => c.id === 'photographer')).toMatchObject({ labelKey: 'album_tags.photographer_label', value: 'lee', clearKeys: ['photographer'] });
     });
 
     it('produces chip for active search filter', () => {
@@ -221,6 +232,23 @@ describe('activeFilterChips', () => {;
       const { app, filtersSignal } = createCriteria();
       filtersSignal.set({ ...DEFAULT_FILTERS, camera: 'Canon R5' });
       expect((app as any).activeFilterChips().some((c: any) => c.id === 'camera' && c.value === 'Canon R5')).toBe(true);
+    });
+
+    it('names each selected file type on one chip and clears only that key', () => {
+      const { app, filtersSignal } = createCriteria();
+      filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'jpeg,raw' });
+      const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'file_type');
+      expect(chip).toMatchObject({ labelKey: 'gallery.file_type', value: 'gallery.file_types.jpeg, gallery.file_types.raw', clearKeys: ['file_type'] });
+      filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'raw, JPEG' });
+      expect((app as any).activeFilterChips().find((c: any) => c.id === 'file_type').value).toBe('gallery.file_types.raw, gallery.file_types.jpeg');
+    });
+
+    it('produces a Has RAW companion chip only while the filter is set', () => {
+      const { app, filtersSignal } = createCriteria();
+      expect((app as any).activeFilterChips().some((c: any) => c.id === 'raw_companion')).toBe(false);
+      filtersSignal.set({ ...DEFAULT_FILTERS, raw_companion: 'no' });
+      const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'raw_companion');
+      expect(chip).toMatchObject({ labelKey: 'gallery.raw_companion', value: 'gallery.raw_companions.no', clearKeys: ['raw_companion'] });
     });
 
     it('produces one chip per person in comma-separated person_id', () => {

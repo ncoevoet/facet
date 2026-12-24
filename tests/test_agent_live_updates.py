@@ -86,8 +86,17 @@ class TestFrameFor:
     def test_unrelated_writes_emit_nothing(self, tool):
         assert frame_for(tool, {"name": "x"}, {}) is None
 
+    def test_a_deleted_album_reloads_the_open_view(self):
+        assert frame_for("delete_album", None, {"ok": True}) == {
+            "type": "changed", "tool": "delete_album", "paths": None, "count": None}
+
     def test_unknown_tool_emits_nothing(self):
         assert frame_for("search_photos", {"photo_path": "/a"}, {}) is None
+
+    def test_clearing_an_overlay_that_was_not_there_emits_nothing(self):
+        query = {"path": "/a", "source": "sky-labels"}
+        assert frame_for("annotations.clear", query, {"success": True, "removed": False}) is None
+        assert frame_for("annotations.clear", query, {"success": True, "removed": True})["paths"] == ["/a"]
 
     def test_culling_auto_dry_run_emits_nothing(self):
         assert frame_for("culling.auto", {"dry_run": True}, {"rejected": 3}) is None

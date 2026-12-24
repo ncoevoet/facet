@@ -24,6 +24,7 @@ from api.database import get_db
 from api.path_validation import resolve_photo_disk_path
 from api.token_auth import TokenFailureLimiter, require_static_token_throttled
 from api.types import JUNK_NOT_JUNK
+from db.file_state import on_disk_sql
 from db.thumbnails import thumbnail_sql
 from utils.image_transforms import rgb_profile
 
@@ -44,6 +45,7 @@ _DEFAULT_FAVORITES_ONLY = False
 
 _JPEG_QUALITY = 88
 _POOL_MULTIPLIER = 8
+_MIN_POOL = 500
 _SIG_LEN = 16
 _ID_SEP = "."
 _BEARER_SCHEME = "bearer"
@@ -172,6 +174,7 @@ def _curation_clause(cfg: dict):
         "(is_blink IS NULL OR is_blink = 0)",
         "aggregate IS NOT NULL",
         "aggregate >= ?",
+        on_disk_sql(correlated=True),
     ]
     params = [JUNK_NOT_JUNK, config_number(cfg, "min_aggregate", default=_DEFAULT_MIN_AGGREGATE, name="frame.min_aggregate")]
     if cfg.get("favorites_only", _DEFAULT_FAVORITES_ONLY):
@@ -188,17 +191,20 @@ def _sample(cfg: dict, count: int, columns: str):
     """Score-weighted random sample: shuffle a top-by-score candidate pool.
 
     The inner query walks ``idx_aggregate`` (aggregate DESC) to collect the best
-    ``count * _POOL_MULTIPLIER`` curated rows without a full-table sort, then the
-    outer ``ORDER BY RANDOM()`` picks ``count`` of them — biased toward the
-    highest scores while staying index-friendly on 100k+ libraries.
+    ``count * _POOL_MULTIPLIER`` curated rows without a full-table sort (at least
+    ``_MIN_POOL``, or a display asking for one photo at a time would only ever see
+    the same eight), then ``ORDER BY RANDOM()`` picks ``count`` of them — biased
+    toward the highest scores while staying index-friendly on 100k+ libraries.
+    ``columns`` are read for the picked rows alone: they can hold the thumbnail.
     """
     where, params = _curation_clause(cfg)
-    pool = max(count, count * _POOL_MULTIPLIER)
+    pool = max(_MIN_POOL, count * _POOL_MULTIPLIER)
     sql = (
-        f"SELECT * FROM ("
-        f" SELECT {columns} FROM photos WHERE {where}"
-        f" ORDER BY aggregate DESC LIMIT ?"
+        f"SELECT {columns} FROM photos WHERE rowid IN ("
+        f"SELECT rowid FROM ("
+        f"SELECT rowid FROM photos WHERE {where} ORDER BY aggregate DESC LIMIT ?"
         f") ORDER BY RANDOM() LIMIT ?"
+        f") ORDER BY RANDOM()"
     )
     with get_db() as conn:
         return conn.execute(sql, [*params, pool, count]).fetchall()

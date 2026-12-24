@@ -981,7 +981,9 @@ class ModelManager:
 
         def noted():
             model = loader()
-            if model is None:  # the loaders hide why, so every failed load counts as a lack of memory
+            # The loaders hide why, so every failed load counts as a lack of memory, also one that
+            # the online retry repairs: reading less ahead costs time, a missed shortage the scan.
+            if model is None:
                 note_error(MemoryError(f"{model_name} did not load"))
             return model
 
@@ -1063,11 +1065,14 @@ class ModelManager:
         logger.info("Loading InsightFace model...")
         try:
             analyzer = build_face_analyzer(self.config, self.device)
-            self.models['insightface'] = analyzer
             if analyzer.available:
                 logger.info("InsightFace loaded")
-            else:  # it finds no faces: it must not stay for the next chunk, which loads it again
-                note_error(MemoryError("insightface did not load"))
+            elif not analyzer.missing:
+                # Like the permissive analyzer below: a failed load is a failed required model
+                # (photos recorded as retryable), and the next chunk loads it again.
+                logger.error("InsightFace is installed but did not load; the warning above says why.")
+                return None
+            self.models['insightface'] = analyzer
             return analyzer
 
         except Exception as e:

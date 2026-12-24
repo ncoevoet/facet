@@ -67,6 +67,10 @@ export interface GalleryFilters {
   tag: string;
   tag_groups: string;
   keyword_branch: string;
+  /** An album's set (`club/fair/opening`): a view inside the album, never saved into it. */
+  album_set: string;
+  /** An album's photographer (`photographer[lee]`): a view inside the album, never saved into it. */
+  photographer: string;
   score_presence: string;
   person_id: string;
   person_match: 'all' | 'any';
@@ -228,7 +232,32 @@ export interface GalleryFilters {
   hue_bucket: string;   // red | orange | yellow | green | cyan | blue | purple | magenta
   // Quality tier (on the fly from aggregate thresholds)
   quality_tier: string; // excellent | good | fair | poor
+  /** Comma-separated file types (`FILE_TYPES`): '' = any. */
+  file_type: string;
+  /** Same-stem RAW beside a JPEG/HEIF: '' | 'yes' | 'no'. Unknown (never checked) rows match neither. */
+  raw_companion: string;
 }
+
+/** The gallery's file-type filter values, in display order (server `utils/file_types.py` FILE_TYPES). */
+export const FILE_TYPES = ['jpeg', 'raw', 'heif', 'other'] as const;
+
+/** The tokens of a `file_type` value, read the way the server reads them: any letter case, spaces around the commas. */
+export function fileTypeTokens(value: string | null | undefined): string[] {
+  return [...new Set((value ?? '').split(',').map(token => token.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** Whether one entry of a `file_type` list is a type the gallery filters by. */
+export function isFileType(token: string): boolean {
+  return (FILE_TYPES as readonly string[]).includes(token.trim().toLowerCase());
+}
+
+/** A `file_type` value as its translated labels; a type the server does not know has none, so its own token shows. */
+export function fileTypeLabels(value: string, translate: (key: string) => string): string {
+  return fileTypeTokens(value).map(type => isFileType(type) ? translate(`gallery.file_types.${type}`) : type).join(', ');
+}
+
+/** Has-RAW-companion filter values (server `RAW_COMPANION_VALUES`). */
+export const RAW_COMPANION_VALUES = ['yes', 'no'] as const;
 
 /** Sort that ranks a semantic query's matches by similarity; meaningful only while a query is set. */
 export const RELEVANCE_SORT = 'relevance';
@@ -294,9 +323,12 @@ export function seededSearchThreshold(searchThresholdDefault: number | null | un
     : '';
 }
 
+/** The filters that only exist inside an album: they never leave it, and no album stores them. */
+export const ALBUM_VIEW_KEYS = ['album_set', 'photographer'] as const;
+
 /** Keys excluded when building smart album filter JSON (display-only, ephemeral, or handled separately). */
-export const SMART_ALBUM_EXCLUDE_KEYS = new Set([
-  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id',
+export const SMART_ALBUM_EXCLUDE_KEYS = new Set<string>([
+  'page', 'per_page', 'semanticQuery', 'search_threshold', 'album_id', ...ALBUM_VIEW_KEYS,
   'similar_to', 'similarity_mode', 'min_similarity',
   'hide_details', 'tooltip_mode', 'panel_activation', 'tile_fit', 'hide_blinks', 'hide_bursts',
   'hide_duplicates', 'hide_brackets', 'hide_panoramas', 'hide_rejected',
@@ -328,7 +360,8 @@ export function applySavedAlbumFilters(current: GalleryFilters, savedJson: strin
   if (saved.score_presence !== undefined && !parseScorePresence(saved.score_presence)) throw new Error('Invalid measurement policies');
   if (saved.keyword_branch !== undefined && (typeof saved.keyword_branch !== 'string'
     || (saved.keyword_branch !== '' && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(saved.keyword_branch)))) throw new Error('Invalid keyword branch identity');
-  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved), album_id: albumId };
+  return { ...current, person_match: 'all', tag_groups: '', score_presence: '', keyword_branch: '', ...saved, ...exclusiveHidePatch(saved),
+    ...Object.fromEntries(ALBUM_VIEW_KEYS.map(key => [key, ''])), album_id: albumId };
 }
 
 /** The store's mutual-exclusion rule: "hide rejected" and "favourites only" cannot both hold, so
@@ -396,8 +429,9 @@ export function setScopePatch(
 
 /** Common string-typed filter keys shared across URL sync, API params, and filter counting. */
 export const RANGE_AND_SELECT_KEYS: (keyof GalleryFilters)[] = [
-  'type', 'camera', 'lens', 'tag', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
+  'type', 'camera', 'lens', 'tag', 'album_set', 'photographer', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
   'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status', 'file_state',
+  'file_type', 'raw_companion',
   'min_score', 'max_score', 'min_aesthetic', 'max_aesthetic',
   'min_quality_score', 'max_quality_score', 'min_topiq', 'max_topiq',
   'min_face_quality', 'max_face_quality', 'min_composition', 'max_composition',
@@ -437,6 +471,8 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   tag: '',
   tag_groups: '',
   keyword_branch: '',
+  album_set: '',
+  photographer: '',
   score_presence: '',
   person_id: '',
   person_match: 'all',
@@ -563,6 +599,8 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   color_temp: '',
   hue_bucket: '',
   quality_tier: '',
+  file_type: '',
+  raw_companion: '',
 };
 
 export type DisplayOptions = Pick<GalleryFilters,
@@ -849,6 +887,12 @@ export function buildApiParams(
     if (f.search_threshold && f.search_threshold !== seededSearchThreshold(searchThresholdDefault))
       params['semantic_threshold'] = +f.search_threshold / 100;
   }
+
+  // The album's Set and Photographer pull-downs narrow together: the server's
+  // `album_tags` requires every one (`require_tags` would match any).
+  for (const key of ALBUM_VIEW_KEYS) delete params[key];
+  const albumTags = ALBUM_VIEW_KEYS.map(key => f[key]).filter(Boolean);
+  if (albumTags.length) params['album_tags'] = albumTags.join(',');
 
   // Smart albums apply their filters directly — don't send album_id
   // (server would do an empty album_photos JOIN otherwise).

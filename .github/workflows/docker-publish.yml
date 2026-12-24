@@ -317,6 +317,34 @@ jobs:
             echo "::error::unexpected supplementary groups without --group-add: '$groups', expected '1000'."
             fail=1
           fi
+          # A new install starts on NEW model volumes, and Docker creates a mount
+          # point and its missing parents as root: the runtime user must still be
+          # able to download into every one of them. Once as root, where the
+          # entrypoint chowns them (`nocopy`, or the volume takes the owner of the
+          # folder in the image and hides a missing chown), and once with a `user:`
+          # override, where only the owner of the folders in the image counts.
+          probe='rc=0
+            for d in /home/facet/.cache /home/facet/.cache/huggingface /home/facet/.cache/torch /home/facet/.insightface /app/pretrained_models; do
+              if ! { touch "$d/.smoke" && rm "$d/.smoke"; }; then ls -ld "$d"; rc=1; fi
+            done
+            exit $rc'
+          for run_as in root 1000:1000; do
+            vol="facet-smoke-${run_as%%:*}"
+            copy=""
+            if [ "$run_as" = root ]; then copy=":nocopy"; fi
+            if docker run --rm --user "$run_as" \
+                 -v "$vol-hf:/home/facet/.cache/huggingface$copy" \
+                 -v "$vol-torch:/home/facet/.cache/torch$copy" \
+                 -v "$vol-insightface:/home/facet/.insightface$copy" \
+                 -v "$vol-pretrained:/app/pretrained_models$copy" \
+                 "$image" sh -c "$probe"; then
+              echo "new model volumes are writable when the container starts as $run_as"
+            else
+              echo "::error::with new model volumes and the container started as $run_as, the runtime user cannot write to the folders listed above, so the first model download fails. docker-entrypoint.sh must create and chown each mount point and its parents below /home/facet, and the Dockerfile must create them owned by facet."
+              fail=1
+            fi
+            docker volume rm "$vol-hf" "$vol-torch" "$vol-insightface" "$vol-pretrained" > /dev/null
+          done
 
           exit $fail
 

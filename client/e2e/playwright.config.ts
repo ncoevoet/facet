@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import { EDITION_PASSWORD, PORT, PYTHON } from './env';
 
-// Browser flows: the real viewer (`viewer.py --production`) on a seeded, model-free library,
+// Browser flows: the real viewer (`viewer.py`) on a seeded, model-free library,
 // driven through the installed Chrome. Run with `npm run e2e` after `ng build`; see e2e/README.md.
 
 export default defineConfig({

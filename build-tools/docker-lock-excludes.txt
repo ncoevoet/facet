@@ -3,6 +3,7 @@
 ^pip
 ^wheel
 ^torch
+^mediapipe
 ^nvidia-
 ^triton
 ^openvino

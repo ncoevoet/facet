@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from api.agent import live_updates
-from tests.conftest import AGENT_DIR, agent_db, intercept_internal_call
+from api.routers import persons
+from tests.conftest import AGENT_DIR, agent_db, intercept_internal_call, second_writer_answers
 
 PREFIX = AGENT_DIR + "people/"
 
@@ -215,6 +216,21 @@ class TestMergeAndDelete:
         warning = edition("merge_persons", source_id=people.bob, target_id=people.ghost)["data"]["warning"]
         assert "is lost" not in warning and "will be hidden" in warning
 
+    def test_an_unnamed_target_takes_the_name(self, edition, people):
+        edition("update_person", person_id=people.ann, name="")
+        request = {"source_id": people.bob, "target_id": people.ann}
+        preview = edition("merge_persons", **request)["data"]
+        assert "warning" not in preview
+        done = edition("merge_persons", **request, dry_run=False, confirm=preview["confirm"])
+        assert done["data"]["name"] == person(people.ann)[0] == "Bob"
+
+    def test_a_merge_answers_the_name_the_server_kept(self, edition, people):
+        agent_db("UPDATE persons SET name = ' ' WHERE id = ?", people.ann)
+        request = {"source_id": people.bob, "target_id": people.ann}
+        confirm = edition("merge_persons", **request)["data"]["confirm"]
+        done = edition("merge_persons", **request, dry_run=False, confirm=confirm)
+        assert done["data"]["name"] == person(people.ann)[0] == "Bob"
+
     def test_a_merge_with_oneself_or_an_unknown_person_is_refused(self, edition, people):
         assert edition("merge_persons", source_id=people.ann, target_id=people.ann)["error"] == "invalid_input"
         assert edition("merge_persons", source_id=people.ann, target_id=999999999)["error"] == "not_found"
@@ -248,6 +264,37 @@ class TestMergeAndDelete:
         refused = edition(tool, **request, dry_run=False, confirm=confirm)
         assert refused["error"] == "confirmation_required"
         assert person(people.ann) == ("Ann", 2, 0) and person(people.bob) is not None
+
+    @pytest.mark.parametrize("tool, changed", [("merge_persons", "source"), ("merge_persons", "target"), ("delete_person", "person")])
+    @pytest.mark.parametrize("change", ["name", "hidden", "faces"])
+    def test_a_person_changed_during_the_write_stops_it(self, edition, people, monkeypatch, tool, changed, change):
+        request = {"source": {"source_id": people.ann, "target_id": people.bob},
+                   "target": {"source_id": people.bob, "target_id": people.ann},
+                   "person": {"person_id": people.ann}}[changed]
+        confirm = edition(tool, **request)["data"]["confirm"]
+
+        def change_first(route, kwargs):
+            if route != tool:
+                return
+            if change == "faces":
+                agent_db("UPDATE faces SET person_id = NULL WHERE id = ?", people.faces.ann[0])
+                agent_db("UPDATE faces SET person_id = ? WHERE id = ?", people.ann, people.faces.free[0])
+            else:
+                agent_db(f"UPDATE persons SET {'name' if change == 'name' else 'is_hidden'} = 1 WHERE id = ?", people.ann)
+
+        intercept_internal_call(monkeypatch, change_first)
+        assert edition(tool, **request, dry_run=False, confirm=confirm)["error"] == "confirmation_required"
+        assert person(people.ann) is not None and person(people.bob) == ("Bob", 1, 0)
+        assert owner(people.faces.ann[1]) == people.ann and owner(people.faces.bob) == people.bob
+
+    @pytest.mark.parametrize("tool, checks", [("merge_persons", 2), ("delete_person", 1)])
+    def test_nothing_can_be_written_between_the_check_and_the_write(self, edition, people, monkeypatch, tool, checks):
+        request = ({"source_id": people.bob, "target_id": people.ann} if tool == "merge_persons"
+                   else {"person_id": people.bob})
+        confirm = edition(tool, **request)["data"]["confirm"]
+        answers = second_writer_answers(monkeypatch, persons, "_assert_person_unchanged")
+        assert edition(tool, **request, dry_run=False, confirm=confirm)["ok"]
+        assert answers == ["database is locked"] * checks
 
 
 class TestLiveUpdates:

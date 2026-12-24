@@ -240,7 +240,8 @@
     "folder": "Carpeta",
     "copy_folder": "Copiar la ruta de la carpeta",
     "artist": "Artista",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Escribir metadatos en el archivo",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "Tu valoración en estrellas (0–5).",
         "quality_tier": "Nivel de calidad derivado de la puntuación agregada: excelente, buena, aceptable o baja.",
         "color_temp": "Dominante de color general de la foto: cálida, fría o neutra.",
-        "hue_bucket": "Tono dominante de la foto, agrupado en ocho familias de color."
+        "hue_bucket": "Tono dominante de la foto, agrupado en ocho familias de color.",
+        "file_type": "El formato del archivo, leído de su extensión. Elige varios para mostrar cualquiera de ellos.",
+        "raw_companion": "Fotos JPEG y HEIF con un RAW del mismo nombre en la misma carpeta (el escaneo solo puntúa el JPEG/HEIF y omite ese RAW). Las fotos aún no comprobadas no coinciden con ninguna opción hasta que su carpeta se vuelva a escanear o se ejecute --backfill-raw-companions."
       },
       "count_scope": "Qué significan los recuentos",
       "count_scope_options": "Los recuentos de cámara, objetivo, etiqueta, persona, composición y color son frecuencias de fotos en toda la biblioteca a la que tienes acceso. No se restringen por la búsqueda, carpeta, álbum u otros filtros actuales.",
@@ -1599,6 +1602,18 @@
       "warm": "Cálida",
       "cool": "Fría",
       "neutral": "Neutra"
+    },
+    "file_type": "Tipo de archivo",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Otro"
+    },
+    "raw_companion": "Con RAW asociado",
+    "raw_companions": {
+      "yes": "Sí",
+      "no": "No"
     },
     "hue": "Tono",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "Fusionar todo",
     "find_more_merge_named_title": "¿Fusionar {name}?",
     "find_more_merge_named_message": "Las {count} caras de {name} pasan a {target} y {name} se elimina. Una fusión no se puede deshacer.",
+    "find_more_merge_takes_name_message": "Las {count} caras de {name} pasan aquí y esta persona recibe el nombre {name}. Una fusión no se puede deshacer.",
     "find_more_merge_error": "No se pudo fusionar el grupo",
     "find_more_none_closest": "Ninguna cara se parece a {name} (la más cercana: {percent} %).",
     "find_more_try_loose": "Probar Amplio",
@@ -3423,6 +3439,8 @@
     "load_failed": "No se pudieron cargar las fotos del mapa. Desplázate o haz zoom para reintentar."
   },
   "photo_detail": {
+    "actual_pixels": "Ampliar a píxeles reales (1:1)",
+    "file_shown": "Archivo mostrado",
     "retry_face_boxes": "Volver a cargar los recuadros de rostros",
     "retry_object_boxes": "Volver a cargar los recuadros de objetos",
     "copy_image": "Copiar imagen",
@@ -3641,6 +3659,20 @@
     "error": "No se pudo modificar la etiqueta. Compruébala e inténtalo de nuevo.",
     "already_present": "Esta etiqueta ya está en la foto."
   },
+  "album_tags": {
+    "group": "Etiquetas de álbum",
+    "content_group": "Etiquetas de contenido",
+    "label": "Etiqueta de álbum",
+    "set_label": "Parte",
+    "photographer_label": "Fotógrafo",
+    "mark_hint": "Sirve para organizar álbumes (evento, parte, fotógrafo). Se aplica a esta etiqueta en todas las fotos y la oculta en la página de la foto.",
+    "mark_preview": "«{tag}» pasa a ser una etiqueta de álbum en todas las fotos que la llevan.",
+    "unmark_preview": "«{tag}» deja de ser una etiqueta de álbum y vuelve a mostrarse como una etiqueta normal.",
+    "mark_only": "Cambiar solo la marca",
+    "mark_updated": "Marca de etiqueta de álbum actualizada",
+    "ai_name": "Este nombre también es una etiqueta automática que dice lo que muestran las fotos, así que no puede ser una etiqueta de álbum. No se ha cambiado nada. Elija otro nombre.",
+    "added": "Añadida como etiqueta de álbum. Las etiquetas de álbum no se muestran aquí."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Categoría de puntuación",
@@ -3748,7 +3780,11 @@
   "undo": {
     "action": "Deshacer",
     "restored": "Acción deshecha",
-    "restore_failed": "No se pudo deshacer"
+    "restore_failed": "No se pudo deshacer",
+    "history_undone": "Deshecho: {kind} · Fotos: {count}",
+    "history_redone": "Rehecho: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "No hay nada que deshacer en el historial",
+    "history_nothing_to_redo": "No hay nada que rehacer en el historial"
   },
   "cull": {
     "file_preview": {
@@ -3852,7 +3888,9 @@
     "key_reserved": "Esa tecla está reservada",
     "stack": "Apilar fotos seleccionadas (solo edición)",
     "quick_stack": "Apilar rápidamente la selección (las pilas existentes abren el editor)",
-    "undo": "Deshacer (mientras se muestra la barra Deshacer)",
+    "actual_pixels": "Ampliar a píxeles reales o volver a Ajustar",
+    "undo": "Deshacer (la acción de la barra Deshacer, una decisión de selección en cuenta atrás o, si no, el último cambio del historial)",
+    "redo": "Rehacer el último cambio deshecho desde el historial",
     "unassigned": "Sin asignar",
     "stack_hint": "Apilar fotos ({key})",
     "keymap_title": "Personalizar atajos"
@@ -4051,6 +4089,8 @@
       "remove_tags": "Etiquetas quitadas",
       "restore_weight_snapshot": "Pesos restaurados",
       "set_caption": "Descripción establecida",
+      "set_annotations": "Superposición guardada",
+      "clear_annotations": "Superposición quitada",
       "set_favorite": "Favoritos modificados",
       "set_rating": "Valoración",
       "set_rejected": "Rechazo",
@@ -4167,7 +4207,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila de fotos",
     "limits_title": "Qué puede restaurar el historial",
-    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos. La acción breve Deshacer es independiente y se limita a su captura.",
+    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos.",
     "reload": "Recargar historial",
     "preview_action": "Restaurar…",
     "restore_preview": "Devuelve esta foto a sus valores anteriores. Si ha cambiado desde entonces, no se restaura nada.",
@@ -4540,5 +4580,17 @@
     "waiting": "Otra tarea de Facet está usando la biblioteca. La actualización empezará cuando termine.",
     "no_space": "No hay suficiente espacio libre en el disco junto a la base de datos. Libera espacio: Facet vuelve a intentarlo cada 30 segundos. El registro indica cuánto necesita.",
     "failed": "La actualización ha fallado. Facet vuelve a intentarlo cada 30 segundos. El registro indica la causa."
+  },
+  "photo_annotations": {
+    "title": "Anotaciones",
+    "show": "Mostrar anotaciones",
+    "hide": "Ocultar anotaciones",
+    "retry": "Volver a cargar las anotaciones",
+    "other_shape": "Se crearon para una imagen de otra proporción, así que no se dibujan en esta foto.",
+    "shown_count": "{shown} de {total} visibles",
+    "show_scores": "Mostrar puntuaciones",
+    "show_members": "Mostrar miembros",
+    "score": "Puntuación",
+    "reset": "Restablecer los valores predeterminados del plugin"
   }
 }

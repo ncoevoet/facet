@@ -265,12 +265,14 @@ class TestDeletePerson:
         assert resp.json()["success"] is True
 
         calls = mock_conn.execute.call_args_list
-        # First call: unassign faces
-        assert calls[0] == mock.call(
+        # First call: take the write lock
+        assert calls[0] == mock.call("BEGIN IMMEDIATE")
+        # Second call: unassign faces
+        assert calls[1] == mock.call(
             "UPDATE faces SET person_id = NULL WHERE person_id = ?", (1,)
         )
-        # Second call: delete person
-        assert calls[1] == mock.call(
+        # Third call: delete person
+        assert calls[2] == mock.call(
             "DELETE FROM persons WHERE id = ?", (1,)
         )
         mock_conn.commit.assert_called_once()

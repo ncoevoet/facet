@@ -20,7 +20,7 @@ Escape kehrt von einem aus der Galerie geöffneten Foto über den Verlauf zur Sa
 
 - [Galerie starten](#galerie-starten) · [Authentifizierung](#authentifizierung) · [Filteroptionen](#filteroptionen) · [Sortierung](#sortierung) · [Sichtungsentscheidungen](#sichtungsentscheidungen) · [Galeriefunktionen](#galeriefunktionen)
 - [Panoramen und Belichtungsreihen](#panoramen-und-belichtungsreihen)
-- [Personenverwaltung](#personenverwaltung) · [Scan auslösen](#scan-auslösen) · [Semantische Suche](#semantische-suche) · [Alben](#alben)
+- [Personenverwaltung](#personenverwaltung) · [Foto-Anmerkungen](#foto-anmerkungen) · [Scan auslösen](#scan-auslösen) · [Semantische Suche](#semantische-suche) · [Alben](#alben)
 - [KI-Kritik](#ki-kritik) · [KI-Bildbeschreibung](#ki-bildbeschreibung-gpu-12gb16gb24gb-edition) · [Erinnerungen ("Heute vor Jahren")](#erinnerungen-heute-vor-jahren) · [Zeitleisten-Ansicht](#zeitleisten-ansicht) · [Kartenansicht](#kartenansicht) · [Kapseln](#kapseln)
 - [Ordner-Ansicht](#ordner-ansicht) · [GPS-Filterdialog](#gps-filterdialog) · [Zusammenführungsvorschläge](#zusammenführungsvorschläge) · [Editor-Export](#editor-export) · [Download](#download) · [Auswahl](#auswahl) · [Müll aufräumen](#müll-aufräumen) · [Paarweiser Vergleichsmodus](#paarweiser-vergleichsmodus)
 - [EXIF-Statistiken](#exif-statistiken) · [Tastenkürzel](#tastenkürzel-galerie) · [Rückgängig](#rückgängig) · [Progressive Web App](#progressive-web-app) · [Mobil](#mobil) · [Bilderrahmen / Kiosk](#bilderrahmen--kiosk) · [Automatischer Upload vom Telefon](#automatischer-upload-vom-telefon)
@@ -41,10 +41,10 @@ python viewer.py
 
 Das stellt die API und die vorgebaute Angular-App über einen Port bereit.
 
-Für höheren Durchsatz verwenden Sie den Produktionsmodus (Uvicorn, ohne Auto-Reload). Mit `--workers N` skalieren Sie (Standard 1):
+Für höheren Durchsatz ergänzen Sie `--workers N` (Standard 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Entwicklung
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 API-Server und Angular-Dev-Server getrennt starten:
 
 ```bash
-# Terminal 1: API-Server
-python viewer.py
+# Terminal 1: API-Server, startet nach jeder Änderung an einer .py-Datei neu
+python viewer.py --reload
 # API verfügbar unter http://localhost:5000
 
 # Terminal 2: Angular-Dev-Server mit Hot Reload
@@ -184,6 +184,8 @@ Im Tab Prüfen sind die Entscheidung und jede Gruppe (zum Beispiel Duplikate) ei
 | **Fototyp** | Beste Auswahl, Porträts, Personen in Szene, Landschaften, Architektur, Natur, Tiere, Kunst & Statuen, Schwarzweiß, Schwaches Licht, Silhouetten, Makro, Astrofotografie, Straßenfotografie, Langzeitbelichtung, Luftaufnahmen & Drohne, Konzerte |
 | **Qualitätsstufe** | Gut (6+), Sehr gut (7+), Hervorragend (8+), Beste (9+) |
 | **Kamera & Objektiv** | Filterung nach Ausrüstung |
+| **Dateityp** | JPEG, RAW, HEIF oder andere, nach der Dateiendung; wählen Sie mehrere, um jeden davon anzuzeigen (im Bereich Ausrüstung) |
+| **Mit RAW-Begleitdatei** | Ja / Nein: JPEG- und HEIF-Fotos mit einer gleichnamigen RAW-Datei im selben Ordner. Der Scan bewertet nur das JPEG/HEIF und überspringt diese RAW-Datei; so finden Sie die Aufnahmen, die Sie auch als RAW haben. Der EXIF-Tab der Detailansicht nennt die RAW-Datei; bei mehreren Benutzerkonten steht dort nur Ja. Ein geteilter Link erhält weder das eine noch das andere, und ein Freigabelink kann nicht nach RAW-Begleitdatei filtern. Wie bei der Paarung durch den Scan wird der Name ohne Rücksicht auf Groß- und Kleinschreibung verglichen (`img_1.jpg` und `IMG_1.ARW`). Auf einem Dateisystem, das Groß- und Kleinschreibung unterscheidet, etwa unter Linux, verlangt der RAW-Download auf der Fotoseite dieselbe Schreibweise im Namen und kann ein solches Paar daher übersehen. Ein noch nicht geprüftes Foto passt zu keiner der beiden Antworten. In einer bestehenden Bibliothek findet der Filter nichts, bis Sie Ihre Ordner erneut scannen oder einmal `python facet.py --backfill-raw-companions` ausführen |
 | **Person** | Nach erkannter Person filtern |
 | **Kategorie** | Nach Fotokategorie filtern |
 
@@ -398,7 +400,11 @@ Auf dem Handy erhält der Dateiname eine eigene Zeile über die gesamte Breite m
 
 Beim Vergrößern eines Vergleichsbilds zeigt eine kleine Übersicht das ganze Foto mit einem roten Rahmen um den sichtbaren Bereich. Der Rahmen folgt Schwenken und Zoomen, auch bei gekoppelten Ansichten, und verschwindet bei „Einpassen“.
 
+Die Fotoseite zoomt bis auf 400 % der tatsächlichen Pixel des Fotos (mindestens das 5-Fache der eingepassten Größe). Die Schaltfläche **1:1** neben **Einpassen**, ein Doppelklick oder `Z` zeigt die tatsächlichen Pixel, ein Bildpixel pro Bildschirmpixel, und die Schaltfläche leuchtet, solange sie angezeigt werden, außer bei „Einpassen“; ein Doppelklick zoomt dorthin, wohin Sie zeigen, und ein zweiter Doppelklick oder `Z` kehrt zu „Einpassen“ zurück. Mausrad und Fingerzoom zoomen um den Mauszeiger bzw. Ihre Finger. In einer Richtung, in der das Foto kleiner als die Fläche ist, bleibt es zentriert, bis es groß genug ist, um diese Stelle zu erreichen. Ein Foto, das „Einpassen“ schon in voller Größe zeigt, geht stattdessen auf 2×. Wenn Sie `Z` unter **Tastenkürzel anpassen** einer anderen Aktion zugewiesen haben, behält diese Aktion die Taste.
+
 Fokussieren Sie die Bildfläche: +/− zoomt, Pfeiltasten verschieben das vergrößerte Bild und Pos1 passt es ein. Eingepasst zeigt die Seite ein Rendering mit bis zu 1920 px; das Bild in voller Größe lädt beim Zoomen, oder sofort auf einem Bildschirm, der mehr Pixel zeigen kann, und bei GIF, WebP oder AVIF, die animiert sein können. Auf einem HDR-Bildschirm ersetzt bei einem JPEG das Bild in voller Größe das Rendering, sobald es geladen ist. Bei eingepasstem Bild wechseln die Pfeile wieder das Foto; Tab verlässt die Bildfläche. Beim Wechsel der Darstellung wird nur ein Bildname vorgelesen. Stapelminiaturen markieren das aktive Mitglied und nennen Dateinamen statt Serverpfaden. Die Sammlungsminiaturen haben einen Tab-Stopp; `↑`/`↓`, Pos1 und Ende öffnen das erreichte Foto. Auf dem Handy bleiben Anfang und unterscheidendes Ende langer Dateinamen sichtbar. Die Prüfelemente stehen zuerst; Aufnahmedatum und Kategorie folgen, fehlende Daten werden benannt. **Analyse** in der Kopfzeile und **Warum diese Bewertung?** in der KI-Bewertungszeile öffnen beide die Bewertungserklärung. Lange Tags umbrechen im Panel. Kleine Bildanzeigen behalten die Quellenbezeichnung; nicht sichtbare Abmessungen bleiben für Screenreader verfügbar.
+
+Liegt neben einem Foto in einem anderen Format (JPEG, HEIF, TIFF, PNG usw.) ein gleichnamiges RAW, zeigt ein Umschalter in der oberen rechten Ecke des Bildes (**JPG | RAW**, das eigene Format des Fotos zuerst) eine der beiden Dateien. Das RAW sieht so aus, wie Facet jedes RAW zeigt: die eigene Vorschau der Kamera in voller Größe, wenn die Datei eine enthält, sonst eine Konvertierung, wie unter [RAW-Dekodierung](CONFIGURATION.md#raw-dekodierung) eingestellt. Jedes Foto öffnet mit seiner eigenen Datei. Im vergrößerten Zustand behält der Umschalter denselben Teil des Bildes im Blick (ein später in einem Editor zugeschnittenes Foto kann sich verschieben), und die Zoomgrenze und **1:1** richten sich nach den Pixeln der angezeigten Datei. Gesichts- und Objektrahmen sowie die Anmerkungen eines Plugins werden über einem RAW ausgeblendet, dessen Bildausschnitt vom Foto abweicht, zum Beispiel nach einem Zuschnitt in der Kamera. Das Menü **Herunterladen** der Fotoseite bietet auch die RAW-Datei an. Bei mehreren Konten wird das RAW nur angeboten, wenn es selbst ein Foto der Bibliothek ist, das das Konto sehen kann.
 
 Bei vergrößerter Ansicht verschieben Touch-Gesten das Bild; Einpassen stellt normales Seitenscrollen wieder her. Verschiebegrenzen folgen dem eingepassten Bild in jeder Richtung, damit bei starker Vergrößerung alle Ränder erreichbar bleiben und Herauszoomen die Grenzen einhält. Lange Bildunterschriften und Personennamen umbrechen im Detailbereich.
 
@@ -523,6 +529,18 @@ Manuelle Tags sind Tags, die Sie selbst eingeben und die neben den KI-Tags stehe
 - **Importierte Tags.** `--import-sidecars` speichert unbekannte Sidecar-Stichwörter (keine KI-Tags, keine Personennamen) als manuelle Tags mit der Quelle `xmp`.
 - **An den Dateipfad gebunden.** Eine verschobene oder umbenannte Datei verliert ihre manuellen Tags.
 
+#### Album-Tags
+
+Ein manuelles Tag kann sagen, **was das Foto zeigt** (`boot`, `sonnenuntergang`), oder **wie Ihre Fotos geordnet sind**: das Ereignis, ein Teil davon, wer es aufgenommen hat (`verein/messe/eröffnung`, `photographer[lee]`). Markieren Sie die zweite Art als **Album-Tag**, dann bietet Facet sie dort an, wo Sie nach Fotos suchen, statt sie beim Inhalt des Fotos aufzulisten.
+
+- **Markieren.** Wählen Sie Fotos aus, öffnen Sie **Schlagwörter bearbeiten**, geben Sie das Tag ein, setzen Sie den Haken bei **Album-Tag** und wählen Sie **Hinzufügen**; die Vorschau zeigt, was sich ändert. **Nur die Markierung ändern** markiert ein Tag oder hebt die Markierung auf, ohne es den ausgewählten Fotos hinzuzufügen: Um eine Markierung aufzuheben, geben Sie das Tag ein, entfernen den Haken und wählen diese Option. Die Markierung gehört zum Tag, nicht zum Foto: Sie gilt für die gesamte Bibliothek und für alle Benutzer. Ein Name, der auch ein KI-Tag ist, kann nicht markiert werden. Der Tag-Filter, die Suche, Sidecars und Exporte behandeln ein Album-Tag wie jedes andere manuelle Tag.
+- **Fotoseite.** Die Tag-Liste des Fotos, die Galeriekarten und die Foto-Tooltips lassen Album-Tags weg. **Schlagwörter bearbeiten** listet sie weiterhin auf und entfernt sie.
+- **Teil und Fotograf.** Innerhalb eines Albums bietet der Bereich **Inhalt** der Seitenleiste zwei weitere Listen, gebildet aus den Album-Tags, die die Fotos des Albums tragen. **Teil** enthält die letzte Ebene jedes Tags, zum Beispiel *eröffnung (100)*, *stände (400)*, *konzert (500)*. **Fotograf** enthält die Namen, die als `photographer[<name>]` geschrieben sind. Beide lassen sich kombinieren: *eröffnung* und *lee* zeigt die Fotos, die lee bei der Eröffnung aufgenommen hat. Die Anzahlen folgen den anderen Filtern, nicht aber der Auswahl in der jeweils anderen dieser beiden Listen. Eine Liste mit nur einem Eintrag wird nicht angezeigt, außer sie filtert gerade. Während einer semantischen Suche werden die Listen nicht angezeigt.
+- **Nicht gespeichert.** Teil und Fotograf sind eine Ansicht innerhalb des Albums. Sie werden nicht in den Regeln eines intelligenten Albums gespeichert, und beim Öffnen eines Albums sind sie nicht gesetzt.
+- **Tag-Liste.** Der Filter **Tag** zeigt Album-Tags in einer eigenen Gruppe, damit sie den anderen Tags keine Plätze wegnehmen.
+- **Benennung.** `/` trennt Ebenen (`gruppe/ereignis/teil`). Ein Tag, das im Album tiefere Ebenen hat, etwa das Ereignis selbst, wird nicht als Teil angeboten, ebenso wenig eine Ebene unter einem Fotografen (`photographer[kim]/handy`).
+- **Umbenennen.** Ein Album-Tag, das in der Schlagwortverwaltung umbenannt wird, bleibt ein Album-Tag. Wird es in einen bereits vorhandenen Namen zusammengeführt, übernimmt es dessen Art.
+
 ## Panoramen und Belichtungsreihen
 
 Die Aufnahmen eines Panoramas sollen zusammengefügt und die einer Belichtungsreihe verschmolzen werden; sie sind keine konkurrierenden Versionen. Allein die Serienbild-Erkennung würde sie gruppieren und alle bis auf eine ausblenden, daher erkennt Facet diese Sets getrennt.
@@ -584,7 +602,7 @@ Im Bearbeitungsmodus hat die Seite vier Reiter: **Benannt (N)**, **Zu benennen (
 
 ### Gesichter auf dem Foto
 
-In der Fotoansicht erscheint ein Rahmen um jedes erkannte Gesicht, solange der Zeiger über dem Foto ist; beim Überfahren eines Gesichts erscheint dessen Name (roter Rahmen: noch unbenannt). Die Rahmen folgen Zoom und Verschieben, und Ziehen oder Doppelklicken auf einem Gesicht verschiebt weiterhin bzw. setzt den Zoom zurück. Der Rahmen eines unbenannten Gesichts ist zusätzlich gestrichelt, damit er nicht allein über die Farbe erkennbar ist, und jeder Rahmen hat eine dunkle Kontur, damit er auf jedem Hintergrund sichtbar bleibt. Sofern die Rahmen nicht auf **Aus** stehen, wechseln Sie mit der Tastatur per Tab zwischen den Gesichtern, die jeweils mit ihrem Namen (oder als unbekanntes Gesicht) angesagt werden, und öffnen mit Eingabe oder Leertaste deren Menü. Auf einem Touchscreen öffnet ein Tippen das Menü eines Gesichts nur, während die Rahmen angezeigt werden (die Rahmen stehen auf **Immer**, oder, sofern sie nicht auf **Aus** stehen, das Gesicht gehört der Person, auf die die Galerie gefiltert ist); sonst bewirkt ein Tippen auf das Foto beim Gesicht nichts. Im Bearbeitungsmodus öffnet ein Klick auf ein Gesicht ein Menü: **Person ändern…** (oder **Dieses Gesicht benennen…**), um eine vorhandene Person zu wählen oder einen neuen Namen einzugeben, **Weitere Gesichter von … finden** für diese Person und **Nicht …**, um genau dieses Gesicht von der Person zu lösen (`POST /api/face/{id}/unassign`); ihre übrigen Gesichter im Foto bleiben ihr zugeordnet. Gesichter, deren gespeicherte Abmessungen nicht vertrauenswürdig sind, werden nicht gezeichnet. Die Rahmen stammen aus `GET /api/photo/faces`, das für jedes Gesicht ein auf das Bild normiertes `box` liefert. Jedes Gesicht, das zu einer Person gehört, ob benannt oder nicht, bietet außerdem **Alle Fotos von … ansehen** (oder **Alle Fotos dieser Gruppe ansehen**), das die Galerie auf diese Person gefiltert öffnet; das funktioniert auch schreibgeschützt. Eine Schaltfläche in der Werkzeugleiste schaltet die Gesichtsrahmen reihum durch drei Zustände, pro Browser gespeichert: **Aus** (keine Rahmen, Gesichter lassen sich weder anklicken noch fokussieren), **Beim Überfahren** (die Voreinstellung, wie oben beschrieben) und **Immer** (alle Rahmen und Namen bleiben sichtbar). Ist die Galerie auf eine Person gefiltert, bleiben deren Gesichter mit dickerer Linie umrahmt, außer die Rahmen stehen auf **Aus**. **Als Bild von … verwenden** macht das angeklickte Gesicht zum Kartenbild; eine Person, die Gesichter ohne Bild erhält, bekommt automatisch das sicherste. In der Galerie hat jede ausgewählte Person einen farbigen Chip-Rand und passende Gesichtsrahmen auf den Vorschaubildern. **Anzeige → Gesichtsrahmen anzeigen** blendet die Rahmen ohne Filteränderung aus oder ein; der Browser merkt sich die Einstellung. Ein Klick auf den Avatar einer Person in der Liste **Personen** der rechten Leiste öffnet dasselbe Menü wie ein Klick auf den Rahmen dieses Gesichts, auch wenn die Rahmen auf **Aus** stehen; **Alle Fotos von … ansehen** in diesem Menü öffnet die Galerie.
+In der Fotoansicht erscheint ein Rahmen um jedes erkannte Gesicht, solange der Zeiger über dem Foto ist; beim Überfahren eines Gesichts erscheint dessen Name (roter Rahmen: noch unbenannt). Die Rahmen folgen Zoom und Verschieben, und Ziehen oder Doppelklicken auf einem Gesicht verschiebt bzw. zoomt weiterhin. Der Rahmen eines unbenannten Gesichts ist zusätzlich gestrichelt, damit er nicht allein über die Farbe erkennbar ist, und jeder Rahmen hat eine dunkle Kontur, damit er auf jedem Hintergrund sichtbar bleibt. Sofern die Rahmen nicht auf **Aus** stehen, wechseln Sie mit der Tastatur per Tab zwischen den Gesichtern, die jeweils mit ihrem Namen (oder als unbekanntes Gesicht) angesagt werden, und öffnen mit Eingabe oder Leertaste deren Menü. Auf einem Touchscreen öffnet ein Tippen das Menü eines Gesichts nur, während die Rahmen angezeigt werden (die Rahmen stehen auf **Immer**, oder, sofern sie nicht auf **Aus** stehen, das Gesicht gehört der Person, auf die die Galerie gefiltert ist); sonst bewirkt ein Tippen auf das Foto beim Gesicht nichts. Im Bearbeitungsmodus öffnet ein Klick auf ein Gesicht ein Menü: **Person ändern…** (oder **Dieses Gesicht benennen…**), um eine vorhandene Person zu wählen oder einen neuen Namen einzugeben, **Weitere Gesichter von … finden** für diese Person und **Nicht …**, um genau dieses Gesicht von der Person zu lösen (`POST /api/face/{id}/unassign`); ihre übrigen Gesichter im Foto bleiben ihr zugeordnet. Gesichter, deren gespeicherte Abmessungen nicht vertrauenswürdig sind, werden nicht gezeichnet. Die Rahmen stammen aus `GET /api/photo/faces`, das für jedes Gesicht ein auf das Bild normiertes `box` liefert. Jedes Gesicht, das zu einer Person gehört, ob benannt oder nicht, bietet außerdem **Alle Fotos von … ansehen** (oder **Alle Fotos dieser Gruppe ansehen**), das die Galerie auf diese Person gefiltert öffnet; das funktioniert auch schreibgeschützt. Eine Schaltfläche in der Werkzeugleiste schaltet die Gesichtsrahmen reihum durch drei Zustände, pro Browser gespeichert: **Aus** (keine Rahmen, Gesichter lassen sich weder anklicken noch fokussieren), **Beim Überfahren** (die Voreinstellung, wie oben beschrieben) und **Immer** (alle Rahmen und Namen bleiben sichtbar). Ist die Galerie auf eine Person gefiltert, bleiben deren Gesichter mit dickerer Linie umrahmt, außer die Rahmen stehen auf **Aus**. **Als Bild von … verwenden** macht das angeklickte Gesicht zum Kartenbild; eine Person, die Gesichter ohne Bild erhält, bekommt automatisch das sicherste. In der Galerie hat jede ausgewählte Person einen farbigen Chip-Rand und passende Gesichtsrahmen auf den Vorschaubildern. **Anzeige → Gesichtsrahmen anzeigen** blendet die Rahmen ohne Filteränderung aus oder ein; der Browser merkt sich die Einstellung. Ein Klick auf den Avatar einer Person in der Liste **Personen** der rechten Leiste öffnet dasselbe Menü wie ein Klick auf den Rahmen dieses Gesichts, auch wenn die Rahmen auf **Aus** stehen; **Alle Fotos von … ansehen** in diesem Menü öffnet die Galerie.
 
 Bei Werbung oder einer falschen Erkennung öffnen Sie das Menü des Gesichtsrahmens und wählen **Diese Erkennung ignorieren**. Nur diese Erkennung wird aus Gesichtsrahmen, Personen und der Wiedererkennung entfernt; Foto und Qualitätswerte bleiben unverändert. **Rückgängig** ist 10 Sekunden verfügbar. Die Korrektur bleibt bei erneuter Extraktion erhalten, solange Originalbild und Erkennungsmodell übereinstimmen. Ein ersetztes Bild oder eine ungeprüfte Pfadzuordnung wird nicht unterdrückt. Das Ignorieren einer Personengruppe bleibt eine eigene Aktion.
 
@@ -605,11 +623,22 @@ Beim Speichern, Bearbeiten oder Entfernen eines manuellen Gesichts werden die Ge
 - Gelöschte Markierungen bleiben bei späteren Synchronisierungen gelöscht.
 - Änderungen liegen in der Bibliotheksdatenbank; Originale und Sidecars werden nicht berührt.
 
-> **Warnung:** Ein erzwungener Neuaufbau der Viewer-Datenbank ersetzt reine Viewer-Änderungen, manuelle Markierungen eingeschlossen, durch die Quelldatenbank. Exportieren oder sichern Sie sie zuvor. Die normale inkrementelle Synchronisierung bewahrt sie.
+> **Warnung:** Ein erzwungener Neuaufbau der Viewer-Datenbank ersetzt reine Viewer-Änderungen, manuelle Markierungen eingeschlossen, durch die Quelldatenbank. Exportieren oder sichern Sie sie zuvor. Die inkrementelle Synchronisierung behält manuelle Markierungen und die meisten anderen Änderungen, übernimmt aber Personen (Namen, Zusammenführungen, ausgeblendete Personen) und Bildunterschriften aus der Quelle ([Details](COMMANDS.md#datenbankpflege)).
 
 Die veraltete Einstellung `viewer.performance.face_cache_size` wird ignoriert und kann entfernt werden.
 
 **Objekte.** Derselbe Editor kann stattdessen ein Objekt markieren: **Objekt** wählen, das Rechteck ziehen, eine Bezeichnung eingeben (zum Beispiel „Geburtstagstorte“) und speichern. Objekte erscheinen als blaue, beschriftete Rechtecke auf dem Foto, die Galeriesuche findet sie über die Bezeichnung, und Assistenten können sie lesen (`GET /api/photo/objects` oder das Feld `objects` des Tools `get_photo`), um zu wissen, welcher Bereich gemeint ist. Markierungen zeichnen immer Sie selbst, sie werden nie automatisch erkannt: Sie zeigen einem Assistenten, wo er handeln soll, zum Beispiel ein Rechteck mit der Bezeichnung „entfernen“ um eine von drei Flaschen auf einem Foto. Ein Objekt ist nie ein Gesicht: Es berührt weder Erkennung, Clustering, Personen noch Gesichtswertungen. Lassen sich die Einblendungen für Gesichter und Objekte nicht laden, hat jede eine eigene beschriftete Schaltfläche auf dem Foto. Laden Sie eine Einblendung erneut, bleibt die andere unverändert. Sind die Gesichtsrahmen auf **Aus** gestellt, wird die Schaltfläche für Gesichter ausgeblendet.
+
+## Foto-Anmerkungen
+
+Ein Plugin kann Beschriftungen dafür speichern, was auf einem Foto zu sehen ist, zum Beispiel die Sterne und Planeten, die ein Plate Solver gefunden hat. Hat das geöffnete Foto welche, kann die Fotoseite sie über das Bild zeichnen.
+
+- **Einschalten.** In der Werkzeugleiste der Fotoseite erscheint eine Schaltfläche mit einem Etikett (auf dem Telefon im Menü **Mehr**). Sie blendet die Anmerkungen ein oder aus. Dieser Browser merkt sich die Wahl für alle Fotos mit Anmerkungen. Anfangs sind die Anmerkungen ausgeblendet.
+- **Was Sie sehen.** Punkte erhalten einen kleinen Ring, Bereiche einen Kreis, Figuren ihre Linien. Jede Gruppe hat eine eigene Beschriftungsfarbe. Die Zeichnung folgt Zoom und Verschieben. Zeigen Sie auf eine Markierung oder tippen Sie sie auf einem Touchscreen an, um Gruppe, Wert und weitere Angaben zu lesen. Mit der Tastatur führt Tab zu einer Markierung; von dort gehen Links und Rechts alle Markierungen quer über das Bild durch, Oben und Unten von oben nach unten, und Pos1 und Ende springen zur ersten und zur letzten. Die Pfeiltasten blättern wieder durch die Fotos, sobald Sie die Markierungen verlassen. Würden sich zwei Beschriftungen überlappen, wird nur die mit dem höheren Wert geschrieben; die andere erscheint, wenn Sie auf ihre Markierung zeigen oder mit den Pfeiltasten dorthin gehen. Anmerkungen, die für ein Bild mit anderem Seitenverhältnis erstellt wurden, werden nicht gezeichnet, und der Detailbereich weist darauf hin.
+- **Filter.** Solange die Anmerkungen eingeblendet sind, hat der Detailbereich einen Block je Plugin: ein Kontrollkästchen je Gruppe, einen Regler für den niedrigsten anzuzeigenden Wert und einen Regler für jede Messgröße, die das Plugin anbietet (zum Beispiel die schwächste Helligkeit). Ein Element ohne diese Messgröße bleibt sichtbar. **Werte anzeigen** ergänzt jede Beschriftung um den Wert. **Mitglieder anzeigen** zeigt auch die Teile einer Figur, etwa die Sterne eines Sternbilds, die ausgeblendet sind, solange die Figur selbst zu sehen ist.
+- **Standardwerte.** Jedes Plugin legt die Ausgangswerte fest. Ihre Änderungen gelten sofort und werden von diesem Browser je Plugin gemerkt. Die Schaltfläche zum Zurücksetzen löscht auch, was dieser Browser gespeichert hat, und kehrt zu den Werten des Plugins zurück.
+
+Wie ein Plugin Anmerkungen speichert: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Scan auslösen
 
@@ -960,7 +989,7 @@ Laden Sie Fotos aus der Fotodetailansicht oder der Auswahlleiste herunter. Das D
 - **darktable** (`darktable`) — das Begleit-RAW, mit einem benannten darktable-Profil konvertiert. Fällt auf das Original zurück, wenn es kein Begleit-RAW gibt.
 - **RAW** (`raw`) — die Begleit-RAW-Datei unverändert. In freigegebenen Alben nicht verfügbar.
 
-Eine neu hinzugefügte RAW-Begleitdatei kann bis zu fünf Minuten benötigen, bis sie in diesem Menü erscheint.
+Eine neu hinzugefügte RAW-Begleitdatei kann bis zu fünf Minuten benötigen, bis sie in diesem Menü und im Umschalter JPG | RAW der Fotoseite erscheint.
 
 Beim Herunterladen mehrerer ausgewählter Fotos — in der Galerie oder einem freigegebenen Album — erscheint eine Benachrichtigung mit dem laufenden Zähler, einem Fortschrittsbalken und **Abbrechen**, danach eine Meldung, sobald die letzte Datei gespeichert ist. Ein fehlgeschlagenes Foto (darktable-Renderfehler, Datei nicht mehr auf der Festplatte) wird übersprungen und gezählt; die übrigen werden weiter heruntergeladen. Eine verlorene Verbindung oder Sitzung oder drei Fehlschläge in Folge (ein widerrufener Freigabelink, ein nicht erreichbarer Server) beenden den Vorgang stattdessen. Die abschließende Meldung wartet, bis ein noch angezeigtes **Rückgängig**-Angebot verschwunden ist, statt es zu ersetzen.
 
@@ -1278,7 +1307,8 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 | `/` | Die Sammlungssuche fokussieren; auf schmalen Bildschirmen zuerst einblenden |
 | `S` | Den Stapel-Editor für die ausdrückliche Auswahl öffnen (Bearbeitungsmodus; umbelegbar, kann unbelegt bleiben) |
 | `Strg+Umschalt+S` / `Cmd+Umschalt+S` | Die ausdrückliche, ungestapelte Auswahl sofort in Auswahlreihenfolge stapeln, das erste Foto als Titelbild (Bearbeitungsmodus; vorhandene Stapelmitglieder öffnen den Editor) |
-| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig, solange ihre [Rückgängig](#rückgängig)-Snackbar angezeigt wird (jede Seite; nicht in Textfeldern oder Dialogen) |
+| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig: löst die [Rückgängig](#rückgängig)-Snackbar aus, solange sie angezeigt wird, oder bricht eine Aussortier-Entscheidung im Countdown ab, sofern danach keine Fotos bewertet, markiert oder gestapelt wurden; sonst wird die neueste Änderung im [Änderungsverlauf](#änderungsverlauf) wiederhergestellt, bei der das noch möglich ist (jede Seite; der Verlauf nur im Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
+| `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` | Stellt die zuletzt aus dem [Änderungsverlauf](#änderungsverlauf) rückgängig gemachte Änderung wieder her (jede Seite, Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
 | `B` | Die Filter-Seitenleiste ein-/ausblenden |
 | `V` | Zwischen Raster, Mosaik und Liste wechseln |
 | `?` | Die Tastenkürzel-Referenz anzeigen (auf jeder Seite; auch unter Benutzermenü → Hilfe) |
@@ -1291,14 +1321,14 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 
 **Auf der Fotoseite** wirken `1`–`5`, die Favoriten-Taste und die Ablehnen-Taste (standardmäßig `F` und `X`; `0` lehnt ebenfalls ab) auf das geöffnete Foto, im Bearbeitungsmodus bei aktivem `viewer.features.show_rating_controls`. Bewertungen und Favoriten bleiben beim aktuellen Foto. Behalten/Ablehnen in einer Prüfwarteschlange der Galerie aktualisiert diese und öffnet das nächste verfügbare Foto oder kehrt zur Galerie zurück, wenn keines mehr übrig ist. Fotos aus der Zeitleiste wechseln so nicht weiter. Mit `←` `→` navigieren Sie manuell (außerhalb der Zeitleiste durchlaufen sie zuerst die Gruppe oder den Stapel des geöffneten Fotos), auf breiten Bildschirmen auch mit `↑` `↓`. Die Referenz unter `?` listet sie unter *Fotoansicht*.
 
-Mit **Bild kopieren** kopieren Sie eine PNG-Darstellung zum Einfügen in eine andere App. Kopiert werden Bildpunkte, nicht die Originaldatei oder ihre Metadaten; für das Original verwenden Sie Herunterladen. Die Zwischenablage erfordert einen unterstützten Browser und eine sichere Verbindung.
+Mit **Bild kopieren** kopieren Sie eine PNG-Darstellung zum Einfügen in eine andere App. Kopiert werden Bildpunkte, nicht die Originaldatei oder ihre Metadaten; für das Original verwenden Sie Herunterladen. Während das RAW angezeigt wird, wird die RAW-Darstellung kopiert. Die Zwischenablage erfordert einen unterstützten Browser und eine sichere Verbindung.
 
 ## Rückgängig
 
-Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung.
+Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung. Sie bricht auch eine Aussortier-Entscheidung ab, deren Countdown noch läuft, die neueste zuerst. Wurden danach Fotos bewertet, markiert oder gestapelt, macht die Taste zuerst diese Änderungen über den [Änderungsverlauf](#änderungsverlauf) rückgängig. Ohne Snackbar und ohne Countdown nutzt sie ebenfalls den Verlauf.
 
-- Sammeländerungen von Markierungen gelten sofort und werden durch Umkehren rückgängig gemacht (bis zu 500 Fotos).
-- Rückgängig für Bewertungen stellt nur Sterne wieder her und erhält andere Markierungen. Es erfordert eine vollständige beobachtete Momentaufnahme von höchstens 500 Fotos und prüft lokal bekannte spätere Änderungen; es ist nicht die Verlaufsaktion mit serverseitiger Konfliktprüfung.
+- Sammeländerungen von Markierungen gelten sofort. **Rückgängig** wird für bis zu 500 Fotos angeboten, aber nicht, wenn die Sammeländerung nichts geändert hat.
+- Rückgängig einer Sammeländerung stellt deren Eintrag im [Änderungsverlauf](#änderungsverlauf) wieder her, ganz oder gar nicht. Es wird abgelehnt und nichts geschrieben, wenn sich eines der Fotos seither geändert hat. `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` wiederholt die Änderung.
 - Auswahl-Bestätigungen sind verzögert: Die Gruppe verschwindet sofort, aber nichts wird gespeichert, bis das Rückgängig-Fenster endet.
 - Das Abbrechen dieser verzögerten Bestätigung verhindert ihren Schreibvorgang; es ist kein Rückgängig nach einem bereits gespeicherten Schreibvorgang.
 - Änderungen an [manuellen Tags](#manuelle-tags) lassen sich nicht rückgängig machen.
@@ -1321,7 +1351,7 @@ Auf kleinen Bildschirmen zeigt die schwebende Auswahlleiste berührungsfreundlic
 
 Smarte Bilderrahmen, Home-Assistant-Dashboards und Anzeigen im Stil von ImmichFrame / Immich-Kiosk können Ihre besten Aufnahmen ohne Anmeldung abrufen. Es gibt **keine Client-Oberfläche**: Geräte rufen die Endpunkte mit einem langlebigen **Rahmen-Token** aus dem `frame`-Konfigurationsblock auf. Bei leerem `frame.tokens` (der Standard) ist die Funktion aus, und jeder Endpunkt liefert 404.
 
-- **Was gezeigt wird.** Fotos stammen aus der gesamten Bibliothek, nicht aus den Ordnern eines Benutzers. Abgelehnte, Müll- und Blinzel-Fotos sind ausgeschlossen. `frame.min_aggregate` (Standard 7.0) legt die Wertungsuntergrenze fest; `frame.favorites_only` und `frame.categories` grenzen weiter ein.
+- **Was gezeigt wird.** Fotos stammen aus der gesamten Bibliothek, nicht aus den Ordnern eines Benutzers. Abgelehnte, Müll- und Blinzel-Fotos sind ausgeschlossen, ebenso solche im Papierkorb, verschobene und verschwundene. `frame.min_aggregate` (Standard 7.0) legt die Wertungsuntergrenze fest; `frame.favorites_only` und `frame.categories` grenzen weiter ein.
 - **Abwechslung.** Fotos sind eine nach Wertung gewichtete Zufallsstichprobe, sodass Sie verschiedene gute Aufnahmen sehen statt immer derselben wenigen.
 - **Keine Dateipfade.** Jedes Foto wird über eine undurchsichtige signierte ID angesprochen, sodass ein Token-Inhaber nicht erfahren kann, wo Ihre Dateien liegen, oder andere Zeilen durchsuchen kann.
 
@@ -1544,7 +1574,7 @@ Facet legt Indizes an, die Galerieseiten und Zähler bei großen Bibliotheken sc
 
 - **Einmal im Hintergrund gebaut.** Der erste Viewer-Start nach einem Upgrade baut fehlende Indizes, während der Viewer bereits arbeitet. Bei einer Bibliothek mit 130.000 Fotos brauchte der größte Index 45 bis 55 s zum Bauen und etwa 106 bis 111 MB zusätzliche Datenbankgröße. Während ein Index geschrieben wird, wird das Speichern kurz mit der Meldung „gleich nochmal versuchen“ abgelehnt. Ein Scan mit `python facet.py` oder ein Lauf von `python database.py` baut sie stattdessen zuerst. Siehe [DEPLOYMENT.md](DEPLOYMENT.md#viewer-start-und-die-galerie-indizes) für Schreibvorgänge während des Aufbaus, Herunterfahren, `--workers N` und Docker.
 - **Schreiben wird etwas langsamer**: etwa 0,5 bis 0,7 ms mehr pro Zeile, wenn sich eine von diesen Indizes getragene Spalte ändert.
-- **Zähler-Cache.** Galerie-Zähler werden 5 Minuten zwischengespeichert. Jede Änderung durch einen Prozess auf demselben Host (auch `--detect-junk` und `--recompute-*`) aktualisiert sie. Eine Änderung von einem anderen Rechner über eine Netzwerkfreigabe zeigt sich, wenn der Cache abläuft.
+- **Zähler-Cache.** Galerie-Zähler werden 5 Minuten zwischengespeichert. Jede Änderung durch einen Prozess auf demselben Host (auch `--detect-junk` und `--recompute-*`) aktualisiert sie.
 
 ## API-Endpunkte
 
@@ -1619,12 +1649,13 @@ Prüfen Sie die letzten Änderungen in der gesamten Bibliothek und stellen Sie f
 
 - **Was erfasst wird:** GPS, Aufnahmedaten, Sichtungsentscheidungen, Sterne, Favoriten und manuelle Stapel. Nicht manuelle Tags, Dateien oder Gesichtserkennung.
 - GPS und Aufnahmedaten sind geteilte Bibliothekswerte. Sichtungsentscheidungen, Sterne und Favoriten gehören Ihnen.
-- Das kurze Rückgängig und die Assistenten-Aktivitätsliste sind davon getrennt.
+- Die Assistenten-Aktivitätsliste ist davon getrennt.
 - **Grenzen.** Die letzten **50 Einträge pro Konto**, jeder mit bis zu **1000 Fotos und 1 MiB** an Werten. Größere gefilterte Sichtungsaktionen werden in Teile aufgeteilt; ein Wiederherstellen umfasst einen Teil. Ein Ersatz eines Stapels kann in einem Eintrag bis zu 2000 Fotos umfassen.
 - Der Verlauf übersteht Neustarts und inkrementelle Aktualisierungen der Viewer-Datenbank. Ein frischer/vollständiger Viewer-Export beginnt leer. Er wird nicht mit einer anderen Datenbank synchronisiert.
-- **Das Wiederherstellen gilt ganz oder gar nicht.** Es wird abgelehnt, wenn sich der Wert irgendeines Fotos seither geändert hat, auch wenn er zurückgeändert wurde. Die private Sichtungsänderung eines anderen Kontos blockiert Ihre nicht. Erneute Scans, Importe und Rückgängig können ältere Einträge ebenfalls ungültig machen.
+- **Das Wiederherstellen gilt ganz oder gar nicht.** Es wird abgelehnt, wenn sich der Wert irgendeines Fotos seither geändert hat, auch wenn er zurückgeändert wurde. Die private Sichtungsänderung eines anderen Kontos blockiert Ihre nicht. Erneute Scans, Importe und Rückgängig können ältere Einträge ebenfalls ungültig machen. Über den Verlauf rückgängig gemachte Änderungen zählen nicht: Nach dem Rückgängigmachen einer neueren Änderung lässt sich eine ältere Änderung derselben Fotos weiterhin wiederherstellen und erneut wiederholen. Die Ausnahme sind gruppierte RAW/JPEG-Paare und Fotos, die im selben Stapel mit ihnen gesichtet wurden: Dort lässt sich nur die neueste Änderung wiederherstellen.
 - Ein Eintrag wird ausgeblendet, wenn eines seiner Fotos gelöscht wurde oder für Sie nicht mehr sichtbar ist.
 - Ein Wiederherstellen fügt einen eigenen Eintrag hinzu und markiert das Original als wiederhergestellt.
+- **Rückgängig und Wiederherstellen per Tastatur.** Im Bearbeitungsmodus stellt `Strg+Z` / `Cmd+Z` die neueste Änderung wieder her, bei der das noch möglich ist. Eine angezeigte Rückgängig-Snackbar oder eine Aussortier-Entscheidung im Countdown kommt zuerst, sofern danach keine Fotos bewertet, markiert oder gestapelt wurden. Einträge, die ein Rückgängigmachen hinzugefügt hat, werden übersprungen. `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` setzt die zuletzt rückgängig gemachte Änderung wieder ein. Eine Änderung, die noch gespeichert wird, wird zuerst gespeichert; schlägt das fehl, wird nichts rückgängig gemacht. Eine neue Änderung beendet die Wiederherstellungskette, und `Strg+Umschalt+Z` bewirkt nichts, solange eine Rückgängig-Snackbar angezeigt wird oder eine Aussortier-Entscheidung im Countdown ist. Ein in Teile aufgeteilter Eintrag wird pro Tastendruck um einen Teil rückgängig gemacht. Ein Konflikt meldet „Fotos wurden seit dieser Aktion geändert“ und schreibt nichts; der nächste Tastendruck überspringt diesen Eintrag. Die Galerie wird nach jedem Wiederherstellen aktualisiert. **Rückgängig** in der Snackbar einer Sammel- oder Stapeländerung zählt hier ebenfalls: Ein weiteres `Strg+Z` geht zur Änderung davor über, und `Strg+Umschalt+Z` setzt die rückgängig gemachte Änderung wieder ein. Im Nur-Lese-Modus bewirken die Tasten nichts.
 
 ### Verarbeitung und Belege
 
@@ -1649,6 +1680,7 @@ Lesen Sie die Metadaten eines Fotos neu ein und bauen Sie seine Vorschau ohne vo
 
 - Bis zu 100 ausgewählte Fotos; Auswahlen der ganzen Ansicht werden nicht unterstützt.
 - Fehlende Quellwerte löschen gespeicherte nicht. Ohne `exiftool` wird nur die Vorschau aktualisiert.
+- Eine RAW-Datei, die seit dem Scan mehr als 8 KB verloren hat, aber dasselbe Bild zeigt, wird nicht aktualisiert: Wahrscheinlich wurde sie durch einen abgebrochenen Kopiervorgang abgeschnitten. Kopieren Sie sie erneut. Hat ein Programm die vollständige Datei verkleinert, scannen Sie ihren Ordner mit `--force`.
 - Manuelles GPS und manuelle Daten bleiben erhalten.
 - Es wird abgelehnt, solange ein anderer Bibliotheksauftrag läuft; versuchen Sie es später erneut.
 - Jedes Foto wird einzeln gespeichert; ein erneuter Versuch verarbeitet die Fehlschläge.

@@ -33,11 +33,16 @@ import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory } from '../../core/services/staleness-guard.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { PhotoDetailBase } from '../../shared/directives/photo-detail-base.directive';
+import type { Size } from '../../shared/directives/zoom-math';
 import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
-import { CanvasBox, PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
+import { PreviewedPhoto, mayGainHdr, needsOriginal, preloadInOrder } from './photo-preview';
+import { CanvasBox, measureBox, sameBox } from '../../shared/utils/canvas-box';
 import { RENDERED_THUMBNAIL_EDGE, STORED_THUMBNAIL_EDGE, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import type { DisplayedRendition } from '../gallery/synced-zoom.component';
 import { PhotoObjectLayerComponent } from './photo-object-layer.component';
+import { PhotoAnnotationLayerComponent } from './photo-annotation-layer.component';
+import { PhotoAnnotationPanelComponent } from './photo-annotation-panel.component';
+import { PhotoAnnotationsState } from './photo-annotations.state';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { IsLensNamePipe } from '../../shared/pipes/is-lens-name.pipe';
 import { ShutterSpeedPipe } from '../../shared/pipes/shutter-speed.pipe';
@@ -73,9 +78,11 @@ import { I18N, i18nKeys } from '../../core/i18n/keys';
 import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
+import { photoZoomKeyFree } from '../../core/services/shortcut-registry';
 import type { CategoryOverrideResult } from './category-override-dialog.component';
 import { StackNavigatorComponent } from './stack-navigator.component';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
+import { UndoService } from '../../core/services/undo.service';
 import { PhotoFaceLayerComponent } from './photo-face-layer.component';
 import { PersonFaceMenuComponent } from '../persons/person-face-menu.component';
 import {
@@ -117,6 +124,8 @@ function inDetectedSet(photo: Photo): boolean {
     StackNavigatorComponent,
     ZoomPanDirective,
     PhotoObjectLayerComponent,
+    PhotoAnnotationLayerComponent,
+    PhotoAnnotationPanelComponent,
     PhotoMetricsTabsComponent,
     PhotoFaceLayerComponent,
     PersonFaceMenuComponent,
@@ -141,6 +150,7 @@ function inDetectedSet(photo: Photo): boolean {
     EvOffsetPipe,
     ComparisonCategoryExplainerComponent,
   ],
+  providers: [PhotoAnnotationsState],
   template: `
     @if (photo(); as p) {
       <!-- Header bar -->
@@ -195,6 +205,14 @@ function inDetectedSet(photo: Photo): boolean {
           [attr.aria-label]="faceBoxModeLabel() | translate">
           <mat-icon>{{ faceBoxModeIcon() }}</mat-icon>
         </button>
+
+        @if (annotations.switchable()) {
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="annotations.toggle()"
+            data-annotations-toggle [attr.aria-pressed]="annotations.enabled()"
+            [matTooltip]="I18N.photo_annotations.title | translate" [attr.aria-label]="I18N.photo_annotations.title | translate">
+            <mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>
+          </button>
+        }
 
         @if (auth.isEdition()) {
           <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="openManualFaces(p)"
@@ -285,6 +303,9 @@ function inDetectedSet(photo: Photo): boolean {
           </button>
           <mat-menu #moreActionsMenu="matMenu">
             <button mat-menu-item data-photo-face-menu (click)="cycleFaceBoxMode()"><mat-icon>{{ faceBoxModeIcon() }}</mat-icon>{{ faceBoxModeLabel() | translate }}</button>
+            @if (annotations.switchable()) {
+              <button mat-menu-item data-annotations-menu (click)="annotations.toggle()"><mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>{{ (annotations.enabled() ? I18N.photo_annotations.hide : I18N.photo_annotations.show) | translate }}</button>
+            }
             @if (auth.isEdition()) {
               <button mat-menu-item (click)="refreshPhoto(p)"><mat-icon>refresh</mat-icon> {{ I18N.photo_refresh.title | translate }}</button>
             }
@@ -319,14 +340,15 @@ function inDetectedSet(photo: Photo): boolean {
         }
         <!-- Image panel -->
         <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="zoomImageSize()" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
           <img
             [src]="p.path | thumbnailUrl:240:p.preview_revision"
             [alt]="p.filename"
-            class="w-full h-full max-w-full max-h-full object-contain pointer-events-none select-none"
+            class="w-full h-full max-w-full max-h-full object-contain transition-opacity duration-300 pointer-events-none select-none"
+            [class.opacity-0]="shownRawSize()"
             [style.transform]="zoom.transform()"
           />
           <img
@@ -362,13 +384,15 @@ function inDetectedSet(photo: Photo): boolean {
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(-1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_left</mat-icon></button>
               <span data-collection-position [attr.title]="I18N.photo_detail.collection.title | translate"
                 class="absolute bottom-2 whitespace-nowrap rounded-full bg-black/60 px-3 py-1 text-xs tabular-nums text-white"
-                [class]="readoutPreferences.visible() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_11rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
+                [class]="readoutPreferences.visible() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_14rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
               <button type="button" data-photo-next class="pointer-events-auto inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white disabled:invisible"
                 [disabled]="!collectionNavigation().next || store.loading()" [attr.aria-label]="I18N.photo_detail.collection.next | translate"
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_right</mat-icon></button>
             </div>
           }
-          <app-photo-face-layer #faceOverlay
+          <!-- Under the face layer, so a large annotated region never covers a clickable face. -->
+          <app-photo-annotation-layer [class.invisible]="!overlaysFit()" [transform]="zoom.transform()" />
+          <app-photo-face-layer #faceOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
@@ -378,17 +402,18 @@ function inDetectedSet(photo: Photo): boolean {
             [focusPersonIds]="focusPersonIds()"
             (changed)="refreshPeople(p.path)" />
           <app-person-face-menu [path]="p.path" [canEdit]="auth.isEdition()" (changed)="onPersonMenuChanged(p.path)" />
-          <app-photo-object-layer #objectOverlay
+          <app-photo-object-layer #objectOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
             [transform]="zoom.transform()"
             [revision]="objectsRevision()" />
-          @if (faceOverlay.canRetry() || objectOverlay.canRetry()) {
+          @if (faceOverlay.canRetry() || objectOverlay.canRetry() || annotations.canRetry()) {
             <div class="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-col items-center gap-1">
               @for (option of [
                 { layer: faceOverlay, label: I18N.photo_detail.retry_face_boxes },
                 { layer: objectOverlay, label: I18N.photo_detail.retry_object_boxes },
+                { layer: annotations, label: I18N.photo_annotations.retry },
               ]; track option.label) {
                 @if (option.layer.canRetry()) {
                   <div role="alert">
@@ -403,11 +428,22 @@ function inDetectedSet(photo: Photo): boolean {
             </div>
           }
         </div>
+          @if (besideRaw(); as own) {
+            <div data-raw-switch role="group" [attr.aria-label]="I18N.photo_detail.file_shown | translate"
+              class="absolute right-2 top-2 z-20 flex overflow-hidden rounded-full bg-black/60 text-xs font-medium text-white"
+              (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
+              @for (choice of [{ label: own, raw: false }, { label: 'RAW', raw: true }]; track choice.raw) {
+                <button type="button" class="min-h-9 min-w-11 pointer-coarse:min-h-11 cursor-pointer px-3 hover:bg-white/15 focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-current"
+                  [class.!bg-white]="showingRaw() === choice.raw" [class.!text-black]="showingRaw() === choice.raw"
+                  [attr.aria-pressed]="showingRaw() === choice.raw" (click)="showRaw(choice.raw)">{{ choice.label }}</button>
+              }
+            </div>
+          }
           <div data-image-readout [class]="readoutPreferences.visible()
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
-            : 'absolute bottom-2 right-2 z-10 w-40 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
+            : 'absolute bottom-2 right-2 z-10 w-52 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
             @if (readoutPreferences.visible()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
@@ -473,6 +509,10 @@ function inDetectedSet(photo: Photo): boolean {
                 </button>
               </div>
             </section>
+          }
+
+          @if (annotations.available() && annotations.enabled()) {
+            <app-photo-annotation-panel />
           }
 
           <!-- Capture date and scoring category on one line, the capture settings under it -->
@@ -788,6 +828,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private readonly photoActions = inject(PhotoActionsService);
   private readonly journal = inject(UserActivityJournal);
   private readonly keymap = inject(KeyboardMappingService);
+  /** Ctrl/Cmd+Z waits for the review writes tracked here before it reads the history. */
+  private readonly undo = inject(UndoService);
   private readonly stacks = inject(PhotoStackService);
   private readonly mapSource = inject(MapSourcePreferences);
   protected readonly readoutPreferences = inject(PhotoReadoutPreferences);
@@ -838,9 +880,18 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   // At fit the picture is the server's 1920 px render; the original is asked for only when it can be seen.
   private readonly photoCanvas = viewChild('canvas', { read: ElementRef<HTMLElement> });
   private readonly zoomPan = viewChild<ZoomPanDirective>('zoom');
-  private readonly canvasBox = signal<CanvasBox | null>(null, {
-    equal: (a, b) => a?.width === b?.width && a?.height === b?.height && a?.dpr === b?.dpr,
+  /** The decoded size of the full image, the photo or the RAW beside it, while it is on screen. */
+  private readonly decodedSize = computed<Size | null>(() => {
+    const { width, height } = this.sourceRendition();
+    return this.fullImageLoaded() && width && height ? { width, height } : null;
   });
+  /** The size zooming works from: the decoded image's once it is there, else the recorded one of the photo. */
+  protected readonly zoomImageSize = computed<Size | null>(() => {
+    const photo = this.photo();
+    return this.decodedSize()
+      ?? (photo?.image_width && photo.image_height ? { width: photo.image_width, height: photo.image_height } : null);
+  });
+  private readonly canvasBox = signal<CanvasBox | null>(null, { equal: sameBox });
   private readonly photoPath = computed(() => this.photo()?.path ?? null);
   // Both latches belong to one photo: they clear when the path changes.
   protected readonly originalRequested = linkedSignal({ source: this.photoPath, computation: () => false });
@@ -874,12 +925,16 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private readonly canvasEffect = effect(onCleanup => {
     const element = this.photoCanvas()?.nativeElement;
     if (!element) return;
-    const measure = () => this.canvasBox.set({ width: element.clientWidth, height: element.clientHeight, dpr: window.devicePixelRatio || 1 });
+    const measure = () => this.canvasBox.set(measureBox(element));
     untracked(measure);
     window.addEventListener('resize', measure);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(element);
     onCleanup(() => { window.removeEventListener('resize', measure); observer?.disconnect(); });
+  });
+
+  private readonly zoomMeasureEffect = effect(() => {
+    if (this.canvasBox()) this.zoomPan()?.measure();
   });
 
   private readonly pictureRequestEffect = effect(() => {
@@ -1028,6 +1083,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   readonly photo = signal<Photo | null>(null);
   /** Bumped when the mark dialog adds or removes an object, so the object layer re-reads. */
   protected readonly objectsRevision = signal(0);
+  /** What plugins stored for the open photo, shared by the overlay layer and its controls. */
+  protected readonly annotations = inject(PhotoAnnotationsState);
   protected readonly photoMissing = signal(false);
   protected readonly downloading = signal(false);
   protected readonly copyingPhoto = signal(false);
@@ -1055,18 +1112,43 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     writeFaceBoxMode(next);
   }
 
-  // Download options
-  private downloadOptionsEffect = effect(() => {
-    const p = this.photo();
-    if (!p) { this.downloadOptions.set([]); return; }
-    if (!this.auth.downloadProfiles().length) {
-      this.downloadOptions.set([{ type: 'original', label: 'original' }]);
-      return;
-    }
-    const requestedPath = p.path;
-    firstValueFrom(this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }))
-      .then(res => { if (this.photo()?.path === requestedPath) this.downloadOptions.set(res.options); })
-      .catch(() => { if (this.photo()?.path === requestedPath) this.downloadOptions.set([{ type: 'original', label: 'original' }]); });
+  // What the open photo can be downloaded as, which also says whether a RAW sits beside it
+  private downloadOptionsEffect = effect(onCleanup => {
+    const requestedPath = this.photoPath();
+    // The previous photo's RAW is not this one's.
+    this.downloadOptions.set(requestedPath ? [{ type: 'original', label: 'original' }] : []);
+    if (!requestedPath) return;
+    const request = this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }).subscribe({
+      next: res => { if (res?.options) this.downloadOptions.set(res.options); },
+      error: () => { /* the original stays on offer */ },
+    });
+    // Another photo, or the page left: nobody waits for this answer any more.
+    onCleanup(() => request.unsubscribe());
+  });
+
+  /** The photo's own format when a RAW sits beside it, the other choice of the JPEG | RAW switch; null without one. */
+  protected readonly besideRaw = computed(() => {
+    const own = this.photoPath()?.match(/\.([^.\\/]+)$/)?.[1].toLowerCase();
+    const raw = this.downloadOptions().find(option => option.type === 'raw');
+    // A photo that is itself a RAW offers its own file as the RAW download.
+    return own && raw && raw.extension !== own ? own.toUpperCase() : null;
+  });
+
+  protected showRaw(raw: boolean): void {
+    this.originalRequested.set(true);
+    this.showingRaw.set(raw);
+  }
+
+  /** The RAW's size while it is on screen. It can be shaped differently from the photo, which is hidden then. */
+  protected readonly shownRawSize = computed(() => this.showingRaw() ? this.decodedSize() : null);
+
+  /** Face and object boxes are placed on the photo; a RAW framed differently (an in-camera crop) would misplace them. */
+  protected readonly overlaysFit = computed(() => {
+    const photo = this.photo();
+    const raw = this.shownRawSize();
+    if (!raw || !photo?.image_width || !photo.image_height) return true;
+    const aspect = photo.image_width / photo.image_height;
+    return Math.abs(raw.width / raw.height - aspect) / aspect < 0.01;
   });
 
   // Social-export crop presets (from viewer config) + which signal frames the crop
@@ -1194,6 +1276,12 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
 
   constructor() {
     super();
+    // Keyed on the path, so a rating or tag change on the same photo does not read them again.
+    effect(() => { const path = this.photoPath(); untracked(() => void this.annotations.load(path)); });
+    effect(() => {
+      const photo = this.photo();
+      this.annotations.photoRatio.set(photo?.image_width && photo.image_height ? photo.image_width / photo.image_height : null);
+    });
     let trigger: 'imperative' | 'popstate' | 'hashchange' = 'imperative';
     this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
       if (event instanceof NavigationStart) { this.logicalChangeRevision++; trigger = event.navigationTrigger ?? 'imperative'; }
@@ -1223,6 +1311,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private async refreshAfterAssistant(batch: AssistantChangeBatch): Promise<void> {
     const path = this.photo()?.path;
     if (!path || (batch.paths !== null && !batch.paths.includes(path))) return;
+    // The assistant may have stored or cleared this photo's overlay; this also retries a failed read.
+    void this.annotations.retry();
     try {
       const fresh = await this.fetchPhoto(path);
       // The user moved to another photo (ArrowRight) while this was in flight.
@@ -1417,6 +1507,16 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     }
   }
 
+  /** Z switches between Fit and actual pixels, unless the user gave Z to a review action. */
+  @HostListener('document:keydown.z', ['$event'])
+  protected onZoomKey(event: Event): void {
+    const key = event as KeyboardEvent;
+    if (this.shortcutBlocked(key) || key.repeat || this.dialog.openDialogs.length
+      || !photoZoomKeyFree(this.keymap.keymap())) return;
+    key.preventDefault();
+    this.zoomPan()?.toggleActualPixels();
+  }
+
   private async navigateAdjacentPhoto(delta: number, withinCollection = false): Promise<void> {
     if (this.timelineOrigin) {
       const path = this.photo()?.path;
@@ -1491,7 +1591,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.copyingPhoto.set(true);
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Clipboard unavailable');
-      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision))).then(async blob => {
+      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision, !!this.shownRawSize()))).then(async blob => {
         if (!current()) throw new Error('Photo changed');
         const bitmap = await createImageBitmap(blob);
         try {
@@ -1518,7 +1618,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected async download(path: string, type = 'original', profile?: string): Promise<void> {
     this.downloading.set(true);
     try {
-      await downloadFile(this.api.getRaw(this.api.downloadUrl(path, type, profile)), basename(path));
+      await downloadFile(this.api.getFile(this.api.downloadUrl(path, type, profile)), basename(path));
     } catch {
       // A 404 (the file moved on disk) or a 412 passes the interceptor's 5xx
       // toast silently — the click must not look like a no-op.
@@ -1532,7 +1632,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.downloading.set(true);
     try {
       await downloadFile(
-        this.api.getRaw(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
+        this.api.getFile(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
         basename(path),
       );
     } catch {
@@ -1647,7 +1747,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (p.logical_review) { await this.saveLogicalReview(p, { rating: newRating }); return; }
     const sameSession = captureSession(this.auth);
     try {
-      await firstValueFrom(this.api.post('/photo/set_rating', { photo_path: path, rating: newRating }));
+      await this.undo.track(firstValueFrom(this.api.post('/photo/set_rating', { photo_path: path, rating: newRating })));
       // A confirmed write still repairs the same session's gallery after navigation.
       if (!sameSession()) return;
       this.applyConfirmed(p, { star_rating: newRating });
@@ -1678,7 +1778,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       if (p.logical_review) {
         if (!await this.saveLogicalReview(p, decision)) return;
       } else {
-        await firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [p.path], decision }));
+        await this.undo.track(firstValueFrom(this.api.post('/photos/batch_review', { photo_paths: [p.path], decision })));
         if (!sameSession()) return;
         this.applyConfirmed(p, { is_kept: decision === 'kept', is_rejected: false });
         this.journal.record('review', [p.path], decision);
@@ -1717,7 +1817,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (p.logical_review) { await this.saveLogicalReview(p, 'favorite'); return; }
     const sameSession = captureSession(this.auth);
     try {
-      const res = await firstValueFrom(this.api.post<{ is_favorite: boolean; is_rejected: boolean | null }>('/photo/toggle_favorite', { photo_path: path }));
+      const res = await this.undo.track(firstValueFrom(this.api.post<{ is_favorite: boolean; is_rejected: boolean | null }>('/photo/toggle_favorite', { photo_path: path })));
       if (!sameSession()) return;
       const confirmed: Partial<Photo> = { is_favorite: res.is_favorite };
       // null means "the server did not touch this one": leave both readers on
@@ -1744,7 +1844,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       return;
     }
     try {
-      const res = await firstValueFrom(this.api.post<{ is_rejected: boolean; is_favorite: boolean | null; star_rating: number | null }>('/photo/toggle_rejected', { photo_path: path }));
+      const res = await this.undo.track(firstValueFrom(this.api.post<{ is_rejected: boolean; is_favorite: boolean | null; star_rating: number | null }>('/photo/toggle_rejected', { photo_path: path })));
       const confirmed: Partial<Photo> = { is_rejected: res.is_rejected, is_kept: false };
       if (res.is_favorite !== null) confirmed.is_favorite = res.is_favorite;
       if (res.star_rating !== null) confirmed.star_rating = res.star_rating;
@@ -1839,14 +1939,23 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (!tag) return;
     try {
       const res = await firstValueFrom(
-        this.api.put<{ tag: string; skipped_existing: boolean }>('/photo/manual_tags', { path: p.path, tag }));
+        this.api.put<{ tag: string; skipped_existing: boolean; album_tag: boolean }>('/photo/manual_tags', { path: p.path, tag }));
       this.newTag.set('');
       if (res.skipped_existing) {
         // Nothing was stored: the tag already exists, as a manual tag or as an AI tag.
         this.snackBar.open(this.i18n.t(I18N.manual_tags.already_present), '', { duration: 3000 });
         return;
       }
-      this.updateManualTags(p, tags => (tags.includes(res.tag) ? tags : [...tags, res.tag].sort()));
+      if (res.album_tag) {
+        // Stored, but this page lists what the photo shows, not how the albums are organised.
+        this.snackBar.open(this.i18n.t(I18N.album_tags.added), '', { duration: 4000 });
+        // The gallery's Edit tags reads the tags of its rows, so its row must hold this one.
+        const row = this.store.photos().find(r => r.path === p.path);
+        this.store.patchPhoto(p.path, { album_tags: [...new Set([...(row?.album_tags ?? []), res.tag])].sort() });
+        void this.store.reloadTagOptions();
+      } else {
+        this.updateManualTags(p, tags => (tags.includes(res.tag) ? tags : [...tags, res.tag].sort()));
+      }
       this.journal.record('tags', [p.path], { action: 'add', tag: res.tag });
     } catch {
       this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });

@@ -21,7 +21,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { pathOf } from '../../shared/utils/url-path';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
-import { extractErrorDetail, metadataRepair, unrestorableDate } from '../../core/utils/http-error.util';
+import { extractErrorDetail, isLibraryBusyError, metadataRepair, unrestorableDate } from '../../core/utils/http-error.util';
 import { downloadBlob } from '../../shared/utils/download';
 import { isDefinitiveRejection } from '../../shared/utils/write-rejection';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -110,10 +110,10 @@ export interface ExportEditorDialogData {
                   @if (metadata.review_authority === 'logical') { <p class="m-0 font-medium">{{ I18N.logical_assets.title | translate }}</p> }
                   <p class="m-0 font-medium">{{ I18N.export.preview.metadata | translate }} · {{ (metadata.review_scope === 'personal' ? I18N.metadata_sources.personal : I18N.metadata_sources.catalog) | translate }}</p>
                   <dl class="m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-2">
-                    <dt>{{ I18N.export.preview.rating | translate }}</dt><dd class="m-0 tabular-nums">{{ metadata.xmp_rating }}</dd>
+                    <dt>{{ I18N.export.preview.rating | translate }}</dt><dd class="m-0 tabular-nums">{{ metadata.xmp_rating ?? '—' }}</dd>
                     <dt>{{ I18N.export.preview.color_label | translate }}</dt><dd class="m-0">{{ metadata.xmp_label || '—' }}</dd>
                     <dt>{{ I18N.rating.favorite | translate }}</dt><dd class="m-0">{{ (metadata.is_favorite ? I18N.organization_history.yes : I18N.organization_history.no) | translate }}</dd>
-                    <dt>{{ I18N.export.preview.decision | translate }}</dt><dd class="m-0">{{ item.decisionLabel | translate }}</dd>
+                    <dt>{{ I18N.export.preview.decision | translate }}</dt><dd class="m-0">{{ item.decisionLabel ? (item.decisionLabel | translate) : '—' }}</dd>
                     <dt>{{ I18N.export.preview.keywords | translate }}</dt><dd class="m-0 break-words">{{ item.keywordsText || '—' }}</dd>
                     @if (item.hierarchyText) {
                       <dt>{{ I18N.export.preview.hierarchical_keywords | translate }}</dt><dd data-export-hierarchy class="m-0 whitespace-pre-line break-words">{{ item.hierarchyText }}</dd>
@@ -283,7 +283,7 @@ export class ExportEditorDialogComponent {
   readonly previewItems = computed(() => (this.preview()?.items ?? []).slice(this.previewPage() * 25, (this.previewPage() + 1) * 25).map(item => ({
     ...item, keywordsText: item.metadata?.keywords.join(', '),
     hierarchyText: item.metadata?.hierarchy_paths?.join('\n') ?? '',
-    decisionLabel: item.metadata ? ({ kept: I18N.review.kept, rejected: I18N.review.rejected, undecided: I18N.gallery.metadata.undecided })[item.metadata.review_decision] : '',
+    decisionLabel: item.metadata?.review_decision ? ({ kept: I18N.review.kept, rejected: I18N.review.rejected, undecided: I18N.gallery.metadata.undecided })[item.metadata.review_decision] : '',
     sources: (item.metadata?.provenance.review ?? []).map(source => ({ ...source,
       label: ({ star_rating: I18N.rating.stars, is_favorite: I18N.rating.favorite, is_kept: I18N.review.kept, is_rejected: I18N.review.rejected })[source.field],
       sourceLabel: ({ local: I18N.metadata_sources.local, xmp: I18N.metadata_sources.xmp, unrecorded: I18N.metadata_sources.unrecorded })[source.source],
@@ -359,6 +359,19 @@ export class ExportEditorDialogComponent {
       && this.auth.isEdition() && seq === this.watching;
   }
 
+  /** A busy or refused answer carries a code; the user gets the sentence, with the date and the photo it names. */
+  private errorText(error: unknown): string | undefined {
+    if (isLibraryBusyError(error)) return this.i18n.t(I18N.errors.library_busy);
+    const date = unrestorableDate(error);
+    if (date) return this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value: date.value, name: date.source_name });
+    const repair = metadataRepair(error);
+    return repair ? this.i18n.t(I18N.export.jobs.errors.metadata_repair_photo, { name: repair.source_name }) : extractErrorDetail(error);
+  }
+
+  private showError(seq: number, error: unknown, fallback: string): void {
+    if (this.current(seq)) this.errorDetail.set(this.errorText(error) ?? this.i18n.t(fallback));
+  }
+
   private stopReads(): number {
     this.watching++;
     this.readsStopped.next();
@@ -391,7 +404,8 @@ export class ExportEditorDialogComponent {
       const jobs = await firstValueFrom(this.exportService.recentSidecarJobs().pipe(takeUntil(this.readsStopped)));
       if (this.current(seq)) { this.readError.set(false); this.errorDetail.set(null); this.recentJobs.set(jobs); }
     } catch (error) {
-      if (this.current(seq)) { this.readError.set(true); this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed)); }
+      if (this.current(seq)) this.readError.set(true);
+      this.showError(seq, error, I18N.export.jobs.read_failed);
     } finally {
       if (this.current()) this.recentLoading.set(false);
     }
@@ -422,9 +436,9 @@ export class ExportEditorDialogComponent {
       const job = await firstValueFrom(this.exportService.sidecarJob(id).pipe(takeUntil(this.readsStopped)));
       if (this.current(seq)) { this.readError.set(false); this.errorDetail.set(null); this.acceptJob(job); }
     } catch (error) {
+      this.showError(seq, error, I18N.export.jobs.read_failed);
       if (this.current(seq)) {
         this.readError.set(true);
-        this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed));
         // Retry only this read after a quiet interval. Mutation retries remain explicit.
         if (error instanceof HttpErrorResponse && (error.status === 0 || error.status === 429 || error.status >= 500)) {
           this.schedulePoll(id, 5000);
@@ -452,7 +466,7 @@ export class ExportEditorDialogComponent {
       const status = await firstValueFrom(this.exportService.cancelSidecarJob(job.id));
       if (this.current(seq)) this.acceptJob(status);
     } catch (error) {
-      if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
+      this.showError(seq, error, I18N.export.failed);
     } finally {
       if (this.current(seq)) this.submitting.set(false);
     }
@@ -475,7 +489,7 @@ export class ExportEditorDialogComponent {
         this.closeOnSuccess = false;
       }
     } catch (error) {
-      if (this.current(seq)) this.errorDetail.set(this.previewErrorDetail(error) ?? this.i18n.t(I18N.export.failed));
+      this.showError(seq, error, I18N.export.failed);
     } finally {
       if (this.current(seq)) this.submitting.set(false);
     }
@@ -487,13 +501,6 @@ export class ExportEditorDialogComponent {
     this.preview.set(null);
     this.previewPage.set(0);
     this.retryRequest.set(null);
-  }
-
-  private previewErrorDetail(error: unknown): string | undefined {
-    const date = unrestorableDate(error);
-    if (date) return this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value: date.value, name: date.source_name });
-    const repair = metadataRepair(error);
-    return repair ? this.i18n.t(I18N.export.jobs.errors.metadata_repair_photo, { name: repair.source_name }) : extractErrorDetail(error);
   }
 
   async previewExport(): Promise<void> {
@@ -515,7 +522,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.errorDetail.set(this.previewErrorDetail(error) ?? null);
+      this.errorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.failed), '', { duration: 2500 });
     } finally {
       if (this.current(seq)) this.submitting.set(false);
@@ -547,7 +554,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.errorDetail.set(extractErrorDetail(error) ?? null);
+      this.errorDetail.set(this.errorText(error) ?? null);
       if (!retryConfirmation && isDefinitiveRejection(error)) {
         this.uncertainReceipt.set(null); this.discardPreview();
       } else this.uncertainReceipt.set(preview.receipt_id);
@@ -564,7 +571,7 @@ export class ExportEditorDialogComponent {
         this.uncertainReceipt.set(null); this.discardPreview(); this.errorDetail.set(null);
         this.closeOnSuccess = false; this.acceptJob(status);
       }
-    } catch (error) { if (this.current(seq)) this.errorDetail.set(extractErrorDetail(error) ?? this.i18n.t(I18N.export.jobs.read_failed)); }
+    } catch (error) { this.showError(seq, error, I18N.export.jobs.read_failed); }
     finally { if (this.current(seq)) this.readingStatus.set(false); }
   }
 
@@ -609,7 +616,7 @@ export class ExportEditorDialogComponent {
       }
     } catch (error) {
       if (!this.current(seq)) return;
-      this.lightroomErrorDetail.set(extractErrorDetail(error) ?? null);
+      this.lightroomErrorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.lightroom.download_failed), '', { duration: 2500 });
     } finally {
       this.lightroomManifestRunning.set(false);
@@ -652,7 +659,7 @@ export class ExportEditorDialogComponent {
       );
     } catch (error) {
       if (!this.current(seq)) return;
-      this.lightroomErrorDetail.set(extractErrorDetail(error) ?? null);
+      this.lightroomErrorDetail.set(this.errorText(error) ?? null);
       this.snackBar.open(this.i18n.t(I18N.export.lightroom.import_failed), '', { duration: 2500 });
     } finally {
       this.lightroomImportRunning.set(false);

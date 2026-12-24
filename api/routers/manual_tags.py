@@ -31,7 +31,7 @@ from api.routers.faces import _batch_scope_sql, _require_writable_photo, _writab
 from db.manual_tags import (
     MAX_TAGS_PER_PHOTO, SOURCE_USER, ManualTagError, ai_tag_absent_sql,
     delete_manual_tag, insert_manual_tag, is_ai_tag,
-    normalize_manual_tag,
+    load_album_tag_set, normalize_manual_tag,
 )
 
 logger = logging.getLogger(__name__)
@@ -180,6 +180,7 @@ def api_add_manual_tag(
             ).fetchone()[0]
             if is_ai_tag(ai_tags, tag):
                 return {"success": True, "tag": tag, "skipped_existing": True}
+            album_tag = tag in load_album_tag_set(conn)
             if not insert_manual_tag(conn, body.path, tag, SOURCE_USER, _created_by(user)):
                 # Not written: either the photo already has the tag (idempotent
                 # success) or it is at the cap.
@@ -187,7 +188,7 @@ def api_add_manual_tag(
                     "SELECT 1 FROM photo_manual_tags WHERE photo_path = ? AND tag = ?",
                     (body.path, tag),
                 ).fetchone():
-                    return {"success": True, "tag": tag, "skipped_existing": False}
+                    return {"success": True, "tag": tag, "skipped_existing": False, "album_tag": album_tag}
                 raise HTTPException(
                     status_code=422,
                     detail=f"a photo can carry at most {MAX_TAGS_PER_PHOTO} manual tags",
@@ -203,7 +204,7 @@ def api_add_manual_tag(
             logger.exception("Database error adding manual tag")
             raise HTTPException(status_code=500, detail='Internal server error')
     after_commit()
-    return {"success": True, "tag": tag, "skipped_existing": False}
+    return {"success": True, "tag": tag, "skipped_existing": False, "album_tag": album_tag}
 
 
 @router.delete("/api/photo/manual_tags", response_model=ManualTagDeleteResponse)

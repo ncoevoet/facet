@@ -28,6 +28,8 @@ Facet's own XMP namespace, `https://github.com/ncoevoet/facet/ns/1.0/`, adds:
 | Tag | Values | Purpose |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | Facet's review decision |
+| `facet:ScoreRating` | a number of stars | The stars Facet made from the score |
+| `facet:Favorite` | `0` | A favorite you took back in Facet, so an import takes it back too |
 | `facet:GPSState` | `set`, `cleared` | Whether Facet set or cleared the location |
 | `facet:DateState` | `set` | The sidecar capture date came from Facet |
 | `facet:DateTimeOriginalWritten`, `facet:DateCreatedWritten` | ISO walltime, e.g. `2024-12-20T21:03:10` | The value Facet wrote to `exif:DateTimeOriginal` and to `photoshop:DateCreated` |
@@ -41,24 +43,29 @@ Facet's own XMP namespace, `https://github.com/ncoevoet/facet/ns/1.0/`, adds:
 
 How `--import-sidecars` applies a Facet decision:
 
-- It applies a decision when the standard review fields agree with it or are absent.
+- It applies a decision when the standard review fields agree with it or are absent. A sidecar with a decision but no rating leaves your stars as they are, unless it is a reject.
 - If the standard rejection state disagrees, another editor changed the standard fields. Facet ignores its private decision and uses the newest-wins scan-time check on the standard fields.
-- A decision exported alongside standard review fields also uses the newest-wins check, so an older export cannot undo a newer decision. The exception is a photo with no review state yet (no stars, favorite, Keep or reject): a rescanned library still gets its decisions back.
-- Decision-only imports stay explicit (you ask for them) and are applied without the scan-time check.
+- Every decision uses the newest-wins check too, so an older export cannot undo a newer decision. The exception is a photo you never reviewed in Facet (no stars, favorite, Keep or reject, now or before a reset): it takes the sidecar's stars, label and decision however old the file is. Ratings made before the first scan are imported, and a rescanned library gets its decisions back. Stars that carry Facet's own mark (`facet:ScoreRating`) are not imported: nobody gave them.
 
 Other rules:
 
 - Manual GPS already in Facet is kept unless you add `--overwrite-manual-gps`. Invalid or incomplete coordinates are ignored.
 - `--user alice` limits imports and exports to that user's visible folders and private decisions. GPS stays shared. Without `--user`, the CLI works on global state.
 - Global imports (without `--user`), including `--dry-run` previews, do not need the viewer's login secret.
+- Export writes a field only if you reviewed it in Facet, now or before a reset: the stars if you rated the photo, the label if you made it a favorite, both if you rejected it, and the decision after any of these or Keep. Everything else stays as the camera or another editor left it. If you rated, favorited or kept the photo, or took a reject back, a reject in the file (rating −1 or a red label) is removed.
+- Stars made from the score (`score_to_rating`) are marked as Facet's own (`facet:ScoreRating`). For a photo you never rated, they are written only where the sidecar holds no rating, a 0, or stars with that mark, and the photo itself holds no rating of its own; `only_when_unrated: false` lets them replace any rating. A photo you rated and then reset gets them too. Without ExifTool, Facet cannot see a rating inside the photo.
+- A later export takes the marked stars back once the score earns none, the mapping is off, or you favorite or keep the photo (the last two only with `only_when_unrated: true`, the default), unless another program changed the rating since. This needs ExifTool.
+- Stars written by a version before 1.34.0 carry no mark, so Facet takes them for somebody's rating: it neither updates nor removes them. One export with `only_when_unrated: false` refreshes and marks them, but it also replaces the ratings given in other programs, and those cannot be brought back. Use it only for folders that hold none.
+- Without ExifTool, an export set to overwrite existing sidecars replaces the whole file, these values included.
 - With ExifTool, export merges into existing sidecars. Without it, export leaves an existing editor sidecar intact and writes a fallback file.
+- If ExifTool was killed while writing, the only copy of a sidecar can be left under a temporary name (`photo.jpg.xmp_exiftool_tmp`). Export then changes neither file. The command line skips that photo, names both files and exports the others. The viewer refuses the whole preview until the file is renamed, and the server log names both files. Rename the temporary one to the sidecar's name and export again.
 - ExifTool exports need Facet's bundled tag definitions. If they are missing, export stops before changing anything; reinstall Facet.
 
 ## The RAW sidecar naming gotcha
 
 Facet exports `IMG_1234.CR2.xmp` next to `IMG_1234.CR2` (darktable's full-filename convention). Lightroom Classic and Capture One usually use `IMG_1234.xmp` for proprietary RAW. Export names never change.
 
-For JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` writes into the file instead. GIF/WebP/BMP/AVIF/JPEG XL and proprietary RAW still need a sidecar with matching naming.
+For JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` writes into the file instead. GIF/WebP/BMP/AVIF/JPEG XL and proprietary RAW still need a sidecar with matching naming. Keywords and the caption are also copied to the older IPTC fields. Text with letters outside Western European (Cyrillic, Chinese and so on) goes there as UTF-8 when the file's IPTC block declares UTF-8 or holds only plain ASCII outside the keywords and caption that the export replaces. When another field holds older accented text, such a keyword or caption stays in XMP only and the IPTC caption is emptied, so neither the old text nor the new one is damaged and no older caption contradicts the new one.
 
 On import, choose the naming with `--import-sidecars --sidecar-naming full|basename|auto`:
 
@@ -184,7 +191,7 @@ Lightroom's value wins for every field in a record. The import reports `matched`
 ### Conflict rules
 
 - **Tags and keywords merge by default.** Exports add Facet keywords; `--reconcile-keywords` also removes stale Facet-owned names. Imports add manual tags and never replace AI tags. See [Manual tags and XMP keywords](#manual-tags-and-xmp-keywords).
-- **Multi-user** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): ratings go to Alice's own ratings (`user_preferences`) instead of the global ones. Keywords are always global: manual tags are shared.
+- **Multi-user** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): ratings go to Alice's own ratings (`user_preferences`) instead of the global ones. Keywords are always global: manual tags are shared. The sidecar is one file per photo for every account. An account that imports takes the stars, label and decision another account exported for a photo it never reviewed itself, and the newer of the two for a photo both reviewed.
 - Imported keywords are stored in `photo_manual_tags`, which tag filters read directly. No `python database.py --migrate-tags` is needed after `--import-sidecars`.
 
 ## Capture One
@@ -296,9 +303,9 @@ If the database is missing, unreadable or invalid, preview exits with code 1 and
 - **gps** keeps manual locations unless `--overwrite-manual-gps` is given.
 - **keywords** are additive and shared, even with `--user`.
 
-**Edit clocks.** Facet records when each review field was last changed, per photo and account, including resets. A sidecar older than that change is a `newer_local_edit` conflict, and that review group is left unchanged. `--overwrite-sidecar-review` overrides this and the scan-time check. A `local` source means an unknown writer, not necessarily a person. Captions, faces, and unmarked external GPS are never imported.
+**Edit clocks.** Facet records when each review field was last changed, per photo and account, including resets. A sidecar older than that change is a `newer_local_edit` conflict, and that review group is left unchanged. A value that came from this same sidecar, with this same date, does not count as such a change. `--overwrite-sidecar-review` overrides this and the scan-time check. A `local` source means an unknown writer, not necessarily a person. Captions, faces, and unmarked external GPS are never imported.
 
-- Fields changed before Facet started recording edits have no known edit time. The scan-time rule applies, reported as `untracked_legacy_edit`.
+- Fields changed before Facet started recording edits have no known edit time. The scan-time rule applies, reported as `untracked_legacy_edit`. A rating cleared before version 1.24.0 left no record, so that photo counts as never reviewed.
 - Preview also opens older databases without upgrading them; a missing Keep field reads as undecided.
 - The sidecar's time is `xmp:MetadataDate`, or the file's modification time if that is missing or invalid.
 - Details list the first 1,000 photos in scope and 100 notes per photo, with counts of what was left out.

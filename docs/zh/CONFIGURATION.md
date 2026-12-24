@@ -37,6 +37,7 @@
 - [性能](#性能)
 - [存储](#存储)
 - [插件](#插件)
+- [附加组件](#附加组件)
 - [照片胶囊](#照片胶囊)
 - [相似照片分组](#相似照片分组)
 - [场景](#场景)
@@ -276,7 +277,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 }
 ```
 
-如果 `label_key` 没有翻译，选择器会显示方案自身的 **`name`**（例如 `dance_comp`）。把该键加到全部六个 `i18n/translations/*.json` 语言包中，就能得到本地化的标签。
+如果 `label_key` 没有翻译，选择器会显示方案自身的 **`name`**（例如 `dance_comp`）。把该键加到每一个 `i18n/translations/*.json` 语言包中，就能得到本地化的标签。
 
 ### 编辑方案
 
@@ -412,8 +413,8 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 
 | 设置 | 默认值 | 说明 |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | 纯黑像素 > 15% 时标记 |
-| `highlight_clip_threshold_percent` | `10` | 纯白像素 > 10% 时标记 |
+| `shadow_clip_threshold_percent` | `15` | 很暗的像素（亮度低于 30，范围 0–255）> 15% 时标记 |
+| `highlight_clip_threshold_percent` | `10` | 很亮的像素（亮度达到或高于 225）> 10% 时标记 |
 | `silhouette_detection` | `true` | 为 `true` 时，被标记为 `is_silhouette` 的照片在综合评分中跳过溢出裁切扣分。该标志本身不可配置：它来自一条基于人脸的固定规则（参见 [SCORING.md](SCORING.md)） |
 
 ---
@@ -1525,7 +1526,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 | `quality_weight_threshold_percent` | `10` | 画质权重 ≤ 此值时发出警告 |
 | `correlation_dominant_threshold` | `0.5` | “主导信号”警告 |
 | `category_min_samples` | `50` | 每个类别最少的照片数 |
-| `category_imbalance_threshold` | `0.5` | 评分差距警告 |
+| `category_imbalance_threshold` | `0.5` | 列出平均分与总体平均值相差超过此值的类别（仅供参考，从不应用） |
 | `score_clustering_std_threshold` | `1.0` | 标准差小于此值时发出警告 |
 | `top_score_threshold` | `8.5` | 最高聚合分低于此值时发出警告 |
 | `exposure_avg_threshold` | `8.0` | 平均曝光评分高于此值时发出警告 |
@@ -1787,7 +1788,7 @@ python facet.py --recompute-tags-vlm   # 用 VLM 标签模型重新打标签
 - 用户自己的直方图选择存在 `localStorage`（`facet_histogram_mode`、`facet_histogram_mode_tooltip`）中，并优先于这些默认值。这两项设置相互独立。
 - **悬停**和**点击**气泡不显示直方图。
 
-**溢出是按通道、恰好在第 0 格和第 255 格上测量的。** 它以最差通道的像素百分比存储在 `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` 中。这与 `shadow_clipped` / `highlight_clipped` 标志不同，后者覆盖 0–30 和 225–255 的亮度带，并参与 `exposure_score`。
+**溢出是按通道、恰好在第 0 格和第 255 格上测量的。** 它以最差通道的像素百分比存储在 `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` 中。这与 `shadow_clipped` / `highlight_clipped` 标志不同，后者覆盖 0–29 和 225–255 的亮度带，并参与 `exposure_score`。
 
 **`NULL` 表示未知，绝不表示干净。** 如果一张照片存储的直方图较旧，它就没有通道数据，因此既不带角标，也不匹配照片库筛选的任何一侧。`python facet.py --backfill-clipping` 会根据已存储的直方图填充这些列；它不解码任何图像，并且可以续跑。
 
@@ -2127,6 +2128,24 @@ Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`
 |--------|------|-------------|
 | `GET` | `/api/plugins` | 列出已加载的插件、Webhook 和动作 |
 | `POST` | `/api/plugins/test-webhook` | 向某个 Webhook URL 发送测试载荷 |
+
+---
+
+## 附加组件
+
+通过 `/mcp` 使用图库的独立程序，每个程序的令牌仅限于其清单中的权限。参见[附加组件](AGENTS.md#附加组件)。
+
+```json
+{
+  "addons": {
+    "enabled": false
+  }
+}
+```
+
+| 键 | 默认值 | 说明 |
+|-----|---------|-------------|
+| `enabled` | `false` | 接受数据库旁 `addons` 文件夹中的附加组件。`viewer.mcp.enabled` 也必须开启。修改后请重启 viewer |
 
 ---
 
@@ -2568,7 +2587,7 @@ python facet.py --recompute-text   # 重新读取整个图库
 |---------|---------|-------------|
 | `enabled` | `false` | 写入根据 `aggregate` 评分计算出的星级 |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | 5、4、3、2 星所需的最低评分。低于最后一个值的照片保持未评星 |
-| `only_when_unrated` | `true` | 跳过你评过星、收藏、保留或淘汰的照片；`false` 则让评分覆盖你的星级 |
+| `only_when_unrated` | `true` | 跳过你评过星、收藏、保留或淘汰的照片，并保留其他程序写入文件的星级（除非你在 Facet 中重置了自己的星级）；`false` 则让评分覆盖你的星级和该星级 |
 
 ## 社交平台导出
 
@@ -2706,7 +2725,7 @@ python facet.py --recompute-text   # 重新读取整个图库
 
 可用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成令牌。
 
-精选过程会排除已淘汰、废片（`junk_kind`）和闭眼照片，再套用分数、收藏和类别筛选，然后按分数加权随机抽样。Home Assistant 的配方见[网页查看器 — 照片相框／展示模式端点](VIEWER.md#数码相框与展示屏端点)。
+精选过程会排除已淘汰、废片（`junk_kind`）和闭眼照片，以及已移入回收站、已移动或已消失的照片，再套用分数、收藏和类别筛选，然后按分数加权随机抽样。Home Assistant 的配方见[网页查看器 — 照片相框／展示模式端点](VIEWER.md#数码相框与展示屏端点)。
 
 > **警告：** 相框令牌不是用户登录凭据。在[多用户模式](#用户)下，它会忽略每个用户的私有 `directories`，并可读取所有用户的照片，而不只是 `shared_directories`。只有当每一位用户都能接受这一点时，才签发相框令牌。
 

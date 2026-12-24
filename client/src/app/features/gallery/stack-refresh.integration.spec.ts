@@ -49,7 +49,7 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
   const requested = (url: string) => firstValueFrom(requests.pipe(filter(request => request.url === url), take(1)));
   const progressRequests = () => http.match(request => request.url === '/api/photos/review_progress');
   const flushSideData = () => {
-    for (const request of http.match(request => request.url.startsWith('/api/filter_options/') || request.url === '/api/type_counts')) {
+    for (const request of http.match(request => request.url.startsWith('/api/filter_options/') || request.url === '/api/type_counts' || request.url.startsWith('/api/album_tags'))) {
       request.flush({ types: [], cameras: [], lenses: [], tags: [], persons: [], patterns: [], temps: [], hue_buckets: [], ranges: {} });
     }
     for (const request of http.match('/api/photos/keeper_hints')) request.flush({});
@@ -697,7 +697,7 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
     store.photos.set([a, b, c, d]); store.restoreSelection([b.path]);
     const keeping = store.batchReview([a.path], 'kept', false);
     const firstStarted = requested('/api/photos');
-    http.expectOne('/api/photos/batch_review').flush({ count: 1 }); await firstStarted;
+    http.expectOne('/api/photos/batch_review').flush({ count: 1, undo_entry_id: 7 }); await firstStarted;
     const first = http.expectOne(req => req.url === '/api/photos');
     expect(first.request.params.get('page')).toBe('1');
     const nextStarted = requested('/api/photos');
@@ -713,11 +713,9 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
     third.flush({ ...page, page: 3, per_page: 2, total: 5, photo_total: 5, photos: [e], has_more: false }); await paging; flushSideData();
     expect(store.photos().map(photo => photo.path)).toEqual(['/b.jpg', '/a2.jpg', '/c.jpg', '/d.jpg', '/e.jpg']);
     expect(store.total()).toBe(5); expect(store.hasMore()).toBe(false);
-    const undoStarted = requested('/api/photos/batch_review');
-    const undoing = store.restoreSnapshot(result!.snapshot); await undoStarted;
-    const undo = http.expectOne('/api/photos/batch_review');
-    expect(undo.request.body).toEqual({ photo_paths: ['/a.jpg'], decision: 'undecided' });
-    const restoreStarted = requested('/api/photos'); undo.flush({ count: 1 }); await restoreStarted;
+    const undoing = store.revertBatch(result!.undoEntryId!, result!.snapshot);
+    const undo = http.expectOne('/api/organization_history/7/revert');
+    const restoreStarted = requested('/api/photos'); undo.flush({ changed: 1, paths: ['/a.jpg'] }); await restoreStarted;
     for (const [index, photos] of [[a,b], [c,d], [e]].entries()) {
       const request = http.expectOne(req => req.url === '/api/photos');
       expect(request.request.params.get('page')).toBe(String(index + 1));

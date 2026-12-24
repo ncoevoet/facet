@@ -7,10 +7,14 @@ import threading
 from xml.etree import ElementTree as ET
 
 import pytest
+from PIL import Image
 
 from api import config, sidecar_jobs
 from db import DEFAULT_DB_PATH
-from tests._sidecar_helpers import settle_sidecar_job
+from processing import xmp_export
+from tests._sidecar_helpers import needs_exiftool, set_tags, settle_sidecar_job
+from tests.test_camera_dates import apply as correct_dates
+from tests.test_sidecar_unreviewed import _written, write_packet
 
 
 # Worker preflight and fsync can be delayed on parallel Windows runners. These
@@ -44,6 +48,153 @@ def confirmed_body(client, body):
 
 def done(job):
     return settle_sidecar_job(DEFAULT_DB_PATH, job['id'], 'test', timeout=WORKER_EVENT_TIMEOUT)
+
+
+def _unreviewed(path, aggregate):
+    with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+        conn.execute('UPDATE photos SET star_rating=0, aggregate=? WHERE path=?', (aggregate, str(path)))
+        conn.execute('DELETE FROM photo_metadata_edits WHERE photo_path=?', (str(path),))
+
+
+def _previewed(client, path, **options):
+    """The body that confirms the export of ``path``, and the review its preview shows."""
+    apply, preview = confirmed_body(client, {'paths': [str(path)], **options})
+    metadata = preview['items'][0]['metadata']
+    return apply, (metadata['xmp_rating'], metadata['xmp_label'], metadata['review_decision'])
+
+
+def _exported(client, path, apply):
+    """The review the sidecar holds after the confirmed export."""
+    response = client.post('/api/export/apply', json=apply)
+    assert response.status_code == 202, response.text
+    assert done(response.json())['written'] == 1
+    return _written(str(path) + '.xmp')
+
+
+@needs_exiftool
+@pytest.mark.parametrize('held,mapped,aggregate,shown,after', [
+    pytest.param((5, 5), True, 2.0, 0, {}, id='stars-taken-back'),
+    pytest.param((5, 5), True, 8.5, 4, {'Rating': '4', 'ScoreRating': '4'}, id='stars-updated'),
+    pytest.param((4, None), True, 9.5, None, {'Rating': '4'}, id='rating-protected'),
+    pytest.param((3, 5), True, 9.5, None, {'Rating': '3'}, id='rating-changed-since'),
+    pytest.param((4, None), False, 9.5, None, {'Rating': '4'}, id='untouched'),
+])
+def test_the_preview_of_an_unreviewed_photo_is_what_the_export_does(
+        edition_client, library, monkeypatch, held, mapped, aggregate, shown, after):
+    path = library[0][0]
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    monkeypatch.setitem(config._FULL_CONFIG, 'xmp_export', {'score_to_rating': {'enabled': mapped}})
+    _unreviewed(path, aggregate)
+    write_packet(str(path) + '.xmp', held[0], score=held[1])
+    reads = []
+    real_read = xmp_export._read_export_state
+    monkeypatch.setattr(xmp_export, '_read_export_state', lambda *a, **k: reads.append(a) or real_read(*a, **k))
+    apply, review = _previewed(edition_client, path)
+    assert len(reads) == 1
+    assert review == (shown, None, None)
+    assert _exported(edition_client, path, apply) == after
+
+
+@needs_exiftool
+@pytest.mark.parametrize('reviews,embedded,shown,after', [
+    pytest.param([{'is_favorite': 1}], None, (None, 'Yellow', 'undecided'),
+                 {'Rating': '4', 'Label': 'Yellow', 'ReviewDecision': 'undecided'}, id='favourite'),
+    pytest.param([{'is_kept': 1}], None, (None, None, 'kept'),
+                 {'Rating': '4', 'Label': 'Green', 'ReviewDecision': 'kept'}, id='kept'),
+    pytest.param([{'star_rating': 2}], None, (2, None, 'undecided'),
+                 {'Rating': '2', 'Label': 'Green', 'ReviewDecision': 'undecided'}, id='rated'),
+    pytest.param([{'star_rating': 2}, {'star_rating': 0}], None, (0, None, 'undecided'),
+                 {'Rating': '0', 'Label': 'Green', 'ReviewDecision': 'undecided'}, id='cleared'),
+    pytest.param([], 3, (None, None, None), {}, id='rating-in-the-photo'),
+    pytest.param([], None, (5, None, None), {'Rating': '5', 'ScoreRating': '5'}, id='score-stars'),
+])
+def test_the_preview_of_each_field_is_what_the_export_does(
+        edition_client, library, monkeypatch, reviews, embedded, shown, after):
+    path = library[0][0]
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    _unreviewed(path, 9.5)
+    if reviews:
+        write_packet(str(path) + '.xmp', 4, 'Green')
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            for values in reviews:
+                (field, value), = values.items()
+                conn.execute(f'UPDATE photos SET {field}=? WHERE path=?', (value, str(path)))
+    else:
+        monkeypatch.setitem(config._FULL_CONFIG, 'xmp_export', {'score_to_rating': {'enabled': True}})
+    if embedded:
+        Image.new('RGB', (16, 16), 'red').save(path)
+        set_tags(str(path), f'-XMP:Rating={embedded}')
+    apply, review = _previewed(edition_client, path)
+    assert review == shown
+    assert _exported(edition_client, path, apply) == after
+
+
+@pytest.mark.parametrize('replaced,shown', [(False, (None, None, None)), (True, (0, '', 'undecided'))])
+def test_the_preview_without_exiftool_shows_what_a_replaced_file_loses(edition_client, library, replaced, shown):
+    path = library[0][0]
+    _unreviewed(path, 9.5)
+    if replaced:
+        write_packet(str(path) + '.xmp', 4, 'Green', decision='kept')
+    apply, review = _previewed(edition_client, path, overwrite=True)
+    assert review == shown
+    assert _exported(edition_client, path, apply) == {}
+
+
+@pytest.fixture
+def corrected_photo(edition_client, library, monkeypatch):
+    """Makes the sidecar of a corrected photo nobody reviewed, rated 4 and dated ``taken`` by another program."""
+    path = library[0][0]
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    reads = []
+    real_read = xmp_export._read_export_state
+    monkeypatch.setattr(xmp_export, '_read_export_state', lambda *a, **k: reads.append(a) or real_read(*a, **k))
+
+    def make(taken):
+        _unreviewed(path, 9.5)
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
+        sidecar = Path(str(path) + '.xmp')
+        write_packet(str(sidecar), 4)
+        sidecar.write_text(sidecar.read_text().replace(
+            ' xmp:Rating=', f' xmlns:exif="{xmp_export.NS_EXIF}" exif:DateTimeOriginal="{taken}" xmp:Rating='))
+        return path, reads
+    return make
+
+
+@needs_exiftool
+def test_the_preview_of_a_corrected_photo_plans_dates_and_review_from_one_read(edition_client, corrected_photo):
+    path, reads = corrected_photo('2024-01-02T03:04:05')
+    apply, review = _previewed(edition_client, path)
+    assert (len(reads), review) == (1, (None, None, None))
+    assert _exported(edition_client, path, apply) == {'Rating': '4'}
+    dates = xmp_export._sidecar_dates(str(path) + '.xmp')
+    assert (dates.state, dates.taken, dates.taken_replaced) == ('set', '2024-12-20T21:03:10', '2024:01:02 03:04:05')
+
+
+@needs_exiftool
+def test_the_same_read_refuses_a_date_that_cannot_be_put_back(edition_client, corrected_photo):
+    path, reads = corrected_photo('15.06.1987')
+    answer = edition_client.post('/api/export/preview', json={'paths': [str(path)]})
+    assert (answer.status_code, answer.json()['code'], answer.json()['value']) == (409, 'unrestorable_date', '15.06.1987')
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize('corrected', [False, True])
+def test_the_only_copy_of_a_sidecar_refuses_the_preview_and_each_export(edition_client, library, caplog, corrected):
+    path = library[0][0]
+    if corrected:
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
+    temp = Path(str(path) + '.xmp_exiftool_tmp')
+    temp.write_bytes(b'the only copy')
+    answers = [edition_client.post(url, json=body) for url, body in (
+        ('/api/export/preview', {'paths': [str(path)]}), ('/api/photo/export_xmp', {'path': str(path)}),
+        ('/api/photo/embed_metadata', {'path': str(path)}), ('/api/export/sidecars', {'paths': [str(path)]}))]
+    assert [answer.status_code for answer in answers] == [409, 412, 412, 200]
+    # Not "needs repair": the file to rename is in the log only.
+    assert answers[0].json() == {'detail': f'{path.name}: Metadata needs inspection before export; see the server log'}
+    assert answers[-1].json()['first_error'] == sidecar_jobs.METADATA_REPAIR_MESSAGE
+    assert not any('_exiftool_tmp' in answer.text for answer in answers)
+    assert caplog.text.count(f'rename it to {path.name}.xmp') == 4
+    assert temp.read_bytes() == b'the only copy' and not Path(str(path) + '.xmp').exists()
 
 
 @pytest.mark.parametrize('racy', [False, True])

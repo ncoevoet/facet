@@ -14,14 +14,18 @@ import { BehaviorSubject, finalize, Observable, of, Subject, throwError } from '
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { ApplicationRef, Component, computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
+import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { ANNOTATIONS_ENABLED_KEY } from './annotations';
+import { PhotoAnnotationsState } from './photo-annotations.state';
 import { ApiService } from '../../core/services/api.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { I18N } from '../../core/i18n/keys';
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../core/services/keyboard-mapping.service';
 import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from '../../core/services/photo-readout-preferences.service';
@@ -52,7 +56,7 @@ describe('PhotoDetailComponent', () => {
    
   let component: any;
   let changes$: Subject<AssistantChangeBatch>;
-  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock };
+  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock; getFile: Mock };
   let mockRouter: { url: string; navigate: Mock; currentNavigation: () => Navigation | null; events: Observable<unknown> };
   let mockLocation: { back: Mock; path: Mock; getState: Mock; replaceState: Mock };
   let mockRoute: { snapshot: { queryParamMap: { get: Mock } }; queryParamMap: BehaviorSubject<ParamMap> };
@@ -95,6 +99,8 @@ describe('PhotoDetailComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         PhotoDetailComponent,
+        // Provided by the component itself when rendered; injected here as a plain provider.
+        PhotoAnnotationsState,
         { provide: AssistantChangesService, useValue: { batch$: changes$.asObservable() } },
         { provide: ApiService, useValue: mockApi },
         { provide: Router, useValue: mockRouter },
@@ -154,9 +160,10 @@ describe('PhotoDetailComponent', () => {
       post: vi.fn(() => of({})),
       put: vi.fn(() => of({})),
       delete: vi.fn(() => of({})),
-      imageUrl: vi.fn((path: string) => `/image?path=${encodeURIComponent(path)}`),
+      imageUrl: vi.fn((path: string, _revision?: string | null, raw = false) => `/image?path=${encodeURIComponent(path)}${raw ? '&variant=raw' : ''}`),
       downloadUrl: vi.fn((path: string, type = 'original', profile?: string) => `/api/download?path=${encodeURIComponent(path)}&type=${type}${profile ? '&profile=' + profile : ''}`),
       getRaw: vi.fn(() => of(new Blob(['test'], { type: 'image/jpeg' }))),
+      getFile: vi.fn(() => of({ blob: new Blob(['test'], { type: 'image/jpeg' }), name: null })),
     };
     mockRouter = { url: '/photo', navigate: vi.fn(), currentNavigation: () => null, events: new Subject() };
     mockLocation = { back: vi.fn(), path: vi.fn(() => '/photo'), getState: vi.fn(() => history.state ?? {}), replaceState: vi.fn() };
@@ -387,6 +394,123 @@ describe('PhotoDetailComponent', () => {
     } finally {
       if (previousMode === null) localStorage.removeItem(FACE_BOX_MODE_KEY);
       else localStorage.setItem(FACE_BOX_MODE_KEY, previousMode);
+    }
+  });
+
+  it('offers the annotations button only on an annotated photo, and draws and filters once it is pressed', async () => {
+    let failing = false;
+    const annotated = {
+      version: 1, title: 'Sky', image: { width: 1000, height: 500 },
+      items: [{ id: 'vega', label: 'Vega', group: 'star', shape: 'point', x: 100, y: 100 }],
+    };
+    mockApi.get.mockImplementation((url: string, params?: { path?: string }) => {
+      if (url === '/photo/faces') return of({ faces: [] });
+      if (url === '/photo/objects') return of({ objects: [] });
+      if (url === '/photo') return of({ ...samplePhoto, path: params?.path, image_width: 1000, image_height: 500 });
+      if (url === '/photo/annotations') {
+        if (failing) return throwError(() => new Error('offline'));
+        return of({ annotations: params?.path === samplePhoto.path ? [{ source: 'sky-labels', payload: annotated }] : [] });
+      }
+      return of({});
+    });
+    const view = renderDetail();
+    const element = view.nativeElement as HTMLElement;
+    const settle = async () => {
+      view.detectChanges();
+      await view.whenStable();
+      view.detectChanges();
+    };
+    try {
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg', image_width: 1000, image_height: 500 }));
+      await settle();
+      expect(element.querySelector('[data-annotations-toggle]')).toBeNull();
+
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 1000, image_height: 500 }));
+      await settle();
+      const toggle = element.querySelector<HTMLButtonElement>('[data-annotations-toggle]')!;
+      expect(toggle.getAttribute('aria-pressed')).toBe('false');
+      expect(element.querySelector('[data-annotation-layer]')).toBeNull();
+      toggle.click();
+      await settle();
+      expect(toggle.getAttribute('aria-pressed')).toBe('true');
+      expect(element.querySelector('[data-photo-canvas] [data-annotation-layer] text')?.textContent).toBe('Vega');
+      expect(element.querySelector('[data-photo-inspector] [data-annotation-panel]')).not.toBeNull();
+
+      // The arrow keys belong to the marker while it has the focus, not to the page.
+      const step = vi.spyOn(view.componentInstance as unknown as { navigateAdjacentPhoto: () => Promise<void> }, 'navigateAdjacentPhoto')
+        .mockResolvedValue(undefined);
+      document.body.appendChild(element);
+      const arrow = () => new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      const mark = element.querySelector<SVGGElement>('[data-annotation]')!;
+      mark.focus();
+      mark.dispatchEvent(arrow());
+      expect(step).not.toHaveBeenCalled();
+      element.querySelector('[data-photo-canvas]')!.dispatchEvent(arrow());
+      expect(step).toHaveBeenCalledOnce();
+
+      mockApi.get.mockClear();
+      view.componentInstance.photo.update(photo => photo && { ...photo, star_rating: 3 });
+      await settle();
+      expect(mockApi.get).not.toHaveBeenCalledWith('/photo/annotations', expect.anything());
+
+      // A failed read while the overlay is on keeps the button, so it can still be switched off.
+      failing = true;
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg', image_width: 1000, image_height: 500 }));
+      await settle();
+      element.querySelector<HTMLButtonElement>('[data-annotations-toggle]')!.click();
+      await settle();
+      expect(element.querySelector('[data-annotations-toggle]')).toBeNull();
+
+      // The failed read can be tried again from the photo, and an assistant write reads it again too.
+      localStorage.setItem(ANNOTATIONS_ENABLED_KEY, '1');
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 1000, image_height: 500 }));
+      (view.componentInstance as unknown as { annotations: { enabled: { set(on: boolean): void } } }).annotations.enabled.set(true);
+      await settle();
+      const retry = () => [...element.querySelectorAll<HTMLButtonElement>('[role="alert"] button')]
+        .find(button => button.textContent!.trim() === 'photo_annotations.retry');
+      expect(retry()).toBeDefined();
+      failing = false;
+      retry()!.click();
+      await settle();
+      expect(retry()).toBeUndefined();
+      expect(element.querySelector('[data-annotation-layer] text')?.textContent).toBe('Vega');
+
+      failing = true;
+      changes$.next({ paths: [samplePhoto.path] });
+      await settle();
+      expect(retry()).toBeDefined();
+      failing = false;
+      changes$.next({ paths: [samplePhoto.path] });
+      await settle();
+      expect(element.querySelector('[data-annotation-layer] text')?.textContent).toBe('Vega');
+
+      // A photo of another shape than the annotations were made for.
+      view.componentInstance.photo.set(makePhoto({ path: '/plain.jpg' }));
+      await settle();
+      view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path, image_width: 500, image_height: 1000 }));
+      await settle();
+      expect(element.querySelector('[data-annotation]')).toBeNull();
+      expect(element.querySelector('[data-annotation-mismatch]')).not.toBeNull();
+
+      // On a phone the switch is in the More menu.
+      const entry = async () => {
+        element.querySelector<HTMLButtonElement>('button[aria-label="nav.more"]')!.click();
+        await settle();
+        return document.querySelector<HTMLButtonElement>('[data-annotations-menu]')!;
+      };
+      const hide = await entry();
+      expect(hide.textContent).toContain('photo_annotations.hide');
+      hide.click();
+      await settle();
+      expect(element.querySelector('[data-annotation-layer]')).toBeNull();
+      const show = await entry();
+      expect(show.textContent).toContain('photo_annotations.show');
+      show.click();
+      await settle();
+      expect(element.querySelector('[data-annotation-layer]')).not.toBeNull();
+    } finally {
+      element.remove();
+      localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
     }
   });
 
@@ -1470,6 +1594,327 @@ describe('PhotoDetailComponent', () => {
       expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
     });
 
+    it('goes to actual pixels from the 1:1 button and Z, asking for the original, and Z fits the photo again', () => {
+      const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector('[data-rendition-actual]')!;
+      expect(button.getAttribute('aria-current')).toBeNull();
+      const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
+      const pressZ = () => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
+        document.dispatchEvent(event); page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return event;
+      };
+      (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!.click();
+      page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      expect(scale()).toBeGreaterThan(1);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(button.getAttribute('aria-current')).toBe('true');
+      expect(pressZ().defaultPrevented).toBe(true);
+      expect(scale()).toBe(1);
+      expect(button.getAttribute('aria-current')).toBeNull();
+      pressZ();
+      expect(scale()).toBeGreaterThan(1);
+      const keymap = TestBed.inject(KeyboardMappingService);
+      keymap.setKey('favourite', 'z');
+      try {
+        const zoomed = scale();
+        pressZ();
+        expect(scale()).toBe(zoomed);
+      } finally { keymap.resetAll(); }
+    });
+
+    function atOneToOne() {
+      const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!;
+      const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+      const update = () => { page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges(); };
+      button.click(); update();
+      expect(zoom.scale()).toBeCloseTo(6000 / 900, 9);
+      return { ...page, button, zoom, update };
+    }
+
+    it('takes actual pixels from the decoded original once it is there', () => {
+      const page = atOneToOne();
+      page.settle(3, 'load', 3000, 2000);
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(3000 / 900, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('stays at actual pixels when the picture area changes size', () => {
+      const page = atOneToOne();
+      box = { width: 1200, height: 800 };
+      window.dispatchEvent(new Event('resize'));
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(6000 / 1200, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('leaves Z alone in a text field, with a modifier, on key repeat and under a dialog', () => {
+      const page = atOneToOne();
+      const zoomed = page.zoom.scale();
+      const field = document.body.appendChild(document.createElement('input'));
+      const press = (init: KeyboardEventInit = {}, target: EventTarget = document) => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true, ...init });
+        target.dispatchEvent(event); page.update();
+        expect(event.defaultPrevented).toBe(false);
+        expect(page.zoom.scale()).toBe(zoomed);
+      };
+      try {
+        press({}, field);
+        for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) press(modifiers);
+        press({ repeat: true });
+        mockDialog.openDialogs.push({});
+        press();
+      } finally { field.remove(); }
+    });
+
+    describe('with a RAW beside the photo', () => {
+      const raw = (path: string) => `${original(path)}&variant=raw`;
+      const switchTo = (page: ReturnType<typeof open>, label: string) => {
+        [...page.fixture.nativeElement.querySelectorAll('[data-raw-switch] button') as NodeListOf<HTMLButtonElement>]
+          .find(button => button.textContent === label)!.click();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      };
+      const offerRaw = (extension = 'cr2') => mockApi.get.mockImplementation((url: string, params?: { path: string }) =>
+        url === '/download/options'
+          ? of({ options: [{ type: 'original', label: 'original' }, ...(params?.path === '/a.jpg' ? [{ type: 'raw', label: 'raw', extension }] : [])] })
+          : of({}));
+      const openSettled = async (photo = wide) => {
+        const page = open(photo);
+        await Promise.resolve(); await Promise.resolve();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return page;
+      };
+      const pressed = (page: ReturnType<typeof open>) =>
+        page.fixture.nativeElement.querySelector('[data-raw-switch] [aria-pressed="true"]')?.textContent;
+
+      it('switches between the photo and its RAW, without a darktable profile configured', async () => {
+        offerRaw();
+        const page = await openSettled();
+        expect(pressed(page)).toBe('JPG');
+        expect(page.component.downloadOptions().map((option: { type: string }) => option.type)).toEqual(['original', 'raw']);
+        switchTo(page, 'RAW');
+        expect(pressed(page)).toBe('RAW');
+        expect(page.requested()[1]).toBe(raw('/a.jpg'));
+        switchTo(page, 'JPG');
+        expect(page.requested()[1]).toBe(original('/a.jpg'));
+      });
+
+      it('opens the next photo on its own file, and offers no switch where there is no RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.show({ ...wide, path: '/b.jpg' });
+        expect(page.component.showingRaw()).toBe(false);
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('offers no switch for a photo that is itself a RAW', async () => {
+        offerRaw('cr2');
+        const page = await openSettled();
+        page.show({ ...wide, path: '/a.CR2' });
+        page.component.downloadOptions.set([{ type: 'raw', label: 'raw', extension: 'cr2' }]);
+        page.fixture.detectChanges();
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('hides the photo itself while a loaded RAW is shown, and pans within the RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        const thumbnail = page.fixture.nativeElement.querySelector('[data-photo-canvas] > img') as HTMLImageElement;
+        const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+        switchTo(page, 'RAW');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        page.settle(3, 'load', 6000, 6000);
+        expect(thumbnail.classList).toContain('opacity-0');
+        expect(zoom.imageSize()).toEqual({ width: 6000, height: 6000 });
+        switchTo(page, 'JPG');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        expect(zoom.imageSize()).toEqual({ width: 6000, height: 4000 });
+      });
+
+      const hiddenLayers = (page: ReturnType<typeof open>) => ['app-photo-face-layer', 'app-photo-object-layer']
+        .map(layer => page.fixture.nativeElement.querySelector(layer).classList.contains('invisible'));
+
+      it('hides the face and object boxes over a RAW framed differently from the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        expect(hiddenLayers(page)).toEqual([false, false]);
+        page.settle(3, 'load', 6000, 6000);
+        expect(hiddenLayers(page)).toEqual([true, true]);
+        switchTo(page, 'JPG');
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      it('keeps the face and object boxes over a RAW framed like the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 6000, 4000);
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      const zoomOf = (page: ReturnType<typeof open>) =>
+        page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+      const oneToOne = (page: ReturnType<typeof open>) =>
+        page.fixture.nativeElement.querySelector('[data-rendition-actual]') as HTMLButtonElement;
+      const openAtOneToOne = async (photo = wide) => {
+        offerRaw();
+        const page = await openSettled(photo);
+        page.settle(2, 'load');
+        oneToOne(page).click();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return { ...page, zoom: zoomOf(page), lit: () => oneToOne(page).getAttribute('aria-current') };
+      };
+
+      it('takes actual pixels, the zoom limit and the readout from the file on screen', async () => {
+        const page = await openAtOneToOne();
+        const { zoom } = page;
+        const expectPixels = (width: number) => {
+          expect(zoom.scale()).toBeCloseTo(width / 900, 9);
+          expect(zoom.maximumScale()).toBeCloseTo(4 * width / 900, 9);
+          expect(page.lit()).toBe('true');
+        };
+        page.settle(3, 'load', 6000, 4000);
+        expectPixels(6000);
+        expect(page.readout()).toContain('6000 × 4000');
+        switchTo(page, 'RAW');
+        // Until the RAW is there, the photo's preview is on screen.
+        expectPixels(6000);
+        expect(page.readout()).toContain('1920 × 1280');
+        page.settle(3, 'load', 3000, 2000);
+        expectPixels(3000);
+        expect(page.readout()).toContain('3000 × 2000');
+        switchTo(page, 'JPG');
+        expectPixels(6000);
+        expect(page.readout()).not.toContain('3000 × 2000');
+        page.settle(3, 'load', 6000, 4000);
+        expectPixels(6000);
+        expect(page.readout()).toContain('6000 × 4000');
+      });
+
+      it('keeps the pixels of the photo when the RAW does not load', async () => {
+        const page = await openAtOneToOne();
+        switchTo(page, 'RAW');
+        page.settle(3, 'error', 0, 0);
+        expect(page.zoom.imageSize()).toEqual({ width: 6000, height: 4000 });
+        expect(page.zoom.scale()).toBeCloseTo(6000 / 900, 9);
+        expect(page.lit()).toBe('true');
+      });
+
+      it('keeps the same part of the picture in view from the photo to its RAW and back, cropped or not', async () => {
+        // Wider than both files, so Fit draws the 16:9 photo larger than its 3:2 RAW.
+        box = { width: 1400, height: 700 };
+        const page = await openAtOneToOne({ ...wide, image_height: 3375 });
+        const { zoom } = page;
+        const canvas = page.fixture.nativeElement.querySelector('[data-photo-canvas]') as HTMLElement;
+        for (const key of [...Array(20).fill('ArrowRight'), ...Array(5).fill('ArrowDown')]) {
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        }
+        /** Image pixels from the middle of the picture to the middle of the panel. */
+        const middle = () => {
+          const { width, height } = zoom.imageSize()!;
+          const fit = Math.min(box.width / width, box.height / height);
+          return [-zoom.panX() / fit, -zoom.panY() / fit];
+        };
+        const expectView = (scale: number) => {
+          expect(zoom.scale()).toBeCloseTo(scale, 9);
+          expect(middle()[0]).toBeCloseTo(800, 6);
+          expect(middle()[1]).toBeCloseTo(200, 6);
+        };
+        expectView(3375 / 700);
+        switchTo(page, 'RAW');
+        expectView(3375 / 700);
+        page.settle(3, 'load', 6000, 4000);
+        expectView(4000 / 700);
+        switchTo(page, 'JPG');
+        expectView(3375 / 700);
+      });
+
+      it('zooms the face and object boxes with a RAW framed like the photo, and brings them back zoomed after another', async () => {
+        const page = await openAtOneToOne();
+        const boxTransforms = () => ['app-photo-face-layer', 'app-photo-object-layer']
+          .map(layer => page.fixture.debugElement.query(By.css(layer)).componentInstance.transform());
+        const expectBoxes = (hidden: boolean, scale: number) => {
+          expect(hiddenLayers(page)).toEqual([hidden, hidden]);
+          expect(boxTransforms()).toEqual([page.zoom.transform(), page.zoom.transform()]);
+          expect(page.zoom.scale()).toBeCloseTo(scale, 9);
+        };
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 3000, 2000);
+        expectBoxes(false, 3000 / 900);
+        switchTo(page, 'JPG');
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 6000, 6000);
+        expectBoxes(true, 6000 / 600);
+        switchTo(page, 'JPG');
+        expectBoxes(false, 6000 / 900);
+      });
+
+      it('fits the next photo, and measures it by its own pixels, after a zoom into the RAW', async () => {
+        const page = await openAtOneToOne();
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 3000, 2000);
+        page.show({ ...wide, path: '/b.jpg', image_width: 4500, image_height: 3000 });
+        expect(page.zoom.transform()).toBe('');
+        expect(page.lit()).toBeNull();
+        expect(page.zoom.maximumScale()).toBeCloseTo(4 * 4500 / 900, 9);
+        oneToOne(page).click(); page.fixture.detectChanges();
+        expect(page.zoom.scale()).toBeCloseTo(4500 / 900, 9);
+      });
+
+      it('hides a plugin overlay over a RAW framed differently from the photo, and only there', async () => {
+        const payload = {
+          version: 1, image: { width: 6000, height: 4000 },
+          items: [{ id: 'vega', label: 'Vega', group: 'star', shape: 'point', x: 100, y: 100 }],
+        };
+        offerRaw();
+        const answer = mockApi.get.getMockImplementation()!;
+        mockApi.get.mockImplementation((url: string, params?: { path: string }) =>
+          url === '/photo/annotations' ? of({ annotations: [{ source: 'sky-labels', payload }] }) : answer(url, params));
+        localStorage.setItem(ANNOTATIONS_ENABLED_KEY, '1');
+        try {
+          const page = await openSettled();
+          const overlayHidden = () => {
+            const marker = page.fixture.nativeElement.querySelector('[data-annotation]') as Element;
+            expect(marker.textContent).toContain('Vega');
+            return marker.closest('.invisible') !== null;
+          };
+          switchTo(page, 'RAW');
+          expect(overlayHidden()).toBe(false);
+          page.settle(3, 'load', 6000, 6000);
+          expect(overlayHidden()).toBe(true);
+          switchTo(page, 'JPG');
+          expect(overlayHidden()).toBe(false);
+          switchTo(page, 'RAW');
+          page.settle(3, 'load', 6000, 4000);
+          expect(overlayHidden()).toBe(false);
+        } finally {
+          localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
+        }
+      });
+
+      it('copies the RAW while it is on screen, else the photo', async () => {
+        vi.stubGlobal('ClipboardItem', class { constructor(readonly items: unknown) {} });
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: vi.fn(async () => undefined) } });
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('not decoded here'); }));
+        offerRaw();
+        const page = await openSettled();
+        const copy = () => (page.component as unknown as { copyPhoto(path: string): Promise<void> }).copyPhoto('/a.jpg');
+        switchTo(page, 'RAW');
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(original('/a.jpg'));
+        page.settle(3, 'load', 6000, 4000);
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(raw('/a.jpg'));
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      });
+    });
+
     it.each([
       ['a wide picture area', { width: 2400, height: 1600 }, 1],
       ['a dense screen', { width: 1200, height: 800 }, 2],
@@ -2071,13 +2516,41 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');
+
+      mockApi.getFile.mockReturnValueOnce(of({ blob: new Blob(['raw']), name: 'Test.ARW' }));
+      await component.download('/photos/test.jpg', 'raw');
+      expect((clickSpy.mock.contexts[1] as HTMLAnchorElement).download).toBe('Test.ARW');
 
       appendSpy.mockRestore();
       removeSpy.mockRestore();
       clickSpy.mockRestore();
     });
+  });
+
+  it('asks once per photo what it can be downloaded as, and drops the request with the photo or the page', () => {
+    const asked: { path: string; answer: Subject<unknown> }[] = [];
+    const get = mockApi.get.getMockImplementation()!;
+    mockApi.get.mockImplementation((url: string, params?: { path: string }) => {
+      if (url !== '/download/options') return get(url, params);
+      const answer = new Subject<unknown>();
+      asked.push({ path: params!.path, answer });
+      return answer;
+    });
+    createComponent();
+    TestBed.flushEffects();
+    asked.length = 0;
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg' });
+    TestBed.flushEffects();
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg', star_rating: 3 });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.path)).toEqual(['/photos/a.jpg']);
+    component.photo.set({ ...samplePhoto, path: '/photos/b.jpg' });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.answer.observed)).toEqual([false, true]);
+    TestBed.resetTestingModule();
+    expect(asked[1].answer.observed).toBe(false);
   });
 
   describe('downloadSocialCrop', () => {
@@ -2097,7 +2570,7 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalledWith(
+      expect(mockApi.getFile).toHaveBeenCalledWith(
         `/api/photo/social_crop?path=${encodeURIComponent('/photos/test.jpg')}&preset=square`,
       );
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');
@@ -2342,6 +2815,23 @@ describe('PhotoDetailComponent', () => {
       expect(store.photos().map(photo => photo.star_rating)).toEqual([4, 4]);
       expect(record).not.toHaveBeenCalled();
     });
+  });
+
+  it.each(['setRating', 'toggleFavorite', 'toggleRejected', 'reviewPhoto'] as const)('makes Ctrl/Cmd+Z wait for %s still on its way', async action => {
+    createComponent();
+    component.photo.set({ ...samplePhoto });
+    const response = new Subject<unknown>();
+    mockApi.post.mockReturnValue(response);
+    const writing = action === 'setRating' ? component.setRating(samplePhoto.path, 4)
+      : action === 'reviewPhoto' ? component.reviewPhoto('kept') : component[action](samplePhoto.path);
+    let settled = false;
+    const settling = TestBed.inject(UndoService).settle().then(() => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(response.observed).toBe(true);
+    expect(settled).toBe(false);
+    response.next({}); response.complete();
+    await settling;
+    await writing;
   });
 
   describe('setRating', () => {
@@ -3523,6 +4013,31 @@ describe('PhotoDetailComponent', () => {
       expect(mockApi.put).toHaveBeenCalledWith('/photo/manual_tags', { path: base.path, tag: 'Alpha' });
       expect(component.photo().manual_tags).toEqual(['alpha', 'trip']);
       expect(stored().manual_tags).toEqual(['alpha', 'trip']);
+    });
+
+    it('addManualTag says where an album tag went instead of listing it', async () => {
+      mockApi.put.mockReturnValue(of({ success: true, tag: 'club/fair', skipped_existing: false, album_tag: true }));
+      seed();
+      const open = vi.spyOn(component.snackBar, 'open');
+
+      await component.addManualTag(base, 'club/fair');
+
+      expect(component.photo().manual_tags).toEqual(['trip']);
+      expect(open).toHaveBeenCalledWith('album_tags.added', '', { duration: 4000 });
+    });
+
+    it('addManualTag puts an album tag on the gallery row, where Edit tags reads it', async () => {
+      mockApi.put.mockReturnValue(of({ success: true, tag: 'club/fair', skipped_existing: false, album_tag: true }));
+      seed();
+      component.store.photos.set([{ ...base, album_tags: ['photographer[lee]'] }]);
+      const reload = vi.spyOn(component.store, 'reloadTagOptions').mockResolvedValue(undefined);
+
+      await component.addManualTag(base, 'club/fair');
+      await component.addManualTag(base, 'club/fair');
+
+      expect(stored().album_tags).toEqual(['club/fair', 'photographer[lee]']);
+      expect(reload).toHaveBeenCalledTimes(2);
+      expect(stored().manual_tags).toEqual(['trip']);
     });
 
     it('addManualTag adds no chip when the server reports the tag already present as a manual tag', async () => {

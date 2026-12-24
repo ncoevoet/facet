@@ -18,7 +18,7 @@ prestazioni. Scegli quella che fa per te.
 
 | La tua situazione | Vai a |
 |----------------|-------|
-| Windows, macOS o Linux, in un container | [Installa con Docker](#installa-con-docker) |
+| Windows, Linux o un Mac Intel, in un container | [Installa con Docker](#installa-con-docker) |
 | Windows, macOS o Linux, senza container | [Installa senza Docker](#installa-senza-docker) |
 | Un Mac con Apple Silicon, senza terminale | [App macOS](#app-macos) |
 | Un NAS, o un server che vuoi raggiungere da altre macchine | [Distribuzione](DEPLOYMENT.md) |
@@ -338,6 +338,12 @@ docker compose up -d                                             # riavvia con l
 - Hai avviato con un elenco di `-f`? Dai lo stesso elenco a ogni comando, oppure [impostalo una volta in `.env`](#altre-cartelle-di-foto-e-override-locali).
 - `git pull` si rifiuta perché hai modificato un file compose, per esempio la sua riga `image:`? Esegui
   `git stash`, poi `git pull`, poi `git stash pop`.
+- Il log della scansione riporta `Permission denied` per un modello? Un comando precedente è stato eseguito
+  come root (un `exec` semplice, senza `-u facet`) e ha lasciato file di modelli che solo root può modificare.
+  Assegnali a `facet`, una sola volta:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux o macOS, da un clone.** Ferma il viewer, poi:
 
@@ -357,6 +363,12 @@ da Facet e duplica la sua cartella `library`.
 La copia viene scritta accanto alla libreria come `photo_scores_pro.db.backup-<time>`; vengono conservate le ultime tre.
 Il primo avvio di una nuova versione può richiedere qualche minuto su una libreria grande, mentre la
 converte: vedi [Aggiornamento dalla 1.33 o precedente](DEPLOYMENT.md#aggiornamento-dalla-133-o-precedente).
+
+**Per tornare indietro,** ferma Facet e installa prima la versione precedente (in un clone, per esempio
+`git checkout v1.33.1`, poi `bash install.sh`): una versione nuova convertirebbe di nuovo la libreria al
+prossimo avvio. Poi elimina `photo_scores_pro.db-wal` e `photo_scores_pro.db-shm` se ci sono e copia
+il backup su `photo_scores_pro.db`. Lasciati lì da un aggiornamento interrotto, i due file danneggerebbero la
+libreria. In un clone, esegui `git checkout master` prima del prossimo `git pull`.
 
 ## Primo avvio: cosa aspettarsi
 
@@ -504,8 +516,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 Il file resta tuo e modificabile, e le scritture di Facet lo mantengono tale. Alternative:
-`podman unshare chown` per modificare un file di proprietà del container, oppure `--userns=keep-id` (o un
-override `user:` di compose) così l'utente del container *sei tu*.
+`podman unshare chown` per modificare un file di proprietà del container, oppure, con Podman,
+`--userns=keep-id:uid=1000,gid=1000` così l'utente del container *sei tu*.
 
 > **Attenzione — aggiornamento da un vecchio file compose.** Le versioni precedenti montavano
 > `- ./scoring_config.json:/app/scoring_config.json`. Il file compose fornito non lo fa più.
@@ -543,13 +555,15 @@ Vengono pubblicate tre immagini:
 
 | Immagine | Contenuto | Decompressa |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Build CPU snella | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Build CPU snella | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predefinita per `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); vedi [Scheda NVIDIA meno recente](#scheda-nvidia-meno-recente-maxwell-pascal-volta) | 8,8 GB |
 
 - Entrambe le immagini CUDA includono `onnxruntime-gpu` (1.26.0, CUDA 12) al posto di `onnxruntime`, così il
   rilevamento dei volti gira sulla GPU. L'immagine CPU mantiene `onnxruntime`.
-- Tutte e tre sono solo `linux/amd64`. Su ARM, compila in locale con `docker compose build`.
+- Tutte e tre sono solo `linux/amd64`. Docker su ARM non è ancora supportato, nemmeno con una build
+  locale ([perché](DEPLOYMENT.md#eseguire-limmagine-pubblicata)). Su un Mac con Apple Silicon,
+  [installa senza Docker](#installa-senza-docker).
 - `docker compose build` (o `up --build`) compila da questo repository. Argomenti di build:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (vedi il `Dockerfile`).
@@ -907,8 +921,8 @@ Le dimensioni sono decimali (GB = 10⁹ byte, MB = 10⁶ byte).
 Totali per profilo (download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` con composizione Qwen2-VL circa 11,3 GB (solo modalità commerciale, vedi nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign e i modelli per i volti commerciali). Q-ReAlign, se attivo, aggiunge 2,24 GB agli altri totali.
 
-Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,34 GB decompressa,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Le immagini Docker stesse, prima di qualsiasi download di modelli: `latest` 3,63 GB decompressa,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Distribuzione › Dimensione dell'immagine](DEPLOYMENT.md#dimensione-dellimmagine)). Le dimensioni di download
 compresse non sono ancora misurate.
 
@@ -947,7 +961,7 @@ con restrizioni), scarica il file e mettilo in `pretrained_models/samp_net.pth`.
 | `tqdm` | Barre di avanzamento |
 | `exifread` | Estrazione dei metadati EXIF |
 | `insightface` | Rilevamento e riconoscimento dei volti |
-| `transformers`, `accelerate` | Modelli SigLIP/BiRefNet/VLM (profili 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modelli SigLIP/BiRefNet/VLM (profili 8gb+) |
 | `scipy` | Calcolo scientifico |
 | `hdbscan` | Clustering dei volti (porta con sé scikit-learn) |
 | `reverse_geocoder` | Geocodifica inversa per il GPS |

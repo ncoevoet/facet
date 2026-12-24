@@ -266,6 +266,31 @@ class TestCrud:
         assert len(delete_calls) == 2
         mock_conn.commit.assert_called_once()
 
+    @pytest.mark.parametrize("change", [
+        "UPDATE albums SET name = 'Other' WHERE id = 1",
+        "UPDATE album_photos SET photo_path = '/c.jpg' WHERE photo_path = '/b.jpg'",
+        "UPDATE album_client_picks SET comment = 'crop it'",
+    ])
+    def test_a_delete_with_a_digest_refuses_an_album_that_changed(self, client, tmp_path, change):
+        from db import get_connection, init_database
+
+        db_path = str(tmp_path / "digest.db")
+        init_database(db_path)
+        with get_connection(db_path) as conn, mock.patch(f"{_ALBUMS_MODULE}.get_db", lambda: get_connection(db_path)):
+            conn.execute("INSERT INTO photos (path) VALUES ('/a.jpg'), ('/b.jpg'), ('/c.jpg')")
+            conn.execute("INSERT INTO albums (id, name) VALUES (1, 'Trip')")
+            conn.execute("INSERT INTO album_photos (album_id, photo_path) VALUES (1, '/a.jpg'), (1, '/b.jpg')")
+            conn.execute("INSERT INTO album_client_picks (album_id, photo_path, picked) VALUES (1, '/a.jpg', 1)")
+            conn.commit()
+            assert "digest" not in client.get("/api/albums/1").json()
+            read = client.get("/api/albums/1?include_digest=true").json()["digest"]
+            conn.execute(change)
+            conn.commit()
+            assert client.delete("/api/albums/1", params={"expected_digest": read}).status_code == 409
+            now = client.get("/api/albums/1?include_digest=true").json()["digest"]
+            assert client.delete("/api/albums/1", params={"expected_digest": now}).status_code == 200
+            assert conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0] == 0
+
 
 
 class TestSharing:

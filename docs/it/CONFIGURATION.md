@@ -37,6 +37,7 @@ Ogni impostazione è distribuita in `config/scoring_config.default.json`. Il tuo
 - [Prestazioni](#performance)
 - [Archiviazione](#storage)
 - [Plugin](#plugins)
+- [Componenti aggiuntivi](#componenti-aggiuntivi)
 - [Capsule](#capsules)
 - [Gruppi di similarità](#similarity-groups)
 - [Scene](#scenes)
@@ -277,7 +278,7 @@ Aggiungi una chiave sotto `scoring_contexts` e funziona come un preset fornito: 
 }
 ```
 
-Se `label_key` non ha traduzione, il selettore mostra il **`name`** del contesto (per esempio `dance_comp`). Aggiungi la chiave a tutti e sei i pacchetti `i18n/translations/*.json` per ottenere un'etichetta localizzata.
+Se `label_key` non ha traduzione, il selettore mostra il **`name`** del contesto (per esempio `dance_comp`). Aggiungi la chiave a tutti i pacchetti `i18n/translations/*.json` per ottenere un'etichetta localizzata.
 
 ### Modificare un contesto
 
@@ -413,8 +414,8 @@ Controlla l'analisi dell'esposizione e il rilevamento del clipping.
 
 | Impostazione | Predefinito | Descrizione |
 |---------|---------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Segnala se > 15% dei pixel è nero puro |
-| `highlight_clip_threshold_percent` | `10` | Segnala se > 10% dei pixel è bianco puro |
+| `shadow_clip_threshold_percent` | `15` | Segnala se > 15% dei pixel è molto scuro (luminanza inferiore a 30 sulla scala 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Segnala se > 10% dei pixel è molto chiaro (luminanza di 225 o più) |
 | `silhouette_detection` | `true` | Se `true`, una foto contrassegnata `is_silhouette` salta la penalità di clipping nel suo punteggio aggregato. Il flag in sé non è configurabile: deriva da una regola fissa basata sul volto (vedi [SCORING.md](SCORING.md)) |
 
 ---
@@ -1532,7 +1533,7 @@ Soglie per `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Avvisa se il peso della qualità è ≤ a questo valore |
 | `correlation_dominant_threshold` | `0.5` | Avviso di "segnale dominante" |
 | `category_min_samples` | `50` | Foto minime per categoria |
-| `category_imbalance_threshold` | `0.5` | Avviso di divario di punteggio |
+| `category_imbalance_threshold` | `0.5` | Elenca le categorie il cui punteggio medio dista dalla media generale più di questo valore (solo a titolo informativo, mai applicato) |
 | `score_clustering_std_threshold` | `1.0` | Avvisa se la dev. standard è < a questo valore |
 | `top_score_threshold` | `8.5` | Avvisa se l'aggregato massimo è < a questo valore |
 | `exposure_avg_threshold` | `8.0` | Avvisa se l'esposizione media è > a questo valore |
@@ -1794,7 +1795,7 @@ Note:
 - La scelta dell'istogramma di un utente è memorizzata in `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) e prevale su questi predefiniti. Le due impostazioni sono indipendenti.
 - Le bolle **Hover** e **Click** non mostrano alcun istogramma.
 
-**Il clipping è misurato per canale, esattamente ai bin 0 e 255.** È memorizzato in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` come quota di pixel del peggior canale. Differisce dai flag `shadow_clipped` / `highlight_clipped`, che coprono le bande di luminanza 0–30 e 225–255 e alimentano `exposure_score`.
+**Il clipping è misurato per canale, esattamente ai bin 0 e 255.** È memorizzato in `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` come quota di pixel del peggior canale. Differisce dai flag `shadow_clipped` / `highlight_clipped`, che coprono le bande di luminanza 0–29 e 225–255 e alimentano `exposure_score`.
 
 **`NULL` significa sconosciuto, mai pulito.** Una foto con un istogramma memorizzato più vecchio non ha dati di canale, quindi non riceve alcun badge e non corrisponde a nessun lato del filtro della galleria. `python facet.py --backfill-clipping` riempie le colonne dagli istogrammi memorizzati; non decodifica immagini e può essere ripreso.
 
@@ -2134,6 +2135,24 @@ Opzioni del webhook: `url` (obbligatorio), `events` (lista di nomi di eventi), `
 |--------|------|-------------|
 | `GET` | `/api/plugins` | Elenca plugin, webhook e azioni caricati |
 | `POST` | `/api/plugins/test-webhook` | Invia un payload di test a un URL webhook |
+
+---
+
+## Componenti aggiuntivi
+
+Programmi autonomi che lavorano con la libreria tramite `/mcp`, ciascuno con un token limitato alle autorizzazioni del suo manifesto. Vedi [Componenti aggiuntivi](AGENTS.md#componenti-aggiuntivi).
+
+```json
+{
+  "addons": {
+    "enabled": false
+  }
+}
+```
+
+| Chiave | Predefinito | Descrizione |
+|-----|---------|-------------|
+| `enabled` | `false` | Accettare i componenti della cartella `addons` accanto al database. Anche `viewer.mcp.enabled` deve essere attivo. Riavvia il viewer dopo una modifica |
 
 ---
 
@@ -2575,7 +2594,7 @@ L'esportazione dei sidecar può trasformare il punteggio di una foto in stelle. 
 |---------|---------|-------------|
 | `enabled` | `false` | Scrive le stelle calcolate dal punteggio `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Punteggio minimo per 5, 4, 3 e 2 stelle. Sotto l'ultimo la foto resta senza valutazione |
-| `only_when_unrated` | `true` | Salta una foto che hai valutato, messo tra i preferiti, tenuto o scartato; `false` lascia che il punteggio sostituisca le tue stelle |
+| `only_when_unrated` | `true` | Salta una foto che hai valutato, messo tra i preferiti, tenuto o scartato, e mantiene una valutazione scritta nel file da un altro programma (salvo che tu abbia azzerato la tua in Facet); `false` lascia che il punteggio sostituisca le tue stelle e quella valutazione |
 
 ## Esportazione social
 
@@ -2713,7 +2732,7 @@ Distribuisce gli «scatti migliori» curati a dispositivi in modalità chiosco s
 
 Genera un token con `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-La curatela esclude le foto rifiutate, spazzatura (`junk_kind`) e con occhi chiusi, applica i filtri di punteggio, preferiti e categorie, poi sceglie un campione casuale ponderato per punteggio. La ricetta Home Assistant è in [Visualizzatore web — Cornice digitale / Chiosco](VIEWER.md#cornice-digitale--chiosco).
+La curatela esclude le foto rifiutate, spazzatura (`junk_kind`) e con occhi chiusi, e quelle nel cestino, spostate o scomparse, applica i filtri di punteggio, preferiti e categorie, poi sceglie un campione casuale ponderato per punteggio. La ricetta Home Assistant è in [Visualizzatore web — Cornice digitale / Chiosco](VIEWER.md#cornice-digitale--chiosco).
 
 > **Avvertenza:** Un token di cornice non è un login utente. In [modalità multiutente](#users) ignora le `directories` private di ciascun utente e può leggere le foto di tutti gli utenti, non solo `shared_directories`. Emetti token di cornice solo dove ogni utente lo accetta.
 

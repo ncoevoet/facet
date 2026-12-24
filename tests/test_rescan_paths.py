@@ -24,7 +24,7 @@ import pytest
 import facet
 from config import ScoringConfig
 from db.schema import init_database
-from tests.conftest import admin_share_or_skip, symlink_or_skip
+from tests.conftest import admin_share_or_skip, link_folder, symlink_or_skip
 from utils import path_cache
 from utils.image_loading import SCANNABLE_IMAGE_EXTENSIONS
 
@@ -43,11 +43,6 @@ def _photo(path):
     with open(_raw(path), 'wb') as stream:
         stream.write(b'x')
     return path
-
-
-def _junction(link, target):
-    import _winapi
-    _winapi.CreateJunction(str(target), str(link))
 
 
 def _link_on_the_server(monkeypatch, link, target):
@@ -467,8 +462,8 @@ def test_links_to_files_and_folders(scan, photos, tmp_path):
 @windows_only
 def test_junctions_inside_the_folder(scan, photos, tmp_path):
     outside = _photo(tmp_path / 'outside' / 'sub' / 'o.jpg').parent.parent
-    _junction(photos / 'A' / 'to_outside', outside)
-    _junction(photos / 'twice', photos / 'c')
+    link_folder(photos / 'A' / 'to_outside', outside)
+    link_folder(photos / 'twice', photos / 'c')
     asked = _same_strings_as_resolving_everything(scan, photos)
     assert sorted(Path(p).relative_to(photos).as_posix() for p in asked) == [
         'A/to_outside/sub/o.jpg', 'twice/IMG 1.jpg', 'twice/z.png']
@@ -520,7 +515,7 @@ def test_a_folder_that_is_a_link(scan, photos, tmp_path):
 
 @windows_only
 def test_a_folder_that_is_a_junction(scan, photos, tmp_path):
-    _junction(tmp_path / 'junction', photos)
+    link_folder(tmp_path / 'junction', photos)
     assert _same_strings_as_resolving_everything(scan, tmp_path / 'junction', photos) == []
 
 
@@ -548,7 +543,7 @@ def test_a_short_folder_name(scan, tmp_path):
 @windows_only
 def test_a_network_share(scan, photos):
     share = Path(admin_share_or_skip(photos))
-    _junction(photos / 'twice', photos / 'c')
+    link_folder(photos / 'twice', photos / 'c')
     _photo(photos / 'trip' / 't.jpg')
     _photo(photos / 'trip.' / 't.jpg')
     asked = _same_strings_as_resolving_everything(scan, share)
@@ -587,7 +582,7 @@ def test_a_stored_photo_replaced_by_a_link_is_resolved(scan, photos, tmp_path):
 def test_a_stored_folder_replaced_by_a_junction_is_resolved(scan, photos, tmp_path):
     scan(photos)
     (photos / 'A').rename(tmp_path / 'moved')
-    _junction(photos / 'A', tmp_path / 'moved')
+    link_folder(photos / 'A', tmp_path / 'moved')
     again = scan(photos)
     assert again.strings == _reference([photos])
     assert sorted(again.scored) == [str(tmp_path / 'moved' / 'deep' / 'er' / 'y.jpg'), str(tmp_path / 'moved' / 'x.JPG')]
@@ -601,7 +596,7 @@ def test_the_walk_lists_what_os_walk_lists_in_the_same_order(photos, tmp_path, m
     (photos / 'empty').mkdir()
     loop = photos / 'Z' / 'loop.jpg'
     if sys.platform == 'win32':
-        _junction(photos / 'Z' / 'junction', photos / 'c')
+        link_folder(photos / 'Z' / 'junction', photos / 'c')
         _wsl_link(_photo(loop), 'loop.jpg')   # a real link needs a privilege; _Listing makes it fail as one does
     else:
         loop.symlink_to(loop)

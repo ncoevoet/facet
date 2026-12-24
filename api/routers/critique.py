@@ -209,7 +209,7 @@ def _build_category_reason(photo, category, sc):
     if filters.get('is_silhouette') and photo.get('is_silhouette'):
         details.append({'key': 'silhouette'})
     if filters.get('required_tags'):
-        tags = photo_tag_set(photo.get('tags'), photo.get('tag_model'))
+        tags = photo_tag_set(photo.get('tags'), photo.get('tag_model'), filters.get('tag_match_mode', 'any'))
         matched = [t for t in filters['required_tags'] if t.lower() in tags]
         if matched:
             details.append({'key': 'tags', 'tags': matched})

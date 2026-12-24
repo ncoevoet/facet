@@ -26,6 +26,7 @@ import { UserActivityJournal } from '../../core/agent/user-activity-journal.serv
 import { GalleryStore } from '../gallery/gallery.store';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
 import { MOBILE_DOCKED_BAR_ROW } from '../../shared/utils/mobile-bar';
+import { mergeTarget } from './same-name-merge.service';
 import type { MergeSuggestionsResponse } from '../../core/api/types';
 
 type MergeSuggestion = MergeSuggestionsResponse['suggestions'][number];
@@ -202,8 +203,8 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
   private readonly mergeToolbar = viewChild<TemplateRef<unknown>>('mergeToolbar');
 
   readonly suggestions = signal<MergeSuggestion[]>([]);
-  /** Bumped whenever the list is replaced wholesale: an in-flight rollback may
-   *  only touch the list it was taken from, never a newer threshold's. */
+  /** Bumped whenever the list is replaced wholesale or a merge changed its people:
+   *  an in-flight rollback may only touch the list it was taken from. */
   private suggestionsVersion = 0;
   private readonly destroyRef = inject(DestroyRef);
   private readonly latestSuggestions = new LatestRequest(this.destroyRef);
@@ -282,13 +283,17 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         ? suggestion.person2.id
         : suggestion.person1.id;
 
-      await firstValueFrom(
-        this.api.post('/persons/merge', { source_id: sourceId, target_id: target.id }),
+      const merged = await firstValueFrom(
+        this.api.post<{ name: string | null; new_count: number }>(
+          '/persons/merge', { source_id: sourceId, target_id: target.id }),
       );
       this.faceBoxes.clear();
 
       this.journal.record('person', [], { action: 'merge', count: 1, pairs: [[sourceId, target.id]] });
       this.removeSuggestion(suggestion);
+      this.updatePerson({ id: target.id, name: merged.name, face_count: merged.new_count });
+      // A rejection that fails later must not put back a card with the people as they were before.
+      this.suggestionsVersion++;
       this.snackBar.open(this.i18n.t(I18N.persons.merged), '', { duration: 2000 });
     } catch {
       this.snackBar.open(this.i18n.t(I18N.persons.merge_error), '', { duration: 3000 });
@@ -352,10 +357,8 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
     this.merging.set(true);
     try {
       const merges = this.suggestions().map((s) => {
-        const [source, target] =
-          s.person1.face_count >= s.person2.face_count
-            ? [s.person2, s.person1]
-            : [s.person1, s.person2];
+        const target = mergeTarget([s.person1, s.person2]) as SuggestionPerson;
+        const source = target === s.person1 ? s.person2 : s.person1;
         return { source_id: source.id, target_id: target.id };
       });
 
@@ -366,15 +369,23 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         this.journal.record('person', [], { action: 'merge', count: res.merged_count });
       }
 
-      const count = this.suggestions().length;
       this.suggestions.set([]);
       this.suggestionsVersion++;
-      this.snackBar.open(this.i18n.t(I18N.persons.batch_merged, { count }), '', { duration: 2000 });
+      this.snackBar.open(this.i18n.t(I18N.persons.batch_merged, { count: res.merged_count }), '', { duration: 2000 });
+      // A person who would go into several others goes into the first only: the server proposes what is left.
+      await this.loadSuggestions();
     } catch {
       this.snackBar.open(this.i18n.t(I18N.persons.merge_error), '', { duration: 3000 });
     } finally {
       this.merging.set(false);
     }
+  }
+
+  /** Show the name and face count a merge left ``person`` with on every remaining card: the next merge picks its target by them. */
+  private updatePerson(person: SuggestionPerson): void {
+    const current = (shown: SuggestionPerson) => (shown.id === person.id ? person : shown);
+    this.suggestions.update((list) =>
+      list.map((s) => ({ ...s, person1: current(s.person1), person2: current(s.person2) })));
   }
 
   private removeSuggestion(suggestion: MergeSuggestion): void {

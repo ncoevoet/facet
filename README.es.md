@@ -149,7 +149,7 @@ Pasa el cursor sobre cualquier foto para ver el desglose de la puntuación y los
 - **PWA instalable** — manifiesto de aplicación web + service worker: instálala en la pantalla de inicio, shell de la aplicación sin conexión
 - **Galería virtualizada** — renderiza un puñado de nodos del DOM independientemente del tamaño de la biblioteca, de modo que el desplazamiento sigue siendo rápido con más de 100.000 fotos
 - **Escaneos reanudables** — los escaneos interrumpidos se reanudan (`--resume`), los archivos fallidos se registran y se pueden reintentar (`--retry-failed`), y el progreso se transmite a la interfaz web
-- **7 idiomas en la interfaz** — la interfaz está disponible en inglés, francés, alemán, español, italiano, portugués brasileño y chino simplificado (简体中文); la documentación está disponible en los siete idiomas
+- **9 idiomas en la interfaz** — la interfaz está disponible en inglés, francés, alemán, español, italiano, portugués brasileño, chino simplificado (简体中文), japonés (日本語) y coreano (한국어); la documentación está disponible en los siete primeros
 - **Multiusuario** — directorios, valoraciones y acceso por roles para cada usuario
 - **Plugins y webhooks** — acciones personalizadas activadas por eventos de puntuación
 - **Escaneo desde la interfaz web** — inicia escaneos desde el navegador (superadministrador en modo multiusuario; acceso de edición en una instalación de un solo usuario con contraseña de edición)
@@ -197,7 +197,7 @@ La puntuación estética se basa en modelos y es aproximada; cuenta con ajustar 
 
 ## Inicio rápido
 
-### Docker (recomendado)
+### Docker (recomendado en Linux, Windows y Mac con Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

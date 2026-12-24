@@ -96,7 +96,7 @@ Beispiel: `sports` (Priorität 71) trägt `shutter_speed_max: 0.02`. Eine Tanzau
 
 **Bereits vorhandene Fotos behalten ihre Tags.** Eine Vokabularänderung wirkt nur auf neues Tagging; führen Sie `python facet.py --recompute-tags` aus, um sie auf die Bibliothek anzuwenden.
 
-**Bei `legacy` und `8gb` entscheiden nur die zwei stärksten Tags über die Kategorie.** CLIP sortiert die Tags eines Fotos nach Ähnlichkeit und füllt die Liste bis `max_tags` auf; die letzten sind daher oft unsichere Vermutungen. Für Suche und Filter bleiben alle erhalten, aber `required_tags` und `excluded_tags` betrachten nur die ersten zwei. Tags eines Vision-Modells und des SigLIP-2-Taggers zählen wie bisher alle. Fotos, die vor dieser Regel getaggt wurden, behalten ihre Kategorie, bis Sie `python facet.py --recompute-tags` und danach `python facet.py --recompute-average` ausführen; bei diesen Profilen liest keiner der beiden Befehle die Fotodateien.
+**Bei `legacy` und `8gb` entscheiden nur die zwei stärksten Tags über die Kategorie.** CLIP sortiert die Tags eines Fotos nach Ähnlichkeit und füllt die Liste bis `max_tags` auf; die letzten sind daher oft unsichere Vermutungen. Für Suche und Filter bleiben alle erhalten, aber `required_tags` und `excluded_tags` betrachten nur die ersten zwei. Mit `tag_match_mode: "all"` betrachtet `required_tags` alle Tags. Tags eines Vision-Modells und des SigLIP-2-Taggers zählen wie bisher alle. Fotos, die vor dieser Regel getaggt wurden, behalten ihre Kategorie, bis Sie `python facet.py --recompute-tags` und danach `python facet.py --recompute-average` ausführen; bei diesen Profilen liest keiner der beiden Befehle die Fotodateien.
 
 ### Die globale Priorität neu ordnen
 
@@ -275,7 +275,7 @@ Wiederholungsregeln für jeden Befehl: [Ergänzende Qualitätsmodelle](COMMANDS.
 
 - Befüllen Sie sie mit `python scripts/compute_aesthetic_clip.py --db <path>`.
 - Benchmarken Sie mit `python scripts/benchmark_aesthetic.py --db <path> --ava AVA.txt --photo-dir <dir>`.
-- AVA-SRCC ≈ 0,52 auf dem 500-Foto-Set `ava_test/` (gegenüber 0,94 für `aesthetic_iaa`). Nutzen Sie sie als günstigen Vorfilter oder wenn TOPIQ-IAA nicht verfügbar ist.
+- AVA-SRCC ≈ 0,52 auf dem 500-Foto-Set `ava_test/`. `aesthetic_iaa` erreicht dort 0,94, aber 458 dieser Fotos waren in seinen Trainingsdaten: Auf den anderen 42 erreicht es 0,69, und sein veröffentlichter Wert für die AVA-Testfotos ist [0,79](https://github.com/chaofengc/IQA-PyTorch/blob/main/tests/IAA_benchmark_results.csv). Nutzen Sie `aesthetic_clip` als günstigen Vorfilter oder wenn TOPIQ-IAA nicht verfügbar ist.
 
 ## Kategorie-Tags (CLIP-Vokabular)
 
@@ -352,6 +352,9 @@ Zeigt:
 - Wertungsverteilungen pro Kategorie
 - Korrelationsanalyse der Gewichte
 - Vorgeschlagene Anpassungen
+- Kategorien, deren Durchschnitt weit vom Mittel entfernt ist, nur zur Information
+
+Ein Durchschnitt zeigt nicht, dass eine Kategorie falsch bewertet wird: Ihre Fotos können wirklich schwächer oder stärker sein. Um eine ganze Kategorie zu verschieben, bearbeiten Sie ihr `modifiers.bonus`.
 
 #### 2. Gewichte anpassen
 

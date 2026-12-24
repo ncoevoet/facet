@@ -114,9 +114,7 @@ class TestContract:
             set(reference['face_details'][0]) | {'embedding_model'})
 
     def test_zero_contract_matches_face_analyzer(self, monkeypatch):
-        reference = FaceAnalyzer.__new__(FaceAnalyzer)
-        reference.available = False
-        expected = reference.analyze_faces(_textured())
+        expected = FaceAnalyzer.__new__(FaceAnalyzer).analyze_faces(None)
         analyzer, *_ = _analyzer(monkeypatch, [], 640)
         assert analyzer.analyze_faces(_textured()) == {**expected, 'face_quality_iqa': None}
 
@@ -209,7 +207,7 @@ class TestAvailability:
             analyzer = PermissiveFaceAnalyzer()
         assert analyzer.available is False
         assert 'FaceDetectorYN' in caplog.text
-        assert analyzer.analyze_faces(_textured())['face_count'] == 0
+        assert analyzer.analyze_faces(_textured())['face_count'] is None
 
     def test_weight_load_failure_marks_unavailable(self, monkeypatch, caplog):
         def boom():
@@ -217,7 +215,7 @@ class TestAvailability:
         monkeypatch.setattr(face_permissive, '_ensure_weights', boom)
         analyzer = PermissiveFaceAnalyzer()
         with caplog.at_level('WARNING', logger='facet.face_permissive'):
-            assert analyzer.analyze_faces(_textured())['face_count'] == 0
+            assert analyzer.analyze_faces(_textured())['face_count'] is None
         assert analyzer.available is False
         assert 'offline' in caplog.text
 

@@ -101,9 +101,12 @@ EXPECTED_EDITION_ROUTES = frozenset({
     ('DELETE', '/api/albums/{album_id}/share'),
     ('DELETE', '/api/config/weight_snapshots/{snapshot_id}'),
     ('DELETE', '/api/photo/gps'),
+    ('DELETE', '/api/album_tags'),
     ('DELETE', '/api/photo/manual_tags'),
     ('DELETE', '/api/photo/manual-faces/{face_id}'),
     ('DELETE', '/api/photo/objects/{object_id}'),
+    ('DELETE', '/api/photo/annotations'),
+    ('PUT', '/api/photo/annotations'),
     ('DELETE', '/api/places/{place_id}'),
     ('GET', '/api/places'),
     ('GET', '/api/places/search'),
@@ -212,6 +215,7 @@ EXPECTED_EDITION_ROUTES = frozenset({
     ('PUT', '/api/config/scoring_contexts/{name}'),
     ('PUT', '/api/photo/gps'),
     ('PUT', '/api/photo/manual-faces/{face_id}'),
+    ('PUT', '/api/album_tags'),
     ('PUT', '/api/photo/manual_tags'),
 })
 
