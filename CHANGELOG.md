@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.34.0] "Vif-argent" — 2026-12-24
+
 ### Added
 
 - **A corrected capture time keeps the camera's own time beside it** (PR #700, thanks @raysalem). The photo page shows the corrected time with the correction, such as (+3m), and the camera time below it. The preview of **Correct capture date** lists the camera time too, and says when a shift adds to an earlier correction. The API gives the camera time and the correction with every photo and assistants can ask for them. A share link never carries them, and its answers no longer hold `date_manually_set`. Photos corrected before this version show the camera time as not recorded; a rescan fills it in when the file holds another date than the correction. **Use file date** gives back a recorded camera time even when **Write metadata to file** has put the correction in the file, and a later refresh or forced rescan keeps it.
