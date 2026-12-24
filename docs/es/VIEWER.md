@@ -1305,7 +1305,8 @@ Los atajos de una sola tecla están inactivos mientras el foco está en un campo
 | `/` | Enfoca la búsqueda de la colección; la muestra primero en pantallas estrechas |
 | `S` | Abre el editor de pilas para la selección explícita (modo de edición; reasignable, puede quedar sin asignar) |
 | `Ctrl+Mayús+S` / `Cmd+Mayús+S` | Apila al instante la selección explícita sin pila en orden de selección, con la primera foto como portada (modo de edición; los miembros de pilas existentes abren el editor) |
-| `Ctrl+Z` / `Cmd+Z` | Deshace el último cambio mientras su barra de aviso [Deshacer](#deshacer) está visible (todas las páginas; no en campos de texto ni diálogos) |
+| `Ctrl+Z` / `Cmd+Z` | Deshace el último cambio: pulsa la barra de aviso [Deshacer](#deshacer) mientras está visible o cancela una decisión de selección en cuenta atrás, salvo si después has valorado, marcado o apilado fotos; si no, restaura el cambio más reciente del [Historial de organización](#historial-de-organización) que aún se puede restaurar (todas las páginas; el historial solo en modo de edición; no en campos de texto ni diálogos) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rehace el último cambio deshecho desde el [Historial de organización](#historial-de-organización) (todas las páginas, modo de edición; no en campos de texto ni diálogos) |
 | `B` | Muestra / oculta la barra lateral de filtros |
 | `V` | Alterna entre cuadrícula, mosaico y lista |
 | `?` | Muestra la referencia de atajos de teclado (todas las páginas; también en menú de usuario → Ayuda) |
@@ -1322,10 +1323,10 @@ Usa **Copiar imagen** para copiar una representación PNG y pegarla en otra apli
 
 ## Deshacer
 
-Los cambios por lotes de favorito/rechazo/valoración y las confirmaciones aplazadas de descarte muestran una barra de aviso con **Deshacer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` la pulsa mientras está visible; en un campo de texto, la tecla conserva su función habitual.
+Los cambios por lotes de favorito/rechazo/valoración y las confirmaciones aplazadas de descarte muestran una barra de aviso con **Deshacer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` la pulsa mientras está visible; en un campo de texto, la tecla conserva su función habitual. También cancela una decisión de selección que sigue en cuenta atrás, empezando por la más reciente. Si después has valorado, marcado o apilado fotos, la tecla deshace primero esos cambios desde el [Historial de organización](#historial-de-organización). Sin barra de aviso ni cuenta atrás, también deshace desde el historial.
 
-- Los cambios de indicadores por lotes se aplican al instante y se deshacen invirtiéndolos (hasta 500 fotos).
-- Deshacer una valoración restaura solo las estrellas y conserva los demás indicadores. Requiere una captura observada completa de un máximo de 500 fotos y comprueba los cambios posteriores conocidos localmente; no es la operación del historial que comprueba conflictos en el servidor.
+- Los cambios de indicadores por lotes se aplican al instante. **Deshacer** se ofrece para un máximo de 500 fotos, y no si el lote no cambió nada.
+- Deshacer un cambio por lotes restaura su entrada del [Historial de organización](#historial-de-organización), todo o nada. Se rechaza, sin escribir nada, si alguna de las fotos ha cambiado desde entonces. `Ctrl+Shift+Z` / `Cmd+Shift+Z` lo rehace.
 - Las confirmaciones de descarte se aplazan: el grupo desaparece al instante, pero no se guarda nada hasta que termina el plazo de deshacer.
 - Cancelar esa confirmación aplazada impide su escritura; no es un Deshacer después de que la escritura se haya confirmado.
 - Las ediciones de [tags manuales](#tags-manuales) no se pueden deshacer.
@@ -1646,12 +1647,13 @@ Revisa las ediciones recientes en toda la biblioteca y restaura los valores ante
 
 - **Qué se registra:** GPS, fechas de captura, decisiones de revisión, estrellas, favoritos y pilas manuales. No las etiquetas manuales, los archivos ni el reconocimiento facial.
 - El GPS y las fechas de captura son valores compartidos de la biblioteca. Las decisiones de revisión, estrellas y favoritos son tuyos.
-- La lista corta de Deshacer y la de actividad del asistente son independientes.
+- La lista de actividad del asistente es independiente.
 - **Límites.** Las últimas **50 entradas por cuenta**, cada una con hasta **1000 fotos y 1 MiB** de valores. Las acciones de revisión filtradas más grandes se dividen en partes; una restauración cubre una parte. Un reemplazo de pilas puede cubrir hasta 2000 fotos en una entrada.
 - El historial sobrevive a los reinicios y a las actualizaciones incrementales de la base de datos del visor. Una exportación del visor nueva/completa empieza vacía. No se sincroniza con otra base de datos.
-- **Restaurar es todo o nada.** Se rechaza si el valor de alguna foto ha cambiado desde entonces, aunque se haya vuelto a cambiar. La edición de revisión privada de otra cuenta no bloquea la tuya. Los reescaneos, las importaciones y Deshacer también pueden invalidar entradas más antiguas.
+- **Restaurar es todo o nada.** Se rechaza si el valor de alguna foto ha cambiado desde entonces, aunque se haya vuelto a cambiar. La edición de revisión privada de otra cuenta no bloquea la tuya. Los reescaneos, las importaciones y Deshacer también pueden invalidar entradas más antiguas. Los cambios deshechos desde el historial no cuentan: tras deshacer un cambio más reciente, un cambio más antiguo de las mismas fotos todavía se puede restaurar y volver a rehacer. La excepción es un par RAW/JPEG agrupado, junto con las fotos revisadas en el mismo lote: solo se puede restaurar su cambio más reciente.
 - Una entrada se oculta cuando una de sus fotos se elimina o deja de ser visible para ti.
 - Una restauración añade su propia entrada y marca la original como restaurada.
+- **Deshacer y rehacer con el teclado.** En modo de edición, `Ctrl+Z` / `Cmd+Z` restaura el cambio más reciente que aún se puede restaurar. Una barra Deshacer visible o una decisión de selección en cuenta atrás va primero, salvo si después has valorado, marcado o apilado fotos. Las entradas añadidas al deshacer se omiten. `Ctrl+Shift+Z` / `Cmd+Shift+Z` vuelve a poner el último cambio deshecho. Un cambio que aún se está guardando se guarda primero; si falla, no se deshace nada. Un cambio nuevo termina la cadena de rehacer, y `Ctrl+Shift+Z` no hace nada mientras se muestra una barra Deshacer o hay una decisión de selección en cuenta atrás. Una entrada dividida en partes se deshace una parte por pulsación. Un conflicto muestra «Hay fotos modificadas desde esta acción» y no escribe nada; la siguiente pulsación omite esa entrada. La galería se actualiza tras cada restauración. Pulsar **Deshacer** en la barra de un cambio por lotes o de una pila también cuenta aquí: otro `Ctrl+Z` pasa al cambio anterior y `Ctrl+Shift+Z` vuelve a poner el cambio deshecho. En modo de solo lectura, las teclas no hacen nada.
 
 ### Procesamiento y comprobantes
 

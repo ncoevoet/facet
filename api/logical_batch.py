@@ -42,7 +42,7 @@ def culling_decision(conn, paths, user_id, agent, rejected):
 
 
 def apply(conn, body, user, sql, patch, review_rejected):
-    from api.routers.faces import _write_paths, BatchReviewRequest
+    from api.routers.faces import _write_paths
     from api.routers.gallery import gallery_scope_sql, _raise_422_for_invalid_gallery_params
     from pydantic import ValidationError
 
@@ -117,7 +117,6 @@ def apply(conn, body, user, sql, patch, review_rejected):
         result['logical_asset_ids'] = keys
         result['logical_member_paths'] = sorted({path for key in keys for (path,) in conn.execute(
             'SELECT photo_path FROM logical_asset_members WHERE asset_id=?', (key,))})
-    elif (isinstance(body, BatchReviewRequest) and body.decision == 'rejected'
-          and body.filters is None and len(body.photo_paths or ()) == 1 and len(entries) == 1):
+    elif len(entries) == 1:
         result['undo_entry_id'] = entries[0]
     return result

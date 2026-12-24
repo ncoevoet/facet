@@ -3763,7 +3763,11 @@
   "undo": {
     "action": "Rückgängig",
     "restored": "Aktion rückgängig gemacht",
-    "restore_failed": "Rückgängig machen fehlgeschlagen"
+    "restore_failed": "Rückgängig machen fehlgeschlagen",
+    "history_undone": "Rückgängig gemacht: {kind} · Fotos: {count}",
+    "history_redone": "Wiederhergestellt: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "Im Verlauf gibt es nichts rückgängig zu machen",
+    "history_nothing_to_redo": "Im Verlauf gibt es nichts wiederherzustellen"
   },
   "cull": {
     "file_preview": {
@@ -3868,7 +3872,8 @@
     "stack": "Ausgewählte Fotos stapeln (nur mit Bearbeitungsrechten)",
     "quick_stack": "Auswahl schnell stapeln (vorhandene Stapel öffnen den Editor)",
     "actual_pixels": "Auf tatsächliche Pixel zoomen oder zurück zum Einpassen",
-    "undo": "Rückgängig (solange die Rückgängig-Leiste angezeigt wird)",
+    "undo": "Rückgängig (die Aktion der Rückgängig-Leiste oder eine Aussortier-Entscheidung im Countdown, sonst die letzte Änderung im Verlauf)",
+    "redo": "Die zuletzt aus dem Verlauf rückgängig gemachte Änderung wiederherstellen",
     "unassigned": "Nicht zugewiesen",
     "stack_hint": "Fotos stapeln ({key})",
     "keymap_title": "Tastenkürzel anpassen"
@@ -4185,7 +4190,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Fotostapel",
     "limits_title": "Was der Verlauf wiederherstellen kann",
-    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen. Das kurz verfügbare Rückgängig ist separat und auf seine Momentaufnahme beschränkt.",
+    "limits": "Bis zu 50 aktuelle Einträge für dieses Konto. Unterstützt werden Prüffelder, Ort, Aufnahmedatum und manuelle Stapel. Manuelle Schlagwörter, Exporte und Dateiverschiebungen lassen sich hier nicht rückgängig machen.",
     "reload": "Verlauf neu laden",
     "preview_action": "Wiederherstellen…",
     "restore_preview": "Setzt dieses Foto auf seine früheren Werte zurück. Wurde es seitdem geändert, wird nichts wiederhergestellt.",

@@ -16,6 +16,7 @@ import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { isImeOrRepeat, isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -218,6 +219,8 @@ export class JunkSweepComponent implements OnInit, OnDestroy {
   private readonly journal = inject(UserActivityJournal);
   private readonly snack = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
+  /** Ctrl/Cmd+Z waits for the rejects tracked here before it reads the history. */
+  private readonly undo = inject(UndoService);
   private readonly dialog = inject(MatDialog);
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
@@ -488,7 +491,7 @@ export class JunkSweepComponent implements OnInit, OnDestroy {
     if (ownedFocus) this.restoreFocus(view, origin, index, focus);
     try {
       if (reject) {
-        await firstValueFrom(this.api.post('/photos/batch_reject', { photo_paths: [photo.path] }));
+        await this.undo.track(firstValueFrom(this.api.post('/photos/batch_reject', { photo_paths: [photo.path] })));
       } else {
         await firstValueFrom(this.api.post('/photo/clear_junk', { photo_path: photo.path }));
       }
@@ -560,7 +563,7 @@ export class JunkSweepComponent implements OnInit, OnDestroy {
           stopped = true;
           break;
         }
-        await firstValueFrom(this.api.post('/photos/batch_reject', { photo_paths: chunk }));
+        await this.undo.track(firstValueFrom(this.api.post('/photos/batch_reject', { photo_paths: chunk })));
         rejected.push(...chunk);
       }
       if (stopped) {

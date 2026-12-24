@@ -388,7 +388,7 @@ Gli strumenti di scrittura stanno nella stessa lista `/mcp` di quelli di lettura
 
 - `list_changes` elenca posizioni (`gps`), date di scatto (`date`), valutazioni e indicatori (`review`, `logical_review`) e pile di foto (`stack`), con i valori della prima foto prima e dopo. Comprende anche le modifiche fatte dall'utente, quindi un assistente deve indicare quale modifica intende e chiedere conferma prima di `undo_change`.
 - Facet conserva le ultime 50 voci per account. Una modifica di oltre 1000 foto ha più `parts`, una voce ciascuna: annullale tutte.
-- Un annullamento ripristina tutte le foto della voce o nessuna: risponde `conflict` se una di esse è cambiata nel frattempo. `undoable` è solo un'indicazione; l'annullamento ricontrolla. Un annullamento è una nuova voce, quindi si può annullare a sua volta.
+- Un annullamento ripristina tutte le foto della voce o nessuna: risponde `conflict` se una di esse è cambiata nel frattempo e quella modifica è ancora in vigore. `undoable` è false per una voce già annullata o seguita da una modifica simile. È solo un'indicazione; l'annullamento ricontrolla. Un annullamento è una nuova voce, quindi si può annullare a sua volta.
 - Persone, album, tag, didascalie, file spostati o cestinati ed eliminazioni non compaiono in questo elenco; i contrassegni tieni e rifiuta di una selezione sì, come voci `review`.
 
 ### Azioni distruttive: anteprima, poi conferma

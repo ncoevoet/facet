@@ -3804,6 +3804,10 @@ export interface I18nKeys {
     readonly action: "undo.action";
     readonly restored: "undo.restored";
     readonly restore_failed: "undo.restore_failed";
+    readonly history_undone: "undo.history_undone";
+    readonly history_redone: "undo.history_redone";
+    readonly history_nothing_to_undo: "undo.history_nothing_to_undo";
+    readonly history_nothing_to_redo: "undo.history_nothing_to_redo";
   };
   readonly cull: {
     readonly file_preview: {
@@ -3909,6 +3913,7 @@ export interface I18nKeys {
     readonly quick_stack: "shortcuts.quick_stack";
     readonly actual_pixels: "shortcuts.actual_pixels";
     readonly undo: "shortcuts.undo";
+    readonly redo: "shortcuts.redo";
     readonly unassigned: "shortcuts.unassigned";
     readonly stack_hint: "shortcuts.stack_hint";
     readonly keymap_title: "shortcuts.keymap_title";
@@ -7939,7 +7944,11 @@ color_label
 hierarchical_keywords}}
 undo{action
 restored
-restore_failed}
+restore_failed
+history_undone
+history_redone
+history_nothing_to_undo
+history_nothing_to_redo}
 cull{action
 title
 selected
@@ -8037,6 +8046,7 @@ stack
 quick_stack
 actual_pixels
 undo
+redo
 unassigned
 stack_hint
 keymap_title}

@@ -3763,7 +3763,11 @@
   "undo": {
     "action": "Annuler",
     "restored": "Action annulée",
-    "restore_failed": "Annulation impossible"
+    "restore_failed": "Annulation impossible",
+    "history_undone": "Annulé : {kind} · Photos : {count}",
+    "history_redone": "Rétabli : {kind} · Photos : {count}",
+    "history_nothing_to_undo": "Rien à annuler dans l’historique",
+    "history_nothing_to_redo": "Rien à rétablir dans l’historique"
   },
   "cull": {
     "file_preview": {
@@ -3868,7 +3872,8 @@
     "stack": "Empiler les photos sélectionnées (édition uniquement)",
     "quick_stack": "Empiler rapidement la sélection (les piles existantes ouvrent l’éditeur)",
     "actual_pixels": "Zoomer aux pixels réels, ou revenir à la vue ajustée",
-    "undo": "Annuler (tant que la barre Annuler est affichée)",
+    "undo": "Annuler (l’action de la barre Annuler ou une décision de tri dont le compte à rebours est en cours, sinon la dernière modification de l’historique)",
+    "redo": "Rétablir la dernière modification annulée depuis l’historique",
     "unassigned": "Non attribué",
     "stack_hint": "Empiler les photos ({key})",
     "keymap_title": "Personnaliser les raccourcis"
@@ -4185,7 +4190,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pile de photos",
     "limits_title": "Ce que l’historique peut restaurer",
-    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici. L’annulation immédiate est distincte et limitée à son instantané.",
+    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici.",
     "reload": "Recharger l’historique",
     "preview_action": "Restaurer…",
     "restore_preview": "Remet cette photo à ses valeurs précédentes. Si elle a changé depuis, rien n’est restauré.",

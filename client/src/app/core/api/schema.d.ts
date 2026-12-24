@@ -6934,7 +6934,7 @@ export interface components {
             success: boolean;
             /**
              * Undo Entry Id
-             * @description Revision-protected review Undo receipt for a changed single-photo Reject.
+             * @description Organization history entry this write recorded, to revert as its Undo. Absent when nothing changed or the write needed several entries.
              */
             undo_entry_id?: number | null;
         };
@@ -9603,6 +9603,11 @@ export interface components {
              * @enum {string}
              */
             kind: "gps" | "date" | "review" | "stack" | "logical_review";
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "action" | "undo" | "redo";
             /** Part */
             part: number;
             /** Parts */
@@ -9626,6 +9631,11 @@ export interface components {
         OrganizationRevert: {
             /** Changed */
             changed: number;
+            /**
+             * Paths
+             * @description The restored photos; a visible member for each grouped photo.
+             */
+            paths: string[];
         };
         /** OverrideCategoryBody */
         OverrideCategoryBody: {

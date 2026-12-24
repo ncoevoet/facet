@@ -3763,7 +3763,11 @@
   "undo": {
     "action": "Annulla",
     "restored": "Azione annullata",
-    "restore_failed": "Impossibile annullare"
+    "restore_failed": "Impossibile annullare",
+    "history_undone": "Annullato: {kind} · Foto: {count}",
+    "history_redone": "Ripetuto: {kind} · Foto: {count}",
+    "history_nothing_to_undo": "Niente da annullare nella cronologia",
+    "history_nothing_to_redo": "Niente da ripetere nella cronologia"
   },
   "cull": {
     "file_preview": {
@@ -3868,7 +3872,8 @@
     "stack": "Impila le foto selezionate (solo modifica)",
     "quick_stack": "Impila rapidamente la selezione (le pile esistenti aprono l’editor)",
     "actual_pixels": "Ingrandisci ai pixel reali o torna ad Adatta",
-    "undo": "Annulla (mentre è visibile la barra Annulla)",
+    "undo": "Annulla (l’azione della barra Annulla o una decisione di selezione con il conto alla rovescia in corso, altrimenti l’ultima modifica della cronologia)",
+    "redo": "Ripeti l’ultima modifica annullata dalla cronologia",
     "unassigned": "Non assegnato",
     "stack_hint": "Impila foto ({key})",
     "keymap_title": "Personalizza le scorciatoie"
@@ -4185,7 +4190,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila di foto",
     "limits_title": "Cosa può ripristinare la cronologia",
-    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui. Annulla rapido è separato e limitato alla propria istantanea.",
+    "limits": "Fino a 50 voci recenti per questo account. Sono supportati i campi di revisione, il luogo, la data di scatto e le pile manuali. Tag manuali, esportazioni e spostamenti di file non vengono annullati qui.",
     "reload": "Ricarica cronologia",
     "preview_action": "Ripristina…",
     "restore_preview": "Riporta questa foto ai valori precedenti. Se è cambiata nel frattempo, non viene ripristinato nulla.",

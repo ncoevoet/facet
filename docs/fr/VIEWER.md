@@ -1304,7 +1304,8 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 | `/` | Place le focus dans la recherche de la collection ; l’affiche d’abord sur un écran étroit |
 | `S` | Ouvre l'éditeur de piles pour la sélection explicite (mode édition ; réassignable, peut rester non assignée) |
 | `Ctrl+Maj+S` / `Cmd+Maj+S` | Empile aussitôt la sélection explicite non empilée dans l’ordre de sélection, la première photo servant de couverture (mode édition ; les membres de piles existantes ouvrent l’éditeur) |
-| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification tant que sa barre de notification [Annuler](#annuler) est affichée (toutes les pages ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification : actionne la barre de notification [Annuler](#annuler) tant qu’elle est affichée ou annule une décision de tri dont le compte à rebours est en cours, sauf si vous avez noté, marqué ou empilé des photos depuis ; sinon, restaure la modification la plus récente de l’[Historique des modifications](#historique-des-modifications) qui peut encore l’être (toutes les pages ; l’historique en mode édition uniquement ; pas dans les champs de texte ni les dialogues) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rétablit la dernière modification annulée depuis l’[Historique des modifications](#historique-des-modifications) (toutes les pages, mode édition ; pas dans les champs de texte ni les dialogues) |
 | `B` | Affiche / masque la barre latérale de filtres |
 | `V` | Parcourt les dispositions grille, mosaïque et liste |
 | `?` | Affiche la référence des raccourcis clavier (sur chaque page ; aussi dans menu utilisateur → Aide) |
@@ -1321,10 +1322,10 @@ Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre 
 
 ## Annuler
 
-Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel.
+Les changements groupés de favori/rejet/note et les confirmations différées de tri affichent une barre de notification avec **Annuler** pendant environ 7 secondes. `Ctrl+Z` / `Cmd+Z` l’actionne tant qu’elle est affichée ; dans un champ de texte, la touche garde son rôle habituel. Elle annule aussi une décision de tri dont le compte à rebours est en cours, la plus récente d’abord. Si vous avez noté, marqué ou empilé des photos depuis, la touche annule d’abord ces modifications depuis l’[Historique des modifications](#historique-des-modifications). Sans barre ni compte à rebours, elle annule aussi depuis l’historique.
 
-- Les changements groupés d’indicateurs s’appliquent aussitôt et s’annulent en les inversant (jusqu’à 500 photos).
-- L’annulation d’une note rétablit uniquement les étoiles, en préservant les autres indicateurs. Elle exige un instantané observé complet d’au plus 500 photos et vérifie les changements ultérieurs connus localement ; il ne s’agit pas de l’opération d’historique qui vérifie les conflits côté serveur.
+- Les changements groupés d’indicateurs s’appliquent aussitôt. **Annuler** est proposé jusqu’à 500 photos, et pas si le changement groupé n’a rien modifié.
+- Annuler un changement groupé restaure son entrée de l’[Historique des modifications](#historique-des-modifications), tout ou rien. L’annulation est refusée, sans rien écrire, si l’une des photos a changé depuis. `Ctrl+Shift+Z` / `Cmd+Shift+Z` rétablit le changement.
 - Les confirmations de tri sont différées : le groupe disparaît aussitôt, mais rien n’est enregistré avant la fin de la fenêtre d’annulation.
 - Annuler cette confirmation différée empêche son écriture ; ce n’est pas une annulation après validation de l’écriture.
 - Les modifications de [tags manuels](#tags-manuels) ne sont pas annulables.
@@ -1645,12 +1646,13 @@ Passez en revue et restaurez vos modifications récentes dans toute la biblioth�
 
 - **Ce qui est enregistré :** GPS, dates de prise de vue, décisions de tri, étoiles, favoris et piles manuelles. Pas les tags manuels, les fichiers ni la reconnaissance de visages.
 - Le GPS et les dates de prise de vue sont des valeurs partagées de la bibliothèque. Les décisions de tri, étoiles et favoris sont les vôtres.
-- Le court Annuler et la liste d'activité de l'assistant sont distincts.
+- La liste d'activité de l'assistant est distincte.
 - **Limites.** Les **50 dernières entrées par compte**, chacune jusqu'à **1000 photos et 1 Mio** de valeurs. Les actions de revue filtrées plus grandes sont scindées en parties ; une restauration en couvre une. Un remplacement de pile peut couvrir jusqu'à 2000 photos en une entrée.
 - L'historique survit aux redémarrages et aux mises à jour incrémentales de la base de données de la visionneuse. Un export de visionneuse neuf/complet repart vide. Il ne se synchronise pas vers une autre base de données.
-- **La restauration est tout ou rien.** Elle est refusée si la valeur d'une photo a changé depuis, même si elle est revenue en arrière. La modification de revue privée d'un autre compte ne bloque pas la vôtre. Les rescans, imports et Annuler peuvent aussi invalider des entrées plus anciennes.
+- **La restauration est tout ou rien.** Elle est refusée si la valeur d'une photo a changé depuis, même si elle est revenue en arrière. La modification de revue privée d'un autre compte ne bloque pas la vôtre. Les rescans, imports et Annuler peuvent aussi invalider des entrées plus anciennes. Les modifications annulées depuis l’historique ne comptent pas : après avoir annulé une modification plus récente, une modification plus ancienne des mêmes photos peut encore être restaurée, puis rétablie. Seule exception : pour une paire RAW/JPEG regroupée, et les photos revues dans le même lot qu’elle, seule la modification la plus récente peut être restaurée.
 - Une entrée est masquée quand l'une de ses photos est supprimée ou n'est plus visible pour vous.
 - Une restauration ajoute sa propre entrée et marque l'originale comme restaurée.
+- **Annuler et rétablir au clavier.** En mode édition, `Ctrl+Z` / `Cmd+Z` restaure la modification la plus récente qui peut encore l’être. Une barre Annuler affichée ou une décision de tri en compte à rebours passe d’abord, sauf si vous avez noté, marqué ou empilé des photos depuis. Les entrées ajoutées par une annulation sont ignorées. `Ctrl+Shift+Z` / `Cmd+Shift+Z` remet la dernière modification annulée. Une modification en cours d’enregistrement est d’abord enregistrée ; si cela échoue, rien n’est annulé. Une nouvelle modification met fin à la chaîne de rétablissement, et `Ctrl+Shift+Z` ne fait rien tant qu’une barre Annuler est affichée ou qu’une décision de tri est en compte à rebours. Une entrée scindée en parties est annulée une partie par appui. Un conflit affiche « Des photos ont changé depuis cette action » et n’écrit rien ; l’appui suivant ignore cette entrée. La galerie se rafraîchit après chaque restauration. **Annuler** dans la barre d’un changement groupé ou d’une pile compte aussi ici : un nouveau `Ctrl+Z` passe à la modification précédente, et `Ctrl+Shift+Z` remet la modification annulée. En lecture seule, les touches ne font rien.
 
 ### Traitement et reçus
 

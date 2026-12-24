@@ -3,6 +3,7 @@ import { firstValueFrom } from 'rxjs';
 import type { components } from '../api/schema';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
+import { UndoService } from './undo.service';
 
 export type LogicalReviewState = components['schemas']['LogicalReviewState'];
 export type LogicalReviewAction = { rating: number } | 'favorite' | 'reject' | 'kept' | 'undecided';
@@ -15,6 +16,7 @@ export class LogicalReviewWriteError extends Error {
 export class LogicalReviewService {
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
+  private readonly undo = inject(UndoService);
   private readonly pending = new Set<string>();
 
   /** Explicit snapshot write, never a retry or a physical-file fallback. */
@@ -46,10 +48,10 @@ export class LogicalReviewService {
       patch['is_rejected'] = 0;
     }
     try {
-      const result = await firstValueFrom(this.api.post<LogicalReviewState>('/logical_assets/review', {
+      const result = await this.undo.track(firstValueFrom(this.api.post<LogicalReviewState>('/logical_assets/review', {
         asset_id: state.asset_id, group_revision: state.group_revision,
         revision: state.revision, input_token: state.input_token, patch,
-      }));
+      })));
       return current() ? result : null;
     } catch {
       if (!current()) return null;

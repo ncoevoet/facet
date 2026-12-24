@@ -3763,7 +3763,11 @@
   "undo": {
     "action": "Desfazer",
     "restored": "Ação desfeita",
-    "restore_failed": "Não foi possível desfazer"
+    "restore_failed": "Não foi possível desfazer",
+    "history_undone": "Desfeito: {kind} · Fotos: {count}",
+    "history_redone": "Refeito: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "Nada para desfazer no histórico",
+    "history_nothing_to_redo": "Nada para refazer no histórico"
   },
   "cull": {
     "file_preview": {
@@ -3868,7 +3872,8 @@
     "stack": "Empilhar fotos selecionadas (apenas edição)",
     "quick_stack": "Empilhar rapidamente a seleção (pilhas existentes abrem o editor)",
     "actual_pixels": "Ampliar para píxeis reais ou voltar a Ajustar",
-    "undo": "Desfazer (enquanto a barra Desfazer estiver visível)",
+    "undo": "Desfazer (a ação da barra Desfazer, uma decisão de seleção em contagem regressiva ou, se não houver, a última alteração do histórico)",
+    "redo": "Refazer a última alteração desfeita a partir do histórico",
     "unassigned": "Não atribuído",
     "stack_hint": "Empilhar fotos ({key})",
     "keymap_title": "Personalizar atalhos"
@@ -4185,7 +4190,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pilha de fotos",
     "limits_title": "O que o histórico pode restaurar",
-    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui. A ação breve Desfazer é independente e limita-se à sua captura.",
+    "limits": "Até 50 entradas recentes desta conta. São suportados campos de revisão, localização, data de captura e pilhas manuais. As etiquetas manuais, exportações e movimentações de ficheiros não são desfeitas aqui.",
     "reload": "Recarregar histórico",
     "preview_action": "Restaurar…",
     "restore_preview": "Repõe os valores anteriores desta foto. Se tiver mudado desde então, nada é restaurado.",

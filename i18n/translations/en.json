@@ -3788,7 +3788,11 @@
   "undo": {
     "action": "Undo",
     "restored": "Action undone",
-    "restore_failed": "Could not undo"
+    "restore_failed": "Could not undo",
+    "history_undone": "Undone: {kind} · Photos: {count}",
+    "history_redone": "Redone: {kind} · Photos: {count}",
+    "history_nothing_to_undo": "Nothing to undo in the history",
+    "history_nothing_to_redo": "Nothing to redo in the history"
   },
   "cull": {
     "file_preview": {
@@ -3893,7 +3897,8 @@
     "stack": "Stack selected photos (editing only)",
     "quick_stack": "Quick stack selection (existing stack members open the editor)",
     "actual_pixels": "Zoom to actual pixels, or back to Fit",
-    "undo": "Undo (while the Undo bar is showing)",
+    "undo": "Undo (the Undo bar's action or a culling decision counting down, otherwise the latest change in the history)",
+    "redo": "Redo the latest change undone from the history",
     "unassigned": "Unassigned",
     "stack_hint": "Stack photos ({key})",
     "keymap_title": "Customize shortcuts"
@@ -4211,7 +4216,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Photo stack",
     "limits_title": "What history can restore",
-    "limits": "Up to 50 recent entries for this account. Review fields, location, capture date and manual stacks are supported. Manual tags, exports and file moves are not undone here. Short Undo is separate and limited to its snapshot.",
+    "limits": "Up to 50 recent entries for this account. Review fields, location, capture date and manual stacks are supported. Manual tags, exports and file moves are not undone here.",
     "reload": "Reload history",
     "preview_action": "Restore…",
     "restore_preview": "Puts this photo back to its earlier values. If it changed since, nothing is restored.",

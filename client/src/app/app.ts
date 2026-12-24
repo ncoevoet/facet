@@ -47,6 +47,7 @@ import { CULLING_SHORTCUT_SECTIONS, STACK_SHORTCUT_SECTIONS, MANUAL_STACK_SHORTC
 import { galleryShortcutSection, ShortcutSection } from './features/gallery/gallery-shortcuts';
 import { KeyboardMappingDialogComponent } from './shared/components/keyboard-mapping-dialog/keyboard-mapping-dialog.component';
 import { KeyboardMappingService } from './core/services/keyboard-mapping.service';
+import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
 import { LazySlideshowComponent } from './features/gallery/lazy-slideshow.component';
@@ -346,6 +347,8 @@ export class App implements OnInit {
   private lastAuthKey: string | null = null;
 
   constructor() {
+    // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z fall back to the organization history on every page.
+    inject(HistoryUndoService).connect();
     afterRenderEffect(() => {
       if (this.mobileAlbumsSearchOpen()) this.mobileAlbumsSearchInput()?.nativeElement.focus();
       else if (this.restoreAlbumsSearchFocus()) {

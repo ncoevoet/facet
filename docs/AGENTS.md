@@ -388,7 +388,7 @@ Write tools are in the same `/mcp` list as the read tools. Each goes through the
 
 - `list_changes` lists locations (`gps`), capture dates (`date`), ratings and flags (`review`, `logical_review`) and photo stacks (`stack`), with the first photo's values before and after. It covers the user's own changes too, so an assistant should name the change and ask before `undo_change`.
 - Facet keeps the latest 50 entries per account. A change of more than 1000 photos has several `parts`, one entry each: undo them all.
-- An undo restores every photo of the entry or none: it answers `conflict` when one of them changed since. `undoable` is a hint; the undo checks again. An undo is a new entry, so it can be undone too.
+- An undo restores every photo of the entry or none: it answers `conflict` when one of them changed since and that later change still stands. `undoable` is false for an entry already undone or followed by such a change. It is a hint; the undo checks again. An undo is a new entry, so it can be undone too.
 - People, albums, tags, captions, files moved or trashed, and deletions are not in this list; the keep and reject marks of a cull are, as `review` entries.
 
 ### Destructive actions: preview then confirm
