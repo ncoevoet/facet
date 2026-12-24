@@ -167,7 +167,10 @@ Configuration:
     db_group.add_argument('--tag-untagged', action='store_true',
                         help='Tag only photos that have no tags yet, from stored embeddings '
                              '(no image reads). Same work the scan does at the end; use it to '
-                             'fill gaps without re-tagging what is already labelled')
+                             'fill gaps without re-tagging what is already labelled. On the '
+                             '12gb/16gb/24gb profiles it also sorts, best first, the tags a '
+                             'vision model wrote before Facet sorted them; run '
+                             '--recompute-average afterwards to update the categories')
     db_group.add_argument('--recompute-tags', action='store_true',
                         help='Re-tag all photos using configured tagging model')
     db_group.add_argument('--recompute-tags-vlm', action='store_true',

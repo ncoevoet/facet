@@ -34,7 +34,7 @@ def test_skips_unloadable_files_and_commits_every_batch():
     tagger, conn, written = _Tagger(), _Conn(), []
     rows = [{"path": p} for p in ("a", "broken", "b", "empty", "c")]
     with mock.patch("utils.load_image_from_path", _load), \
-            mock.patch.object(facet, "write_photo_tags", lambda c, r: written.extend(r)):
+            mock.patch.object(facet, "write_photo_tags", lambda _conn, rows, _tag_model: written.extend(rows)):
         updated = facet._retag_photos_from_disk(conn, tagger, rows, 2, 7, "test")
     assert updated == 3
     assert tagger.batches == [(["img:a"], 7), (["img:b"], 7), (["img:c"], 7)]

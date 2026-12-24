@@ -137,7 +137,10 @@ PHOTOS_COLUMNS = [
     ('phash', 'TEXT'),
     ('config_version', 'TEXT'),
     ('tags', 'TEXT'),
-    ('tag_model', 'TEXT'),  # CLIP model that ranked `tags`; NULL = another tagger, or not recorded
+    # What ranked `tags`, best first (config.category_filter.CATEGORY_TAG_LIMITS): the CLIP/SigLIP
+    # model that chose them, or SORTED_VISION_TAGS. NULL = in the order another tagger wrote them,
+    # or not recorded.
+    ('tag_model', 'TEXT'),
     ('quality_score', 'REAL'),
     ('topiq_score', 'REAL'),
     ('composition_explanation', 'TEXT'),

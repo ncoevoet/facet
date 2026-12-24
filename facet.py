@@ -86,7 +86,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime
-from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
+from db import (
+    DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, sort_by_stored_vectors,
+    write_photo_tags,
+)
 from db.connection import read_only_uri, select_in_chunks, use_command_config
 from db.problems import database_problem, exit_on_database_problem
 from db.render_version import raw_path_predicate
@@ -3163,9 +3166,11 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
             lock.release()
 
 
-def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc):
+def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc, sorter=None):
     """Re-tag photo rows in batches from their full-resolution files.
 
+    ``sorter`` (a ``models.tagger.VisionTagSorter``) sorts the tags of each photo by its
+    stored vector; without one they stay in the order the vision model wrote them.
     A file that fails to load is skipped with a warning. Each batch's tags are
     written and committed before the next one loads, so an interrupted run keeps
     what it finished. Returns the number of photos whose tags were written.
@@ -3187,7 +3192,13 @@ def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc):
             tags_batch = tagger.tag_batch(images, max_tags=max_tags)
             tag_rows = [(path, tags_to_string(tag_list) if tag_list else None)
                         for path, tag_list in zip(paths, tags_batch)]
-            write_photo_tags(conn, tag_rows)
+            by_model = {None: tag_rows}
+            if sorter is not None:
+                by_model = {}
+                for path, (tags, tag_model) in sort_by_stored_vectors(conn, dict(tag_rows), sorter).items():
+                    by_model.setdefault(tag_model, []).append((path, tags))
+            for tag_model, rows in by_model.items():
+                write_photo_tags(conn, rows, tag_model)
             updated += len(tag_rows)
         conn.commit()
     return updated
@@ -4475,10 +4486,12 @@ def main():
     # Recompute tags using VLM model (loads images from disk)
     if args.recompute_tags_vlm:
         from models.model_manager import ModelManager
+        from models.tagger import build_vision_tag_sorter
         from models.vlm_backend import create_remote_vlm_tagger
         from processing.multi_pass import tagging_model_to_key
 
         config = ScoringConfig(args.config)
+        config.check_vram_profile_compatibility(verbose=True)  # Resolve 'auto' profile
 
         # Get all photos from database
         init_database(args.db)
@@ -4487,14 +4500,13 @@ def main():
             photos = cursor.fetchall()
 
         tagger = create_remote_vlm_tagger(config.config, config)
-        model_manager = None
+        model_manager = ModelManager(config)
+        sorter = build_vision_tag_sorter(config, model_manager)
         if tagger is not None:
             logger.info("Re-tagging %d photos using remote VLM backend...", len(photos))
         else:
-            config.check_vram_profile_compatibility(verbose=True)
             tag_model = config.get_model_for_task('tagging')
             model_key = tagging_model_to_key(tag_model, 'qwen3_vl_tagger')
-            model_manager = ModelManager(config)
             logger.info("Re-tagging %d photos using VLM (%s)...", len(photos), model_key)
             tagger = model_manager.load_model_only(model_key)
             if not tagger:
@@ -4506,19 +4518,19 @@ def main():
 
         with get_connection(args.db) as conn:
             updated = _retag_photos_from_disk(conn, tagger, photos, tagger.batch_size,
-                                              max_tags, "VLM tagging")
+                                              max_tags, "VLM tagging", sorter)
 
-        if model_manager is not None:
-            model_manager.unload_all()
+        model_manager.unload_all()
         logger.info("Updated tags for %d photos", updated)
         exit()
 
     # Tag only what has no tags yet -- the same work the scan's tail does, made
     # reachable from the CLI everyone already reaches for. It lived only in
     # tag_existing.py, where even this repo's author went looking for it in
-    # facet.py and concluded it did not exist.
+    # facet.py and concluded it did not exist. It also sorts the tags a vision
+    # model wrote before they were sorted in the scan.
     if args.tag_untagged:
-        from tag_existing import build_clip_tagger, tag_untagged_photos
+        from tag_existing import build_clip_tagger, sort_stored_vision_tags, tag_untagged_photos
         from utils import get_tag_params
 
         config = ScoringConfig(args.config)
@@ -4530,6 +4542,12 @@ def main():
                 "SELECT COUNT(*) FROM photos WHERE clip_embedding IS NOT NULL "
                 "AND (tags IS NULL OR tags = '')"
             ).fetchone()[0]
+
+        # First, so that its text encoder is gone before the next one loads.
+        sorted_count = sort_stored_vision_tags(args.db, config)
+        if sorted_count:
+            logger.info("Sorted the tags of %d photo(s). Run --recompute-average to update their "
+                        "categories and scores.", sorted_count)
 
         if not pending:
             logger.info("Every photo with an embedding already has tags.")
@@ -4547,6 +4565,7 @@ def main():
     if args.recompute_tags:
         from processing.scorer import Facet
         from models.model_manager import ModelManager
+        from models.tagger import build_vision_tag_sorter
         from processing.multi_pass import TAGGING_MODELS, tagging_model_to_key
 
         config = ScoringConfig(args.config)
@@ -4593,6 +4612,9 @@ def main():
             logger.info("Updated tags for %d photos", updated)
 
         elif tag_model in TAGGING_MODELS or tag_model == 'ram++':
+            # Before the tagging model, so that the two are never in memory together
+            sorter = None if tag_model == 'ram++' else build_vision_tag_sorter(config, model_manager)
+
             # Need to load images for VLM/RAM++ tagging
             logger.info("Loading %s model...", tag_model)
             model_key = 'ram_tagger' if tag_model == 'ram++' else tagging_model_to_key(tag_model)
@@ -4640,7 +4662,7 @@ def main():
                         "SELECT path FROM photos WHERE clip_embedding IS NOT NULL"
                     ).fetchall()
                     updated = _retag_photos_from_disk(conn, tagger, photos, 16,
-                                                      max_tags, "Tagging batches")
+                                                      max_tags, "Tagging batches", sorter)
 
             model_manager.unload_all()
             logger.info("Updated tags for %d photos", updated)

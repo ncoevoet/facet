@@ -11,17 +11,22 @@ import hashlib
 import importlib
 import logging
 import os
+from pathlib import Path
 
+import numpy as np
+
+from config.category_filter import SORTED_VISION_TAGS
 from models.weights import pretrained_model_path
-from utils import bytes_to_embedding
+from utils import bytes_to_embedding, string_to_tags, tags_to_string
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.tagger")
 
 _tokenizer_cache: dict[tuple[Any, Any], Any] = {}
 
-# Part of the text vector cache key. Raise it when the text forward or the
-# normalisation in _encode_tokens changes: the vectors kept on disk are then stale.
+# Part of the text vector cache key. Raise it when the text forward or the normalisation in
+# _encode_tokens changes, or how _tokenize or load_siglip_text_encoder prepare it: the
+# vectors kept on disk are then stale.
 TEXT_VECTORS_REVISION = 1
 
 # Prompts per CLIP (open_clip) text forward on CPU and CUDA. The whole tag
@@ -164,6 +169,51 @@ def _vocabulary_key(model, model_name, backend, device, token_lists):
     return digest.hexdigest()
 
 
+# Read by the image side only, and downloaded after the text side was used.
+_IMAGE_SIDE_FILES = ('preprocessor_config.json', 'processor_config.json')
+_WEIGHT_FILES = ('.safetensors', '.bin')
+
+
+def _model_files(model_name):
+    """(name, real path, size, time) of a Hugging Face model's files on this computer, or None."""
+    from transformers.utils import cached_file
+
+    try:
+        folder = Path(cached_file(model_name, 'config.json', local_files_only=True)).parent
+        files = []
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and path.name not in _IMAGE_SIDE_FILES:
+                real = path.resolve()  # the cache links to files named after their content
+                stat = real.stat()
+                files.append((path.name, str(real), stat.st_size, stat.st_mtime_ns))
+    except OSError:  # also what cached_file raises for a model it does not find
+        return None
+    return files if any(name.endswith(_WEIGHT_FILES) for name, *_ in files) else None
+
+
+def _files_key(model_name, backend, device, text_lists):
+    """``_vocabulary_key`` without the model: its files on disk stand for its weights and tokenizer.
+
+    None when they cannot be found, and for CLIP: open_clip does not say which file it loads.
+    """
+    files = _model_files(model_name) if backend == 'transformers' else None
+    if files is None:
+        return None
+    import tokenizers
+    import torch
+    import transformers
+
+    return hashlib.sha256(repr((
+        TEXT_VECTORS_REVISION, torch.__version__, transformers.__version__, tokenizers.__version__, model_name,
+        torch.device(device).type, files, [list(texts) for texts in text_lists],
+    )).encode('utf-8')).hexdigest()
+
+
+def _vectors_path(name, model_name, backend):
+    slug = ''.join(c if c.isalnum() else '_' for c in f'{backend}_{model_name}')
+    return pretrained_model_path(f'{name}_vectors_{slug}.pt')
+
+
 def _read_vectors(path, key, rows, device):
     """The vectors stored for ``key``, or None when there is nothing usable."""
     import torch
@@ -206,19 +256,39 @@ def _write_vectors(path, key, vectors):
             pass  # never created, or held by another program
 
 
+def _keeps_vectors(device):
+    import torch
+
+    return torch.device(device).type in ('cpu', 'cuda')
+
+
+def stored_vocabulary(model_name, backend, device, name, text_lists):
+    """What ``encode_vocabulary`` returns on ``device``, on the CPU and without the model.
+
+    None when it is not on disk or cannot be told to be current: the model must encode it.
+    """
+    key = _files_key(model_name, backend, device, text_lists) if _keeps_vectors(device) else None
+    if key is None:
+        return None
+    rows = [len(texts) for texts in text_lists]
+    vectors = _read_vectors(_vectors_path(name, model_name, backend), key, sum(rows), 'cpu')
+    return None if vectors is None else vectors.split(rows)
+
+
 def encode_vocabulary(model, model_name, backend, device, name, text_lists):
     """``encode_text_prompts`` of each of ``text_lists``, kept on disk between runs.
 
     Encoding a few hundred prompts takes CLIP ViT-L-14 about 14 s on a 6-core
     CPU, in every scan. One file per vocabulary (``name``) and model, replaced
-    when its key changes. Each list is encoded by itself, because the last digits
-    of a vector depend on what is encoded with it. A cache that cannot be read or
-    written only costs the encode. CPU and CUDA only: nobody has tried it on
-    Apple MPS.
+    when its key changes: that of the model's files if they are found, so that
+    ``stored_vocabulary`` can use it, else that of its weights. Each list is encoded
+    by itself, because the last digits of a vector depend on what is encoded with it.
+    A cache that cannot be read or written only costs the encode. CPU and CUDA only:
+    nobody has tried it on Apple MPS.
     """
     import torch
 
-    if not isinstance(model, torch.nn.Module) or torch.device(device).type not in ('cpu', 'cuda'):
+    if not isinstance(model, torch.nn.Module) or not _keeps_vectors(device):
         return (encode_text_prompts(model, model_name, backend, device, texts) for texts in text_lists)
 
     rows = [len(texts) for texts in text_lists]
@@ -229,9 +299,9 @@ def encode_vocabulary(model, model_name, backend, device, name, text_lists):
                           for tokens, count in zip(token_lists, rows)])
 
     try:
-        key = _vocabulary_key(model, model_name, backend, device, token_lists)
-        slug = ''.join(c if c.isalnum() else '_' for c in f'{backend}_{model_name}')
-        path = pretrained_model_path(f'{name}_vectors_{slug}.pt')
+        key = (_files_key(model_name, backend, device, text_lists)
+               or _vocabulary_key(model, model_name, backend, device, token_lists))
+        path = _vectors_path(name, model_name, backend)
     except Exception as e:
         note_error(e)
         logger.warning("Text vector cache not used: %s", e)
@@ -242,6 +312,84 @@ def encode_vocabulary(model, model_name, backend, device, name, text_lists):
         vectors = encode()
         _write_vectors(path, key, vectors)
     return vectors.split(rows)
+
+
+def _vocabulary_prompts(tag_vocabulary):
+    """``(tag of each prompt, prompts)`` of a tag vocabulary: a tag has one prompt per description."""
+    pairs = [(tag, f"a photo of {desc}") for tag, descriptions in tag_vocabulary.items() for desc in descriptions]
+    return [tag for tag, _ in pairs], [text for _, text in pairs]
+
+
+class VisionTagSorter:
+    """Sorts the tags a vision model wrote for a photo by how well they fit it, best first.
+
+    How well a tag fits is the similarity of the photo's stored vector and the text vector of
+    the tag, the best one for a tag with several prompts. Words outside the vocabulary come
+    last, in the order they were written. No tag is added or dropped.
+    """
+
+    def __init__(self, prompt_tags, text_vectors):
+        self._prompt_tags = prompt_tags
+        self._vectors = np.asarray(text_vectors, dtype=np.float32)
+        self._warned = False
+
+    def sort(self, tags_str, embedding_bytes):
+        """The ``photos.tags`` and ``photos.tag_model`` to store for a photo.
+
+        Without a vector of this model the tags stay as they are and the model is None.
+        """
+        if not tags_str:
+            return tags_str, None
+        embedding = bytes_to_embedding(embedding_bytes, self._vectors.shape[1])
+        if embedding is None:
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "Photos without a stored vector of the current embedding model keep their tags in the "
+                    "order of the vision model, and all of them decide the category. --recompute-embeddings "
+                    "makes the vectors, --tag-untagged then sorts the tags.")
+            return tags_str, None
+        fit: dict[str, float] = {}
+        for tag, similarity in zip(self._prompt_tags, (self._vectors @ embedding).tolist()):
+            fit[tag] = max(similarity, fit.get(tag, similarity))
+        tags = sorted(string_to_tags(tags_str), key=lambda tag: fit.get(tag, -np.inf), reverse=True)
+        return tags_to_string(tags), SORTED_VISION_TAGS
+
+
+def build_vision_tag_sorter(config, model_manager):
+    """The active profile's ``VisionTagSorter``, or None when its tags cannot be sorted.
+
+    Only SigLIP 2 sorts. Its text half is loaded only when the vectors of the tags are not on
+    disk, and is gone from memory again on return: call this before another model is loaded.
+    """
+    clip_config = config.get_clip_config()
+    backend, model_name = clip_config.get('backend'), clip_config.get('model_name')
+    if backend != 'transformers':
+        return None
+    prompt_tags, texts = _vocabulary_prompts(config.get_tag_vocabulary())
+    if not texts:
+        return None
+    sorter = None
+    encoder = None
+    try:
+        vectors = stored_vocabulary(model_name, backend, model_manager.device, 'tag', [texts])
+        if vectors is None:
+            encoder = model_manager.load_text_encoder()
+            if not encoder:
+                raise RuntimeError("the text encoder did not load")
+            vectors = encode_vocabulary(
+                encoder['model'], model_name, backend, model_manager.device, 'tag', [texts])
+        [matrix] = vectors
+        sorter = VisionTagSorter(prompt_tags, matrix.float().cpu().numpy())
+        del matrix, vectors
+    except Exception as e:
+        note_error(e)
+        logger.warning("The tags of the vision model keep their order and all of them decide the category, "
+                       "because SigLIP 2 could not sort them: %s", e)
+    if encoder:
+        del encoder  # or this reference would keep it alive past the unload
+        model_manager.unload_model(model_manager.text_encoder_name)
+    return sorter
 
 
 class CLIPTagger:
@@ -296,15 +444,7 @@ class CLIPTagger:
         if self.model is None:
             return
 
-        self.tag_names = []
-        all_texts = []
-
-        # Flatten vocabulary: each tag gets multiple text prompts
-        for tag_name, descriptions in self.tag_vocabulary.items():
-            for desc in descriptions:
-                self.tag_names.append(tag_name)
-                all_texts.append(f"a photo of {desc}")
-
+        self.tag_names, all_texts = _vocabulary_prompts(self.tag_vocabulary)
         [self.text_embeddings] = encode_vocabulary(
             self.model, self.model_name, self.backend, self.device, 'tag', [all_texts])
 

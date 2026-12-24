@@ -202,7 +202,7 @@ Questi comandi aggiornano metriche o derivano nuovi dati senza rieseguire l'inte
 |---------|-------------|
 | `python facet.py --recompute-average` | Ricalcola punteggi aggregati e categorie dalle metriche memorizzate (nessuna immagine viene riletta) |
 | `python facet.py --recompute-category portrait` | Ricalcola i punteggi solo per una categoria |
-| `python facet.py --tag-untagged` | Assegna i tag solo alle foto che non ne hanno ancora, dagli embedding memorizzati |
+| `python facet.py --tag-untagged` | Assegna i tag solo alle foto che non ne hanno ancora, dagli embedding memorizzati. Con `12gb`/`16gb`/`24gb` ordina anche i tag che un modello di visione ha scritto prima che Facet li ordinasse; esegui poi `--recompute-average` |
 | `python facet.py --recompute-tags` | Riassegna i tag a tutte le foto con il modello configurato |
 | `python facet.py --recompute-tags-vlm` | Riassegna i tag a tutte le foto con il tagger VLM |
 | `python facet.py --detect-moments` | Etichetta le nuove foto con il loro momento narrativo (eseguito dopo ogni scansione) |
@@ -344,7 +344,7 @@ Il modello di tagging dipende dal profilo VRAM:
 
 Tutti i tagger mappano l'output sul vocabolario di tag configurato. Una parola del VLM esterna al vocabolario diventa un tag solo se è quel tag scritto diversamente (separatori, singolare/plurale); altrimenti resta com'è, o viene scartata se è l'intestazione del prompt «weather» o «other». Usa `--recompute-tags` per riassegnare i tag con il modello del profilo, o `--recompute-tags-vlm` per il VLM.
 
-**Quando vengono scritti i tag.** Sui profili a similarità CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il passaggio VLM non è pianificato), una scansione multi-pass assegna i tag durante il passaggio degli embedding, quindi categoria e aggregato della scansione li usano già. Un'esecuzione con un solo `--pass` (per esempio `--pass embeddings`) non scrive tag. `--pass tags` su un profilo CLIP si ferma e rimanda a `--recompute-tags`. Le righe esistenti mantengono la loro categoria fino a `--recompute-average`.
+**Quando vengono scritti i tag.** Sui profili a similarità CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il passaggio VLM non è pianificato), una scansione multi-pass assegna i tag durante il passaggio degli embedding, quindi categoria e aggregato della scansione li usano già. Con `12gb`, `16gb` e `24gb`, quando un modello di visione scrive i tag, SigLIP 2 li ordina in base a quanto si adattano alla foto e i primi due decidono la categoria (vedi [Punteggio](SCORING.md#la-trappola-del-tag-mancante)); anche `--pass tags`, `--recompute-tags` e `--recompute-tags-vlm` li ordinano. Un'esecuzione con un altro singolo `--pass` (per esempio `--pass embeddings`) non scrive tag. `--pass tags` su un profilo CLIP si ferma e rimanda a `--recompute-tags`. Le righe esistenti mantengono la loro categoria fino a `--recompute-average`.
 
 ### Modelli di embedding
 

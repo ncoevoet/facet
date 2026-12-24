@@ -89,10 +89,15 @@ def _boolean_value(field, value):
     return bool(value or 0)
 
 
-# How many leading tags decide the category, per CLIP model that ranked them
-# (``photos.tag_model``). CLIP fills the tag list up to ``max_tags`` even when the last
-# ones hardly fit. A model that is not listed, or NULL, lets every tag decide.
-CATEGORY_TAG_LIMITS = {"ViT-L-14": 2}
+# ``photos.tag_model`` of tags a vision model wrote and SigLIP 2 sorted by how well they fit
+# the photo (``models.tagger.VisionTagSorter``). SigLIP 2's own name marks tags it chose itself.
+SORTED_VISION_TAGS = "vlm-sorted-by-siglip2"
+
+# How many leading tags decide the category, per ranking of the tags (``photos.tag_model``).
+# CLIP fills the tag list up to ``max_tags`` even when the last ones hardly fit, and a vision
+# model also names what is only in the background. A ranking that is not listed, or NULL, lets
+# every tag decide.
+CATEGORY_TAG_LIMITS = {"ViT-L-14": 2, SORTED_VISION_TAGS: 2}
 
 
 def category_tags(tags_str, tag_model, match_mode="any") -> list:

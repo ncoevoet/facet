@@ -202,7 +202,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 |---------|-------------|
 | `python facet.py --recompute-average` | 根据已存储的指标重新计算综合评分和类别（不重新读取任何图像） |
 | `python facet.py --recompute-category portrait` | 只重新计算单个类别的评分 |
-| `python facet.py --tag-untagged` | 只为尚无标签的照片打标签，使用已存储的特征向量 |
+| `python facet.py --tag-untagged` | 只为尚无标签的照片打标签，使用已存储的特征向量。在 `12gb`/`16gb`/`24gb` 上，还会对 Facet 引入排序之前视觉模型写出的标签进行排序；之后请运行 `--recompute-average` |
 | `python facet.py --recompute-tags` | 使用所配置的模型重新标注全部照片 |
 | `python facet.py --recompute-tags-vlm` | 使用 VLM 标注器重新标注全部照片 |
 | `python facet.py --detect-moments` | 为新照片标注其叙事时刻（每次扫描后运行） |
@@ -344,7 +344,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 所有标注器都会把输出映射到所配置的标签词表。VLM 输出的词表外词语，仅当它是某个标签的不同写法（分隔符、单复数）时才会变为该标签；否则按原样保留，若是提示词中的分组标题“weather”或“other”则丢弃。用 `--recompute-tags` 以该档位的模型重新标注，或用 `--recompute-tags-vlm` 使用 VLM。
 
-**标签何时写入。** 在 CLIP 相似度档位（`legacy`/`8gb`，以及未安排 VLM 遍的 `12gb`/`16gb`/`24gb`）上，多阶段扫描在特征向量阶段就完成打标签，因此扫描时的类别和综合评分已经能看到标签。只带单个 `--pass` 的运行（例如 `--pass embeddings`）不写入标签。在 CLIP 档位上运行 `--pass tags` 会停止并指向 `--recompute-tags`。已有的行保留其类别，直到运行 `--recompute-average`。
+**标签何时写入。** 在 CLIP 相似度档位（`legacy`/`8gb`，以及未安排 VLM 遍的 `12gb`/`16gb`/`24gb`）上，多阶段扫描在特征向量阶段就完成打标签，因此扫描时的类别和综合评分已经能看到标签。在 `12gb`、`16gb` 和 `24gb` 上，由视觉模型写出标签时，SigLIP 2 会按标签与照片的契合程度排序，由前两个决定类别（见[评分](SCORING.md#标签缺失的陷阱)）；`--pass tags`、`--recompute-tags` 和 `--recompute-tags-vlm` 也会排序。只带其他单个 `--pass` 的运行（例如 `--pass embeddings`）不写入标签。在 CLIP 档位上运行 `--pass tags` 会停止并指向 `--recompute-tags`。已有的行保留其类别，直到运行 `--recompute-average`。
 
 ### 特征向量模型
 

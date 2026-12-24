@@ -202,7 +202,7 @@ Estes comandos atualizam métricas ou derivam novos dados sem reexecutar todo o 
 |---------|-------------|
 | `python facet.py --recompute-average` | Recalcula pontuações agregadas e categorias a partir das métricas armazenadas (nenhuma imagem é relida) |
 | `python facet.py --recompute-category portrait` | Recalcula as pontuações de uma única categoria |
-| `python facet.py --tag-untagged` | Marca apenas as fotos ainda sem tags, a partir dos embeddings armazenados |
+| `python facet.py --tag-untagged` | Marca apenas as fotos ainda sem tags, a partir dos embeddings armazenados. Em `12gb`/`16gb`/`24gb` também ordena as tags que um modelo de visão escreveu antes de o Facet as ordenar; execute depois `--recompute-average` |
 | `python facet.py --recompute-tags` | Remarca todas as fotos com o modelo configurado |
 | `python facet.py --recompute-tags-vlm` | Remarca todas as fotos com o marcador VLM |
 | `python facet.py --detect-moments` | Rotula as fotos novas com o seu momento narrativo (roda após cada escaneamento) |
@@ -344,7 +344,7 @@ O modelo de marcação depende do perfil de VRAM:
 
 Todos os marcadores mapeiam a sua saída para o vocabulário de tags configurado. Uma palavra do VLM fora dele só vira tag se for essa mesma tag escrita de outra forma (separadores, singular/plural); caso contrário, é mantida como foi escrita, ou descartada se for o cabeçalho do prompt “weather” ou “other”. Use `--recompute-tags` para remarcar com o modelo do perfil, ou `--recompute-tags-vlm` para o VLM.
 
-**Quando as tags são gravadas.** Nos perfis de similaridade CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando o passo VLM não está agendado), um escaneamento multi-passo marca durante o passo de embeddings, então a categoria e o agregado do escaneamento já as usam. Uma execução com um único `--pass` (por exemplo `--pass embeddings`) não grava tags. `--pass tags` em um perfil CLIP para e aponta para `--recompute-tags`. As linhas existentes mantêm a categoria até `--recompute-average`.
+**Quando as tags são gravadas.** Nos perfis de similaridade CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando o passo VLM não está agendado), um escaneamento multi-passo marca durante o passo de embeddings, então a categoria e o agregado do escaneamento já as usam. Em `12gb`, `16gb` e `24gb`, quando um modelo de visão escreve as tags, o SigLIP 2 as ordena conforme combinam com a foto e as duas primeiras decidem a categoria (veja [Pontuação](SCORING.md#a-armadilha-da-tag-ausente)); `--pass tags`, `--recompute-tags` e `--recompute-tags-vlm` também as ordenam. Uma execução com qualquer outro `--pass` único (por exemplo `--pass embeddings`) não grava tags. `--pass tags` em um perfil CLIP para e aponta para `--recompute-tags`. As linhas existentes mantêm a categoria até `--recompute-average`.
 
 ### Modelos de Embedding
 

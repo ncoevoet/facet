@@ -11,7 +11,9 @@ import sqlite3
 
 logger = logging.getLogger("facet.tag_existing")
 
-from models.tagger import CLIPTagger
+from config.category_filter import SORTED_VISION_TAGS
+from models.tagger import CLIPTagger, build_vision_tag_sorter
+from processing.routing import TAGGING_MODELS
 from utils import tags_to_string, get_tag_params
 from db.connection import get_connection
 from db.tags import migrate_tags_to_lookup, write_photo_tags
@@ -21,6 +23,10 @@ from db.tags import migrate_tags_to_lookup, write_photo_tags
 # scan's pre-flight `count_untagged` all interpolate this constant, so the scan
 # can never skip a photo the query would have tagged.
 UNTAGGED_PREDICATE = "clip_embedding IS NOT NULL AND (tags IS NULL OR tags = '')"
+# Tags without a recorded ranking: a vision model wrote them and nothing sorted them. Tags that
+# SigLIP 2 chose before 1.34 look the same, nothing in the database tells the two apart. `+` keeps
+# the query on the index that holds both columns, instead of reading every tagged photo.
+UNSORTED_PREDICATE = "tag_model IS NULL AND +tags != ''"
 _TAG_BATCH_SIZE = 500
 
 
@@ -35,6 +41,58 @@ def count_untagged(db_path):
 def tagging_enabled(config):
     """Whether `tagging.enabled` allows the auto-tag step (default on)."""
     return bool(config.get_tagging_settings().get('enabled', True))
+
+
+def _pages(conn, columns, listed, predicate, params=()):
+    """``columns`` of the photos matching ``predicate``, in pages of up to ``_TAG_BATCH_SIZE``.
+
+    The rowids matching ``listed`` are listed once, then fetched in pages. A rowid
+    range plus the predicate is planned on idx_tags with a sort, so each page would
+    re-read every remaining row: quadratic overall. Each page checks the predicate
+    again.
+    """
+    rowids = sorted(r[0] for r in conn.execute(f"SELECT rowid FROM photos{listed}"))
+    for offset in range(0, len(rowids), _TAG_BATCH_SIZE):
+        page = rowids[offset:offset + _TAG_BATCH_SIZE]
+        yield conn.execute(
+            f"SELECT {columns} FROM photos "
+            f"WHERE rowid IN ({','.join('?' * len(page))}) AND {predicate} ORDER BY rowid",
+            [*page, *params],
+        ).fetchall()
+
+
+def sort_stored_vision_tags(db_path, config):
+    """Sort the tags a vision model wrote before the scan sorted them, from the stored vectors.
+
+    Only for a profile that tags with a vision model and embeds with SigLIP 2. A photo with a
+    vector of another model keeps its tags, and no model is loaded when there is nothing to do.
+
+    Returns:
+        Number of photos sorted
+    """
+    clip_config = config.get_clip_config()
+    if (clip_config.get('backend') != 'transformers'
+            or config.get_model_for_task('tagging') not in TAGGING_MODELS):
+        return 0
+    sorter = None
+    sorted_count = 0
+    with get_connection(db_path) as conn:
+        for rows in _pages(conn, "path, tags, clip_embedding", f" WHERE {UNSORTED_PREDICATE}",
+                           f"{UNSORTED_PREDICATE} AND length(clip_embedding) = ?",
+                           [clip_config['embedding_dim'] * 4]):  # float32
+            if not rows:
+                continue
+            if sorter is None:
+                from models.model_manager import ModelManager
+                sorter = build_vision_tag_sorter(config, ModelManager(config))
+                if sorter is None:
+                    break
+            ranked = [(row['path'], *sorter.sort(row['tags'], row['clip_embedding'])) for row in rows]
+            ranked = [(path, tags) for path, tags, tag_model in ranked if tag_model == SORTED_VISION_TAGS]
+            write_photo_tags(conn, ranked, SORTED_VISION_TAGS)
+            conn.commit()
+            sorted_count += len(ranked)
+    return sorted_count
 
 
 def tag_untagged_photos(db_path, tagger, threshold=0.22, max_tags=5, verbose=False, force=False):
@@ -55,21 +113,10 @@ def tag_untagged_photos(db_path, tagger, threshold=0.22, max_tags=5, verbose=Fal
     predicate = "clip_embedding IS NOT NULL" if force else UNTAGGED_PREDICATE
     tagged_count = 0
     with get_connection(db_path) as conn:
-        # List the candidate rowids once, then fetch them in pages. A rowid
-        # range plus this predicate is planned on idx_tags with a sort, so each
-        # page would re-read every remaining untagged row: quadratic overall.
         # Force mode lists every rowid from the smallest index, since
-        # clip_embedding has none. Each page re-checks the predicate.
+        # clip_embedding has none.
         id_filter = "" if force else f" WHERE {UNTAGGED_PREDICATE}"
-        rowids = sorted(r[0] for r in conn.execute(f"SELECT rowid FROM photos{id_filter}"))
-        for offset in range(0, len(rowids), _TAG_BATCH_SIZE):
-            page = rowids[offset:offset + _TAG_BATCH_SIZE]
-            rows = conn.execute(
-                "SELECT path, filename, clip_embedding FROM photos "
-                f"WHERE rowid IN ({','.join('?' * len(page))}) AND {predicate} ORDER BY rowid",
-                page,
-            ).fetchall()
-
+        for rows in _pages(conn, "path, filename, clip_embedding", id_filter, predicate):
             tagged = []
             for row in rows:
                 tag_list = tagger.get_tags_from_embedding(

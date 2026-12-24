@@ -202,7 +202,7 @@ Ces commandes mettent à jour des métriques ou dérivent de nouvelles données 
 |---------|-------------|
 | `python facet.py --recompute-average` | Recalcule les scores agrégés et les catégories à partir des métriques stockées (aucune image n'est relue) |
 | `python facet.py --recompute-category portrait` | Recalcule les scores d'une seule catégorie |
-| `python facet.py --tag-untagged` | Étiquette uniquement les photos sans tags, à partir des embeddings stockés |
+| `python facet.py --tag-untagged` | Étiquette uniquement les photos sans tags, à partir des embeddings stockés. Avec `12gb`/`16gb`/`24gb`, trie aussi les tags qu'un modèle de vision a écrits avant que Facet ne les trie ; lancez ensuite `--recompute-average` |
 | `python facet.py --recompute-tags` | Ré-étiquette toutes les photos avec le modèle configuré |
 | `python facet.py --recompute-tags-vlm` | Ré-étiquette toutes les photos avec l'étiqueteur VLM |
 | `python facet.py --detect-moments` | Étiquette les nouvelles photos avec leur moment narratif (s'exécute après chaque analyse) |
@@ -344,7 +344,7 @@ Le modèle d'étiquetage dépend du profil VRAM :
 
 Tous les étiqueteurs mappent leur sortie vers le vocabulaire d'étiquettes configuré. Un mot du VLM hors de ce vocabulaire ne devient une étiquette que s'il s'agit de cette étiquette écrite autrement (séparateurs, singulier/pluriel) ; sinon il est conservé tel quel, ou écarté s'il s'agit du titre de rubrique du prompt « weather » ou « other ». Utilisez `--recompute-tags` pour ré-étiqueter avec le modèle du profil, ou `--recompute-tags-vlm` pour le VLM.
 
-**Quand les étiquettes sont écrites.** Sur les profils de similarité CLIP (`legacy`/`8gb`, et `12gb`/`16gb`/`24gb` quand la passe VLM n'est pas planifiée), une analyse multi-passes étiquette pendant la passe d'embeddings : la catégorie et l'agrégat de l'analyse les utilisent donc déjà. Une exécution avec un seul `--pass` (par exemple `--pass embeddings`) n'écrit aucune étiquette. `--pass tags` sur un profil CLIP s'arrête en renvoyant vers `--recompute-tags`. Les lignes existantes gardent leur catégorie jusqu'à `--recompute-average`.
+**Quand les étiquettes sont écrites.** Sur les profils de similarité CLIP (`legacy`/`8gb`, et `12gb`/`16gb`/`24gb` quand la passe VLM n'est pas planifiée), une analyse multi-passes étiquette pendant la passe d'embeddings : la catégorie et l'agrégat de l'analyse les utilisent donc déjà. Avec `12gb`, `16gb` et `24gb`, quand un modèle de vision écrit les étiquettes, SigLIP 2 les trie selon leur adéquation à la photo et les deux premières décident de la catégorie (voir [Notation](SCORING.md#le-piège-du-tag-manquant)) ; `--pass tags`, `--recompute-tags` et `--recompute-tags-vlm` les trient aussi. Une exécution avec un autre `--pass` seul (par exemple `--pass embeddings`) n'écrit aucune étiquette. `--pass tags` sur un profil CLIP s'arrête en renvoyant vers `--recompute-tags`. Les lignes existantes gardent leur catégorie jusqu'à `--recompute-average`.
 
 ### Modèles d'embedding
 

@@ -202,7 +202,7 @@ Estos comandos actualizan métricas o derivan datos nuevos sin volver a ejecutar
 |---------|-------------|
 | `python facet.py --recompute-average` | Recalcula las puntuaciones agregadas y las categorías a partir de las métricas almacenadas (no se vuelve a leer ninguna imagen) |
 | `python facet.py --recompute-category portrait` | Recalcula las puntuaciones de una sola categoría |
-| `python facet.py --tag-untagged` | Etiqueta solo las fotos que aún no tienen etiquetas, a partir de los embeddings almacenados |
+| `python facet.py --tag-untagged` | Etiqueta solo las fotos que aún no tienen etiquetas, a partir de los embeddings almacenados. En `12gb`/`16gb`/`24gb` también ordena las etiquetas que un modelo de visión escribió antes de que Facet las ordenara; ejecuta después `--recompute-average` |
 | `python facet.py --recompute-tags` | Vuelve a etiquetar todas las fotos con el modelo configurado |
 | `python facet.py --recompute-tags-vlm` | Vuelve a etiquetar todas las fotos con el etiquetador VLM |
 | `python facet.py --detect-moments` | Etiqueta las fotos nuevas con su momento narrativo (se ejecuta tras cada escaneo) |
@@ -344,7 +344,7 @@ El modelo de etiquetado depende del perfil de VRAM:
 
 Todos los etiquetadores asignan su salida al vocabulario de etiquetas configurado. Una palabra del VLM ajena a él solo se convierte en etiqueta si es esa misma etiqueta escrita de otra forma (separadores, singular/plural); si no, se conserva tal cual, o se descarta si es el encabezado del prompt «weather» u «other». Usa `--recompute-tags` para volver a etiquetar con el modelo del perfil, o `--recompute-tags-vlm` para el VLM.
 
-**Cuándo se escriben las etiquetas.** En los perfiles de similitud CLIP (`legacy`/`8gb`, y `12gb`/`16gb`/`24gb` cuando no está programada la pasada VLM), un escaneo multipaso etiqueta durante la pasada de embeddings, así que la categoría y el agregado del escaneo ya las usan. Una ejecución con un solo `--pass` (por ejemplo `--pass embeddings`) no escribe etiquetas. `--pass tags` en un perfil CLIP se detiene y remite a `--recompute-tags`. Las filas existentes conservan su categoría hasta `--recompute-average`.
+**Cuándo se escriben las etiquetas.** En los perfiles de similitud CLIP (`legacy`/`8gb`, y `12gb`/`16gb`/`24gb` cuando no está programada la pasada VLM), un escaneo multipaso etiqueta durante la pasada de embeddings, así que la categoría y el agregado del escaneo ya las usan. En `12gb`, `16gb` y `24gb`, cuando un modelo de visión escribe las etiquetas, SigLIP 2 las ordena según lo bien que encajan con la foto y las dos primeras deciden la categoría (consulta [Puntuación](SCORING.md#la-trampa-de-la-etiqueta-faltante)); `--pass tags`, `--recompute-tags` y `--recompute-tags-vlm` también las ordenan. Una ejecución con cualquier otro `--pass` solo (por ejemplo `--pass embeddings`) no escribe etiquetas. `--pass tags` en un perfil CLIP se detiene y remite a `--recompute-tags`. Las filas existentes conservan su categoría hasta `--recompute-average`.
 
 ### Modelos de embeddings
 

@@ -155,7 +155,8 @@ def _image_entry(width=1000, height=500):
 
 def _scorer():
     config = types.SimpleNamespace(
-        get_exposure_settings=lambda: {}, get_monochrome_settings=lambda: {})
+        get_exposure_settings=lambda: {}, get_monochrome_settings=lambda: {},
+        get_clip_config=lambda: {'backend': 'open_clip'})
     return types.SimpleNamespace(
         config=config, flush_person_centroids=lambda: None, get_exif_data=lambda path: {})
 

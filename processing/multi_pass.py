@@ -27,10 +27,13 @@ from tqdm import tqdm
 
 import licensing
 from analyzers.main_faces import face_frame_ratio
+from db.connection import get_connection
 from db.person_centroids import flush_centroids_safely
 from db.scoring_overrides import get_photo_scoring_overrides
+from db.tags import sort_by_stored_vectors
 from exiftool.exiftool_batch import EXIF_META_COLUMNS
 from models.model_manager import UNIFIED_MEMORY_ACCELERATOR, ModelManager
+from models.tagger import VisionTagSorter, build_vision_tag_sorter
 from processing import stage_timing
 from processing.routing import (
     TAGGING_MODELS, face_pass_name, resolve_selected_quality, route_models,
@@ -343,6 +346,8 @@ class ChunkedMultiPassProcessor:
     _ahead_gate: AheadGate | None = None
     # Reads the next chunk's files from a network drive; None outside a scan and off CUDA.
     _network_reader: NetworkReadAhead | None = None
+    # Sorts the tags of a vision model pass; None without such a pass or when they cannot be sorted.
+    _vision_tag_sorter: VisionTagSorter | None = None
 
     # Models of the last pass that may stay on the card between chunks (``keep_loaded`` of the
     # profile), empty once that is off for the scan, and whether they stay by now: the first
@@ -678,6 +683,14 @@ class ChunkedMultiPassProcessor:
         from analyzers.form_facet import warmup
         warmup()
 
+        # Before any pass loads a model, so that the text half of the embedding model is
+        # never in memory beside one.
+        if self._vision_model_tags():
+            load_start = time.perf_counter()
+            self._vision_tag_sorter = build_vision_tag_sorter(self.scorer.config, self.model_manager)
+            self._reclaim_freed_memory()
+            self.metrics['model_load_time'] += time.perf_counter() - load_start
+
         # Start resource monitor for dynamic chunk tuning
         from processing.resource_monitor import MultiPassResourceMonitor
         self._ram_monitor = MultiPassResourceMonitor(self, self.config)
@@ -922,7 +935,9 @@ class ChunkedMultiPassProcessor:
         if failed_stages:
             self._record_chunk_pass_failure(images, results, failed_stages)
 
-        if not self.restricted:
+        if self.restricted:
+            self._sort_tags_by_stored_vectors(results)
+        else:
             aggregate_start = time.perf_counter()
             self._compute_aggregates(results, images)
             self.metrics['aggregate_time'] += time.perf_counter() - aggregate_start
@@ -2089,6 +2104,21 @@ class ChunkedMultiPassProcessor:
                     tagger.get_tags_from_embedding(embedding_bytes, threshold, max_tags))
                 results[path]['tag_model'] = tagger.model_name
 
+    def _vision_model_tags(self) -> bool:
+        """Whether a pass with a vision model writes the tags of this scan."""
+        return any(model in VLM_TAGGER_KEYS for group in (self.pass_groups or []) for model in group)
+
+    def _sort_tags_by_stored_vectors(self, results: Dict):
+        """``--pass tags``: sort what the vision model wrote; the vectors are in the library only."""
+        if self._vision_tag_sorter is None:
+            return
+        tagged = {cached_resolve(path): data for path, data in results.items() if data.get('tags')}
+        with get_connection(self.scorer.db_path) as conn:
+            ranked = sort_by_stored_vectors(
+                conn, {path: data['tags'] for path, data in tagged.items()}, self._vision_tag_sorter)
+        for path, data in tagged.items():
+            data['tags'], data['tag_model'] = ranked[path]
+
     def _scan_clip_tagger(self, model_dict: Dict, device):
         """The CLIP/SigLIP tagger for this scan's embeddings, or None when it must not tag.
 
@@ -2110,7 +2140,7 @@ class ChunkedMultiPassProcessor:
             return None
         if not self.scorer.config.get_tagging_settings().get('enabled', True):
             return None
-        if any(model in VLM_TAGGER_KEYS for group in (self.pass_groups or []) for model in group):
+        if self._vision_model_tags():
             return None
         tagger = getattr(self, '_clip_tagger', None)
         if tagger is None:
@@ -2437,6 +2467,10 @@ class ChunkedMultiPassProcessor:
         for path, data in results.items():
             if not data or path not in images or data.get(SCAN_FAILED_KEY):
                 continue
+
+            if self._vision_tag_sorter is not None:
+                data['tags'], data['tag_model'] = self._vision_tag_sorter.sort(
+                    data.get('tags'), data.get('clip_embedding'))
 
             img_data = images[path]
 

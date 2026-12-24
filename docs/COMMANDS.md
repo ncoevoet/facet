@@ -202,7 +202,7 @@ These update metrics or derive new data without re-running the full scoring pipe
 |---------|-------------|
 | `python facet.py --recompute-average` | Recompute aggregate scores and categories from stored metrics (no image is re-read) |
 | `python facet.py --recompute-category portrait` | Recompute scores for one category only |
-| `python facet.py --tag-untagged` | Tag only photos with no tags yet, from stored embeddings |
+| `python facet.py --tag-untagged` | Tag only photos with no tags yet, from stored embeddings. On `12gb`/`16gb`/`24gb` it also sorts the tags a vision model wrote before Facet sorted them; run `--recompute-average` afterwards |
 | `python facet.py --recompute-tags` | Re-tag all photos with the configured model |
 | `python facet.py --recompute-tags-vlm` | Re-tag all photos with the VLM tagger |
 | `python facet.py --detect-moments` | Label new photos with their narrative moment (runs after every scan) |
@@ -344,7 +344,7 @@ The tagging model depends on the VRAM profile:
 
 All taggers map their output to the configured tag vocabulary. A VLM word outside it becomes a tag only when it is that tag written differently (separators, singular/plural); otherwise it is kept as written, or dropped when it is the prompt heading "weather" or "other". Use `--recompute-tags` to re-tag with the profile's model, or `--recompute-tags-vlm` for the VLM.
 
-**When tags are written.** On CLIP-similarity profiles (`legacy`/`8gb`, and `12gb`/`16gb`/`24gb` when the VLM pass is not scheduled), a multi-pass scan tags during the embeddings pass, so the scan's category and aggregate already use them. A single `--pass` run (for example `--pass embeddings`) writes no tags. `--pass tags` on a CLIP profile stops and points to `--recompute-tags`. Existing rows keep their category until `--recompute-average`.
+**When tags are written.** On CLIP-similarity profiles (`legacy`/`8gb`, and `12gb`/`16gb`/`24gb` when the VLM pass is not scheduled), a multi-pass scan tags during the embeddings pass, so the scan's category and aggregate already use them. On `12gb`, `16gb` and `24gb`, when a vision model writes the tags, SigLIP 2 sorts them by how well they fit the photo and the first two decide the category (see [Scoring](SCORING.md#the-missing-tag-trap)); `--pass tags`, `--recompute-tags` and `--recompute-tags-vlm` sort them too. Any other single `--pass` run (for example `--pass embeddings`) writes no tags. `--pass tags` on a CLIP profile stops and points to `--recompute-tags`. Existing rows keep their category until `--recompute-average`.
 
 ### Embedding Models
 

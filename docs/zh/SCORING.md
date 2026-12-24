@@ -96,7 +96,9 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 **已有照片仍保留它们原有的标签。**词表变更只影响新的打标签；运行 `python facet.py --recompute-tags` 可将其应用到整个照片库。
 
-**在 `legacy` 和 `8gb` 配置下，只有最强的两个标签决定类别。**CLIP 按相似度对照片的标签排序，并把列表填满到 `max_tags`，因此最后几个往往只是把握不大的猜测。所有标签仍可用于搜索和筛选，但 `required_tags` 和 `excluded_tags` 只看前两个。设为 `tag_match_mode: "all"` 时，`required_tags` 查看全部标签。视觉模型的标签和 SigLIP 2 标签器的标签仍与以前一样全部计入。在此规则出现之前打过标签的照片会保留原有类别，直到你先运行 `python facet.py --recompute-tags`，再运行 `python facet.py --recompute-average`；在这些配置下，两条命令都不会读取照片文件。
+**只有最强的两个标签决定类别。**在 `legacy` 和 `8gb` 配置下，CLIP 按相似度对照片的标签排序，并把列表填满到 `max_tags`，因此最后几个往往只是把握不大的猜测。在 `12gb`、`16gb` 和 `24gb` 配置下，标签由视觉模型写出，其中也包括只出现在背景里的内容；随后 SigLIP 2 按标签与照片的契合程度排序，词汇表以外的词排在最后。所有标签仍可用于搜索和筛选，但 `required_tags` 和 `excluded_tags` 只看前两个。设为 `tag_match_mode: "all"` 时，`required_tags` 查看全部标签。以下情况全部标签都计入：视觉模型的标签无法排序（照片没有 SigLIP 2 向量，或 SigLIP 2 的文本编码器无法加载），或者视觉模型不运行、标签由 SigLIP 2 自己选出。
+
+**在此规则出现之前打过标签的照片会保留原有类别**，直到你先运行 `python facet.py --recompute-tags`（`legacy`、`8gb`）或 `python facet.py --tag-untagged`（`12gb`、`16gb`、`24gb`），再运行 `python facet.py --recompute-average`。在这些配置下，这些命令都不会读取照片文件。1.34 之前的版本没有记录标签由哪个模型选出，因此 `--tag-untagged` 也会对 SigLIP 2 自己选出的标签排序，之后只有前两个起决定作用。
 
 ### 调整全局优先级顺序
 
