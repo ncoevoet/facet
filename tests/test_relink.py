@@ -127,6 +127,9 @@ def test_all_current_associations_survive_and_manual_marks_require_review(librar
         refs = relink._references(conn)
         expected = {(table, col): conn.execute(f'SELECT COUNT(*) FROM "{table}" WHERE "{col}"=?', (old,)).fetchone()[0]
                     for table, col in refs}
+        revisions = 'SELECT kind,scope,revision FROM organization_revisions WHERE path=? ORDER BY kind,scope'
+        known = conn.execute(revisions, (old,)).fetchall()
+        assert [row[:2] for row in known] == [('date', ''), ('gps', ''), ('review', ''), ('review', 'alice')]
     plan = preview(library)
     assert apply(library, plan)['relinked'] == 1
     with sqlite3.connect(db) as conn:
@@ -135,15 +138,10 @@ def test_all_current_associations_survive_and_manual_marks_require_review(librar
         assert conn.execute('SELECT rowid,filename,star_rating,is_kept FROM photos WHERE path=?', (new,)).fetchone() == (rowid, 'renamed.jpg', 5, 1)
         assert get_thumbnail(conn, new) == b'thumbnail'
         for (table, col), count in expected.items():
-            if table == 'organization_revisions':
-                # Existing path-change triggers invalidate private revision caches,
-                # retaining fresh global revisions rather than rebinding old history.
-                assert conn.execute('SELECT COUNT(*) FROM organization_revisions WHERE path=? AND scope=?', (new, 'alice')).fetchone()[0] == 0
-                assert conn.execute('SELECT COUNT(*) FROM organization_revisions WHERE path=? AND scope=?', (new, '')).fetchone()[0] == 3
-                assert conn.execute('SELECT COUNT(*) FROM organization_revisions WHERE path=?', (old,)).fetchone()[0] == 0
-                continue
             assert conn.execute(f'SELECT COUNT(*) FROM "{table}" WHERE "{col}"=?', (new,)).fetchone()[0] == count
             assert conn.execute(f'SELECT COUNT(*) FROM "{table}" WHERE "{col}"=?', (old,)).fetchone()[0] == 0
+        # A relink is no edit: the revisions the undo history compares are the ones from before, private ones included.
+        assert conn.execute(revisions, (new,)).fetchall() == known
         face = conn.execute('SELECT id,manual_key,manual_review_required,manual_source FROM faces').fetchone()
         assert face[:3] == (7, 'stable-uuid', 1)
         assert json.loads(face[3])['relink_unverified'] is True
@@ -525,21 +523,27 @@ def test_empty_readable_old_parent_does_not_claim_mount_verification(library):
     assert plan['entries'][0]['identity'] == 'original_bytes_unknown'
 
 
-def test_organization_history_keeps_historical_paths_and_invalidates_revisions(library, monkeypatch):
+@pytest.mark.parametrize('scope', ['', 'alice'], ids=['shared', 'private'])
+def test_organization_history_follows_the_photo(library, monkeypatch, scope):
     from contextlib import contextmanager
-    from fastapi import HTTPException, Response
+    from fastapi import Response
+    from api import config as api_config
     from api.auth import CurrentUser
     from api.routers import organization_history as history_api
     from db.organization_history import record, snapshot
 
-    db, old, new, _ = library
+    db, old, new, config = library
+    if scope:
+        config['users'] = {'alice': {'directories': [str(Path(db).parent)]}}
+    monkeypatch.setitem(api_config._FULL_CONFIG, 'users', config['users'])
+    stars = "SELECT star_rating FROM user_preferences WHERE photo_path=?" if scope else 'SELECT star_rating FROM photos WHERE path=?'
     with sqlite3.connect(db) as conn:
         conn.execute('PRAGMA foreign_keys=ON')
-        before = snapshot(conn, 'review', '', [old])
-        conn.execute('UPDATE photos SET star_rating=4 WHERE path=?', (old,))
-        record(conn, 'alice', 'review', '', before)
-        history = conn.execute('SELECT * FROM organization_history').fetchall()
-        clock = conn.execute('SELECT revision FROM organization_clock').fetchone()[0]
+        conn.execute("INSERT INTO user_preferences(user_id,photo_path,star_rating) VALUES ('alice',?,5)", (old,))
+        for rating in (4, 3):
+            before = snapshot(conn, 'review', scope, [old])
+            conn.execute('UPDATE user_preferences SET star_rating=?' if scope else 'UPDATE photos SET star_rating=?', (rating,))
+            record(conn, 'alice', 'review', scope, before)
         refs = relink._references(conn)
         assert ('organization_revisions', 'path') in refs
         assert all(table not in {'organization_clock', 'organization_history'} for table, _column in refs)
@@ -552,20 +556,35 @@ def test_organization_history_keeps_historical_paths_and_invalidates_revisions(l
 
     monkeypatch.setattr(history_api, 'get_db', database)
     user = CurrentUser(user_id='alice', edition_authenticated=True)
-    entry_id = history[0][0]
-    assert [entry['id'] for entry in history_api.list_history(Response(), user)['entries']] == [entry_id]
-    apply(library, preview(library))
-    assert history_api.list_history(Response(), user)['entries'] == []
-    with pytest.raises(HTTPException) as refused:
-        history_api.revert_history(entry_id, Response(), user)
-    assert refused.value.status_code == 404
+    apply(library, preview(library, user=scope or None), user=scope or None)
+    entries = history_api.list_history(Response(), user)['entries']
+    assert [(entry['unavailable'], [change['path'] for change in entry['changes']]) for entry in entries] == [(0, [new])] * 2
+    seen = []
+    for step in (history_api.undo_newest, history_api.undo_newest, history_api.redo_newest):
+        assert step(Response(), user)['paths'] == [new]
+        with sqlite3.connect(db) as conn:
+            seen.append(conn.execute(stars, (new,)).fetchone()[0])
+    assert seen == [4, 5, 4]
     with sqlite3.connect(db) as conn:
-        assert conn.execute('SELECT * FROM organization_history').fetchall() == history
-        assert json.loads(history[0][5])[0]['path'] == old
-        assert conn.execute('SELECT revision FROM organization_clock').fetchone()[0] > clock
         assert conn.execute('SELECT 1 FROM organization_revisions WHERE path=?', (old,)).fetchone() is None
-        assert conn.execute('SELECT 1 FROM organization_revisions WHERE path=?', (new,)).fetchone() is not None
         assert conn.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_a_history_entry_that_the_new_path_would_make_too_large_keeps_the_old_one(library, monkeypatch):
+    from db import organization_history as history
+
+    db, old, new, _ = library
+    with sqlite3.connect(db) as conn:
+        before = history.snapshot(conn, 'review', '', [old])
+        conn.execute('UPDATE photos SET star_rating=4')
+        history.record(conn, '', 'review', '', before)
+        [payload] = conn.execute('SELECT payload FROM organization_history').fetchone()
+    assert len(new) > len(old)
+    monkeypatch.setattr(history, 'MAX_BYTES', len(payload))
+    assert apply(library, preview(library))['relinked'] == 1
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT payload FROM organization_history').fetchone() == (payload,)
+        assert conn.execute('SELECT path FROM photos').fetchone() == (new,)
 
 
 def test_unknown_organization_history_columns_still_require_review(library):

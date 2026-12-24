@@ -15,6 +15,7 @@ import stat
 import sys
 import unicodedata
 
+from db import logical_history, organization_history
 from db.connection import load_sqlite_vec, read_only_uri, read_write_uri
 from db.file_state import clear as clear_file_state
 from db.maintenance import evict_derived_stats_cache, is_path_deleted
@@ -47,7 +48,7 @@ _NON_ASSET_PATHS = {
 }
 
 # Organization history owns these tables outside db.schema's column catalog.
-# Historical payload JSON and the global revision clock are not asset links.
+# The history payloads are JSON, not a column of paths: _history_follows moves the paths in them.
 # Keep the exact column inventory so future additions still require review.
 _AUXILIARY_COLUMNS = {
     'logical_review_seeds': {'asset_id', 'photo_path'},
@@ -71,7 +72,7 @@ _AUXILIARY_COLUMNS = {
     'photo_stack_members': {'stack_id', 'owner', 'photo_path', 'position'},
     'stack_suggestion_dismissals': {'owner', 'key', 'kind', 'size', 'photo_path'},
     'organization_clock': {'id', 'revision'},
-    'organization_history': {'id', 'owner', 'kind', 'scope', 'created_at', 'payload', 'part', 'parts', 'reverted', 'origin', 'reverts'},
+    'organization_history': {'id', 'owner', 'kind', 'scope', 'created_at', 'payload', 'part', 'parts', 'reverted', 'origin', 'reverts', 'stays_reviewed'},
 }
 
 
@@ -469,6 +470,50 @@ def _flag_manual_faces(conn, path):
             pass
 
 
+def _renamed(value, mapping):
+    if isinstance(value, list):
+        return [_renamed(item, mapping) for item in value]
+    if isinstance(value, dict):
+        return {key: _renamed(item, mapping) for key, item in value.items()}
+    return mapping.get(value, value) if isinstance(value, str) else value
+
+
+@contextmanager
+def _history_follows(conn, mapping):
+    """Keep the changes of the photos relinked in the block undoable; a relink alters nothing they restore.
+
+    The path triggers count a new path as an edit. Left at that, the photo's changes could not be
+    undone any more, and Ctrl+Z, which passes over photos that are gone, would undo an older change
+    of another photo.
+    """
+    marks = ','.join('?' for _ in mapping)
+    old = list(mapping)
+    # The triggers renew the revisions of the other photos of a stack as well.
+    revisions = conn.execute(f"""SELECT path,kind,scope,revision FROM organization_revisions
+        WHERE path IN ({marks}) OR (kind='stack' AND path IN (SELECT photo_path FROM photo_stack_members WHERE stack_id IN
+            (SELECT stack_id FROM photo_stack_members WHERE photo_path IN ({marks}))))""", [*old, *old]).fetchall()
+    groups = {row[0] for row in conn.execute(f'SELECT asset_id FROM logical_asset_members WHERE photo_path IN ({marks})', old)}
+    # The changes of a grouped photo whose files and labels are as they left them; the others stay refused.
+    current = {(entry_id, change['asset_id'])
+               for entry_id, scope, payload in conn.execute(
+                   "SELECT id,scope,payload FROM organization_history WHERE kind='logical_review'").fetchall()
+               for change in json.loads(payload) if change.get('asset_id') in groups
+               and logical_history.expected_inputs(conn, change, scope) == (change['group_revision'], change['input_token'])}
+    yield
+    conn.executemany('INSERT INTO organization_revisions(path,kind,scope,revision) VALUES (?,?,?,?) '
+                     'ON CONFLICT(path,kind,scope) DO UPDATE SET revision=excluded.revision',
+                     [(mapping.get(path, path), *row) for path, *row in revisions])
+    for entry_id, scope, payload in conn.execute('SELECT id,scope,payload FROM organization_history').fetchall():
+        changes = _renamed(json.loads(payload), mapping)
+        for change in changes:
+            if (entry_id, change.get('asset_id')) in current:
+                change['group_revision'], change['input_token'] = logical_history.expected_inputs(conn, change, scope)
+        moved = organization_history.encode(changes)
+        # An entry that longer paths push over the size limit keeps the old ones: its photo counts as unavailable.
+        if moved != payload and len(moved) <= organization_history.MAX_BYTES:
+            conn.execute('UPDATE organization_history SET payload=? WHERE id=?', (moved, entry_id))
+
+
 def apply_relinks(db_path, plan, config, *, acknowledge_plan, acknowledge_unverified_identity=False, user=None):
     """Apply exactly a reviewed plan atomically; never move files or contact servers."""
     if not isinstance(plan, dict):
@@ -486,13 +531,14 @@ def apply_relinks(db_path, plan, config, *, acknowledge_plan, acknowledge_unveri
                 raise ValueError('Relink plan is stale; preview and review again')
             conn.execute('PRAGMA defer_foreign_keys=ON')
             refs = _references(conn)
-            for entry in plan['entries']:
-                old, new = entry['old'], entry['new']
-                conn.execute('UPDATE photos SET path=?,filename=? WHERE path=?', (new, Path(new).name, old))
-                _rewrite_refs(conn, refs, old, new)
-                # The file is on disk at its new path, so it is no longer trashed/moved/missing.
-                clear_file_state(conn, [new])
-                _flag_manual_faces(conn, new)
+            with _history_follows(conn, {entry['old']: entry['new'] for entry in plan['entries']}):
+                for entry in plan['entries']:
+                    old, new = entry['old'], entry['new']
+                    conn.execute('UPDATE photos SET path=?,filename=? WHERE path=?', (new, Path(new).name, old))
+                    _rewrite_refs(conn, refs, old, new)
+                    # The file is on disk at its new path, so it is no longer trashed/moved/missing.
+                    clear_file_state(conn, [new])
+                    _flag_manual_faces(conn, new)
             evict_derived_stats_cache(conn)
             invalidate_metric_ranges(conn)
             if conn.execute('PRAGMA foreign_key_check').fetchone():

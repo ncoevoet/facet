@@ -2,13 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import type { Mock } from 'vitest';
 import { DefaultUrlSerializer, Router, TitleStrategy, provideRouter } from '@angular/router';
 import { Component, Provider, TemplateRef, signal, viewChild } from '@angular/core';
-import { NEVER, Subject, firstValueFrom, of } from 'rxjs';
+import { NEVER, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { App } from './app';
 import { I18nTitleStrategy } from './core/i18n-title.strategy';
 import { HeaderSlotService } from './core/services/header-slot.service';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS, ViewerConfig } from './features/gallery/gallery.store';
 import { AuthService, AuthStatus } from './core/services/auth.service';
 import { ApiService } from './core/services/api.service';
+import { HistoryUndoService } from './core/services/history-undo.service';
 import { I18nService } from './core/services/i18n.service';
 import { ThemeService } from './core/services/theme.service';
 import { CompareFiltersService } from './features/comparison/compare-filters.service';
@@ -764,7 +765,7 @@ describe('App', () => {
 
   describe('header edition underline and user menu', () => {
     const historyRef = (restored: boolean) => ({
-      componentInstance: { whenSettled: () => Promise.resolve(), wasRestored: () => restored }, afterClosed: () => of(undefined),
+      componentInstance: { whenSettled: () => Promise.resolve(), wasRestored: () => restored, restoredPaths: ['/a.jpg'] }, afterClosed: () => of(undefined),
     });
     function render(edition: boolean, multiUser = false, superadmin = false) {
       TestBed.configureTestingModule({
@@ -1091,14 +1092,28 @@ describe('App', () => {
       expect(dialog.open).toHaveBeenCalledTimes(opens);
     });
 
+    it('opens the history dialog with its reason when Ctrl+Z leaves an old change alone', async () => {
+      render(true);
+      const dialog = TestBed.inject(MatDialog) as unknown as { open: ReturnType<typeof vi.fn> };
+      const api = TestBed.inject(ApiService) as unknown as { post: ReturnType<typeof vi.fn> };
+      api.post.mockReturnValue(throwError(() => ({ status: 412 })));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledTimes(1));
+      expect(api.post).toHaveBeenCalledWith('/organization_history/undo', {});
+      expect(dialog.open.mock.calls[0][1]).toMatchObject({ data: { tooOld: true } });
+    });
+
     it.each([[true, 1], [false, 0]])('tells open views to refetch after the history dialog closes when restored is %s', async (restored, notifies) => {
       const { root } = render(true);
       const dialog = TestBed.inject(MatDialog) as unknown as { open: ReturnType<typeof vi.fn> };
       dialog.open.mockReturnValue(historyRef(restored));
+      const announced: string[][] = [];
+      TestBed.inject(HistoryUndoService).reverted$.subscribe(paths => announced.push(paths));
       root.querySelector<HTMLButtonElement>(`header button[aria-label="${I18N.organization_history.title}"]`)!.click();
       await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledTimes(1));
       await new Promise<void>(resolve => setTimeout(resolve, 0));
       expect(TestBed.inject(GalleryStore).notifyOrganizationRestored).toHaveBeenCalledTimes(notifies);
+      expect(announced).toEqual(restored ? [['/a.jpg']] : []);
     });
 
     it.each([[true], [false]])('draws no edition accent underline on either header while edition is %s', (edition) => {

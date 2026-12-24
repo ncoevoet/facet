@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import types
 
 import numpy as np
@@ -393,6 +394,16 @@ class TestDefaultsMatchTheShippedConfig:
             'bright': 1.62, 'prefer_embedded_preview': True,
             'preview_min_sensor_ratio': 0.5, 'viewer_concurrency': 3,
             'faithful_bracket_render': True}
+
+
+class TestDecodeTimeLimit:
+    def test_a_decode_that_fails_before_it_starts_is_not_waited_for(self, tmp_path, monkeypatch):
+        monkeypatch.setitem(sys.modules, "rawpy", None)  # importing it now fails
+        monkeypatch.setattr(image_loading, "_decode_timeout", 20.0)
+        begun = time.monotonic()
+        with pytest.raises(ImportError):
+            image_loading._decode_raw_bounded(str(_raw_file(tmp_path)))
+        assert time.monotonic() - begun < 10
 
 
 class TestViewerDecodeBudget:

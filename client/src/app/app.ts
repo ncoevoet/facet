@@ -370,6 +370,7 @@ export class App implements OnInit {
 
   private readonly snackBar = inject(MatSnackBar);
   private readonly appUpdate = inject(AppUpdateService);
+  private readonly historyUndo = inject(HistoryUndoService);
 
   /**
    * Mention once a week that a newer Facet has been released.
@@ -409,7 +410,7 @@ export class App implements OnInit {
 
   constructor() {
     // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z fall back to the organization history on every page.
-    inject(HistoryUndoService).connect();
+    this.historyUndo.connect(tooOld => void this.openOrganizationHistory(tooOld));
     this.destroyRef.onDestroy(() => this.stopAwaitingPageLetter?.());
     afterRenderEffect(() => {
       if (this.mobileAlbumsSearchOpen()) this.mobileAlbumsSearchInput()?.nativeElement.focus();
@@ -582,8 +583,9 @@ export class App implements OnInit {
     } finally { liveness.dispose(); }
   }
 
-  /** The account's latest organization changes across the library, from any page. */
-  async openOrganizationHistory(): Promise<void> {
+  /** The account's latest organization changes across the library, from any page.
+   *  `tooOld` when Ctrl/Cmd+Z opens it for a change it leaves alone. */
+  async openOrganizationHistory(tooOld = false): Promise<void> {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
@@ -591,11 +593,11 @@ export class App implements OnInit {
       if (!loadedAction) return;
       const { OrganizationHistoryDialogComponent } = loadedAction;
       if (!liveness.current()) return;
-      const ref = this.dialog.open(OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px' });
+      const ref = this.dialog.open(OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px', data: { tooOld } });
       const history = ref.componentInstance;
-      // A restore may rewrite the photo an open detail page holds its own copy of.
+      // A restore may rewrite photos an open detail page or the culling feed holds its own copy of.
       void firstValueFrom(ref.afterClosed()).then(() => history.whenSettled()).then(() => {
-        if (history.wasRestored()) this.store.notifyOrganizationRestored();
+        if (history.wasRestored()) this.historyUndo.announce(history.restoredPaths);
       });
     } finally { liveness.dispose(); }
   }

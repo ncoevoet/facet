@@ -188,7 +188,7 @@ test('a changed key shows in the tooltip, the sheet and the palette at once', as
 test('the photo page steps through a set, and Backspace edits text or goes back', async ({ page }) => {
   await unlockEdition(page);
   await page.goto(folderUrl('bracket'));
-  await card(page, 'IMG_1001.jpg').click();
+  await card(page, 'IMG_1101.jpg').click();
   const shown = (name: string) => expect(page).toHaveURL(new RegExp(`path=.*${name}`));
   const step = async (key: string, name: string) => {
     // The strip of the photo stepped to is loaded once the photo is open: the next key reads it.
@@ -198,14 +198,14 @@ test('the photo page steps through a set, and Backspace edits text or goes back'
     await shown(name);
     await expect(page.locator('[data-photo-set-strip]')).toBeVisible();
   };
-  await shown('IMG_1001');
+  await shown('IMG_1101');
   await expect(page.locator('[data-photo-set-strip]')).toBeVisible();
 
   await test.step('1. ] twice and [ once: the second frame; ] at the end stays', async () => {
-    await step(']', 'IMG_1000');
-    await step(']', 'IMG_1002');
+    await step(']', 'IMG_1100');
+    await step(']', 'IMG_1102');
     await page.keyboard.press(']');
-    await step('[', 'IMG_1000');
+    await step('[', 'IMG_1100');
   });
 
   await test.step('2. Z shows actual pixels and returns to Fit', async () => {
@@ -222,14 +222,14 @@ test('the photo page steps through a set, and Backspace edits text or goes back'
     await caption.fill('two frames');
     await caption.press('Backspace');
     await expect(caption).toHaveValue('two frame');
-    await shown('IMG_1000');
+    await shown('IMG_1100');
     await page.getByRole('button', { name: 'Cancel' }).click();
     await expect(caption).toHaveCount(0);
   });
 
   await test.step('4. Outside it goes back to the gallery', async () => {
     await page.keyboard.press('Backspace');
-    await expect(card(page, 'IMG_1001.jpg')).toBeVisible();
+    await expect(card(page, 'IMG_1101.jpg')).toBeVisible();
     await expect(page).not.toHaveURL(/path=.*IMG_/);
   });
 });
