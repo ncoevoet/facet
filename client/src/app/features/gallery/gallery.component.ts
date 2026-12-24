@@ -1285,9 +1285,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** The scroll-to-top FAB applies: scrolled down with no selection card in its corner. */
   protected readonly scrollTopShown = computed(() => this.showScrollTop() && !this.selectionCount());
 
-  // Sidebar scroll preservation
-  private savedFilterScroll = 0;
-
   // Tooltip state
   protected readonly tooltipPhoto = signal<Photo | null>(null);
   protected readonly tooltipX = signal(0);
@@ -1533,7 +1530,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.detailsPanel.size.reset();
   }
 
-  /** A panel that moves or comes back is a new element: hand it the scroll position of the one before. */
+  /** A panel that moves or comes back is a new element, and a browser may forget the scroll position of a hidden
+   *  drawer: hand the filters the last position they were seen at. */
   private filterScroll = 0;
   private keepPanelState(): void {
     for (const { id, size } of [this.filtersPanel, this.detailsPanel]) if (!this.openPanels()[id]) size.cancel();
@@ -1541,7 +1539,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (!row) return;
     const scroller = (panel: GalleryPanel) => row.querySelector(panel === 'filters' ? '[data-scroll]' : '[data-details-scroll]');
     const filters = scroller('filters');
-    if (filters) this.filterScroll = filters.scrollTop;
+    // In the closed drawer they have no height and read 0, wherever they were scrolled to.
+    if (filters?.clientHeight) this.filterScroll = filters.scrollTop;
     const detailsScroll = scroller('details')?.scrollTop ?? 0;
     const focused = this.document.activeElement;
     const inDrawer = !!focused?.closest('mat-sidenav') && !focused.closest('[data-details-rail]');
@@ -1549,7 +1548,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const focusMoves = inDrawer && this.openPanels().filters;
     const restore = (element: Element | null, top: number) => { if (element) element.scrollTop = top; };
     afterNextRender(() => {
-      restore(scroller('filters'), this.filterScroll);
+      const shown = scroller('filters');
+      if (!shown?.scrollTop) restore(shown, this.filterScroll);
       restore(scroller('details'), detailsScroll);
       if (focusLost) this.focusFiltersToggle();
       if (focusMoves) row.querySelector<HTMLElement>('[data-side-panel="filters"]')?.focus({ preventScroll: true });
@@ -2845,8 +2845,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   /** Tell the store what the drawer did: on Escape and on a tap beside it, it closes by itself. Heard as soon as
-   *  the closing starts, so the focus moves and the filters can open again at once.
-   *  Save/restore sidebar scroll position on drawer open/close */
+   *  the closing starts, so the focus moves and the filters can open again at once. */
   onFilterDrawerChange(open: boolean): void {
     // Side by side the drawer stays shut: what it still reports is its own closing, not the user's choice.
     if (this.sideBySide()) return;
@@ -2865,14 +2864,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (open !== this.drawerAskedOpen) {
       this.store.setFilterDrawerOpen(open);
       this.focusFiltersToggle();
-    }
-    const sidebarEl = document.querySelector('app-gallery-filter-sidebar div[data-scroll]') as HTMLElement | null;
-    if (!sidebarEl) return;
-
-    if (!open) {
-      this.savedFilterScroll = sidebarEl.scrollTop;
-    } else {
-      queueMicrotask(() => { sidebarEl.scrollTop = this.savedFilterScroll; });
     }
   }
 

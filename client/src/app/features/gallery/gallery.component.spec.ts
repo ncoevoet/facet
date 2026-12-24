@@ -4249,6 +4249,7 @@ describe('GalleryComponent', () => {
     it('a panel that changes sides keeps its scroll position', () => {
       const scrolled = () => [fixture.nativeElement.querySelector('[data-scroll]'), fixture.nativeElement.querySelector('[data-details-scroll]')] as HTMLElement[];
       const before = scrolled();
+      Object.defineProperty(before[0], 'clientHeight', { value: 600 });
       before[0].scrollTop = 240; before[1].scrollTop = 90;
       mockStore.panelSides.set({ filters: 'left', details: 'left' });
       fixture.detectChanges();
@@ -4445,6 +4446,36 @@ describe('GalleryComponent', () => {
       mockStore.filterDrawerOpen.set(true);
       await drawerMoved();
       expect(drawer().opened).toBe(true);
+    });
+
+    // Hidden, an element has no height and reads 0. Shown again, the browser gives it its position back or starts at 0.
+    it.each([
+      ['Escape', 'keeps', (inside: HTMLElement) => escape(inside)],
+      ['Escape', 'forgets', (inside: HTMLElement) => escape(inside)],
+      ['the filters key', 'keeps', (inside: HTMLElement) => pressed('b', inside)],
+      ['the filters key', 'forgets', (inside: HTMLElement) => pressed('b', inside)],
+    ])('closed with %s, the filters in the drawer come back where they were scrolled to, in a browser that %s it', async (_how, browser, close) => {
+      const inside = await filtersInDrawer(700);
+      const body = inside.closest('[data-scroll]') as HTMLElement;
+      let sliding = false;
+      let top = 0;
+      const shown = () => sliding || drawer().opened;
+      Object.defineProperty(body, 'clientHeight', { get: () => shown() ? 600 : 0 });
+      Object.defineProperty(body, 'scrollTop', { get: () => shown() ? top : 0, set: (to: number) => { if (shown()) top = to; } });
+      body.scrollTop = 120;
+      sliding = true;
+      close(inside);
+      await drawerMoved();
+      sliding = false;
+      if (browser === 'forgets') top = 0;
+      fixture.componentInstance.onFilterDrawerChange(false);
+      expect(mockStore.filterDrawerOpen()).toBe(false);
+      mockStore.filterDrawerOpen.set(true);
+      await drawerMoved();
+      fixture.componentInstance.onFilterDrawerChange(true);
+      await drawerMoved();
+      expect(drawer().opened).toBe(true);
+      expect(body.scrollTop).toBe(120);
     });
 
     it('a close reported late does not undo the filters button pressed again meanwhile', async () => {

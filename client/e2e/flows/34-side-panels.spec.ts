@@ -358,6 +358,30 @@ test('in a small window Escape and a tap beside the filters close them for good'
     await closed();
   });
 
+  await test.step('The filters come back where they were scrolled to', async () => {
+    await page.setViewportSize({ width: 700, height: 500 });
+    const body = drawer.locator('[data-scroll]');
+    const scrolled = () => body.evaluate(node => Math.round(node.scrollTop));
+    await button.click();
+    await opened();
+    await tab('Source').click();
+    await body.evaluate(node => { node.scrollTop = 120; });
+    expect(await scrolled()).toBe(120);
+    await tab('Source').focus();
+    await page.keyboard.press('Escape');
+    await closed();
+    await button.click();
+    await opened();
+    expect(await scrolled()).toBe(120);
+    await drawer.getByRole('button', { name: 'Close' }).click();
+    await closed();
+    await button.click();
+    await opened();
+    expect(await scrolled()).toBe(120);
+    await page.keyboard.press('Escape');
+    await closed();
+  });
+
   await test.step('A window that grows keeps the focus in the filters', async () => {
     await page.setViewportSize({ width: 1200, height: 900 });
     await button.click();
