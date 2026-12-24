@@ -24,6 +24,7 @@ Chaque réglage est livré dans `config/scoring_config.default.json`. Votre prop
 - [Décodage RAW](#décodage-raw)
 - [Mappage de tons HDR PQ](#mappage-de-tons-hdr-pq)
 - [Détection de rafales](#détection-de-rafales)
+- [Statistiques d'utilisation](#statistiques-dutilisation)
 - [Notation des rafales](#notation-des-rafales)
 - [Détection de doublons](#détection-de-doublons)
 - [Détection des visages](#détection-des-visages)
@@ -1020,6 +1021,12 @@ Avertit les utilisateurs en mode édition qu'une version plus récente de Facet 
 | `enabled` | `true` | `false` désactive la vérification ; plus aucune requête n'est émise |
 | `check_url` | API GitHub des dernières versions | Où chercher la dernière version publiée |
 | `interval_days` | `7` | Durée de mise en cache du résultat avant une nouvelle interrogation |
+
+---
+
+## Statistiques d'utilisation
+
+Facet désactive les statistiques d'utilisation des bibliothèques Hugging Face, d'ONNX Runtime, d'OpenVINO et d'Angular CLI (qui sert à compiler le client web). Une valeur que vous avez définie n'est conservée que si elle autorise les statistiques : `0`, `false`, `no` ou `off` pour `HF_HUB_DISABLE_TELEMETRY` et `ORT_DISABLE_TELEMETRY`, seulement `0` pour `OPENVINO_TELEMETRY_OPTOUT`. Sous Windows, ONNX Runtime permet seulement à Facet de supprimer les événements non essentiels : un événement de démarrage peut encore être écrit, et votre réglage des données de diagnostic de Windows décide s'il est envoyé. Facet se connecte toujours à Hugging Face, GitHub, Google et d'autres hôtes pour télécharger des modèles, et peut recontacter Hugging Face au chargement de l'un d'eux.
 
 ---
 

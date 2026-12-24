@@ -24,6 +24,7 @@
 - [RAW 解码](#raw-解码)
 - [HDR PQ 色调映射](#hdr-pq-色调映射)
 - [连拍检测](#连拍检测)
+- [使用情况统计](#使用情况统计)
 - [连拍评分](#连拍评分)
 - [重复照片检测](#重复照片检测)
 - [人脸检测](#人脸检测)
@@ -1018,6 +1019,12 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | `enabled` | `true` | `false` 会禁用检查；不会发出任何请求 |
 | `check_url` | GitHub 最新发布 API | 到哪里去查找最新发布的版本 |
 | `interval_days` | `7` | 一次结果缓存多久之后才再次询问 |
+
+---
+
+## 使用情况统计
+
+Facet 会关闭 Hugging Face 各库、ONNX Runtime、OpenVINO 以及 Angular CLI（用于构建网页客户端）的使用情况统计。已设置的值只有在允许统计时才会保留：`HF_HUB_DISABLE_TELEMETRY` 和 `ORT_DISABLE_TELEMETRY` 为 `0`、`false`、`no` 或 `off`，`OPENVINO_TELEMETRY_OPTOUT` 仅为 `0`。在 Windows 上，ONNX Runtime 只允许 Facet 屏蔽非必要事件：启动事件仍可能被写入，是否发送由 Windows 的诊断数据设置决定。Facet 仍会连接 Hugging Face、GitHub、Google 等主机下载模型，加载模型时也可能再次访问 Hugging Face。
 
 ---
 
