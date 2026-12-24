@@ -4090,6 +4090,8 @@ export interface I18nKeys {
       readonly remove_tags: "assistant_activity.tools.remove_tags";
       readonly restore_weight_snapshot: "assistant_activity.tools.restore_weight_snapshot";
       readonly set_caption: "assistant_activity.tools.set_caption";
+      readonly set_annotations: "assistant_activity.tools.set_annotations";
+      readonly clear_annotations: "assistant_activity.tools.clear_annotations";
       readonly set_favorite: "assistant_activity.tools.set_favorite";
       readonly set_rating: "assistant_activity.tools.set_rating";
       readonly set_rejected: "assistant_activity.tools.set_rejected";
@@ -8146,6 +8148,8 @@ recompute_scores
 remove_tags
 restore_weight_snapshot
 set_caption
+set_annotations
+clear_annotations
 set_favorite
 set_rating
 set_rejected

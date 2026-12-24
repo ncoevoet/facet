@@ -208,7 +208,7 @@ Le esportazioni sono incrementali: vengono sincronizzate solo le foto nuove e mo
 python database.py --export-viewer-db --force-export
 ```
 
-> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali, segni di cestino e di spostamento e luoghi privati salvati o recenti impostati nel
+> **Attenzione:** `--force-export` scarta valutazioni, posizioni, tag manuali, overlay dei plugin, segni di cestino e di spostamento e luoghi privati salvati o recenti impostati nel
 > viewer sul NAS. Solo un'esportazione incrementale li conserva.
 
 **Completamento e nuovo tentativo.** Un'esportazione completa viene preparata in una directory temporanea riservata al proprietario accanto alla destinazione, ripulita dallo stato privato della sorgente, compattata e controllata per la coerenza di SQLite e delle chiavi esterne prima della pubblicazione. Un nuovo output compare solo quando è pronto. La sostituzione di un output esistente usa la transazione di backup di SQLite, preservandone l'inode per i lettori aperti e le connessioni WAL; in caso di errore resta il database precedente. Un output esistente che SQLite non riesce ad aprire, perché non è un database o è danneggiato, viene sostituito come file. I nuovi output e gli snapshot di backup richiedono un filesystem che supporti gli hard link. In caso contrario il comando fallisce senza pubblicare un file parziale; scegli una directory di output compatibile.
@@ -231,6 +231,14 @@ scoring per questo.
 - Un tag aggiunto sul NAS non viene mai copiato indietro; aggiungilo anche sulla macchina di scoring.
 - Un tag rimosso sulla macchina di scoring resta sul NAS fino a `--force-export`.
 - Il limite di 50 tag per foto non viene applicato nell'unione, quindi una foto può superarlo.
+
+**Overlay dei plugin.** L'esportazione include gli [overlay](../../plugins/examples/README.md#photo-annotations) che i plugin salvano per le foto
+(`photo_annotations`). Un'esportazione incrementale li unisce:
+
+- Se entrambi i lati hanno un overlay dello stesso plugin per una foto, resta il più recente.
+- Un overlay salvato solo sul NAS resta lì. Non viene mai copiato indietro.
+- Un overlay rimosso sul NAS ritorna se il database di scoring lo ha ancora.
+- Un overlay rimosso sulla macchina di scoring resta sul NAS fino a `--force-export`.
 
 ### Sincronizza i file
 
