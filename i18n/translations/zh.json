@@ -4050,6 +4050,8 @@
       "remove_tags": "已移除标签",
       "restore_weight_snapshot": "已恢复评分权重",
       "set_caption": "已设置说明",
+      "set_annotations": "已保存叠加层",
+      "clear_annotations": "已清除叠加层",
       "set_favorite": "已更改收藏",
       "set_rating": "已评分",
       "set_rejected": "已拒绝",
@@ -4533,5 +4535,17 @@
     "waiting": "另一个 Facet 任务正在使用图库。该任务结束后开始升级。",
     "no_space": "数据库所在磁盘的可用空间不足。请释放空间：Facet 每 30 秒重试一次。日志中写明了所需空间。",
     "failed": "升级失败。Facet 每 30 秒重试一次。日志中写明了原因。"
+  },
+  "photo_annotations": {
+    "title": "标注",
+    "show": "显示标注",
+    "hide": "隐藏标注",
+    "retry": "重试加载标注",
+    "other_shape": "这些标注是为其他宽高比的图片制作的，因此不会绘制在此照片上。",
+    "shown_count": "显示 {shown} / {total}",
+    "show_scores": "显示分数",
+    "show_members": "显示成员",
+    "score": "分数",
+    "reset": "恢复插件默认设置"
   }
 }

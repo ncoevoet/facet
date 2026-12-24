@@ -4050,6 +4050,8 @@
       "remove_tags": "Etiquetas quitadas",
       "restore_weight_snapshot": "Pesos restaurados",
       "set_caption": "Descripción establecida",
+      "set_annotations": "Superposición guardada",
+      "clear_annotations": "Superposición quitada",
       "set_favorite": "Favoritos modificados",
       "set_rating": "Valoración",
       "set_rejected": "Rechazo",
@@ -4533,5 +4535,17 @@
     "waiting": "Otra tarea de Facet está usando la biblioteca. La actualización empezará cuando termine.",
     "no_space": "No hay suficiente espacio libre en el disco junto a la base de datos. Libera espacio: Facet vuelve a intentarlo cada 30 segundos. El registro indica cuánto necesita.",
     "failed": "La actualización ha fallado. Facet vuelve a intentarlo cada 30 segundos. El registro indica la causa."
+  },
+  "photo_annotations": {
+    "title": "Anotaciones",
+    "show": "Mostrar anotaciones",
+    "hide": "Ocultar anotaciones",
+    "retry": "Volver a cargar las anotaciones",
+    "other_shape": "Se crearon para una imagen de otra proporción, así que no se dibujan en esta foto.",
+    "shown_count": "{shown} de {total} visibles",
+    "show_scores": "Mostrar puntuaciones",
+    "show_members": "Mostrar miembros",
+    "score": "Puntuación",
+    "reset": "Restablecer los valores predeterminados del plugin"
   }
 }

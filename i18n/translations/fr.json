@@ -4050,6 +4050,8 @@
       "remove_tags": "Tags retirés",
       "restore_weight_snapshot": "Pondérations restaurées",
       "set_caption": "Légende définie",
+      "set_annotations": "Surcouche enregistrée",
+      "clear_annotations": "Surcouche retirée",
       "set_favorite": "Favoris modifiés",
       "set_rating": "Notation",
       "set_rejected": "Rejet",
@@ -4533,5 +4535,17 @@
     "waiting": "Une autre tâche de Facet utilise la bibliothèque. La mise à niveau commencera quand elle sera terminée.",
     "no_space": "Il n'y a pas assez d'espace disque libre à côté de la base de données. Libérez de l'espace : Facet réessaie toutes les 30 secondes. Le journal indique la quantité nécessaire.",
     "failed": "La mise à niveau a échoué. Facet réessaie toutes les 30 secondes. Le journal indique la cause."
+  },
+  "photo_annotations": {
+    "title": "Annotations",
+    "show": "Afficher les annotations",
+    "hide": "Masquer les annotations",
+    "retry": "Réessayer de charger les annotations",
+    "other_shape": "Créées pour une image d'un autre format : elles ne sont pas dessinées sur cette photo.",
+    "shown_count": "{shown} sur {total} affichées",
+    "show_scores": "Afficher les scores",
+    "show_members": "Afficher les membres",
+    "score": "Score",
+    "reset": "Revenir aux valeurs par défaut du plugin"
   }
 }

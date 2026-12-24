@@ -75,6 +75,8 @@ ACTIONS: tuple[Action, ...] = (
            ("import_ai_edit",), _when("detail", "gallery", "selection")),
     Action("write_metadata", "Set a photo's caption or write XMP sidecars next to the files",
            ("set_caption", "export_metadata"), _when("detail", "gallery", "selection")),
+    Action("photo_overlays", "Read, store or remove the overlay data a plugin keeps for a photo (sky labels, for example)",
+           ("get_annotations", "set_annotations", "clear_annotations"), _when("detail", "gallery", "selection")),
     Action("junk_sweep", "Review junk-sweep candidates (shown on the junk page with show=true) and reject or keep them",
            ("junk_list", "junk_reject", "junk_clear"), ANY),
     Action("teach_preferences", "Open the comparison page so the user can teach Facet their taste",
