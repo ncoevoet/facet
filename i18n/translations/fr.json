@@ -3642,6 +3642,20 @@
     "error": "Impossible de modifier le mot-clé. Vérifiez-le et réessayez.",
     "already_present": "Ce tag est déjà sur la photo."
   },
+  "album_tags": {
+    "group": "Tags d'album",
+    "content_group": "Tags de contenu",
+    "label": "Tag d'album",
+    "set_label": "Partie",
+    "photographer_label": "Photographe",
+    "mark_hint": "Sert à organiser les albums (événement, partie, photographe). S'applique à ce tag sur toutes les photos et le retire de la page photo.",
+    "mark_preview": "« {tag} » devient un tag d'album sur toutes les photos qui le portent.",
+    "unmark_preview": "« {tag} » n'est plus un tag d'album et s'affiche de nouveau comme un tag normal.",
+    "mark_only": "Changer seulement la marque",
+    "mark_updated": "Marque de tag d'album mise à jour",
+    "ai_name": "Ce nom est aussi un tag automatique qui dit ce que montrent les photos : il ne peut pas être un tag d'album. Rien n'a été modifié. Choisissez un autre nom.",
+    "added": "Ajouté comme tag d'album. Les tags d'album ne sont pas affichés ici."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Catégorie de notation",

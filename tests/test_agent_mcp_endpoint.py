@@ -307,6 +307,29 @@ class TestReadTools:
         assert names(env.call(alice, "filter_options",
                               {"kind": "categories", "query": "été"})) == {"Été"}
 
+    def test_filter_options_tags_lists_the_album_tags(self, agent_app, seed_photos_prefix):
+        photo = AGENT_DIR + "vocab/fair.jpg"
+        seed_photos_prefix(AGENT_DIR + "vocab/", [{"path": photo}])
+        for tag in ("zz/fair/opening", "photographer[zz]", "zzboat"):
+            agent_db("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')", photo, tag)
+        agent_db("INSERT INTO album_tags (tag) VALUES ('zz/fair/opening'), ('photographer[zz]')")
+        try:
+            env = agent_app("multi")
+            alice = env.token(env.login("alice"), "readonly")
+
+            def listed(**args):
+                result = env.call(alice, "filter_options", {"kind": "tags", **args})
+                assert result["ok"] is True, result
+                return [row[0] for row in result["data"]["tags"]], result["data"]["album_tags"]
+
+            assert listed() == (["zzboat"], [["photographer[zz]", 1], ["zz/fair/opening", 1]])
+            assert listed(query="OPENING") == ([], [["zz/fair/opening", 1]])
+            assert listed(query="1") == ([], [])  # a count is not a name
+            found = env.call(alice, "search_photos", {"filters": {"tag": "zz/fair/opening"}})
+            assert found["data"]["total"] == 1
+        finally:
+            agent_db("DELETE FROM album_tags WHERE tag IN ('zz/fair/opening', 'photographer[zz]')")
+
     def test_row_cap_truncates(self, agent_app, seed_photos_prefix):
         env = agent_app("open", max_rows=100)
         seed_photos_prefix(AGENT_DIR + "many/", [

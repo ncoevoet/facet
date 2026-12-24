@@ -17,6 +17,7 @@ export function galleryFilterLabel(key: string, translate: (key: string) => stri
     sort: I18N.gallery.sort, sort_direction: I18N.gallery.sort_direction,
     type: I18N.ui.filters.type, category: I18N.tooltip.category,
     camera: I18N.gallery.camera, lens: I18N.gallery.lens, tag: I18N.gallery.tag,
+    album_set: I18N.album_tags.set_label, photographer: I18N.album_tags.photographer_label, album_tags: I18N.album_tags.group,
     tag_groups: I18N.gallery.tag_groups.title, keyword_branch: I18N.keyword_hierarchy.title,
     score_presence: I18N.gallery.measurements.title,
     person_id: I18N.gallery.person, person: I18N.gallery.person, person_match: I18N.gallery.people_match.title,

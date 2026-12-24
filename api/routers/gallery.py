@@ -36,7 +36,7 @@ from api.db_helpers import (
     CAPTURE_DATE_MISSING_SQL,
     get_existing_columns, get_cached_count_async,
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
-    get_art_tags_from_config, build_hide_clauses,
+    get_art_tags_from_config, build_hide_clauses, _manual_tag_match_key,
     hide_toggle_params,
     split_photo_tags, attach_person_data_async, sanitize_float_values,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
@@ -199,6 +199,28 @@ def _membership(outer: str, key: str, source: str, condition: str, correlated: b
     return f"{outer} IN (SELECT {key} FROM {source} WHERE {condition})"
 
 
+def _add_album_tags_filter(where_clauses, sql_params, album_tags: str, conn, include_manual=True, *, correlated=False):
+    """Narrow to photos that carry EVERY listed album tag (an album's Set and Photographer pull-downs).
+
+    ``require_tags`` matches any one of its tags, so it cannot combine a set with a
+    photographer. A tag that is not marked as an album tag matches nothing. Neither does
+    a share-link request (``include_manual=False``): it must not probe private manual
+    tags, and ignoring the filter would show more than it asked for. ``correlated`` is
+    for a query pinned to one photo; see ``_membership``.
+    """
+    from api.db_helpers import is_album_tags_available, is_manual_tags_available
+    tags = [t.strip() for t in album_tags.split(',') if t.strip()]
+    if not tags:
+        return
+    if not include_manual or not is_manual_tags_available(conn) or not is_album_tags_available(conn):
+        where_clauses.append("0")
+        return
+    for tag in tags:
+        where_clauses.append(_membership(
+            'photos.path', 'm.photo_path', 'photo_manual_tags m JOIN album_tags a ON a.tag = m.tag', 'm.tag = ?', correlated))
+        sql_params.append(_manual_tag_match_key(tag))
+
+
 def _apply_search_filter(where_clauses, sql_params, term: str, conn, include_manual=True, *, correlated=False):
     """Apply the gallery free-text search filter.
 
@@ -329,6 +351,10 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
     if params.get('search'):
         _apply_search_filter(where_clauses, sql_params, params['search'], conn, include_manual=include_manual,
                              correlated=correlated_search)
+
+    if params.get('album_tags'):
+        _add_album_tags_filter(where_clauses, sql_params, params['album_tags'], conn, include_manual,
+                               correlated=correlated_search)
 
     _add_tag_filter(
         where_clauses, sql_params,
@@ -780,7 +806,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
     ``single_photo=True`` is for a caller that pins the query to one path: the
-    text search and the file-state filter then probe their side tables per row
+    text search, the album tags and the file-state filter then probe their side tables per row
     instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart
@@ -1320,18 +1346,9 @@ async def api_review_progress(
     qp['show_rejected'] = '0'
     try:
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
-                    file_state=_logical_file_state(qp))
-            pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
+            logical, from_clause, where_str, params = await open_view_async(conn, qp, user, "review progress")
+            pref = ({field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical
+                    else get_preference_columns(user.user_id if user else None))
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
             cur = await conn.execute(
@@ -1369,17 +1386,7 @@ async def api_photos_count(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1436,17 +1443,7 @@ async def api_photos_paths(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1534,6 +1531,27 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         logger.exception("Semantic %s failed for query: %s", label, semantic_q)
         raise HTTPException(status_code=503, detail="Semantic search failed")
     return candidates, _with_semantic_clause(where_str), [*params, candidates.paths_json]
+
+
+async def open_view_async(conn, qp, user, label):
+    """Start the read of one gallery view: ``(logical, from_clause, where_str, params)``.
+
+    Opens the transaction that keeps every statement of the read on one state of the library,
+    and applies the view's semantic search. ``label`` names the surface in the log.
+    """
+    from api.logical_collection import enabled_async
+
+    await conn.execute('BEGIN')
+    logical = await enabled_async(conn)
+    user_id = user.user_id if user else None
+    from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
+    semantic_q, threshold = _semantic_params(qp)
+    if semantic_q is not None:
+        _require_semantic_search_enabled()
+        _, where_str, params = await _apply_semantic_gate(
+            conn, semantic_q, threshold, user_id, where_str, params, label, logical=logical,
+            file_state=_logical_file_state(qp))
+    return logical, from_clause, where_str, params
 
 
 def _with_semantic_clause(where_str: str) -> str:

@@ -21,12 +21,14 @@ describe('rendered literal tag rule editor', () => {
   const identity = signal('alice');
   const status = signal<unknown>({ user_id: 'alice' });
   const filters = signal<GalleryFilters>({ ...DEFAULT_FILTERS });
+  const shownAlbumTags = signal<{ value: string; count: number }[]>([]);
   let update: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     resolveNavigation = undefined!;
     token = 'initial'; identity.set('alice'); status.set({ user_id: 'alice' });
     filters.set({ ...DEFAULT_FILTERS });
+    shownAlbumTags.set([]);
     update = vi.fn((key: 'tag_groups', value: string) => {
       filters.update(current => ({ ...current, [key]: value }));
       return Promise.resolve();
@@ -37,7 +39,7 @@ describe('rendered literal tag rule editor', () => {
         { path: '', component: EmptyPage },
         { path: 'photo', component: EmptyPage, canActivate: [() => new Promise<boolean | UrlTree>(resolve => { resolveNavigation = resolve; })] },
       ]),
-      { provide: GalleryStore, useValue: { filters, tags: signal([{ value: 'library only', count: 9 }]), shownTags: signal([{ value: 'coast,ridge', count: 2 }]), updateFilter: update } },
+      { provide: GalleryStore, useValue: { filters, tags: signal([{ value: 'library only', count: 9 }]), shownTags: signal([{ value: 'coast,ridge', count: 2 }]), shownAlbumTags, updateFilter: update } },
       { provide: AuthService, useValue: { identity, status, isEdition: () => false, get token() { return token; } } },
       { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), currentLang: signal('en') } },
     ] });
@@ -114,6 +116,15 @@ describe('rendered literal tag rule editor', () => {
     option.click(); fixture.detectChanges();
     expect(update).toHaveBeenCalledExactlyOnceWith('tag_groups', '{"all":["coast,ridge"]}');
     expect(element.value).toBe('');
+  });
+
+  it('suggests album tags with the content tags, the most used first and each name once', () => {
+    shownAlbumTags.set([{ value: 'coast,ridge', count: 1 }, { value: 'club/coast', count: 7 }]);
+    input('coa', 'all');
+    const options = Array.from(overlay().querySelectorAll<HTMLElement>('mat-option'));
+    expect(options.map(option => option.textContent!.trim())).toEqual(['club/coast (7)', 'coast,ridge (2)']);
+    options[0].click(); fixture.detectChanges();
+    expect(update).toHaveBeenCalledExactlyOnceWith('tag_groups', '{"all":["club/coast"]}');
   });
 
   it('adds only the highlighted suggestion, not the typed text, when Enter picks it', () => {

@@ -2192,6 +2192,12 @@ describe('gallery session query (nav-icon return)', () => {
     expect(stored).toMatchObject({ sort: 'date_taken', blinks_only: 'true' });
   });
 
+  it('leaves the Set and Photographer filters behind with their album', () => {
+    sessionStorage.setItem('facet_gallery_session_query',
+      JSON.stringify({ album_id: '7', album_set: 'club/fair/opening', photographer: 'photographer[lee]', camera: 'Canon' }));
+    expect(store.readGallerySessionQuery()).toEqual({ camera: 'Canon' });
+  });
+
   it('applySessionQuery merges the saved query into filters and syncs the URL', async () => {
     apiGet.mockReturnValue(of(makePhotosResponse()));
     sessionStorage.setItem('facet_gallery_session_query',
@@ -2600,6 +2606,7 @@ describe('gallery session query (nav-icon return)', () => {
         case '/filter_options/cameras': return { cameras: [[`${who} camera`, 1]] };
         case '/filter_options/lenses': return { lenses: [[`${who} lens`, 1]] };
         case '/filter_options/tags': return { tags: [[`${who} tag`, 1]] };
+        case '/album_tags': case '/album_tags/facets': return { tags: [{ tag: `${who}/album`, count: 1 }] };
         case '/filter_options/persons': return { persons: [[id, `${who} person`, 1]] };
         case '/filter_options/patterns': return { patterns: [[`${who} pattern`, 1]] };
         case '/filter_options/colors': return { temps: [[`${who} temp`, 1]], hue_buckets: [[`${who} hue`, 1]] };
@@ -2630,6 +2637,7 @@ describe('gallery session query (nav-icon return)', () => {
       expect(shownCameras()).toEqual(['a camera']);
       expect(store.shownLenses().map(l => l.value)).toEqual(['a lens']);
       expect(store.shownTags().map(t => t.value)).toEqual(['a tag']);
+      expect(store.shownAlbumTags()).toEqual([{ value: 'a/album', count: 1 }]);
       expect(store.shownPersons().map(p => p.id)).toEqual([2]);
       expect(store.shownPatterns().map(p => p.value)).toEqual(['a pattern']);
       expect(store.shownColorTemps().map(c => c.value)).toEqual(['a temp']);
@@ -2680,6 +2688,41 @@ describe('gallery session query (nav-icon return)', () => {
       await store.loadFilterOptions();
       expect(store.shownTypes().map(t => t.id)).toEqual(['a']);
       expect(store.shownPersons().map(p => p.id)).toEqual([2]);
+    });
+
+    it('reads only the tag lists again after a tag write, the folder ones too', async () => {
+      await openFolder(A);
+      apiGet.mockClear();
+      const revision = store.tagsRevision();
+      await store.reloadTagOptions();
+      expect(apiGet.mock.calls.map(call => call[0]).sort()).toEqual(
+        ['/album_tags', '/album_tags/facets', '/filter_options/tags', '/filter_options/tags']);
+      expect(store.albumTags()).toEqual([{ value: 'library/album', count: 1 }]);
+      expect(store.tagsRevision()).toBe(revision + 1);
+    });
+
+    it('keeps the tag lists read after a tag write when an older option load answers last', async () => {
+      const slowTags = new Subject<object>(), slowAlbumTags = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/tags' ? slowTags : path === '/album_tags' ? slowAlbumTags : respond(path, params));
+      const oldLoad = store.loadFilterOptions();
+      apiGet.mockImplementation((path: string) => of(answers('new', 4)(path)));
+      await store.reloadTagOptions();
+      slowTags.next({ tags: [['old tag', 1]] }); slowTags.complete();
+      slowAlbumTags.next({ tags: [{ tag: 'old/album', count: 1 }] }); slowAlbumTags.complete();
+      await oldLoad;
+      expect(store.tags()).toEqual([{ value: 'new tag', count: 1 }]);
+      expect(store.albumTags()).toEqual([{ value: 'new/album', count: 1 }]);
+    });
+
+    it('knows a chosen album tag from a content tag, also in a folder without it', async () => {
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library tag');
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library/album');
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
+      await openFolder(A);
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
     });
 
     it('drops the folder lists as soon as the folder is cleared', async () => {
@@ -2866,10 +2909,13 @@ describe('gallery session query (nav-icon return)', () => {
     it('clears previously loaded private options and ranges on an account change', () => {
       TestBed.tick();
       store.cameras.set([{ value: 'Alice camera', count: 10 }]);
+      store.tags.set([{ value: 'alice tag', count: 10 }]);
+      store.albumTags.set([{ value: 'alice/event', count: 10 }]);
       store.persons.set([{ id: 1, name: 'Alice person', face_count: 10 }]);
       store.metricRanges.set({ min_aesthetic: { column: 'aesthetic', min: 1, max: 9, buckets: [1] } });
       authIdentity.set('bob'); TestBed.tick();
       expect(store.cameras()).toEqual([]); expect(store.persons()).toEqual([]); expect(store.metricRanges()).toEqual({});
+      expect(store.tags()).toEqual([]); expect(store.albumTags()).toEqual([]);
     });
 
     it('refuses stale options after credentials change without changing the account identity', async () => {

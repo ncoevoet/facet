@@ -17,9 +17,10 @@ from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG, is_multi_user_enabled
 from api.database import get_async_db, get_db
 from api.db_helpers import (
-    folder_filter_clause, get_visibility_clause, is_manual_tags_available, is_photo_tags_available,
+    folder_filter_clause, get_visibility_clause, is_album_tags_available, is_manual_tags_available, is_photo_tags_available,
     on_disk_vis_where, on_disk_where,
 )
+from db.manual_tags import CONTENT_MANUAL_TAG_SQL
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER, JUNK_NOT_JUNK
 from api.models.gallery import PERSON_FILTER_LIMIT, person_filter_ids
 from api.models.media import (
@@ -262,6 +263,9 @@ async def tags(
         # queries it: run them on a worker thread so a miss never stalls the event
         # loop (and with it every other request in flight).
         photo_tags_ready, manual_ready = await asyncio.to_thread(_tag_tables_ready)
+        # Album tags have their own list (GET /api/album_tags). Only the manual assignments
+        # leave this one: an AI tag of the same name still describes its photos.
+        not_album = CONTENT_MANUAL_TAG_SQL if await asyncio.to_thread(is_album_tags_available) else ""
 
         if photo_tags_ready:
             try:
@@ -272,7 +276,7 @@ async def tags(
                         f""" UNION ALL SELECT m.tag FROM photo_manual_tags m
                         CROSS JOIN photos ON photos.path = m.photo_path
                         WHERE NOT EXISTS (SELECT 1 FROM photo_tags t
-                        WHERE t.photo_path = m.photo_path AND t.tag = m.tag){vis}"""
+                        WHERE t.photo_path = m.photo_path AND t.tag = m.tag){not_album}{vis}"""
                         if manual_ready else ""
                     )
                     rows = await _fetch_all(
@@ -295,7 +299,7 @@ async def tags(
                     vis_sub = f' AND photo_path IN (SELECT path FROM photos WHERE 1=1{vis})'
                     tag_pairs = "SELECT photo_path, tag FROM photo_tags"
                     if manual_ready:
-                        tag_pairs += " UNION SELECT photo_path, tag FROM photo_manual_tags"
+                        tag_pairs += f" UNION SELECT m.photo_path, m.tag FROM photo_manual_tags m WHERE 1=1{not_album}"
                     rows = await _fetch_all(
                         conn,
                         f"""
@@ -319,7 +323,7 @@ async def tags(
                         " UNION ALL SELECT m.tag, COUNT(*) FROM photo_manual_tags m"
                         " WHERE NOT EXISTS (SELECT 1 FROM photo_tags t"
                         " WHERE t.photo_path = m.photo_path AND t.tag = m.tag)"
-                        f" AND {path_on_disk_sql('m.photo_path')}"
+                        f" AND {path_on_disk_sql('m.photo_path')}{not_album}"
                         " GROUP BY m.tag"
                         if manual_ready else ""
                     )
@@ -343,7 +347,7 @@ async def tags(
 
         manual_seed = (
             f" UNION SELECT '', path, tag || ',' FROM photos JOIN photo_manual_tags m"
-            f" ON m.photo_path = photos.path WHERE 1=1{vis}"
+            f" ON m.photo_path = photos.path WHERE 1=1{not_album}{vis}"
             if manual_ready else ""
         )
         tag_query = f"""

@@ -1393,6 +1393,15 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_manual_tags").fetchone()[0]
                 logger.info("  Merged manual tags (%d rows)", count)
 
+    # --- Merge album_tags (which manual tags are organisation; additive only) ---
+    # Same contract: a tag marked on either side stays marked. No photo guard,
+    # the registry is keyed by tag alone.
+    if 'album_tags' in dest_tables and 'album_tags' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.album_tags (tag, created_by, created_at) "
+            "SELECT tag, created_by, created_at FROM src.album_tags"
+        )
+
     # Use the attached source snapshot for imported marks. Local viewer marks
     # win even if the source changes its status or restores the original.
     if 'photo_file_state' in dest_tables and 'photo_file_state' in src_tables:

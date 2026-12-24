@@ -3642,6 +3642,20 @@
     "error": "Das Schlagwort konnte nicht geändert werden. Bitte prüfen und erneut versuchen.",
     "already_present": "Dieser Tag ist bereits am Foto vorhanden."
   },
+  "album_tags": {
+    "group": "Album-Tags",
+    "content_group": "Inhalts-Tags",
+    "label": "Album-Tag",
+    "set_label": "Teil",
+    "photographer_label": "Fotograf",
+    "mark_hint": "Dient zum Ordnen von Alben (Ereignis, Teil, Fotograf). Gilt für diesen Tag auf allen Fotos und blendet ihn auf der Fotoseite aus.",
+    "mark_preview": "„{tag}“ wird auf allen Fotos, die ihn tragen, zum Album-Tag.",
+    "unmark_preview": "„{tag}“ ist kein Album-Tag mehr und wird wieder normal angezeigt.",
+    "mark_only": "Nur die Markierung ändern",
+    "mark_updated": "Album-Tag-Markierung aktualisiert",
+    "ai_name": "Dieser Name ist auch ein automatischer Tag, der beschreibt, was Fotos zeigen. Er kann deshalb kein Album-Tag sein. Es wurde nichts geändert. Wählen Sie einen anderen Namen.",
+    "added": "Als Album-Tag hinzugefügt. Album-Tags werden hier nicht angezeigt."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Bewertungskategorie",

@@ -3642,6 +3642,20 @@
     "error": "Não foi possível alterar a etiqueta. Verifique-a e tente novamente.",
     "already_present": "Esta etiqueta já está na foto."
   },
+  "album_tags": {
+    "group": "Tags de álbum",
+    "content_group": "Tags de conteúdo",
+    "label": "Tag de álbum",
+    "set_label": "Parte",
+    "photographer_label": "Fotógrafo",
+    "mark_hint": "Serve para organizar álbuns (evento, parte, fotógrafo). Aplica-se a esta tag em todas as fotos e retira-a da página da foto.",
+    "mark_preview": "“{tag}” passa a ser uma tag de álbum em todas as fotos que a têm.",
+    "unmark_preview": "“{tag}” deixa de ser uma tag de álbum e volta a aparecer como tag normal.",
+    "mark_only": "Alterar só a marca",
+    "mark_updated": "Marca de tag de álbum atualizada",
+    "ai_name": "Este nome também é uma tag automática que diz o que as fotos mostram, por isso não pode ser uma tag de álbum. Nada foi alterado. Escolha outro nome.",
+    "added": "Adicionada como tag de álbum. As tags de álbum não são mostradas aqui."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Categoria de pontuação",

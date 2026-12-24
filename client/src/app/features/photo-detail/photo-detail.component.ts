@@ -1839,14 +1839,23 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (!tag) return;
     try {
       const res = await firstValueFrom(
-        this.api.put<{ tag: string; skipped_existing: boolean }>('/photo/manual_tags', { path: p.path, tag }));
+        this.api.put<{ tag: string; skipped_existing: boolean; album_tag: boolean }>('/photo/manual_tags', { path: p.path, tag }));
       this.newTag.set('');
       if (res.skipped_existing) {
         // Nothing was stored: the tag already exists, as a manual tag or as an AI tag.
         this.snackBar.open(this.i18n.t(I18N.manual_tags.already_present), '', { duration: 3000 });
         return;
       }
-      this.updateManualTags(p, tags => (tags.includes(res.tag) ? tags : [...tags, res.tag].sort()));
+      if (res.album_tag) {
+        // Stored, but this page lists what the photo shows, not how the albums are organised.
+        this.snackBar.open(this.i18n.t(I18N.album_tags.added), '', { duration: 4000 });
+        // The gallery's Edit tags reads the tags of its rows, so its row must hold this one.
+        const row = this.store.photos().find(r => r.path === p.path);
+        this.store.patchPhoto(p.path, { album_tags: [...new Set([...(row?.album_tags ?? []), res.tag])].sort() });
+        void this.store.reloadTagOptions();
+      } else {
+        this.updateManualTags(p, tags => (tags.includes(res.tag) ? tags : [...tags, res.tag].sort()));
+      }
       this.journal.record('tags', [p.path], { action: 'add', tag: res.tag });
     } catch {
       this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });

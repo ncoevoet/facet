@@ -21,7 +21,7 @@ from api.agent import prompts, tokens
 from api.agent.internal_client import InternalClient
 from api.agent.runtime import SETTINGS_SCOPE_KEY, bearer_token
 from api.agent.tools_scoring import shape_category_weights
-from api.agent.tools_common import MCP_FILTER_KEYS, TOOL_LEVELS, UNTRUSTED_META
+from api.agent.tools_common import MCP_FILTER_KEYS, TOOL_LEVELS, UNTRUSTED_META, album_tag_rows
 from api.models.gallery import GalleryParams
 
 MAX_BYTES = 32 * 1024
@@ -52,7 +52,8 @@ async def _categories(client: InternalClient, grant: Any, timeout: float) -> dic
 
 
 async def _tags(client: InternalClient, grant: Any, timeout: float) -> dict:
-    return {"tags": ((await _route(client, grant, timeout, "filter_options.tags")) or {}).get("tags")}
+    return {"tags": ((await _route(client, grant, timeout, "filter_options.tags")) or {}).get("tags"),
+            "album_tags": album_tag_rows(await _route(client, grant, timeout, "album_tags"))}
 
 
 async def _persons(client: InternalClient, grant: Any, timeout: float) -> dict:
@@ -94,7 +95,8 @@ async def _filters(client: InternalClient, grant: Any, timeout: float) -> dict:
 RESOURCES: dict[str, ResourceSpec] = {spec.uri: spec for spec in (
     ResourceSpec("facet://categories", "Categories", "Scoring category names with their photo counts.", _categories,
                  ("filter_options",)),
-    ResourceSpec("facet://tags", "Tags", "The tag vocabulary with counts (top 200).", _tags,
+    ResourceSpec("facet://tags", "Tags", "The tag vocabulary with counts, and the album tags, which say how photos "
+                 "are organised (top 200 of each).", _tags,
                  ("filter_options",)),
     ResourceSpec("facet://persons", "Persons", "Named people with their photo counts, as this key's owner sees them.",
                  _persons, ("list_persons",)),

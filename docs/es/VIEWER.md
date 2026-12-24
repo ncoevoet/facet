@@ -523,6 +523,18 @@ Los tags manuales son etiquetas que escribes tú mismo, guardadas junto a las et
 - **Etiquetas importadas.** `--import-sidecars` guarda las palabras clave desconocidas del sidecar (que no sean etiquetas de IA ni nombres de personas) como tags manuales con origen `xmp`.
 - **Ligadas a la ruta del archivo.** Mover o renombrar un archivo hace perder sus tags manuales.
 
+#### Etiquetas de álbum
+
+Una etiqueta manual puede decir **qué muestra la foto** (`barco`, `atardecer`) o **cómo están organizadas tus fotos**: el evento, una parte de él, quién la hizo (`club/feria/inauguración`, `photographer[lee]`). Marca las del segundo tipo como **etiqueta de álbum** y Facet las ofrece donde buscas fotos, en lugar de listarlas con el contenido de la foto.
+
+- **Marcar.** Selecciona fotos, abre **Editar etiquetas**, escribe la etiqueta, activa **Etiqueta de álbum** y elige **Añadir**; la vista previa indica qué va a cambiar. **Cambiar solo la marca** marca o desmarca una etiqueta sin añadirla a las fotos seleccionadas: para deshacer una marca, escribe la etiqueta, desactiva la casilla y elige esa opción. La marca pertenece a la etiqueta, no a la foto: se aplica a toda la biblioteca y a todos los usuarios. Un nombre que también es una etiqueta de IA no se puede marcar. El filtro de etiquetas, la búsqueda, los sidecars y las exportaciones tratan una etiqueta de álbum como cualquier etiqueta manual.
+- **Página de la foto.** La lista de etiquetas de la foto, las tarjetas de la galería y las informaciones emergentes omiten las etiquetas de álbum. **Editar etiquetas** las sigue listando y permite quitarlas.
+- **Parte y Fotógrafo.** Dentro de un álbum, el panel **Contenido** de la barra lateral ofrece dos listas más, creadas a partir de las etiquetas de álbum que llevan sus fotos. **Parte** contiene el último nivel de cada etiqueta, por ejemplo *inauguración (100)*, *puestos (400)*, *concierto (500)*. **Fotógrafo** contiene los nombres escritos como `photographer[<nombre>]`. Las dos se combinan: *inauguración* y *lee* muestra las fotos que lee hizo de la inauguración. Los recuentos siguen los demás filtros, pero no la elección hecha en la otra de estas dos listas. Una lista con una sola entrada no se muestra, salvo que esté filtrando. Las listas no se muestran durante una búsqueda semántica.
+- **No se guardan.** Parte y Fotógrafo son una vista dentro del álbum. No se guardan en las reglas de un álbum inteligente, y al abrir un álbum empiezan sin aplicar.
+- **Lista de etiquetas.** El filtro **Etiqueta** muestra las etiquetas de álbum en un grupo propio, para que no quiten sitio a las demás.
+- **Nombres.** `/` separa niveles (`grupo/evento/parte`). Una etiqueta que tiene niveles más profundos en el álbum, como el propio evento, no se ofrece como parte, ni tampoco un nivel situado bajo un fotógrafo (`photographer[kim]/móvil`).
+- **Renombrar.** Una etiqueta de álbum renombrada en el gestor de palabras clave sigue siendo una etiqueta de álbum. Si se fusiona con un nombre que ya existe, adopta el tipo de ese nombre.
+
 ## Panorámicas y bracketing de exposición
 
 Los fotogramas de una panorámica están pensados para coserse y los de un bracketing para fusionarse; no son tomas que compiten. La detección de ráfagas por sí sola los agruparía y ocultaría todos menos uno, así que Facet detecta estos conjuntos por separado.
