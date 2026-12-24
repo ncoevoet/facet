@@ -2,7 +2,6 @@ import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { I18nService } from '../../core/services/i18n.service';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
-import { buildSyncParams } from '../gallery/gallery-filters.util';
 import { refineTagQuery } from '../gallery/tag-query.util';
 import { GALLERY_REVISIT } from '../../core/gallery-reuse.strategy';
 import { PhotoCollectionSidebarComponent } from './photo-collection-sidebar.component';
@@ -970,10 +969,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     // An old/unowned history entry must never capture a different account's
     // current collection when restored through Back/Forward.
     if (trigger !== 'imperative') return null;
-    const filters = this.store.filters();
-    return { owner: this.viewerOwner, refinable: this.store.pinnedPaths() === null && !filters.similar_to,
-      params: { ...buildSyncParams(filters, this.store.config()?.defaults, this.store.config()?.search_threshold_default, this.store.currentAlbum()?.smart_filter_json),
-        ...(this.store.temporaryReviewQueue() ? { review_queue: '1' } : {}) } };
+    return { owner: this.viewerOwner, refinable: this.store.pinnedPaths() === null && !this.store.filters().similar_to,
+      params: this.store.galleryQueryParams() };
   }
 
   private rememberTagOrigin(): void {
