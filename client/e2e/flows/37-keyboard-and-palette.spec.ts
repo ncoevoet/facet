@@ -59,14 +59,14 @@ test('the gallery keys select, file, tag and change the view', async ({ page }) 
     await page.request.delete(`/api/albums/${album.id}`, { headers });
   }
 
-  await test.step('4. I shows the details panel and hides it', async () => {
+  await test.step('4. I hides the details panel, which opened with the focused card, and shows it again', async () => {
     await openOnCard(page, 'filter');
     const panel = page.getByRole('heading', { name: 'Photo details' });
-    const shown = await panel.isVisible();
+    await expect(panel).toBeVisible();
     await page.keyboard.press('i');
-    await expect(panel).toBeVisible({ visible: !shown });
+    await expect(panel).toBeHidden();
     await page.keyboard.press('i');
-    await expect(panel).toBeVisible({ visible: shown });
+    await expect(panel).toBeVisible();
   });
 
   await test.step('5. H folds the burst behind its lead and opens it again', async () => {
@@ -97,9 +97,11 @@ test('the command palette lists what can run now and gives focus back', async ({
     const lines = (await page.getByRole('option').allInnerTexts()).join('\n');
     for (const line of ['Show / hide the filter sidebar', 'Albums', 'Show this help']) expect(lines).toContain(line);
     for (const write of ['Toggle favorite', 'Reject', 'Keep', 'Add to Album', 'Edit tags', 'Undo']) expect(lines).not.toContain(write);
-    await page.keyboard.press('ArrowDown');
     const marked = page.getByRole('option', { selected: true });
     await expect(marked).toHaveCount(1);
+    const first = (await marked.getAttribute('id'))!;
+    await page.keyboard.press('ArrowDown');
+    await expect(marked).not.toHaveAttribute('id', first);
     await expect(palette(page)).toHaveAttribute('aria-activedescendant', (await marked.getAttribute('id'))!);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -218,6 +220,7 @@ test('a changed key shows in the tooltip, the sheet and the palette at once', as
   await expect(sheet).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+k');
   await palette(page).pressSequentially('filter sidebar');
+  await expect(page.getByRole('option')).toHaveCount(1);
   await expect(page.getByRole('option')).toContainText('N');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -323,6 +326,29 @@ async function leaveDialog(page: Page): Promise<void> {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
+
+// The saved display settings come with the first answers: until then the keys that switch them would start from
+// the defaults, so they do nothing and the palette does not offer them.
+test.describe('while the settings are read', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('the display keys wait for the saved settings', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('facet_display_options', JSON.stringify({ tooltip_mode: 'hover' })));
+    const release = await stall(page, '**/api/config');
+    await page.goto(folderUrl('burst'));
+    await expect(page.getByRole('button', { name: /filters/i }).first()).toBeVisible();
+    for (const key of ['t', 'h', 'i']) await page.keyboard.press(key);
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(page.getByRole('option', { name: 'Show / hide the filter sidebar' })).toHaveCount(1);
+    await expect(page.getByRole('option', { name: /where photo details open|photo details panel/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await release();
+    await expect(page.getByRole('gridcell')).toHaveCount(3);
+    await expect(page.getByText(/^Photo details: /)).toHaveCount(0);
+    await page.keyboard.press('t');
+    await expect(page.getByText('Photo details: Click')).toBeVisible();
+  });
+});
 
 // Whoever types on after the shortcut, before the dialog is there: the letters reach its field, and the
 // page underneath, where each of them is a command, sees none. Real key timing, with the dialog's code

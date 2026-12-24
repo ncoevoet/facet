@@ -109,6 +109,9 @@ export class PanelWidth {
     if (this.drag?.id === event.pointerId) this.finishPointer(cancel);
   }
 
+  /** End a drag under way, back at the width it started from: the panel is going away. */
+  cancel(): void { this.finishPointer(true); }
+
   private finishPointer(cancel: boolean): void {
     const drag = this.drag;
     this.drag = null;

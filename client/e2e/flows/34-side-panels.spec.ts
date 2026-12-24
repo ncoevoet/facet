@@ -182,6 +182,83 @@ test('details on the left: a click after a hover opens the photo under the point
   }
 });
 
+// I, T and B can take a panel away while the focus is in it or on its edge: the focus goes on, never to the page body.
+test('the keys that close a panel hand the focus on, and I keeps the details closed', async ({ page }) => {
+  await withPanels(page, { facet_filter_drawer_open: 'false', facet_gallery_details_side: 'left' });
+  await page.goto(folderUrl('filter'));
+  const photo = page.getByRole('button', { name: 'IMG_0400.jpg', exact: true });
+  await selectPhoto(page, 'IMG_0402.jpg');
+
+  await test.step('1. On the left I closes the details; a hover and an arrow do not open them, I does', async () => {
+    await page.keyboard.press('i');
+    await expect(details(page)).toHaveCount(0);
+    await photo.hover();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await settled(page);
+    await expect(details(page)).toHaveCount(0);
+    await page.keyboard.press('i');
+    await expect(details(page)).toContainText('IMG_0402.jpg');
+  });
+
+  await test.step('2. A smaller window and back keeps them closed; another side in Display does not', async () => {
+    await page.keyboard.press('i');
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await settled(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settled(page);
+    await expect(details(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Display' }).click();
+    await page.getByRole('button', { name: /^Photo details position/ }).click();
+    await page.getByRole('menuitemradio', { name: 'Right' }).click();
+    await page.keyboard.press('Escape');
+    await photo.click();
+    await expect(details(page)).toContainText('IMG_0400.jpg');
+    expect((await details(page).boundingBox())!.x).toBeGreaterThan((await photos(page).boundingBox())!.x);
+  });
+
+  await test.step('3. I on the edge, and during a drag of it, gives the focus to the photo', async () => {
+    await detailsHandle(page).focus();
+    await page.keyboard.press('i');
+    await expect(details(page)).toHaveCount(0);
+    await expect(photo).toBeFocused();
+    await page.keyboard.press('i');
+    await expect(details(page)).toBeVisible();
+    await drag(page, detailsHandle(page), -100, false);
+    await expect.poll(() => width(details(page))).toBe(420);
+    await page.keyboard.press('i');
+    await expect(details(page)).toHaveCount(0);
+    await expect(photo).toBeFocused();
+    await page.mouse.up();
+    await expect(photo).toBeFocused();
+    expect(await page.evaluate(() => document.body.style.userSelect)).toBe('');
+    await page.keyboard.press('i');
+    await expect(details(page)).toBeVisible();
+    await page.mouse.move(700, 500, { steps: 5 });
+    await settled(page);
+    expect(await width(details(page))).toBe(320);
+  });
+
+  await test.step('4. T inside the details gives it to the photo too', async () => {
+    await details(page).getByRole('button', { name: 'Deselect' }).focus();
+    await page.keyboard.press('t');
+    await expect(details(page)).toHaveCount(0);
+    await expect(photo).toBeFocused();
+  });
+
+  await test.step('5. B in the filters gives it to their button, in the shared drawer as in a panel', async () => {
+    for (const windowWidth of [1440, 1200]) {
+      await page.setViewportSize({ width: windowWidth, height: 900 });
+      await page.evaluate(() => localStorage.setItem('facet_filter_drawer_open', 'true'));
+      await page.reload();
+      await page.getByRole('tab', { name: 'Quality' }).focus();
+      await page.keyboard.press('b');
+      await expect(page.getByRole('tab', { name: 'Quality' })).toHaveCount(0);
+      await expect(page.locator('[data-filters-toggle]')).toBeFocused();
+    }
+  });
+});
+
 test('below 1280 px the filters and the details take turns in one drawer on the right', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 800 });
   await withPanels(page, {

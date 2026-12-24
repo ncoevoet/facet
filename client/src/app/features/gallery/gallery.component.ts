@@ -1476,6 +1476,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** An assistant-pinned list is shown: the filter controls are hidden so no edit can drop it. */
   protected readonly pinned = computed(() => this.store.pinnedPaths() !== null);
 
+  /** Whether the user has the filters open and they may show. */
+  private readonly filtersOpen = computed(() => this.store.filterDrawerOpen() && !this.pinned());
+  private readonly detailsSide = computed(() => this.store.panelSides().details);
+
   /**
    * Whether the photo details are docked: in their own panel, or in the end drawer.
    *
@@ -1484,14 +1488,15 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *
    * On the left they keep their column, with or without a photo: a panel that opened there on a hover would
    * push every photo sideways, and the click that follows would open the neighbour of the one hovered.
+   * Only the details key closes that column.
    */
   readonly detailsRailVisible = computed(() => this.panelMode() && (this.sideBySide()
-    ? this.railOpen() || this.store.panelSides().details === 'left'
-    : this.railOpen() && (!this.store.filterDrawerOpen() || this.pinned())));
+    ? this.railOpen() || (this.detailsSide() === 'left' && !this.railHeldShut())
+    : this.railOpen() && !this.filtersOpen()));
 
   /** The panels of the row that are open. Empty while the two share the end drawer. */
   private readonly openPanels = computed<Record<GalleryPanel, boolean>>(() => ({
-    filters: this.sideBySide() && this.store.filterDrawerOpen() && !this.pinned(),
+    filters: this.sideBySide() && this.filtersOpen(),
     details: this.sideBySide() && this.detailsRailVisible(),
   }));
   private readonly panelRow = viewChild<ElementRef<HTMLElement>>('panelRow');
@@ -1531,13 +1536,16 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** A panel that moves or comes back is a new element: hand it the scroll position of the one before. */
   private filterScroll = 0;
   private keepPanelState(): void {
+    for (const { id, size } of [this.filtersPanel, this.detailsPanel]) if (!this.openPanels()[id]) size.cancel();
     const row = this.panelRow()?.nativeElement;
     if (!row) return;
     const scroller = (panel: GalleryPanel) => row.querySelector(panel === 'filters' ? '[data-scroll]' : '[data-details-scroll]');
     const filters = scroller('filters');
     if (filters) this.filterScroll = filters.scrollTop;
     const detailsScroll = scroller('details')?.scrollTop ?? 0;
-    const focusLost = !this.openPanels().filters && !!this.document.activeElement?.closest('[data-side-panel="filters"]');
+    const focused = this.document.activeElement;
+    const focusLost = focused?.closest('[data-side-panel="filters"]') ? !this.openPanels().filters
+      : !!focused?.closest('mat-sidenav') && !focused.closest('[data-details-rail]') && !this.filtersOpen();
     const restore = (element: Element | null, top: number) => { if (element) element.scrollTop = top; };
     afterNextRender(() => {
       restore(scroller('filters'), this.filterScroll);
@@ -1559,7 +1567,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
    */
   private readonly railOpen = signal(false);
 
-  /** The details key closed the rail: no photo opens it again until that key does, or another place is chosen. */
+  /** The details key closed the rail: no photo opens it again until that key does, or Display gives the details
+   *  another side or place. */
   private readonly railHeldShut = signal(false);
 
   /** A photo enters the rail: hovered, clicked, or under the keyboard cursor. */
@@ -1570,7 +1579,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** The details key: closes the rail, or docks the details and opens it. The held photo and the selection stay. */
   private toggleDetailsRail(): void {
     if (this.detailsRailVisible()) {
-      const focusInside = !!this.document.activeElement?.closest('[data-details-rail]');
+      const focusInside = this.focusInDetails();
       this.railHeldShut.set(true);
       this.railOpen.set(false);
       if (focusInside) this.focusAfterRail(this.railPhotoIndex());
@@ -1591,10 +1600,20 @@ export class GalleryComponent implements OnInit, OnDestroy {
     afterNextRender(open, { injector: this.injector });
   }
 
+  /** Whether the focus is in the details or on their handle, and goes with them when a key closes them. */
+  private focusInDetails(): boolean {
+    return !!this.document.activeElement?.closest('[data-details-rail], [data-side-panel="details"]');
+  }
+
   private cycleTooltipPlace(): void {
     const place = nextTooltipPlace(this.tooltipMode(), {
       hover: this.isDesktop() && !this.isTouchDevice(), panel: this.railWide.isDesktop(),
     });
+    if (this.focusInDetails()) {
+      const index = this.railPhotoIndex();
+      // Leaving the panel drops the held photo: focus its card once that has run.
+      afterNextRender(() => this.focusAfterRail(index), { injector: this.injector });
+    }
     void this.store.updateFilter('tooltip_mode', place);
     // A message would take the place of an Undo still on offer.
     if (!this.undoService.isShowing()) this.snackBar.open(`${this.i18n.t(I18N.gallery.tooltip_mode.details)}: ${this.i18n.t(TOOLTIP_PLACE_LABELS[place])}`, '', { duration: 2000 });
@@ -2191,6 +2210,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.hoverCapable.setup();
     effect(() => {
       this.sideBySide();
+      this.filtersOpen();
       this.leftPanels();
       this.rightPanels();
       untracked(() => this.keepPanelState());
@@ -2301,7 +2321,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     let wide: boolean | null = null;
     effect(() => {
       // The persisted flag is left alone while pinned: the drawer only stays shut.
-      const open = !this.sideBySide() && ((this.store.filterDrawerOpen() && !this.pinned()) || this.detailsRailVisible());
+      const open = !this.sideBySide() && (this.filtersOpen() || this.detailsRailVisible());
       const drawer = this.filterDrawer();
       if (!drawer) return;
       const still = open ? drawer.open() : drawer.close();
@@ -2347,8 +2367,12 @@ export class GalleryComponent implements OnInit, OnDestroy {
     effect(() => {
       this.tooltipMode(); // track dependency
       this.panelMode(); // the rail breakpoint flips panel mode without a mode change
-      this.railHeldShut.set(false);
       untracked(() => this.dropHeldPhoto());
+    });
+    effect(() => {
+      this.tooltipMode();
+      this.detailsSide();
+      this.railHeldShut.set(false);
     });
   }
 
@@ -3422,19 +3446,20 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   /** What the keys of the gallery do, whatever has the focus. The keys themselves come from the user's
-   *  key mapping (the keyboard settings dialog). A pinned list hides the filters, so it has no key for them either. */
+   *  key mapping (the keyboard settings dialog). A pinned list hides the filters, so it has no key for them either,
+   *  and a key that switches a saved setting has nothing to switch from until the settings are read. */
   private readonly viewActions: PageActions = {
     focusSearch: { enabled: () => !!this.toolbarSearch(), run: () => this.focusCollectionSearch() },
     toggleSidebar: { enabled: () => !this.pinned(), run: () => this.store.setFilterDrawerOpen(!this.store.filterDrawerOpen()) },
     swapLayout: { enabled: () => true, run: () => this.store.setGalleryMode(nextGalleryMode(this.effectiveGalleryMode())) },
-    detailsPanel: { enabled: () => this.railWide.isDesktop(), run: () => this.toggleDetailsRail() },
-    tooltipPlace: { enabled: () => true, run: () => this.cycleTooltipPlace() },
+    detailsPanel: { enabled: () => !this.store.filtersHeld() && this.railWide.isDesktop(), run: () => this.toggleDetailsRail() },
+    tooltipPlace: { enabled: () => !this.store.filtersHeld(), run: () => this.cycleTooltipPlace() },
     hideBursts: {
-      enabled: () => !this.pinned(),
+      enabled: () => !this.store.filtersHeld() && !this.pinned(),
       run: () => void this.store.updateFilter('hide_bursts', !this.store.filters().hide_bursts),
     },
     showHidden: {
-      enabled: () => !this.pinned() && (this.canRestoreHidden() || this.showHiddenBanner()),
+      enabled: () => !this.store.filtersHeld() && !this.pinned() && (this.canRestoreHidden() || this.showHiddenBanner()),
       run: () => this.toggleHiddenPhotos(),
     },
     stack: { enabled: () => this.canCreateStack(), run: () => void this.createStack() },

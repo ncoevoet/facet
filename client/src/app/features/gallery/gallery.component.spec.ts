@@ -4312,6 +4312,104 @@ describe('GalleryComponent', () => {
       expect(order()).toEqual([]);
     });
 
+    /** What the details key and the place key change, on a page that can hold the focus. */
+    const useKeys = (details: PanelSide) => {
+      document.body.appendChild(fixture.nativeElement);
+      mockStore.updateFilter.mockImplementation((name: string, value: unknown) => {
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, [name]: value }));
+        return Promise.resolve();
+      });
+      mockStore.filterDrawerOpen.set(false);
+      mockStore.panelSides.set({ filters: 'right', details });
+      fixture.detectChanges();
+    };
+    const pressed = (key: string, target: Element = document.body) => { press(target, key); TestBed.tick(); };
+    const focusedPhoto = () => document.activeElement?.closest<HTMLElement>('[data-pidx]')?.dataset['pidx'];
+
+    it('the details key closes the details on the left, and no photo opens them again until that key does', () => {
+      useKeys('left');
+      pressed('i');
+      expect(order()).toEqual([]);
+      fixture.componentInstance['setCursor'](1);
+      fixture.detectChanges();
+      fixture.componentInstance['deselectFromRail']();
+      fixture.componentInstance.showTooltip({ currentTarget: fixture.nativeElement.querySelector('[data-pidx="1"]') } as unknown as MouseEvent, mockStore.photos()[1]);
+      fixture.detectChanges();
+      expect(order()).toEqual([]);
+      pressed('i');
+      expect(order()).toEqual(['details']);
+      fixture.componentInstance['deselectFromRail']();
+      fixture.detectChanges();
+      expect(order()).toEqual(['details']);
+    });
+
+    it('details closed with their key show again once Display gives them another side or place', () => {
+      useKeys('left');
+      pressed('i');
+      mockStore.panelSides.set({ filters: 'left', details: 'left' });
+      fixture.detectChanges();
+      expect(order()).toEqual([]);
+      mockStore.panelSides.set({ filters: 'left', details: 'right' });
+      fixture.detectChanges();
+      mockStore.panelSides.set({ filters: 'left', details: 'left' });
+      fixture.detectChanges();
+      expect(order()).toEqual(['details']);
+      pressed('i');
+      expect(order()).toEqual([]);
+      for (const tooltip_mode of ['off', 'panel'] as const) {
+        mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode });
+        fixture.detectChanges();
+      }
+      expect(order()).toEqual(['details']);
+    });
+
+    it.each(['left', 'right'] as const)('details closed with their key on the %s stay closed when the window narrows and widens', side => {
+      useKeys(side);
+      pressed('i');
+      resizeWindow(1200);
+      resizeWindow(1440);
+      fixture.componentInstance['setCursor'](1);
+      fixture.detectChanges();
+      expect(order()).toEqual([]);
+    });
+
+    it.each(['left', 'right'] as const)('the details key on their handle (%s) hands the focus to the photo, and ends a drag', side => {
+      useKeys(side);
+      const edge = handle('details');
+      edge.dispatchEvent(new PointerEvent('pointerdown', { clientX: 500, pointerId: 1, isPrimary: true, button: 0, bubbles: true, cancelable: true }));
+      expect(document.activeElement).toBe(edge);
+      pressed('i', edge);
+      expect(order()).toEqual([]);
+      expect(focusedPhoto()).toBe('0');
+      expect(fixture.componentInstance['detailsPanel'].size.dragging()).toBe(false);
+      expect(document.body.style.userSelect).toBe('');
+    });
+
+    it.each(['left', 'right'] as const)('another place chosen with the key inside the details (%s) hands the focus to the photo', side => {
+      useKeys(side);
+      const inside = fixture.nativeElement.querySelector('[data-details-rail] button') as HTMLElement;
+      inside.focus();
+      expect(document.activeElement).toBe(inside);
+      pressed('t', inside);
+      expect(mockStore.filters().tooltip_mode).toBe('off');
+      expect(order()).toEqual([]);
+      expect(focusedPhoto()).toBe('0');
+    });
+
+    it('below 1280 px the filters key inside the filters hands the focus to their button too', async () => {
+      useKeys('right');
+      mockStore.filterDrawerOpen.set(true);
+      resizeWindow(1200);
+      for (const block of await fixture.getDeferBlocks()) await block.render(DeferBlockState.Complete);
+      const inside = fixture.nativeElement.querySelector('mat-sidenav [data-scroll] button') as HTMLElement;
+      inside.focus();
+      expect(document.activeElement).toBe(inside);
+      pressed('b', inside);
+      expect(mockStore.filterDrawerOpen()).toBe(false);
+      expect(drawer().opened).toBe(false);
+      expect((document.activeElement as HTMLElement).matches('[data-filters-toggle]')).toBe(true);
+    });
+
     it('Escape on the handle of the details closes them, unless a drag is what it ends', () => {
       const pointer = (type: string, clientX: number) => {
         handle('details').dispatchEvent(new PointerEvent(type, { clientX, pointerId: 1, isPrimary: true, button: 0, bubbles: true, cancelable: true }));
@@ -9634,6 +9732,24 @@ describe('GalleryComponent', () => {
         press({ key: 't' });
         expect(mode()).toBe('click');
         expect(snack).not.toHaveBeenCalled();
+      });
+
+      it('no display key acts on settings that are still being read, and the palette leaves them out', () => {
+        mockStore.hiddenSummary.set({ total: 3 });
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, hide_bursts: true }));
+        const labels = () => TestBed.inject(PageCommandsService).commands().map(command => command.labelKey);
+        const display = [I18N.shortcuts.tooltip_place, I18N.shortcuts.hide_bursts, I18N.shortcuts.show_hidden, I18N.shortcuts.details_panel];
+        const keys = [{ key: 't' }, { key: 'h' }, { key: 'H', shiftKey: true }, { key: 'i' }];
+        expect(labels()).toEqual(expect.arrayContaining(display));
+        mockStore.updateFilter.mockClear();
+        mockStore.filtersHeld.set(true);
+        for (const init of keys) expect(press(init).defaultPrevented).toBe(false);
+        expect(mockStore.updateFilter).not.toHaveBeenCalled();
+        expect(mockStore.showAllHidden).not.toHaveBeenCalled();
+        expect(gallery.detailsRailVisible()).toBe(false);
+        expect(labels().filter(label => (display as string[]).includes(label))).toEqual([]);
+        mockStore.filtersHeld.set(false);
+        for (const init of keys) expect(press(init).defaultPrevented).toBe(true);
       });
 
       it('T never reaches the panel at 1100 px', () => {
